@@ -1,0 +1,20 @@
+* Konbini コンビニ
+
+[CI label goes here]
+
+Your one stop shop for RSS feeds, bookmarks, weather, and more!
+
+#+begin_quote
+✨ *AI Disclosure:* LLMs are used extensively in the planning and development of this project.
+#+end_quote
+
+
+** Development
+
+** Docker
+
+** License
+
+© [[https://kiyomicomputation.systems/][Kiyomi Computation Systems LLC]]. Licensed under BSD 3-Clause — see
+[[file:LICENSE][LICENSE]]
+
