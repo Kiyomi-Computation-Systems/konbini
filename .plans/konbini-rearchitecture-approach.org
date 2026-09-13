@@ -181,8 +181,8 @@ Each service instance
 
 * Repository and ASDF shape
 
-The exact names remain subject to an ASDF layout decision, but the intended
-dependency direction is:
+ADR 0002 proposes the exact names and system families. The intended dependency
+direction is:
 
 #+begin_example
 apps/
@@ -227,9 +227,10 @@ ops/
   compose.yaml
 #+end_example
 
-The ASDF source registry will use the repository tree, so systems below these
-directories remain discoverable in a sealed environment. Application systems may
-depend on services; services depend only on libraries and external packages.
+The sealed ASDF source registry will use explicit trees for =apps/=, =services/=,
+and =libraries/=, so systems below these directories remain discoverable without
+making every repository directory a system root. Application systems may depend
+on services; services depend only on libraries and external packages.
 
 * Build profiles and runtime configuration
 
@@ -245,9 +246,9 @@ Additional profiles or standalone service executables may be added later, for
 example:
 
 #+begin_example
-kcs-konbini.app.full
-kcs-konbini.service.akaibu.standalone
-kcs-konbini.service.shimbun.standalone
+kcs-konbini.app/full
+kcs-konbini.service.akaibu/standalone
+kcs-konbini.service.shimbun/standalone
 #+end_example
 
 ** Runtime configuration

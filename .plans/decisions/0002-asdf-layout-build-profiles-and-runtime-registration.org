@@ -1,0 +1,896 @@
+#+title: ADR 0002: ASDF Layout, Build Profiles, and Runtime Registration
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-13
+#+startup: overview
+
+* Status
+
+Proposed.
+
+This record is ready for design review. It becomes Accepted only after the system
+naming rules, source-registry seal, profile model, and runtime enablement rules
+are approved. It refines the provisional layout in
+=.plans/konbini-rearchitecture-approach.org= and implements the dependency
+direction established by ADR 0001.
+
+* Decision
+
+Konbini will use a statically declared ASDF graph with one primary system per
+application, service, or shared-library ownership boundary. Secondary systems
+will express tests, HTTP adapters, standalone shells, and application build
+profiles without inventing new ownership boundaries.
+
+The repository will have one sealed SBCL entry point and one committed ocicl
+lockfile. The source registry will include only the vendored ocicl tree and the
+explicit repository system roots. It will ignore inherited ASDF configuration.
+
+A build profile is an ASDF secondary system plus an explicit Lisp profile
+definition. It determines which implementations are compiled into a standalone
+image. The first and default production profile is =full=, containing Koseki,
+Akaibu, Shimbun, and Tenki HTTP providers.
+
+Runtime configuration may enable or disable only optional services already
+compiled into the selected profile. Loading an ASDF system does not register or
+start a service. The application constructs an instance-local registry from the
+selected profile and validated runtime configuration during boot. Production
+does not discover source, load arbitrary systems, or mutate a global service
+registry at runtime.
+
+Internal system and service names remain separate from public API mounts. A
+profile may compile the =kcs-konbini.service.akaibu/http= system while the
+application mounts its provider at =/api/v1/archives=. ADR 0003 owns the exact
+public mount configuration and validation rules.
+
+* Context
+
+ADR 0001 defines an evolutionary modular monolith with one application shell,
+four initial services, small domain-neutral libraries, explicit runtime
+instances, and no sideways service dependencies. ASDF must make those boundaries
+visible and testable without pretending that a system definition alone prevents
+coupling.
+
+The predecessor projects already demonstrate useful build properties:
+
+- dependencies are restored into a repository-local =ocicl/= tree;
+- a committed =ocicl.csv= pins dependency artifacts by digest;
+- SBCL starts without user or system init files;
+- ASDF receives an explicit source registry with inherited configuration
+  disabled;
+- the same source-registry seal is passed to child SBCL processes; and
+- Make targets provide consistent test, build, and verification entry points.
+
+Those projects each keep their primary =.asd= file at the repository root. The
+new repository will contain systems below =apps/=, =services/=, and =libraries/=,
+so its source registry and naming rules must make nested systems discoverable
+without exposing the rest of the host Lisp installation.
+
+The initial outline says configuration determines which systems are built into a
+production binary. That statement needs two distinct mechanisms. Build selection
+must remain static and reproducible, while runtime enablement must not require a
+source-free executable to find or compile systems.
+
+* Decision drivers
+
+- Make architectural ownership visible in paths, system names, and packages.
+- Load and test every service without loading the application or a sibling
+  service.
+- Produce reproducible builds that cannot silently use Quicklisp, Guix, or an
+  unrelated host checkout.
+- Build source-free standalone images from a closed, inspectable system graph.
+- Permit a small number of intentional deployment profiles without creating a
+  runtime plugin framework.
+- Allow operators to disable an optional compiled-in capability safely.
+- Prevent ASDF load order and global registration side effects from controlling
+  application behavior.
+- Keep public capability names independent of internal implementation names.
+- Preserve a practical path to one-service standalone executables.
+- Keep the system graph understandable enough to enforce automatically.
+
+* Terms
+
+** Primary system
+
+A primary system is the first component of an ASDF system name before any slash.
+It is defined in the correspondingly named =.asd= file. For example,
+=kcs-konbini.service.akaibu= is defined in
+=kcs-konbini.service.akaibu.asd=.
+
+A primary system represents one ownership boundary: the Konbini application,
+one service, or one shared library.
+
+** Secondary system
+
+A secondary system has a slash-qualified name and is defined beside its primary
+system. For example, =kcs-konbini.service.akaibu/http= and
+=kcs-konbini.service.akaibu/tests= are defined in
+=kcs-konbini.service.akaibu.asd=.
+
+A secondary system is a build, adapter, or test facet of its primary owner. It
+does not create a new domain owner.
+
+** Build profile
+
+A build profile is a closed set of systems and provider specifications selected
+before a standalone image is saved. It has:
+
+- a stable profile identifier;
+- one ASDF secondary system that closes over its compiled dependencies;
+- an explicit ordered list of service/provider specifications;
+- required, optional, and default-enabled policy; and
+- one application entry point for the saved image.
+
+** Compiled-in service
+
+A compiled-in service is an implementation present in the standalone image
+because the selected build profile depends on its systems. Presence does not
+mean that the service is enabled or started.
+
+** Enabled service
+
+An enabled service is a compiled-in service selected by validated runtime
+configuration. Only enabled services are constructed, migrated, started, added
+to the runtime registry, or given routes.
+
+** Runtime registry
+
+The runtime registry is application-instance state that associates internal
+service identifiers with constructed service instances, route providers, and
+lifecycle observations. It is assembled explicitly during boot and destroyed
+during shutdown. It is not a package-global extension point.
+
+* Repository layout
+
+The initial repository shape will be:
+
+#+begin_example
+kcs-konbini.asd
+ocicl.csv
+Makefile
+
+apps/
+  konbini/
+    kcs-konbini.app.asd
+    src/
+    profiles/
+    tests/
+
+services/
+  koseki/
+    kcs-konbini.service.koseki.asd
+    src/
+    tests/
+    openapi.yaml
+  akaibu/
+    kcs-konbini.service.akaibu.asd
+    src/
+    tests/
+    openapi.yaml
+  shimbun/
+    kcs-konbini.service.shimbun.asd
+    src/
+    tests/
+    openapi.yaml
+  tenki/
+    kcs-konbini.service.tenki.asd
+    src/
+    tests/
+    openapi.yaml
+
+libraries/
+  config/
+    kcs-konbini.lib.config.asd
+    src/
+    tests/
+  identity/
+    kcs-konbini.lib.identity.asd
+    src/
+    tests/
+  json/
+  http/
+  logging/
+  sqlite/
+  lifecycle/
+  uuidv7/
+
+scripts/
+  sbcl-sealed.sh
+
+ops/
+#+end_example
+
+Every additional shared-library directory follows the complete =config/= shape.
+The abbreviated entries above do not authorize source directly beneath
+=libraries/=.
+
+The repository-root =kcs-konbini.asd= defines the product convenience systems.
+It contains no application or domain source. Operational files, import tools,
+and plans do not become ASDF components merely because they share the
+repository.
+
+An owner may add subdirectories beneath its own =src/= and =tests/= directories.
+It must not include source files by pathname from a sibling owner.
+
+* System naming
+
+** Naming grammar
+
+Primary system names use lowercase dotted ownership names:
+
+#+begin_example
+kcs-konbini
+kcs-konbini.app
+kcs-konbini.service.<service>
+kcs-konbini.lib.<library>
+#+end_example
+
+The =.asd= basename must exactly equal the primary system name. Secondary systems
+use ASDF's slash convention:
+
+#+begin_example
+<primary>/tests
+<service-primary>/http
+<service-primary>/standalone
+kcs-konbini.app/<profile>
+#+end_example
+
+Dots express repository ownership hierarchy. Slashes express secondary systems
+belonging to one primary system. Hyphens separate words within a name.
+
+The primary/secondary distinction lets ASDF locate one canonical definition file
+for a family of systems. A file named =kcs-konbini.service.akaibu.http.asd= and a
+primary system named =kcs-konbini.service.akaibu.http= are therefore not used for
+the Akaibu HTTP facet.
+
+** Initial system families
+
+The initial graph contains these families:
+
+| Definition file | Systems defined |
+|-----------------+-----------------|
+| =kcs-konbini.asd= | =kcs-konbini=, =kcs-konbini/tests= |
+| =kcs-konbini.app.asd= | =kcs-konbini.app=, =kcs-konbini.app/full=, =kcs-konbini.app/tests= |
+| Each service =.asd= | primary, =/http=, =/standalone=, =/tests= |
+| Each library =.asd= | primary, =/tests= |
+
+Only systems that have concrete components or aggregation value should exist.
+The table is a permitted family shape, not a requirement to create empty
+secondary systems before they are needed.
+
+** Package names
+
+Public package names mirror their owning primary system, for example:
+
+#+begin_example
+kcs-konbini.service.akaibu
+kcs-konbini.lib.identity
+kcs-konbini.app
+#+end_example
+
+Internal packages extend that name with dotted facets such as
+=kcs-konbini.service.akaibu.store= or
+=kcs-konbini.service.akaibu.http=. Test packages end in =.tests=.
+
+Package names are not public API names. Neither package names nor system names
+determine URL segments, JSON keys, environment-variable names, database
+filenames, or externally visible product terminology.
+
+* System responsibilities and granularity
+
+** Service primary system
+
+A service primary system contains its domain values, application operations,
+ports it owns, persistence implementation, migration registry, worker behavior,
+configuration type, and lifecycle implementation.
+
+Loading it must not:
+
+- open or migrate a database;
+- start a thread, timer, HTTP listener, or worker;
+- read process environment variables;
+- register routes in a global router;
+- install itself in a global service catalog; or
+- require the Konbini application or a sibling service.
+
+The primary system exposes constructors and operations. Calls made by the
+composition shell perform effects on explicitly owned instances.
+
+** Service HTTP secondary system
+
+The =/http= system contains request decoding, response encoding, handler
+construction, and relative route definitions for the service. It depends on its
+service primary system and shared HTTP or JSON libraries. It does not own a
+listener.
+
+Loading =/http= defines a route-provider factory but does not mutate a router.
+The application invokes that factory and applies an application-owned public
+mount. The route provider emits relative routes, so changing an internal service
+name cannot alter a public path.
+
+** Service standalone secondary system
+
+The =/standalone= system contains the optional process shell for deploying one
+service separately. It depends on the service's primary and =/http= systems and
+the minimal process infrastructure it needs.
+
+It reuses the same constructors, operations, routes, configuration parsing, and
+lifecycle behavior as monolith composition. It may own a listener because it is
+an application shell. It must not duplicate domain behavior in a standalone-only
+implementation.
+
+** Shared-library primary system
+
+A library primary system represents one domain-neutral capability admitted under
+ADR 0001's shared-library rules. It may have internal packages, but its source
+and dependencies remain in its directory. It does not depend on a service or the
+Konbini application.
+
+** Konbini application systems
+
+=kcs-konbini.app= contains the composition machinery, runtime profile types,
+mount-table integration, configuration assembly, top-level middleware,
+listener ownership, and process lifecycle shell. It does not statically select
+all implementations.
+
+=kcs-konbini.app/full= depends on =kcs-konbini.app= and the =/http= systems for
+Koseki, Akaibu, Shimbun, and Tenki. Its profile source explicitly constructs the
+=full= profile. This dependency closure is the source of truth for what the
+standalone image contains.
+
+The root =kcs-konbini= system depends on =kcs-konbini.app/full=. It is the
+developer convenience and default product system, not an additional layer of
+source ownership.
+
+** Avoid system-per-file fragmentation
+
+ASDF systems express ownership and independently useful load/test/build units.
+They do not mirror every package or source file. Source components inside a
+system use explicit ordering and component dependencies where ordering matters.
+
+A new primary system requires a distinct owner and public dependency contract. A
+new secondary system requires an independently useful facet. Faster incremental
+compilation alone is not sufficient reason to fragment the graph.
+
+* Dependency rules
+
+The allowed compile-time graph is:
+
+#+begin_example
+external dependencies
+        ^
+        |
+shared libraries
+        ^
+        |
+service primary systems
+        ^
+        |
+service HTTP or standalone facets
+        ^
+        |
+Konbini application profiles
+        ^
+        |
+root convenience system
+#+end_example
+
+More precisely:
+
+- a library may depend only on external packages and lower-level libraries;
+- a service primary may depend on libraries and external packages;
+- a service secondary may depend on its own primary, libraries, and external
+  adapter packages;
+- a service system must not depend on any sibling service system;
+- the application may depend on public service systems and their adapters;
+- test systems may depend on the owner under test and explicit test-support
+  libraries; and
+- the root aggregation systems may depend on every system they aggregate.
+
+ASDF =:depends-on= declarations and component dependencies are explicit. Source
+order, package existence left behind by a previous test, and incidental profile
+load order are not dependency mechanisms.
+
+* Sealed source registry
+
+** Canonical entry point
+
+=scripts/sbcl-sealed.sh= is the single supported entry into SBCL for Make,
+CI, container builds, scripts, and documented editor integration. It starts SBCL
+with =--no-userinit= and =--no-sysinit=, requires ASDF in a separate evaluation,
+and initializes the source registry before loading project systems.
+
+The conceptual registry is:
+
+#+begin_src lisp
+(:source-registry
+ (:tree #P"<repository>/ocicl/")
+ (:directory #P"<repository>/")
+ (:tree #P"<repository>/apps/")
+ (:tree #P"<repository>/services/")
+ (:tree #P"<repository>/libraries/")
+ :ignore-inherited-configuration)
+#+end_src
+
+The root is a non-recursive =:directory= entry so ASDF can find
+=kcs-konbini.asd= without treating plans, operations, or the vendored dependency
+tree as project-system roots. Each ownership collection is an explicit recursive
+=:tree= because its systems live one directory lower.
+
+The wrapper exports a matching =CL_SOURCE_REGISTRY= for child processes. The
+environment form must preserve the same roots, recursive/non-recursive behavior,
+order, and lack of an inherited-configuration suffix.
+
+The ocicl tree remains first, matching the proven predecessor entry points.
+Project system names use the =kcs-konbini= prefix, and verification rejects a
+project-name collision resolved outside the owning repository path.
+
+** Seal scope
+
+The seal excludes:
+
+- =~/.sbclrc= and other user init behavior;
+- Quicklisp local projects and distributions;
+- ASDF configuration inherited through XDG paths;
+- Guix Common Lisp systems not supplied through the declared execution profile;
+- unrelated checkouts; and
+- ad hoc mutations of =asdf:*central-registry*=.
+
+An optional Guix execution profile may provide SBCL and native libraries. It does
+not add Lisp source roots to ASDF. Lisp dependencies remain in =ocicl/=.
+
+Tests that spawn SBCL must use the exported seal or invoke the wrapper. A parent
+process being sealed does not prove a child process is sealed.
+
+** Dependency lock
+
+The repository has one committed =ocicl.csv=. Every external Common Lisp
+dependency is pinned to a =ghcr.io/ocicl/...@sha256:= artifact. The generated
+=ocicl/= vendor tree is ignored and restored with =make deps= through a
+repository-local ocicl executable or bootstrap target.
+
+There are no service-specific lockfiles. All systems compiled into one image
+must agree on one dependency closure. A conflict is resolved for the product,
+not hidden behind multiple vendor trees.
+
+Quicklisp is not a fallback. A missing lock entry or vendor artifact is a build
+failure.
+
+* Build profiles
+
+** Static closure
+
+Each supported profile has one slash-qualified application system:
+
+#+begin_example
+kcs-konbini.app/full
+#+end_example
+
+The system's =:depends-on= list names every service adapter compiled into the
+profile. Its source defines an explicit profile factory. The profile factory
+returns ordered data; loading the source does not change a global registry.
+
+A conceptual definition is:
+
+#+begin_src lisp
+(defun make-full-profile ()
+  (make-profile
+   :id :full
+   :services
+   (list (make-service-spec :id :koseki
+                            :required-p t
+                            :default-enabled-p t
+                            :constructor #'make-koseki-service
+                            :route-provider #'make-koseki-routes)
+         (make-service-spec :id :akaibu
+                            :required-p nil
+                            :default-enabled-p t
+                            :constructor #'make-akaibu-service
+                            :route-provider #'make-akaibu-routes)
+         ...)))
+#+end_src
+
+This form is illustrative. ADR 0007 will choose the precise lifecycle protocol,
+and ADR 0003 will decide how capability mounts bind to route providers. The
+required property is an explicit, deterministic profile value rather than
+self-registration performed while systems load.
+
+** Initial profile policy
+
+=full= is the only initial production profile. It contains all four initial
+service HTTP providers. Koseki is required because the initial public application
+depends on its identity capability. Akaibu, Shimbun, and Tenki are optional and
+default-enabled, allowing a deliberate capability-specific deployment or
+maintenance state without changing the compiled artifact. ADR 0007 may make
+readiness stricter for an enabled service, but it does not change this profile
+membership policy silently.
+
+Additional application profiles are added only for a demonstrated artifact or
+deployment need. They must have:
+
+- a named secondary ASDF system;
+- an explicit profile factory;
+- profile-specific boot and build tests;
+- documented included, required, and default-enabled services; and
+- a distinct artifact name that exposes the selected profile.
+
+One-service executables use the service's =/standalone= system instead of
+creating artificial one-service Konbini profiles.
+
+** Profile selection
+
+Build commands accept an allowlisted profile identifier, initially only =full=.
+For example, =make build PROFILE=full= maps =full= to the exact ASDF system,
+profile factory, image entry point, and artifact name in maintained build code.
+
+Build scripts do not interpolate an arbitrary environment string into Lisp
+=--eval= input. Unknown profile names fail before compilation.
+
+The selected profile is fixed in the saved executable and available through
+version or administrative diagnostics. Runtime configuration cannot replace it
+with another profile. Building a different closure produces a different
+artifact.
+
+** Standalone image
+
+The production build loads the selected profile system under the sealed source
+registry, invokes the profile's build entry point, and saves a non-interactive
+SBCL executable with a fixed runtime toplevel.
+
+The runtime artifact must not require project or dependency source, ASDF system
+discovery, Quicklisp, or a compiler toolchain to boot. Required shared native
+libraries and external runtime assets remain packaging concerns and are copied
+explicitly.
+
+* Runtime enablement and registration
+
+** Activation rules
+
+Runtime configuration produces an activation plan from the executable's embedded
+profile:
+
+1. Start with the profile's default-enabled set.
+2. Apply explicit enable or disable settings for known optional services.
+3. Reject any name not compiled into the profile.
+4. Reject disabling a service marked required.
+5. Validate configuration for every enabled service.
+6. Construct and start only the validated enabled set.
+
+The enabled set must be a subset of the compiled-in set. Runtime settings never
+name an ASDF system or pathname.
+
+Enablement changes take effect on process restart. Hot load, unload, upgrade, and
+runtime source discovery are outside the architecture.
+
+** Disabled-service semantics
+
+A disabled service is not partially alive. The application does not:
+
+- construct its runtime instance;
+- open or migrate its database;
+- create its clients or connection pools;
+- start its workers;
+- register its relative routes or public mounts; or
+- include it among required readiness dependencies.
+
+Administrative diagnostics may report that a compiled-in service is disabled,
+but ordinary public routes for it do not exist. ADR 0003 will decide the exact
+wire response when a disabled capability has no route.
+
+** Instance-local registration
+
+Boot owns one runtime registry per application instance. The assembly process
+adds a service only after its specification and configuration are validated.
+Lifecycle state changes are recorded against that instance and shutdown walks
+the successfully owned entries in reverse startup order.
+
+Packages may define immutable constants or pure profile factories. They must not
+provide load-time forms that push constructors, routes, migrations, or workers
+into a mutable global list. Tests must be able to construct two application
+instances with different activation plans in one Lisp image without registry
+leakage.
+
+The exact transition states and partial-start cleanup rules belong to ADR 0007.
+This ADR fixes the ownership and non-global nature of the registry.
+
+** Internal identity versus public capability
+
+Runtime configuration and diagnostics may use internal identifiers such as
+=akaibu=. Those identifiers select compiled implementations; they are not public
+route names.
+
+The application separately binds public capability mounts to enabled route
+providers. For example:
+
+#+begin_example
+compiled system:  kcs-konbini.service.akaibu/http
+internal id:      akaibu
+public capability: archives
+public mount:     /api/v1/archives
+#+end_example
+
+Changing the internal implementation must not implicitly rename the public
+capability or mount. The build profile determines availability of the provider;
+the API configuration determines where it is exposed.
+
+* Test systems and aggregation
+
+Each primary system with tests defines a =/tests= secondary system. The primary
+system arranges its ASDF =test-op= to invoke that test system. A test operation
+signals failure to ASDF and the process; printing a failing summary with exit
+status zero is not acceptable.
+
+=kcs-konbini/tests= aggregates the product test systems and structural checks.
+The root =kcs-konbini= test operation invokes it. Focused Make targets accept
+allowlisted or safely passed system names without constructing arbitrary Lisp
+forms.
+
+The shared concise FiveAM reporter must count both =TEST-PASSED= and
+=FOR-ALL-TEST-PASSED= results. Full and focused verbose modes remain available
+for diagnosis.
+
+Tests do not rely on another suite having already loaded packages or mutated
+globals. Each primary service test system must be runnable in a fresh sealed SBCL
+process without loading =kcs-konbini.app=.
+
+* Make and developer entry points
+
+The initial Make interface will include at least:
+
+- =make help=: list supported targets and important variables;
+- =make doctor=: verify required local tools and versions;
+- =make deps=: restore the ignored =ocicl/= tree from =ocicl.csv=;
+- =make test=: run the concise product suite;
+- =make test-verbose=: run the verbose product suite;
+- =make test-system SYSTEM=...=: run a focused ASDF test operation;
+- =make repl PROFILE=full=: start an interactive sealed image for a profile;
+- =make build PROFILE=full=: build a standalone artifact;
+- =make verify-sealed=: prove dependency resolution stays within allowed roots;
+  and
+- =make check=: run the repository's required static and test gates.
+
+Exact target spelling may expand during implementation, but all Lisp-bearing
+targets must flow through the canonical sealed wrapper. CI and container builds
+invoke the same targets rather than reproduce their logic independently.
+
+* Enforcement and verification
+
+This decision is not implemented until automated checks establish all of the
+following:
+
+** Layout and naming checks
+
+- Every project =.asd= basename matches a primary system it defines.
+- Every slash-qualified system is defined in its primary system's =.asd= file.
+- Every primary project system lives under the owner implied by its name.
+- No ASDF component escapes the directory of its owning primary system.
+- Root aggregation systems contain no domain source.
+- Package names and exports follow the ownership convention.
+
+** Dependency-boundary checks
+
+- Every service primary and =/http= system loads independently under the seal.
+- No service system depends on a sibling service system.
+- No shared library depends on an application or service system.
+- Every declared dependency resolves to =ocicl/=, an allowed repository root,
+  or an explicitly allowed SBCL-provided system.
+- Project-prefixed systems never resolve from =ocicl/= or a host checkout.
+
+** Seal checks
+
+- A clean checkout can restore dependencies from the committed lock and load the
+  root system.
+- A deliberately unvendored dependency fails even when a matching host system is
+  installed.
+- Child SBCL processes inherit the same closed registry.
+- A negative rehearsal proves =verify-sealed= itself fails when an unexpected
+  source root is introduced.
+- Quicklisp initialization is neither needed nor reachable through supported
+  entry points.
+
+** Load-side-effect checks
+
+- Loading a service primary opens no database or listener and starts no thread.
+- Loading a service =/http= system does not mutate a router.
+- Loading a profile does not populate a mutable global service registry.
+- Fresh application instances can use different activation plans without state
+  crossing between them.
+
+** Profile and activation checks
+
+- The profile's ASDF dependency closure contains every constructor and route
+  provider named by its profile value.
+- Every compiled provider is intentionally represented or explicitly marked as
+  build-only infrastructure.
+- Unknown runtime service identifiers fail boot.
+- Disabling a required service fails boot.
+- Enabling a service absent from the profile fails boot.
+- A disabled optional service opens no database, starts no worker, and registers
+  no route.
+- Artifact diagnostics report the profile actually built.
+
+** Standalone checks
+
+- The =full= executable boots without the repository source or =ocicl/= tree.
+- Boot does not invoke ASDF discovery or compile Lisp source.
+- Startup failure exits nonzero after bounded cleanup.
+- The artifact responds to version and profile diagnostics without external
+  source metadata.
+
+Checks should inspect ASDF objects and package metadata where possible. Text
+searches are useful guards but are not the sole evidence for semantic dependency
+or load behavior.
+
+* Migration sequence
+
+The platform spine should implement this decision before domain code is copied:
+
+1. Add the root, application, service, and initial library system skeletons with
+   ownership-correct package definitions.
+2. Add the single ocicl lock, ignored vendor tree, and sealed SBCL wrapper.
+3. Watch seal and dependency checks fail against deliberate leaks, then pass.
+4. Add empty but executable profile composition with fake service providers.
+5. Watch activation checks reject unknown, absent, and required-service changes.
+6. Build a source-independent =full= smoke executable before migrating a real
+   service.
+7. Move predecessor behavior into the owning system in characterization-backed
+   slices; do not retain pathname links into predecessor repositories.
+
+Temporary legacy remote adapters are ordinary compiled providers. If a profile
+contains one, it names that adapter explicitly; it is not discovered from the
+legacy checkout at runtime.
+
+* Consequences
+
+** Positive
+
+- Paths, system names, and packages make ownership visible.
+- Every service can load and test without the full application.
+- Build artifacts have a reproducible, reviewable dependency closure.
+- The production executable needs no runtime Lisp source discovery.
+- Runtime disabling avoids creating hidden pools, migrations, routes, or workers.
+- Explicit profile data makes startup order and availability policy inspectable.
+- Instance-local registration avoids load-order bugs and cross-test pollution.
+- Internal renames and implementation replacement do not force public path
+  changes.
+- Standalone extraction reuses service and HTTP facets instead of forking code.
+
+** Negative
+
+- A monorepo source registry needs more explicit roots than the predecessor
+  single-system repositories.
+- One lockfile means a dependency upgrade must satisfy the whole product graph.
+- Each useful facet adds an ASDF definition and corresponding verification.
+- Different build profiles produce different artifacts and require their own
+  boot evidence.
+- Runtime enablement cannot shrink the executable; disabled compiled code remains
+  present.
+- Adding or replacing a compiled provider requires a rebuild and redeployment.
+
+** Neutral trade-offs
+
+- =full= is initially the only application profile; the architecture permits but
+  does not speculate about more combinations.
+- Internal service identifiers are operator-visible but remain absent from the
+  public URL contract.
+- One service may contain several packages and files without becoming several
+  independently versioned systems.
+
+* Alternatives considered
+
+** One root ASDF file defining every primary system
+
+Rejected. It would make the repository root a central edit point for every
+service and weaken directory ownership. Root aggregation is useful, but each
+owner keeps its primary definition beside its source.
+
+** One ASDF system for the entire product
+
+Rejected by ADR 0001. It would hide dependencies and prevent independent service
+loading and testing.
+
+** One ASDF system per package or source file
+
+Rejected. It confuses compilation granularity with architectural ownership and
+creates a graph too noisy to review or enforce.
+
+** Dotted primary systems for every facet
+
+Rejected. Names such as =kcs-konbini.service.akaibu.http= would cause each facet
+to appear as a separate primary family. Slash-qualified systems express ASDF's
+actual ownership relationship and keep definitions colocated.
+
+** Runtime ASDF loading selected by environment variables
+
+Rejected. It makes production behavior depend on source availability, compiler
+state, registry contents, and unchecked strings. It is incompatible with a
+closed source-free artifact.
+
+** Environment-dependent =.asd= definitions
+
+Rejected. Reader conditionals or environment probes that change =:depends-on=
+during discovery make the graph non-reproducible and difficult to inspect.
+Profile choice selects a named static system before the image is built.
+
+** Load-time self-registration
+
+Rejected. Pushing constructors or routes into global tables from =eval-when= or
+top-level forms makes load order authoritative, pollutes test images, complicates
+reload, and hides the selected composition.
+
+** One recursive source-registry tree at the repository root
+
+Rejected. It would rescan =ocicl/= through the project root and treat unrelated
+future directories as implicit system roots. Explicit collection trees state the
+intended discovery boundary.
+
+** Inherited ASDF configuration with project paths added
+
+Rejected. An undeclared dependency could resolve from Quicklisp, Guix, or another
+checkout on a developer machine while failing or resolving differently in CI.
+
+** One dependency lock per service
+
+Rejected for the monolith. A single SBCL image cannot safely pretend it has
+independent versions of the same global package and system names. Standalone
+deployment may be built from a smaller system closure, but it still uses the
+repository lock.
+
+** Runtime enablement by constructing everything and hiding routes
+
+Rejected. Hidden routes do not disable database migrations, pools, clients, or
+workers. Disabled means the component is not constructed or started.
+
+* Acceptance criteria for this decision
+
+This ADR may move from Proposed to Accepted when the following statements are
+agreed:
+
+1. Primary systems correspond to application, service, and shared-library owners.
+2. Dotted names identify primary ownership; slash names identify owner facets.
+3. The stated repository layout and system families are suitable for Phase 1.
+4. Service primary-system loading is side-effect free and independent of the
+   Konbini application.
+5. The HTTP facet supplies relative routes and never owns the monolith listener.
+6. One sealed SBCL wrapper and one ocicl lock govern all supported Lisp entry
+   points.
+7. The source registry contains only the explicit ocicl and repository roots and
+   ignores inherited configuration.
+8. =full= is the initial static production profile and includes all four service
+   HTTP providers.
+9. Runtime enablement is limited to compiled-in services and cannot cause ASDF
+   discovery or loading.
+10. Runtime registration is explicit, instance-local, and free of load-time
+    self-registration.
+11. Disabled services are not constructed, migrated, started, routed, or required
+    for readiness.
+12. Internal service and system names do not determine public capability mounts.
+13. The enforcement checks are included in the Phase 1 implementation plan.
+
+* Deferred decisions
+
+This ADR deliberately does not settle:
+
+- public capability names, mount sources, normalization, aliases, API version
+  rules, or disabled-route responses: ADR 0003;
+- Koseki credentials, sessions, permissions, environment-variable vocabulary,
+  and internal identity assertions: ADR 0004;
+- SQLite driver, pool implementation, pragmas, migrations, and boot locking:
+  ADR 0005;
+- exact lifecycle generic functions, state transitions, startup dependency
+  ordering, readiness policy, and shutdown deadlines: ADR 0007;
+- OpenAPI fragment loading and composition details: ADR 0008;
+- release versioning across root, application, service, and library systems;
+- deployment-specific native library packaging; and
+- additional application build profiles without a demonstrated deployment need.
+
+* Follow-up
+
+After accepting this record:
+
+1. Write ADR 0003 for application-owned capability mounts and wire conventions.
+2. Write ADR 0004 before fixing runtime configuration names for identity.
+3. Turn the enforcement section into failing Phase 1 tests before scaffolding the
+   complete source tree.
+4. Implement the sealed wrapper by adapting the proven predecessor pattern to the
+   four explicit repository roots.
+5. Build and boot a minimal source-independent =full= image with fake providers
+   before migrating domain implementations.
