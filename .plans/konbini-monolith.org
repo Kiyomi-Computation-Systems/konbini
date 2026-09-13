@@ -1,0 +1,103 @@
+* Konbini Refactor Project
+** Goals
+- Move to Kiyomi Computation Systems repo and copyright.
+- Refactor Konbini, Shimbun, and Akaibu into a "monolith" of lisp systems (ASDF).
+- Update and fix a lot of small things along the way.
+
+*** Why Move to KCS?
+The main goal is to eventually open source this under KCS. We'll keep a BSD 3-Clause license and transfer copyright to KCS.
+
+*** Why a monolith?
+While I learned a lot from the microservices approach, it adds a ton of complexity. Also spends a lot of time building GHCR images for use in Docker for each component. That doesn't mean we can't be modular though. We will assemble this in a single repo as a collection of ASDF systems. Configuration will determine which systems are registered and built into a production binary. This allows flexibility in the future.
+
+*** Why updates?
+The existing services (Konbini, Shimbun, Akaibu) have some rough edges in their APIs that we have an opportunity to address. We can improve consistency.
+
+** Architecture notes
+
+*** Modularity
+- Konbini becomes a collection of services which get registered and compiled based on configuration.
+- Every service is an independently loadable ASDF system.
+- Shared code moved into small libraries. Services don't ever reach into each other's source tree.
+- Shimbun and Akaibu become services.
+- Weather features move into a Tenki service.
+- User accounts move into a Koseki service.
+- Each service should have its own config, DB ownership, migrations, health endpoint. Sharing a DB schema between services quietly couples them together.
+  - Each service manages its own SQLite DB files.
+  - We move common DB handling code into a shared library.
+  - Question: should we have shared code for handling migrations so its consistent?
+- We want to start as a configurable monolith now, but be able to break services out into their own containers with minimal work later.
+- Services should export their own endpoint handlers alongside an openapi.yaml spec. The handlers are composed together at the top level namespaced under service routes (ex: =/akaibu/bookmarks=, =/shimbun/feeds=)
+
+Example:
+
+#+begin_src
+  konbini/
+    services/
+      akaibu/
+        akaibu.asd
+        openapi.yaml
+        src/
+        tests/
+      koseki/
+        koseki.asd
+        openapi.yaml
+        src/
+        tests/
+      shimbun/
+        shimbun.asd
+        openapi.yaml
+        src/
+        tests/
+      tenki/
+        tenki.asd
+        openapi.yaml
+        src/
+        tests/
+      ...
+    libraries
+      app-core/
+        app-core.asd
+        src/
+        tests/
+      ...
+    ops/
+      compose.yaml
+#+end_src
+
+*** Konbini
+- Becomes a high level application which glues services together into an application.
+- Weather features (OpenWeatherMap) are moved to a new service: Tenki.
+- User account management is moved to a new service: Koseki.
+- Remains a JSON API, however will need some public and private endpoints.
+- Is always the front door. Even if other services (ex: Akaibu, Shimbun) break out into their own standalone containers Konbini remains the front-line API on the web. Requests to downstream services can carry api key (hashed account ID) information in headers for resolution. Downstream services are not exposed to the net.
+
+*** Akaibu (bookmarks)
+- We can remove the account handling code and switch to accepting account IDs for user segmentation in the DB.
+
+*** Koseki (user management)
+- Switch to a full blown username/password system to handle multiple user accounts.
+- Every user account gets an API key (hash of id, username, salt, etc)
+- Need to add some basic permission groups (admin, user, demo)
+- Question: We want to use sessions and proper-session handling in request/responses. Is that a shared library?
+- Question: Is Koseki a service or shared library (or both?)
+
+*** Shimbun (rss feeds)
+- Question: do we keep one DB file for all feeds or create separate DB files per user?
+  - if we keep one DB file can we dedupe feeds / articles?
+- Add search for news items.
+
+*** Tenki (weather)
+- Move weather information into its own DB segmented by user account.
+
+*** Libraries
+- uuidv7: extract https://github.com/DarrenN/akaibu/blob/main/src/uuid.lisp into a shared lib.
+- config: standardize https://github.com/DarrenN/shimbun/blob/main/src/config.lisp and https://github.com/DarrenN/akaibu/blob/main/src/config.lisp into a common shared lib for consistency.
+- json: standardize on jzon, extract https://github.com/DarrenN/akaibu/blob/main/src/json.lisp and https://github.com/DarrenN/shimbun/blob/main/src/json.lisp into a common set of utilities.
+- http: ningle/clack basics, plus CORS middleware
+- Logging: We should have a common logger and format library in place. Logs should always be structured (JSON). log4cl?
+- Question: Shimbun and Akaibu have their own DB request-path SQLite connection pool. Can we standardize this on a common library? (ex: https://github.com/DarrenN/akaibu/blob/main/src/store.lisp, https://github.com/DarrenN/shimbun/blob/main/src/pool.lisp)
+  - Also, DB connections should be consistent so we can enforce uniform pragmas across services.
+- Question: Shimbun and Akaibu has slightly different migration strategies. Can we standardize this on a common library?
+- Question: Shimbun and Akaibu both manage threads to handle schedules and workers. Can we standardize this on a common library?
+- Question: Should user handling / sessions be moved into a common library? Or should we explicitly hand service methods/functions user information from the request/response boundary? Feel like this might need to be middleware at the request/response boundary, so a library makes sense?
