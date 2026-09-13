@@ -27,7 +27,11 @@ The existing services (Konbini, Shimbun, Akaibu) have some rough edges in their 
   - We move common DB handling code into a shared library.
   - Question: should we have shared code for handling migrations so its consistent?
 - We want to start as a configurable monolith now, but be able to break services out into their own containers with minimal work later.
-- Services should export their own endpoint handlers alongside an openapi.yaml spec. The handlers are composed together at the top level namespaced under service routes (ex: =/akaibu/bookmarks=, =/shimbun/feeds=)
+- Services should export relative endpoint handlers alongside an openapi.yaml spec.
+  The application assigns each public capability a configurable, versioned mount
+  which is independent of the internal service name. For example, Akaibu may
+  provide =/api/v1/archives/bookmarks= without exposing =akaibu= in the URL. This
+  lets the implementation behind a stable public mount be replaced later.
 
 Example:
 

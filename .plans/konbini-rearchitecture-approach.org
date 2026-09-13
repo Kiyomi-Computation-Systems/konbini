@@ -20,14 +20,16 @@ standalone SBCL executable and one container, while preserving boundaries that
 allow an individual service to be built and deployed separately later.
 
 The migration will not preserve the existing unversioned public API. The new
-canonical API will be explicitly versioned and namespaced by service:
+canonical API will be explicitly versioned and mounted beneath public capability
+namespaces chosen by the application. A public namespace is not derived from the
+internal service or ASDF system name. For example:
 
 #+begin_example
-/api/v1/koseki/...
-/api/v1/akaibu/...
-/api/v1/shimbun/...
-/api/v1/tenki/...
+internal Akaibu service -> public /api/v1/archives/...
 #+end_example
+
+This indirection lets Konbini replace, rename, split, or combine service
+implementations without forcing the public URL to reveal or track those changes.
 
 The old projects remain valuable as behavioral and operational references, not as
 an API-compatibility constraint. Characterization tests will preserve domain
@@ -66,7 +68,8 @@ discarding this operational hardening.
   provenance trail.
 - A modular monolith made of independently loadable and testable ASDF systems.
 - One public HTTP front door owned by the Konbini application.
-- A versioned, service-namespaced JSON API with public and private routes.
+- A versioned JSON API with application-owned public capability namespaces.
+- Public paths that remain independent of internal service and ASDF names.
 - Explicit account, session, API-key, and permission ownership in Koseki.
 - Explicit service ownership of configuration, data, migrations, workers, and
   health state.
@@ -162,11 +165,11 @@ Konbini HTTP shell
   |- request id / logging / error mapping / CORS
   |- Koseki-backed authentication and authorization
   |- request-context construction
-  `- service route registry
-       |- /api/v1/koseki  -> Koseki local or remote adapter
-       |- /api/v1/akaibu  -> Akaibu local or remote adapter
-       |- /api/v1/shimbun -> Shimbun local or remote adapter
-       `- /api/v1/tenki   -> Tenki local or remote adapter
+  `- public mount table and route registry
+       |- configured public mount -> Koseki local or remote adapter
+       |- /api/v1/archives         -> Akaibu local or remote adapter
+       |- configured public mount -> Shimbun local or remote adapter
+       `- configured public mount -> Tenki local or remote adapter
 
 Each service instance
   |- application operations
@@ -261,21 +264,31 @@ not grow into one global structure containing every service's settings.
 
 ** Canonical route layout
 
-The new public contract is versioned and namespaced:
+The new public contract is versioned and grouped under capability-oriented
+mounts. The application binds each stable public mount to a route provider backed
+by the selected local or remote implementation. The service identity, ASDF name,
+package name, public API name, and URL prefix are separate concepts.
+
+For example, Akaibu may provide the implementation behind an =archives= API:
 
 #+begin_example
-GET  /api/v1/akaibu/bookmarks
-GET  /api/v1/shimbun/feeds
-GET  /api/v1/shimbun/articles
-GET  /api/v1/tenki/cities
-GET  /api/v1/tenki/weather/:city-id
-POST /api/v1/koseki/sessions
-GET  /api/v1/koseki/account
+GET  /api/v1/archives/bookmarks
+GET  /api/v1/archives/bookmarks/:id
+GET  /api/v1/archives/tags
 #+end_example
 
-Namespacing avoids collisions such as Shimbun tags versus Akaibu tags and makes
-service ownership visible at the public boundary. Versioning gives later
-contract changes an explicit migration path.
+The =archives= name is a public product capability, not the implementation name.
+A future route provider can replace the Akaibu-backed provider without changing
+the path.
+Namespacing also avoids collisions such as two capabilities exposing resources
+called =tags=. Versioning gives later contract changes an explicit migration
+path.
+
+The initial architecture should use one canonical mount per public capability.
+Aliases and multiple mounts are not required. Mounts must be normalized and
+validated before the listener starts: they must be absolute, remain beneath the
+configured API version root, avoid reserved health paths and route parameters,
+and be unique after normalization.
 
 Trailing-slash and naming conventions, envelope shapes, pagination, error
 objects, timestamps, identifiers, and JSON null/false behavior must be decided
@@ -284,15 +297,18 @@ once and checked across every service.
 ** Route ownership
 
 Services register relative routes beneath a prefix supplied by the application.
-Konbini owns the listener and middleware stack. A standalone adapter can mount
-the same service routes beneath the same canonical prefix, keeping HTTP behavior
+Konbini owns the listener, middleware stack, and public mount table. A service
+must not infer a prefix from its own name. A standalone adapter can mount the
+same service routes beneath a deployment-selected prefix, keeping HTTP behavior
 consistent without making HTTP the in-process abstraction.
 
 ** OpenAPI ownership and composition
 
-Each service owns an OpenAPI document for its namespaced routes. The application
-publishes a composed specification for the complete enabled API. Automated checks
-must verify:
+Each service owns an OpenAPI fragment whose paths are relative to its public
+mount. The application applies the mount table and publishes a composed
+specification for the complete enabled API. This ensures the served document
+matches deployment configuration even when the public prefix differs from the
+implementation name. Automated checks must verify:
 
 - every registered public route has an OpenAPI operation;
 - every OpenAPI operation has a registered route;
@@ -578,14 +594,17 @@ Purpose: prove the modular-monolith mechanics before migrating domain code.
 Exit: architecture mechanics work end to end without depending on migrated
 business logic.
 
-** Phase 2: namespaced front door
+** Phase 2: capability-mounted front door
 
 Purpose: establish the new API boundary.
 
 - Implement the common middleware and request context.
-- Register =/api/v1/<service>/...= routes through service registrars.
+- Define and validate the application-owned bindings from stable public mounts
+  to route providers.
+- Register relative service routes beneath those mounts without deriving a path
+  from a service or ASDF name.
 - Establish the common JSON, error, pagination, identifier, and time formats.
-- Publish a mechanically composed OpenAPI document.
+- Publish a mechanically composed OpenAPI document after applying the mount map.
 - Where useful, translate new requests to legacy remote HTTP adapters during
   migration. Old public routes are not exposed as compatibility aliases.
 
@@ -691,6 +710,7 @@ the same architectural choices again.
 - Starting request or worker threads before migrations and pools are ready.
 - Editing an applied migration or mutating a legacy production database in place.
 - Duplicating OpenAPI documents until routes and documentation drift.
+- Coupling a public URL to an internal service, system, or package name.
 - Carrying remote-only circuit breakers and JSON serialization into local calls.
 - Attempting runtime ASDF discovery in a source-free standalone image.
 
