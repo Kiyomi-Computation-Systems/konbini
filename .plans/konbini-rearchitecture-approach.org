@@ -325,7 +325,7 @@ maintained as an independent handwritten copy.
 Konbini owns process-level endpoints:
 
 #+begin_example
-GET /health/live
+GET /health
 GET /health/ready
 #+end_example
 

@@ -1,0 +1,1328 @@
+#+title: ADR 0003: API Namespaces and Wire Conventions
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-13
+#+startup: overview
+
+* Status
+
+Proposed.
+
+This record is ready for design review. It becomes Accepted only after the
+default capability mounts, URI rules, success and error shapes, pagination, and
+HTTP semantics are approved. It builds on the application/service boundary in
+ADR 0001 and the static-provider model in ADR 0002.
+
+* Decision
+
+Konbini will expose one application-owned HTTP API beneath the major-version
+root =/api/v1=. Public resources are grouped beneath configurable capability
+mounts. Mount names describe product capabilities and never derive from a
+service, package, ASDF system, database, or deployment name.
+
+The initial default mount table is:
+
+| Capability | Default public mount | Initial provider |
+|------------+----------------------+------------------|
+| Accounts | =/api/v1/accounts= | Koseki |
+| Archives | =/api/v1/archives= | Akaibu |
+| Reader | =/api/v1/reader= | Shimbun |
+| Weather | =/api/v1/weather= | Tenki |
+| Administration | =/api/v1/admin= | Konbini application |
+
+The application may configure a different canonical mount for a capability. For
+example, the Akaibu implementation is compiled as
+=kcs-konbini.service.akaibu/http= and has the internal identifier =akaibu=, but
+its public provider is mounted at =/api/v1/archives=. Replacing Akaibu behind the
+=archives= capability does not change that path.
+
+Each enabled route provider supplies mount-relative routes. The application
+validates and composes those routes with its mount table before starting the
+listener. Route registration has no load-time side effect and routing behavior
+does not depend on provider registration order.
+
+Successful JSON responses contain the resource or operation result directly.
+They do not carry a universal =status= or =data= wrapper. Collection responses
+use one cursor-pagination envelope. Errors use RFC 9457 Problem Details with a
+small stable Konbini error-code extension. Public JSON names use =snake_case=.
+
+The API uses HTTP method and status semantics deliberately. Unsafe work never
+occurs through =GET=. Creation returns =201= and a =Location= header, accepted
+asynchronous work returns =202= with an operation representation, and successful
+deletion returns =204= without a body. Mutable resource writes use strong ETags
+and =If-Match= preconditions to prevent silent lost updates.
+
+The predecessor APIs are behavioral evidence, not compatibility constraints.
+Their unversioned paths, service-named paths, trailing-slash aliases, mixed
+envelopes, mixed key casing, offset pagination, and pass-through errors will not
+be reproduced as aliases in the new API.
+
+* Context
+
+The predecessor surface contains useful domain behavior but no single wire
+contract:
+
+- Akaibu exposes unversioned routes such as =/bookmarks/= and =/tags/= with
+  significant trailing slashes. It authenticates through =X-Auth-Token=, uses
+  =snake_case=, emits a flat =status= envelope, and has a useful keyset cursor
+  for bookmark listing.
+- Shimbun prepends an arbitrary =ROUTE_PREFIX= to routes such as =/feeds= and
+  =/articles=. It uses offset pagination, camelCase response members, several
+  incompatible error shapes, and performs the unsafe fetch action through
+  =GET /feeds/{id}/fetch=.
+- Konbini exposes Shimbun resources directly below =/api= and Akaibu resources
+  below =/api/akaibu=. It passes some upstream bodies and statuses through,
+  creates other responses itself, and can disclose internal service names in
+  degradation headers.
+- Health paths and JSON media types are broadly similar, but status bodies and
+  readiness errors differ.
+- Numeric identifiers, UUIDv7 strings, field names, timestamps, empty
+  collections, pagination metadata, and error codes vary by source service.
+
+Combining these APIs by concatenating route tables would make the monolith's
+public contract reflect its implementation topology. It would also preserve
+inconsistencies that clients would need to understand forever.
+
+ADR 0001 instead makes Konbini the public HTTP shell and gives services relative
+route sets. ADR 0002 makes route providers explicit members of a build profile
+without global self-registration. This record defines the stable boundary those
+providers must satisfy.
+
+* Decision drivers
+
+- Keep public capability names independent of implementation names.
+- Give clients one predictable HTTP and JSON contract across all capabilities.
+- Make a provider swap invisible unless product behavior actually changes.
+- Prevent route collisions and order-dependent dispatch before the listener
+  starts.
+- Use HTTP semantics that clients, proxies, caches, and observability tools can
+  understand.
+- Provide machine-stable errors without revealing Common Lisp conditions or
+  internal topology.
+- Prefer pagination that remains efficient as service-owned datasets grow.
+- Prevent silent lost updates between browsers, devices, and background work.
+- Make breaking changes visible through major API versions.
+- Permit non-JSON representations such as OPML without weakening JSON and error
+  consistency.
+- Generate a truthful composed OpenAPI contract from owner-supplied fragments.
+
+* Terms
+
+** API version root
+
+The API version root is the application-owned prefix that identifies one major
+wire contract. The first root is =/api/v1=. It is not a service route and is not
+configurable independently per provider.
+
+** Capability
+
+A capability is a stable public product area such as =archives= or =reader=. It
+has an application-owned identifier, one canonical public mount, and one route
+provider in a running application.
+
+A capability identifier is not a service identifier. The initial =archives=
+provider happens to be Akaibu; the relationship is a composition binding.
+
+** Public mount
+
+A public mount is the normalized absolute path assigned to a capability, such as
+=/api/v1/archives=. It is configuration owned by the application. It contains no
+route parameters and has no trailing slash.
+
+** Route provider
+
+A route provider is an HTTP adapter factory supplied by a compiled-in
+implementation. It describes mount-relative method/template operations and
+builds handlers over an explicitly constructed service or remote adapter.
+
+** Mount-relative route
+
+A mount-relative route begins with a slash but does not contain the API version
+or capability mount. For example, the archives provider supplies =/bookmarks=;
+the application composes it into =/api/v1/archives/bookmarks=.
+
+** Wire contract
+
+The wire contract consists of the HTTP method, canonical URI, query parameters,
+headers, media types, status codes, and representation schemas visible to a
+client. A local provider and a remote provider for the same capability implement
+the same wire contract.
+
+* Public surface ownership
+
+** API and operational planes
+
+Business and administration APIs live below =/api/v1=. Process probes do not:
+
+#+begin_example
+GET /health
+GET /health/ready
+#+end_example
+
+The application owns these operational routes and reserves =/health= and all
+descendants. Services contribute structured health observations; they do not
+register public service-specific health routes in the monolith.
+
+ADR 0007 owns the exact liveness, readiness, disclosure, and aggregation
+semantics. This ADR fixes only the path ownership and keeps operational probes
+outside the versioned business API.
+
+The application also reserves =/metrics= and all descendants for a possible
+operator-only metrics endpoint. Reserving a path does not require exposing it.
+
+** Initial default mounts
+
+The full profile uses these default bindings:
+
+#+begin_example
+:accounts -> /api/v1/accounts -> Koseki route provider
+:archives -> /api/v1/archives -> Akaibu route provider
+:reader   -> /api/v1/reader   -> Shimbun route provider
+:weather  -> /api/v1/weather  -> Tenki route provider
+:admin    -> /api/v1/admin    -> Konbini application routes
+#+end_example
+
+These public names are intentionally not a transliteration of all four service
+names. In particular, =akaibu= and =shimbun= do not appear in the default API.
+
+Representative composed routes are:
+
+#+begin_example
+GET  /api/v1/accounts/me
+GET  /api/v1/archives/bookmarks
+GET  /api/v1/archives/bookmarks/{bookmark_id}
+GET  /api/v1/archives/tags
+GET  /api/v1/reader/feeds
+GET  /api/v1/reader/articles
+GET  /api/v1/weather/cities
+GET  /api/v1/weather/cities/{city_id}/forecast
+#+end_example
+
+These examples establish composition and naming, not the complete initial
+resource inventory. Capability OpenAPI fragments will decide the endpoint set.
+
+** Mount configuration
+
+The application configuration supplies one mount per enabled capability. It may
+retain the profile default or replace it with another canonical path below the
+same API version root. Environment-variable spelling and configuration-file
+syntax are deferred to the platform configuration plan.
+
+Mount configuration changes public addresses. It is supported so deployments
+can choose product terminology and implementations can be replaced, but it is
+not operationally invisible. A deployed mount is documented, tested, and kept
+stable for the lifetime of that deployment's =v1= contract.
+
+A capability has exactly one canonical mount. The application does not create
+automatic aliases from:
+
+- the service identifier;
+- the ASDF system or package name;
+- the profile identifier;
+- an earlier repository's route prefix; or
+- a previous configured mount.
+
+An intentional compatibility alias would require a separate decision with an
+owner, deprecation date, collision analysis, and OpenAPI representation. No such
+alias is required for the initial migration.
+
+** Mount validation
+
+Before constructing the public router, every configured mount must satisfy all
+of the following:
+
+1. It is a non-empty absolute path encoded as ASCII.
+2. It begins with the complete segment prefix =/api/v1/=.
+3. It has no trailing slash, query, fragment, percent escape, backslash, empty
+   segment, =.= segment, or =..= segment.
+4. Every segment uses lowercase ASCII letters, digits, and internal hyphens.
+5. It contains no route parameter, wildcard, or router-specific syntax.
+6. It is not the version root itself.
+7. It is unique after normalization.
+8. It is neither equal to nor a segment-prefix ancestor or descendant of
+   another capability mount.
+9. Its capability is enabled and supplied by exactly one provider.
+
+Configuration supplies canonical input rather than relying on a lossy
+normalization step. A value that would need case folding, slash removal,
+percent-decoding, or dot-segment resolution is rejected at boot.
+
+Overlapping mounts are rejected even if the currently known operations do not
+collide. This preserves the capability's complete subordinate namespace and
+prevents a later route addition from changing dispatch ownership.
+
+** Provider route validation
+
+Every route provider returns an immutable route manifest before handlers are
+installed. Each operation declares at least:
+
+- its HTTP method;
+- its mount-relative path template;
+- its globally unique public operation identifier;
+- its handler factory;
+- its authentication and permission policy identifier;
+- its request and response contract reference; and
+- whether it is a normal, administration, or non-JSON operation.
+
+A provider route must:
+
+- begin with one slash and have no trailing slash;
+- omit the API version and public mount;
+- use lowercase kebab-case literal segments;
+- use descriptive =snake_case= parameter names;
+- contain no query or fragment text;
+- contain no catch-all wildcard unless separately approved; and
+- satisfy the URI and method rules in this record.
+
+The service implementation does not receive or inspect its public mount while
+defining its manifest. The application applies the mount in one composition
+step. At handler construction, the application supplies a capability URL
+builder for canonical =Location= and link values, so providers never reconstruct
+public paths from internal names or untrusted forwarding headers.
+
+** Route composition and collision detection
+
+The application composes =mount + relative-template= into a canonical route
+table before it starts the listener. It rejects:
+
+- duplicate method/template pairs;
+- templates that are structurally ambiguous after parameter names are ignored;
+- a parameter template that can shadow a literal route for the same method;
+- duplicate public operation identifiers;
+- explicit =HEAD= operations inconsistent with their =GET= operation;
+- provider-defined =OPTIONS= handlers;
+- routes outside the provider's assigned mount; and
+- normal capability routes beneath the administration mount.
+
+The router is constructed from the validated table. Literal-versus-parameter
+behavior must not depend on whether =/bookmarks/delta= was registered before
+=/bookmarks/{bookmark_id}=.
+
+The composed table is immutable for the process lifetime. Enabling, disabling,
+or remounting a capability requires restart, as established by ADR 0002.
+
+** Disabled and absent capabilities
+
+A disabled capability contributes no public routes or OpenAPI paths. Requests to
+its otherwise configured mount therefore receive the same =404= Problem Details
+response as any unknown route. They do not receive a service-named =503= and do
+not reveal whether an implementation was compiled into the executable.
+
+The administrative runtime view may report compiled, enabled, disabled, and
+unready state to an authorized operator. That representation uses capability
+names publicly and may include internal implementation details only under an
+explicit diagnostic permission.
+
+** Administration namespace
+
+Operational controls that are not ordinary user resources do not sit beside
+consumer routes merely because a predecessor service exposed them there.
+Examples include forcing retention, inspecting worker state, retrying dead work,
+or reporting migration state.
+
+Authorized administration APIs live below =/api/v1/admin= and use capability
+names when grouping is required:
+
+#+begin_example
+/api/v1/admin/archives/...
+/api/v1/admin/reader/...
+#+end_example
+
+The application owns the administration namespace, authentication boundary, and
+outer schemas. A service may contribute an administrative adapter, but it does
+not expose its internal package or service name automatically.
+
+* URI conventions
+
+** Canonical path grammar
+
+Literal path segments use lowercase kebab-case ASCII. Resource collections use
+plural nouns. Paths name resources or subordinate resources rather than Lisp
+functions.
+
+#+begin_example
+/api/v1/archives/bookmarks
+/api/v1/reader/feed-categories
+/api/v1/accounts/api-keys
+#+end_example
+
+Identifiers occupy their own segment. A mutable human name is not used as the
+primary identifier in a path when a stable resource identifier exists. For
+example, tag update and deletion use a tag identifier instead of embedding the
+tag's display name.
+
+Path matching is case-sensitive. Percent-decoding occurs once at the HTTP
+boundary. Invalid UTF-8, malformed escapes, encoded path separators, NUL, and
+control characters are rejected as a malformed request before routing.
+
+** Trailing slashes
+
+The canonical API has no trailing slash on collection or member paths. The
+application does not register both forms and does not redirect unsafe requests.
+A non-canonical trailing-slash request receives =404=.
+
+This removes router-specific redirect behavior, avoids method/body surprises,
+and gives every operation one cache and signature key.
+
+** Resource identifiers
+
+New externally addressable Konbini resources use canonical lowercase UUIDv7
+strings unless a domain-specific standard identifier is the resource's actual
+identity. UUIDs are opaque to clients even though UUIDv7 carries temporal
+ordering bits.
+
+#+begin_example
+01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7
+#+end_example
+
+Clients must not derive creation times, pagination, ownership, or authorization
+from identifier bits. An API adapter may map a predecessor integer key to a new
+stable public UUID during import. Database row identifiers do not cross the wire
+merely because they already exist.
+
+Identifiers are never reused. Missing, deleted, and another subject's resources
+are all represented as =404= when distinguishing them would leak ownership.
+
+** Query parameter names and values
+
+Query parameter names use =snake_case=. Parameters are allowlisted per operation;
+unknown parameters are validation errors rather than silently ignored typos.
+
+Common conventions are:
+
+- booleans are the lowercase strings =true= and =false=;
+- timestamps use the timestamp rules below;
+- a repeated parameter represents multiple filter values, for example
+  =tag=one&tag=two=;
+- each operation documents whether repeated filters use AND or OR semantics;
+- comma-separated pseudo-arrays are not used;
+- empty and missing values are distinct and validated explicitly;
+- sorting uses an allowlisted field with a leading minus for descending order,
+  such as =sort=-created_at=; and
+- the server adds a deterministic identifier tie-breaker to every non-unique
+  sort.
+
+Filter and sort semantics belong to the public capability contract, not to SQL
+column names. A provider may change persistence without changing them.
+
+** Actions and asynchronous operations
+
+Unsafe work never uses =GET=. The predecessor
+=GET /feeds/{id}/fetch= becomes a =POST= operation in the new contract.
+
+Prefer modeling a durable result as a subordinate resource. For example, a
+bookmark metadata refresh may be:
+
+#+begin_example
+POST /api/v1/archives/bookmarks/{bookmark_id}/metadata-refreshes
+#+end_example
+
+When an operation is genuinely a command without a natural resource, use an
+explicit =actions= segment and a kebab-case verb:
+
+#+begin_example
+POST /api/v1/reader/articles/actions/mark-read
+#+end_example
+
+Action routes are exceptions, not a replacement for normal resource methods.
+They document idempotency, authorization, synchronous/asynchronous behavior,
+and the affected resource.
+
+* HTTP method and status semantics
+
+** Methods
+
+| Method | Use |
+|--------+-----|
+| =GET= | Safe retrieval only; never initiates fetch, retention, import, or mutation |
+| =POST= | Create a resource, submit a command, or enqueue non-idempotent work |
+| =PUT= | Complete idempotent replacement at a known URI |
+| =PATCH= | Partial update using JSON Merge Patch |
+| =DELETE= | Idempotently request removal of the addressed resource |
+| =HEAD= | Application-supplied bodyless form of a documented =GET= |
+| =OPTIONS= | Application-supplied capability and CORS response |
+
+Providers do not invent custom methods. =GET= and =HEAD= handlers have no
+requested domain side effect. Incidental access logging and cache observation do
+not change their safety.
+
+** Successful statuses
+
+| Status | Contract |
+|--------+----------|
+| =200 OK= | Successful retrieval, replacement, patch, or synchronous action with a body |
+| =201 Created= | New durable resource; includes =Location= and its representation |
+| =202 Accepted= | Work accepted but incomplete; includes an operation representation |
+| =204 No Content= | Successful deletion or operation with intentionally no representation |
+| =304 Not Modified= | Conditional retrieval matched; contains no response body |
+
+=201= is not used for an upsert that returned an existing resource. If an API
+deliberately supports idempotent create-or-return behavior, its documented =200=
+and =201= branches remain distinguishable.
+
+=Location= uses the canonical origin-relative public path supplied by the
+application URL builder. It does not copy an internal provider URL or derive an
+origin from untrusted =Host= or forwarding headers.
+
+=202= does not claim completion. The response identifies an operation resource
+whose status can be retrieved, and =Location= points to that operation when it
+has a URI.
+
+A =204= response has no JSON body. Deletion does not return ad hoc
+={"deleted": true}= confirmation.
+
+** Client and server errors
+
+The application uses these shared mappings unless an operation documents a more
+specific problem type with the same HTTP semantics:
+
+| Status | Stable code | Meaning |
+|--------+-------------+---------|
+| =400= | =malformed_request= | Invalid JSON, duplicate keys, malformed URI encoding, or syntax |
+| =401= | =unauthorized= | Missing, invalid, or expired authentication |
+| =403= | =forbidden= | Authenticated subject lacks permission |
+| =404= | =not_found= | Route or visible resource does not exist |
+| =405= | =method_not_allowed= | Path exists but method is unsupported; include =Allow= |
+| =406= | =not_acceptable= | No supported response representation is acceptable |
+| =409= | =conflict= | Request conflicts with current durable state |
+| =412= | =precondition_failed= | Supplied resource validator is stale |
+| =413= | =payload_too_large= | Request exceeds the applicable body limit |
+| =415= | =unsupported_media_type= | Request media type is unsupported |
+| =422= | =validation_error= | Well-formed input violates the operation schema or rules |
+| =428= | =precondition_required= | Required =If-Match= validator is absent |
+| =429= | =rate_limited= | Subject or client exceeded a documented limit |
+| =500= | =internal_error= | Unexpected server failure |
+| =502= | =upstream_failure= | A required remote provider returned an invalid response |
+| =503= | =service_unavailable= | Required capacity or dependency is temporarily unavailable |
+
+=Retry-After= accompanies =429= and =503= when the application can provide a
+meaningful delay or date. It is not fabricated when no estimate exists.
+
+Domain conflicts may define narrower codes such as =duplicate_bookmark= or
+=feed_in_use=. The =type= URI is the primary problem identifier under RFC 9457;
+=code= is its required compact alias for Konbini clients and must map one-to-one
+with it. Clients never branch on the human title or detail.
+
+** Method errors and unknown paths
+
+If a canonical path exists for another method, the application returns =405=
+with an accurate =Allow= header. A path that does not exist, including a disabled
+capability path or trailing-slash variant, returns =404=.
+
+Authorization may intentionally collapse a resource lookup into =404= to avoid
+revealing another subject's resource. It must not turn a known route into =404=
+merely to avoid returning =401= for an unauthenticated request.
+
+* Media types and request parsing
+
+** JSON
+
+Normal request and success representations use UTF-8 JSON under:
+
+#+begin_example
+Content-Type: application/json
+#+end_example
+
+JSON responses use exactly =Content-Type: application/json=; RFC 8259 defines no
+=charset= parameter. JSON exchanged between networked systems is encoded as
+UTF-8. Clients should omit the parameter. The request parser may tolerate an
+explicit =charset=utf-8= for interoperability, but rejects any claimed non-UTF-8
+encoding.
+
+A request with a body must supply the media type required by the operation.
+Missing or incorrect media type receives =415=. A client whose =Accept= header
+excludes every documented success representation receives =406=.
+
+All request bodies have an application-level maximum and may have a smaller
+operation-specific maximum. The server enforces limits while reading rather than
+after allocating an unbounded body.
+
+** Merge Patch
+
+=PATCH= uses RFC 7396 JSON Merge Patch and requires:
+
+#+begin_example
+Content-Type: application/merge-patch+json
+#+end_example
+
+The patch is an object. An omitted member is unchanged. A =null= member removes
+or clears a field only when that field is nullable or clearable. Arrays replace
+the complete array; element-level array edits use a separate subordinate
+resource or action.
+
+Unknown or immutable members are validation errors. Authorization and invariant
+validation occur against the resulting candidate resource before the change is
+committed.
+
+** Non-JSON success representations
+
+An operation may explicitly document a non-JSON success type, such as
+=application/xml= for OPML export or import. Such an operation participates in
+normal content negotiation and body limits.
+
+Errors remain =application/problem+json=. A provider never relabels arbitrary
+upstream text, HTML, or malformed JSON as a successful documented media type.
+
+* JSON representation conventions
+
+** Member and enum naming
+
+Object member names use lowercase =snake_case=:
+
+#+begin_example
+created_at
+next_cursor
+failure_count
+#+end_example
+
+String enum values also use lowercase =snake_case=. Acronyms are treated as
+words: =api_key=, =opml_import=, and =html_content=.
+
+Public serialization does not depend on a Common Lisp symbol's package, print
+case, keyword syntax, or a database column name. Adapters map explicitly between
+domain values and wire values.
+
+** Successful resource shape
+
+A single-resource response is the resource object itself:
+
+#+begin_example
+{
+  "id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7",
+  "url": "https://example.com/article",
+  "title": "Example",
+  "created_at": "2026-09-13T14:25:31.482Z",
+  "updated_at": "2026-09-13T14:25:31.482Z",
+  "tags": []
+}
+#+end_example
+
+There is no universal =status: "ok"= member and no universal =data= member. An
+operation result may be an object with operation-specific fields, but it is
+described as a named schema rather than an untyped envelope.
+
+** Collections
+
+Every paginated JSON collection uses:
+
+#+begin_example
+{
+  "items": [
+    {
+      "id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7",
+      "title": "Example"
+    }
+  ],
+  "page": {
+    "limit": 50,
+    "next_cursor": "opaque-server-issued-token"
+  }
+}
+#+end_example
+
+At the end of the collection, =items= is =[]= and =next_cursor= is =null=. These
+members remain present. Empty arrays and objects serialize as =[]= and ={}=,
+never as =null= because a Lisp list happened to be empty.
+
+The common page object does not promise an exact total. Counting may be
+expensive, unstable during concurrent writes, or misleading for external search.
+An endpoint with a product requirement for a total exposes a separately
+documented count or an explicitly named optional estimate; it does not change
+the shared page schema casually.
+
+** Null and omission
+
+=null= means a meaningful known absence and is permitted only when the schema
+declares it. An empty collection is not null. An empty string is not a substitute
+for absence unless it is a valid domain value.
+
+Response schemas state required members explicitly. A server may add optional
+response members within the same major version, so clients must ignore unknown
+response members.
+
+Request schemas reject unknown members. This catches misspellings and prevents a
+client from believing the server honored a field it discarded. For create and
+replace, omission and defaults are documented per field. Merge Patch follows the
+omission/null rules above.
+
+** JSON parser behavior
+
+The request boundary rejects:
+
+- duplicate object member names;
+- malformed UTF-8 or JSON syntax;
+- non-finite numeric values;
+- numbers outside a field's documented range;
+- a scalar or array when the operation requires an object; and
+- excessive nesting, members, strings, arrays, or body bytes under configured
+  safety limits.
+
+Parsing produces a transport value that is validated before domain operations
+run. A database driver or Common Lisp type error is not the validation layer.
+
+** Timestamps and dates
+
+Timestamps are RFC 3339 strings. Responses use UTC, uppercase =T= and =Z=, and
+exactly three fractional-second digits:
+
+#+begin_example
+2026-09-13T14:25:31.482Z
+#+end_example
+
+Inputs may use a valid RFC 3339 numeric offset and are normalized to UTC. A
+timestamp without an offset is invalid. Leap-second handling follows the chosen
+time library and must be covered explicitly if accepted.
+
+Date-only domain values use =YYYY-MM-DD=. Durations use an explicitly documented
+unit or ISO 8601 duration string; an unlabelled numeric time value is not used.
+
+** Numbers and booleans
+
+JSON booleans are true and false, not =0=, =1=, or strings. Integer fields reject
+fractional input even if the numeric value could be rounded. Bounds are declared
+in the schema and checked before SQLite binding.
+
+Identifiers are strings. Large database integers are not exposed where
+JavaScript number precision could change identity. Floating-point measurements,
+such as weather values, state their unit and reasonable range; equality-sensitive
+values do not rely on binary floating-point round trips.
+
+* Cursor pagination
+
+** Common parameters
+
+Paginated operations accept:
+
+| Parameter | Rule |
+|-----------+------|
+| =limit= | Optional integer; default =50=, minimum =1=, maximum =100= |
+| =cursor= | Optional opaque token previously returned as =next_cursor= |
+
+Invalid and out-of-range values receive =422 validation_error=. Values are not
+silently defaulted or clamped. An endpoint may declare a lower maximum for a
+costly representation but may not exceed the application maximum.
+
+Offset pagination is not part of the new public contract. Import and
+administration jobs that inherently address a fixed batch may use explicitly
+named batch parameters, but they do not call them collection pagination.
+
+** Cursor properties
+
+A cursor is server-issued, opaque, versioned, and integrity-protected. It is
+scoped to:
+
+- the authenticated subject or authorization scope;
+- the capability and operation;
+- the effective filters and sort;
+- the page position; and
+- any snapshot boundary promised by that operation.
+
+A client repeats the same non-pagination query parameters when following a
+cursor. A mismatched, tampered, expired, or otherwise unusable cursor receives a
+specific =invalid_cursor= problem with status =422=. Cursor errors do not reveal
+decoded contents.
+
+Cursors contain no credential, raw SQL, internal service name, or sensitive
+plaintext. Their encoding is an implementation detail and may change while the
+server continues to accept tokens issued within its documented validity window.
+
+** Ordering and concurrent changes
+
+Every paginated operation defines a stable sort and a unique tie-breaker.
+Keyset pagination uses those values rather than a row offset.
+
+Unless an operation explicitly promises a snapshot, pagination observes a live
+dataset: concurrent inserts, updates, or deletions may affect later pages. The
+keyset must still prevent simple offset-shift duplication. Operations requiring
+a fixed export or synchronization boundary expose an =as_of= value or dedicated
+delta protocol and document its guarantees.
+
+Search pagination is not exempt. A ranked search either issues a cursor that
+captures the rank position and tie-breaker or documents a bounded non-paginated
+result as a different operation.
+
+* Optimistic concurrency
+
+** Validators
+
+Every mutable singleton resource representation includes a strong =ETag=
+response header derived from an opaque resource revision. The tag changes when
+any field governed by that representation changes.
+
+=GET= honors =If-None-Match= and may return =304=. =PUT=, =PATCH=, and =DELETE=
+require =If-Match= with a validator previously returned for that resource:
+
+- missing =If-Match= returns =428 precondition_required=;
+- a non-matching validator returns =412 precondition_failed=; and
+- a matching validator permits the operation to validate and proceed.
+
+The existence and validator comparison occur within the service's transaction
+boundary so two successful updates cannot both consume the same revision.
+
+Collections and immutable representations need not provide ETags. Action
+operations state whether they require the affected resource's validator or have
+their own idempotency rule.
+
+** Representation and storage independence
+
+An ETag is quoted opaque HTTP syntax, not a public database version or timestamp.
+Clients compare and return it verbatim. Provider replacement may change the tag
+algorithm without changing the resource URI or JSON schema.
+
+Compression and transfer encoding must not make a strong validator incorrect.
+The HTTP adapter owns representation-specific validator handling; the domain
+service owns atomic revision comparison.
+
+* Idempotency and retries
+
+=PUT= and =DELETE= retain their HTTP idempotent intent. A repeated successful
+=DELETE= may later receive =404= because the resource is gone; the intended
+durable effect remains the same.
+
+Every =POST= that creates a durable resource or enqueues work accepts an
+=Idempotency-Key= header. A key:
+
+- is 1 to 128 visible ASCII characters;
+- is scoped to the authenticated subject, method, canonical path, and operation;
+- is stored with a digest of the effective request;
+- replays the original status, representation, =Location=, and relevant headers
+  for an identical request during the documented retention window; and
+- receives =409 idempotency_key_reused= when reused with a different request.
+
+The initial minimum retention window is 24 hours. Each owning service persists
+its idempotency records in its own database and cleans them through owned
+maintenance work. The shared HTTP library may validate keys and define the
+contract but does not own cross-service idempotency state.
+
+A client that omits the key accepts the documented risk of an ambiguous retry for
+a non-idempotent =POST=. Authorization failures are not stored as successful
+idempotency results.
+
+* Error representation
+
+** Problem Details
+
+Every API error with a response body uses RFC 9457 Problem Details and:
+
+#+begin_example
+Content-Type: application/problem+json
+#+end_example
+
+A representative validation response is:
+
+#+begin_example
+{
+  "type": "urn:kcs:konbini:problem:validation-error",
+  "title": "Request validation failed",
+  "status": 422,
+  "detail": "One or more request values are invalid.",
+  "instance": "urn:kcs:konbini:request:01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7",
+  "code": "validation_error",
+  "request_id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7",
+  "errors": [
+    {
+      "location": "body",
+      "pointer": "/url",
+      "code": "invalid_url",
+      "detail": "Must be an absolute HTTP or HTTPS URL."
+    }
+  ]
+}
+#+end_example
+
+The common members have these rules:
+
+| Member | Rule |
+|--------+------|
+| =type= | Stable primary =urn:kcs:konbini:problem:<kebab-code>= identifier |
+| =title= | Stable short human summary for the problem type |
+| =status= | HTTP status repeated as an integer |
+| =detail= | Safe occurrence-specific explanation; not machine-parsed |
+| =instance= | Request occurrence URN, never a URI containing secret query data |
+| =code= | Stable lower =snake_case= Konbini code |
+| =request_id= | UUIDv7 correlation identifier also returned as a header |
+| =errors= | Optional ordered validation issue array |
+
+Problem =type= uses a kebab-case spelling because it is a URI identifier. The
+=code= extension uses the API's JSON enum convention. Both identify the same
+documented problem type, and a contract check rejects a mismatched pair.
+
+** Validation issues
+
+Each validation issue has a stable =code= and safe =detail=. Its location is one
+of =body=, =path=, =query=, or =header=.
+
+- Body issues use an RFC 6901 JSON Pointer in =pointer=.
+- Query, path, and header issues use =parameter= with the public parameter name.
+- A whole-document error may omit both =pointer= and =parameter=.
+- Issue order is deterministic so tests and clients receive stable output.
+
+The server may return more than one independent issue after parsing safely. It
+does not continue validation in a way that performs domain effects or exposes
+another subject's data.
+
+** Error catalog ownership
+
+The application HTTP layer owns the common problem catalog and condition-to-HTTP
+mapping. A capability may define a public domain problem code in its OpenAPI
+fragment. The code is still reviewed as part of the composed public contract.
+
+Service operations return structured values or signal typed domain/application
+conditions. They do not build JSON, choose a public mount, or pass a serialized
+upstream error through the front door.
+
+A remote adapter translates its remote failure vocabulary into the same local
+condition contract. Invalid or unavailable upstream behavior becomes a safe
+Konbini problem; it does not make the current provider's hostname, service name,
+error envelope, or exception text part of the public API.
+
+** Information disclosure
+
+Problem responses never contain:
+
+- Common Lisp condition class names, printed conditions, or backtraces;
+- SQL, table names, database paths, constraint text, or migration identifiers;
+- service, package, ASDF system, container, host, or upstream URL names unless
+  an authorized administration schema explicitly calls for them;
+- credentials, cookies, authorization headers, request bodies, or secret query
+  values; or
+- filesystem paths and implementation version strings.
+
+Full diagnostic context is logged against =request_id= under the logging and
+redaction policy. A generic =500= response does not echo the triggering
+condition.
+
+* Request identity, CORS, and shared headers
+
+** Request identifier
+
+The outer HTTP shell generates one UUIDv7 request identifier for every request
+before authentication and routing. It returns:
+
+#+begin_example
+X-Request-ID: 01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7
+#+end_example
+
+The same identifier appears in Problem Details and structured logs. An
+untrusted client-supplied =X-Request-ID= is recorded separately only if it passes
+a strict size and character check; it does not replace the authoritative server
+identifier.
+
+If distributed tracing is later enabled, =traceparent= remains distinct from the
+request identifier. Internal remote adapters propagate correlation without
+making internal topology visible.
+
+** Authentication surface
+
+Business and administration operations require authentication unless their
+OpenAPI operation explicitly declares otherwise. The process health routes are
+unauthenticated and return only coarse information.
+
+Credentials are carried in headers or secure cookies selected by ADR 0004. They
+never appear in paths or query parameters. A =401= response includes the
+appropriate =WWW-Authenticate= challenge without disclosing whether a username,
+session, or API key exists.
+
+Authentication happens before a capability handler receives a request context.
+Authorization remains operation-specific and subject-scoped. The exact Koseki
+credential, session, CSRF, permission, and internal-trust model is ADR 0004.
+
+** CORS
+
+Konbini owns CORS at the outer shell. Providers do not append CORS headers or
+register wildcard =OPTIONS= routes.
+
+Allowed browser origins, methods, request headers, exposed response headers, and
+credential behavior are validated application configuration. An origin is
+matched exactly against an allowlist. A credentialed deployment never combines
+=Access-Control-Allow-Credentials: true= with a wildcard origin.
+
+Preflight is handled before authentication but validates the requested origin,
+method, and headers against the composed route policy. Actual unauthorized
+requests still receive normal authentication errors. Origin-dependent responses
+include an appropriate =Vary: Origin= header.
+
+** Cache and privacy headers
+
+Authenticated responses default to =Cache-Control: private, no-store=. Health
+and error responses use =Cache-Control: no-store=. A capability may opt a safe
+representation into explicit private or public caching only through its
+documented operation contract.
+
+ETag support does not by itself make a response publicly cacheable. Responses
+never use an internal service name as a degradation or cache header value.
+Freshness or staleness that matters to clients is represented with
+capability-level fields or headers documented by that operation.
+
+* Versioning and evolution
+
+** Major version
+
+The literal =v1= path segment identifies the first stable public major contract.
+Version selection does not use a query parameter, custom media-type parameter,
+or service-specific prefix.
+
+The following are breaking changes and require a new major version or an
+explicit migration decision:
+
+- removing or renaming a canonical route, request member, or required response
+  member;
+- changing a member's type, unit, nullability, or established meaning;
+- making an optional request member required;
+- changing authorization or subject-scoping semantics in a way that invalidates
+  correct clients;
+- changing collection ordering or cursor guarantees incompatibly;
+- repurposing an error code or status; or
+- moving a capability's canonical mount after its deployment contract is
+  published.
+
+** Compatible changes
+
+Within =v1=, the application may:
+
+- add a new route that does not collide;
+- add an optional response member;
+- add a new optional request capability through a new route or opt-in parameter;
+- add a new problem code for a newly distinguishable condition; or
+- expand documentation without changing behavior.
+
+Adding an enum value is compatible only when the schema explicitly declares the
+enum open. Otherwise exhaustive clients may break, so the addition requires the
+same review as a breaking change.
+
+Clients ignore unknown response members but may not assume unknown enum values
+are meaningful. Servers reject unknown request members and parameters as stated
+above.
+
+** Deprecation
+
+A future deprecation has a replacement, a documented date, observability for
+remaining use, and standard =Deprecation= and =Sunset= response headers where
+applicable. It remains in the composed OpenAPI document until removal.
+
+The initial migration does not need deprecation aliases for predecessor paths
+because backward compatibility was explicitly rejected.
+
+* OpenAPI and implementation contract
+
+Each capability owner maintains an OpenAPI fragment with mount-relative paths
+such as =/bookmarks=. The fragment uses public capability language, shared wire
+schemas, and globally unique operation identifiers. It does not declare a fixed
+service-derived server URL.
+
+At application build or boot, composition applies the configured mount table and
+combines only enabled providers. The served or generated complete document uses
+the actual canonical paths for that deployment.
+
+ADR 0008 will settle fragment format, component namespacing, generation timing,
+served-document location, and route/spec comparison tooling. It may strengthen
+the mechanism but must preserve these ADR 0003 invariants:
+
+- one operation per composed method/template;
+- no undocumented public route;
+- no documented but unregistered route;
+- shared Problem Details and page schemas;
+- actual configured capability mounts;
+- public operation names independent of service implementation names; and
+- response examples that obey JSON null, empty, timestamp, and casing rules.
+
+* Enforcement and verification
+
+This decision is not implemented until automated checks cover the following.
+
+** Mount and route properties
+
+- Valid mounts below =/api/v1= compose with relative provider routes.
+- =/api/v1/archives= can bind the Akaibu provider without =akaibu= appearing in
+  paths, operation identifiers, headers, or ordinary bodies.
+- Replacing a fake archives provider does not change the composed paths.
+- Case variants, trailing slashes, dot segments, percent escapes, parameters,
+  wildcards, empty segments, and paths outside =/api/v1= fail mount validation.
+- Equal, ancestor, descendant, and normalized mount collisions fail boot.
+- Duplicate and structurally ambiguous route templates fail before listener
+  start.
+- Registration order cannot change literal-versus-parameter dispatch.
+- Disabled capabilities register no route and return the ordinary =404= problem.
+- Provider manifests cannot claim health, metrics, or another capability's mount.
+
+Property tests should generate mount and relative-route inputs around every
+accepted delimiter and rejected character class.
+
+** HTTP semantics
+
+- Every =GET= operation is observed not to perform its corresponding domain
+  mutation.
+- Every unsafe predecessor action is exposed through a write method.
+- Creation produces =201=, =Location=, a representation, and an ETag when the
+  resource is mutable.
+- Async acceptance produces =202= and an inspectable operation.
+- Deletion produces an empty =204= response.
+- =HEAD= has the =GET= status and headers without a body.
+- =405= includes the exact =Allow= set.
+- media negotiation produces =406= and =415= at the correct boundary.
+- oversized input is rejected before unbounded allocation or domain execution.
+
+** JSON and errors
+
+- Every public member and enum follows the naming convention.
+- Empty arrays, empty objects, false, null, and missing values serialize
+  distinctly.
+- Duplicate JSON members, malformed UTF-8, invalid numbers, and excessive input
+  fail deterministically.
+- Unknown request members and parameters produce ordered validation issues.
+- Every error status uses the shared Problem Details schema and matching numeric
+  =status=.
+- Every problem has a catalogued stable =type= and =code=.
+- Unhandled conditions never expose their print form or backtrace.
+- Local and remote adapters produce byte-equivalent public problems for the same
+  promised failure.
+
+** Pagination and concurrency
+
+- Limits below, at, and above each boundary are watched fail and pass.
+- Cursors cannot be reused across subjects, operations, filters, or sorts.
+- Cursor tampering and expiration produce =invalid_cursor= without decoded data.
+- Deterministic keyset traversal has no simple offset-shift duplicates under
+  fixture inserts and deletes.
+- End-of-list always returns =items: []= and =next_cursor: null=.
+- Stale =If-Match= cannot overwrite a newer resource revision.
+- Two concurrent writes using one ETag yield at most one success.
+- Reusing an idempotency key with the same request replays the result; changing
+  the request produces =409=.
+
+** Contract coverage
+
+- Every runtime route and every composed OpenAPI operation has a one-to-one
+  method/template match.
+- Operation examples validate against their schemas.
+- All response status/media-type pairs emitted by contract tests are documented.
+- A scan fails if initial public artifacts contain =akaibu=, =shimbun=,
+  =koseki=, or =tenki= outside an explicitly authorized administration detail.
+- A predecessor-contract fixture proves that legacy paths are absent rather than
+  accidentally retained.
+
+* Migration consequences
+
+- New clients target =/api/v1= and the configured capability mounts; they do not
+  receive compatibility aliases for predecessor routes.
+- Migration adapters translate predecessor identifiers, key casing, envelopes,
+  errors, pagination, and authentication into the new application contract.
+- Konbini no longer passes upstream success or error bodies through blindly.
+- The Akaibu bookmark cursor is useful design evidence, but new cursors are
+  opaque, integrity-protected, and bound to query context.
+- Shimbun's offset pagination is replaced at the public boundary even if an
+  intermediate repository implementation still uses offsets internally.
+- Unsafe predecessor =GET= actions become =POST= operations.
+- Existing numeric public IDs receive stable UUID mappings during import where
+  those records remain externally addressable.
+- Trailing-slash routes are not duplicated. Contract tests use canonical paths.
+- Public API replacement and legacy remote-adapter cutover can proceed
+  independently because both adapters return the same domain values to the new
+  HTTP presenter.
+
+* Consequences
+
+** Positive
+
+- Public URLs survive an internal service rename or provider swap.
+- Clients learn one casing, pagination, error, and status convention.
+- The route table fails fast instead of relying on framework registration order.
+- Problem Details gives common HTTP tooling a standard error shape while stable
+  codes preserve application-specific decisions.
+- Keyset cursors avoid increasingly expensive and unstable row offsets.
+- ETag preconditions prevent quiet overwrite across concurrent clients.
+- Idempotency keys make ambiguous create and enqueue retries recoverable.
+- Direct resource responses are smaller and clearer than universal success
+  wrappers.
+- Internal conditions, upstream envelopes, and service topology remain private.
+- OpenAPI can describe the deployed mount table truthfully.
+
+** Negative
+
+- The new API requires explicit presenters and error mapping for every provider;
+  remote responses cannot simply pass through.
+- Cursor integrity, ETags, operation resources, and idempotency records add
+  implementation and test work.
+- Strict unknown-member and query validation makes clients surface typos early
+  but can reject requests that a permissive server would ignore.
+- No trailing-slash alias or automatic redirect is less forgiving for manual
+  callers.
+- Configurable mounts require composed OpenAPI artifacts per deployed mount
+  table.
+- UUID mapping is needed for imported records currently addressed by integers.
+- Exact totals are not automatically available on every collection.
+
+** Neutral trade-offs
+
+- =snake_case= favors consistency with Akaibu and storage-adjacent vocabulary;
+  Shimbun and existing Konbini clients must translate camelCase.
+- Runtime mount configuration enables deployment terminology but does not make a
+  post-publication path move non-breaking.
+- =404= for a disabled capability hides build topology at the cost of not
+  distinguishing disabled from unknown to ordinary clients.
+- Strong concurrency preconditions ask clients to retain ETags in exchange for
+  deterministic conflict handling.
+
+* Alternatives considered
+
+** Derive mounts from service names
+
+Rejected by ADR 0001. =/api/v1/akaibu= publishes an implementation detail and
+turns provider replacement into an apparent public API move.
+
+** Hard-code one global route prefix inside each service
+
+Rejected. It makes standalone deployment configuration part of service source,
+prevents application-owned composition, and creates prefix disagreement between
+routes and OpenAPI.
+
+** Mount every provider at the API version root
+
+Rejected. Generic resources such as =tags=, =search=, =import=, and =export=
+would collide or acquire inconsistent meanings. Capability mounts give them an
+owner-visible public context.
+
+** Support both service and capability aliases
+
+Rejected for the initial API. Aliases double the contract, authorization,
+observability, documentation, and deprecation surface without a compatibility
+requirement.
+
+** Preserve predecessor trailing slashes
+
+Rejected. The three projects do not agree on them, and redirect behavior is
+especially hazardous for write methods. One exact canonical path is simpler.
+
+** Keep the Akaibu flat status envelope
+
+Rejected. HTTP status already communicates success versus error, and the shape
+does not fit non-JSON or =204= responses. Direct resources plus Problem Details
+separate success and failure schemas cleanly.
+
+** Keep Shimbun's ={data, pagination}= envelope
+
+Rejected as written because =data= is nonspecific and offset metadata encourages
+unstable page traversal. The new ={items, page}= envelope uses opaque keyset
+cursors.
+
+** Use offset and limit everywhere
+
+Rejected. Offsets become slower on large SQLite tables and shift under
+concurrent inserts or deletes. They may remain an internal repository detail
+during migration, not a public guarantee.
+
+** Expose raw UUIDv7 values as pagination cursors
+
+Rejected. It couples pagination to one table and ordering, cannot bind filters or
+subjects, and encourages clients to interpret resource identifiers as positions.
+
+** Use camelCase JSON
+
+Rejected. Any one convention could work, but a decision is required. Akaibu's
+more rigorous new code and most planned field vocabulary already use
+=snake_case=, so retaining that convention minimizes presenter translation in
+the first migrated service.
+
+** Use ad hoc ={error, message}= objects
+
+Rejected. The predecessor meanings vary and sometimes expose condition names.
+RFC 9457 supplies a standard base with room for stable Konbini codes and field
+issues.
+
+** Return =200= for every application outcome
+
+Rejected. It prevents generic HTTP infrastructure from distinguishing creation,
+invalid input, authorization, conflicts, backpressure, and server failure.
+
+** Allow updates without preconditions
+
+Rejected. Multi-device and background updates can silently overwrite one
+another. Strong ETags make the conflict visible and testable.
+
+** Put service health below each capability mount
+
+Rejected as the default. Process orchestration needs application liveness and
+readiness, while ordinary clients do not need internal component topology.
+Authorized administration can expose details deliberately.
+
+** Expose stale-cache degradation with service-name headers
+
+Rejected. It leaks topology and binds client behavior to a current provider.
+Freshness is a capability-level property and must be documented in that
+representation.
+
+* Acceptance criteria for this decision
+
+This ADR may move from Proposed to Accepted when the following statements are
+agreed:
+
+1. The first public major root is =/api/v1=.
+2. Accounts, Archives, Reader, Weather, and Administration have the stated
+   default mounts.
+3. Capability mounts are application configuration independent of providers,
+   services, systems, and packages.
+4. One capability has one canonical mount with no automatic legacy or service
+   alias.
+5. Providers supply validated mount-relative manifests and cannot own process
+   routes or the listener.
+6. Paths use lowercase kebab-case, no trailing slash, plural resources, and
+   stable string identifiers.
+7. New public resource identifiers use opaque UUIDv7 strings.
+8. Public JSON uses =snake_case= and direct resource success bodies.
+9. Collections use ={items, page: {limit, next_cursor}}= with opaque keyset
+   cursors, default =50=, and maximum =100=.
+10. Errors use RFC 9457 Problem Details with stable =code= and =request_id=
+    extensions.
+11. =PATCH= uses JSON Merge Patch, and mutable writes use ETag preconditions.
+12. Create/enqueue =POST= operations support the stated idempotency-key contract.
+13. Process health remains outside the versioned business API.
+14. Provider names and upstream payloads do not leak into the ordinary public
+    contract.
+15. The enforcement checks become test-first requirements in the API platform
+    phase.
+
+* Deferred decisions
+
+This ADR deliberately does not settle:
+
+- the complete resource and operation inventory for any capability;
+- password, browser session, API-key, CSRF, permission, and remote identity
+  protocols: ADR 0004;
+- persistence representation for resource revisions, idempotency records, and
+  UUID import mappings: service schema and ADRs 0005-0006;
+- exact health bodies, component disclosure, readiness aggregation, and shutdown
+  semantics: ADR 0007;
+- OpenAPI fragment mechanics, component namespacing, generation, and publication
+  tooling: ADR 0008;
+- public hostname and documentation-domain selection;
+- rate-limit algorithms and quotas;
+- metrics format and exposure;
+- browser UI routes outside =/api/v1=; and
+- a future =v2= coexistence and retirement procedure.
+
+* References
+
+- RFC 9110, HTTP Semantics: https://www.rfc-editor.org/rfc/rfc9110.html
+- RFC 9457, Problem Details for HTTP APIs:
+  https://www.rfc-editor.org/rfc/rfc9457.html
+- RFC 7396, JSON Merge Patch: https://www.rfc-editor.org/rfc/rfc7396.html
+- RFC 8259, The JavaScript Object Notation Data Interchange Format:
+  https://www.rfc-editor.org/rfc/rfc8259.html
+- RFC 3339, Date and Time on the Internet: Timestamps:
+  https://www.rfc-editor.org/rfc/rfc3339.html
+- RFC 9562, Universally Unique IDentifiers:
+  https://www.rfc-editor.org/rfc/rfc9562.html
+
+* Follow-up
+
+After accepting this record:
+
+1. Write ADR 0004 for identity, sessions, API keys, CSRF, permissions, and
+   internal trust.
+2. Produce a resource inventory for each capability before writing its OpenAPI
+   fragment.
+3. Add failing mount, route, JSON, Problem Details, cursor, ETag, and idempotency
+   contract tests to the API platform phase.
+4. Design the archives API first as the reference provider contract, mounted at
+   =/api/v1/archives= while its internal service remains Akaibu.
+5. Use that reference to prove a fake or remote provider can replace Akaibu
+   without changing any public route or wire schema.
