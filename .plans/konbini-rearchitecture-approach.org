@@ -1,0 +1,725 @@
+#+title: Konbini Re-architecture: Overall Approach
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-13
+#+startup: overview
+
+* Status
+
+- Planning document.
+- This document refines the initial direction in =konbini-monolith.org=.
+- It describes the target architecture and the phased migration strategy. It is
+  not an implementation plan; each phase will receive a separate plan after its
+  governing decisions are recorded in =.plans/decisions/=.
+
+* Executive summary
+
+Konbini will become an evolutionary modular monolith: one repository containing
+independently loadable Common Lisp ASDF systems for the application, its services,
+and small shared libraries. The initial production form will normally be one
+standalone SBCL executable and one container, while preserving boundaries that
+allow an individual service to be built and deployed separately later.
+
+The migration will not preserve the existing unversioned public API. The new
+canonical API will be explicitly versioned and mounted beneath public capability
+namespaces chosen by the application. A public namespace is not derived from the
+internal service or ASDF system name. For example:
+
+#+begin_example
+internal Akaibu service -> public /api/v1/archives/...
+#+end_example
+
+This indirection lets Konbini replace, rename, split, or combine service
+implementations without forcing the public URL to reveal or track those changes.
+
+The old projects remain valuable as behavioral and operational references, not as
+an API-compatibility constraint. Characterization tests will preserve domain
+semantics, data, failure behavior, and operational invariants where those are
+still desired. New request and response shapes may be designed deliberately.
+
+This is not a big-bang rewrite. A new Konbini front door may temporarily use
+remote adapters for legacy services while their implementations are migrated into
+local ASDF systems. Each service is cut over independently behind a stable new
+application-level interface.
+
+* Context
+
+The predecessor codebases contain roughly 16,500 lines of Common Lisp source and
+24,800 lines of Common Lisp tests. They also contain production lessons that must
+survive the re-architecture:
+
+- Akaibu has the clearest functional-core / imperative-shell split, explicit
+  migrations, multi-user bookmark isolation, a hardened request-path SQLite pool,
+  and a supervised metadata worker.
+- Shimbun has a mature feed domain, a hardened request connection pool and
+  scheduler lifecycle, an explicit migration registry, and extensive API tests.
+  Its current data model is global and single-user, and much of the code lives in
+  one package, so it requires the largest domain-boundary redesign.
+- Konbini is currently a backend-for-frontend. It owns one route table, calls
+  Akaibu and Shimbun over HTTP, contains Tenki-like weather behavior directly,
+  and carries circuit breakers and response caches needed by those network
+  boundaries.
+
+The new architecture must reduce deployment and image-build complexity without
+discarding this operational hardening.
+
+* Goals
+
+- One KCS-owned repository with a BSD 3-Clause license and a documented source
+  provenance trail.
+- A modular monolith made of independently loadable and testable ASDF systems.
+- One public HTTP front door owned by the Konbini application.
+- A versioned JSON API with application-owned public capability namespaces.
+- Public paths that remain independent of internal service and ASDF names.
+- Explicit account, session, API-key, and permission ownership in Koseki.
+- Explicit service ownership of configuration, data, migrations, workers, and
+  health state.
+- In-process calls for services assembled into the monolith, without internal
+  HTTP serialization.
+- A replaceable remote adapter for any service later deployed out of process.
+- Project-local, reproducible dependency management through ocicl and a sealed
+  ASDF source registry.
+- TDD, contract checks, migration rehearsal, and failure-injection tests.
+
+* Non-goals
+
+- Preserving the existing unversioned =/api/*= route contract.
+- Preserving every existing internal package, class, or function boundary.
+- Supporting arbitrary runtime plugin discovery in the production executable.
+- Sharing database schemas or making cross-service foreign keys.
+- Introducing a message broker, distributed transaction coordinator, or generic
+  event-sourcing framework in the initial architecture.
+- Extracting a generic framework before two concrete consumers demonstrate the
+  same requirement.
+
+* Architectural principles
+
+** Functional core / imperative shell
+
+Business rules, validation, transformations, authorization decisions, query
+construction, and migration selection should be pure where practical. HTTP,
+SQLite, clocks, randomness, environment access, threads, and process control stay
+at explicit imperative boundaries.
+
+** Service ownership
+
+Each service owns:
+
+- its application operations;
+- its configuration schema and validation;
+- its SQLite database file and migration registry;
+- its repositories and transactions;
+- its background workers;
+- its relative route set and OpenAPI description;
+- its health and readiness observations; and
+- its standalone adapter, if one is built.
+
+No service reaches into another service's source tree or database. A service may
+depend on small shared libraries and on interfaces supplied by the application,
+but not on another service implementation.
+
+** Explicit dependencies and owned runtime instances
+
+Services should be constructed as instances with explicit configuration and
+dependencies. Pools, stores, clients, caches, and worker handles belong to those
+instances. Package-global mutable state should not be the primary ownership
+mechanism.
+
+A conceptual service contract is:
+
+#+begin_src lisp
+(make-service config dependencies) -> service
+(start service)                     -> service
+(stop service)                      -> nil
+(health service)                    -> health-report
+(register-routes service router prefix) -> router
+#+end_src
+
+The exact Common Lisp protocol will be designed separately. The important
+properties are explicit ownership, idempotent cleanup, observable health, and
+testable construction.
+
+** Local and remote ports
+
+Cross-service use is expressed through an application-level port. A local adapter
+invokes Lisp operations directly. A remote adapter implements the same port using
+HTTP when a service is deployed separately.
+
+Domain services do not invoke one another's HTTP handlers, and the monolith does
+not call itself over localhost. Circuit breakers, serialization, and network
+fallbacks belong to remote adapters, not to local calls.
+
+** No cross-service transaction
+
+A transaction never spans service databases. Multi-service workflows must use
+explicit ordering, idempotent operations, and compensating behavior where
+needed. Account deletion, for example, should first disable access in Koseki and
+then trigger independently retryable cleanup in each data-owning service.
+
+* Target composition
+
+#+begin_example
+Client
+  |
+  v
+Konbini HTTP shell
+  |- request id / logging / error mapping / CORS
+  |- Koseki-backed authentication and authorization
+  |- request-context construction
+  `- public mount table and route registry
+       |- configured public mount -> Koseki local or remote adapter
+       |- /api/v1/archives         -> Akaibu local or remote adapter
+       |- configured public mount -> Shimbun local or remote adapter
+       `- configured public mount -> Tenki local or remote adapter
+
+Each service instance
+  |- application operations
+  |- repositories and service-owned SQLite database
+  |- migration registry
+  |- optional workers
+  `- health observations
+#+end_example
+
+* Repository and ASDF shape
+
+ADR 0002 proposes the exact names and system families. The intended dependency
+direction is:
+
+#+begin_example
+apps/
+  konbini/
+    kcs-konbini.app.asd
+    src/
+    tests/
+
+services/
+  koseki/
+    kcs-konbini.service.koseki.asd
+    openapi.yaml
+    src/
+    tests/
+  akaibu/
+    kcs-konbini.service.akaibu.asd
+    openapi.yaml
+    src/
+    tests/
+  shimbun/
+    kcs-konbini.service.shimbun.asd
+    openapi.yaml
+    src/
+    tests/
+  tenki/
+    kcs-konbini.service.tenki.asd
+    openapi.yaml
+    src/
+    tests/
+
+libraries/
+  config/
+  identity/
+  json/
+  http/
+  logging/
+  sqlite/
+  lifecycle/
+  uuidv7/
+
+ops/
+  compose.yaml
+#+end_example
+
+The sealed ASDF source registry will use explicit trees for =apps/=, =services/=,
+and =libraries/=, so systems below these directories remain discoverable without
+making every repository directory a system root. Application systems may depend
+on services; services depend only on libraries and external packages.
+
+* Build profiles and runtime configuration
+
+Build-time inclusion and runtime enablement are different mechanisms.
+
+** Build profile
+
+An ASDF build profile statically determines which systems are loaded into a
+standalone SBCL executable. The first supported production profile should be a
+=full= profile containing Koseki, Akaibu, Shimbun, and Tenki.
+
+Additional profiles or standalone service executables may be added later, for
+example:
+
+#+begin_example
+kcs-konbini.app/full
+kcs-konbini.service.akaibu/standalone
+kcs-konbini.service.shimbun/standalone
+#+end_example
+
+** Runtime configuration
+
+Runtime configuration controls which compiled-in services are enabled, their
+database paths, worker settings, and external credentials. It does not ask a
+source-free production image to discover or compile arbitrary ASDF systems.
+
+Each service owns a typed configuration object and its environment-variable
+prefix. Shared config code supplies parsing and validation primitives; it does
+not grow into one global structure containing every service's settings.
+
+* API and HTTP composition
+
+** Canonical route layout
+
+The new public contract is versioned and grouped under capability-oriented
+mounts. The application binds each stable public mount to a route provider backed
+by the selected local or remote implementation. The service identity, ASDF name,
+package name, public API name, and URL prefix are separate concepts.
+
+For example, Akaibu may provide the implementation behind an =archives= API:
+
+#+begin_example
+GET  /api/v1/archives/bookmarks
+GET  /api/v1/archives/bookmarks/:id
+GET  /api/v1/archives/tags
+#+end_example
+
+The =archives= name is a public product capability, not the implementation name.
+A future route provider can replace the Akaibu-backed provider without changing
+the path.
+Namespacing also avoids collisions such as two capabilities exposing resources
+called =tags=. Versioning gives later contract changes an explicit migration
+path.
+
+The initial architecture should use one canonical mount per public capability.
+Aliases and multiple mounts are not required. Mounts must be normalized and
+validated before the listener starts: they must be absolute, remain beneath the
+configured API version root, avoid reserved health paths and route parameters,
+and be unique after normalization.
+
+Trailing-slash and naming conventions, envelope shapes, pagination, error
+objects, timestamps, identifiers, and JSON null/false behavior must be decided
+once and checked across every service.
+
+** Route ownership
+
+Services register relative routes beneath a prefix supplied by the application.
+Konbini owns the listener, middleware stack, and public mount table. A service
+must not infer a prefix from its own name. A standalone adapter can mount the
+same service routes beneath a deployment-selected prefix, keeping HTTP behavior
+consistent without making HTTP the in-process abstraction.
+
+** OpenAPI ownership and composition
+
+Each service owns an OpenAPI fragment whose paths are relative to its public
+mount. The application applies the mount table and publishes a composed
+specification for the complete enabled API. This ensures the served document
+matches deployment configuration even when the public prefix differs from the
+implementation name. Automated checks must verify:
+
+- every registered public route has an OpenAPI operation;
+- every OpenAPI operation has a registered route;
+- operation IDs are unique across services;
+- path prefixes do not collide; and
+- shared schemas and error envelopes remain identical.
+
+The composed document should be generated or mechanically checked rather than
+maintained as an independent handwritten copy.
+
+** Health endpoints
+
+Konbini owns process-level endpoints:
+
+#+begin_example
+GET /health
+GET /health/ready
+#+end_example
+
+Each service owns health logic as data. Konbini aggregates enabled-service
+readiness into the process report. A standalone adapter exposes the same service
+health through its own process-level endpoints. Optional namespaced diagnostic
+health routes may exist, but service internals should not become public by
+default.
+
+* Identity, sessions, and authorization
+
+** Koseki ownership
+
+Koseki is a service, not a general-purpose shared library. It owns:
+
+- user accounts and profile identity;
+- password hashes;
+- API-key issuance, lookup, rotation, and revocation;
+- browser sessions and expiration;
+- roles, groups, or permission membership; and
+- authentication audit data.
+
+A small identity library owns only transport-neutral values and predicates, such
+as =subject-id=, =request-context=, permission names, and policy combinators.
+
+** Passwords, API keys, and sessions
+
+- Passwords use a password-hashing algorithm and per-password parameters.
+- API keys are random high-entropy secrets, not deterministic hashes of account
+  fields. Only a digest and non-secret lookup identifier are stored.
+- Browser sessions use random opaque identifiers, expiry, and revocation. Cookie
+  security and CSRF behavior are part of the HTTP design decision.
+- Secrets are never logged or returned after their one-time issuance boundary.
+
+** Request context
+
+After authenticating a request, the front door constructs an immutable context
+containing at least:
+
+#+begin_example
+subject-id
+permissions
+authentication-method
+request-id
+#+end_example
+
+The context is passed explicitly to service operations. Services use the subject
+ID to scope all account-owned reads and writes. They do not query Koseki on every
+operation and do not rely on a dynamically bound current-user global.
+
+When a service is remote, Konbini must send a cryptographically authenticated
+internal identity assertion. A hashed account ID is still only an identifier and
+is not sufficient proof of authorization.
+
+* Service data ownership
+
+** Koseki
+
+Koseki has its own SQLite database. Other services store Koseki subject IDs as
+opaque values but have no foreign key into the Koseki database. Disabling an
+account takes effect at the front door immediately; downstream cleanup is a
+separate retryable workflow.
+
+** Akaibu
+
+Akaibu retains bookmark, tag, metadata, archive, search, and fetch-queue
+ownership. Account and token tables move to Koseki. Akaibu records =owner-id= as
+the Koseki subject ID and receives it through the request context.
+
+The existing per-owner uniqueness and query-scoping behavior is a strong donor,
+but HTTP authentication and administrative user provisioning are removed from
+the Akaibu service core.
+
+** Shimbun
+
+Shimbun uses one service-owned SQLite database, not one database file per user.
+The model separates shared fetched content from user-owned state:
+
+#+begin_example
+feed-sources
+  canonical URL, fetch validators, fetch schedule, failure state
+
+articles
+  source content, canonical identity, publication data, search text
+
+subscriptions
+  subject ID, feed source, display settings, active state
+
+article-state
+  subject ID, article, read-at, starred-at
+
+user tags and categories
+  subject-scoped organization and membership
+#+end_example
+
+This allows one fetch and one stored article to serve multiple subscribers while
+all user-visible queries remain subject-scoped. Feed URLs containing credentials
+or other private capability material must not be deduplicated across accounts
+unless their security scope is part of the canonical identity.
+
+Search should use shared article content, normally through FTS5, joined against
+the caller's visible subscriptions. Tenant-isolation tests must prove that
+search, counts, tags, categories, read state, and starred state cannot cross
+account boundaries.
+
+** Tenki
+
+Tenki owns saved cities, account-specific preferences, weather clients, and
+weather caching. Saved-city records are subject-scoped in Tenki's database.
+
+Fetched forecast data may be shared as a cache keyed by coordinates, units, and
+request parameters because the upstream result is not inherently user-owned.
+Historical weather persistence is not assumed; it requires a separate product
+decision and retention policy.
+
+* Shared libraries
+
+Shared libraries should remain small and policy-light.
+
+| Library | Initial responsibility |
+|---------+------------------------|
+| =uuidv7= | Pure UUIDv7 generation and parsing |
+| =config= | Environment readers and pure typed validation primitives |
+| =identity= | Request-context values, subject IDs, permission predicates |
+| =json= | Jzon-based encoding/decoding, null/false conventions, envelopes |
+| =http= | Clack/Ningle response mechanics, routing helpers, CORS and request IDs |
+| =logging= | Structured JSON events, context propagation, redaction |
+| =sqlite= | Connection factory, pragmas, pool, readiness, migration runner |
+| =lifecycle= | Service start/stop/health protocol and application supervisor |
+
+The HTTP library does not own Koseki's session records or authorization policy.
+The SQLite library does not own service schemas. The lifecycle library does not
+initially own fetcher or scheduler business logic.
+
+* SQLite and migrations
+
+** Common connection layer
+
+The shared SQLite layer should standardize on one connection abstraction where
+practical. DBI connections are the likely common denominator because Akaibu and
+Shimbun already use DBI/Mito, while new services can issue SQL through DBI without
+adopting Mito as their domain model.
+
+Every connection must receive uniform, explicit pragmas. A connection is owned
+by at most one thread at a time. Request pools provide bounded checkout and
+backpressure. Dedicated worker connections prevent slow background work from
+starving request traffic.
+
+** Migration engine
+
+Yes, migration execution should be shared. Each service supplies its own
+append-only registry. The engine should provide:
+
+- ordered migration IDs;
+- one transaction per migration;
+- SQL statement lists and an explicit path for data transformations;
+- applied timestamps and migration checksums;
+- refusal when an applied migration has been edited;
+- a migration status/readiness report;
+- safe concurrent-boot behavior; and
+- failure without starting request or worker threads.
+
+Because every service has its own database, each may use a local
+=schema_migrations= table without cross-service collision.
+
+Legacy data conversion belongs in idempotent import programs. Imports read
+copies of old database files and populate freshly migrated service databases.
+They report counts, rejects, and reconciliation evidence. They never experiment
+directly on the only production copy.
+
+* Lifecycle and worker supervision
+
+The application supervisor starts components in dependency order and stops them
+in reverse order. A service is not ready until its configuration is valid, its
+database is migrated, its pool is open, and required workers are running.
+
+The following predecessor invariants are retained:
+
+- a partial startup failure cleans up everything already opened;
+- shutdown is idempotent;
+- a worker owns a dedicated database connection or explicit pool checkout;
+- stop signals cancellation and performs a bounded join;
+- a timed-out worker cannot resume as a zombie after restart;
+- server stop precedes closing connections still used by requests;
+- serious conditions cannot skip later cleanup; and
+- worker state and last failure are observable through health and logs.
+
+Akaibu's fetcher and Shimbun's scheduler remain separate implementations until a
+shared periodic-worker abstraction can preserve all of these guarantees.
+
+* Observability
+
+Logs are structured JSON Lines written to standard output/error. The project may
+use log4cl as a backend, but application code depends on a narrow project-owned
+logging interface.
+
+Every request log should carry service, route or operation ID, request ID,
+subject ID or a deliberate redacted representation, status, and latency. Worker
+events should carry service, worker, run ID, outcome, duration, and error class.
+Health probes should not overwhelm ordinary access logs.
+
+Metrics and tracing may be added later through the same context and event
+boundaries without changing domain operations.
+
+* Testing strategy
+
+TDD applies at every phase. A test is complete only after its failure has been
+observed for the intended reason.
+
+** Characterization
+
+Characterization is selective because wire compatibility is not a goal. It
+captures behavior we intentionally retain:
+
+- bookmark normalization, ownership, tags, search, delta, fetch, and archive;
+- feed parsing, conditional fetching, retention, OPML, categories, and article
+  state;
+- weather projections, city validation, and upstream failure handling;
+- SQLite concurrency and migration behavior;
+- graceful startup, readiness, supervision, and shutdown; and
+- sealed ASDF and standalone-image invariants.
+
+** New architecture tests
+
+- Pure unit tests for validation, policies, transformations, and query builders.
+- Repository tests against temporary per-service SQLite databases.
+- Tenant-isolation tests from both sides of every account-bound query.
+- Migration tests for fresh, current, stale, interrupted, and edited registries.
+- Lifecycle failure-injection tests at each startup and teardown boundary.
+- Service contract tests run against both local and remote adapters.
+- Route/OpenAPI bidirectional coverage checks.
+- Full process tests for authentication, routing, databases, workers, and health.
+- Container gates for minimal runtime contents, permissions, readiness, graceful
+  shutdown, and outbound TLS where required.
+
+* Phased delivery
+
+Each phase gets a detailed plan, tests, and explicit exit criteria before the
+next phase begins.
+
+** Phase 0: characterization and decision inventory
+
+Purpose: establish evidence before redesigning behavior.
+
+- Inventory routes, operations, schemas, configuration, workers, CLI commands,
+  deployment assumptions, and failure behavior in all three predecessors.
+- Classify existing behavior as retain, redesign, or retire.
+- Capture representative legacy database fixtures with sensitive values removed.
+- Define reconciliation requirements for every data import.
+- Record unresolved architecture decisions and their dependencies.
+
+Exit: the team can state exactly which behavior and data must survive, without
+assuming that old API shapes survive.
+
+** Phase 1: decision records and platform spine
+
+Purpose: prove the modular-monolith mechanics before migrating domain code.
+
+- Record decisions for boundaries, ASDF layout, build profiles, identity trust,
+  API conventions, SQLite, migrations, lifecycle, and OpenAPI composition.
+- Establish ocicl, the sealed source registry, Makefile help, test runners,
+  formatting/check gates, and the standalone build.
+- Build two minimal service systems that can be loaded independently, composed
+  into one app, started, health-checked, and stopped.
+- Prove local and remote adapters can satisfy one contract.
+
+Exit: architecture mechanics work end to end without depending on migrated
+business logic.
+
+** Phase 2: capability-mounted front door
+
+Purpose: establish the new API boundary.
+
+- Implement the common middleware and request context.
+- Define and validate the application-owned bindings from stable public mounts
+  to route providers.
+- Register relative service routes beneath those mounts without deriving a path
+  from a service or ASDF name.
+- Establish the common JSON, error, pagination, identifier, and time formats.
+- Publish a mechanically composed OpenAPI document after applying the mount map.
+- Where useful, translate new requests to legacy remote HTTP adapters during
+  migration. Old public routes are not exposed as compatibility aliases.
+
+Exit: the new Konbini shell is deployable and its API conventions are fixed.
+
+** Phase 3: Koseki vertical slice
+
+Purpose: establish the identity boundary needed by every tenant-aware service.
+
+- Implement users, password authentication, API keys, sessions, roles or
+  permissions, revocation, and audit records.
+- Implement browser-session and API-key middleware.
+- Pass immutable request contexts into a small protected test service.
+- Define account disablement and deletion workflows.
+- Create the default account used to import existing single-user data.
+
+Exit: authentication and tenant context work through the complete process and
+are consumable without importing the Koseki implementation into other services.
+
+** Phase 4: Akaibu service cutover
+
+Purpose: migrate the service already closest to the target shape.
+
+- Move pure bookmark behavior with characterization coverage.
+- Replace Akaibu-owned accounts and tokens with Koseki subject IDs.
+- Adopt the shared SQLite and lifecycle libraries.
+- Preserve fetcher, pool, migration, archive, search, and shutdown invariants.
+- Import legacy Akaibu data into a fresh database and reconcile every owner.
+- Switch the Akaibu port from remote to local; keep the remote contract tests.
+
+Exit: namespaced bookmark operations run locally with multi-user isolation.
+
+** Phase 5: Tenki service cutover
+
+Purpose: separate weather behavior from the application shell.
+
+- Move cities, weather projections, upstream clients, caching, and configuration.
+- Add subject ownership to saved cities and preferences.
+- Decide whether any fetched weather data needs persistence.
+- Import legacy city data under the default account.
+- Remove weather stores and clients from the Konbini application system.
+
+Exit: Konbini knows only Tenki's application port, not weather domain details.
+
+** Phase 6: Shimbun service cutover
+
+Purpose: introduce multi-user subscriptions without duplicating fetched content.
+
+- Separate feed sources from subject-owned subscriptions.
+- Separate shared articles from per-subject read/starred state.
+- Make tags and categories explicitly subject-owned.
+- Add subject-filtered article search.
+- Preserve scheduler, conditional-fetch, pool, migration, retention, and parsing
+  behavior.
+- Import the legacy database under the default account and reconcile feeds,
+  articles, tags, categories, and state.
+- Switch the Shimbun port from remote to local; keep remote contract tests.
+
+Exit: namespaced feed operations run locally with proven tenant isolation and
+deduplicated fetching.
+
+** Phase 7: packaging, rehearsal, and rollout
+
+Purpose: demonstrate that the assembled system is operable and recoverable.
+
+- Build and verify the full standalone executable and minimal runtime image.
+- Rehearse all imports against production-like database copies.
+- Verify record counts, relationships, FTS content, ownership, and representative
+  responses.
+- Exercise backup, restore, failed migration, worker failure, and graceful
+  shutdown paths.
+- Document deployment, rollback, administration, and recovery.
+- Remove temporary legacy remote adapters after their final rollback window.
+
+Exit: the new process can replace the existing deployment with documented
+evidence and recovery paths.
+
+* Initial decision records
+
+The first decision records should be:
+
+1. =0001-modular-monolith-boundaries.org=
+2. =0002-asdf-layout-build-profiles-and-runtime-registration.org=
+3. =0003-api-namespaces-and-wire-conventions.org=
+4. =0004-identity-sessions-and-internal-trust.org=
+5. =0005-sqlite-connections-and-migration-engine.org=
+6. =0006-shimbun-tenancy-and-content-deduplication.org=
+7. =0007-service-lifecycle-and-health.org=
+8. =0008-openapi-ownership-and-composition.org=
+
+Implementation plans should reference these records rather than silently making
+the same architectural choices again.
+
+* Risks to manage explicitly
+
+- Rewriting behavior that already contains hard-won production fixes.
+- Treating an ASDF system boundary as sufficient while retaining shared mutable
+  globals or direct cross-service calls.
+- Making shared libraries broad enough to become a new monolith inside the
+  monolith.
+- Confusing an account identifier with authenticated internal trust.
+- Missing subject scoping in a Shimbun query, FTS join, count, or background job.
+- Starting request or worker threads before migrations and pools are ready.
+- Editing an applied migration or mutating a legacy production database in place.
+- Duplicating OpenAPI documents until routes and documentation drift.
+- Coupling a public URL to an internal service, system, or package name.
+- Carrying remote-only circuit breakers and JSON serialization into local calls.
+- Attempting runtime ASDF discovery in a source-free standalone image.
+
+* Immediate next work
+
+1. Review and accept or revise this overall approach.
+2. Create the decision-record template and the first two boundary decisions.
+3. Write the Phase 0 characterization plan with a concrete evidence matrix for
+   Akaibu, Shimbun, and Konbini.
+4. Do not scaffold service code until the ASDF/build-profile and identity-boundary
+   decisions are settled.

@@ -1,0 +1,1541 @@
+#+title: Phase 00: Characterization and Decision Inventory
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-13
+#+startup: overview
+
+* Status
+
+Draft execution plan with an initial source inventory.
+
+This document defines the work and evidence required to complete Phase 0. Its
+inventories are based on source inspection at the pinned predecessor commits
+below. The predecessor test suites and database rehearsals have not yet been run
+as part of this phase. A populated plan is not evidence that Phase 0 is complete.
+
+The three existing ADRs are Proposed. This plan uses them as working constraints,
+but characterization evidence may cause an ADR to be amended before acceptance.
+
+* Purpose
+
+Phase 0 establishes what the predecessor systems actually do before the new
+implementation begins. It separates behavior and data that must survive from
+legacy APIs and mechanisms that may be replaced.
+
+The phase answers five questions:
+
+1. Which domain and operational behaviors are worth preserving?
+2. Which behaviors should be redesigned, and which should be retired?
+3. Which data exists, who will own it, and how will imports be reconciled?
+4. Which predecessor tests are credible evidence for the new design?
+5. Which unresolved decisions block the first implementation slice?
+
+The intended result is a reviewable evidence package, not a source-code merge.
+
+* Phase boundary
+
+** In scope
+
+- Pin reproducible source baselines for Akaibu, Shimbun, and old Konbini.
+- Run their existing verification commands without modifying their repositories.
+- Inventory routes, wire behavior, domain operations, data, configuration,
+  workers, command-line interfaces, deployment assumptions, and failures.
+- Assign every observed behavior a provisional =Retain=, =Redesign=, or =Retire=
+  disposition.
+- Select representative characterization contracts and watch each new check
+  fail against an intentional defect before accepting it.
+- Define sanitized legacy fixtures and per-import reconciliation requirements.
+- Record source provenance for behavior or code brought into this repository.
+- Produce the evidence needed to resolve the next architecture decisions.
+
+** Out of scope
+
+- Preserving the old unversioned public APIs or their response envelopes.
+- Copying predecessor source into the new repository.
+- Creating the new ASDF system skeleton.
+- Implementing Koseki, Akaibu, Shimbun, or Tenki.
+- Migrating a production database.
+- Choosing a permanent schema merely because a predecessor schema has one shape.
+- Running load tests intended to establish new-system capacity.
+
+Phase 1 may begin only after the Phase 0 exit gate is approved.
+
+* Working definitions
+
+** Retain
+
+The observable semantic or operational invariant remains required. Its package,
+schema, HTTP representation, or implementation may still change.
+
+Example: deleting a bookmark must free its normalized URL for later reuse by the
+same account. The target schema need not copy Akaibu's partial index verbatim.
+
+** Redesign
+
+The user need remains, but ownership, representation, security model, or
+mechanism must change deliberately. The replacement needs an explicit acceptance
+contract.
+
+Example: Shimbun's read/star state remains useful, but its global singleton rows
+must become subject-scoped state.
+
+** Retire
+
+The behavior is intentionally absent from the target. It receives a deletion
+test, an import policy, or an operational removal check where silent survival
+would be harmful.
+
+Example: the public =/api/akaibu= implementation name must not survive in the new
+URL space.
+
+** Open
+
+=Open= is a temporary investigation state, not a fourth disposition. No open
+item may remain at the Phase 0 exit gate. If the target cannot yet be selected,
+the item becomes a blocking decision with an owner and due point.
+
+* Governing planning inputs
+
+- =.plans/konbini-monolith.org= supplies the original direction.
+- =.plans/konbini-rearchitecture-approach.org= defines the phased approach.
+- ADR 0001 proposes service ownership and modular-monolith boundaries.
+- ADR 0002 proposes the ASDF layout and static runtime composition.
+- ADR 0003 proposes versioned capability namespaces and wire conventions.
+- =AGENTS.md= requires a functional core, an imperative shell, 12-factor
+  operation, ocicl-only dependency management, and test-driven development.
+
+Where source and prose disagree, executable source and tests are stronger
+evidence than prose. Where an OpenAPI document and handlers disagree, record the
+disagreement rather than selecting the convenient answer.
+
+* Frozen predecessor baselines
+
+Characterization is against exact commits. Local uncommitted edits are not part
+of the baseline and must not be modified.
+
+** Akaibu
+
+- Path: =/Users/yuzu/github/akaibu=
+- Commit: =1a023a200e308bf7829beb8ce54dae9ff8dab118=
+- Commit date: =2026-08-10=
+- Version: =0.1.11=
+- License: MIT
+- Branch relationship: =main...origin/main=
+- Approximate inventory: 5,291 source lines, 6,956 test lines, 504 test forms.
+- Local exclusions: modified =ocicl.csv= and two untracked Dexador notes.
+
+The local Akaibu tree is dirty. All evidence must be read from =HEAD= where a
+dirty path overlaps, and no Phase 0 command may clean, stash, stage, or rewrite
+the excluded files.
+
+** Shimbun
+
+- Path: =/Users/yuzu/github/shimbun=
+- Commit: =2debe198b1e90585a6770ecc6d358b1531c6c18e=
+- Commit date: =2026-08-14=
+- Version: =0.2.0=
+- License: MIT
+- Branch relationship: =main...origin/main=
+- Approximate inventory: 5,348 source lines, 9,040 test lines, 505 test forms.
+- Worktree at inventory time: clean.
+
+** Old Konbini
+
+- Path: =/Users/yuzu/quicklisp/local-projects/konbini=
+- Commit: =d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc=
+- Commit date: =2026-08-11=
+- Version: =0.8.2=
+- License: BSD 3-Clause
+- Branch relationship: =main...origin/main=
+- Approximate inventory: 5,887 source lines, 8,802 test lines, 621 test forms.
+- Worktree at inventory time: clean.
+
+** Inventory scale
+
+The three snapshots contain approximately 16,526 lines of Common Lisp source,
+24,798 lines of Common Lisp tests, and 1,630 mechanically counted test forms.
+Counts describe investigation scale; they do not measure coverage or quality.
+
+* Evidence discipline
+
+** Read-only predecessor rule
+
+The predecessor repositories are evidence sources. Phase 0 must not edit them.
+Commands that create dependency trees, caches, databases, or build products must
+use a temporary copy or a reviewed, repository-ignored location.
+
+Before and after every baseline run, capture:
+
+#+begin_src sh
+git status --short --branch
+git rev-parse HEAD
+#+end_src
+
+The before and after status must match. Akaibu's listed local exclusions must
+remain present and untouched.
+
+** Evidence strength
+
+Use the strongest available evidence in this order:
+
+1. A focused test observed failing and passing for the intended reason.
+2. A successful process, database, or failure-injection rehearsal.
+3. Executable source and schema definitions at the pinned commit.
+4. OpenAPI, deployment configuration, and operator commands.
+5. README and design prose.
+
+An observation must name its source path or command. An inference must be marked
+as an inference. A behavior seen only in prose is not characterized until source
+or a reproducible probe confirms it.
+
+** No production secrets or live mutation
+
+- Do not call live external APIs during the default characterization run.
+- Do not use production authentication tokens in fixtures or logs.
+- Do not run a migration against an original database.
+- Do not copy a live SQLite main file without accounting for WAL state.
+- Do not use a predecessor's production paths as test output paths.
+- Do not commit raw database snapshots, feed contents, URLs, usernames, tokens,
+  cookies, weather locations, or archived page bodies.
+
+** Test credibility rule
+
+A new characterization check is complete only after it has been observed to
+fail when its claimed invariant is violated. Acceptable demonstrations include:
+
+- a temporary local mutant in a disposable worktree;
+- a deliberately malformed input fixture;
+- a fake clock, transport, repository, or random source that violates the rule;
+- a negative process probe that omits a required condition.
+
+The evidence log records the defect, the expected failure, the observed failure,
+and the restoring passing run. Temporary mutants never enter a commit.
+
+* Required evidence package
+
+Phase 0 will add the following files as evidence is gathered:
+
+#+begin_example
+.plans/
+  phase-00-characterization.org        this plan and review ledger
+  characterization/
+    predecessor-baselines.org          commands, versions, and outcomes
+    behavior-catalog.org               final disposition catalog
+    data-import-map.org                source-to-target field decisions
+    decision-backlog.org               blocking questions and dependencies
+    provenance.org                     copied/adapted source lineage
+    route-inventory.tsv                mechanical route comparison
+    configuration-inventory.tsv        mechanical environment comparison
+tests/
+  characterization/
+    ...                                selected executable contracts
+  fixtures/legacy/
+    README.org                         fixture construction and safety record
+    ...                                synthetic or irreversibly sanitized data
+#+end_example
+
+The paths describe Phase 0 outputs; this planning commit does not create empty
+scaffolding. Every added artifact must have a producer, reviewer, and gate.
+
+* Current architecture snapshot
+
+** Akaibu
+
+Akaibu is a multi-user bookmark/archive service. It owns users and API tokens as
+well as bookmarks, tags, fetch metadata, images, search, import, and archive
+backfill. Its strongest reusable boundaries are its functional domain code,
+append-only migration registry, SQLite connection pool, and supervised metadata
+worker.
+
+Its public API is unversioned and mostly uses trailing slashes. Authentication is
+an =X-Auth-Token= value with a =user:= prefix. Success and error envelopes are
+Akaibu-specific. These wire choices are not target constraints.
+
+** Shimbun
+
+Shimbun is a feed reader with feed ingestion, articles, tags, read/star state,
+categories, OPML, retention, and a scheduler. It has extensive tests, defensive
+feed-fetch behavior, a request-path SQLite pool, and a migration registry.
+
+Its data model is global rather than account-scoped. Read and star tables identify
+only an article. Feeds, categories, and tags are global singletons. This is the
+largest semantic ownership question in Phase 0.
+
+** Old Konbini
+
+Old Konbini is a backend-for-frontend. It owns bearer authentication, CORS,
+weather locations and projections, remote clients for Shimbun and Akaibu,
+response caches, and circuit breakers. It forwards much upstream JSON and error
+behavior. It also stores a singleton encrypted Akaibu credential.
+
+The target front door should preserve useful resilience and projection behavior
+without preserving remote-only machinery after services become local.
+
+* Provisional disposition matrix
+
+The matrix is intentionally about behavior, not files. Each row must acquire a
+source reference, a focused proof, and final reviewer approval in the behavior
+catalog before Phase 0 exits.
+
+** Akaibu capability summary
+
+| ID    | Capability                         | Disposition | Target owner |
+|-------+------------------------------------+-------------+--------------|
+| AK-01 | account-scoped bookmark isolation | Retain      | Akaibu       |
+| AK-02 | bookmark create/read/update/delete | Retain      | Akaibu       |
+| AK-03 | soft deletion and delta sync       | Retain      | Akaibu       |
+| AK-04 | tags, rename, and merge behavior   | Retain      | Akaibu       |
+| AK-05 | normalized live-URL uniqueness     | Retain      | Akaibu       |
+| AK-06 | full-text bookmark search          | Retain      | Akaibu       |
+| AK-07 | metadata fetch queue and retries   | Retain      | Akaibu       |
+| AK-08 | outbound-fetch safety limits       | Retain      | Akaibu       |
+| AK-09 | archive lookup and backfill        | Redesign    | Akaibu       |
+| AK-10 | Pinboard import                    | Redesign    | Akaibu       |
+| AK-11 | user and token storage             | Redesign    | Koseki       |
+| AK-12 | =X-Auth-Token= authentication      | Retire      | Application  |
+| AK-13 | Akaibu-specific JSON envelopes     | Retire      | Application  |
+| AK-14 | global worker ownership            | Redesign    | Akaibu       |
+| AK-15 | pool saturation readiness behavior | Retain      | Akaibu       |
+
+** Shimbun capability summary
+
+| ID    | Capability                         | Disposition | Target owner |
+|-------+------------------------------------+-------------+--------------|
+| SH-01 | feed create/update/delete          | Retain      | Shimbun      |
+| SH-02 | RSS, Atom, and JSON Feed parsing   | Retain      | Shimbun      |
+| SH-03 | conditional fetch and redirects    | Retain      | Shimbun      |
+| SH-04 | retry, backoff, and deactivation   | Retain      | Shimbun      |
+| SH-05 | article sanitization and excerpts  | Retain      | Shimbun      |
+| SH-06 | article listing and counts         | Redesign    | Shimbun      |
+| SH-07 | read and star state                | Redesign    | Shimbun      |
+| SH-08 | categories and ordering            | Redesign    | Shimbun      |
+| SH-09 | feed and article tags              | Redesign    | Shimbun      |
+| SH-10 | OPML import and export             | Redesign    | Shimbun      |
+| SH-11 | scheduler lifecycle                | Retain      | Shimbun      |
+| SH-12 | archive-then-purge retention       | Redesign    | Shimbun      |
+| SH-13 | manual fetch through unsafe GET    | Retire      | Shimbun      |
+| SH-14 | offset pagination                  | Retire      | Application  |
+| SH-15 | global mutable runtime state        | Retire      | Shimbun      |
+| SH-16 | request pool timeout/readiness      | Retain      | Shimbun      |
+
+** Old Konbini capability summary
+
+| ID    | Capability                         | Disposition | Target owner |
+|-------+------------------------------------+-------------+--------------|
+| KO-01 | one public HTTP front door         | Retain      | Application  |
+| KO-02 | static bearer token                | Redesign    | Koseki       |
+| KO-03 | CORS policy                        | Redesign    | Application  |
+| KO-04 | Shimbun remote adapter             | Redesign    | Application  |
+| KO-05 | Akaibu remote adapter              | Redesign    | Application  |
+| KO-06 | response caches for remote calls   | Redesign    | Remote seams |
+| KO-07 | circuit breakers for remote calls  | Redesign    | Remote seams |
+| KO-08 | city/location CRUD                 | Redesign    | Tenki        |
+| KO-09 | weather fetch and projections      | Retain      | Tenki        |
+| KO-10 | generated weather overview         | Redesign    | Tenki        |
+| KO-11 | encrypted singleton Akaibu identity | Retire      | Koseki       |
+| KO-12 | pass-through upstream wire shapes  | Retire      | Application  |
+| KO-13 | public =akaibu= path segment       | Retire      | Application  |
+| KO-14 | global application state           | Retire      | Application  |
+| KO-15 | graceful process shutdown          | Retain      | Application  |
+| KO-16 | non-root, source-free runtime image | Retain      | Build        |
+
+** Cross-cutting capability summary
+
+| ID    | Capability                         | Disposition | Target owner |
+|-------+------------------------------------+-------------+--------------|
+| XX-01 | SQLite WAL and busy handling       | Retain      | DB support   |
+| XX-02 | append-only migration registries   | Retain      | Each service |
+| XX-03 | independent service databases      | Retain      | Each service |
+| XX-04 | one mutable global app per package | Retire      | All          |
+| XX-05 | unversioned route contracts        | Retire      | Application  |
+| XX-06 | mixed JSON naming and errors       | Retire      | Application  |
+| XX-07 | health and readiness distinction   | Retain      | Application  |
+| XX-08 | sealed ocicl build inputs          | Retain      | Build        |
+| XX-09 | implementation-named public paths  | Retire      | Application  |
+| XX-10 | explicit service-owned config      | Redesign    | Each service |
+
+* Detailed behavior ledger
+
+** Akaibu evidence and required proof
+
+*** Bookmark ownership and lifecycle (AK-01 through AK-05)
+
+- Evidence: migrations =0001= through =0017=, bookmark repositories, core
+  bookmark functions, delta tests, and search tests.
+- Observed invariant: bookmark operations are constrained by =owner_id=.
+- Observed invariant: a bookmark has a stable identifier and timestamps.
+- Observed invariant: deletion is soft and appears in delta synchronization.
+- Observed invariant: a deleted normalized URL may be created again by the same
+  owner; the live uniqueness rule excludes deleted rows.
+- Observed invariant: tag rename handles collision by merging associations.
+- Required proof: two accounts cannot read or mutate each other's bookmarks,
+  tags, deltas, metadata, or search results.
+- Required proof: create, update, delete, recreate, and delta ordering work with a
+  fake clock and deterministic identifiers.
+- Required proof: normalization aliases cannot create two live rows for one
+  account but may exist independently for different accounts.
+- Design dependency: ADR 0006 must decide Shimbun ownership without weakening
+  Akaibu's already-account-scoped semantics.
+
+*** Search and metadata (AK-06 through AK-08)
+
+- Evidence: FTS5 migrations, search query construction, metadata repositories,
+  fetcher core, transport tests, and archive tests.
+- Observed invariant: title, description, URL, and tag text are searchable.
+- Observed invariant: metadata jobs have claim, attempt, retry, completion, and
+  failure states rather than an unbounded fire-and-forget thread.
+- Observed invariant: fetches limit redirects, response bytes, attempts, and
+  time, and reject unsafe destinations.
+- Observed invariant: conditional request metadata is retained.
+- Required proof: FTS content is rebuilt from authoritative bookmark/tag data
+  after import and contains no deleted bookmark.
+- Required proof: DNS resolution, redirects, and URL validation cannot bypass
+  private-network restrictions.
+- Required proof: oversize and timeout paths release transports, leases, and
+  database connections.
+- Required proof: a stalled worker affects readiness and can be stopped without
+  waiting for the full polling interval.
+
+*** Archive and import (AK-09 and AK-10)
+
+- Evidence: Wayback archive backfill command, archive core, and Pinboard import
+  command and tests.
+- Redesign reason: these are useful operations, but their target scheduling,
+  administration API, provenance, and idempotency reports are not yet defined.
+- Required proof: a dry run makes no writes and predicts the same candidate set
+  as execution against an unchanged database.
+- Required proof: replaying one import produces no duplicate live bookmarks or
+  tag associations.
+- Required proof: a partial external failure produces a resumable checkpoint and
+  a bounded failure report.
+- Open decision: decide whether archived snapshot metadata is an Akaibu record or
+  a separate future content-store concern. This need not block initial bookmark
+  migration if archive fields are preserved losslessly.
+
+*** Identity extraction (AK-11 through AK-13)
+
+- Evidence: =users= and =api_tokens= tables, token rolling endpoint, authentication
+  middleware, and Akaibu-specific error catalog.
+- Redesign reason: accounts, sessions, API keys, and permissions belong to
+  Koseki; Akaibu should receive an authenticated request context.
+- Import requirement: preserve stable account identity and bookmark ownership,
+  but do not assume existing token hashes can or should become Koseki API keys.
+- Required proof: a documented account-ID map attaches every Akaibu-owned row to
+  one Koseki account or explicitly quarantines it.
+- Retirement proof: no target route, header parser, OpenAPI component, or log key
+  exposes =X-Auth-Token= or the =user:= token dialect.
+
+*** Runtime ownership and pool behavior (AK-14 and AK-15)
+
+- Evidence: fetcher supervisor, request connection pool, health handlers, and
+  graceful shutdown tests.
+- Redesign reason: process globals become fields of an Akaibu service instance.
+- Retained invariant: startup either owns a complete usable pool/worker or cleans
+  every partially created resource.
+- Retained invariant: close and stop operations are idempotent.
+- Retained invariant: request pool exhaustion is bounded and does not make the
+  readiness probe wait on the same unavailable request connection.
+- Required proof: construct, start, fail partway, stop twice, and reconstruct in
+  one process without leaked threads, sockets, or SQLite handles.
+
+** Shimbun evidence and required proof
+
+*** Feed ingestion (SH-01 through SH-05)
+
+- Evidence: feed models, HTTP fetch code, parsers, scheduler, sanitization logic,
+  failure counters, and parser/fetch tests.
+- Observed invariant: RSS, Atom, and JSON Feed inputs map to one article model.
+- Observed invariant: ETag and Last-Modified permit conditional requests.
+- Observed invariant: redirects, Retry-After, exponential backoff, and consecutive
+  failure handling affect the next eligible fetch.
+- Observed invariant: unsafe HTML does not pass through unchanged.
+- Required proof: deterministic fixtures cover each feed dialect, missing IDs,
+  repeated items, updated items, malformed content, redirects, 304, 429, 5xx,
+  timeouts, and recovery.
+- Required proof: one failing feed cannot starve due feeds indefinitely.
+- Required proof: restart preserves enough schedule state to avoid a fetch storm.
+
+*** Subject-scoped reading state (SH-06 through SH-10)
+
+- Evidence: global =articles_read= and =articles_starred= tables, global feeds,
+  tags and categories, list/count operations, and OPML handlers.
+- Redesign reason: the new application is account-aware, but the predecessor
+  tables contain no subject on read/star rows and treat organization as global.
+- Required decision: ADR 0006 must define whether feeds/articles are shared
+  content with account subscriptions, or account-owned duplicates.
+- Required decision: identify the owner of categories and user-applied tags.
+- Required proof: list, count, mark-read, star, category order, and OPML results
+  cannot cross subjects.
+- Required proof: the import policy assigns every legacy global preference to an
+  explicit bootstrap account or records it as unassigned.
+- Pagination proof: selected list semantics must work with ADR 0003 cursor
+  pagination; old offset fields are not preserved.
+
+*** Scheduling and retention (SH-11 and SH-12)
+
+- Evidence: scheduler thread, its dedicated database connection, retention job,
+  archive database, and migration tests.
+- Retained invariant: scheduler startup, stop, restart, and tick ownership are
+  explicit and testable.
+- Retained invariant: a retention purge occurs only after the archival copy is
+  complete and verified.
+- Redesign reason: retention policy and archive ownership must account for new
+  subject semantics and separate service instances.
+- Required proof: crash at each copy/purge boundary leaves either the original
+  row or a verified archive copy, never neither.
+- Required proof: retention replay is idempotent and does not create duplicate
+  archive associations.
+
+*** Retired HTTP and runtime mechanisms (SH-13 through SH-16)
+
+- Manual feed fetch remains an operation, but unsafe =GET /feeds/{id}/fetch= is
+  retired; the new command is a non-safe method with idempotency semantics.
+- Offset pagination is retired in favor of ADR 0003 cursors.
+- Wildcard =OPTIONS= registration is an HTTP-shell detail, not a domain route.
+- Package-global application and scheduler state is retired.
+- Pool timeout, partial cleanup, bounded waits, and independent readiness checks
+  remain required service-instance behavior.
+
+** Old Konbini evidence and required proof
+
+*** Front door, authentication, and CORS (KO-01 through KO-03)
+
+- Evidence: server route table, bearer middleware, CORS middleware, and
+  configuration tests.
+- Retained invariant: clients use one application-owned public endpoint.
+- Redesign reason: static process-wide bearer authentication becomes
+  Koseki-issued credentials and an explicit request context.
+- Redesign reason: CORS remains application policy but must be typed, validated,
+  and independent from service handlers.
+- Required proof: authentication and authorization run before a protected service
+  operation, and public health routes do not require a service database lease.
+
+*** Remote seams (KO-04 through KO-07)
+
+- Evidence: Shimbun and Akaibu clients, response caches, circuit breaker,
+  single-flight half-open probes, stale-response behavior, and tests.
+- Redesign rule: remote adapters may retain timeout, cache, and breaker behavior
+  while a service is out of process. Local adapters must not serialize through
+  HTTP or inherit network-only failure states.
+- Required proof: local and remote adapters satisfy the same application port
+  contract for success and domain failure.
+- Required proof: breaker state and cache keys are isolated by provider instance,
+  account where relevant, operation, and request parameters.
+- Retirement proof after local cutover: no localhost service URL, breaker,
+  response cache, or upstream envelope remains on that local call path.
+
+*** Tenki extraction (KO-08 through KO-10)
+
+- Evidence: city store, OpenWeather client, weather projections, cache tests, and
+  generated overview handler.
+- Redesign reason: city rows are global today and must acquire explicit ownership
+  or an explicit shared/public meaning.
+- Retained invariant: external weather data is projected into a stable
+  application representation rather than passed through blindly.
+- Required proof: units, floating-point URL formatting, missing upstream fields,
+  rate limits, stale cache, and partial city failure are deterministic.
+- Required decision: define whether AI-generated overview text is product
+  behavior, optional enrichment, or retired. It may not silently become a core
+  availability dependency.
+
+*** Retired identity and wire leakage (KO-11 through KO-14)
+
+- The singleton encrypted Akaibu credential is retired once Koseki and a local or
+  subject-aware Akaibu adapter exist.
+- Its source row must be either explicitly consumed during a bootstrap import or
+  explicitly ignored; never silently copied as a global credential.
+- Pass-through Shimbun/Akaibu response and error bodies are retired.
+- The =/api/akaibu= namespace and service-named degraded headers are retired.
+- Global =*app*= ownership is replaced by an explicitly constructed application
+  and service instances.
+
+*** Process and image behavior (KO-15 and KO-16)
+
+- Evidence: signal handling, compiled launcher, Dockerfile, Compose health checks,
+  and source-free image tests.
+- Retained invariant: SIGTERM stops accepting work, stops workers, drains bounded
+  work, closes owned resources, and exits predictably.
+- Retained invariant: the runtime image uses a non-root user, contains no source
+  or build toolchain, and has only reviewed writable data locations.
+- Redesign reason: separate Akaibu and Shimbun containers are removed as each
+  local adapter is cut over; Compose dependencies are not target architecture.
+
+* Route inventory
+
+Routes below document predecessor exposure. They are evidence of operations, not
+target URLs. Except for health endpoints, all public routes are retired or
+redesigned under ADR 0003.
+
+** Akaibu: 16 documented and registered operations
+
+#+begin_example
+GET    /health
+GET    /health/ready
+GET    /user/token/
+POST   /user/token/roll/
+GET    /export/
+GET    /fetcher/
+POST   /bookmarks/{id}/refetch/
+GET    /bookmarks/
+POST   /bookmarks/
+GET    /bookmarks/delta/
+GET    /bookmarks/{id}/
+PATCH  /bookmarks/{id}/
+DELETE /bookmarks/{id}/
+GET    /tags/
+POST   /tags/rename/
+DELETE /tags/{name}/
+#+end_example
+
+Notes:
+
+- Health is application-level in the target; service observations feed it.
+- User/token operations move to the =accounts= capability backed by Koseki.
+- Bookmark, tag, export, refetch, and fetcher operations map to the public
+  =archives= capability, independent of the internal Akaibu name.
+- Trailing-slash aliases are not retained.
+- Handler order currently prevents =/bookmarks/{id}/= from shadowing
+  =/bookmarks/delta/=; the target router must detect ambiguous templates instead
+  of depending on registration folklore.
+
+** Shimbun: 25 documented operations
+
+#+begin_example
+GET    /health
+GET    /health/ready
+GET    /feeds
+POST   /feeds
+PUT    /feeds/{id}
+DELETE /feeds/{id}
+GET    /feeds/{id}/fetch
+GET    /tags
+GET    /articles
+GET    /articles/counts
+GET    /articles/{id}
+POST   /articles/read
+POST   /articles/{id}/read
+DELETE /articles/{id}/read
+POST   /articles/{id}/star
+DELETE /articles/{id}/star
+POST   /retention/run
+GET    /export/opml
+POST   /import/opml
+GET    /categories
+POST   /categories
+PUT    /categories/reorder
+GET    /categories/{id}
+PUT    /categories/{id}
+DELETE /categories/{id}
+#+end_example
+
+The source registers a twenty-sixth wildcard =OPTIONS= handler for CORS. It is
+transport plumbing, not an undocumented domain operation. Reader operations map
+to the public =reader= capability. Manual fetch and retention administration must
+not be exposed as unsafe or accidentally public operations.
+
+** Old Konbini: 47 documented and registered operations
+
+#+begin_example
+GET    /health
+GET    /api/test
+GET    /api/feeds
+POST   /api/feeds
+PUT    /api/feeds/{id}
+DELETE /api/feeds/{id}
+GET    /api/feeds/{id}/fetch
+GET    /api/tags
+GET    /api/articles
+GET    /api/articles/counts
+POST   /api/articles/read
+GET    /api/articles/{id}
+POST   /api/articles/{id}/read
+DELETE /api/articles/{id}/read
+POST   /api/articles/{id}/star
+DELETE /api/articles/{id}/star
+GET    /api/export/opml
+POST   /api/import/opml
+GET    /api/categories
+POST   /api/categories
+PUT    /api/categories/reorder
+GET    /api/categories/{id}
+PUT    /api/categories/{id}
+DELETE /api/categories/{id}
+GET    /api/cities
+POST   /api/cities
+GET    /api/cities/{id}
+PUT    /api/cities/{id}
+DELETE /api/cities/{id}
+GET    /api/weather/all
+GET    /api/weather/{city-id}
+GET    /api/weather/{city-id}/overview
+GET    /api/akaibu/identity
+PUT    /api/akaibu/identity
+DELETE /api/akaibu/identity
+POST   /api/akaibu/identity/roll
+GET    /api/akaibu/bookmarks
+POST   /api/akaibu/bookmarks
+GET    /api/akaibu/bookmarks/delta
+GET    /api/akaibu/bookmarks/{id}
+PATCH  /api/akaibu/bookmarks/{id}
+DELETE /api/akaibu/bookmarks/{id}
+POST   /api/akaibu/bookmarks/{id}/refetch
+GET    /api/akaibu/tags
+POST   /api/akaibu/tags/rename
+DELETE /api/akaibu/tags/{name}
+GET    /api/akaibu/export
+#+end_example
+
+Target mapping:
+
+- =/health= and a distinct =/health/ready= remain application-owned.
+- =/api/test= is retired; test-only behavior does not ship as a public route.
+- Feed/article/category/OPML operations move beneath =/api/v1/reader=.
+- City and weather operations move beneath =/api/v1/weather=.
+- Bookmark/tag/archive operations move beneath =/api/v1/archives=.
+- Identity and credential operations move beneath =/api/v1/accounts=.
+- Internal service names are absent from target paths and client-visible
+  degradation metadata.
+
+* Wire-contract inventory
+
+** Akaibu wire behavior
+
+- OpenAPI 3.1 document.
+- Unversioned routes with trailing slashes outside health endpoints.
+- =X-Auth-Token= authentication with an Akaibu-specific token dialect.
+- Snake-case JSON fields.
+- Direct resource bodies plus Akaibu-specific status/error objects.
+- ISO UTC timestamp strings.
+- Cursor-based bookmark listing and delta synchronization.
+
+Retain semantic cursors and time precision where proven useful. Retire the auth
+header, path shape, and bespoke envelopes in favor of ADR 0003.
+
+** Shimbun wire behavior
+
+- OpenAPI 3.0.3 document.
+- Optional runtime route prefix concatenation.
+- Offset pagination using =limit= and =offset=.
+- Mixed camel-case fields, including pagination metadata.
+- Ad hoc error bodies that vary by handler.
+- CORS headers written at the service boundary.
+
+Retain operation meaning. Retire offset pagination, mixed naming, handler-local
+error schemas, and service-owned CORS.
+
+** Old Konbini wire behavior
+
+- OpenAPI 3.0.3 document.
+- Static bearer authentication.
+- Mostly pass-through upstream success and error bodies.
+- Upstream service names may appear in degraded-response headers.
+- Separate caches may serve stale upstream results.
+
+Retain the stable-front-door goal and explicit degraded behavior where the
+product needs it. Retire pass-through contracts and implementation disclosure.
+
+** Target characterization adapter
+
+Legacy contract probes must exercise a domain operation below the HTTP layer
+when possible. HTTP golden files are appropriate only when the wire behavior is
+itself being retired or when they demonstrate a domain invariant unavailable at
+a lower boundary. New response goldens follow ADR 0003 rather than copying old
+JSON.
+
+* Configuration inventory
+
+Every variable must be classified in =configuration-inventory.tsv= with its
+parser, default, validation, secret status, runtime owner, and target name.
+
+** Akaibu environment
+
+#+begin_example
+AKAIBU_HOST
+AKAIBU_PORT
+AKAIBU_SERVER
+AKAIBU_DB_PATH
+AKAIBU_DB_POOL_SIZE
+AKAIBU_DEBUG
+AKAIBU_FETCHER_ENABLED
+AKAIBU_FETCHER_POLL_INTERVAL
+AKAIBU_FETCHER_BATCH
+AKAIBU_FETCHER_TIMEOUT
+AKAIBU_FETCHER_MAX_ATTEMPTS
+AKAIBU_FETCHER_MAX_REDIRECTS
+AKAIBU_FETCHER_MAX_BYTES
+AKAIBU_FETCHER_USER_AGENT
+#+end_example
+
+Database and fetcher settings are redesigned into typed Akaibu configuration.
+Host, port, server backend, and debug mode belong to the application or build
+profile, not the service domain.
+
+** Shimbun environment
+
+#+begin_example
+APP_ENV
+APP_SERVER
+BIND
+PORT
+DATABASE_URL
+RSS_INTERVAL
+DB_POOL_SIZE
+HTTP_TIMEOUT
+CORS_ORIGIN
+ROUTE_PREFIX
+RETENTION_DAYS
+ARCHIVE_DIR
+SQLITE_JOURNAL_MODE
+USER_AGENT
+SCHEDULER_TICK
+MAX_FEED_FAILURES
+#+end_example
+
+Feed, scheduler, database, and retention settings become typed Shimbun
+configuration. Bind, port, server, CORS, and route mounting belong to the
+application. =ROUTE_PREFIX= is retired in favor of the validated mount table.
+
+** Old Konbini environment
+
+#+begin_example
+AUTH_TOKEN
+PORT
+LOG_LEVEL
+SHIMBUN_BASE_URL
+ALLOWED_ORIGIN
+SHIMBUN_CB_FAILURE_THRESHOLD
+SHIMBUN_CB_TIME_WINDOW
+SHIMBUN_CB_INITIAL_BACKOFF
+SHIMBUN_CB_MAX_BACKOFF
+SHIMBUN_CB_PROBE_TIMEOUT
+KONBINI_DB_PATH
+OPENWEATHER_API_KEY
+WEATHER_UNITS
+WEATHER_ONECALL_CACHE_TTL
+WEATHER_OVERVIEW_CACHE_TTL
+TAGS_SEARCH_CACHE_TTL
+TAGS_LIST_CACHE_TTL
+WEATHER_CB_FAILURE_THRESHOLD
+WEATHER_CB_TIME_WINDOW
+WEATHER_CB_INITIAL_BACKOFF
+WEATHER_CB_MAX_BACKOFF
+WEATHER_CB_PROBE_TIMEOUT
+AKAIBU_BASE_URL
+KONBINI_SECRET_KEY
+AKAIBU_TIMEOUT
+AKAIBU_CB_FAILURE_THRESHOLD
+AKAIBU_CB_TIME_WINDOW
+AKAIBU_CB_INITIAL_BACKOFF
+AKAIBU_CB_MAX_BACKOFF
+AKAIBU_CB_PROBE_TIMEOUT
+#+end_example
+
+Disposition rules:
+
+- =AUTH_TOKEN= is retired after Koseki credential cutover.
+- =KONBINI_SECRET_KEY= is retained only for an explicit legacy-identity import,
+  then removed from steady-state configuration.
+- Base URLs and their circuit-breaker settings exist only for enabled remote
+  adapters. They are invalid for local providers.
+- Weather provider secrets are Tenki-owned secret references and never values
+  rendered in logs or health output.
+- CORS, port, logging, provider selection, and public mounts are
+  application-owned settings.
+- Cache settings stay with the adapter or service that owns the cached fact.
+
+** Configuration proofs
+
+- Missing required values fail before workers or listeners start.
+- Invalid numeric ranges report the owning variable without its secret value.
+- Unknown public mount collisions fail before the listener starts.
+- A local provider rejects irrelevant remote-only settings rather than silently
+  accepting misleading configuration.
+- Effective configuration can be inspected with secrets redacted.
+- Environment reads occur in the process shell; domain functions receive values.
+
+* Data inventory and ownership questions
+
+** Akaibu database
+
+Akaibu uses append-only migrations =0001= through =0017=. The source model
+contains:
+
+- =users= and =api_tokens=;
+- =bookmarks= with account ownership, normalized URL, timestamps, and soft delete;
+- =bookmark_metadata= with fetch state and HTTP/archive metadata;
+- =bookmark_images=;
+- =tags= and =bookmark_tags=; and
+- an FTS5 bookmark search index and rebuild/backfill logic.
+
+Target ownership:
+
+- Koseki owns imported account identity and any new credential material.
+- Akaibu owns bookmarks, bookmark tags, metadata, images, archive references, and
+  its search index.
+- No target foreign key crosses the Koseki/Akaibu database boundary.
+- Stable external identifiers are preserved or mapped explicitly.
+
+** Shimbun database
+
+Shimbun has an explicit =0001-baseline= migration that represents its current
+Mito schema:
+
+- =feeds=, =tags=, and =feed_tags=;
+- =articles= and =article_tags=;
+- =articles_read= and =articles_starred=;
+- =categories=, =category_feeds=, and =category_tags=; and
+- =schema_migrations=.
+
+All user-facing state is currently global. The target cannot import it correctly
+until ADR 0006 defines shared content, subscriptions, and subject ownership.
+
+Shimbun also uses a separate archive database for retention. Its graph and
+provenance must be inventoried independently from the active database.
+
+** Old Konbini database
+
+Old Konbini owns:
+
+- =cities= with generated ID, name, country, latitude, longitude, optional postal
+  code, metadata, and timestamps; and
+- a singleton =akaibu_identity= row containing an encrypted upstream token plus
+  username, label, and timestamps.
+
+Cities move to Tenki only after ownership and deduplication rules are defined.
+The singleton identity row is not a target account store.
+
+** SQLite operating assumptions
+
+The predecessors use WAL, foreign keys, busy timeouts, and explicit readiness or
+pool behavior. Shimbun additionally configures synchronous, cache, temp-store,
+and journal behavior. These are operational evidence, not defaults to copy
+without measurement.
+
+For every target service database, characterize:
+
+- connection initialization PRAGMAs;
+- reader/writer concurrency;
+- pool exhaustion and close semantics;
+- migration transaction boundaries;
+- integrity and foreign-key checks;
+- backup behavior with an active WAL; and
+- readiness behavior when the request pool is saturated.
+
+* Legacy fixture policy
+
+** Source preservation
+
+Original databases are immutable evidence. Create filled or transformed copies
+only. Never run repair, VACUUM, checkpoint, migration, or test code against the
+original path.
+
+For a live or recently live SQLite database, use one reviewed method:
+
+1. Stop the owning process and copy the main, =-wal=, and =-shm= files together.
+2. Use SQLite's online backup API to create a consistent snapshot.
+
+Copying only the main file while WAL data exists is not an acceptable snapshot.
+
+** Fixture classes
+
+- =synthetic=: constructed from schema and behavior, containing no real values.
+- =minimized=: derived from a copy, reduced to the smallest reproducer.
+- =sanitized=: transformed with an irreversible, documented mapping.
+- =private rehearsal=: sensitive snapshot stored outside Git for a controlled
+  import rehearsal.
+
+Committed fixtures should be synthetic by default. A minimized or sanitized
+fixture requires a reviewer to confirm that content, URLs, names, coordinates,
+credentials, headers, and free-form metadata contain no sensitive residue.
+
+** Sanitization requirements
+
+- Replace usernames and display names consistently.
+- Replace URLs with reserved domains while preserving normalization edge cases.
+- Remove or synthesize titles, descriptions, article bodies, and archive bodies.
+- Replace tokens, token hashes, cookies, ETags, and authorization material.
+- Replace geographic points and postal codes with clearly synthetic locations.
+- Preserve key relationships, nullability, ordering, timestamps, duplicate
+  patterns, Unicode classes, and failure states needed by the test.
+- Rebuild derived FTS content after sanitization rather than editing it blindly.
+- Run a repository secret scanner and a fixture-specific forbidden-value check.
+
+** Fixture manifest
+
+Each fixture manifest records:
+
+- source system and pinned commit;
+- schema/migration version;
+- fixture class;
+- construction or sanitization procedure;
+- rows intentionally represented;
+- sensitive fields removed;
+- expected pre-import counts and checksums;
+- expected import disposition for every table; and
+- reviewer and review date.
+
+* Import and reconciliation contract
+
+Every import is a versioned, rerunnable program with a dry-run mode. It reads a
+source snapshot and writes only to fresh or explicitly designated target
+databases. It never mutates the source.
+
+** Common import report
+
+The machine-readable report contains, per source table and target entity:
+
+- source rows observed;
+- rows accepted, transformed, merged, skipped, quarantined, and rejected;
+- target rows created or matched;
+- identifier-map counts;
+- association counts;
+- warnings and reason codes;
+- start/end timestamps and tool version; and
+- source schema version and non-secret snapshot fingerprint.
+
+The arithmetic must reconcile:
+
+#+begin_example
+observed = accepted + merged + skipped + quarantined + rejected
+accepted = created + matched
+#+end_example
+
+Any exception to that identity is an import failure.
+
+** Common gates
+
+- Dry run changes no target file and predicts the execution disposition totals.
+- A second identical run creates no additional logical entities or links.
+- Every changed identifier appears in a durable source-to-target map.
+- Timestamps retain ordering and UTC meaning at the documented precision.
+- Foreign-key and integrity checks pass after import.
+- Derived indexes are rebuilt from authoritative rows.
+- A failed import leaves a clean transaction boundary or a resumable checkpoint.
+- The report contains no secrets or private source values.
+- The rollback procedure is restoring the pre-import target snapshot, not
+  attempting to reverse an incompletely understood transformation in place.
+
+** Akaibu split reconciliation
+
+Koseki reconciliation must prove:
+
+- every source user is created, matched, or quarantined;
+- username collisions follow an explicit policy;
+- old token hashes are retired, converted through an approved one-time mechanism,
+  or cause credential reissuance; and
+- the account ID map is complete before dependent Akaibu rows are imported.
+
+Akaibu reconciliation must prove:
+
+- bookmarks reconcile by source ID and owner, not by URL alone;
+- live normalized-URL uniqueness holds within each target account;
+- soft-deleted rows and delta timestamps remain distinguishable;
+- bookmark/tag/image/metadata associations have no orphans;
+- metadata queue states map to documented target states;
+- archive references and snapshot times are preserved even if processing waits;
+  and
+- FTS results match authoritative imported fields after a rebuild.
+
+** Shimbun reconciliation
+
+The bootstrap-account policy is a prerequisite. Reconciliation must prove:
+
+- every global legacy preference is assigned to the bootstrap account,
+  transformed into shared content, or quarantined;
+- feeds and articles follow the shared-versus-owned decision consistently;
+- feed/article identity and normalized URLs do not create accidental duplicates;
+- read/star rows become subject-scoped without fabricating other subjects;
+- categories retain a deterministic order for their assigned subject;
+- feed/tag/category and article/tag links have no orphans;
+- scheduler eligibility, conditional headers, and failure counters retain their
+  intended meaning; and
+- archived article graphs are accounted for before any active-data purge.
+
+** Tenki reconciliation
+
+Reconciliation must prove:
+
+- every city row is assigned to an explicit subject or shared collection;
+- coordinates and units retain meaning and precision;
+- duplicates follow a documented equality rule rather than display-name matching;
+- metadata is parsed or quarantined rather than passed through opaquely; and
+- no weather response cache or generated overview is treated as authoritative
+  migrated data unless a later decision explicitly requires it.
+
+** Legacy Akaibu identity reconciliation
+
+The singleton old-Konbini credential requires a one-time report even if retired:
+
+- whether the row exists;
+- whether it refers to the Akaibu snapshot being imported;
+- whether decryption was attempted and under whose authorization;
+- which bootstrap account, if any, it identifies; and
+- confirmation that the credential value and =KONBINI_SECRET_KEY= were not copied
+  into a target steady-state database or log.
+
+* Failure and operations inventory
+
+** Required failure classes
+
+The behavior catalog must cover at least:
+
+- invalid configuration before startup;
+- missing or unapplied migrations;
+- corrupt, locked, unavailable, and read-only SQLite databases;
+- partial pool construction and pool exhaustion;
+- malformed requests and invalid cursors;
+- unauthenticated, unauthorized, absent, conflicting, and stale writes;
+- duplicate normalized identifiers;
+- external DNS, connect, TLS, timeout, redirect, status, and oversize failures;
+- rate limiting and Retry-After;
+- malformed feeds and hostile HTML;
+- worker crash, stall, cancellation, and restart;
+- partial archive/retention/import operations;
+- SIGTERM during idle, request, and background work; and
+- local versus remote provider failure.
+
+Each class needs an owner, stable domain error, HTTP mapping where applicable,
+retry policy, log/metric expectation, and readiness effect.
+
+** Health model
+
+Characterize separately:
+
+- liveness: the process can answer without leasing a saturated service pool;
+- readiness: enabled providers and required stores can serve their contracts;
+- degradation: optional capability failure that does not make the whole process
+  unready; and
+- shutdown: the listener is no longer ready while bounded cleanup proceeds.
+
+Service names may appear in operator-only structured observations. Public paths,
+problem types, and client headers use capability/provider identifiers that do not
+promise an internal implementation name.
+
+** Observability
+
+For each retained worker and remote seam, identify:
+
+- lifecycle state;
+- queue age and due work, not merely row count;
+- last successful progress time;
+- attempts and terminal failures;
+- pool wait time and timeout count;
+- remote breaker/cache state if applicable; and
+- request ID and subject-safe correlation fields.
+
+No log or metric label may include raw tokens, full sensitive URLs, article
+bodies, bookmark descriptions, or unbounded account identifiers.
+
+* Command-line and operator surface
+
+** Akaibu commands
+
+- default server launch;
+- =repl= for administration;
+- =import= for Pinboard data;
+- =refetch-errors= with dry-run and execution modes; and
+- =archive-backfill= with rate, limit, dry-run, and failure controls.
+
+The server remains application-owned. Import/refetch/backfill operations are
+redesigned as explicit service administration commands with the same composition
+root and typed configuration. An unrestricted production REPL requires a
+separate security decision.
+
+** Shimbun commands
+
+- default server launch;
+- =repl=;
+- =migrate=; and
+- =verify-db=.
+
+Migration and database verification semantics are retained per service. The
+target must not depend on handwritten operator knowledge to select the correct
+database.
+
+** Old Konbini commands
+
+- default server launch;
+- =repl=; and
+- =version=.
+
+Version reporting remains useful. Server composition changes. Production REPL
+access is not retained automatically.
+
+** Target command requirements
+
+- Commands construct only the services they need.
+- =serve= performs preflight, migration policy checks, construction, startup, and
+  bounded shutdown in explicit order.
+- =migrate SERVICE= and =verify-db SERVICE= identify one owner and database.
+- Import commands require explicit source and target paths and default to dry run.
+- Destructive maintenance requires an affirmative flag and a reviewed backup.
+- =version= reports application version, build revision, and enabled providers
+  without exposing secrets.
+- Exit codes and machine-readable summaries are part of the operator contract.
+
+* Deployment assumptions to characterize
+
+All three predecessors establish useful production constraints:
+
+- a compiled SBCL executable;
+- Debian-family minimal runtime dependencies;
+- non-root execution;
+- source and build tooling absent from the final image;
+- an explicit writable data directory;
+- CA certificates and outbound TLS support;
+- health/readiness probes; and
+- graceful signal handling.
+
+The target retains these outcomes. It does not retain the old multi-container
+topology or service-to-service localhost HTTP once a provider is local.
+
+Phase 0 deployment evidence must record:
+
+- final-image file manifest and ownership;
+- writable-path probe;
+- source-registry seal and ocicl lock provenance;
+- fresh-data boot and existing-data boot;
+- migration refusal behavior;
+- read-only root filesystem feasibility;
+- outbound certificate requirements;
+- SIGTERM deadline; and
+- backup/restore procedure for each service database.
+
+* Characterization test strategy
+
+** Baseline verification
+
+Run the documented verification targets at each pinned commit in a disposable or
+reviewed ignored environment. Capture commands, tool versions, duration, exit
+status, and summarized failures in =predecessor-baselines.org=.
+
+At minimum, attempt:
+
+#+begin_src sh
+make test
+make test-verbose
+#+end_src
+
+Also run repository-provided sealed-build, OpenAPI, migration, and container
+smoke gates that are documented as part of normal verification. Do not invent a
+green result when a historical dependency or platform prevents a run. Record the
+blocker and preserve the strongest narrower evidence available.
+
+** Selection principle
+
+Do not port 1,630 tests mechanically. Select tests that establish:
+
+- a retained domain invariant;
+- a redesigned acceptance contract;
+- a retired behavior's absence;
+- resource ownership or cleanup;
+- data import reconciliation;
+- security or tenant isolation;
+- a real historical regression; or
+- an operator-visible failure mode.
+
+Tests tied only to old handler syntax, package globals, response envelopes, or
+obsolete routes are evidence for retirement, not candidates for direct copying.
+
+** Test layers
+
+*** Pure contracts
+
+Characterize normalization, validation, state transitions, projections,
+authorization decisions, cursor construction, retry scheduling, reconciliation
+arithmetic, and error classification without threads, sockets, or real clocks.
+
+*** Repository contracts
+
+Run each contract against a temporary service-owned SQLite database. Cover
+transactions, uniqueness, ownership predicates, migration replay, indexes,
+pooling, cancellation, and close behavior.
+
+*** Adapter contracts
+
+Use a shared contract suite for local and remote implementations of an
+application port. Add transport-only cases to the remote adapter without making
+them domain behavior.
+
+*** Process contracts
+
+Use a built executable for startup order, signal handling, readiness,
+configuration failure, runtime-image content, and bounded shutdown. A function
+call is not evidence for process behavior.
+
+** Initial high-value test set
+
+The first selection should include:
+
+- Akaibu account isolation across CRUD, tags, search, delta, and metadata.
+- Soft delete followed by same-account normalized-URL recreation.
+- Akaibu pool partial-create cleanup, exhaustion, and independent readiness.
+- Fetch SSRF protection across DNS and redirects.
+- Fetcher stall detection, prompt stop, and retry lease recovery.
+- Shimbun conditional fetch, Retry-After, backoff, and recovery.
+- Feed dialect parsing with hostile HTML sanitization.
+- Subject-scoped read/star/category behavior against a second account.
+- Retention crash points between archive copy and active purge.
+- Old Konbini circuit-breaker half-open single-flight behavior for remote seams.
+- Cache-key isolation and stale-response policy for remote seams.
+- Tenki projection behavior for nulls, units, and double-float query values.
+- Local/remote adapter parity for success and stable domain errors.
+- SIGTERM with an active request and an active worker.
+- Import dry run, replay, quarantine, and exact reconciliation arithmetic.
+
+** Failure observation ledger
+
+For each newly accepted check record:
+
+#+begin_example
+Contract ID:
+Claimed invariant:
+Intentional defect or negative fixture:
+Expected failure:
+Observed failure command and excerpt:
+Restored passing command:
+Source behavior references:
+Reviewer:
+#+end_example
+
+* Source provenance
+
+The target repository is BSD 3-Clause. Akaibu and Shimbun are MIT licensed; old
+Konbini is BSD 3-Clause. Phase 0 creates =provenance.org= before source is copied
+or closely adapted.
+
+For every imported or adapted unit, record:
+
+- target path;
+- predecessor repository and commit;
+- predecessor path;
+- original license and copyright notice;
+- whether copied, mechanically transformed, or independently reimplemented;
+- material modifications; and
+- retained notice location.
+
+Behavior learned from tests should still cite its source test even when the new
+implementation is independent. License notices must not disappear merely because
+files are reorganized.
+
+* Decision backlog and dependencies
+
+Phase 0 maintains a dependency-aware backlog rather than hiding open questions
+inside implementation notes.
+
+** Blocking before the first service slice
+
+1. Review and accept or amend ADR 0001 service ownership boundaries.
+2. Review and accept or amend ADR 0002 ASDF and composition rules.
+3. Review and accept or amend ADR 0003 public API and wire conventions.
+4. Write the configuration and secret-ownership ADR.
+5. Write the identity, subjects, tenancy, and service-data ownership ADR.
+6. Select the first vertical slice using characterization evidence.
+
+** Blocking before data importer implementation
+
+- Bootstrap-account selection and collision policy.
+- Stable identifier policy across Koseki and each service.
+- Shimbun shared-content versus account-owned-content model.
+- Category, tag, read, and star ownership.
+- Archive database ownership and retention invariants.
+- Credential reset versus one-time legacy credential conversion.
+- City ownership and deduplication.
+
+** May remain deferred after Phase 0
+
+- Permanent extraction of a service into its own deployment.
+- Generic plugin discovery.
+- A generic job framework before two services need the same abstraction.
+- Long-term archive body storage beyond lossless import of existing references.
+- AI overview provider choice, if the feature is explicitly disabled initially.
+
+Deferred items must have a safe default that does not corrupt or discard legacy
+data.
+
+* Execution workstreams
+
+** Workstream 0: freeze and reproduce
+
+1. Confirm the pinned commits and worktree exclusions.
+2. Record SBCL, ocicl, SQLite, Docker, and operating-system versions.
+3. Restore dependencies only in reviewed ignored locations.
+4. Run the baseline verification commands.
+5. Record failures without changing the historical snapshots to make them green.
+
+Output: =predecessor-baselines.org=.
+
+** Workstream 1: mechanical inventories
+
+1. Extract methods and path templates from OpenAPI and route registration.
+2. Compare documented and registered operations.
+3. Extract environment reads and config defaults.
+4. Extract migration IDs, tables, indexes, and ownership columns.
+5. Extract commands, workers, external hosts, caches, breakers, and health checks.
+6. Tie each row to source paths and pinned commits.
+
+Outputs: route/configuration TSV files and populated catalog sections.
+
+** Workstream 2: disposition review
+
+1. Review each provisional row with product and operational intent.
+2. Split rows that combine distinct retained and retired concerns.
+3. Define an acceptance proof for every Retain and Redesign row.
+4. Define an absence or deletion proof for material Retire rows.
+5. Escalate ownership ambiguities into =decision-backlog.org=.
+
+Output: =behavior-catalog.org= with no =Open= dispositions.
+
+** Workstream 3: fixtures and contracts
+
+1. Select minimal representative data and historical regressions.
+2. Construct synthetic fixtures first.
+3. Sanitize a copied snapshot only where synthetic data cannot prove the case.
+4. Add lower-layer characterization contracts.
+5. Demonstrate the watched failure for each new contract.
+6. Record source-test provenance and eliminate redundant handler-shape tests.
+
+Outputs: fixture manifests, fixtures, characterization tests, and failure ledger.
+
+** Workstream 4: import design and rehearsal
+
+1. Complete the source-to-target field map.
+2. Resolve blocking ownership decisions.
+3. Define exact reconciliation arithmetic and reason codes.
+4. Rehearse dry run and execution against disposable target databases.
+5. Re-run the import to prove idempotence.
+6. Inject failure at transaction/checkpoint boundaries.
+7. Compare machine report, database counts, associations, and sampled semantics.
+
+Output: =data-import-map.org= and rehearsal evidence.
+
+** Workstream 5: decision and phase review
+
+1. Resolve every blocking decision or explicitly narrow the first slice.
+2. Review retained operational invariants with deployment evidence.
+3. Review fixture privacy and source provenance.
+4. Confirm all exit checks below.
+5. Choose the Phase 1 vertical slice and write its implementation plan.
+
+* Exit criteria
+
+Phase 0 is complete only when all boxes are checked.
+
+** Baseline evidence
+
+- [ ] All three commits and worktree exclusions are re-confirmed.
+- [ ] Documented predecessor test/build gates were attempted and recorded.
+- [ ] Tool versions and execution environment are recorded.
+- [ ] No predecessor worktree changed during characterization.
+- [ ] Route and OpenAPI discrepancies are enumerated.
+
+** Behavior evidence
+
+- [ ] Every inventoried behavior is Retain, Redesign, or Retire.
+- [ ] Every Retain row has an executable or rehearsed preservation proof.
+- [ ] Every Redesign row has a target acceptance contract and owner.
+- [ ] Every material Retire row has an absence, deletion, or no-import proof.
+- [ ] Selected characterization checks have watched-failure evidence.
+- [ ] Product semantics are separated from legacy HTTP and package mechanisms.
+
+** Data evidence
+
+- [ ] Every source table and derived index has a target disposition.
+- [ ] Account/subject ownership is decided for all imported rows.
+- [ ] Source-to-target identifier rules are documented.
+- [ ] Synthetic or reviewed sanitized fixtures cover critical data shapes.
+- [ ] Fixture manifests and secret/privacy scans pass.
+- [ ] Dry-run, execution, replay, failure, and rollback rehearsals reconcile.
+- [ ] Active and archive databases are both accounted for.
+
+** Architecture and operations
+
+- [ ] ADRs 0001 through 0003 are accepted or amended.
+- [ ] Configuration/secret ownership and tenancy/data ownership ADRs are ready.
+- [ ] Local and remote seam behavior is distinguished.
+- [ ] Worker, pool, health, readiness, and shutdown invariants are explicit.
+- [ ] Runtime image, writable path, backup, and migration assumptions are recorded.
+- [ ] Source provenance and license-notice requirements are approved.
+
+** Handoff
+
+- [ ] The first vertical slice is selected by risk-reduction value.
+- [ ] Its dependencies are resolved and its non-goals are explicit.
+- [ ] A Phase 1 TDD plan names the first failing contract.
+- [ ] No application scaffolding is created merely to claim Phase 0 progress.
+
+* Stop conditions
+
+Stop the affected workstream and record a blocker if:
+
+- a command would mutate a predecessor worktree or original database;
+- a fixture may contain a credential, personal content, or private location;
+- source and OpenAPI disagree on a security- or data-significant behavior;
+- a legacy row cannot be assigned without inventing an account or owner;
+- an import cannot reconcile all observed rows;
+- a retained worker cannot be stopped or recovered deterministically;
+- a test stays green after its claimed invariant is intentionally broken; or
+- accepting an ADR would discard evidence that Phase 0 has not resolved.
+
+Do not paper over a stop condition with a prose exception. Narrow the slice,
+quarantine the data, or create a decision with an explicit owner.
+
+* Recommended first handoff
+
+If the evidence confirms the provisional matrix, Phase 1 should begin with a thin
+application composition root plus one account-scoped Akaibu bookmark operation.
+That slice exercises the hardest cross-cutting contracts early:
+
+- Koseki request context without cross-database foreign keys;
+- application-owned =/api/v1/archives= mounting without exposing =akaibu=;
+- explicit local provider construction;
+- one service-owned SQLite database and migration registry;
+- ADR 0003 success, problem, identifier, cursor, and concurrency rules; and
+- local/remote port parity if a transitional remote adapter is required.
+
+This is a recommendation, not a Phase 0 conclusion. The final behavior catalog,
+tenancy decision, and baseline evidence decide the actual first slice.
+
+* Initial source reference index
+
+** Akaibu
+
+- Routes and wire: =docs/openapi.yaml= and HTTP handler source.
+- Configuration: =src/config.lisp=.
+- Schema: =src/migrations.lisp=.
+- Metadata worker: =src/fetcher.lisp= and =src/core/metadata.lisp=.
+- Archive work: =src/archive.lisp= and =src/core/archive.lisp=.
+- Pooling: pool source plus =tests/pool-test.lisp=.
+- Transport regressions: =tests/fetcher-transport-test.lisp=.
+- API conformance: =tests/openapi-*-test.lisp=.
+
+** Shimbun
+
+- Routes and wire: =openapi.yaml= and =src/server.lisp=.
+- Configuration: =src/config.lisp=.
+- Schema and migrations: =src/database.lisp= and =src/migrations.lisp=.
+- Pooling: =src/pool.lisp=.
+- Scheduling: =src/scheduler.lisp=.
+- Retention: =src/retention.lisp=.
+- Commands: =src/cli.lisp=.
+- Main behavior suite: =tests/main.lisp=.
+
+** Old Konbini
+
+- Routes and wire: =openapi/konbini.yaml= and =src/server.lisp=.
+- Upstream contracts: =openapi/akaibu.yaml= and =openapi/shimbun.yaml=.
+- Configuration: =src/config.lisp=.
+- Remote seams: =src/clients/akaibu.lisp= and =src/clients/shimbun.lisp=.
+- Resilience: =src/circuit-breaker.lisp= and response-cache source/tests.
+- Tenki behavior: =src/clients/weather.lisp= and =src/handlers/weather-*.lisp=.
+- City data: =src/stores/city-store.lisp=.
+- Legacy identity: =src/stores/akaibu-identity.lisp=.
+- Focused evidence: corresponding files under =tests/=.
+
+* Review record
+
+Record Phase 0 review decisions here; do not rewrite the historical observation
+when a disposition changes.
+
+| Date | Reviewer | Item | Decision | Follow-up |
+|------+----------+------+----------+-----------|
+|      |          |      |          |           |

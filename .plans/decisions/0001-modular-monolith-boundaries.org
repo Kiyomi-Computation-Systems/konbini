@@ -1,0 +1,638 @@
+#+title: ADR 0001: Modular Monolith Boundaries
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-13
+#+startup: overview
+
+* Status
+
+Proposed.
+
+This record is ready for design review. It becomes Accepted only after its
+service list, ownership rules, and dependency rules are approved. Later decision
+records may refine the mechanisms described here but must not silently weaken the
+boundaries.
+
+* Decision
+
+Konbini will be an evolutionary modular monolith composed from independently
+loadable Common Lisp ASDF systems.
+
+The first production topology will normally contain one Konbini application and
+four domain services in one SBCL process:
+
+- Koseki owns accounts, credentials, sessions, and permissions.
+- Akaibu owns bookmarks, bookmark metadata, tags, archives, and bookmark search.
+- Shimbun owns feed sources, subscriptions, articles, feed organization, article
+  state, and article search.
+- Tenki owns saved cities, weather preferences, weather retrieval, projections,
+  and weather caching.
+
+Konbini is the application shell, not a fifth domain service. It owns the public
+listener, common HTTP middleware, top-level routing, authentication integration,
+service assembly, process health, and process lifecycle.
+
+Public URL paths are application-owned capability names, not service identities.
+The application binds a configured public mount to a route provider backed by a
+selected implementation. For example, an Akaibu-backed provider may be mounted
+at =/api/v1/archives= without exposing =akaibu= in the public path. Replacing the
+implementation behind that provider does not, by itself, require an API path
+change.
+
+Small shared libraries may provide domain-neutral capabilities. A shared library
+does not own persistent business data, start independent business workers, or
+become the place where cross-service domain behavior accumulates.
+
+Services communicate through explicit application-level ports. A local adapter
+calls a service's Lisp operations directly. A remote adapter may implement the
+same port through HTTP when a service runs in another process. Service cores do
+not call one another's HTTP handlers, access one another's databases, or import
+one another's implementation packages.
+
+* Context
+
+The predecessor deployment is split across Konbini, Akaibu, and Shimbun
+repositories and containers. Konbini acts as a backend-for-frontend that proxies
+Shimbun and Akaibu over HTTP while implementing weather behavior itself. That
+topology provides process isolation, but it also imposes repeated image builds,
+dependency management, deployment coordination, network failure handling, and
+HTTP serialization for components maintained as one product.
+
+The codebases already contain useful internal boundaries and substantial
+production hardening. They also contain coupling that cannot be fixed by moving
+files alone:
+
+- Konbini centralizes route registration and owns network clients, circuit
+  breakers, and caches for sibling services.
+- Akaibu owns its own user and API-token model even though account ownership will
+  move to Koseki.
+- Shimbun combines domain, persistence, HTTP, and worker behavior in a broad
+  package and has a global single-user data model.
+- Mutable package globals commonly own servers, pools, stores, clients, and
+  worker threads.
+- Equivalent SQLite, migration, configuration, JSON, logging, and lifecycle code
+  has diverged because it is distributed across repositories.
+
+A single repository and process remove distribution overhead, but they also
+remove the accidental protection supplied by container and repository
+boundaries. The modular monolith therefore needs enforceable source, dependency,
+runtime ownership, data, and transaction boundaries.
+
+* Decision drivers
+
+- Reduce deployment, container, and GHCR build complexity.
+- Preserve production-tested behavior and operational safeguards.
+- Make local service calls cheap and direct.
+- Keep services independently loadable, testable, and potentially deployable.
+- Make ownership visible in packages, ASDF dependencies, runtime objects, and
+  database files.
+- Support multi-user behavior without making every service depend on Koseki's
+  implementation.
+- Prevent shared libraries from becoming an undifferentiated application core.
+- Permit incremental migration and service-by-service cutover.
+- Keep failure, cleanup, and health behavior explicit.
+- Follow the functional-core / imperative-shell and 12 Factor App principles.
+
+* Terms
+
+** Application
+
+The application is the process-level composition root. It chooses implementations
+for ports, constructs services, supplies configuration and dependencies, starts
+them, mounts routes, starts the listener, aggregates health, and stops components
+in reverse order.
+
+The application may coordinate a workflow spanning multiple services. It does
+not own the participating services' domain rules or persistence.
+
+** Service
+
+A service is a cohesive business capability with explicit ownership of its
+domain operations, persistent data, migrations, background work, configuration,
+and health observations. It is represented by at least one independently
+loadable ASDF system and exposes a deliberately small public package.
+
+A service boundary is meaningful even when all services share one process. It is
+not defined by HTTP or by a container.
+
+** Library
+
+A library is a domain-neutral capability used by multiple components. It may own
+internal implementation state such as a connection-pool lock, but it does not own
+business records, make product-level authorization decisions, or run a domain
+worker independently of a service instance.
+
+** Port
+
+A port is an application-level interface used at a boundary. It describes an
+operation in terms of values meaningful to its consumer without exposing HTTP,
+SQLite rows, Mito objects, global variables, or another service's internal
+packages.
+
+The consumer owns the port contract. The application injects a local or remote
+adapter that satisfies it.
+
+** Adapter
+
+An adapter connects a port to an implementation or transport. Local adapters call
+Lisp operations. Remote adapters translate calls to and from HTTP and own network
+timeouts, circuit breakers, remote error classification, and serialization.
+
+** Public mount
+
+A public mount is the canonical URL prefix under which the application exposes a
+capability's relative routes. It has a stable public name chosen for users of the
+API and is independent of the service's implementation, package, and ASDF system
+names.
+
+The application owns the mount table. A service accepts its mount as an input and
+does not derive one from its own identity. The binding is public-mount to route
+provider; the public side is stable and the implementation side is replaceable.
+
+* Boundary model
+
+** Dependency direction
+
+The intended compile-time direction is:
+
+#+begin_example
+external packages
+       ^
+       |
+shared libraries
+       ^
+       |
+service systems and service adapters
+       ^
+       |
+Konbini application and standalone application shells
+#+end_example
+
+Dependencies do not point sideways from one service implementation to another.
+If a service needs a capability supplied by another service, the consumer defines
+or adopts a narrow port and receives its implementation during construction.
+
+The application may depend on the public packages of every enabled service
+because composition is its responsibility. That permission does not extend to a
+service's internal packages.
+
+** Permitted dependencies
+
+| Consumer | May depend on |
+|----------+---------------|
+| Shared library | External packages and lower-level shared libraries |
+| Service core | Shared libraries, external packages, and consumer-owned ports |
+| Service adapter | Its service's public interface, shared libraries, transport packages |
+| Konbini application | Service public interfaces, adapters, and shared libraries |
+| Standalone shell | One service public interface, its adapters, and shared libraries |
+| Tests | The system under test plus explicit test-support systems |
+
+A service system must not list another service implementation system in its ASDF
+=:depends-on=. A service package must not import another service's internal
+symbols. Pathname loads and references into a sibling service source directory are
+forbidden.
+
+** Public and internal packages
+
+Each service exposes a small public package for construction, application
+operations, port types, and safe result values. Persistence models, SQL helpers,
+HTTP handlers, worker loops, migration details, and mutable runtime slots remain
+internal unless another decision gives a concrete reason to expose them.
+
+Package names and ASDF system names will make ownership visible. Their exact
+spelling and file layout are deferred to ADR 0002. They are internal names and do
+not determine public URL paths.
+
+** Runtime ownership
+
+A running service is an explicitly constructed instance. Its instance owns or
+references:
+
+- its validated configuration;
+- its database path, connection factory, and request pool;
+- its repositories;
+- its worker handles and cancellation state;
+- its service-specific clients and caches;
+- its clock, randomness, and external-operation seams where injection is useful;
+  and
+- its current health observations.
+
+Package-global variables must not be the primary owner of these resources. A
+global convenience binding may exist for REPL use only if production composition
+does not require it and tests can construct isolated instances without mutating
+it.
+
+Construction must not secretly start threads, open listeners, or migrate a
+database. Construction, start, readiness, stop, and destruction are observable
+separate steps.
+
+** Conceptual service interface
+
+Every service must support the following capabilities, although ADR 0007 will
+choose the exact generic functions, protocols, and lifecycle states:
+
+#+begin_src lisp
+(make-service config dependencies) -> service
+(start service)                     -> service
+(stop service)                      -> nil
+(health service)                    -> health-report
+(register-routes service router prefix) -> router
+#+end_src
+
+The required semantics are:
+
+- construction is testable without a public listener;
+- start is fail-fast and cleans up partial work;
+- start does not report success before migrations, pools, and required workers
+  are ready;
+- stop is idempotent and releases owned resources;
+- the application can stop successfully after a partially failed start;
+- health is structured data rather than pre-serialized JSON; and
+- route registration accepts an application-supplied prefix.
+
+** Request and identity context
+
+The front door authenticates an external request and constructs an immutable
+request context. Service operations receive that context explicitly when they
+need subject or request information.
+
+Services do not depend on the Koseki implementation merely to identify the
+caller. They consume domain-neutral subject and permission values from the
+request context. The exact session, API-key, permission, and remote-trust model is
+deferred to ADR 0004.
+
+Dynamic bindings may carry non-authoritative logging context within one call, but
+authorization and data scoping must not depend solely on an ambient
+=*current-user*= variable.
+
+** Local calls
+
+When a service is present in the monolith, its local adapter calls application
+operations directly with Lisp values. Local calls do not:
+
+- serialize values to JSON;
+- construct synthetic Clack environments;
+- invoke Ningle route handlers;
+- call the process through localhost;
+- use a circuit breaker intended for network failures; or
+- convert domain conditions into HTTP responses before reaching the front door.
+
+Handlers are transport adapters. They validate and decode requests, call an
+application operation, and map its result or condition to the public wire
+contract.
+
+** Remote calls
+
+A remote adapter may satisfy the same port when a service is deployed separately
+or while a legacy implementation is still in use during migration. The adapter
+owns transport-only concerns:
+
+- URL and header construction;
+- encoding and decoding;
+- deadlines and cancellation;
+- circuit breaking and stale-response behavior, when required;
+- remote authentication assertions;
+- HTTP error classification; and
+- transport observability.
+
+Remote adapters must pass the same contract tests as local adapters for behavior
+that the port promises. Transport-specific behavior receives separate tests.
+
+** Cross-service workflows
+
+The default location for a workflow spanning services is an application-level
+coordinator. It calls explicit ports, handles partial completion, and returns one
+application result. It does not open service databases or manipulate internal
+records.
+
+If coordination later becomes a durable background concern, it may gain an
+owned workflow store or outbox through a separate decision. This ADR does not
+introduce a broker or event framework.
+
+** Data ownership
+
+Each service owns a separate SQLite database file and migration registry. Only
+the owning service opens that file during normal application operation.
+
+Other services may store an opaque identifier assigned by the owner, such as a
+Koseki subject ID, but there is no cross-database foreign key and no join across
+service database files in an application request.
+
+A shared SQLite library may create connections, apply pragmas, pool connections,
+and run service-supplied migrations. It does not know service table names or issue
+domain queries. Detailed SQLite and migration decisions are deferred to ADR 0005.
+
+** Transaction ownership
+
+A service application operation defines its own transaction boundary within its
+database. A transaction never spans service databases.
+
+Multi-service workflows use ordering, idempotency, retry, and compensation. A
+workflow must document what happens when an earlier service succeeds and a later
+service fails. Apparent convenience is not sufficient reason to attach multiple
+service databases and transact across them.
+
+** HTTP ownership
+
+Konbini owns the public HTTP listener and the outer middleware stack. Services
+own their relative route definitions and HTTP adapters. The application supplies
+the canonical public mount from its mount table.
+
+The public API is versioned and grouped by capability. A mount such as
+=/api/v1/archives= may be backed by the Akaibu service, but the public path must
+not be computed from or required to match =akaibu=. Exact mount configuration,
+path, envelope, error, pagination, and OpenAPI composition rules are deferred to
+ADR 0003 and ADR 0008.
+
+Before starting the listener, the application validates that enabled mounts are
+normalized, unique, inside the configured API version root, free of route
+parameters, and outside reserved process paths. A collision or malformed mount
+is a boot-time configuration error.
+
+A standalone service shell may create its own listener, but it must mount the
+same service HTTP adapter and must not duplicate domain behavior.
+
+** Health ownership
+
+Each service reports structured liveness and readiness observations. Konbini
+aggregates those observations into process-level health endpoints. A component
+does not write directly into the application's JSON health response.
+
+The service owns the meaning of its readiness: database availability, pool
+capacity, required worker state, or required upstream access. The application
+owns the policy for whether an optional service makes the whole process unready.
+Exact lifecycle and health semantics are deferred to ADR 0007.
+
+* Component responsibilities
+
+** Konbini application
+
+Owns:
+
+- process configuration and build-profile selection inputs;
+- service construction and dependency injection;
+- listener and top-level middleware;
+- authentication integration and request-context construction;
+- public mount assignment, normalization, and collision detection;
+- multi-service coordinators;
+- process-level health aggregation;
+- signal handling and ordered shutdown; and
+- executable and container entry points.
+
+Does not own bookmark, feed, account, session, or weather persistence.
+
+** Koseki service
+
+Owns account identity, usernames, password hashes, API credentials, browser
+sessions, role or permission membership, revocation, and authentication audit
+records.
+
+Does not own another service's user content. It does not become a database shared
+by all services.
+
+** Akaibu service
+
+Owns bookmarks, normalized bookmark identity, bookmark metadata, images, tags,
+archive state, bookmark search, import/export behavior, and metadata-fetch work.
+
+It scopes user-owned records by Koseki subject ID. It does not own user passwords,
+API keys, sessions, or account provisioning.
+
+** Shimbun service
+
+Owns feed sources, fetch scheduling and validators, subscriptions, articles,
+article content cleanup, OPML, retention, user organization, read/starred state,
+and article search.
+
+The precise shared-content and subject-owned schema is deferred to ADR 0006.
+
+** Tenki service
+
+Owns saved cities, weather preferences, OpenWeatherMap integration, projections,
+and caches. It does not own accounts or the application listener.
+
+Whether historical weather is persisted is a product decision outside this ADR.
+
+* Shared-library admission rules
+
+Code moves into a shared library only when all of the following are true:
+
+1. At least two concrete consumers need substantially the same behavior, or the
+   capability is an unavoidable boundary type used by the application and
+   services.
+2. The behavior has a domain-neutral name and contract.
+3. The library does not require knowledge of a service's tables, routes, or
+   business workflow.
+4. The library can be tested without starting a domain service.
+5. Moving the code does not reverse the dependency direction.
+6. Ownership of mutable resources created by the library is explicit in the
+   caller's service instance.
+
+Initial candidates are UUIDv7, configuration primitives, identity context, JSON,
+HTTP mechanics, structured logging, SQLite infrastructure, and lifecycle
+protocols. This list permits design work; it does not pre-approve every candidate
+as a broad library.
+
+An =app-core= dumping ground is explicitly rejected. Code that lacks a clear
+owner stays with the service whose behavior it implements until a stable shared
+contract is demonstrated.
+
+* Migration consequences
+
+- Migration proceeds by service capability, not by copying whole repository
+  layouts into the new tree.
+- Existing code and tests are evidence for desired behavior, ownership hazards,
+  and failure cases.
+- The new namespaced public API may differ from predecessor APIs.
+- Public capability mounts remain independent of service, package, and ASDF
+  names.
+- A temporary remote adapter may translate the new application port to a legacy
+  HTTP service without exposing the old public route.
+- Once a local service passes its characterization, contract, data-import, and
+  operational gates, the application switches the port binding from remote to
+  local.
+- The remote adapter remains available through an agreed rollback window and is
+  then removed if no standalone deployment needs it.
+- Legacy database files are read by explicit import tools. They are not attached
+  for cross-service queries in the running application.
+
+* Consequences
+
+** Positive
+
+- Most production requests avoid internal network hops and JSON round trips.
+- One repository and dependency lock remove cross-repository release trains for
+  shared fixes.
+- Data, worker, and configuration ownership remain visible despite one process.
+- Public capability names can remain stable while implementations are renamed,
+  split, combined, or replaced.
+- A service can be tested without booting the whole application.
+- Remote extraction remains possible through a deliberate adapter rather than
+  by preserving HTTP inside the monolith.
+- Operational hardening can move into reusable infrastructure with one source of
+  truth.
+- Multi-user scoping becomes an explicit operation input and repository rule.
+
+** Negative
+
+- Boundaries require automated enforcement; ASDF systems alone do not prevent
+  global-state or database coupling.
+- Local and remote adapters create additional interfaces and contract tests.
+- Cross-service workflows cannot rely on convenient shared SQL transactions.
+- One process means an unhandled serious condition can affect every enabled
+  service, increasing the importance of lifecycle and failure-boundary tests.
+- Shared dependency upgrades affect the complete application and require broad
+  verification.
+- A single executable may include systems disabled at runtime unless additional
+  build profiles are maintained.
+
+** Neutral trade-offs
+
+- Services retain conceptual autonomy without pretending that every local call is
+  a network call.
+- Standalone deployment remains an option rather than a requirement imposed on
+  every component from the beginning.
+- Some predecessor package and persistence structures will be rewritten even
+  where their external behavior is retained.
+
+* Alternatives considered
+
+** Retain separate microservices and repositories
+
+Rejected as the default topology. It preserves existing isolation but does not
+address repeated builds, deployment coordination, duplicated infrastructure, or
+network complexity. Standalone deployment remains available for a demonstrated
+operational need.
+
+** Put all source into one ASDF system
+
+Rejected. This produces a codebase monolith, not a modular monolith. It provides
+no independently loadable systems, weakens dependency visibility, and makes
+future extraction expensive.
+
+** Keep service systems but allow direct implementation dependencies
+
+Rejected. Sideways ASDF dependencies and internal package imports would make the
+boundaries documentary only. Ports and application composition preserve the
+dependency direction.
+
+** Preserve HTTP between in-process services
+
+Rejected. Local HTTP retains serialization, routing, authentication, circuit
+breaker, and failure complexity without process isolation. HTTP remains an
+adapter for a real process boundary.
+
+** Derive every public prefix from its service name
+
+Rejected. It leaks an implementation detail into the product contract and makes
+an internal rename, split, combination, or replacement appear to be a public API
+change. The application instead maps stable public capability mounts to current
+service implementations.
+
+** Share one application database with separate table prefixes
+
+Rejected. Table prefixes do not create ownership. Shared transactions and joins
+would quietly couple service schemas and prevent independent migration or
+extraction.
+
+** Create one SQLite database per user
+
+Rejected as a general boundary mechanism. It multiplies connection pools,
+migration fan-out, backup units, health checks, and file lifecycle. Subject
+scoping belongs in service schemas unless a later privacy or scale requirement
+justifies physical separation.
+
+** Big-bang rewrite
+
+Rejected. The predecessor systems contain operational behavior that is easy to
+lose and difficult to rediscover. Incremental ports and service cutovers allow
+direct comparison and bounded rollback.
+
+** Runtime plugin discovery
+
+Rejected for the initial production architecture. A source-free standalone SBCL
+image cannot safely load arbitrary systems selected by environment variables.
+Static build profiles and runtime enablement are designed in ADR 0002.
+
+* Enforcement and verification
+
+The boundary is not considered implemented until automated checks cover it.
+Phase plans should introduce these checks test-first:
+
+- Load each shared library and each service ASDF system independently in the
+  sealed source registry.
+- Run each system's ASDF =test-op= without loading the Konbini application.
+- Inspect the ASDF dependency graph and fail if a service implementation depends
+  on another service implementation.
+- Fail on imports from another service's internal packages.
+- Fail on source pathname references into sibling service directories.
+- Construct two instances of a service in one test process with separate
+  temporary databases and prove their resources do not collide.
+- Prove construction performs no listener, thread, or database side effect.
+- Inject failure after each startup step and verify already-owned resources are
+  released.
+- Verify stop is idempotent after complete and partial starts.
+- Run the same application-port contract suite against local and remote adapters.
+- Verify each service opens only its configured database path during integration
+  tests.
+- Verify cross-service workflows do not leave silent partial completion.
+- Fail boot when public mounts collide, escape the version root, contain route
+  parameters, or overlap reserved process paths.
+- Check that changing a service's internal identity does not change its supplied
+  public mount or composed OpenAPI paths.
+- Check route and OpenAPI ownership mechanically once their formats are decided.
+
+Checks should operate on ASDF metadata and package definitions where possible.
+Source-text checks may supplement them but are not sufficient when the Lisp image
+can provide a semantic answer.
+
+* Acceptance criteria for this decision
+
+This ADR may move from Proposed to Accepted when the following statements are
+agreed:
+
+1. Koseki, Akaibu, Shimbun, and Tenki are the initial domain-service boundaries.
+2. Konbini is the application composition root and sole public front door.
+3. Services do not depend on other service implementations.
+4. Cross-service behavior uses explicit ports and application coordination.
+5. Local composition uses direct Lisp calls rather than internal HTTP.
+6. Each service owns a separate SQLite database and transaction boundary.
+7. Runtime resources are owned by constructed service instances rather than
+   required package globals.
+8. Shared libraries remain domain-neutral and satisfy the admission rules.
+9. Independently loadable systems and boundary rules receive automated checks.
+10. Temporary legacy remote adapters are migration seams, not the target local
+    architecture.
+11. Public capability mounts are assigned by the application and are independent
+    of service, package, and ASDF names.
+
+* Deferred decisions
+
+This ADR deliberately does not settle:
+
+- Exact repository paths, ASDF names, system granularity, build profiles, and
+  runtime service registration: ADR 0002.
+- Exact public mount configuration, API paths, wire names, envelopes, errors,
+  pagination, identifiers, and version evolution: ADR 0003.
+- Password hashing, API-key shape, sessions, permissions, request-context fields,
+  and remote identity assertions: ADR 0004.
+- SQLite driver choice, pragmas, pool API, migration format, migration checksums,
+  and boot locking: ADR 0005.
+- Shimbun's subscription, shared-content, private-feed, FTS, and retention schema:
+  ADR 0006.
+- Exact lifecycle protocol, start/stop ordering, worker supervision, and health
+  aggregation policy: ADR 0007.
+- OpenAPI fragment format, composition tooling, and route/spec coverage gates:
+  ADR 0008.
+- Whether historical weather observations are a product feature.
+- Whether any service has an operational need for an independently deployed
+  production topology.
+
+* Follow-up
+
+After accepting this record:
+
+1. Write ADR 0002 to turn the dependency direction into an exact repository and
+   ASDF system graph.
+2. Write ADR 0003 and ADR 0004 before implementing the public HTTP shell.
+3. Add the boundary checks to the Phase 1 platform-spine plan.
+4. Use these ownership rules when classifying predecessor code during Phase 0.
