@@ -35,7 +35,7 @@ The existing services (Konbini, Shimbun, Akaibu) have some rough edges in their 
 
 Example:
 
-#+begin_src
+#+begin_example
   konbini/
     services/
       akaibu/
@@ -67,7 +67,7 @@ Example:
       ...
     ops/
       compose.yaml
-#+end_src
+#+end_example
 
 *** Konbini
 - Becomes a high level application which glues services together into an application.
