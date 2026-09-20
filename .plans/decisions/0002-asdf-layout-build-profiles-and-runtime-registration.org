@@ -5,11 +5,10 @@
 
 * Status
 
-Proposed.
+Accepted on 2026-09-20.
 
-This record is ready for design review. It becomes Accepted only after the system
-naming rules, source-registry seal, profile model, and runtime enablement rules
-are approved. It refines the provisional layout in
+This record governs the system-naming rules, source-registry seal, profile model,
+and runtime enablement rules below. It refines the provisional layout in
 =.plans/konbini-rearchitecture-approach.org= and implements the dependency
 direction established by ADR 0001.
 
@@ -37,7 +36,7 @@ does not discover source, load arbitrary systems, or mutate a global service
 registry at runtime.
 
 Internal system and service names remain separate from public API mounts. A
-profile may compile the =kcs-konbini.service.akaibu/http= system while the
+profile may compile the =konbini.service.akaibu/http= system while the
 application mounts its provider at =/api/v1/archives=. ADR 0003 owns the exact
 public mount configuration and validation rules.
 
@@ -92,8 +91,8 @@ source-free executable to find or compile systems.
 
 A primary system is the first component of an ASDF system name before any slash.
 It is defined in the correspondingly named =.asd= file. For example,
-=kcs-konbini.service.akaibu= is defined in
-=kcs-konbini.service.akaibu.asd=.
+=konbini.service.akaibu= is defined in
+=konbini.service.akaibu.asd=.
 
 A primary system represents one ownership boundary: the Konbini application,
 one service, or one shared library.
@@ -101,9 +100,9 @@ one service, or one shared library.
 ** Secondary system
 
 A secondary system has a slash-qualified name and is defined beside its primary
-system. For example, =kcs-konbini.service.akaibu/http= and
-=kcs-konbini.service.akaibu/tests= are defined in
-=kcs-konbini.service.akaibu.asd=.
+system. For example, =konbini.service.akaibu/http= and
+=konbini.service.akaibu/tests= are defined in
+=konbini.service.akaibu.asd=.
 
 A secondary system is a build, adapter, or test facet of its primary owner. It
 does not create a new domain owner.
@@ -143,46 +142,46 @@ during shutdown. It is not a package-global extension point.
 The initial repository shape will be:
 
 #+begin_example
-kcs-konbini.asd
+konbini.product.asd
 ocicl.csv
 Makefile
 
 apps/
   konbini/
-    kcs-konbini.app.asd
+    konbini.app.asd
     src/
     profiles/
     tests/
 
 services/
   koseki/
-    kcs-konbini.service.koseki.asd
+    konbini.service.koseki.asd
     src/
     tests/
     openapi.yaml
   akaibu/
-    kcs-konbini.service.akaibu.asd
+    konbini.service.akaibu.asd
     src/
     tests/
     openapi.yaml
   shimbun/
-    kcs-konbini.service.shimbun.asd
+    konbini.service.shimbun.asd
     src/
     tests/
     openapi.yaml
   tenki/
-    kcs-konbini.service.tenki.asd
+    konbini.service.tenki.asd
     src/
     tests/
     openapi.yaml
 
 libraries/
   config/
-    kcs-konbini.lib.config.asd
+    konbini.lib.config.asd
     src/
     tests/
   identity/
-    kcs-konbini.lib.identity.asd
+    konbini.lib.identity.asd
     src/
     tests/
   json/
@@ -202,7 +201,8 @@ Every additional shared-library directory follows the complete =config/= shape.
 The abbreviated entries above do not authorize source directly beneath
 =libraries/=.
 
-The repository-root =kcs-konbini.asd= defines the product convenience systems.
+The repository-root =konbini.product.asd= defines the product convenience
+systems.
 It contains no application or domain source. Operational files, import tools,
 and plans do not become ASDF components merely because they share the
 repository.
@@ -217,10 +217,10 @@ It must not include source files by pathname from a sibling owner.
 Primary system names use lowercase dotted ownership names:
 
 #+begin_example
-kcs-konbini
-kcs-konbini.app
-kcs-konbini.service.<service>
-kcs-konbini.lib.<library>
+konbini.product
+konbini.app
+konbini.service.<service>
+konbini.lib.<library>
 #+end_example
 
 The =.asd= basename must exactly equal the primary system name. Secondary systems
@@ -230,15 +230,21 @@ use ASDF's slash convention:
 <primary>/tests
 <service-primary>/http
 <service-primary>/standalone
-kcs-konbini.app/<profile>
+konbini.app/<profile>
 #+end_example
 
 Dots express repository ownership hierarchy. Slashes express secondary systems
 belonging to one primary system. Hyphens separate words within a name.
 
+The bare =konbini= and =konbini/tests= system names are reserved because the
+pinned old Konbini predecessor defines them. The target therefore uses
+=konbini.product= for its convenience aggregate and only =konbini.= qualified
+names for every target family. ASDF system identity is exact-name based, so this
+prevents a collision even if the predecessor is visible in a developer image.
+
 The primary/secondary distinction lets ASDF locate one canonical definition file
-for a family of systems. A file named =kcs-konbini.service.akaibu.http.asd= and a
-primary system named =kcs-konbini.service.akaibu.http= are therefore not used for
+for a family of systems. A file named =konbini.service.akaibu.http.asd= and a
+primary system named =konbini.service.akaibu.http= are therefore not used for
 the Akaibu HTTP facet.
 
 ** Initial system families
@@ -247,8 +253,8 @@ The initial graph contains these families:
 
 | Definition file | Systems defined |
 |-----------------+-----------------|
-| =kcs-konbini.asd= | =kcs-konbini=, =kcs-konbini/tests= |
-| =kcs-konbini.app.asd= | =kcs-konbini.app=, =kcs-konbini.app/full=, =kcs-konbini.app/tests= |
+| =konbini.product.asd= | =konbini.product=, =konbini.product/tests= |
+| =konbini.app.asd= | =konbini.app=, =konbini.app/full=, =konbini.app/tests= |
 | Each service =.asd= | primary, =/http=, =/standalone=, =/tests= |
 | Each library =.asd= | primary, =/tests= |
 
@@ -261,14 +267,14 @@ secondary systems before they are needed.
 Public package names mirror their owning primary system, for example:
 
 #+begin_example
-kcs-konbini.service.akaibu
-kcs-konbini.lib.identity
-kcs-konbini.app
+konbini.service.akaibu
+konbini.lib.identity
+konbini.app
 #+end_example
 
 Internal packages extend that name with dotted facets such as
-=kcs-konbini.service.akaibu.store= or
-=kcs-konbini.service.akaibu.http=. Test packages end in =.tests=.
+=konbini.service.akaibu.store= or
+=konbini.service.akaibu.http=. Test packages end in =.tests=.
 
 Package names are not public API names. Neither package names nor system names
 determine URL segments, JSON keys, environment-variable names, database
@@ -326,17 +332,17 @@ Konbini application.
 
 ** Konbini application systems
 
-=kcs-konbini.app= contains the composition machinery, runtime profile types,
+=konbini.app= contains the composition machinery, runtime profile types,
 mount-table integration, configuration assembly, top-level middleware,
 listener ownership, and process lifecycle shell. It does not statically select
 all implementations.
 
-=kcs-konbini.app/full= depends on =kcs-konbini.app= and the =/http= systems for
+=konbini.app/full= depends on =konbini.app= and the =/http= systems for
 Koseki, Akaibu, Shimbun, and Tenki. Its profile source explicitly constructs the
 =full= profile. This dependency closure is the source of truth for what the
 standalone image contains.
 
-The root =kcs-konbini= system depends on =kcs-konbini.app/full=. It is the
+The root =konbini.product= system depends on =konbini.app/full=. It is the
 developer convenience and default product system, not an additional layer of
 source ownership.
 
@@ -411,7 +417,7 @@ The conceptual registry is:
 #+end_src
 
 The root is a non-recursive =:directory= entry so ASDF can find
-=kcs-konbini.asd= without treating plans, operations, or the vendored dependency
+=konbini.product.asd= without treating plans, operations, or the vendored dependency
 tree as project-system roots. Each ownership collection is an explicit recursive
 =:tree= because its systems live one directory lower.
 
@@ -420,8 +426,9 @@ environment form must preserve the same roots, recursive/non-recursive behavior,
 order, and lack of an inherited-configuration suffix.
 
 The ocicl tree remains first, matching the proven predecessor entry points.
-Project system names use the =kcs-konbini= prefix, and verification rejects a
-project-name collision resolved outside the owning repository path.
+Project system names use the =konbini.= prefix. Verification rejects a target
+project-name collision resolved outside the owning repository path, and rejects
+the reserved bare =konbini= and =konbini/tests= names in target definitions.
 
 ** Seal scope
 
@@ -461,7 +468,7 @@ failure.
 Each supported profile has one slash-qualified application system:
 
 #+begin_example
-kcs-konbini.app/full
+konbini.app/full
 #+end_example
 
 The system's =:depends-on= list names every service adapter compiled into the
@@ -601,7 +608,7 @@ The application separately binds public capability mounts to enabled route
 providers. For example:
 
 #+begin_example
-compiled system:  kcs-konbini.service.akaibu/http
+compiled system:  konbini.service.akaibu/http
 internal id:      akaibu
 public capability: archives
 public mount:     /api/v1/archives
@@ -618,8 +625,8 @@ system arranges its ASDF =test-op= to invoke that test system. A test operation
 signals failure to ASDF and the process; printing a failing summary with exit
 status zero is not acceptable.
 
-=kcs-konbini/tests= aggregates the product test systems and structural checks.
-The root =kcs-konbini= test operation invokes it. Focused Make targets accept
+=konbini.product/tests= aggregates the product test systems and structural checks.
+The root =konbini.product= test operation invokes it. Focused Make targets accept
 allowlisted or safely passed system names without constructing arbitrary Lisp
 forms.
 
@@ -629,7 +636,7 @@ for diagnosis.
 
 Tests do not rely on another suite having already loaded packages or mutated
 globals. Each primary service test system must be runnable in a fresh sealed SBCL
-process without loading =kcs-konbini.app=.
+process without loading =konbini.app=.
 
 * Make and developer entry points
 
@@ -794,7 +801,7 @@ creates a graph too noisy to review or enforce.
 
 ** Dotted primary systems for every facet
 
-Rejected. Names such as =kcs-konbini.service.akaibu.http= would cause each facet
+Rejected. Names such as =konbini.service.akaibu.http= would cause each facet
 to appear as a separate primary family. Slash-qualified systems express ASDF's
 actual ownership relationship and keep definitions colocated.
 
@@ -841,8 +848,7 @@ workers. Disabled means the component is not constructed or started.
 
 * Acceptance criteria for this decision
 
-This ADR may move from Proposed to Accepted when the following statements are
-agreed:
+The following statements record this decision's acceptance conditions:
 
 1. Primary systems correspond to application, service, and shared-library owners.
 2. Dotted names identify primary ownership; slash names identify owner facets.
@@ -883,8 +889,6 @@ This ADR deliberately does not settle:
 - additional application build profiles without a demonstrated deployment need.
 
 * Follow-up
-
-After accepting this record:
 
 1. Write ADR 0003 for application-owned capability mounts and wire conventions.
 2. Write ADR 0004 before fixing runtime configuration names for identity.

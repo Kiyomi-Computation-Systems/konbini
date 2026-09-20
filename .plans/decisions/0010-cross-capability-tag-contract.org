@@ -16,7 +16,7 @@ Konbini adopts *Tag Profile 1* (TP1): a small, pure, versioned value contract
 shared by capabilities that need tags. TP1 makes equal user-facing tag values
 compare equally everywhere without making all tags one global resource.
 
-The shared =kcs-konbini.library.tags= system provides pure parsing,
+The shared =konbini.lib.tags= system provides pure parsing,
 normalization, validation, query-token parsing, and interchange serialization. It
 does not open a database, allocate identifiers, keep a tag registry, resolve a
 subject, authorize a request, or know an association such as a bookmark, feed,

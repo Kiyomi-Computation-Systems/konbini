@@ -10,10 +10,8 @@ has one proposed final disposition and a focused proof. There are no =Open=
 dispositions. A review that discovers a material ownership or product ambiguity
 adds a decision-record question; it does not leave the behavior unclassified.
 
-ADRs 0004 through 0010 are accepted. ADRs 0001 through 0003 remain Proposed, so
-their service-boundary, build-profile, and wire-contract assumptions are called
-out below as target constraints pending their own review. A changed decision
-revises the affected row and proof; it does not restore an =Open= disposition.
+ADRs 0001 through 0010 are accepted. A later amendment revises the affected row
+and proof; it does not restore an =Open= disposition.
 
 * Purpose and reading rules
 
@@ -302,8 +300,7 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
 - =.plans/phase-00-characterization.org= supplies the detailed behavior ledger,
   required failure classes, fixture rules, and source-preservation requirements.
 - ADRs 0001 through 0010 supply the ownership, persistence, identity, lifecycle,
-  OpenAPI, configuration, and tag constraints applied to each row; ADRs 0001
-  through 0003 remain Proposed and are tracked as review prerequisites above.
+  OpenAPI, configuration, and tag constraints applied to each row.
 - Phase 1 turns every focused proof into a deliberately failing then passing
   contract. Workstream 3 records fixture, source-test provenance, and watched
   failure evidence before a behavior is marked implemented.

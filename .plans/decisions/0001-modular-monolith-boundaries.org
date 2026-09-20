@@ -5,12 +5,11 @@
 
 * Status
 
-Proposed.
+Accepted on 2026-09-20.
 
-This record is ready for design review. It becomes Accepted only after its
-service list, ownership rules, and dependency rules are approved. Later decision
-records may refine the mechanisms described here but must not silently weaken the
-boundaries.
+This record governs the service list, ownership rules, and dependency direction
+below. Later decision records may refine its mechanisms but must not silently
+weaken the boundaries.
 
 * Decision
 
@@ -587,8 +586,7 @@ can provide a semantic answer.
 
 * Acceptance criteria for this decision
 
-This ADR may move from Proposed to Accepted when the following statements are
-agreed:
+The following statements record this decision's acceptance conditions:
 
 1. Koseki, Akaibu, Shimbun, and Tenki are the initial domain-service boundaries.
 2. Konbini is the application composition root and sole public front door.
@@ -628,8 +626,6 @@ This ADR deliberately does not settle:
   production topology.
 
 * Follow-up
-
-After accepting this record:
 
 1. Write ADR 0002 to turn the dependency direction into an exact repository and
    ASDF system graph.
