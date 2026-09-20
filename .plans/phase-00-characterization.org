@@ -225,6 +225,7 @@ Phase 0 will add the following files as evidence is gathered:
     provenance.org                     copied/adapted source lineage
     route-inventory.tsv                mechanical route comparison
     configuration-inventory.tsv        mechanical environment comparison
+    schema-inventory.tsv               mechanical migration and schema comparison
 tests/
   characterization/
     ...                                selected executable contracts
@@ -875,6 +876,21 @@ Disposition rules:
 - Environment reads occur in the process shell; domain functions receive values.
 
 * Data inventory and ownership questions
+
+=characterization/schema-inventory.tsv= records 59 pinned-source schema
+artifacts: 18 versioned migration entries, 27 tables, one FTS virtual table,
+seven explicit indexes, and six unversioned schema-evolution operations. Its
+source evidence is extracted and checked by
+=characterization/extract-schema-inventory.sh= through =git show= of the
+frozen predecessor commits. =provisional_target_owner= classifies target
+ownership without deciding the unresolved subject/tenancy rules.
+
+The inventory distinguishes three incompatible migration strategies: Akaibu's
+17-entry append-only registry, Shimbun's one-entry active-schema baseline plus
+an independently evolved retention archive, and Old Konbini's unversioned
+=CREATE TABLE IF NOT EXISTS=/ and best-effort =ALTER TABLE= steps. A target
+migration design must not flatten those histories into a misleading common
+version number.
 
 ** Akaibu database
 
