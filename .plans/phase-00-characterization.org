@@ -226,6 +226,7 @@ Phase 0 will add the following files as evidence is gathered:
     route-inventory.tsv                mechanical route comparison
     configuration-inventory.tsv        mechanical environment comparison
     schema-inventory.tsv               mechanical migration and schema comparison
+    operational-inventory.tsv          mechanical operational-topology comparison
 tests/
   characterization/
     ...                                selected executable contracts
@@ -874,6 +875,41 @@ Disposition rules:
   accepting misleading configuration.
 - Effective configuration can be inspected with secrets redacted.
 - Environment reads occur in the process shell; domain functions receive values.
+
+* Operational topology inventory
+
+=characterization/operational-inventory.tsv= records 39 pinned-source operational
+artifacts: 12 from Akaibu, 12 from Shimbun, and 15 from Old Konbini. Its source
+evidence is extracted and checked by
+=characterization/extract-operational-inventory.sh=, which reads only committed
+objects through =git show= and compares each row's predecessor, commit, artifact
+kind, name, and source location. The enriched columns classify the observed
+surface provisionally; they do not settle the configuration or tenancy ADRs.
+
+The inventory covers the remaining Workstream 1 scope: command entry points,
+background workers and their work, dynamic and configured external hosts,
+caches, circuit breakers, health/readiness checks, bounded pool probes, and
+shutdown paths.
+
+- Akaibu exposes five commands, a supervised metadata fetcher, dynamic
+  bookmark-metadata egress, distinct liveness/readiness/fetcher checks, and a
+  bounded worker stop.
+- Shimbun exposes four commands, a scheduler for feed refresh and retention,
+  dynamic feed egress, liveness/readiness plus a bounded pool checkout, and a
+  bounded scheduler stop.
+- Old Konbini exposes three commands, configured Shimbun/Akaibu/OpenWeather
+  remote seams, three response-cache forms, three remote circuit breakers,
+  breaker-based degradation reporting, and signal-driven server shutdown.
+
+Old Konbini's pinned application source has no dedicated background-worker
+creation; its =bordeaux-threads= use is limited to circuit-breaker locks. The
+absence is a predecessor observation, not permission to omit the target's worker
+and shutdown proofs.
+
+The target keeps explicit liveness, readiness, bounded shutdown, and service or
+provider-specific operational ownership. It retires network-only breaker and
+response-cache behavior from local provider calls after cutover. Public health
+paths describe capability state rather than internal service names.
 
 * Data inventory and ownership questions
 
