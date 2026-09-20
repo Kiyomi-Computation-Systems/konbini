@@ -1410,7 +1410,7 @@ credential forms and identity-specific setting names to ADR 0004.
 4. ADR 0009 configuration and secret ownership is accepted.
 5. ADR 0004 Koseki identity, credentials, sessions, permissions, and internal
    trust is accepted.
-6. Write ADR 0005 for SQLite and migration policy, then ADR 0006 for reader
+6. ADR 0005 SQLite and migration policy is accepted. Write ADR 0006 for reader
    subjects, tenancy, and service-data ownership.
 7. Select the first vertical slice using characterization evidence; write ADR
    0007 and ADR 0008 before implementing the slice portions they govern.

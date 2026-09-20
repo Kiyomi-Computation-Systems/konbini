@@ -1,0 +1,375 @@
+#+title: ADR 0005: SQLite Persistence and Migration Policy
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Accepted on 2026-09-20.
+
+This record governs the driver, runtime SQLite version floor, service-database,
+transaction, migration, and recovery policies below.
+
+* Decision
+
+Each enabled service owns exactly one SQLite database file, its connection
+factory and pool, its migration registry, its repositories, and its database
+health observation. The initial owners are Koseki, Akaibu, Shimbun, and Tenki.
+The application passes each owner its validated database configuration and never
+shares a connection, pool, database path, schema, migration registry, or
+transaction across services. A service may persist a Koseki =subject-id= as an
+opaque value, but has no cross-database foreign key.
+
+Shared infrastructure provides a small =konbini.persistence.sqlite= library for
+the database handle, prepared statement lifecycle, parameter binding, connection
+initialization, pooling, transaction wrapper, migration runner, backup adapter,
+and stable persistence conditions. It owns no business schema or data. Each
+service keeps its SQL, row mapping, repository policy, registry, and database
+configuration slice in its own internal package.
+
+The target uses the OCICL-pinned =cl-sqlite= binding directly, not DBI or Mito.
+Repositories use static, hand-authored SQL with bound values and translate rows
+to service values. The binding adapter is the only component that sees
+=sqlite:= objects or conditions. No ORM creates, infers, rebuilds, or migrates a
+target schema.
+
+The runtime image and development environment used for WAL concurrency tests
+must link a SQLite release containing the WAL-reset fix: SQLite 3.51.3 or newer,
+or the official 3.50.7 or 3.44.6 backport. Process preflight queries the library
+version from the loaded binding rather than trusting the =sqlite3= executable.
+An unsupported library is a boot-fatal =sqlite-runtime-unsupported= condition;
+the Phase 00 host SQLite 3.51.0 remains valid characterization evidence but is
+not an approved target runtime.
+
+** Database location and filesystem contract
+
+Each service declares its own database path and pool policy through ADR 0009.
+The target declarations are required non-secret values:
+
+| Key suffix | Type and validation | Default |
+|------------+---------------------+---------|
+| =database.path= | absolute pathname; parent exists, is writable, and is not a network filesystem | none |
+| =database.pool-size= | integer 1 through 64 | 6 |
+| =database.checkout-timeout-ms= | integer 1 through 30000 | 10000 |
+| =database.readiness-timeout-ms= | integer 1 through 5000 and no greater than checkout timeout | 2000 |
+
+For example, Koseki owns =koseki.database.path= and
+=koseki.database.pool-size=, while Akaibu owns the corresponding =akaibu.= keys.
+The ADR 0009 environment adapter maps these declarations to their canonical
+=KONBINI_= bindings. The service path is a target database path, not a
+predecessor database path and not an import source.
+
+The database directory, its =-wal= and =-shm= companions, and temporary backup
+destinations must reside on a writable local filesystem whose locking and shared
+memory semantics SQLite supports. Network filesystems are rejected for WAL use.
+The serving image may have a read-only root filesystem only when every enabled
+service's database directory is a separate writable mount. =:memory:= databases
+are test fixtures only and cannot satisfy an enabled production service.
+
+Journal mode is not an environment-selectable compatibility switch. The target
+uses WAL and fails if =PRAGMA journal_mode=WAL= does not report =wal=. Automatic
+checkpointing remains enabled at SQLite's default threshold. The application
+does not issue checkpoints in request paths; a later maintenance command may
+introduce an explicit observed checkpoint policy after ADR 0007 defines its
+lifecycle and disruption budget.
+
+** Connection and transaction contract
+
+All connections are opened by the owner service's factory. Before a connection
+is handed to a repository, worker, migration runner, verifier, or backup adapter,
+the factory applies and verifies these settings outside a transaction:
+
+| Setting | Target value | Reason |
+|---------+--------------+--------|
+| =journal_mode= | =WAL= | Concurrent readers with a single writer |
+| =foreign_keys= | =ON= | Enforce service-local references on every connection |
+| =busy_timeout= | 5000 milliseconds | Bounded contention wait |
+| =synchronous= | =FULL= | Preserve acknowledged commits across power loss |
+
+The factory rejects an unexpected returned journal mode or foreign-key state.
+It never sets =journal_mode= while a pool is live. The target does not set
+=read_uncommitted=, use SQLite shared-cache mode, disable journaling, or permit
+a per-environment journal or synchronous override.
+
+Every checked-out connection belongs to exactly one thread at a time. A
+repository closes or resets every statement and cursor before returning a
+connection; it never retains a connection, statement, result cursor, or row
+object beyond the lexical =with-connection= scope. The request pool contains
+only idle configured connections. A background worker has a separately created,
+configured connection for its entire worker lifetime and never borrows a request
+connection.
+
+The pool has no package-global owner. Constructing it opens all configured
+connections before returning; a partial failure closes every connection already
+opened. Acquiring a connection waits no longer than the owner's checkout
+timeout, then signals =database-pool-exhausted=. Closing a pool is idempotent:
+it marks the pool closed, wakes blocked acquirers, closes idle connections, and
+causes a late return to close its connection rather than reinsert it. ADR 0007
+will own worker and application stop ordering; this library owns the pool's
+resource contract.
+
+The persistence shell exposes explicit lexical transaction forms. A read-only
+operation uses a short =BEGIN= transaction when it needs a stable multi-query
+snapshot. An operation that might write uses =BEGIN IMMEDIATE= before its first
+read and ends with =COMMIT= or =ROLLBACK=. It does not rely on an implicit
+read-to-write upgrade, which can fail with a stale snapshot under concurrent
+writers. Nested persistence work uses named savepoints through the library; it
+never starts a second =BEGIN=. A transaction may touch one service database only;
+=ATTACH= and cross-service transaction coordination are forbidden.
+
+The service core decides operations and produces values; the repository and
+transaction wrapper are imperative-shell code. A core function therefore never
+receives a database handle or initiates I/O. Cancellation or a signalled
+condition rolls back the active transaction, finalizes statements, and returns
+or closes the connection before it escapes the shell.
+
+** Migration registry and boot lock
+
+Each service has one checked-in, append-only registry of target migrations. A
+migration is data with a strictly increasing identifier matching
+=[0-9][0-9][0-9][0-9]-[a-z0-9-]+=, one or more static single SQL statements, and
+the lowercase SHA-256 digest of its canonical UTF-8 payload. The payload is the
+identifier followed by a line feed, then each statement's decimal octet length,
+a colon, its exact UTF-8 octets, and a line feed. It is independent of the Lisp
+form used to construct the strings. A build-time test recomputes every declared
+digest.
+
+Each service database records its history in its own =schema_migrations= table:
+
+| Column | Meaning |
+|--------+---------|
+| =id= | Migration identifier; primary key |
+| =checksum= | Declared SHA-256 digest used when the migration was applied |
+| =applied_at= | UTC RFC 3339 timestamp |
+| =application_revision= | Non-secret build revision that applied it |
+
+The registry is valid only when its identifiers are unique and increasing. A
+database history is valid only when its applied identifiers are an exact prefix
+of the registry and every recorded digest matches. An unknown, missing-middle,
+out-of-order, duplicate, or checksum-mismatched entry signals
+=migration-history-mismatch= before DDL runs. Applied migrations are never
+edited, reordered, deleted, or renamed; correction is a new migration.
+
+=migrate SERVICE= is the only command that changes target schema. It constructs
+only the named service, opens a bootstrap connection, obtains the SQLite boot
+lock with =BEGIN IMMEDIATE=, validates the registry and database history, and
+applies each pending migration in its own =BEGIN IMMEDIATE= transaction. The
+migration's statements and its =schema_migrations= insert commit or roll back
+together. A contending migration that cannot acquire the lock inside the busy
+timeout signals =migration-locked= and performs no retry loop or partial
+repair.
+
+=serve= never auto-migrates. Before binding the listener or constructing a
+request pool, it verifies every enabled service database has a valid history and
+no pending migration. A fresh service path is made usable only by the explicit
+=migrate SERVICE= command. A nonempty database without a valid target history is
+refused; the target has no stamping or heuristic baselining path.
+
+Predecessor databases are import sources, not migration candidates. An importer
+reads a reviewed snapshot and writes only a newly migrated or explicitly named
+target service database. It must not create =schema_migrations= in, run WAL
+recovery on, checkpoint, vacuum, or otherwise modify the source database.
+
+** Verification, backup, and recovery
+
+=verify-db SERVICE= constructs only the named service's verifier. It does not
+migrate, repair, vacuum, checkpoint, or alter the database. It reports the
+service identifier, loaded SQLite library version, journal mode, migration
+history state, =PRAGMA integrity_check= result, and =PRAGMA foreign_key_check=
+result. It exits nonzero for a history mismatch, unavailable or read-only path,
+unexpected pragma, integrity error, or foreign-key violation. It reports
+identifiers and condition classes rather than SQL values or private rows.
+
+=backup SERVICE DESTINATION= uses the SQLite online backup API to a newly
+created target path and writes a sidecar manifest containing service identifier,
+source database fingerprint, target revision, SQLite version, migration history,
+and completion time. It rejects an existing destination. A successful backup is
+followed by the same nonmutating verification procedure against the copy;
+failure removes only the incomplete backup destination and reports the error.
+Copying the main database file while a WAL might exist is not a backup method.
+
+Restore, =VACUUM=, =VACUUM INTO=, journal-mode conversion, and manual
+checkpointing are destructive maintenance operations. They require a stopped
+owner service, an explicit affirmative command flag, a verified pre-operation
+backup, and a separate runbook; none is a side effect of serving, importing, or
+ordinary verification.
+
+* Context
+
+The pinned predecessors all use SQLite but differ materially. Akaibu and
+Shimbun use DBI/Mito with independently copied request pools, one connection per
+request, WAL, foreign keys, a five-second busy timeout, and =synchronous=NORMAL=.
+Their copied pools exist because a =cl-sqlite= connection's prepared-statement
+cache is unsafe when concurrent threads share it. Akaibu has an append-only
+registry without checksums; Shimbun has a careful explicit registry but must
+avoid Mito's incompatible =schema_migrations= table and supports a legacy
+baseline/stamp path. Old Konbini serializes one direct =cl-sqlite= connection
+with a lock and evolves tables by catching duplicate-column errors.
+
+Those predecessors establish useful failure evidence, not target defaults. The
+new modular monolith needs service-scoped persistence without global connection
+state, unversioned best-effort schema changes, copied pool implementations, or
+an ORM's independent migration mechanism. It also needs a stricter target
+runtime floor now that SQLite documents a WAL-reset defect affecting multi-
+connection WAL workloads before the fixed releases.
+
+ADR 0001 requires each service to own its persistent data, migrations, database
+path, pool, and runtime object. ADR 0002 supplies one OCICL lock and sealed
+runtime. ADR 0004 establishes opaque Koseki subject identifiers without
+cross-database foreign keys. ADR 0009 supplies typed owner-scoped configuration,
+including redaction and immutable startup validation. ADR 0006 determines the
+reader's final schema; ADR 0007 determines lifecycle aggregation and health
+responses around the persistence conditions selected here.
+
+* Decision drivers
+
+- Retain SQLite's simple service-local deployment model without recreating a
+  shared schema or database authority.
+- Preserve correctness under concurrent request, worker, migration, backup, and
+  shutdown activity.
+- Make schema evolution deterministic, observable, restartable, and resistant
+  to source-history edits.
+- Reject a stale target database before it accepts traffic.
+- Keep filesystem, driver, pragma, pooling, and transaction I/O in the
+  imperative shell and domain operations testable without SQLite.
+- Support useful read concurrency while preserving a single explicit writer
+  model and power-loss durability for acknowledged user data.
+- Make recovery use a verified snapshot rather than a folklore file-copy
+  procedure.
+
+* Consequences
+
+** Positive
+
+- Every database file has one business owner, one history, one runtime object,
+  and one explicit operational command surface.
+- A service cannot accidentally make its schema current merely because a table
+  happens to exist; migration identity and source content are checked.
+- Koseki, Akaibu, Shimbun, and Tenki can evolve and back up independently while
+  retaining hard data boundaries.
+- Request backpressure, migration contention, unavailable storage, integrity
+  failure, and pool closure have distinct conditions for ADR 0003 error mapping
+  and ADR 0007 readiness aggregation.
+- A sealed target image is protected from a known unsafe SQLite WAL runtime.
+
+** Costs and constraints
+
+- The project owns a small SQL/persistence library, including CFFI adapter and
+  statement-lifecycle tests, instead of outsourcing database behavior to an ORM.
+- WAL's single-writer property means write operations must be short and explicit;
+  long transactions and unchecked bulk work will cause backpressure.
+- A deployment must run an explicit per-service migration before a new schema is
+  served, and it cannot rely on a first-request or auto-boot migration.
+- Production database mounts need local-filesystem semantics and enough capacity
+  for the main, WAL, SHM, temporary backup, and recovery files.
+- The target runtime image and development environment must carry an approved
+  native SQLite build, even though Common Lisp dependencies are locked by OCICL.
+
+* Rejected alternatives
+
+** A shared Konbini database and migration registry
+
+Rejected because it defeats the service data boundary, permits cross-service
+foreign keys and transactions by convenience, and makes independent recovery or
+future extraction substantially harder.
+
+** Retain DBI/Mito and let Mito manage target schema evolution
+
+Rejected because target migration history must be an explicit service artifact,
+and the predecessor already demonstrates that Mito's migration bookkeeping can
+conflict with an application registry. ORM models also cannot reliably express
+all target SQLite DDL, indexes, FTS structures, and migration safety checks.
+
+** One global connection protected by a lock
+
+Rejected because it turns all request and worker persistence into a single
+serial bottleneck, hides resource ownership in a global, and makes readiness
+unable to distinguish service capacity from process liveness.
+
+** Share a pool connection concurrently
+
+Rejected because the inherited =cl-sqlite= statement-cache behavior is not
+thread-safe. Exclusive checkout is an explicit driver contract rather than an
+accidental convention.
+
+** Auto-migrate during =serve=
+
+Rejected because a new listener must not race another deployment for DDL, leave
+an operator unable to distinguish migration from normal boot, or accept traffic
+before schema validation has completed.
+
+** Stamp, repair, or infer an unknown database's migration history
+
+Rejected because it can permanently declare a partial or unrelated database
+current. Imports and explicit target migrations replace predecessor baselining.
+
+** Permit WAL fallbacks or use WAL on network storage
+
+Rejected because silent journal-mode changes alter concurrency and durability
+semantics, while SQLite WAL requires same-host shared-memory coordination.
+
+** File-copy a live main database as backup
+
+Rejected because committed content may remain in the WAL. The online backup API
+produces a snapshot without requiring a long write outage.
+
+* Acceptance criteria
+
+Implementation is complete only after watched-failure demonstrations establish:
+
+- [ ] An enabled service creates and migrates its own fresh database, then a
+  second =migrate SERVICE= run makes no schema or history change.
+- [ ] A changed applied migration payload, wrong checksum, unknown database ID,
+  duplicate registry ID, and history gap all fail before DDL or listener startup.
+- [ ] A statement failure inside a migration leaves neither its schema change nor
+  its =schema_migrations= row committed; a restart resumes only at the last
+  committed migration.
+- [ ] Two competing =migrate SERVICE= processes yield one successful runner and
+  one bounded =migration-locked= failure with no mixed history.
+- [ ] =serve= refuses a fresh, pending, mismatched, corrupt, locked, unavailable,
+  read-only, or unsupported-SQLite database before routing application traffic.
+- [ ] Each request, worker, migration, verifier, and backup connection reports
+  WAL, foreign keys enabled, the configured busy timeout, and =synchronous=FULL=.
+- [ ] A service-local foreign-key violation fails on every connection type; no
+  test can create a foreign key or transaction spanning two service databases.
+- [ ] A read-then-write operation contending with another writer follows the
+  =BEGIN IMMEDIATE= wait/fail policy rather than leaking =SQLITE_BUSY_SNAPSHOT=.
+- [ ] Pool partial construction closes opened connections; saturation returns
+  =database-pool-exhausted= within its bound, liveness takes no pool lease, and
+  readiness becomes false within its shorter bound.
+- [ ] Concurrent operations never use one connection at the same time, and all
+  statement/cursor resources are closed before a connection returns to its pool.
+- [ ] =verify-db= detects an injected integrity or foreign-key failure without
+  modifying the database, and its normal result includes a clean history.
+- [ ] An online backup taken while WAL has committed work restores to a verified
+  snapshot; a main-file-only copy is rejected by the backup test harness.
+- [ ] A target runtime linked to SQLite 3.51.0 or another unpatched release fails
+  the startup compatibility gate, while an approved fixed release passes.
+
+* Evidence and follow-up
+
+- =.plans/characterization/schema-inventory.tsv= records separate Akaibu,
+  Shimbun, and Old Konbini schemas, their registries or unversioned evolution,
+  and the lack of a target shared schema.
+- =.plans/characterization/operational-inventory.tsv= records dedicated worker
+  connections, service migration/verification commands, and bounded pool-based
+  readiness checks.
+- =.plans/characterization/configuration-inventory.tsv= records predecessor
+  database paths, pool sizes, and the retired Shimbun journal-mode override.
+- =.plans/characterization/predecessor-baselines.org= records the Phase 00 host
+  SQLite 3.51.0 version; it must not be promoted to a target runtime without the
+  compatible fixed SQLite release.
+- ADR 0006 selects reader schema and tenancy; its migrations use this registry
+  contract rather than inheriting Shimbun's global baseline.
+- ADR 0007 specifies how the selected persistence conditions affect lifecycle,
+  liveness, readiness, degradation, and shutdown endpoints.
+- Phase 1 must pin the direct binding and native SQLite runtime in =ocicl.csv=
+  and the runtime image, then implement the acceptance criteria as tests before
+  any production repository depends on it.
+
+* References
+
+- SQLite Write-Ahead Logging: https://www.sqlite.org/wal.html
+- SQLite Transactions: https://www.sqlite.org/lang_transaction.html
+- SQLite PRAGMA reference: https://www.sqlite.org/pragma.html
+- SQLite Online Backup API: https://www.sqlite.org/backup.html
