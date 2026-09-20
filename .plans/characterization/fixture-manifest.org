@@ -92,8 +92,11 @@ All three entries are TP1 =organization= values. =subject-a= has =to-read= and
 | AKB-C-05 | Three live subject-A rows | Page traversal returns every live subject-A row once, in the contract's declared order. |
 | AKB-C-06 | Subject-A tag collision rows | A TP1 organization-tag rename merges and deduplicates local associations atomically. |
 
-The next artifact assigns these temporary IDs to exact pure and repository
-contracts, including the expected cursor key and the watched-failure ledger.
+The first exact pure and repository contract is now
+=akaibu-bookmark-url-contract.org=. It fixes URL canonicalization and the
+subject-scoped live-key claim only; pagination, delta cursor semantics, and tag
+renaming remain separate contracts. Its required watched failure is recorded as
+pending in =failure-ledger.org= until an executable target test harness exists.
 
 * Counts, checksum, and table disposition
 
