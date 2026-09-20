@@ -5,10 +5,10 @@
 
 * Status
 
-Proposed.
+Accepted on 2026-09-20.
 
-This record is ready for review. It becomes Accepted only after the lifecycle,
-supervision, health, and bounded-shutdown policies below are approved.
+This record governs the lifecycle, supervision, health, and bounded-shutdown
+policies below.
 
 * Decision
 

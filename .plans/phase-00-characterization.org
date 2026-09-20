@@ -1412,9 +1412,9 @@ credential forms and identity-specific setting names to ADR 0004.
    trust is accepted.
 6. ADR 0005 SQLite and migration policy is accepted. ADR 0006 reader subjects,
    tenancy, and service-data ownership is accepted.
-7. Select the first vertical slice using characterization evidence; review and
-   accept or amend ADR 0007, then write ADR 0008 before implementing the slice
-   portions they govern.
+7. ADR 0007 lifecycle, worker supervision, health, readiness, and shutdown is
+   accepted. Select the first vertical slice using characterization evidence;
+   write ADR 0008 before implementing the slice portions it governs.
 
 ** Blocking before data importer implementation
 
