@@ -1,0 +1,407 @@
+#+title: ADR 0010: Cross-Capability Tag Values, Kinds, and Interchange
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Accepted on 2026-09-20.
+
+This record governs the tag value profile, kind distinctions, ownership boundary,
+public filtering form, and import/export rules below.
+
+* Decision
+
+Konbini adopts *Tag Profile 1* (TP1): a small, pure, versioned value contract
+shared by capabilities that need tags. TP1 makes equal user-facing tag values
+compare equally everywhere without making all tags one global resource.
+
+The shared =kcs-konbini.library.tags= system provides pure parsing,
+normalization, validation, query-token parsing, and interchange serialization. It
+does not open a database, allocate identifiers, keep a tag registry, resolve a
+subject, authorize a request, or know an association such as a bookmark, feed,
+article, or category. Its public domain value is:
+
+#+begin_example
+{
+  "kind": "organization",
+  "name": "common-lisp"
+}
+#+end_example
+
+=kind= is required and one of =organization=, =source=, or =system=. =name= is
+the canonical TP1 tag name. A capability may add fields to a representation it
+owns, such as its local UUIDv7 tag-resource identifier or a result count, but it
+must not change the meaning of these two fields. A local identifier is only valid
+at that capability's mount; it is never an application-wide or portable tag
+identity.
+
+TP1 deliberately separates a *tag value* from a *tag resource* and from an
+*association*. Equal values can appear in different capability databases and
+still mean the same kind of label. That does not make their tag-resource IDs,
+owners, lifecycle, or attached records interchangeable.
+
+** Tag kinds
+
+The kind gives a tag its meaning and authority. A service must not infer kind
+from a name, prefix, storage table, or a caller's role.
+
+| Kind | Owner and authority | Mutation and visibility | Examples |
+|------+---------------------+-------------------------+----------|
+| =organization= | One Koseki subject, within the service that stores the association | The subject may create, rename, attach, and remove it under that service's authorization rules | bookmark organization; reader feed/category organization |
+| =source= | The source or content record that supplied the metadata, in its owning service | Ingestion or a reviewed service operation may replace it; an end user cannot rename or attach it as organization | feed-supplied and article-supplied topics |
+| =system= | The owning capability | Created and changed only by capability policy; not accepted as a user label | an internal classification deliberately exposed by a future capability |
+
+There is no =global=, =shared=, or =service= kind. A source tag can be visible to
+several reader subjects through a shared source, but it remains source metadata;
+it is not a shared personal label. A system tag is not a back door for a global
+taxonomy. It is absent from ordinary tag input and filtering unless an owning
+capability explicitly documents a read-only system classification.
+
+The initial owners are consequently:
+
+- Akaibu owns organization tags and their bookmark associations, each scoped by
+  the request subject.
+- Shimbun owns its organization tags and subscription/category associations as
+  decided by ADR 0006. It separately owns source tags parsed from feeds and
+  articles.
+- Koseki owns no tag domain and does not become a cross-capability tag database.
+- Tenki has no tag feature until an accepted capability decision gives it one.
+
+** Canonical tag name
+
+TP1 accepts a JSON string as tag input and produces either one canonical name or
+a structured invalid-tag result. It does not coerce symbols, numbers, byte
+vectors, or arbitrary printed Common Lisp objects to text. The normalization
+algorithm is, in order:
+
+1. Remove leading and trailing U+0009, U+000A, U+000C, U+000D, and U+0020.
+2. Normalize the result to Unicode NFC.
+3. Apply the Unicode default case-fold supplied by the TP1 Unicode-table
+   snapshot, then normalize to NFC again.
+4. Require one through 255 Unicode scalar values consisting only of Unicode
+   letters, numbers, or combining marks, or one of =-=, =_=, =.=, and =:=.
+
+The result is =name=. Internal whitespace, controls, format characters,
+surrogates, path separators, percent escapes, quotes, commas, and every other
+punctuation are invalid. The connectors have no namespace, hierarchy, routing,
+or authorization meaning: =reading:later= is one name, not a kind-qualified
+reference. A tag may begin or end with a connector; the profile does not invent
+additional aesthetics as validation rules.
+
+The library packages the exact Unicode tables and TP1 test vectors used by the
+sealed build. It must not use implementation-dependent =string-downcase=,
+locale-sensitive comparison, or an implementation-private Unicode API as the
+authoritative behavior. Updating the Unicode tables or normalization algorithm
+in a way that can change an existing canonical name requires a new numbered tag
+profile, a data migration plan, and an accepted ADR amendment or successor.
+
+An input's spelling and case are not separately persisted. The canonical name is
+the value returned on the API and written to exports. Thus =Common-Lisp=,
+= common-lisp =, and canonically equivalent Unicode spellings denote the same
+TP1 name. This intentionally continues Akaibu's useful case-insensitive,
+NFC-normalized behavior while making it portable beyond SBCL.
+
+** Local resource identity, uniqueness, and mutation
+
+Each service may use a local tag-resource table or derive a tag value from an
+owned record. When it exposes a mutable tag resource, it assigns a local UUIDv7
+under ADR 0003 and makes the resource unique by at least:
+
+#+begin_example
+(owner-scope, kind, canonical-name)
+#+end_example
+
+For an organization tag, =owner-scope= includes the opaque request subject and
+the service's organization scope. For a source tag it identifies the source or
+content scope; for a system tag it identifies the owning capability scope. No
+scope contains a foreign key into another service's database.
+
+An organization-tag rename parses the proposed name through TP1 in the owning
+service transaction. If it has the existing canonical name, it is a no-op. If
+the target name is unused in that same scope, the resource keeps its local ID and
+changes name. If the target already exists, the operation atomically moves and
+deduplicates its local associations to the target, removes the former local
+resource, and reports the surviving local ID. It has the ETag precondition and
+conflict behavior required by ADR 0003. It cannot rename a second subject's tag.
+
+Source and system tags are not mutable through a generic tag endpoint. Ingestion
+may replace a source record's metadata transactionally according to source
+provenance; a capability may revise a documented system classification through
+its own operation. Neither action grants a subject a reusable organization-tag
+write.
+
+** Public representations and filtering
+
+OpenAPI fragments use a common =TagValue= schema owned by =libraries/openapi=:
+
+#+begin_example
+TagValue:
+  type: object
+  additionalProperties: false
+  required: [kind, name]
+  properties:
+    kind:
+      type: string
+      enum: [organization, source, system]
+    name:
+      type: string
+      description: Canonical Tag Profile 1 name.
+#+end_example
+
+A capability-specific mutable tag resource may compose =TagValue= with its local
+=id= and any documented count or revision fields. A resource that exposes both
+personal organization and parsed source labels returns typed =TagValue= entries,
+not a mixed string array called =tags=. This is required for Shimbun by ADR 0006.
+
+The common query form is a repeated =tag= parameter. Each value is exactly
+=kind/name=, where =kind= is one of the TP1 kind names and =name= is parsed using
+TP1. A slash is illegal in a name, so the separator is unambiguous:
+
+#+begin_example
+?tag=organization/common-lisp&tag=source/programming
+#+end_example
+
+Repeated =tag= values are deduplicated after parsing and have AND semantics: a
+matching resource has every requested typed value. An operation that needs OR
+semantics, prefix matching, full-text tag search, or a different source-derived
+facet gives that behavior a distinct documented parameter or operation; it does
+not silently change the shared =tag= meaning. Empty values, an unknown kind, an
+invalid TP1 name, or an unrecognized query member are validation errors under ADR
+0003. A public operation cannot accept an untyped bare tag name.
+
+An owning capability documents which kinds its operation supports. An operation
+that does not own source tags, for example, rejects a =source/...= query rather
+than treating it as an organization tag. Ordinary clients cannot use =system=
+as a filter or input unless the operation explicitly exposes an allowlisted,
+read-only system classification.
+
+** Cross-capability use
+
+This decision makes a tag value portable; it does not introduce a global
+=/tags= endpoint, an application tag database, a cross-database query, or a
+global tag-resource ID. A future application-level cross-capability view uses
+the subject-scoped =TagValue= values and explicit service ports. The coordinator
+authorizes once at the application boundary, asks each selected capability only
+for records visible to that subject, and merges returned representations. It
+does not open service databases, join local tag tables, or reveal a disabled
+capability or another subject's values.
+
+Pagination, ranking, partial-failure policy, and the public route of such a
+cross-capability view need a later application-coordinator design. That design
+must retain TP1's typed values and per-service ownership; it may not solve the
+problem by adding a global registry. Capability-local filtering, UI controls,
+and exports can proceed now using this contract.
+
+** Import and export
+
+Every portable tag occurrence uses the TP1 interchange shape and records its
+profile explicitly at the enclosing document boundary:
+
+#+begin_example
+{
+  "tag_profile": 1,
+  "tags": [
+    { "kind": "organization", "name": "common-lisp" },
+    { "kind": "source", "name": "programming" }
+  ]
+}
+#+end_example
+
+Tag-resource IDs, database keys, owner IDs, foreign keys, and service names are
+not portable tag data. The enclosing domain export owns resource identifiers and
+association placement; the import's explicit target subject supplies the owner
+for organization tags. An exporter preserves each occurrence's kind. It must not
+serialize an untyped list whose consumer would have to guess whether =news= is a
+personal, parsed, or system value.
+
+An importer accepts only TP1 and only kinds it is authorized to attach at the
+specific target. It parses every input name, deduplicates equivalent values
+within =kind= and target scope, and executes association changes in the owning
+service transaction. It does not turn a source or system tag into an organization
+tag merely to complete an import. An unknown profile, kind, malformed value,
+missing required target scope, or ambiguous legacy classification yields a
+quarantined record with a stable reason code such as =tag_profile_unsupported=,
+=tag_kind_unsupported=, =invalid_tag=, or =tag_kind_ambiguous=. The importer
+does not guess, create a fallback subject, or silently discard a record.
+
+Predecessor imports use the characterization evidence as follows:
+
+- Akaibu =tags= and =bookmark_tags= become organization values and bookmark
+  associations under the explicit Koseki subject mapping. Normalization
+  collisions merge associations and appear in reconciliation counts.
+- Shimbun =feed_tags= and =article_tags= become source values attached to their
+  migrated sources or articles. =category_tags= becomes organization data for
+  the explicit bootstrap subject. A detached legacy =tags= row with no reliable
+  association is quarantined rather than assigned a meaning.
+- Old Konbini has no independent tag authority. Its pass-through tag behavior is
+  imported only through the owning predecessor's input, never as a new global
+  collection.
+
+An import report reconciles tag rows, typed associations, normalization merges,
+and quarantines by kind and reason code. It omits private source URLs, Koseki
+credentials, and another subject's values. Replaying a successful import cannot
+create an additional logical tag value or association.
+
+* Context
+
+Akaibu currently stores a per-owner =tags= registry and =bookmark_tags=
+associations. Its functional core trims selected whitespace, NFC-normalizes,
+lowercases, permits Unicode letters/numbers/marks plus =-_=.:=, and limits the
+result to 255 code points. A rename collision atomically merges bookmark
+associations. Those are strong behaviors worth retaining, but its implementation
+depends on SBCL's =sb-unicode= and the value is known only as an Akaibu tag.
+
+Shimbun's predecessor instead has one global =tags= table shared by feed, article,
+and category associations. The schema does not identify a subject or distinguish
+user organization from parsed metadata. ADR 0006 deliberately resolves that
+ambiguity by giving subjects organization tags and keeping parsed source/content
+tags read-only and separate. It also requires OpenAPI to label the two classes
+rather than return an untyped mixture.
+
+The predecessor routes expose several incompatible tag shapes: Akaibu offers
+tag listing, rename, and deletion below its bookmark API; Shimbun offers a global
+tag listing; old Konbini forwards both through unrelated paths. ADR 0003 retires
+those wire contracts, gives mutable tags UUIDv7 resource identifiers, and
+documents repeated query values. ADR 0008 requires one truthful composed OpenAPI
+document but explicitly leaves shared tag semantics to this ADR.
+
+Without a contract, a shared helper could quietly become an ownership layer, a
+reader parser tag could become a personal label, and a cross-capability UI could
+pretend two equal-looking service IDs are one object. TP1 supplies the narrow
+common vocabulary while preserving the boundaries of ADRs 0001, 0005, and 0006.
+
+* Decision drivers
+
+- Preserve useful Unicode-aware normalization and collision behavior from
+  Akaibu without tying a target contract to one Lisp implementation.
+- Give a user one predictable tag spelling and filtering rule across capabilities.
+- Keep subject organization, parsed source metadata, and system classification
+  distinguishable in storage, APIs, imports, and UI.
+- Permit future cross-capability coordination without a shared database, foreign
+  key, global identifier, or implicit distributed transaction.
+- Make imports conservative when predecessor tag rows lack reliable meaning or
+  ownership.
+- Keep the shared library a functional core with no domain persistence or
+  authority, in accord with ADR 0001.
+
+* Consequences
+
+** Positive
+
+- A tag value has one portable canonical form and test-vector suite across all
+  supported Common Lisp implementations.
+- A user can use =organization/common-lisp= consistently in archives and reader
+  filtering while each capability retains its local associations and schema.
+- Reader API clients can distinguish a personal organization tag from an
+  ingestion-derived source tag without inspecting a string convention.
+- Rename collision, import collision, and query duplicate handling are explicit
+  and deterministic.
+- Cross-capability work can use explicit ports and typed values without making a
+  tag lookup a cross-database join.
+
+** Costs and constraints
+
+- The project must ship and test a Unicode-profile implementation rather than
+  delegate canonicalization to whichever Lisp happens to run the service.
+- Every tag-bearing OpenAPI fragment needs typed schemas, query validation, and
+  examples; a bare =tags: ["..."]= shape is no longer sufficient where kinds mix.
+- Services retain separate tag tables or derivations, migrations, indexes, and
+  transaction boundaries. Equal values may deliberately have different local IDs.
+- A future global tag search needs its own coordinator and pagination design; TP1
+  is not a shortcut to a global endpoint.
+- Imports may quarantine historical data that cannot safely be classified.
+
+* Rejected alternatives
+
+** One shared tag registry or SQLite database
+
+Rejected. It would give a library or application persistent business data,
+introduce cross-service foreign keys and joins, and make every local tag write a
+cross-boundary availability concern. Equal values are enough for portability;
+global object identity is not required.
+
+** Use a bare string everywhere
+
+Rejected. A string cannot say whether it is a personal organization choice,
+parsed source metadata, or a system classification. The ambiguity recreates the
+global Shimbun schema's ownership problem and makes import guesses unavoidable.
+
+** Encode kind in a prefix such as =source:news=
+
+Rejected. Colon is a legal character in a TP1 name, user data must not carry
+authorization semantics, and a prefix cannot identify the owning scope. An
+explicit =kind= field remains clear in JSON and OpenAPI.
+
+** Let each Common Lisp implementation normalize independently
+
+Rejected. SBCL-specific Unicode behavior is not a portable contract. Different
+case-fold or normalization tables can make uniqueness, imports, and filters
+disagree even when each implementation is locally correct.
+
+** Treat parsed source tags as personal organization tags
+
+Rejected. A shared source's metadata can be visible to many subjects while each
+subject's organization is private and mutable. Combining them permits source
+updates to alter personal organization or personal edits to rewrite provenance.
+
+** Preserve every predecessor tag syntax as a compatibility mode
+
+Rejected. The migration has no backward-compatibility requirement. Supporting
+multiple grammars would make equal-value comparison and imports ambiguous without
+preserving a target behavior that users need.
+
+* Acceptance criteria
+
+Implementation is complete only after watched-failure demonstrations establish:
+
+- [ ] TP1 vectors prove that case variants, surrounding permitted whitespace,
+  and canonically equivalent Unicode inputs yield one name; an internal space,
+  a slash, a control, a malformed scalar, an empty result, and a 256-scalar
+  result each fail with =invalid_tag=.
+- [ ] The same vector corpus passes in every supported runtime. A test fails if
+  production normalization calls a host-dependent lowercasing or Unicode API as
+  the authoritative profile implementation.
+- [ ] Two organization values with the same subject, service scope, kind, and
+  canonical name cannot be created; the same name for a different subject or a
+  different service remains independent and has no shared local ID.
+- [ ] An organization rename collision moves and deduplicates associations in
+  one service transaction, respects =If-Match=, and leaves no partial result when
+  a forced failure occurs between association and resource changes.
+- [ ] A request cannot list, attach, rename, delete, export, or infer another
+  subject's organization tag. A source tag cannot be changed through an
+  organization-tag endpoint.
+- [ ] A reader response containing organization and source tags has typed
+  =TagValue= entries. No OpenAPI operation that can return both accepts or emits
+  an untyped =tags= string list.
+- [ ] The parser accepts =tag=kind/name= only for documented kinds, normalizes
+  each name, deduplicates repeated values, and applies AND semantics. Invalid,
+  unknown, bare, and unsupported-kind filters each fail before a repository query.
+- [ ] A cross-capability coordinator obtains typed tag results only through
+  subject-scoped ports; a test fails if it opens a service database, joins local
+  tag tables, or returns a tag-resource ID as globally meaningful.
+- [ ] Akaibu and Shimbun predecessor imports produce the stated typed mappings;
+  a detached Shimbun legacy tag, an unsupported profile, and an ambiguous kind
+  each create a visible quarantine result rather than a guessed association.
+- [ ] Import replay preserves typed value and association counts and creates no
+  duplicate logical tag. Its reconciliation report separates normalization merges
+  and quarantines by kind and stable reason code.
+
+* Evidence and follow-up
+
+- =.plans/characterization/schema-inventory.tsv= records Akaibu's account-owned
+  =tags= and =bookmark_tags= tables and Shimbun's global =tags=, =feed_tags=,
+  =article_tags=, and =category_tags= tables at the pinned predecessor commits.
+- =.plans/characterization/route-inventory.tsv= records the incompatible Akaibu,
+  Shimbun, and old Konbini tag routes. They are characterization evidence, not
+  target paths.
+- Akaibu's pinned =src/core/tag.lisp= and =src/tags.lisp= supply the existing
+  normalization, validation, scoped registry, and merge behavior evaluated here.
+- ADR 0001 prohibits a shared library from owning persistent business data or
+  accumulating cross-service workflows. ADR 0005 keeps each service's database
+  and transaction boundary independent. ADR 0006 owns reader tag kinds and
+  subject isolation. ADR 0003 owns paths, UUIDv7 resources, query validation,
+  and ETag preconditions. ADR 0008 owns publication of the resulting schemas.
+- Phase 1 first implements the pure TP1 vectors and deliberately failing parser,
+  collision, scope-isolation, import-quarantine, and no-cross-database tests.
+  Akaibu and Shimbun may adopt the library only after those tests exist.
