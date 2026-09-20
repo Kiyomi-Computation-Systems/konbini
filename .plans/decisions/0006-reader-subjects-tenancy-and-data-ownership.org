@@ -1,0 +1,325 @@
+#+title: ADR 0006: Reader Subjects, Tenancy, and Service-Data Ownership
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Accepted on 2026-09-20.
+
+This record governs Shimbun's shared-source, private-source, subject-state,
+organization, retention, and legacy-import policies.
+
+* Decision
+
+Shimbun has one service-owned database under ADR 0005. It stores a deduplicated
+corpus only for deliberately shared feed sources and their articles. Koseki
+subjects own subscriptions, personal article state, organization, and every
+private source. A request context from ADR 0004 is mandatory for every
+subject-facing reader operation. Shimbun stores =subject-id= as an opaque UUIDv7
+value; it has no foreign key to Koseki and never queries Koseki's database.
+
+All externally addressable Shimbun resources use canonical lowercase UUIDv7
+identifiers under ADR 0003. A repository or application operation applies its
+subject predicate before selecting a feed, article, category, tag, count, OPML
+record, or cursor. A resource that is absent, deleted, or belongs to another
+subject is =404=, not an ownership-revealing =403=. An administration or worker
+operation uses an explicit service scope and cannot act as an end-user subject.
+
+** Ownership model
+
+The target separates source content from reader preferences and keeps both kinds
+of tags explicit:
+
+| Data | Owner and visibility | Key invariants |
+|------|----------------------|----------------|
+| Shared source | Shimbun shared corpus | One canonical source per normalized public URL; no source catalogue is exposed to subjects without a subscription |
+| Private source | One =subject-id= | Never deduplicated with another subject's source, article, validator, or fetch state |
+| Article and parsed metadata | Its source | A source-entry identity is unique within a source; articles from distinct sources are not merged merely because their links match |
+| Subscription | One =subject-id= and one source | Unique =(subject-id, source-id)=; owns display name, enabled state, and subscription organization |
+| Read/star state | One =subject-id= and one article | Unique =(subject-id, article-id)=; =read-at= and =starred-at= are independent nullable timestamps |
+| Organization tag | One =subject-id= | Unique normalized name per subject; attaches to that subject's subscriptions and categories only |
+| Category and order | One =subject-id= | Contains only its owner's subscriptions and organization tags; position is meaningful only within that subject |
+| Parsed content tag | Its source/article | Read-only ingestion metadata; never conflated with a subject's organization tag |
+| Retained article payload | Shimbun, restricted by source and subject state | Keeps the stable article identifier and provenance after active-content cleanup |
+
+The source parser supplies a deterministic source-entry key. It uses a stable
+upstream item identifier when present, otherwise a canonical entry URL, otherwise
+a documented content fallback. That key is unique with the source identifier; it
+does not assert that two different feeds publishing the same URL are the same
+article. The target stores the parser's canonical identity inputs and uses a new
+Shimbun UUIDv7 as the public article identifier.
+
+** Sources and subscriptions
+
+Creating a feed creates or selects a source and creates a subscription for the
+request subject in one Shimbun transaction. A subject chooses =private= or
+=shared= visibility explicitly; OPML import always creates private sources unless
+an administrator supplies a reviewed sharing manifest. Private is the safe
+default because a feed URL, title, contents, and fetch cadence can be sensitive.
+
+A shared source has no owning subject and may have subscriptions from many
+subjects. Shimbun may reuse it only when the canonical normalized URL and its
+anonymous retrieval policy match. A subject cannot discover a shared source by
+listing, searching, guessing an identifier, or importing OPML: it sees the
+source and its articles only after it owns a subscription. A private source has
+one owner subject, one subscription, and independent retrieval state even when
+another subject submits the same URL.
+
+Initial target sources are anonymous network feeds. URLs containing userinfo,
+request credential headers, and database-stored feed secrets are rejected.
+Authenticated-feed credentials and any sharing policy for them require a later
+accepted decision covering subject secret ownership, egress, rotation, and
+revocation. =Private= is an isolation classification, not permission to persist
+credentials in a source row.
+
+The scheduler fetches a source only while it has at least one enabled
+subscription. Conditional validators, retry state, and failure counters belong
+to that source. A shared source is fetched once for all its subscribers. Deleting
+a subscription removes its category and organization-tag links, stops its
+personal read state from being used for normal listing, and never deletes content
+still reachable by another subscription. It preserves an existing star so that
+the article is retained as a personal archived-item reference when active content
+is cleaned up; clearing that star removes the last such personal reference. A
+shared source with no subscriptions becomes ineligible for fetching and is later
+handled by retention, not synchronously deleted. A private source with its only
+subscription removed follows the same retention path.
+
+** Subject-facing reading and organization
+
+An article is visible to a subject only when it belongs to an enabled subscription
+of that subject, or when the subject has a surviving star pointing to its retained
+archive entry. Creating or changing read/star state requires an enabled
+subscription. Listing, counts, filters, article detail, full-text search,
+categories, and OPML all start from the subject's subscriptions or personal
+state; they never start from the global source or article table.
+
+Read and star state share one =subject_article_state= row. Marking read changes
+only =read-at= for the request subject; starring changes only =starred-at=. An
+operation never overwrites another subject's values. If both timestamps are null
+and no retained-star reference remains, the row is removed. Subject state is
+neither a source property nor an ingestion-worker concern.
+
+Organization tags have a normalized key and a subject-chosen display value.
+Categories are subject-scoped ordered resources. A category can group that
+subject's subscriptions and organization tags, but cannot attach an arbitrary
+source, another subject's subscription, or a parsed content tag by identifier.
+Parsed content tags remain a separate read-only filter class. A reader response
+and OpenAPI fragment must label organization tags and parsed content tags rather
+than returning an untyped mixture called =tags=.
+
+OPML export contains only the request subject's subscriptions, subject display
+names, and organization tags. It excludes article content, read/star state,
+private-source indicators, source validators, and credentials. OPML import is
+an idempotent request-subject operation: it validates every input, creates or
+matches only that subject's private subscriptions and organization tags, and
+returns per-input safe reason codes. Its result never reports whether another
+subject already has the URL, source, article, tag, or category.
+
+** Retention and archive ownership
+
+Shimbun's retention archive is a migrated part of its one service database, not
+a separate unversioned SQLite file. An archived article retains the same Shimbun
+article identifier, source identifier, identity inputs, provenance, and content
+digest. Its active full-text payload and index may be removed only after an
+archive payload exists and its digest is verified in one Shimbun transaction.
+Thus a crash leaves the active payload, a verified archive payload, or a
+transaction rollback; it never leaves neither.
+
+Retention is source-data policy, not a global read/star flag. A subject star
+does not prevent active-content cleanup for every subscriber. Instead, a starred
+article remains addressable to its owner through the retained archive; the normal
+reader list and full-text search exclude archived payloads unless an operation
+explicitly offers a subject-scoped archive or starred view. An archive row remains
+while a subject star references it. Removing the final such star makes it eligible
+for the configured archive-expiry policy.
+
+Retention never changes a subject identifier, transfers a private source, or
+creates a cross-service link. It preserves source-to-article and article-to-state
+provenance and has an idempotent archive identity keyed by the stable article ID.
+The predecessor's globally callable retention route is retired; ADR 0007 defines
+the supervised schedule and administration surface for the retained operation.
+
+** Legacy Shimbun import
+
+The global predecessor has no trustworthy subject ownership. Its import command
+therefore requires either an explicit =--bootstrap-subject= UUIDv7 or an explicit
+=--quarantine-unassigned= mode. It never creates a fallback, first, anonymous,
+or inferred Koseki subject. A normal import maps each legacy active feed,
+article, parsed tag, read/star row, category, and association to private reader
+data for the named bootstrap subject. It maps archived article graphs into the
+target archive representation using the same stable source-to-target map.
+
+Shared target sources are created from legacy data only through a reviewed
+per-source sharing manifest. The manifest identifies the bootstrap subject,
+source identity, and sharing decision; it does not copy a private source into a
+second subject. In quarantine mode, Shimbun content and preference rows are
+reported as unassigned and no subject-visible target subscription, state, or
+category is created.
+
+Imports are versioned, dry-runnable, rerunnable, and source-preserving under the
+Phase 00 import contract. Their report reconciles active and archived row counts,
+source-to-target identifiers, subscriptions, subject state, categories, tags,
+and associations. It contains no article body, feed URL, validator, private
+source value, or credential. A second run creates no additional logical source,
+article, subscription, organization, state, or archive association.
+
+* Context
+
+The predecessor Shimbun database has one global =feeds= table, globally unique
+feed URLs, global =articles= and tags, and one =articles_read= or
+=articles_starred= row per article. Categories and their tag/feed associations
+are global. Its API has feed, article, count, read/star, category, tag, OPML,
+and retention operations, but it authenticates no independent reader subject.
+
+Its retention job copies a global graph to independently evolved archive database
+files, then purges active articles; stars globally exempt an article from purge.
+Old Konbini and the new Koseki boundary make this model insufficient: an account
+must not see, modify, or infer another account's reading preferences, feed URLs,
+or private content. Conversely, creating one database or duplicate article body
+for every account would discard safe deduplication and conflict with ADR 0005's
+one database per service policy.
+
+The Phase 00 characterization calls out the required choice directly: retain
+feed ingestion and article parsing while redesigning lists/counts, read/star
+state, categories, tags, OPML, and retention. Its import contract requires an
+explicit bootstrap account or unassigned disposition, and reconciliation of the
+active plus archived article graph. ADR 0001 assigns Shimbun the whole reader
+domain. ADR 0003 fixes UUIDv7 resource IDs, cursors, and non-leaking =404=
+semantics. ADR 0004 supplies the opaque request subject; ADR 0005 fixes the
+single service-owned SQLite database and migration rules.
+
+* Decision drivers
+
+- Provide strict multi-subject isolation without duplicating public feed content
+  or introducing a database per account.
+- Preserve one source fetch and one article ingest for intentionally shared
+  sources while treating private sources and URLs as sensitive.
+- Make personal read/star state and organization independent for every subject.
+- Keep source metadata, personal tags, and parsed article tags semantically
+  distinct rather than preserving the predecessor's global =tags= ambiguity.
+- Retain readable starred history after active-content cleanup without making one
+  person's star block retention for all subjects.
+- Make imports correct when predecessor rows offer no subject identity.
+- Keep retention, archive provenance, and all subject references inside the
+  service-owned database selected by ADR 0005.
+
+* Consequences
+
+** Positive
+
+- Multiple subjects can subscribe to one shared source and receive one ingested
+  article corpus without seeing one another's subscriptions or state.
+- A private source's URL, content, fetch state, and identifiers are isolated from
+  every other subject and cannot become shared by an accidental URL collision.
+- Reader queries, cursors, OPML, counts, search, and category operations gain a
+  single auditable subject predicate.
+- Retention preserves a stable article/provenance graph and no longer relies on
+  a separate unversioned archive database or global star exemption.
+- Import operators must make ownership explicit instead of turning a historical
+  singleton into a target-wide reader preference.
+
+** Costs and constraints
+
+- Shimbun schema and queries gain subscription joins, personal state, personal
+  tags, category membership, private-source predicates, and archive visibility
+  checks; indexes and watched-failure tests must cover each of them.
+- A feed URL is no longer a globally unique user-facing resource. A shared
+  source and separate private sources may have the same normalized URL.
+- Initial authenticated feeds are deliberately unsupported rather than silently
+  persisting user credentials in URLs or rows.
+- The API and OpenAPI must make source visibility, archive visibility, and tag
+  classes explicit; legacy global routes and offset pagination are not retained.
+- A migration/import needs a verified bootstrap-subject mapping before it can
+  preserve predecessor reader preferences.
+
+* Rejected alternatives
+
+** One Shimbun database per subject
+
+Rejected because it duplicates fetches and article payloads, complicates service
+lifecycle and backup, and rejects ADR 0005's one service-owned database model.
+
+** Retain one global feed, state, tag, and category schema
+
+Rejected because no subject predicate could prevent one user's list, mark-read,
+star, OPML, category, or tag result from affecting another user.
+
+** Duplicate every source and article for each subject
+
+Rejected because it abandons deliberate shared-source deduplication, magnifies
+storage and retention costs, and makes parser and scheduler correctness depend
+on per-subject copies of one public input.
+
+** Make every source shared by default
+
+Rejected because an apparently ordinary feed URL or its contents may be private.
+An explicit sharing choice keeps deduplication an affirmative policy rather than
+an accidental disclosure.
+
+** Treat parsed content tags as personal organization tags
+
+Rejected because ingestion metadata has source-wide meaning while personal tags
+and categories are subject choices. Combining them would recreate global edits
+and cross-subject organization leaks.
+
+** Retain a separate, unversioned retention database per date
+
+Rejected because the archive would violate ADR 0005's service-database/migration
+contract and makes subject-state and provenance reconciliation need cross-file
+joins at the exact time retention needs to be safest.
+
+** Invent a default subject while importing global predecessor data
+
+Rejected because it fabricates account ownership. Explicit bootstrap assignment,
+reviewed sharing, or quarantine makes the choice inspectable and reversible.
+
+* Acceptance criteria
+
+Implementation is complete only after watched-failure demonstrations establish:
+
+- [ ] Two subjects subscribing to one shared source see one stored source and
+  article corpus, but each list, count, cursor, read state, star state, category,
+  organization-tag, and OPML result contains only its own state.
+- [ ] A subject cannot fetch, list, search, mutate, export, or infer a second
+  subject's private source or its articles, even when the normalized URL matches.
+- [ ] Every article-detail, read, unread, star, unstar, category, tag, and list
+  operation returns the ADR 0003 =404= outcome for another subject's resource.
+- [ ] A shared source has one fetch schedule and validator state while at least
+  one enabled subscription exists; private sources never share either state.
+- [ ] Removing a subscription stops normal visibility and category/tag links for
+  that subject without deleting another subject's subscription or state; an
+  existing star remains readable only through the subject's retained archive.
+- [ ] Subject organization tags and categories cannot reference another subject's
+  subscription, tag, or category; reordering one subject's categories leaves a
+  second subject's order unchanged.
+- [ ] OPML export/import is subject-scoped and idempotent, does not expose source
+  existence to another subject, and rejects userinfo or credential-bearing URLs.
+- [ ] No Shimbun table has a foreign key to Koseki, while every subject-owned
+  table uses its opaque =subject-id= in uniqueness and query predicates.
+- [ ] An archive crash before commit leaves the active payload; after commit it
+  leaves a digest-verified archive with the same article ID and no duplicate
+  association. A star does not block active cleanup but retains subject access.
+- [ ] A legacy import without a bootstrap subject produces only explicit
+  quarantine results. With one, every global preference is assigned, transformed,
+  or reported with a reason code; no other subject is fabricated.
+- [ ] Import replay preserves active/archive provenance and creates no duplicate
+  source, article, subscription, personal-state, category, tag, or association.
+
+* Evidence and follow-up
+
+- =.plans/characterization/route-inventory.tsv= records Shimbun's 25 documented
+  reader operations: feeds, articles, counts, read/star, categories, tags, OPML,
+  retention, and the retired manual-fetch shape.
+- =.plans/characterization/schema-inventory.tsv= records Shimbun's global
+  active and retention-archive tables, including subject-less read/star state and
+  the archive's separate unversioned evolution.
+- =.plans/phase-00-characterization.org= records the subject-scoping, archive
+  crash, source-preserving import, bootstrap-account, and reconciliation gates
+  on which this record relies.
+- ADR 0007 must select the worker supervision, schedule, readiness, and shutdown
+  behavior for the source fetcher and retention process defined here.
+- ADR 0008 must publish the target reader operations, visibility rules, tag
+  classes, archive views, and subject-scoped OpenAPI schemas.
+- Phase 1 must translate every acceptance criterion into a watched failure before
+  a local Shimbun vertical slice is made production-capable.
