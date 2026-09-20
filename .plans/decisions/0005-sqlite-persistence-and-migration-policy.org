@@ -359,8 +359,8 @@ Implementation is complete only after watched-failure demonstrations establish:
 - =.plans/characterization/predecessor-baselines.org= records the Phase 00 host
   SQLite 3.51.0 version; it must not be promoted to a target runtime without the
   compatible fixed SQLite release.
-- ADR 0006 selects reader schema and tenancy; its migrations use this registry
-  contract rather than inheriting Shimbun's global baseline.
+- Accepted ADR 0006 selects reader schema and tenancy; its migrations use this
+  registry contract rather than inheriting Shimbun's global baseline.
 - ADR 0007 specifies how the selected persistence conditions affect lifecycle,
   liveness, readiness, degradation, and shutdown endpoints.
 - Phase 1 must pin the direct binding and native SQLite runtime in =ocicl.csv=
