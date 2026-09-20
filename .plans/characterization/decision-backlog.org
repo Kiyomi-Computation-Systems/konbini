@@ -30,7 +30,7 @@ therefore reserved as ADR 0009 and is authored first.
 | ADR 0004 | Koseki identity, credentials, sessions, API keys, CSRF, permissions, and internal trust | 2 | Accepted |
 | ADR 0005 | SQLite driver, pool, pragmas, migration format, checksums, and boot locking | 3 | Accepted |
 | ADR 0006 | Shimbun shared content, subscriptions, subject ownership, private feeds, FTS, and retention data | 4 | Accepted |
-| ADR 0007 | Service lifecycle, worker supervision, health, readiness, and shutdown aggregation | 5 | Reserved |
+| ADR 0007 | Service lifecycle, worker supervision, health, readiness, and shutdown aggregation | 5 | Proposed |
 | ADR 0008 | OpenAPI fragments, composition, route/spec coverage, and publication | 6 | Reserved |
 | ADR 0009 | Configuration declaration, ownership, validation, secret references, redaction, and effective-config inspection | 1 | Accepted |
 | ADR 0010 | Cross-service tag vocabulary, normalization, ownership, portability, filtering, and import/export contract | 7 | Reserved |
@@ -158,8 +158,8 @@ the catalog does not use =Open= as a substitute for a missing decision.
 
 * Next review tranche
 
-1. Draft ADR 0007 for service lifecycle, worker supervision, health, readiness,
-   and shutdown aggregation.
+1. Review and accept or amend ADR 0007 for service lifecycle, worker
+   supervision, health, readiness, and shutdown aggregation.
 2. Keep Koseki protocol and identity-specific configuration decisions in
    accepted ADR 0004, separate from accepted ADR 0009.
 3. Use the accepted P0 decisions to classify their affected account, reader,
