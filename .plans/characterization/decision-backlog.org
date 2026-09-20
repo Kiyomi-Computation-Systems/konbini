@@ -158,7 +158,8 @@ the catalog does not use =Open= as a substitute for a missing decision.
 
 * Next review tranche
 
-1. Use the accepted P0 decisions to classify their affected account, reader,
-   import, and operator behavior into =behavior-catalog.org=.
+1. Review and accept or amend the populated =behavior-catalog.org=. Each row has
+   a disposition and proof; any newly discovered ownership ambiguity becomes a
+   separate ADR rather than an =Open= catalog row.
 2. Keep Koseki protocol and identity-specific configuration decisions in
    accepted ADR 0004, separate from accepted ADR 0009.

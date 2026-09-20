@@ -1,0 +1,309 @@
+#+title: Phase 00 Behavior Catalog
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Draft for review. This is the first populated Workstream 2 catalog: every row
+has one proposed final disposition and a focused proof. There are no =Open=
+dispositions. A review that discovers a material ownership or product ambiguity
+adds a decision-record question; it does not leave the behavior unclassified.
+
+ADRs 0004 through 0010 are accepted. ADRs 0001 through 0003 remain Proposed, so
+their service-boundary, build-profile, and wire-contract assumptions are called
+out below as target constraints pending their own review. A changed decision
+revises the affected row and proof; it does not restore an =Open= disposition.
+
+* Purpose and reading rules
+
+This catalog turns the Phase 00 provisional matrix into target behavior. It does
+not preserve predecessor HTTP paths, JSON envelopes, global variables, package
+layout, or database schemas merely because a useful behavior survived. Each row
+separates those implementation details from the actual user or operator outcome.
+
+| Disposition | Meaning |
+|-------------+---------|
+| =Retain= | Preserve the domain or operational outcome under the selected target boundaries. |
+| =Redesign= | Preserve the purpose but change ownership, data model, lifecycle, wire contract, or execution model. |
+| =Retire= | Provide no target equivalent; the stated absence proof must pass. |
+
+=Source= abbreviations identify the evidence used by every row:
+
+| Key | Evidence |
+|-----+----------|
+| =A1= | Phase 00 “Bookmark ownership and lifecycle”; Akaibu schema and route inventories |
+| =A2= | Phase 00 “Search and metadata”; Akaibu operational and schema inventories |
+| =A3= | Phase 00 “Archive and import” and “Identity extraction” |
+| =A4= | Phase 00 “Runtime ownership and pool behavior”; operational inventory |
+| =S1= | Phase 00 “Feed ingestion”; Shimbun route and operational inventories |
+| =S2= | Phase 00 “Subject-scoped reading state”; ADR 0006; Shimbun schema inventory |
+| =S3= | Phase 00 “Scheduling and retention” and “Retired HTTP and runtime mechanisms” |
+| =K1= | Phase 00 “Front door, authentication, and CORS” and “Remote seams” |
+| =K2= | Phase 00 “Tenki extraction” and “Retired identity and wire leakage” |
+| =K3= | Phase 00 “Process and image behavior”; operational inventory |
+| =X1= | Phase 00 cross-cutting matrix; ADRs 0001 through 0010 |
+
+=A proof= is a watched target contract, migration rehearsal, or absence check. It
+must be made executable in Phase 1 before the behavior is declared delivered.
+All public outcomes use ADR 0003's RFC 9457 Problem Details and target wire rules;
+all service data and transactions remain within the owner selected by ADRs 0001
+and 0005.
+
+* Domain and capability catalog
+
+** Akaibu
+
+| ID | Behavior | Disposition | Target owner | Source | Focused acceptance or deletion proof |
+|----+----------+-------------+--------------+--------+--------------------------------------|
+| AK-01 | Account-scoped bookmark isolation | Retain | Akaibu | =A1= | Two subjects cannot list, read, mutate, delta-sync, or search each other's bookmark graph. |
+| AK-02 | Bookmark create, read, update, and delete | Retain | Akaibu | =A1= | Fake-clock UUIDv7 CRUD proves create, ETag update, 404 isolation, and deletion. |
+| AK-03 | Soft deletion and delta synchronization | Retain | Akaibu | =A1= | Deleted rows appear once in ordered cursor deltas; same-owner recreate is a new live row. |
+| AK-04 | Organization tags, rename, and collision merge | Retain | Akaibu | =A1= | TP1 rename collision atomically deduplicates bookmark links within one subject scope. |
+| AK-05 | Normalized live-URL uniqueness | Retain | Akaibu | =A1= | Equivalent live URLs conflict for one subject, may exist for another, and deleted rows do not block recreate. |
+| AK-06 | Full-text bookmark search | Retain | Akaibu | =A2= | Rebuilt FTS indexes title, description, URL, and organization tags without deleted or foreign rows. |
+| AK-07 | Metadata-fetch queue and retry states | Retain | Akaibu | =A2= | Claimed jobs move through attempt, retry, completion, and terminal failure without duplicate ownership. |
+| AK-08 | Outbound-fetch safety limits | Retain | Akaibu | =A2= | DNS, redirect, size, timeout, and private-address tests release every transport, lease, and connection. |
+| AK-09 | Archive lookup and backfill | Redesign | Akaibu | =A3= | Explicit idempotent archive operation dry-runs, checkpoints partial work, and preserves provenance. |
+| AK-10 | Pinboard import | Redesign | Akaibu | =A3= | Write-free dry run predicts execution; replay adds no bookmark or TP1 tag association. |
+| AK-11 | Account and credential storage | Redesign | Koseki | =A3= | Account map attaches every bookmark row to one Koseki subject or reports quarantine. |
+| AK-12 | =X-Auth-Token= and =user:= dialect | Retire | Application | =A3= | Route, OpenAPI, parser, fixture, and log-key scans find neither predecessor form. |
+| AK-13 | Akaibu-specific JSON envelopes | Retire | Application | =A3= | Contracts admit only direct target schemas and Problem Details, never =status= or =data= wrappers. |
+| AK-14 | Package-global fetcher and service ownership | Redesign | Akaibu | =A4= | Two explicit instances construct, fail partway, stop twice, and reconstruct with no leaked resource. |
+| AK-15 | Bounded pool saturation and readiness | Retain | Akaibu | =A4= | Saturation returns =database_pool_exhausted= within bound while liveness leases no request connection. |
+
+** Shimbun
+
+| ID | Behavior | Disposition | Target owner | Source | Focused acceptance or deletion proof |
+|----+----------+-------------+--------------+--------+--------------------------------------|
+| SH-01 | Feed create, update, and delete | Retain | Shimbun | =S1= | Subject-scoped source/subscription operations preserve private-by-default and explicit shared-source behavior. |
+| SH-02 | RSS, Atom, and JSON Feed parsing | Retain | Shimbun | =S1= | Dialect fixtures produce one article model across missing IDs, repeated items, and updates. |
+| SH-03 | Conditional fetch and redirects | Retain | Shimbun | =S1= | ETag/Last-Modified, allowed redirects, and 304 handling update eligibility without duplicate content. |
+| SH-04 | Retry, backoff, deactivation, and Retry-After | Retain | Shimbun | =S1= | A failing feed cannot starve due feeds; 429 and recovery advance next eligibility deterministically. |
+| SH-05 | Article sanitization and excerpts | Retain | Shimbun | =S1= | Hostile HTML never reaches a response unsanitized; excerpts and provenance remain deterministic. |
+| SH-06 | Article listing and counts | Redesign | Shimbun | =S2= | Subject-visible subscriptions and retained stars drive keyset lists and counts with no inference. |
+| SH-07 | Read and star state | Redesign | Shimbun | =S2= | One subject's state transition cannot alter another's state or archive access. |
+| SH-08 | Categories and ordering | Redesign | Shimbun | =S2= | Category membership and order are constrained to one subject; changing one leaves another unchanged. |
+| SH-09 | Feed, article, and organization tags | Redesign | Shimbun | =S2= | Typed TP1 organization and source values remain distinct in storage, filtering, OpenAPI, and import. |
+| SH-10 | OPML import and export | Redesign | Shimbun | =S2= | Subject-scoped replay is idempotent, creates private sources, and reveals no other subject's URL or tag. |
+| SH-11 | Scheduler lifecycle | Retain | Shimbun | =S3= | Start, tick, stop, restart, and crash recovery preserve schedule state and one worker owner. |
+| SH-12 | Archive-then-purge retention | Redesign | Shimbun | =S3= | Every crash boundary leaves active content or verified in-service archive, never neither or duplicate association. |
+| SH-13a | Manual feed-fetch action | Redesign | Shimbun | =S3= | Non-safe idempotency-keyed command exposes a bounded operation result without a GET mutation. |
+| SH-13b | =GET /feeds/{id}/fetch= | Retire | Application | =S3= | No target route descriptor or OpenAPI operation permits a GET domain mutation. |
+| SH-14 | Offset pagination | Retire | Application | =S3= | Reader collections use ADR 0003 keyset cursors; offset parameters are rejected as unknown. |
+| SH-15 | Package-global runtime and scheduler state | Retire | Shimbun | =S3= | Two Shimbun instances run independently; no package special retains active service or worker state. |
+| SH-16 | Bounded request pool and independent readiness | Retain | Shimbun | =S3= | Timeout, partial cleanup, and readiness work without borrowing a saturated request pool. |
+
+** Application, Koseki, remote seams, and Tenki
+
+| ID | Behavior | Disposition | Target owner | Source | Focused acceptance or deletion proof |
+|----+----------+-------------+--------------+--------+--------------------------------------|
+| KO-01 | One application-owned public HTTP front door | Retain | Application | =K1= | One listener composes enabled capability mounts and health routes without service-owned listeners. |
+| KO-02 | Static process bearer token | Redesign | Koseki | =K1= | Session and API-key requests produce ADR 0004 context before protected capability dispatch. |
+| KO-03 | CORS policy | Redesign | Application | =K1= | Allowlisted preflight is transport-only; invalid origin cannot dispatch a domain operation. |
+| KO-04 | Shimbun remote adapter | Redesign | Application | =K1= | Local and remote adapters satisfy identical port success and domain-failure contracts. |
+| KO-05 | Akaibu remote adapter | Redesign | Application | =K1= | Local and remote adapters satisfy identical port success and domain-failure contracts. |
+| KO-06 | Response cache for remote calls | Redesign | Remote seams | =K1= | Cache keys isolate provider, subject where applicable, operation, and parameters; local calls add no cache state. |
+| KO-07 | Circuit breaker for remote calls | Redesign | Remote seams | =K1= | Breaker state is provider-instance scoped and removed from local paths after cutover. |
+| KO-08 | City and location CRUD | Redesign | Tenki | =K2= | City records have explicit subject or documented shared-public ownership and no accidental global mutation. |
+| KO-09 | Weather retrieval and projection | Retain | Tenki | =K2= | Units, decimal URLs, missing fields, partial city failure, and stale data project deterministically. |
+| KO-10 | Generated weather overview | Redesign | Tenki | =K2= | Optional enrichment has provenance and timeout policy; absence never withdraws base weather readiness. |
+| KO-11 | Encrypted singleton Akaibu identity | Retire | Koseki | =K2= | Import explicitly consumes or ignores the source row; no steady-state database or log holds its credential. |
+| KO-12 | Pass-through upstream wire shapes | Retire | Application | =K2= | Comparator rejects upstream envelopes, statuses, and errors not declared by target OpenAPI. |
+| KO-13 | Public =akaibu= path segment | Retire | Application | =K2= | Composed routes use =/api/v1/archives=; no ordinary path, header, or Problem value exposes =akaibu=. |
+| KO-14 | Global application state | Retire | Application | =K2= | Two independently configured applications in one image do not share mutable package state. |
+| KO-15 | Graceful process shutdown | Retain | Application | =K3= | SIGTERM stops acceptance, becomes unready, drains, stops workers, closes resources, and exits predictably. |
+| KO-16 | Non-root source-free runtime image | Retain | Build | =K3= | Image inspection finds no source or build toolchain, runs non-root, and permits reviewed writable paths. |
+
+** Cross-cutting behavior
+
+| ID | Behavior | Disposition | Target owner | Source | Focused acceptance or deletion proof |
+|----+----------+-------------+--------------+--------+--------------------------------------|
+| XX-01 | SQLite WAL, foreign keys, and bounded busy handling | Retain | Persistence support | =X1= | Every connection verifies WAL, foreign keys, =FULL= sync, and configured busy timeout. |
+| XX-02 | Append-only migration registry | Retain | Each service | =X1= | Altered, missing, duplicate, or reordered history fails before DDL or listener bind. |
+| XX-03 | Independent service databases | Retain | Each service | =X1= | No database has a cross-service foreign key, join, transaction, or shared pool. |
+| XX-04 | One mutable global app per package | Retire | All | =X1= | Repeated construct/start/stop tests expose no active global instance or worker state. |
+| XX-05 | Unversioned route contracts | Retire | Application | =X1= | Descriptors use the versioned API or explicit health/discovery path only. |
+| XX-06 | Mixed JSON naming and error forms | Retire | Application | =X1= | Public JSON is snake_case and every error validates as the common Problem Details schema. |
+| XX-07 | Liveness, readiness, degradation, and shutdown distinction | Retain | Application | =X1= | Saturated-pool tests leave liveness available while readiness and degradation report truthfully. |
+| XX-08 | Sealed OCICL build inputs | Retain | Build | =X1= | A clean seal resolves only committed OCICL inputs and starts no service during load. |
+| XX-09 | Implementation-named public paths | Retire | Application | =X1= | Mount and OpenAPI checks reject =akaibu=, =shimbun=, and other provider names in ordinary paths. |
+| XX-10 | Explicit service-owned configuration | Redesign | Each service | =X1= | Effective config is complete and redacted; missing required values prevent listener or worker startup. |
+* Failure and operations catalog
+
+Each entry has an owner, stable condition or public Problem mapping where a
+request is affected, retry policy, observation expectation, readiness effect, and
+watched proof. Condition names below are target catalog names; their public
+Problem type and =code= must be one-to-one under ADR 0003 when exposed.
+
+** FC-01: invalid configuration before startup
+
+- Owner: application configuration shell and the declaring service.
+- Outcome: =configuration_invalid= prevents listener, pool, and worker startup;
+  it is an operator error, not an HTTP response.
+- Retry and observation: do not retry; emit the redacted key and validation
+  reason, increment a startup-failure metric, and expose no secret value.
+- Readiness and proof: the process never becomes ready. Table-driven invalid
+  configuration tests fail before any owned resource is created.
+
+** FC-02: missing, pending, locked, or mismatched migration history
+
+- Owner: the named service migration runner under ADR 0005.
+- Outcome: =migration_history_mismatch= or =migration_locked= prevents =serve=
+  from binding. Only =migrate SERVICE= may retry after operator correction.
+- Retry and observation: no serve-side retry or repair; record service identifier
+  and condition class without SQL values.
+- Readiness and proof: the application is unready before traffic. A forced
+  checksum mismatch, history gap, pending migration, and lock each leave no DDL.
+
+** FC-03: corrupt, unavailable, locked, or read-only SQLite database
+
+- Owner: the service persistence shell.
+- Outcome: a typed database-unavailable condition; a request maps to documented
+  =503 service_unavailable= only after the service has bound.
+- Retry and observation: respect bounded SQLite busy policy, never repair in
+  =serve=, and record condition class, wait time, and service identifier.
+- Readiness and proof: a required service is unready. =verify-db= detects injected
+  integrity or foreign-key failure without modifying the database.
+
+** FC-04: partial pool construction, closure, or exhaustion
+
+- Owner: =konbini.persistence.sqlite= and its owner service.
+- Outcome: partial construction closes acquired handles; bounded checkout signals
+  =database_pool_exhausted= and maps to documented =503 service_unavailable=.
+- Retry and observation: callers retry only through documented operation policy;
+  record pool wait, timeout count, and closed state.
+- Readiness and proof: liveness uses no pool lease, while readiness fails within
+  its shorter bound. A forced mid-construction failure leaks no connection.
+
+** FC-05: malformed requests, invalid cursors, and validation failures
+
+- Owner: application HTTP shell and mounted capability schema.
+- Outcome: syntax defects map to =400 malformed_request=; semantic input maps to
+  =422 validation_error=; unusable cursors map to =422 invalid_cursor=.
+- Retry and observation: clients correct and retry; log only request ID, safe
+  field location, and stable issue code.
+- Readiness and proof: no readiness effect. Corpus tests cover invalid UTF-8,
+  duplicate JSON keys, unknown members, encoded separators, and cursor tampering.
+
+** FC-06: authentication, authorization, absence, conflict, and stale writes
+
+- Owner: Koseki request context plus the owning capability.
+- Outcome: use =401 unauthorized=, =403 forbidden=, =404 not_found=, =409
+  conflict=, =412 precondition_failed=, or =428 precondition_required= as ADR 0003
+  requires; subject isolation may intentionally collapse to =404=.
+- Retry and observation: authenticate, obtain a new ETag, or resolve conflict as
+  applicable; record request ID and safe subject correlation only.
+- Readiness and proof: no readiness effect. Two-subject and same-ETag races prove
+  no disclosure and at most one successful stale competing write.
+
+** FC-07: duplicate normalized identifiers
+
+- Owner: the owning service's domain and repository transaction.
+- Outcome: a documented =409= domain code such as =duplicate_bookmark= is
+  returned without revealing a different subject's matching value.
+- Retry and observation: client chooses a distinct value or resolves local merge;
+  record domain code, never a sensitive normalized source value.
+- Readiness and proof: no readiness effect. Unicode and URL vectors prove
+  same-scope collision, cross-subject independence, and atomic merge.
+
+** FC-08: remote DNS, connect, TLS, timeout, redirect, status, and oversize failure
+
+- Owner: only an enabled remote provider adapter and its transport shell.
+- Outcome: safe remote failures map to documented =502=, =503=, or =504=
+  capability problems without upstream body, URL, or implementation name.
+- Retry and observation: follow bounded retry/breaker policy; emit provider
+  capability, outcome class, latency, breaker state, and cache state.
+- Readiness and proof: required remote providers affect readiness as configured;
+  optional providers degrade only. Local adapters never synthesize network errors.
+
+** FC-09: rate limiting and Retry-After
+
+- Owner: the limiting capability or remote adapter.
+- Outcome: locally enforced limits return =429 rate_limited=; =Retry-After=
+  appears only when a concrete delay or date is known.
+- Retry and observation: retry no earlier than advertised; record limit class and
+  outcome without raw client tokens or unbounded subject labels.
+- Readiness and proof: no general readiness effect. Boundary tests distinguish an
+  absent estimate from a real delay and prove one subject cannot consume another's budget.
+
+** FC-10: malformed feeds and hostile HTML
+
+- Owner: Shimbun ingestion and sanitization shell.
+- Outcome: =feed_content_invalid= is recorded against the source; it is not
+  passed through as a successful article or upstream parse body.
+- Retry and observation: use deterministic backoff/deactivation; record
+  source-safe identifier, parser class, attempt, and last successful progress.
+- Readiness and proof: one bad feed degrades that source, not the reader service.
+  Fixtures cover malformed dialects, invalid encodings, and hostile HTML payloads.
+
+** FC-11: worker crash, stall, cancellation, and restart
+
+- Owner: the service supervisor and application lifecycle shell.
+- Outcome: unexpected required-worker stop or stall is a typed readiness
+  observation, never a hidden dead thread; cancellation follows ADR 0007 order.
+- Retry and observation: bounded supervised restart where configured; record
+  lifecycle state, queue age, due work, attempts, and last progress timestamp.
+- Readiness and proof: Akaibu fetcher and Shimbun scheduler make readiness false
+  when critical; fixtures prove no duplicate worker or orphan lease.
+
+** FC-12: partial archive, retention, and import operation
+
+- Owner: the corresponding Akaibu or Shimbun operator workflow.
+- Outcome: resumable work reports =import_incomplete= or documented archive
+  failure with checkpoint and safe reason counts, never partial success as complete.
+- Retry and observation: dry run is write-free; replay resumes idempotently from
+  checkpoint and records merge/quarantine counts without private source values.
+- Readiness and proof: ordinary readiness is unchanged unless the required worker
+  is unhealthy. Crash-boundary tests leave original or verified target data.
+
+** FC-13: SIGTERM during idle, request, or background work
+
+- Owner: application lifecycle shell and every service resource owner.
+- Outcome: listener stops accepting work and readiness becomes false before
+  bounded drain, worker stop, and idempotent resource closure.
+- Retry and observation: callers follow normal retry/idempotency rules; record
+  shutdown phase, deadline outcome, and resource-close summary.
+- Readiness and proof: liveness may remain available until exit. Fixtures send
+  SIGTERM at each phase and detect no leaked connection, thread, or listener.
+
+** FC-14: local versus remote provider failure
+
+- Owner: application port adapter selection.
+- Outcome: local and remote adapters return the same success and domain-failure
+  values. Only remote adapters emit documented transport-unavailable outcomes.
+- Retry and observation: remote retry/cache/breaker policy is provider-instance
+  scoped; local calls neither serialize through HTTP nor inherit breaker state.
+- Readiness and proof: required and optional policy follows ADR 0007. Port tests
+  prove parity and a post-cutover scan finds no localhost seam.
+
+* Cross-row integrity gates
+
+- A row never preserves a predecessor route, authentication header, envelope,
+  global variable, service database, or error body merely because its outcome is
+  retained.
+- Every Redesign row has one target owner, one service-local persistence boundary
+  where it writes, and a public contract fragment before exposure.
+- Every Retire row has an automated absence check in source, generated OpenAPI,
+  route descriptors, configuration declarations, and built-image inspection as
+  applicable.
+- Every import proof names explicit bootstrap-subject or quarantine mode and
+  reconciles source, target, association, merge, and quarantine counts.
+- No public proof or observability label exposes raw tokens, credential material,
+  private URLs, article bodies, bookmark descriptions, or unbounded account IDs.
+- The first vertical slice is selected only after this catalog is accepted. Its
+  proposed start remains one account-scoped Akaibu bookmark operation, but catalog
+  acceptance—not predecessor implementation order—controls the choice.
+
+* Evidence and follow-up
+
+- The four Workstream 1 TSV inventories are the mechanical evidence for route,
+  configuration, schema, and operational claims in this catalog.
+- =.plans/phase-00-characterization.org= supplies the detailed behavior ledger,
+  required failure classes, fixture rules, and source-preservation requirements.
+- ADRs 0001 through 0010 supply the ownership, persistence, identity, lifecycle,
+  OpenAPI, configuration, and tag constraints applied to each row; ADRs 0001
+  through 0003 remain Proposed and are tracked as review prerequisites above.
+- Phase 1 turns every focused proof into a deliberately failing then passing
+  contract. Workstream 3 records fixture, source-test provenance, and watched
+  failure evidence before a behavior is marked implemented.
