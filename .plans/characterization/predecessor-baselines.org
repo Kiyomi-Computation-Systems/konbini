@@ -1,0 +1,459 @@
+#+title: Phase 00 Predecessor Baselines
+#+subtitle: Workstream 0 — freeze and reproduce
+#+author: KCS Konbini project
+#+date: 2026-09-13
+#+startup: overview
+
+* Status
+
+Workstream 0 is complete.
+
+All three predecessor commits were reproduced from detached, disposable local
+clones.  Dependency restoration, host tests, source-registry seals, focused
+contract gates, container tests, and production-image smoke gates were run
+without modifying the predecessor worktrees or using an original database.
+
+The overall result is:
+
+| Predecessor | Host suite | Pinned Linux container suite | Production smoke |
+|-------------+------------+------------------------------+------------------|
+| Akaibu      | 1,474 / 1,474 pass | 1,474 / 1,474 pass | pass |
+| Shimbun     | 1,901 / 1,902 pass | 1,902 / 1,902 pass | pass |
+| Old Konbini | 1,541 / 1,542 pass | 1,542 / 1,542 pass | pass |
+
+Shimbun and old Konbini each fail the same host-only test on Homebrew SBCL.
+Their pinned Linux/SBCL 2.6.1 container runs pass the test.  The failure is a
+test portability defect concerning the lexical shape of SBCL's installation
+path, not a demonstrated product-behavior regression.  It remains recorded as
+baseline debt; the historical snapshots were not changed to make them green.
+
+This artifact is evidence for the frozen predecessors.  It does not assert that
+Phase 00 as a whole is complete.
+
+* Scope and interpretation
+
+This run executed Workstream 0 from =phase-00-characterization.org=:
+
+1. re-confirm the pinned commits and excluded local changes;
+2. capture the execution environment;
+3. restore the committed dependency locks in disposable clones;
+4. run the documented baseline, seal, contract, and container gates; and
+5. preserve failures and warnings as evidence.
+
+The words used in the result tables mean:
+
+- =pass=: the command exited zero and its expected success marker was present;
+- =fail=: the command exited non-zero because an assertion failed;
+- =covered=: the full suite exercised the concern, but the repository exposes
+  no separate Make target for it; and
+- =not run=: the command required live data, destructive authority, or a later
+  Workstream artifact that was intentionally outside this run.
+
+Compiler notes, deliberately injected error logs, and expected negative-test
+messages are not counted as failures.  Warning classes that may matter during
+the re-architecture are recorded separately.
+
+* Frozen sources and worktree preservation
+
+** Source identities
+
+| Predecessor | Original path | Commit | Version | License |
+|-------------+---------------+--------+---------+---------|
+| Akaibu | =/Users/yuzu/github/akaibu= | =1a023a200e308bf7829beb8ce54dae9ff8dab118= | 0.1.11 | MIT |
+| Shimbun | =/Users/yuzu/github/shimbun= | =2debe198b1e90585a6770ecc6d358b1531c6c18e= | 0.2.0 | MIT |
+| Old Konbini | =/Users/yuzu/quicklisp/local-projects/konbini= | =d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc= | 0.8.2 | BSD 3-Clause |
+
+** Before/after reconciliation
+
+The following state was captured before dependency restoration and re-captured
+after the last verification command:
+
+| Predecessor | Before | After | Result |
+|-------------+--------+-------+--------|
+| Akaibu | =main...origin/main=; modified =ocicl.csv=; two untracked Dexador notes | identical status and commit | preserved |
+| Shimbun | =main...origin/main=; clean | identical status and commit | preserved |
+| Old Konbini | =main...origin/main=; clean | identical status and commit | preserved |
+
+The two excluded Akaibu notes are:
+
+- =docs/dexador-bug-report.md=
+- =docs/dexador-read-timeout-issue.md=
+
+The original Akaibu =ocicl.csv= modification and both notes remained present
+and untouched.  Shimbun and old Konbini remained clean.  All three original
+=HEAD= values remained equal to the pinned commits above.
+
+** Disposable reproduction method
+
+The execution scratch root was:
+
+#+begin_example
+/tmp/kcs-konbini-phase00-baselines.ldtZ6m/
+#+end_example
+
+Each source was cloned locally with object hard-linking disabled, checked out
+detached at the exact commit, and tested only in that clone.  This preserved Git
+metadata needed by version and image-build targets while keeping all generated
+files away from the evidence sources.
+
+The relevant procedure was equivalent to:
+
+#+begin_src sh
+BASELINE_ROOT="$(mktemp -d /tmp/kcs-konbini-phase00-baselines.XXXXXX)"
+git clone --local --no-hardlinks --no-checkout /path/to/source "$BASELINE_ROOT/run"
+git -C "$BASELINE_ROOT/run" checkout --detach PINNED_COMMIT
+#+end_src
+
+Only ignored tool material was copied into the disposable clones:
+
+- the existing =ocicl/= vendor tree, where available;
+- the repository-local =.ocicl/= executable, where available; and
+- for old Konbini, the same repository-local ocicl executable used by Shimbun,
+  after confirming both repositories pin ocicl =v2.16.13= at commit
+  =d54ea375b9928c43afb98e965baa39ba3ee0830c=.
+
+The committed =ocicl.csv= in each detached clone remained the dependency source
+of truth.  A separate =XDG_CACHE_HOME= beneath the scratch root was used for
+each host run.  =make deps= exited zero for every snapshot.
+
+The scratch directory was ephemeral and is not part of the evidence package.
+No raw database, fetched content, credential, or full compiler log is retained.
+
+* Execution environment
+
+The environment was captured at =2026-09-14T01:45:37Z=, corresponding to the
+2026-09-13 America/New_York execution session.
+
+| Component | Observed value |
+|-----------+----------------|
+| Operating system | macOS 26.6.2, build 25G83 |
+| Kernel | Darwin 25.6.0, arm64 |
+| Git | 2.50.1, Apple Git-155 |
+| Make | GNU Make 3.81 |
+| Host Lisp | SBCL 2.6.5-85913ede1, Homebrew, arm64 |
+| Host ASDF | 3.3.7 |
+| SQLite CLI | 3.51.0 |
+| ocicl | v2.16.13; commit =d54ea375b9928c43afb98e965baa39ba3ee0830c= |
+| Docker client/server | 29.2.1 / 29.2.1 |
+| Docker server | Linux arm64, Docker Desktop |
+| Docker Compose | v5.1.0 |
+| Pinned container Lisp | SBCL 2.6.1, Linux arm64 |
+| Guix profile | absent; host Lisp targets ran bare through each repository's sealed wrapper |
+
+Docker Desktop was initially stopped.  It was started solely to execute the
+documented container gates.  All container tests used the predecessor
+Dockerfiles and their pinned base image, including
+=clfoundation/sbcl:2.6.1-bookworm-slim= where specified.
+
+The first Shimbun host attempt was made in a restricted process sandbox and
+could not create its real listener socket.  That attempt is not baseline
+evidence.  The canonical host suites were re-run with local socket and child
+process access; only those results appear below.
+
+* Akaibu baseline
+
+** Identity
+
+- Commit: =1a023a200e308bf7829beb8ce54dae9ff8dab118=
+- Disposable state: detached, committed tree only
+- Host dependency cache: isolated beneath the scratch root
+
+** Verification results
+
+| Command | Environment | Exit | Duration | Evidence |
+|---------+-------------+------+----------+----------|
+| =make deps= | host, disposable clone | 0 | under 1 s with existing vendor material | committed lock accepted |
+| =make test= | host SBCL 2.6.5 | 0 | 10.77 s, warm | =TOTAL: 1474 passed, 0 failed= |
+| =make test-verbose= | host SBCL 2.6.5 | 0 | about 10.7 s, warm | 1,474 pass; 0 skip; 0 fail |
+| =make test-ci= | raw host SBCL, explicit sealed registry | 0 | about 45 s, cold compile | =TOTAL: 1474 passed, 0 failed= |
+| =make verify-sealed= | host | 0 | under 1 s, warm | every resolved system under the disposable checkout |
+| =make docker-test= | Linux SBCL 2.6.1 | 0 | about 1 min including compile | =TOTAL: 1474 passed, 0 failed= |
+| =make docker-smoke= | production image | 0 | about 1 min including build | =SMOKE TEST PASSED= |
+
+The smoke gate successfully demonstrated:
+
+- production executable construction;
+- image ownership and writable-path rules;
+- non-root execution as uid/gid 1001;
+- =/health= and =/health/ready= readiness;
+- presence of the CA trust store and a successful HTTPS request to
+  =https://example.com=; and
+- graceful SIGTERM shutdown with exit code zero and no unhandled condition.
+
+** OpenAPI and migration coverage
+
+Akaibu exposes no separate Make target for OpenAPI or migration verification.
+Both are covered by the 1,474-check suite:
+
+- the =openapi= suite checks the 3.1 dialect, documented error codes, and the
+  fetcher, delta, tags, and related operation shapes; and
+- the migration/store tests apply the production registry to fresh temporary
+  databases, verify schema objects and backfills, and check idempotence.
+
+The production-image smoke boot also exercised startup migration against a new,
+disposable data directory.  No original Akaibu database was opened.
+
+** Observed warning debt
+
+The suite passed despite recurring upstream/compiler warnings:
+
+- ASDF secondary-system naming warnings from =cl-fad= and =trivial-utf-8=;
+- DBI/Mito function redefinition notices;
+- deprecated bare-structure accessors in =cl-sqlite=;
+- a CLSS function type mismatch; and
+- Yason =TRUE=/=FALSE= and Babel =HANDLE-ERROR= compile-time warnings during
+  cold container compilation.
+
+These warnings are not evidence of a failed baseline, but the new dependency
+set should not silently inherit them without review.
+
+* Shimbun baseline
+
+** Identity
+
+- Commit: =2debe198b1e90585a6770ecc6d358b1531c6c18e=
+- Disposable state: detached, committed tree only
+- Host dependency cache: isolated beneath the scratch root
+
+** Verification results
+
+| Command | Environment | Exit | Duration | Evidence |
+|---------+-------------+------+----------+----------|
+| =make deps= | host, disposable clone | 0 | under 1 s with existing vendor material | committed lock accepted |
+| =make test= | host SBCL 2.6.5 | 2 | about 17.5 s, warm | 1,901 pass; 1 fail |
+| =make test-verbose= | host SBCL 2.6.5 | 2 | about 17.4 s, warm | 1,902 checks; 1,901 pass; 1 fail |
+| =make verify-sealed= | host | 0 | under 1 s, warm | 178 of 196 visible systems inside snapshot; 18 SBCL contribs exempted |
+| =make bruno-verify= | host shell | 0 | under 1 s | 25 OpenAPI operations covered; one by-design extra |
+| =make test-bruno-verify= | host shell | 0 | under 1 s | 7 guard cases pass, including watched failures |
+| =make test-cache-trim= | host shell | 0 | under 1 s | 13 input-guard cases pass |
+| =make test-clean-cache= | host shell | 0 | under 1 s | 11 containment/idempotence cases pass |
+| =make docker-test= | Linux SBCL 2.6.1 | 0 | about 1 min including build | =TOTAL: 1902 checks -- 1902 passed, 0 failed= |
+| =make docker-verify-pinned= | builder image | 0 | about 3 s | clean seal passes and planted stray =.asd= is caught |
+| =make docker-verify-db-fresh= | runtime image | 0 | under 1 s | first run executes =0001-baseline=; second run is a no-op; integrity =ok= |
+| =make docker-smoke= | production image | 0 | about 3 s with cached build | =Smoke test passed= |
+
+The smoke gate also proved runtime-image minimality and ownership, fresh-schema
+startup, readiness, version round-trip, CA/cl+ssl HTTPS behavior, retention
+startup, and graceful shutdown.  The service stopped in less than one second
+with exit code zero and both shutdown markers present.
+
+** Host failure
+
+The only failing test was:
+
+#+begin_example
+LISP-INSTALLATION-ROOT-RESOLVES-THE-BIN-DOTDOT-COMPONENT
+#+end_example
+
+The failing expression expected this value to be false:
+
+#+begin_example
+(uiop/pathname:subpathp probe raw)
+#+end_example
+
+On the Homebrew SBCL installation it returned:
+
+#+begin_example
+#P"contrib/sb-cltl2.asd"
+#+end_example
+
+The test assumes =sb-ext:*core-pathname*= retains a lexical =bin/..= component,
+as in the environment for which the regression was written.  Homebrew's core
+pathname is already normalized.  The actual host =lisp-installation-root= seal
+still passed, and the same full suite passed all 1,902 checks in the pinned
+Linux image.
+
+Disposition for later extraction: retain the invariant that SBCL contribs are
+recognized as Lisp-owned and cannot bypass the project seal; redesign the test
+so it does not require a particular unnormalized pathname spelling.
+
+** Migration evidence
+
+The dedicated fresh-database container rehearsal reported:
+
+#+begin_example
+BASELINE-ACTION: EXECUTE
+SCHEMA-MIGRATIONS: 0001-baseline
+INTEGRITY-CHECK: ok
+VERIFY-DB: OK
+--- second run ---
+BASELINE-ACTION: NORMAL
+SCHEMA-MIGRATIONS: 0001-baseline
+INTEGRITY-CHECK: ok
+VERIFY-DB: OK
+#+end_example
+
+This demonstrates fresh creation, registry recording, integrity, and replay
+idempotence.  It does not characterize an existing production database; that
+requires a reviewed synthetic or sanitized snapshot in a later workstream.
+
+* Old Konbini baseline
+
+** Identity
+
+- Commit: =d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc=
+- Disposable state: detached, committed tree only
+- Host dependency cache: isolated beneath the scratch root
+
+** Verification results
+
+| Command | Environment | Exit | Duration | Evidence |
+|---------+-------------+------+----------+----------|
+| =make deps= | host, disposable clone | 0 | under 1 s with existing vendor material | committed lock accepted |
+| =make test= | host SBCL 2.6.5 | 2 | about 8 s, warm | =TOTAL: 1541 passed, 1 failed= |
+| =make test-verbose= | host SBCL 2.6.5 | 2 | about 7.8 s, warm | 1,542 checks; 1,541 pass; 1 fail |
+| =make verify-sealed= | host | 0 | under 1 s, warm | 183 of 201 visible systems inside snapshot; 18 SBCL contribs exempted |
+| =make test-scripts= | host shell | 0 | about 8 s | 71 GHCR cases and 35 cache-trim cases pass |
+| dependency-stage image build | Linux SBCL 2.6.1 | 0 | under 1 s from cache | =konbini:deps= built from the pinned Dockerfile stage |
+| =make docker-test-run= | Linux SBCL 2.6.1 | 0 | about 1 min including compile | =TOTAL: 1542 passed, 0 failed=; seal passes |
+| =make docker-smoke= | production image | 0 | about 1 min including build | =docker-smoke: PASSED= |
+
+Old Konbini does not expose a one-shot =docker-test= target.  Its documented CI
+shape is to build the Dockerfile =deps= stage and invoke
+=make docker-test-run DEPS_IMAGE=konbini:deps=.  That exact two-step contract
+was used.
+
+The production smoke gate demonstrated image ownership, startup and health,
+runtime-image minimality, version round-trip, application ownership of command
+line arguments, outbound TLS, the REPL subcommand, and graceful SIGTERM with
+exit code zero.
+
+** Host failure
+
+The sole failed check is the same
+=LISP-INSTALLATION-ROOT-RESOLVES-THE-BIN-DOTDOT-COMPONENT= test described in the
+Shimbun section.  The two repositories carry related sealed-registry harnesses.
+It failed on Homebrew SBCL's normalized path and passed in Linux SBCL 2.6.1.
+
+This is one duplicated portability defect, not evidence of two independent
+product failures.  The same redesign rule applies when the seal is brought into
+the new monolith.
+
+** Contract coverage
+
+Old Konbini has no standalone OpenAPI or migration Make target.  Its full suite
+covers handler contracts, configuration, client seams, caching, circuit
+breakers, SQLite behavior, process shutdown, and sealed registry behavior.  Its
+production smoke uses a new disposable database.  No original Konbini database
+or live upstream service was used.
+
+Cold compilation repeated the Yason =TRUE=/=FALSE= and Babel =HANDLE-ERROR=
+warnings seen in the other snapshots.  Test fixtures also emit intentional
+connection-refused, read-only SQLite, circuit-breaker, and incomplete-shutdown
+messages while asserting failure handling; their checks passed.
+
+* Cross-baseline findings
+
+** Reproducible facts
+
+1. All three committed dependency locks materialize under ocicl v2.16.13.
+2. All three suites are green in their documented Linux container environment.
+3. All three production images build and meet their repository smoke contracts.
+4. All three source-registry seals pass; the negative seal rehearsals that were
+   run catch planted foreign systems.
+5. Akaibu's OpenAPI/migration checks and Shimbun's explicit OpenAPI and
+   fresh-migration gates pass.
+6. Neither the two host failures nor any test command changed a predecessor
+   worktree.
+
+** Baseline debt carried forward
+
+| ID | Observation | Consequence for the monolith |
+|----+-------------+------------------------------|
+| PB-001 | Shimbun and old Konbini duplicate a pathname-shape-dependent SBCL installation-root test. | Retain the seal invariant; replace the lexical =bin/..= premise with portable positive and negative roots. |
+| PB-002 | Cold builds emit upstream ASDF naming, Yason, Babel, SQLite, and type/redefinition warnings. | Establish an explicit warning budget; do not assume a quiet build merely because tests pass. |
+| PB-003 | Existing-data migration gates need a reviewed snapshot and WAL-aware capture. | Workstream 4 must rehearse synthetic or sanitized copies; no production database may be used directly. |
+| PB-004 | The predecessor verification interfaces differ, notably old Konbini's split Docker test and uneven standalone OpenAPI gates. | Give the monolith one documented =make test=, focused suites, seal gate, and one-shot container verification surface. |
+
+** Evidence not collected in Workstream 0
+
+The following were deliberately not run and are not implied by the green rows:
+
+- old Konbini's Compose integration target, because it coordinates predecessor
+  services and is better handled after Workstream 1 identifies the exact seam;
+- Shimbun's existing-database =docker-verify-db= target, because no reviewed
+  =DB_SNAPSHOT= fixture exists yet;
+- destructive or operator-authorized commands such as =migrate-tags=,
+  database cleanup, image deletion, or GHCR orphan deletion;
+- live archive, feed, weather, or other upstream API calls; and
+- migrations against any original predecessor database.
+
+The smoke gates' HTTPS request to =example.com= was run because it is an
+explicit non-mutating CA/TLS check in the documented gates.  No production
+credential was supplied.
+
+Workflow linters such as actionlint and hadolint were not necessary to answer
+whether the pinned applications build and behave at baseline.  They should be
+reintroduced as normal repository gates when the new workflow and Dockerfile
+exist.
+
+* Reproduction command map
+
+The durable recipe is the predecessor's committed Makefile, not the ephemeral
+scratch directory.  From a fresh detached local clone with the locked ocicl
+tree restored, the command map is:
+
+** Akaibu
+
+#+begin_src sh
+make deps
+make test
+make test-verbose
+make test-ci
+make verify-sealed
+make docker-test
+make docker-smoke
+#+end_src
+
+** Shimbun
+
+#+begin_src sh
+make deps
+make test
+make test-verbose
+make verify-sealed
+make bruno-verify
+make test-bruno-verify
+make test-cache-trim
+make test-clean-cache
+make docker-test
+make docker-verify-pinned
+make docker-verify-db-fresh
+make docker-smoke
+#+end_src
+
+** Old Konbini
+
+#+begin_src sh
+make deps
+make test
+make test-verbose
+make verify-sealed
+make test-scripts
+docker build --target deps --tag konbini:deps .
+make docker-test-run DEPS_IMAGE=konbini:deps
+make docker-smoke
+#+end_src
+
+Each reproduction must first verify the pinned =HEAD= and capture the original
+worktree status.  It must run in a disposable clone or another reviewed ignored
+location, never by cleaning, stashing, or rewriting an evidence source.
+
+* Workstream 0 conclusion
+
+The predecessor baselines are reproducible enough to begin Workstream 1.
+The authoritative baseline counts are the pinned Linux container results:
+
+- Akaibu: 1,474 passing checks;
+- Shimbun: 1,902 passing checks; and
+- old Konbini: 1,542 passing checks.
+
+Host portability remains useful evidence and is not hidden: Shimbun and old
+Konbini each report the recorded PB-001 test failure under Homebrew SBCL 2.6.5.
+No historical source was patched, no application scaffolding was created, and
+no claim is made yet about route retention, data import, tenancy, or final
+behavior disposition.
+
+The next workstream is the mechanical route, configuration, schema, worker,
+external-host, and operational inventory defined in
+=phase-00-characterization.org=.
