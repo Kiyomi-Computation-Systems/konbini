@@ -1,0 +1,144 @@
+#+title: Phase 00 Decision Backlog
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Active. This is the first Workstream 2 artifact. It records unresolved decisions
+and their dependencies; it is not itself an acceptance of any proposed ADR.
+
+* Purpose
+
+The mechanical inventories establish what the predecessors did. This backlog
+records the product and architectural choices required before that evidence can
+be classified fully as =Retain=, =Redesign=, or =Retire=. Each entry points to
+the evidence that prompted it, identifies what it blocks, and gives the
+acceptance proof needed to close it.
+
+* ADR numbering and authoring order
+
+** Settled numbering rule
+
+ADR numbers identify stable decision subjects; they do not prescribe authoring
+order. Existing references to ADR 0004 through ADR 0008 remain valid and must
+not be reassigned. The generic configuration and secret-ownership decision is
+therefore reserved as ADR 0009 and is authored first.
+
+| Record | Stable subject | Authoring order | Status |
+|--------+----------------+-----------------+--------|
+| ADR 0004 | Koseki identity, credentials, sessions, API keys, CSRF, permissions, and internal trust | 2 | Reserved |
+| ADR 0005 | SQLite driver, pool, pragmas, migration format, checksums, and boot locking | 3 | Reserved |
+| ADR 0006 | Shimbun shared content, subscriptions, subject ownership, private feeds, FTS, and retention data | 4 | Reserved |
+| ADR 0007 | Service lifecycle, worker supervision, health, readiness, and shutdown aggregation | 5 | Reserved |
+| ADR 0008 | OpenAPI fragments, composition, route/spec coverage, and publication | 6 | Reserved |
+| ADR 0009 | Configuration declaration, ownership, validation, secret references, redaction, and effective-config inspection | 1 | Next ADR |
+
+ADR 0009 decides generic configuration mechanics and the ownership of secret
+*references*, not identity protocols. ADR 0004 still decides Koseki's credential
+forms, session/API-key/CSRF policies, permissions, remote identity assertions,
+and the final names of identity-specific settings. ADR 0009 must leave those
+identity values typed but unresolved rather than preempting ADR 0004.
+
+* Active decision register
+
+** P0: ADR 0009 — configuration and secret ownership
+
+- Evidence: =configuration-inventory.tsv=; =operational-inventory.tsv=;
+  =phase-00-characterization.org= configuration and operational sections.
+- Question: how are typed service settings, application settings, secret
+  references, local/remote-provider-only settings, defaults, validation, and
+  redacted effective configuration represented and composed?
+- Blocks: listener preflight, service construction, secret injection, remote
+  adapter cutover, and final configuration names outside Koseki identity.
+- Required decision: define the configuration declaration shape; the owner of
+  each declaration; the allowed sources of secret references; startup failure
+  rules; redaction; and rejection of irrelevant remote-only settings for local
+  providers.
+- Acceptance proof: malformed or missing required configuration prevents
+  listener and worker startup without exposing a secret; a local provider rejects
+  remote-only settings; a rendered effective configuration is complete and
+  redacted.
+
+** P0: ADR 0004 — Koseki identity and request context
+
+- Evidence: Akaibu =users= and =api_tokens= rows in =schema-inventory.tsv=;
+  Old Konbini's singleton =akaibu_identity= row; ADRs 0001 and 0003.
+- Question: what subject, credential, session, API-key, permission, CSRF, and
+  remote-trust model establishes the request context before any capability runs?
+- Blocks: public HTTP shell, account-scoped behavior catalog rows, and legacy
+  credential conversion policy.
+- Required decision: distinguish Koseki account identity from one-time imported
+  upstream credentials; define stable subject identifiers and authorization
+  context; and decide identity-specific secret settings left open by ADR 0009.
+- Acceptance proof: authentication occurs before capability handlers; a subject
+  cannot observe or mutate another subject's state; reset and one-time conversion
+  paths cannot reveal or reuse legacy ciphertext.
+
+** P0: ADR 0005 — service persistence and migration policy
+
+- Evidence: =schema-inventory.tsv= and the pool/readiness rows in
+  =operational-inventory.tsv=.
+- Question: which SQLite driver and pool contract, migration registry/checksum
+  format, boot lock, pragma policy, and recovery rules are shared infrastructure
+  versus service-owned policy?
+- Blocks: the platform spine, service database construction, and any importer.
+- Required decision: preserve one service-owned database and registry per
+  service, with no cross-service foreign keys or shared domain schema.
+- Acceptance proof: a fresh and existing database boot deterministically;
+  migration refusal and recovery are observable; saturated pools leave liveness
+  responsive and make readiness fail within a bound.
+
+** P0: ADR 0006 — reader subjects, tenancy, and service-data ownership
+
+- Evidence: Shimbun's global tables and retention archive in
+  =schema-inventory.tsv=; reader rows in =route-inventory.tsv=; ADR 0001.
+- Question: are feeds and articles shared content with account subscriptions, or
+  account-owned copies; who owns categories, tags, read/star state, private
+  feeds, and retention/archive records?
+- Blocks: reader behavior catalog disposition, data importer design, and the
+  first reader slice.
+- Required decision: choose subject ownership and isolation semantics without
+  weakening Akaibu's existing account-scoped bookmark behavior.
+- Acceptance proof: list/count/read/star/category/OPML operations cannot cross
+  subjects; imports assign every legacy global preference to a bootstrap subject
+  or explicit unassigned state; archive provenance remains reconcilable.
+
+** P1: ADR 0007 — lifecycle and health aggregation
+
+- Evidence: worker, pool, health-check, and shutdown rows in
+  =operational-inventory.tsv=.
+- Question: what lifecycle states, construction/start/stop ordering, partial
+  cleanup, worker supervision, liveness/readiness/degradation semantics, and
+  shutdown deadlines apply to each enabled provider and the application?
+- Blocks: built-executable process contracts and retained worker behavior.
+- Acceptance proof: construct, fail partway, stop twice, and reconstruct in one
+  process without leaked resources; a stalled required worker affects readiness;
+  optional provider degradation is observable without unnecessarily making the
+  application unready.
+
+** P1: ADR 0008 — OpenAPI composition and coverage
+
+- Evidence: =route-inventory.tsv= and ADR 0003's namespace and wire rules.
+- Question: how are capability fragments named, loaded, composed, validated,
+  published, and compared with enabled routes?
+- Blocks: target API publication and route/spec coverage gates.
+- Acceptance proof: every enabled route and operation is represented once in the
+  composed document, and disabled providers contribute neither routes nor stale
+  components.
+
+* Workstream 2 operating rule
+
+The behavior catalog is not created as an empty placeholder. After each P0 ADR
+is accepted or its affected slice is explicitly narrowed, the catalog records a
+single disposition per behavior together with a concrete acceptance or deletion
+proof. A row that combines retained behavior with a retired wire shape is split;
+the catalog does not use =Open= as a substitute for a missing decision.
+
+* Next review tranche
+
+1. Draft ADR 0009 from the configuration and operational inventories.
+2. Draft ADR 0004, keeping Koseki protocol and identity-specific configuration
+   decisions separate from ADR 0009.
+3. Use the accepted P0 decisions to classify account, reader, import, and
+   operator behavior into =behavior-catalog.org=.

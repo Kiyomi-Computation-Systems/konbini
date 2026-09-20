@@ -1396,14 +1396,24 @@ files are reorganized.
 Phase 0 maintains a dependency-aware backlog rather than hiding open questions
 inside implementation notes.
 
+=characterization/decision-backlog.org= is the Workstream 2 control record. ADR
+numbers identify stable decision subjects rather than authoring order: ADR 0004
+through ADR 0008 keep their already referenced scopes, and ADR 0009 owns generic
+configuration and secret ownership. ADR 0009 is written first; it defers Koseki
+credential forms and identity-specific setting names to ADR 0004.
+
 ** Blocking before the first service slice
 
 1. Review and accept or amend ADR 0001 service ownership boundaries.
 2. Review and accept or amend ADR 0002 ASDF and composition rules.
 3. Review and accept or amend ADR 0003 public API and wire conventions.
-4. Write the configuration and secret-ownership ADR.
-5. Write the identity, subjects, tenancy, and service-data ownership ADR.
-6. Select the first vertical slice using characterization evidence.
+4. Write ADR 0009 for configuration and secret ownership.
+5. Write ADR 0004 for Koseki identity, credentials, sessions, permissions, and
+   internal trust.
+6. Write ADR 0005 for SQLite and migration policy, then ADR 0006 for reader
+   subjects, tenancy, and service-data ownership.
+7. Select the first vertical slice using characterization evidence; write ADR
+   0007 and ADR 0008 before implementing the slice portions they govern.
 
 ** Blocking before data importer implementation
 
@@ -1450,6 +1460,10 @@ Output: =predecessor-baselines.org=.
 Outputs: route/configuration TSV files and populated catalog sections.
 
 ** Workstream 2: disposition review
+
+Started with =characterization/decision-backlog.org=. The behavior catalog is
+created only when its rows can receive final dispositions and proofs; it is not
+an empty scaffold.
 
 1. Review each provisional row with product and operational intent.
 2. Split rows that combine distinct retained and retired concerns.
