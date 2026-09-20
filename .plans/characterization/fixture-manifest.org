@@ -1,0 +1,156 @@
+#+title: Fixture Manifest: Account-Scoped Akaibu Bookmark Slice
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Draft. This is the first Workstream 3 fixture set. It is deliberately a
+synthetic lower-layer characterization fixture, not an import rehearsal and not
+a copied predecessor database.
+
+* Purpose and scope
+
+=akaibu-bookmark-core-v1= is the smallest deterministic dataset that can start
+the retained Akaibu account-scoped bookmark slice. It supplies two opaque Koseki
+subjects, normalized-URL collisions, organization tags, a tombstone followed by
+same-subject recreation, and non-tied delta events. It supports the lower-layer
+contracts for AK-01 through AK-05:
+
+- subject isolation for read, mutation, list, tag, and delta operations;
+- live normalized-URL uniqueness within a subject but not across subjects;
+- soft deletion followed by a distinct live recreation for the same subject;
+- deterministic list pagination and delta traversal; and
+- TP1 organization-tag collision rename with association deduplication.
+
+It does not characterize full-text search, metadata fetching, image storage,
+archive data, credentials, or a legacy import. Those require their own fixtures
+when their behavior-catalog rows become the active slice.
+
+* Fixture identity and provenance
+
+| Field | Value |
+|-------+-------|
+| Fixture ID | =akaibu-bookmark-core-v1= |
+| Fixture class | Synthetic |
+| Fixture data | =fixtures/akaibu-bookmark-core-v1.json= |
+| Source system | Akaibu |
+| Pinned source commit | =1a023a200e308bf7829beb8ce54dae9ff8dab118= |
+| Source schema | migrations =0001= through =0017=; relevant tables =users=, =bookmarks=, =tags=, and =bookmark_tags= |
+| Target identity model | Opaque Koseki UUIDv7 subjects (ADR 0004); no foreign key to a Koseki database |
+| Tag model | TP1 =organization= values with capability-local tag-resource IDs (ADR 0010) |
+| Construction | Hand-authored reserved-domain data, fixed UUIDv7 IDs, fixed UTC timestamps, and no source rows or database files |
+| Source database handling | None. No predecessor database is opened, copied, repaired, migrated, vacuumed, or checkpointed. |
+
+The fixture's raw URL variants use the reserved =example.test= domain. Its
+normalization cases follow the pinned predecessor's URL tests: drop a fragment
+and tracking parameters, lowercase the host, and collapse the default HTTPS
+port. The exact target normalization contract remains to be written and must be
+proved against these aliases rather than inherited implicitly from the
+predecessor implementation.
+
+* Dataset shape
+
+** Subjects
+
+Two fixed opaque subjects, =subject-a= and =subject-b=, make every ownership
+proof bilateral. Their handles are test-only labels; their UUIDv7 values are the
+values a target fixture constructor supplies as the request subject.
+
+** Bookmarks
+
+| Handle | Subject | State | Intentional shape |
+|--------+---------+-------+-------------------|
+| =a-existing= | =subject-a= | live | Normalization base case; collides with the negative create request. |
+| =b-equivalent= | =subject-b= | live | Same normalized URL as =a-existing=, permitted because the subject differs. |
+| =a-tombstone= | =subject-a= | deleted | Pre-window creation and in-window deletion; it must appear once as a delta deletion. |
+| =a-recreated= | =subject-a= | live | New ID and later timestamp for the tombstone URL; proves delete frees the live uniqueness slot. |
+| =a-page= | =subject-a= | live | Third live subject-A row; makes pagination traversal observable. |
+
+The timestamps are UTC and contain no ties among =subject-a='s delta changes.
+The expected delta order is by increasing =changed_at= as declared in the JSON
+fixture. This declares the data needed to test a future cursor contract; it does
+not decide the cursor encoding or tie-break rule before that contract exists.
+
+** Tags and associations
+
+All three entries are TP1 =organization= values. =subject-a= has =to-read= and
+=common-lisp=; =subject-b= independently has =common-lisp=. The subject-A
+=a-existing= row has both values, while =a-page= has only =to-read=. Renaming
+=to-read= to =common-lisp= must therefore merge the local resources, move the
+=a-page= association, and leave only one =common-lisp= association on
+=a-existing=. No operation may affect =subject-b='s tag resource or association.
+
+* Contract-to-fixture matrix
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| AKB-C-01 | Both subjects and =a-existing= | A subject cannot read, mutate, list, tag-filter, or delta-read the other subject's bookmark graph; absent and foreign resources both report the target's non-disclosing result. |
+| AKB-C-02 | =a-existing= and its negative create operation | A same-subject alias normalizes to the live key and conflicts. |
+| AKB-C-03 | =a-existing= and =b-equivalent= | The same normalized key is independent across subjects. |
+| AKB-C-04 | =a-tombstone= then =a-recreated= | Delete is soft, the tombstone is emitted once as deleted, and recreation receives a new ID. |
+| AKB-C-05 | Three live subject-A rows | Page traversal returns every live subject-A row once, in the contract's declared order. |
+| AKB-C-06 | Subject-A tag collision rows | A TP1 organization-tag rename merges and deduplicates local associations atomically. |
+
+The next artifact assigns these temporary IDs to exact pure and repository
+contracts, including the expected cursor key and the watched-failure ledger.
+
+* Counts, checksum, and table disposition
+
+This fixture is a target-contract seed, not a source snapshot. Its counts are
+therefore expected seed counts; source-row acceptance, matching, quarantine, and
+rejection are all not applicable. The SHA-256 checksum is of the committed
+fixture bytes, so a reviewer can detect an unreviewed data change.
+
+| Entity or predecessor table | Seed count | Expected import disposition | Notes |
+|-----------------------------+------------+-----------------------------+-------|
+| Koseki subjects / predecessor =users= | 2 / none copied | N/A: supplied opaque fixture subjects | No usernames, display names, hashes, or credentials. |
+| =bookmarks= | 5 | N/A: synthetic rows only | Three live subject-A rows, one live subject-B row, one subject-A tombstone. |
+| =tags= | 3 | N/A: synthetic rows only | All are TP1 =organization= values. |
+| =bookmark_tags= | 5 | N/A: synthetic rows only | Includes the rename-collision/deduplication shape. |
+| =api_tokens= | 0 | N/A: excluded | Credential material is never a fixture input. |
+| =bookmark_metadata= | 0 | N/A: excluded | Metadata is outside this slice. |
+| =bookmark_images= | 0 | N/A: excluded | Images are outside this slice. |
+| =bookmarks_fts= | 0 committed | N/A: derived, never copied | A later search fixture rebuilds its index from authoritative data. |
+| =schema_migrations= and indexes | 0 committed | N/A: runtime/schema-owned | A target test database owns its own migration bookkeeping. |
+
+Expected fixture checksum:
+=78e66e1dcb488baa7e34f11c5670d9de626e022bd3e1ed5fb782811033f7867a=.
+
+* Privacy and review
+
+The data contains only invented UUIDs, test handles, fixed timestamps, reserved
+domain URLs, and synthetic titles. It contains no names, credentials, hashes,
+tokens, cookies, headers, ETags, free-form production text, geographic data, or
+copied database content. No sanitization procedure is needed because no source
+snapshot is present.
+
+| Review field | Value |
+|--------------+-------|
+| Fixture author | Codex with user direction |
+| Content reviewer | Pending |
+| Review date | Pending |
+| Secret/privacy scan | Pending: run when the fixture is bound to executable contracts |
+
+* Pinned predecessor test provenance
+
+| Target concern | Pinned predecessor evidence | Why retained here |
+|----------------|-----------------------------|-------------------|
+| Owner-scoped lookup and listing | =tests/bookmarks-test.lisp=, =insert-and-find-owner-scoped= and =list-bookmarks-orders-filters-and-paginates= | Establishes cross-owner absence and owner-only list membership. |
+| Live URL uniqueness and delete/recreate | =tests/bookmarks-test.lisp=, =find-live-by-owner-urlnorm-ignores-tombstones= and =soft-delete-frees-unique-slot= | Establishes that tombstones do not occupy a live URL key. |
+| URL alias construction | =tests/url-test.lisp=, =normalize-url-lowercases-host-drops-fragment= and =normalize-url-collapses-default-port-and-fragment= | Establishes the input variation the characterization contract must normalize. |
+| Delta deletion and scope | =tests/bookmarks-test.lisp=, =list-changed-since-reports-added-modified-and-deleted=; =tests/core-delta-test.lisp=, =classify-delta-buckets-by-change-type= and =classify-delta-deleted-takes-precedence= | Establishes deleted classification and subject-scoped change selection. |
+| Tags and rename merge | =tests/tags-test.lisp=, =set-bookmark-tags-sets-exactly= and =rename-tag-merges-with-dedup= | Establishes exact replacement and atomic association deduplication. |
+
+The fixture intentionally does not cite controller or OpenAPI shape tests. The
+next contracts begin in the functional core and repository layer; HTTP shape is
+added only after those invariants are established.
+
+* Follow-up gate
+
+Before calling this fixture accepted, add the lower-layer contracts and one
+failure-ledger entry for each of the AKB-C rows above. Each contract must first
+be observed failing under a deliberate defect or negative fixture, then passing
+after the behavior is restored. A sanitized historical snapshot is permitted
+only if a reviewed claim cannot be demonstrated from this dataset; it is not a
+substitute for exercising the synthetic cases first.

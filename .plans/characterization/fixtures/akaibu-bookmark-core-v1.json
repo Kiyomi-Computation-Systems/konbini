@@ -1,0 +1,173 @@
+{
+  "fixture_id": "akaibu-bookmark-core-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "account-scoped Akaibu bookmark operations",
+  "clock": {
+    "timezone": "UTC",
+    "delta_since": "2026-04-01T00:00:00.000000Z"
+  },
+  "subjects": [
+    {
+      "id": "0195c0a0-0000-7000-8000-000000000001",
+      "handle": "subject-a"
+    },
+    {
+      "id": "0195c0a0-0000-7000-8000-000000000002",
+      "handle": "subject-b"
+    }
+  ],
+  "bookmarks": [
+    {
+      "id": "0195c0b0-0000-7000-8000-000000000001",
+      "handle": "a-existing",
+      "subject": "subject-a",
+      "url": "https://BOOKMARKS.example.test:443/reading/common-lisp?topic=core&utm_source=fixture#overview",
+      "url_norm": "https://bookmarks.example.test/reading/common-lisp?topic=core",
+      "title": "Synthetic Common Lisp Reading",
+      "description": null,
+      "created_at": "2026-04-01T00:00:00.000000Z",
+      "updated_at": "2026-04-01T00:00:00.000000Z",
+      "deleted_at": null
+    },
+    {
+      "id": "0195c0b0-0000-7000-8000-000000000002",
+      "handle": "b-equivalent",
+      "subject": "subject-b",
+      "url": "https://bookmarks.example.test/reading/common-lisp?topic=core#other-subject",
+      "url_norm": "https://bookmarks.example.test/reading/common-lisp?topic=core",
+      "title": "Synthetic Other Subject Reading",
+      "description": null,
+      "created_at": "2026-04-01T00:00:00.000000Z",
+      "updated_at": "2026-04-01T00:00:00.000000Z",
+      "deleted_at": null
+    },
+    {
+      "id": "0195c0b0-0000-7000-8000-000000000003",
+      "handle": "a-tombstone",
+      "subject": "subject-a",
+      "url": "https://bookmarks.example.test/reading/recreate?slot=1",
+      "url_norm": "https://bookmarks.example.test/reading/recreate?slot=1",
+      "title": "Synthetic Deleted Bookmark",
+      "description": null,
+      "created_at": "2026-03-01T00:00:00.000000Z",
+      "updated_at": "2026-03-01T00:00:00.000000Z",
+      "deleted_at": "2026-04-04T00:00:00.000000Z"
+    },
+    {
+      "id": "0195c0b0-0000-7000-8000-000000000004",
+      "handle": "a-recreated",
+      "subject": "subject-a",
+      "url": "https://BOOKMARKS.example.test:443/reading/recreate?slot=1&utm_source=fixture#new",
+      "url_norm": "https://bookmarks.example.test/reading/recreate?slot=1",
+      "title": "Synthetic Recreated Bookmark",
+      "description": null,
+      "created_at": "2026-04-05T00:00:00.000000Z",
+      "updated_at": "2026-04-05T00:00:00.000000Z",
+      "deleted_at": null
+    },
+    {
+      "id": "0195c0b0-0000-7000-8000-000000000005",
+      "handle": "a-page",
+      "subject": "subject-a",
+      "url": "https://bookmarks.example.test/reading/pagination?topic=cursor",
+      "url_norm": "https://bookmarks.example.test/reading/pagination?topic=cursor",
+      "title": "Synthetic Cursor Bookmark",
+      "description": null,
+      "created_at": "2026-04-06T00:00:00.000000Z",
+      "updated_at": "2026-04-06T00:00:00.000000Z",
+      "deleted_at": null
+    }
+  ],
+  "tags": [
+    {
+      "id": "0195c0c0-0000-7000-8000-000000000001",
+      "handle": "a-to-read",
+      "subject": "subject-a",
+      "kind": "organization",
+      "name": "to-read"
+    },
+    {
+      "id": "0195c0c0-0000-7000-8000-000000000002",
+      "handle": "a-common-lisp",
+      "subject": "subject-a",
+      "kind": "organization",
+      "name": "common-lisp"
+    },
+    {
+      "id": "0195c0c0-0000-7000-8000-000000000003",
+      "handle": "b-common-lisp",
+      "subject": "subject-b",
+      "kind": "organization",
+      "name": "common-lisp"
+    }
+  ],
+  "bookmark_tags": [
+    {
+      "bookmark": "a-existing",
+      "tag": "a-to-read"
+    },
+    {
+      "bookmark": "a-existing",
+      "tag": "a-common-lisp"
+    },
+    {
+      "bookmark": "a-recreated",
+      "tag": "a-common-lisp"
+    },
+    {
+      "bookmark": "a-page",
+      "tag": "a-to-read"
+    },
+    {
+      "bookmark": "b-equivalent",
+      "tag": "b-common-lisp"
+    }
+  ],
+  "expected_delta": {
+    "subject": "subject-a",
+    "events": [
+      {
+        "bookmark": "a-existing",
+        "change": "added",
+        "changed_at": "2026-04-01T00:00:00.000000Z"
+      },
+      {
+        "bookmark": "a-tombstone",
+        "change": "deleted",
+        "changed_at": "2026-04-04T00:00:00.000000Z"
+      },
+      {
+        "bookmark": "a-recreated",
+        "change": "added",
+        "changed_at": "2026-04-05T00:00:00.000000Z"
+      },
+      {
+        "bookmark": "a-page",
+        "change": "added",
+        "changed_at": "2026-04-06T00:00:00.000000Z"
+      }
+    ]
+  },
+  "negative_operations": [
+    {
+      "operation": "create",
+      "subject": "subject-a",
+      "url": "https://bookmarks.example.test/reading/common-lisp?topic=core&utm_source=duplicate#another",
+      "expected": "normalized-live-url-conflict"
+    },
+    {
+      "operation": "read-or-mutate",
+      "subject": "subject-b",
+      "bookmark": "a-existing",
+      "expected": "not-found"
+    },
+    {
+      "operation": "rename-tag",
+      "subject": "subject-a",
+      "from": "to-read",
+      "to": "common-lisp",
+      "expected": "merge-with-deduplicated-associations"
+    }
+  ]
+}
