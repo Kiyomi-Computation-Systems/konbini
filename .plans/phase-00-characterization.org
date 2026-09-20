@@ -1422,10 +1422,10 @@ Phase 0 is complete only when all boxes are checked.
 
 ** Baseline evidence
 
-- [ ] All three commits and worktree exclusions are re-confirmed.
-- [ ] Documented predecessor test/build gates were attempted and recorded.
-- [ ] Tool versions and execution environment are recorded.
-- [ ] No predecessor worktree changed during characterization.
+- [X] All three commits and worktree exclusions are re-confirmed.
+- [X] Documented predecessor test/build gates were attempted and recorded.
+- [X] Tool versions and execution environment are recorded.
+- [X] No predecessor worktree changed during characterization.
 - [ ] Route and OpenAPI discrepancies are enumerated.
 
 ** Behavior evidence
