@@ -12,8 +12,8 @@ inventories are based on source inspection at the pinned predecessor commits
 below. The predecessor test suites and database rehearsals have not yet been run
 as part of this phase. A populated plan is not evidence that Phase 0 is complete.
 
-The three existing ADRs are Proposed. This plan uses them as working constraints,
-but characterization evidence may cause an ADR to be amended before acceptance.
+Accepted ADRs are working constraints; a proposed ADR may be amended before
+acceptance when characterization evidence requires it.
 
 * Purpose
 
@@ -1412,8 +1412,9 @@ credential forms and identity-specific setting names to ADR 0004.
    trust is accepted.
 6. ADR 0005 SQLite and migration policy is accepted. ADR 0006 reader subjects,
    tenancy, and service-data ownership is accepted.
-7. Select the first vertical slice using characterization evidence; write ADR
-   0007 and ADR 0008 before implementing the slice portions they govern.
+7. ADR 0007 lifecycle, worker supervision, health, readiness, and shutdown is
+   accepted. Select the first vertical slice using characterization evidence;
+   write ADR 0008 before implementing the slice portions it governs.
 
 ** Blocking before data importer implementation
 

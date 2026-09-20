@@ -361,8 +361,8 @@ Implementation is complete only after watched-failure demonstrations establish:
   compatible fixed SQLite release.
 - Accepted ADR 0006 selects reader schema and tenancy; its migrations use this
   registry contract rather than inheriting Shimbun's global baseline.
-- ADR 0007 specifies how the selected persistence conditions affect lifecycle,
-  liveness, readiness, degradation, and shutdown endpoints.
+- Accepted ADR 0007 specifies how the selected persistence conditions affect
+  lifecycle, liveness, readiness, degradation, and shutdown endpoints.
 - Phase 1 must pin the direct binding and native SQLite runtime in =ocicl.csv=
   and the runtime image, then implement the acceptance criteria as tests before
   any production repository depends on it.

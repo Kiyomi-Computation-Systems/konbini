@@ -1,0 +1,447 @@
+#+title: ADR 0007: Service Lifecycle, Worker Supervision, and Health Aggregation
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Accepted on 2026-09-20.
+
+This record governs the lifecycle, supervision, health, and bounded-shutdown
+policies below.
+
+* Decision
+
+Konbini's application shell owns process lifecycle: startup sequencing, the
+public listener, signal coordination, request admission, process health, and
+ordered teardown. Each enabled service owns the lifecycle of its database pool,
+dedicated worker connections, clients, caches, worker handles, cancellation
+state, and structured health observations. A shared lifecycle library may supply
+state gates, deadlines, reports, and coordination primitives, but it owns no
+service instance, worker, thread, business policy, or persistent data.
+
+The application constructs one explicit =application-runtime= for each =serve=
+invocation. It holds a runtime registry of explicit =service-runtime= instances,
+the listener, an admission gate and in-flight-request count, a shutdown request,
+and the latest safe lifecycle reports. None of these are package-global runtime
+owners. A stopped or failed runtime is single-use: another run creates a fresh
+application and fresh service instances rather than restarting old threads,
+pools, or cancellation cells.
+
+** Lifecycle protocol and states
+
+=konbini.lifecycle= defines the imperative-shell protocol below. The precise
+Common Lisp generic-function spelling may vary, but each operation is explicit,
+receives an absolute monotonic deadline where it can wait, and returns a typed
+report or signals a stable lifecycle condition. Domain cores neither call this
+protocol nor receive its mutable runtime handles.
+
+| Operation | Required meaning |
+|-----------+------------------|
+| =make-service= | Allocate a service value from validated configuration and explicit dependencies. It performs no I/O, migration, listener binding, pool checkout, or worker start. |
+| =preflight-service= | Perform bounded, non-mutating boot checks: target database availability and current migration history under ADR 0005, required local dependencies, and service-owned configuration invariants. It closes any bootstrap resource before returning. |
+| =start-service= | Acquire the service's runtime resources and start readiness-critical workers. It returns only after the service is running or signals after recording enough state for cleanup. |
+| =service-health= | Return a structured, safe observation. Its readiness path may use bounded local checks; it does not call an external provider. |
+| =drain-service= | Prevent new service work, cancel or quiesce owned workers, and make the service unavailable for new application work. |
+| =stop-service= | Release owned resources by the supplied deadline. It is idempotent and safe after a partial start. |
+
+An application and a service both use the same state vocabulary:
+
+| State | Meaning |
+|-------+---------|
+| =:new= | No validated runtime or owned resource exists. |
+| =:preflighting= | The application is validating the activation plan and bounded boot checks. No public listener exists. |
+| =:constructed= | Configuration and explicit dependencies are held, but no pool, worker, client, or listener is active. |
+| =:starting= | Owned runtime resources are being acquired. The component is not ready and accepts no public work. |
+| =:running= | The component may accept its declared work and can produce a current health observation. |
+| =:draining= | New work is refused while admitted work and cooperative cancellation are resolved. Readiness is false. |
+| =:stopping= | Teardown is in progress. No new work is admitted. |
+| =:failed= | Preflight or startup failed, or a running component has reached a terminal lifecycle failure. Cleanup remains required. |
+| =:stopped= | No further application lifecycle action can run. The final report records either complete release or the resource kinds that could not be safely released before process exit. |
+
+The normal application path is =:new=, =:preflighting=, =:constructed=,
+=:starting=, =:running=, =:draining=, =:stopping=, and =:stopped=. A failure
+may enter =:failed= from preflight, construction, start, or running; cleanup then
+transitions through =:stopping= to =:stopped= while preserving the failure in the
+final report. Calling =stop-service= or application stop in =:constructed=,
+=:starting=, =:failed=, =:draining=, =:stopping=, or =:stopped= is valid and
+does not repeat a completed close. Calling =start-service= after =:stopped= or
+=:failed= is invalid; construct a new instance instead.
+
+Worker state is reported separately from service lifecycle state. While its
+supervisor can still observe and stop it, a service remains =:running= when one
+worker crashes or stalls; the worker changes that service's readiness or
+degradation observation. A worker failure alone does not move the application to
+=:failed= or conceal the remaining healthy capabilities. A service or application
+enters =:failed= only for a terminal failure of its own lifecycle coordinator.
+
+** Startup and partial-failure ordering
+
+=serve= follows this ordered process:
+
+1. ADR 0009 parses and validates configuration, resolves applicable secret
+   references, and selects the ADR 0002 activation plan before a service,
+   database pool, worker, or listener is constructed.
+2. The application creates an =application-runtime=, validates the enabled
+   service lifecycle-dependency graph, and validates ADR 0003 mounts and route
+   ownership. The graph is acyclic and has a stable profile-order tie breaker.
+   A lifecycle dependency is an ordering edge only; it neither grants a static
+   dependency on another service's implementation nor permits shared data.
+3. The application constructs each enabled service in topological order. Service
+   construction remains side-effect free.
+4. It preflights every constructed service in the same order. In particular,
+   ADR 0005 migration history must be current before a request pool is created;
+   =serve= never migrates a database.
+5. It starts each service in topological order. A service opens and verifies its
+   request pool, then its service-owned clients and caches, then its workers.
+   A worker always has its own configured connection and never borrows a request
+   connection. A readiness-critical worker must report its initial state before
+   its service reports a successful start.
+6. The application collects an initial readiness report. Only when every
+   readiness-critical enabled component is ready does it bind the listener,
+   install the request-admission gate, and atomically publish =:running=.
+
+Koseki is a required lifecycle dependency of the application request edge: its
+request-context facility is running before any authenticated capability can be
+admitted. Other ordering edges are declared by the profile or owning service and
+are visible in the runtime registry. A service implementation never discovers,
+constructs, or starts a sibling service itself.
+
+If any construction, preflight, start, route assembly, initial readiness, or
+listener-bind step fails, the listener either was never bound or is immediately
+closed before it accepts application work. The application then calls the
+idempotent drain and stop operations for every constructed service in reverse
+topological order, including the component that reported failure. It does not
+attempt a compensating cross-service transaction, continue with a partial route
+set, or silently disable a configured enabled service. The command writes a safe
+startup report and exits nonzero.
+
+** Workers and supervision
+
+Workers are service-owned instances, not package-global threads. Each worker has
+a fresh generation identifier, cancellation cell, state, monotonic start and
+last-progress times, attempt count, last safe reason code, and optional durable
+work lease. Starting a replacement never changes the cancellation cell observed
+by an older generation; an old or stuck worker can only exit and cannot resume
+after a later start.
+
+A worker establishes a top-level =serious-condition= boundary before opening a
+connection or taking work. It records a safe terminal reason, releases its
+dedicated connection and other owned resources with =unwind-protect=, and exits.
+It must not enter an unattended debugger in a saved executable. Worker code
+cooperates with cancellation between work units and at bounded I/O boundaries.
+It records progress after a durable, meaningful unit of work, not merely after a
+loop tick or thread creation.
+
+Each service owns one supervisor for its worker set. The supervisor observes
+both worker termination and lack of progress; a live thread past its configured
+stall threshold is =:stalled=, not healthy. It uses the service's declared,
+bounded restart budget and exponential backoff with jitter. A restart creates a
+new worker generation only after the previous generation has stopped. Once the
+budget is exhausted, the supervisor stops retrying until a fresh application
+runtime starts and records the terminal condition.
+
+A worker declaration states whether it is readiness-critical. Failure, stall,
+or exhausted restart budget for a readiness-critical worker makes its enabled
+service unready. A noncritical worker failure makes the service degraded but
+does not by itself make the process unready. The initial retained Akaibu metadata
+fetcher and Shimbun feed scheduler are readiness-critical unless their owners
+later amend this record with a capability-specific operational case. A service
+may add a noncritical worker only with an explicit declaration, progress metric,
+and failure policy; it must not conceal domain work behind a best-effort thread.
+
+The supervisor is not a substitute for correct work recovery. A fetch, retention,
+or import worker must use service-owned idempotency, transactions, or durable
+leases so a stop, crash, or restart cannot duplicate an acknowledged mutation or
+lose a recoverable work item. ADR 0006 retains Shimbun's provenance and
+retention invariants; its work recovery stays in Shimbun rather than the shared
+lifecycle library.
+
+** Liveness, readiness, and degradation
+
+The application alone exposes the operational paths reserved by ADR 0003:
+
+| Request | Result | Contract |
+|---------+--------+----------|
+| =GET /health= | =200= while the listener can dispatch the application health handler | Returns ={"status":"live"}= with =Cache-Control: no-store=. It reads only application state and must not lease a service pool, acquire a service worker lock, or call a database, cache, or external provider. |
+| =GET /health/ready= | =200= only when the application is =:running= and every readiness-critical enabled component is ready | Returns ={"status":"ready"}=, plus ="degraded":true= when only noncritical components are degraded. The handler uses =Cache-Control: no-store=. |
+| =GET /health/ready= | =503= during preflight, start, drain, stop, failure, deadline exhaustion, or a readiness-critical failure | Returns only ={"status":"not_ready"}= and does not expose a service name, URL, database path, secret, raw condition, or internal topology. |
+
+An enabled service's database, request-pool capacity, migration validity, and
+readiness-critical workers are readiness-critical. The fact that Akaibu,
+Shimbun, or Tenki is optional in an ADR 0002 profile means it may be disabled
+before startup; when enabled, failure of its required local baseline makes the
+application unready rather than advertising a routed capability it cannot serve.
+An optional upstream operation, optional worker, remote-adapter breaker, stale
+cache, or feature-local degradation is reported as degraded when the service can
+otherwise satisfy its local readiness contract. A remote provider is never
+probed from either process health endpoint.
+
+=/health/ready= receives one application-owned monotonic deadline. The target
+declaration is =application.health.readiness-budget-ms=, an integer from 100 to
+5000 with a default of 2000. The application passes the remaining budget to each
+enabled service's bounded local readiness check and returns =503= when it is
+exhausted. A service must cap its store check by both that remaining time and its
+ADR 0005 =database.readiness-timeout-ms=. Worker and remote-seam health comes
+from current service-owned observations, so a health request never creates a
+worker, takes a work lease, or waits for an external network operation.
+
+The structured internal health report contains component kind, capability or
+operator identifier, lifecycle state, required/degraded impact, check time,
+safe reason codes, and bounded observations such as pool wait and worker progress
+age. It never contains public mounts that promise implementation names, raw
+errors, secret references, full URLs, subjects, content, or unbounded labels.
+The application uses those reports for logs, metrics, and authenticated
+operator-only inspection; public probes receive only the fixed aggregate bodies
+above. A service cannot serialize or write directly to an application response.
+
+** Request admission and bounded shutdown
+
+ADR 0009 supplies these application-owned non-secret declarations:
+
+| Key | Validation | Default |
+|-----+------------+---------|
+| =application.shutdown.grace-ms= | integer 1000 through 120000 | 30000 |
+| =application.shutdown.request-drain-ms= | integer 0 through =application.shutdown.grace-ms= | 20000 |
+
+On the first =SIGTERM= or =SIGINT=, the host-specific signal adapter records one
+shutdown request and wakes the application lifecycle coordinator. The raw signal
+path does not close a listener, acquire application or service locks, disconnect
+a database, join a worker, run arbitrary cleanup, or call process exit. The
+normal coordinator thread performs those actions. A repeated signal is recorded
+but does not reenter teardown or reset its deadline; the host or orchestrator's
+hard-kill policy remains the final escalation.
+
+The coordinator sets a single absolute monotonic deadline from
+=application.shutdown.grace-ms= and atomically changes the application to
+=:draining=. This immediately makes =/health/ready= return =503= and closes the
+business-request admission gate. An admitted request holds a lexical lease until
+its response or unwind completes; a request arriving after the gate closes gets
+the ADR 0003 temporary-unavailability response. Liveness and readiness handlers
+remain admissible while the listener runs, so an orchestrator can observe the
+unready drain state without a pool checkout.
+
+The coordinator waits no longer than the lesser of the request-drain budget and
+the remaining global deadline for admitted requests to finish. It then stops the
+listener from accepting connections, cooperatively cancels any remaining request
+work, and waits only to the global deadline. It subsequently drains and stops
+services in reverse topological order. Within each service, =drain-service=
+first prevents new worker work and requests cancellation; =stop-service= waits
+only to the remaining deadline for workers and service operations, then releases
+clients, caches, idle request-pool connections, and other resources whose users
+have stopped. A worker's dedicated connection is never forcibly closed beneath
+an alive worker, and an in-flight request's pool connection is never forcibly
+closed beneath that request.
+
+When every resource has stopped before the deadline, the runtime records a
+completed shutdown and =serve= exits zero. If an active request, worker, listener
+operation, or other owned resource cannot stop by the deadline, the runtime
+records an incomplete shutdown with safe resource kinds and reason codes, avoids
+unsafe thread destruction or concurrent connection close, and exits nonzero.
+The process does not hang indefinitely, falsely report a clean stop, or start a
+new service generation while an old generation remains alive.
+
+* Context
+
+The pinned predecessors establish the operational behaviors worth retaining but
+not a common target protocol. Akaibu's metadata fetcher owns a dedicated SQLite
+connection, is supervised from the main process, reports separate liveness,
+readiness, and fetcher status, and has a bounded worker join. Shimbun's RSS
+scheduler likewise owns a dedicated connection, performs feed refresh and daily
+retention, has a bounded join, and uses a request-pool checkout plus a trivial
+query for readiness. Old Konbini installs signal-driven shutdown and reports a
+remote circuit breaker as process degradation, but also uses package-global
+server and client state and is built around remote localhost calls.
+
+Those implementations show real failure modes: live-but-stalled threads,
+unhandled worker conditions, shared SQLite connection hazards, pool saturation,
+stop/start races, indefinite joins, and a signal arriving on an arbitrary thread.
+They cannot simply be composed: the target is an in-process modular monolith
+where one lifecycle failure can affect several service instances, while ADR 0001
+forbids an application-wide domain runtime or hidden service coupling.
+
+ADR 0002 establishes explicit build profiles, runtime enablement, and a
+per-application runtime registry. ADR 0003 reserves the two public process
+health paths but defers their bodies and aggregation. ADR 0004 requires Koseki
+request context before capability dispatch. ADR 0005 owns service-local pools,
+dedicated worker connections, bounded readiness checkout, explicit migrations,
+and close behavior. ADR 0006 defines Shimbun's subject data, retention, and
+background-work ownership. ADR 0009 requires configuration validation before
+construction and prohibits runtime configuration reload.
+
+* Decision drivers
+
+- Make construction, startup, failure cleanup, shutdown, and reconstruction
+  deterministic and observable without package-global resource ownership.
+- Retain useful liveness, bounded readiness, worker recovery, and graceful-stop
+  outcomes without copying three incompatible predecessor implementations.
+- Keep a saturated or unavailable database distinct from a process that cannot
+  answer a liveness probe.
+- Ensure a configured enabled route is not advertised as ready when its local
+  service cannot meet its baseline contract.
+- Allow optional remote and noncritical-worker degradation to be observable
+  without making an otherwise usable process unavailable.
+- Keep signal handling, listener control, pools, threads, and cancellation in
+  the imperative shell while domain cores remain deterministic and testable.
+- Bound shutdown without killing threads or disconnecting SQLite beneath work
+  that may still be using it.
+- Preserve service ownership when the first image runs everything in one SBCL
+  process and when a service is later extracted.
+
+* Consequences
+
+** Positive
+
+- Every service has one explicit runtime owner and reusable lifecycle contract;
+  tests can construct independent instances in one image without resetting
+  package globals.
+- A listener starts only after all enabled components pass an initial readiness
+  check, and every startup failure has a reverse-order cleanup path.
+- A required worker's freshness, restart state, and terminal failure influence
+  readiness rather than being hidden by a still-alive thread object.
+- Liveness remains cheap under pool saturation, while readiness truthfully
+  reflects the enabled application's ability to fulfill its local contracts.
+- Shutdown makes routing unavailable before resource teardown and does not claim
+  a safe close when requests or workers are still using a connection.
+- Public probes stay stable and topology-neutral even if a capability moves to a
+  separate process later.
+
+** Costs and constraints
+
+- The project must implement an explicit runtime state gate, request leases,
+  deadlines, lifecycle reports, service dependency graph, and test seams for
+  clock, listener, signal, worker, and stop behavior.
+- Every worker must define its cancellation points, progress event, restart
+  budget, readiness impact, durable-work recovery, and safe observation fields.
+- Services must make their start and stop paths reentrant enough for a failed
+  start and idempotent enough for repeated stop calls; no global convenience
+  state can hide a second instance.
+- A process that misses its shutdown deadline exits nonzero and lets the host
+  perform final termination rather than attempting unsafe in-process recovery.
+- Readiness is deliberately local and bounded; external upstream reachability is
+  observed as capability degradation, not as a blocking process probe.
+
+* Rejected alternatives
+
+** Let service constructors start pools and workers
+
+Rejected because configuration or composition failure would create hidden
+threads and connections before the application has a runtime registry or a
+reverse-order cleanup path. It also makes a constructor test perform production
+I/O.
+
+** Retain package-global server, pool, and worker state
+
+Rejected because one process cannot safely construct two isolated service
+instances, cleanup after partial start becomes ambiguous, and an old worker can
+be revived accidentally by a new run.
+
+** Treat =thread-alive-p= as worker health
+
+Rejected because a thread can be alive while stalled in a socket read, debugger,
+or loop that has made no durable progress. Progress age and terminal state are
+required observations.
+
+** Restart a worker immediately and indefinitely
+
+Rejected because a deterministic configuration or data failure becomes a hot
+loop, masks the original condition, consumes resources, and gives no stable
+operator intervention point.
+
+** Make liveness check every database, worker, and upstream provider
+
+Rejected because a saturated request pool or slow remote dependency could cause
+the process to fail liveness and be killed while it is still able to recover.
+Liveness is a local dispatch test; bounded local readiness and degradation carry
+the richer information.
+
+** Consider every remote-provider outage process unready
+
+Rejected because Tenki and remote adapters can fail independently while local
+identity, archives, and reader operations remain usable. Their failure must be
+visible without withdrawing the whole process from service.
+
+** Close pools or destroy threads at the shutdown deadline
+
+Rejected because a request or worker may still own a SQLite connection or be in
+the middle of a transaction. Forced close can corrupt application invariants;
+the target records an incomplete shutdown and exits for host-level termination.
+
+** Run teardown directly in the asynchronous signal handler
+
+Rejected because a signal can arrive on an arbitrary thread and cannot safely
+perform blocking joins, I/O, or lock-taking lifecycle work. The signal adapter
+only hands off one request to the normal lifecycle coordinator.
+
+** Bind the listener before services are ready
+
+Rejected because it creates a window where probes or business requests observe a
+configured public surface whose migrations, pools, or required workers are not
+usable. Failure must precede public admission.
+
+* Acceptance criteria
+
+Implementation is complete only after watched-failure demonstrations establish:
+
+- [ ] Creating a service performs no pool, database, listener, worker, or
+  external I/O; starting a fresh constructed instance performs each operation in
+  its declared order.
+- [ ] Invalid configuration, a pending or mismatched migration, a route-mount
+  collision, a dependency-cycle, and a listener-bind failure each prevent public
+  request admission and stop all already-constructed services in reverse order.
+- [ ] A partial pool/client/worker start failure releases every successfully
+  acquired resource exactly once; calling stop again is harmless; a fresh
+  reconstructed application can then start in the same image.
+- [ ] An enabled service cannot report initial readiness until its required
+  database/pool checks and readiness-critical workers have succeeded.
+- [ ] A crashing worker releases its dedicated connection, records a safe reason,
+  and restarts as a fresh generation only after the old one stops; a restart
+  budget exhaustion makes a required worker unready without a hot loop.
+- [ ] A live but non-progressing worker becomes stalled after its declared
+  threshold; the same failure on a noncritical worker is reported as degraded
+  while an otherwise ready application remains ready.
+- [ ] A saturated request pool leaves =GET /health= promptly =200= without a
+  pool lease, while =GET /health/ready= returns =503= within its global and
+  service readiness bounds.
+- [ ] An unavailable enabled service database or a failed readiness-critical
+  worker makes =GET /health/ready= return only the fixed =503= body; it leaks no
+  service name, path, secret, raw error, subject, or topology detail.
+- [ ] An optional remote seam or noncritical worker failure produces an
+  operator-visible degraded observation and a =200= ready response with only the
+  generic ="degraded":true= marker; neither health endpoint performs network
+  I/O to determine that state.
+- [ ] The first real process =SIGTERM= during an active request and active worker
+  makes readiness false before new business work is admitted, permits admitted
+  work to finish within the drain deadline, and releases workers before their
+  service pool closes.
+- [ ] A stuck request or worker cannot cause an unbounded shutdown, cannot be
+  force-closed beneath its connection, and produces a safe incomplete-shutdown
+  report and nonzero exit at the global deadline.
+- [ ] Repeated stop calls and a second termination signal neither restart work
+  nor close a listener, connection, client, or worker twice.
+- [ ] Lifecycle, health, and shutdown tests run against a built executable as
+  well as injected unit-level seams; a test is first observed failing when its
+  claimed ordering, deadline, admission, or health invariant is intentionally
+  broken.
+
+* Evidence and follow-up
+
+- =.plans/characterization/operational-inventory.tsv= records Akaibu's
+  supervised metadata fetcher, Shimbun's scheduler and bounded readiness pool
+  checkout, the two predecessors' liveness/readiness split, and Old Konbini's
+  signal-driven stop and remote-degradation report.
+- Akaibu pinned commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= records the
+  fetcher lifecycle in =src/fetcher.lisp= and main-thread supervision in
+  =src/main.lisp=; Shimbun pinned commit
+  =2debe198b1e90585a6770ecc6d358b1531c6c18e= records scheduler lifecycle in
+  =src/scheduler.lisp= and pool readiness in =src/pool.lisp=.
+- Old Konbini pinned commit =d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc= records
+  signal handling in =src/main.lisp= and global server/degradation behavior in
+  =src/server.lisp=; its package-global lifecycle ownership is intentionally not
+  retained.
+- ADR 0005 supplies the pool close, dedicated worker connection, migration, and
+  readiness-check constraints used here. ADR 0008 must represent the fixed
+  public health responses and route ownership in the composed API description.
+- Phase 1 must turn this record's acceptance criteria into test-first service
+  lifecycle, process, and health contracts before a production service slice
+  relies on them.
