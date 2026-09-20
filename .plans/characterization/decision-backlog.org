@@ -28,7 +28,7 @@ therefore reserved as ADR 0009 and is authored first.
 | Record | Stable subject | Authoring order | Status |
 |--------+----------------+-----------------+--------|
 | ADR 0004 | Koseki identity, credentials, sessions, API keys, CSRF, permissions, and internal trust | 2 | Accepted |
-| ADR 0005 | SQLite driver, pool, pragmas, migration format, checksums, and boot locking | 3 | Reserved |
+| ADR 0005 | SQLite driver, pool, pragmas, migration format, checksums, and boot locking | 3 | Accepted |
 | ADR 0006 | Shimbun shared content, subscriptions, subject ownership, private feeds, FTS, and retention data | 4 | Reserved |
 | ADR 0007 | Service lifecycle, worker supervision, health, readiness, and shutdown aggregation | 5 | Reserved |
 | ADR 0008 | OpenAPI fragments, composition, route/spec coverage, and publication | 6 | Reserved |
@@ -137,7 +137,7 @@ the catalog does not use =Open= as a substitute for a missing decision.
 
 * Next review tranche
 
-1. Draft ADR 0005 for SQLite driver, pooling, migrations, and boot policy.
+1. Draft ADR 0006 for reader subjects, tenancy, and service-data ownership.
 2. Keep Koseki protocol and identity-specific configuration decisions in
    accepted ADR 0004, separate from accepted ADR 0009.
 3. Use the accepted P0 decisions to classify their affected account, reader,

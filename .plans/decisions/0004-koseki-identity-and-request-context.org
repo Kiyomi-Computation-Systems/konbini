@@ -235,7 +235,8 @@ Implementation is complete only after watched-failure demonstrations establish:
   =X-Auth-Token= request convention and Old Konbini's static-token route guard.
 - =.plans/characterization/configuration-inventory.tsv= records =AUTH_TOKEN=
   and the import-only =KONBINI_SECRET_KEY= inputs.
-- ADR 0005 must decide Koseki's service-owned persistence and migration model.
+- Accepted ADR 0005 selects Koseki's service-owned persistence and migration
+  model.
 - ADR 0006 must apply this record's subject boundary to reader data and feeds.
 - ADR 0007 must define lifecycle and health behavior for Koseki's rate-limit,
   revocation, and persistence dependencies.
