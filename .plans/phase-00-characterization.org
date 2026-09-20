@@ -565,6 +565,18 @@ Routes below document predecessor exposure. They are evidence of operations, not
 target URLs. Except for health endpoints, all public routes are retired or
 redesigned under ADR 0003.
 
+=characterization/route-inventory.tsv= is the mechanical evidence table. It is
+generated from the pinned commits by =characterization/extract-route-inventory.sh=
+with the three predecessor worktree paths as arguments. The extractor reads via
+=git show=, normalizes Ningle =:parameter= templates to OpenAPI ={parameter}=,
+and never reads a predecessor worktree file directly.
+
+The current extraction has 88 matched application operations: 16 Akaibu, 25
+Shimbun, and 47 Old Konbini. Shimbun additionally registers a wildcard
+=OPTIONS= CORS preflight handler. It is the sole registration-only row and is
+explicitly classified as transport plumbing rather than an undocumented domain
+operation. There are no OpenAPI-only application operations.
+
 ** Akaibu: 16 documented and registered operations
 
 #+begin_example
@@ -1426,7 +1438,7 @@ Phase 0 is complete only when all boxes are checked.
 - [X] Documented predecessor test/build gates were attempted and recorded.
 - [X] Tool versions and execution environment are recorded.
 - [X] No predecessor worktree changed during characterization.
-- [ ] Route and OpenAPI discrepancies are enumerated.
+- [X] Route and OpenAPI discrepancies are enumerated.
 
 ** Behavior evidence
 
@@ -1510,7 +1522,8 @@ tenancy decision, and baseline evidence decide the actual first slice.
 
 ** Shimbun
 
-- Routes and wire: =openapi.yaml= and =src/server.lisp=.
+- Routes and wire: =openapi.yaml= and =src/api.lisp=; =src/server.lisp= owns
+  server lifecycle rather than route registration.
 - Configuration: =src/config.lisp=.
 - Schema and migrations: =src/database.lisp= and =src/migrations.lisp=.
 - Pooling: =src/pool.lisp=.

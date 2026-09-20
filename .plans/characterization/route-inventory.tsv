@@ -1,0 +1,90 @@
+predecessor	commit	method	path_template	openapi_present	registered_present	comparison	openapi_source	registration_source	effective_path_template	discrepancy_note
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	DELETE	/bookmarks/{id}/	yes	yes	matched	docs/openapi.yaml:565	src/http-bookmarks.lisp:289	/bookmarks/{id}/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	DELETE	/tags/{name}/	yes	yes	matched	docs/openapi.yaml:708	src/http-tags.lisp:117	/tags/{name}/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/bookmarks/	yes	yes	matched	docs/openapi.yaml:295	src/http-bookmarks.lisp:265	/bookmarks/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/bookmarks/delta/	yes	yes	matched	docs/openapi.yaml:440	src/http-delta.lisp:36	/bookmarks/delta/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/bookmarks/{id}/	yes	yes	matched	docs/openapi.yaml:482	src/http-bookmarks.lisp:278	/bookmarks/{id}/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/export/	yes	yes	matched	docs/openapi.yaml:133	src/http-export.lisp:29	/export/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/fetcher/	yes	yes	matched	docs/openapi.yaml:168	src/http-fetcher.lisp:43	/fetcher/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/health	yes	yes	matched	docs/openapi.yaml:45	src/http.lisp:88	/health	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/health/ready	yes	yes	matched	docs/openapi.yaml:61	src/http.lisp:92	/health/ready	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/tags/	yes	yes	matched	docs/openapi.yaml:603	src/http-tags.lisp:103	/tags/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	GET	/user/token/	yes	yes	matched	docs/openapi.yaml:90	src/http.lisp:101	/user/token/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	PATCH	/bookmarks/{id}/	yes	yes	matched	docs/openapi.yaml:510	src/http-bookmarks.lisp:283	/bookmarks/{id}/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	POST	/bookmarks/	yes	yes	matched	docs/openapi.yaml:372	src/http-bookmarks.lisp:272	/bookmarks/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	POST	/bookmarks/{id}/refetch/	yes	yes	matched	docs/openapi.yaml:256	src/http-bookmarks.lisp:294	/bookmarks/{id}/refetch/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	POST	/tags/rename/	yes	yes	matched	docs/openapi.yaml:658	src/http-tags.lisp:111	/tags/rename/	-
+akaibu	1a023a200e308bf7829beb8ce54dae9ff8dab118	POST	/user/token/roll/	yes	yes	matched	docs/openapi.yaml:114	src/http.lisp:109	/user/token/roll/	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	DELETE	/api/akaibu/bookmarks/{id}	yes	yes	matched	openapi/konbini.yaml:2034	src/server.lisp:253	/api/akaibu/bookmarks/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	DELETE	/api/akaibu/identity	yes	yes	matched	openapi/konbini.yaml:1741	src/server.lisp:237	/api/akaibu/identity	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	DELETE	/api/akaibu/tags/{name}	yes	yes	matched	openapi/konbini.yaml:2184	src/server.lisp:261	/api/akaibu/tags/{name}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	DELETE	/api/articles/{id}/read	yes	yes	matched	openapi/konbini.yaml:779	src/server.lisp:168	/api/articles/{id}/read	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	DELETE	/api/articles/{id}/star	yes	yes	matched	openapi/konbini.yaml:851	src/server.lisp:172	/api/articles/{id}/star	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	DELETE	/api/categories/{id}	yes	yes	matched	openapi/konbini.yaml:1210	src/server.lisp:197	/api/categories/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	DELETE	/api/cities/{id}	yes	yes	matched	openapi/konbini.yaml:1551	src/server.lisp:213	/api/cities/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	DELETE	/api/feeds/{id}	yes	yes	matched	openapi/konbini.yaml:287	src/server.lisp:146	/api/feeds/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/akaibu/bookmarks	yes	yes	matched	openapi/konbini.yaml:1773	src/server.lisp:243	/api/akaibu/bookmarks	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/akaibu/bookmarks/delta	yes	yes	matched	openapi/konbini.yaml:1900	src/server.lisp:247	/api/akaibu/bookmarks/delta	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/akaibu/bookmarks/{id}	yes	yes	matched	openapi/konbini.yaml:1941	src/server.lisp:249	/api/akaibu/bookmarks/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/akaibu/export	yes	yes	matched	openapi/konbini.yaml:2217	src/server.lisp:263	/api/akaibu/export	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/akaibu/identity	yes	yes	matched	openapi/konbini.yaml:1680	src/server.lisp:231	/api/akaibu/identity	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/akaibu/tags	yes	yes	matched	openapi/konbini.yaml:2092	src/server.lisp:257	/api/akaibu/tags	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/articles	yes	yes	matched	openapi/konbini.yaml:448	src/server.lisp:157	/api/articles	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/articles/counts	yes	yes	matched	openapi/konbini.yaml:579	src/server.lisp:160	/api/articles/counts	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/articles/{id}	yes	yes	matched	openapi/konbini.yaml:707	src/server.lisp:164	/api/articles/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/categories	yes	yes	matched	openapi/konbini.yaml:1021	src/server.lisp:182	/api/categories	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/categories/{id}	yes	yes	matched	openapi/konbini.yaml:1140	src/server.lisp:191	/api/categories/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/cities	yes	yes	matched	openapi/konbini.yaml:1241	src/server.lisp:201	/api/cities	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/cities/{id}	yes	yes	matched	openapi/konbini.yaml:1407	src/server.lisp:207	/api/cities/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/export/opml	yes	yes	matched	openapi/konbini.yaml:887	src/server.lisp:176	/api/export/opml	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/feeds	yes	yes	matched	openapi/konbini.yaml:153	src/server.lisp:137	/api/feeds	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/feeds/{id}/fetch	yes	yes	matched	openapi/konbini.yaml:343	src/server.lisp:149	/api/feeds/{id}/fetch	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/tags	yes	yes	matched	openapi/konbini.yaml:385	src/server.lisp:153	/api/tags	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/test	yes	yes	matched	openapi/konbini.yaml:130	src/server.lisp:133	/api/test	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/weather/all	yes	yes	matched	openapi/konbini.yaml:1574	src/server.lisp:218	/api/weather/all	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/weather/{city-id}	yes	yes	matched	openapi/konbini.yaml:1608	src/server.lisp:224	/api/weather/{city-id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/api/weather/{city-id}/overview	yes	yes	matched	openapi/konbini.yaml:1645	src/server.lisp:221	/api/weather/{city-id}/overview	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	GET	/health	yes	yes	matched	openapi/konbini.yaml:107	src/server.lisp:129	/health	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	PATCH	/api/akaibu/bookmarks/{id}	yes	yes	matched	openapi/konbini.yaml:1971	src/server.lisp:251	/api/akaibu/bookmarks/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/akaibu/bookmarks	yes	yes	matched	openapi/konbini.yaml:1824	src/server.lisp:245	/api/akaibu/bookmarks	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/akaibu/bookmarks/{id}/refetch	yes	yes	matched	openapi/konbini.yaml:2062	src/server.lisp:255	/api/akaibu/bookmarks/{id}/refetch	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/akaibu/identity/roll	yes	yes	matched	openapi/konbini.yaml:1753	src/server.lisp:234	/api/akaibu/identity/roll	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/akaibu/tags/rename	yes	yes	matched	openapi/konbini.yaml:2138	src/server.lisp:259	/api/akaibu/tags/rename	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/articles/read	yes	yes	matched	openapi/konbini.yaml:643	src/server.lisp:162	/api/articles/read	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/articles/{id}/read	yes	yes	matched	openapi/konbini.yaml:741	src/server.lisp:166	/api/articles/{id}/read	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/articles/{id}/star	yes	yes	matched	openapi/konbini.yaml:815	src/server.lisp:170	/api/articles/{id}/star	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/categories	yes	yes	matched	openapi/konbini.yaml:1067	src/server.lisp:185	/api/categories	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/cities	yes	yes	matched	openapi/konbini.yaml:1306	src/server.lisp:204	/api/cities	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/feeds	yes	yes	matched	openapi/konbini.yaml:199	src/server.lisp:140	/api/feeds	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	POST	/api/import/opml	yes	yes	matched	openapi/konbini.yaml:936	src/server.lisp:178	/api/import/opml	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	PUT	/api/akaibu/identity	yes	yes	matched	openapi/konbini.yaml:1707	src/server.lisp:228	/api/akaibu/identity	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	PUT	/api/categories/reorder	yes	yes	matched	openapi/konbini.yaml:1105	src/server.lisp:188	/api/categories/reorder	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	PUT	/api/categories/{id}	yes	yes	matched	openapi/konbini.yaml:1171	src/server.lisp:194	/api/categories/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	PUT	/api/cities/{id}	yes	yes	matched	openapi/konbini.yaml:1439	src/server.lisp:210	/api/cities/{id}	-
+old-konbini	d5fb4b82f0c7db74a980ecb4ecbb5d84822356cc	PUT	/api/feeds/{id}	yes	yes	matched	openapi/konbini.yaml:247	src/server.lisp:143	/api/feeds/{id}	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	DELETE	/articles/{id}/read	yes	yes	matched	openapi.yaml:650	src/api.lisp:567	ROUTE_PREFIX + /articles/{id}/read	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	DELETE	/articles/{id}/star	yes	yes	matched	openapi.yaml:708	src/api.lisp:585	ROUTE_PREFIX + /articles/{id}/star	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	DELETE	/categories/{id}	yes	yes	matched	openapi.yaml:1030	src/api.lisp:913	ROUTE_PREFIX + /categories/{id}	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	DELETE	/feeds/{id}	yes	yes	matched	openapi.yaml:253	src/api.lisp:320	ROUTE_PREFIX + /feeds/{id}	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/articles	yes	yes	matched	openapi.yaml:416	src/api.lisp:454	ROUTE_PREFIX + /articles	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/articles/counts	yes	yes	matched	openapi.yaml:512	src/api.lisp:414	ROUTE_PREFIX + /articles/counts	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/articles/{id}	yes	yes	matched	openapi.yaml:545	src/api.lisp:597	ROUTE_PREFIX + /articles/{id}	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/categories	yes	yes	matched	openapi.yaml:851	src/api.lisp:769	ROUTE_PREFIX + /categories	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/categories/{id}	yes	yes	matched	openapi.yaml:954	src/api.lisp:806	ROUTE_PREFIX + /categories/{id}	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/export/opml	yes	yes	matched	openapi.yaml:761	src/api.lisp:642	ROUTE_PREFIX + /export/opml	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/feeds	yes	yes	matched	openapi.yaml:90	src/api.lisp:196	ROUTE_PREFIX + /feeds	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/feeds/{id}/fetch	yes	yes	matched	openapi.yaml:299	src/api.lisp:347	ROUTE_PREFIX + /feeds/{id}/fetch	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/health	yes	yes	matched	openapi.yaml:44	src/api.lisp:185	ROUTE_PREFIX + /health	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/health/ready	yes	yes	matched	openapi.yaml:59	src/api.lisp:190	ROUTE_PREFIX + /health/ready	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	GET	/tags	yes	yes	matched	openapi.yaml:354	src/api.lisp:367	ROUTE_PREFIX + /tags	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	OPTIONS	*	no	yes	registered-only-transport	-	src/api.lisp:921	*	CORS wildcard preflight registration is intentionally outside OpenAPI
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	POST	/articles/read	yes	yes	matched	openapi.yaml:571	src/api.lisp:425	ROUTE_PREFIX + /articles/read	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	POST	/articles/{id}/read	yes	yes	matched	openapi.yaml:622	src/api.lisp:558	ROUTE_PREFIX + /articles/{id}/read	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	POST	/articles/{id}/star	yes	yes	matched	openapi.yaml:680	src/api.lisp:576	ROUTE_PREFIX + /articles/{id}/star	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	POST	/categories	yes	yes	matched	openapi.yaml:888	src/api.lisp:815	ROUTE_PREFIX + /categories	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	POST	/feeds	yes	yes	matched	openapi.yaml:127	src/api.lisp:222	ROUTE_PREFIX + /feeds	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	POST	/import/opml	yes	yes	matched	openapi.yaml:785	src/api.lisp:658	ROUTE_PREFIX + /import/opml	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	POST	/retention/run	yes	yes	matched	openapi.yaml:738	src/api.lisp:627	ROUTE_PREFIX + /retention/run	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	PUT	/categories/reorder	yes	yes	matched	openapi.yaml:925	src/api.lisp:783	ROUTE_PREFIX + /categories/reorder	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	PUT	/categories/{id}	yes	yes	matched	openapi.yaml:982	src/api.lisp:859	ROUTE_PREFIX + /categories/{id}	-
+shimbun	2debe198b1e90585a6770ecc6d358b1531c6c18e	PUT	/feeds/{id}	yes	yes	matched	openapi.yaml:189	src/api.lisp:271	ROUTE_PREFIX + /feeds/{id}	-
