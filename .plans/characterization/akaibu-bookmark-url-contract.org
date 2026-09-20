@@ -1,0 +1,180 @@
+#+title: Characterization Contract: Akaibu Bookmark URL and Live-Key Semantics
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Draft. This is the first lower-layer contract for Workstream 3. It is informed
+by the accepted behavior catalog and synthetic fixture, but is not yet an
+accepted implementation contract. No executable target exists, so its watched
+failure is deliberately recorded as pending rather than invented.
+
+* Scope
+
+This document fixes the pure URL result and the subject-scoped live-key claim
+needed before an Akaibu bookmark create operation can be safely implemented.
+It covers fixture contracts AKB-C-02 through AKB-C-04:
+
+- equivalent input aliases yield one deterministic deduplication key;
+- a key may have one live bookmark for one subject and a live bookmark for a
+  different subject; and
+- a deleted bookmark no longer occupies the live key, while recreation creates a
+  new resource rather than reviving the tombstone.
+
+It does not select a SQL schema, a public route, a JSON representation, a
+cursor encoding, tag operations, metadata fetching, or HTTP problem codes.
+Those belong to later repository, adapter, and OpenAPI contracts. In particular,
+this document does not turn an internal deduplication key into a public URL or
+an authorization identifier.
+
+* Inputs, outputs, and boundary
+
+The functional core exposes a total operation conceptually equivalent to:
+
+#+begin_example
+canonicalize-bookmark-url(input-string)
+  -> canonical-bookmark-url(display-url, dedup-key)
+   | invalid-bookmark-url(reason)
+#+end_example
+
+The operation has no clock, database, request context, networking, or mutable
+state. Transport body limits, JSON parsing, and Problem Details translation are
+outside this operation. A caller supplies one string after its transport value
+has been validated as a string.
+
+An accepted input is an absolute =http= or =https= URL with a non-empty host.
+Relative references and other schemes are invalid. The result retains two
+separate values:
+
+| Value | Meaning | May be exposed to a normal client? |
+|-------+---------+-------------------------------------|
+| =display-url= | The de-tracked, clickable URL stored for the bookmark. It preserves a fragment and the supplied host case. | Yes, through a later representation contract. |
+| =dedup-key= | An internal comparison key. It has the same de-tracking and default-port treatment, lowercases the host, and removes the fragment. | No. |
+
+Canonicalization applies these ordered transformations:
+
+1. Parse the absolute URL and reject an absent host or a scheme other than
+   =http= or =https=.
+2. Remove each query parameter whose name begins with lowercase =utm_= or is
+   exactly one of =fbclid=, =gclid=, =dclid=, =msclkid=, =mc_eid=, =mc_cid=,
+   =igshid=, =yclid=, =_hsenc=, or =_hsmi=. Preserve the remaining query
+   parameter order.
+3. Remove the default port (=80= for HTTP and =443= for HTTPS); retain a
+   non-default port.
+4. Render that result as =display-url=, retaining a fragment and host case.
+5. Produce =dedup-key= from the same normalized components after lowercasing
+   the host and removing the fragment.
+
+This is deliberately a narrow syntactic contract. It does not claim that every
+pair of URLs reaching the same network resource compares equal. Userinfo,
+internationalized-host processing, percent-encoding equivalence, redirects,
+DNS, address safety, and content canonical links require explicit future vectors
+and, where applicable, AK-08's outbound-fetch safety contract. No later layer
+may silently broaden this equivalence relation without updating its fixtures and
+watched failures.
+
+* Subject-scoped live-key claim
+
+The application operation receives the opaque Koseki =subject-id= from its
+request context. It first obtains a successful =canonical-bookmark-url= and
+then asks its repository to claim the pair:
+
+#+begin_example
+(subject-id, dedup-key)
+#+end_example
+
+The repository claim is atomic with insertion of a newly generated bookmark
+UUIDv7. A live bookmark is one not deleted according to the target's eventual
+lifecycle representation. At most one live bookmark can hold a given pair.
+This invariant is logical, not an instruction to copy the predecessor's partial
+SQLite index or its table layout.
+
+| Situation | Required outcome |
+|-----------+------------------|
+| No live pair for this subject | Create a new live bookmark with a new UUIDv7. |
+| A live pair already exists for this subject | Return a typed local =live_bookmark_url_conflict= outcome; do not disclose the conflicting resource to another subject. |
+| The same key is live only for a different subject | Create is allowed. |
+| The pair exists only on a deleted bookmark for this subject | Create is allowed with a new UUIDv7; do not resurrect the deleted resource. |
+| Two creates race for the same subject and key | At most one succeeds; the other receives the typed conflict outcome. |
+
+An application or adapter may map a foreign bookmark read or mutation to the
+non-disclosing response required by AK-01 and ADR 0004. That mapping is not
+performed by canonicalization or by the live-key claim. The repository must not
+look up a Koseki user record or take a foreign-key dependency on Koseki.
+
+* Fixture-derived examples
+
+The expected values below derive only from the synthetic fixture
+=akaibu-bookmark-core-v1=. They are intended as executable test vectors, not as
+real user data.
+
+| Fixture input | Expected =display-url= | Expected =dedup-key= | Claim consequence |
+|---------------+--------------------------+----------------------+-------------------|
+| =a-existing.url= | =https://BOOKMARKS.example.test/reading/common-lisp?topic=core#overview= | =https://bookmarks.example.test/reading/common-lisp?topic=core= | First live key for =subject-a=. |
+| =b-equivalent.url= | =https://bookmarks.example.test/reading/common-lisp?topic=core#other-subject= | =https://bookmarks.example.test/reading/common-lisp?topic=core= | Allowed for =subject-b=. |
+| AKB-C-02 negative create URL | =https://bookmarks.example.test/reading/common-lisp?topic=core#another= | =https://bookmarks.example.test/reading/common-lisp?topic=core= | Conflicts for =subject-a=. |
+| =a-tombstone.url= then =a-recreated.url= | =https://BOOKMARKS.example.test/reading/recreate?slot=1#new= for the recreated input | =https://bookmarks.example.test/reading/recreate?slot=1= | The deleted row does not block the new subject-A UUIDv7. |
+
+The =a-existing= timestamp equals the fixture's =delta_since= boundary. That
+boundary is retained for the later delta contract; it is not consulted by this
+URL or live-key contract.
+
+* Test contract plan
+
+The implementation begins with pure tests, then repository tests. Neither test
+layer may make HTTP requests, parse credentials, or inspect a Koseki database.
+
+| ID | Layer | Assertion | Fixture evidence |
+|----+-------+-----------+------------------|
+| AKB-URL-01 | Pure | The three common-lisp aliases have the stated common =dedup-key= while preserving their stated =display-url= differences. | =a-existing=, =b-equivalent=, negative create URL |
+| AKB-URL-02 | Pure | Relative, hostless, and non-HTTP(S) inputs return =invalid-bookmark-url= without a database action. | New literal negative vectors; no copied data |
+| AKB-URL-03 | Repository | A second live claim by =subject-a= for the common-lisp key receives =live_bookmark_url_conflict=. | =a-existing= plus negative create |
+| AKB-URL-04 | Repository | =subject-b= can claim the same key independently. | =b-equivalent= |
+| AKB-URL-05 | Repository | A subject-A tombstone releases its key and the replacement has a distinct UUIDv7. | =a-tombstone=, =a-recreated= |
+| AKB-URL-06 | Repository | Concurrent same-subject claims permit one create and one conflict, never two live rows. | Deterministic copy of the AKB-C-02 negative operation |
+
+The repository tests must seed only the fixture's opaque subject IDs. They must
+assert both the positive result and the excluded result: for example, the
+same-subject duplicate is rejected *and* the other subject's equivalent key is
+accepted. A lone conflict assertion would not detect an accidentally global
+uniqueness rule.
+
+* Watched failure requirement
+
+The first intentional defect is a canonicalizer that keeps tracking parameters
+when computing =dedup-key=. Under that defect, the fixture's negative create
+URL gets a different key from =a-existing= and the repository incorrectly
+creates a second live subject-A bookmark. AKB-URL-01 and AKB-URL-03 must be
+observed failing together before the correct behavior is restored.
+
+The target has no ASDF systems or test runner yet. Consequently no failure is
+claimed as observed in this document. The corresponding pending entry is in
+=failure-ledger.org=. It becomes complete only when it contains the exact test
+command, failing excerpt, restoration command, and reviewer required by Phase
+00. A passing test written without that witnessed defective run is insufficient.
+
+* Provenance and non-goals
+
+| Source evidence at Akaibu commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= | Retained evidence |
+|-----------------------------------------------------------------------------------+-------------------|
+| =tests/url-test.lisp=: =normalize-url-lowercases-host-drops-fragment= and =normalize-url-collapses-default-port-and-fragment= | The fixture's alias transforms. |
+| =tests/bookmarks-test.lisp=: =find-live-by-owner-urlnorm-ignores-tombstones= and =soft-delete-frees-unique-slot= | Live-only uniqueness and tombstone reuse. |
+| =tests/bookmarks-test.lisp=: =insert-and-find-owner-scoped= | Subject scope is essential to repository lookup. |
+
+This contract retains behavior, not predecessor storage or API compatibility.
+It does not preserve Akaibu's old authentication header, route spelling, JSON
+envelope, raw UUID cursor, database table names, or ASDF package layout.
+
+* Acceptance gate
+
+Before this document can be accepted:
+
+1. Review the narrow URL equivalence policy, especially its intentionally
+   deferred internationalization and userinfo cases.
+2. Add the pure and repository tests named above under the target systems.
+3. Run the declared intentional defect and record its watched failure in
+   =failure-ledger.org=.
+4. Restore the correct canonicalizer and record passing commands.
+5. Review atomicity against the SQLite policy in ADR 0005 without coupling it
+   to predecessor table names.

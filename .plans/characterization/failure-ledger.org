@@ -1,0 +1,33 @@
+#+title: Phase 00 Characterization Failure Ledger
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Purpose
+
+This ledger records a witnessed failing run before each characterization
+contract is considered complete. A planned defect is not evidence; every entry
+must eventually name the exact failing command and a short observed excerpt,
+then the restored passing command and reviewer.
+
+* Entries
+
+** FL-AKB-URL-01: tracking parameter retained in deduplication key
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-URL-01, AKB-URL-03 |
+| Claimed invariant | Equivalent same-subject bookmark URL aliases have one =dedup-key= and cannot create two live bookmarks. |
+| Intentional defect | Compute =dedup-key= without removing tracking parameters. |
+| Negative fixture | The =subject-a= negative create URL from =akaibu-bookmark-core-v1= after seeding =a-existing=. |
+| Expected failure | The defective implementation creates a second live row instead of returning =live_bookmark_url_conflict=; the contract assertion fails. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =tests/url-test.lisp= and =tests/bookmarks-test.lisp=. |
+| Reviewer | Pending. |
+
+The future test must use only the synthetic fixture and a target test database.
+It must not open, alter, or rely on a predecessor database. When a target test
+system exists, replace the pending fields with the command output evidence and
+retain the defect description so the check remains auditable.
