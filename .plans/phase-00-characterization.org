@@ -758,6 +758,16 @@ JSON.
 Every variable must be classified in =configuration-inventory.tsv= with its
 parser, default, validation, secret status, runtime owner, and target name.
 
+=characterization/configuration-inventory.tsv= records 60 pinned-source
+environment reads: 14 Akaibu, 16 Shimbun, and 30 Old Konbini. Its source
+evidence is extracted and checked by
+=characterization/extract-configuration-inventory.sh=, which reads committed
+objects through =git show= and compares each row's predecessor, commit,
+variable, and source location. The inventory's =provisional_target_key= is a
+typed configuration concern and ownership classification, not a decision on
+the final target environment-variable API; that belongs to the configuration
+and secret-ownership ADR.
+
 ** Akaibu environment
 
 #+begin_example
