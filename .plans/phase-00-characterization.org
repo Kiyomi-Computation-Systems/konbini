@@ -1399,7 +1399,7 @@ inside implementation notes.
 =characterization/decision-backlog.org= is the Workstream 2 control record. ADR
 numbers identify stable decision subjects rather than authoring order: ADR 0004
 through ADR 0008 keep their already referenced scopes, and ADR 0009 owns generic
-configuration and secret ownership. ADR 0009 is written first; it defers Koseki
+configuration and secret ownership. ADR 0009 is accepted; it defers Koseki
 credential forms and identity-specific setting names to ADR 0004.
 
 ** Blocking before the first service slice
@@ -1407,9 +1407,9 @@ credential forms and identity-specific setting names to ADR 0004.
 1. Review and accept or amend ADR 0001 service ownership boundaries.
 2. Review and accept or amend ADR 0002 ASDF and composition rules.
 3. Review and accept or amend ADR 0003 public API and wire conventions.
-4. Review and accept or amend ADR 0009 for configuration and secret ownership.
-5. Write ADR 0004 for Koseki identity, credentials, sessions, permissions, and
-   internal trust.
+4. ADR 0009 configuration and secret ownership is accepted.
+5. ADR 0004 Koseki identity, credentials, sessions, permissions, and internal
+   trust is accepted.
 6. Write ADR 0005 for SQLite and migration policy, then ADR 0006 for reader
    subjects, tenancy, and service-data ownership.
 7. Select the first vertical slice using characterization evidence; write ADR
