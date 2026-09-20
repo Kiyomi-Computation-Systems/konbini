@@ -1,0 +1,467 @@
+#+title: ADR 0008: OpenAPI Fragment Composition, Publication, and Contract Coverage
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Accepted on 2026-09-20.
+
+This record governs the fragment, composition, publication, and route-contract
+policies below.
+
+* Decision
+
+Konbini publishes one truthful, deployment-specific OpenAPI 3.1.2 document for
+each running application instance. The document describes the application-owned
+public API, not its internal services, packages, ASDF systems, databases, or
+provider topology. It uses the JSON Schema 2020-12-compatible OpenAPI 3.1
+dialect. OpenAPI 3.2 features are not used in the initial target; moving to a
+new OpenAPI feature set requires an accepted amendment to this record. The 3.1.2
+pin preserves the established 3.1 feature set while keeping the parser, schema,
+and contract suite on one explicitly reviewed compatibility line.
+
+The source contract is composed from one application base document and one
+mount-relative fragment for each enabled capability. The application owns the
+base document, composition, validation, canonical serialization, publication,
+and comparison with route registration. A capability owner owns the operations,
+examples, capability-specific schemas, and public tags in its fragment. A
+provider replacement must continue to satisfy the existing capability fragment
+and route contract; it does not obtain a new public document merely by changing
+its internal implementation.
+
+The project does not generate handlers, domain values, repositories, or clients
+from OpenAPI. HTTP adapters and OpenAPI fragments are independently authored
+imperative-shell artifacts and are compared mechanically. This avoids treating a
+schema generator as a source of domain behavior while making documentation drift
+a failing check.
+
+** Source layout and fragment profile
+
+The source documents are JSON-compatible YAML. This retains the =openapi.yaml=
+service-facet layout established by ADR 0002 while restricting YAML to values
+with an unambiguous JSON representation. The build uses one OCICL-pinned YAML
+reader in the sealed toolchain; parsing, composition, and validation do not read
+from the network. YAML anchors, aliases, custom tags, multiple documents,
+duplicate keys, merge keys, and non-JSON scalar values are rejected.
+
+The target source layout is:
+
+#+begin_example
+apps/konbini/openapi/base.yaml
+services/koseki/openapi.yaml
+services/akaibu/openapi.yaml
+services/shimbun/openapi.yaml
+services/tenki/openapi.yaml
+libraries/openapi/
+#+end_example
+
+=apps/konbini/openapi/base.yaml= is the only OpenAPI entry document. It contains
+=openapi: 3.1.2=, =info=, application-wide security schemes, common Problem
+Details and pagination components, the application-owned =/health=,
+=/health/ready=, and =/openapi.json= paths, and the fixed generic tags. It omits
+=servers= so OpenAPI's relative default =/= describes the host from which the
+document was retrieved. A fragment must not declare =openapi=, =info=, =servers=,
+top-level =security=, =webhooks=, or an application-owned path.
+
+Each service =openapi.yaml= is a Konbini fragment rather than a standalone
+OpenAPI entry document. Its top-level shape is:
+
+#+begin_example
+x-konbini-fragment: 1
+capability: archives
+tags: [...]
+paths: {...}
+components: {...}
+#+end_example
+
+=x-konbini-fragment= is a source-profile marker, not a public OpenAPI extension
+in the composed document. =capability= is the stable lowercase public capability
+identifier from the application mount table, such as =accounts=, =archives=,
+=reader=, or =weather=. It is not =koseki=, =akaibu=, =shimbun=, =tenki=, an
+ASDF name, or a package name. The selected route provider declares exactly one
+fragment with the capability identifier it serves; the application rejects a
+missing, duplicate, or mismatched declaration.
+
+Fragment =paths= are canonical relative paths. They start with =/=, have no
+trailing slash except the impossible root path, and contain neither =/api/v1=,
+a configured mount, a server URL, dot segment, percent escape, wildcard, nor a
+path parameter supplied by the mount. The composer joins a validated application
+mount and a relative fragment path using the ADR 0003 path rules. Thus a fragment
+path =/bookmarks= becomes =/api/v1/archives/bookmarks= when the application
+selects that mount, without the fragment knowing that Akaibu is its current
+provider.
+
+** Naming, components, and references
+
+The application base owns the shared public vocabulary: =Problem=,
+=ProblemResponse=, =Uuid=, =RequestId=, pagination components, Koseki-derived
+public security schemes, and the three operational representation schemas
+=HealthLive=, =HealthReady=, and =HealthNotReady=. A fragment may reference
+these names, but may not redefine them.
+
+Every fragment-owned component key has the exact prefix
+=<capability>.=, for example =archives.Bookmark=, =reader.Article=, or
+=weather.City=. The rule applies in every Components Object map: schemas,
+responses, parameters, examples, request bodies, headers, callbacks, links,
+and path items. The capability prefix uses only lowercase ASCII letters, digits,
+and hyphens. Component names after the dot use the OpenAPI component-key grammar.
+Automatic renaming is forbidden: a duplicate component key, tag name,
+operation identifier, or final method/path is a composition error.
+
+Every =operationId= is globally unique and begins =<capability>.=, followed by
+a lower-camel operation name: for example =archives.listBookmarks= and
+=reader.markArticleRead=. It is public contract metadata and may not contain a
+service or provider name. An operation has one or more public tags supplied by
+its capability fragment. Tag names are public product terms and are unique after
+composition; their order is the application base order followed by stable
+capability order.
+
+Fragments use only local JSON Pointer references rooted in the final composed
+document, such as =#/components/schemas/archives.Bookmark=. File, HTTP(S),
+data-URI, package-resource, and other external references are rejected. The
+composer resolves every pointer after merging and rejects a missing target or a
+reference cycle. A fragment may use an application base component only by its
+final local pointer; it has no implicit dependency on an internal service
+component.
+
+All JSON representations and examples use the ADR 0003 wire conventions:
+snake_case member names, RFC 3339 timestamps, lowercase UUIDv7 strings, direct
+success bodies, the shared cursor-page envelope, and RFC 9457 Problem Details.
+Nullable values use OpenAPI 3.1/JSON Schema type arrays including ="null"=;
+=nullable= is forbidden. Response status keys are quoted strings. Every public
+operation declares the applicable request media types, response status and media
+type pairs, authentication requirement, parameters, examples, and safe problem
+responses. Business operations explicitly declare the Koseki session-or-bearer
+security alternatives; health and OpenAPI discovery explicitly declare anonymous
+access.
+
+** Composition and boot contract
+
+=konbini.openapi= is a small application library with a pure composition core.
+Given an immutable base document, the ADR 0002 profile, validated enabled
+provider bindings, validated public mounts, and non-secret build metadata, it
+returns either a canonical OpenAPI value or a typed composition failure. It owns
+neither route registration nor an application runtime. Its imperative shell
+loads source fragments during builds and compiles their validated immutable data
+into the image; the sealed production executable never requires repository
+source, YAML files, ASDF discovery, a compiler, or a network connection to serve
+its document.
+
+Composition runs after ADR 0009 configuration validation and ADR 0003 mount
+validation, and before ADR 0007 permits the listener to accept application work:
+
+1. Load the application base and exactly one declared fragment for each enabled
+   capability provider.
+2. Validate the fragment profile, public naming rules, and all fragment-relative
+   paths before a mount is applied.
+3. Add the enabled fragments in stable capability identifier order, reject every
+   collision, and resolve all local references in the complete value.
+4. Prefix every fragment path with its actual validated configured mount; retain
+   the base paths exactly at =/health=, =/health/ready=, and =/openapi.json=.
+5. Validate the complete document against the pinned OpenAPI 3.1.2 structural
+   schema and the project's stricter profile rules.
+6. Collect the same activation plan's route descriptors, normalize their
+   templates, and require the one-to-one public route/operation relation below.
+7. Serialize the resulting value as canonical UTF-8 JSON, calculate its
+   SHA-256 digest, and retain both immutable bytes and digest in the
+   =application-runtime=.
+
+If a document cannot be composed, validated, or compared, =serve= fails before
+binding the listener and follows ADR 0007 reverse-order cleanup. It does not
+serve a stale default document, drop the offending capability, interpolate an
+implementation name, or write a generated file into the serving image. A
+disabled capability supplies no paths, tags, components, examples, or security
+metadata to the resulting document.
+
+The =info.version= field is the non-secret application build version, distinct
+from both =openapi: 3.1.2= and the =v1= public API path. A development build uses
+an explicit non-release value; release builds use their release version. The
+canonical document does not contain environment names, absolute listener URLs,
+database paths, source paths, secret references, build hostnames, or provider
+implementation names.
+
+** Route manifest and coverage gate
+
+Each application-owned HTTP adapter and enabled capability route provider returns
+an immutable route descriptor when it registers a route. A public descriptor
+contains the canonical method, mount-relative or application-owned template,
+capability identifier, operation identifier, handler, and route kind. Route
+registration installs the descriptor's handler; handwritten registration outside
+this path is rejected by a structural test.
+
+The application normalizes every public descriptor after mount application using
+the same ADR 0003 template rules as OpenAPI composition. It then compares the
+following exact triples, without route-registration order:
+
+#+begin_example
+(HTTP method, canonical path template, operationId)
+#+end_example
+
+The set of public descriptors must equal the set of composed OpenAPI operations.
+An OpenAPI operation that lacks a descriptor is a =documented-route-missing=
+failure; a descriptor that lacks an OpenAPI operation is an
+=undocumented-route= failure; a method/template match with a different
+=operationId= is =operation-contract-mismatch=. The comparison detects a
+literal-versus-parameter ambiguity before listener startup rather than treating
+the router's registration order as the specification.
+
+Transport plumbing is represented separately with =:transport= route kind and
+has no public =operationId=. The initial allowlist contains only the
+application-owned CORS preflight handling required for browser transport. A
+transport descriptor must not execute a domain operation, create a public
+resource, or shadow a public operation. Adding any other undocumented route,
+including a service-specific health endpoint, debug handler, or automatic
+framework endpoint, requires an amendment to this ADR and an explicit coverage
+policy.
+
+Structural comparison proves route presence, not response behavior. Contract
+tests exercise the running HTTP application and use the composed document to
+validate request and response bodies, headers, status codes, media types,
+security requirements, examples, pagination, Problem Details, and cache
+semantics. The test ledger records every observed response status/media-type
+pair per =operationId=; the check fails when a pair is absent from its operation
+or when an advertised example fails its resolved schema. The test suite includes
+negative fixtures for invalid parameters, authentication, ownership, conflict,
+and temporary-unavailability paths rather than validating only happy responses.
+
+** Validation, artifacts, and publication
+
+The project commits a versioned, SHA-256-recorded copy of the official OpenAPI
+3.1.2 structural schema as an audit input. =konbini.openapi= uses it as a
+structural check, then applies the stricter Konbini fragment, naming, reference,
+wire, mount, and coverage checks in this record. The OpenAPI text remains the
+source contract; the schema copy is not treated as the authority for unspecified
+or implementation-defined behavior. It is updated only through a reviewed
+OpenAPI-version change.
+
+=make check-openapi= runs through the ADR 0002 sealed SBCL wrapper and performs:
+
+1. source parse and duplicate-key rejection;
+2. fragment-profile and complete-document structural validation;
+3. local-reference, component, tag, operation-identifier, and path collision
+   validation;
+4. composition and route comparison for the default-enabled profile and every
+   legal optional-capability enablement combination; and
+5. OpenAPI schema/example and response-ledger checks from the HTTP contract
+   suite.
+
+=make openapi PROFILE=...= composes a reviewed activation and mount fixture and
+writes =build/openapi/openapi.json= plus a digest sidecar for documentation or
+release packaging. This output is generated and is not the serving source of
+truth. Release packaging publishes the exact canonical JSON and SHA-256 digest
+that the corresponding sealed image embeds; the release process retains that
+artifact as the =v1= compatibility baseline. A later release under the same API
+major must compare its composed release artifact with the prior baseline and
+explicitly classify any removal or incompatible wire change under ADR 0003
+before publication.
+
+Every running application exposes its retained runtime bytes at unauthenticated
+=GET /openapi.json= with =application/json; charset=utf-8= and a strong ETag
+equal to the quoted document digest. This application-owned route is itself
+described in the base document. Conditional =If-None-Match= returns =304= with
+no body. The endpoint does not read the filesystem, recompose the document,
+contact a provider, disclose enabled capability names beyond the already public
+paths and operations, or return a configuration dump. It is available whenever
+the listener is live; it remains a fixed application route while readiness is
+false during ADR 0007 draining.
+
+* Context
+
+The Phase 00 route inventory mechanically compared OpenAPI documents and route
+registration at the three pinned predecessor commits. It found 88 matched
+application operations: 16 Akaibu, 25 Shimbun, and 47 Old Konbini. Shimbun's
+wildcard =OPTIONS= CORS preflight is the sole registration-only row and is
+classified as transport plumbing; there are no OpenAPI-only predecessor
+operations. This is valuable evidence that a method/template comparison catches
+real drift, but the predecessors cannot supply the target composition policy.
+
+Akaibu already uses OpenAPI 3.1 source, while Shimbun and Old Konbini use 3.0.3.
+Their documents embed different authentication, route-prefix, host, envelope,
+and service-name assumptions. The target deliberately retires all of those
+incompatible wire forms. It needs one document for actual configured capability
+mounts such as =/api/v1/archives= and =/api/v1/reader=, even though the internal
+services remain Akaibu and Shimbun initially and may later be replaced.
+
+ADR 0001 establishes capability mounts independent of implementation identity.
+ADR 0002 establishes profile-based enablement, the service =openapi.yaml=
+facets, one sealed source-free image, and OCICL-pinned dependencies. ADR 0003
+requires mount-relative fragments, unique operation identifiers, shared wire
+schemas, actual configured paths, and one-to-one route/spec coverage. ADR 0004
+defines the credential forms represented by application security schemes. ADR
+0007 fixes the application-owned health paths and anonymous response bodies that
+the base document must expose.
+
+The OpenAPI Specification permits JSON or YAML documents and requires an
+=openapi= version in a 3.x entry document. It allows relative server URLs and
+component keys containing dots, which supports the host-neutral base document
+and explicit capability component namespaces chosen here.
+
+* Decision drivers
+
+- Publish one accurate client contract for the actual enabled capability and
+  mount set without exposing internal implementation topology.
+- Let capability owners document their operations and schemas without creating a
+  monolithic file or a shared domain API owner.
+- Keep composition deterministic, offline, source-free at runtime, and safe from
+  unbounded external-reference resolution.
+- Detect missing, stale, duplicate, or ambiguous routes before a listener
+  accepts traffic.
+- Keep OpenAPI useful for humans, examples, clients, and contract tests without
+  generating domain behavior or treating a router as its own proof.
+- Prevent component-name and operation-name collisions as capabilities evolve.
+- Make disabled capabilities absent from both live routes and public
+  documentation.
+- Preserve a reviewable release artifact and a stable =v1= compatibility
+  baseline.
+
+* Consequences
+
+** Positive
+
+- Every deployment serves a contract whose paths exactly reflect its enabled
+  capability mounts and contains no stale disabled-provider components.
+- An archives provider can change behind =/api/v1/archives= without changing the
+  public fragment, operation identifiers, or composed document.
+- Namespaced components prevent accidental schema reuse or last-write-wins merge
+  behavior while keeping shared wire concepts visibly application-owned.
+- Route/spec comparison fails in both directions before listener startup, and
+  contract tests cover behavioral response drift that a path comparison cannot.
+- The source-free runtime embeds one immutable digestable JSON artifact and does
+  not require a YAML parser, source tree, or network access to publish it.
+- The baseline and per-release artifact give clients and reviewers concrete input
+  for evaluating an API change under ADR 0003.
+
+** Costs and constraints
+
+- The project must own a small OpenAPI composition and validation library,
+  canonical JSON serializer, source-fragment compiler, route-descriptor model,
+  official-schema audit input, and test fixtures.
+- Every public operation needs a deliberate operation identifier, schema,
+  security declaration, examples, and negative response coverage; a route is not
+  complete merely because its handler exists.
+- The build must exercise legal optional-capability combinations and application
+  mounts rather than validating only the full developer configuration.
+- Fragments cannot use convenient external references, independently deployed
+  server URLs, automatic collision renaming, or vendor-specific YAML features.
+- The served document exposes the enabled public operation set by design. A
+  future need for authorization-filtered documentation requires a new ADR rather
+  than silently removing routes from the public contract.
+
+* Rejected alternatives
+
+** One hand-maintained monolithic OpenAPI document
+
+Rejected because it creates a central merge bottleneck, makes a service owner
+edit unrelated capability contracts, and cannot naturally omit disabled
+capabilities or apply deployment-specific mounts.
+
+** Generate the document only by introspecting the runtime router
+
+Rejected because a router knows methods and templates but not complete schemas,
+examples, security alternatives, Problem Details, media types, or the intended
+behavior of a domain operation. It would also make an accidental route look
+documented automatically.
+
+** Generate handlers or domain models from OpenAPI
+
+Rejected because the contract is not a replacement for the functional core,
+service-owned domain rules, persistence, authorization, or explicit error
+mapping. Generated handler scaffolding would blur the imperative shell and
+cannot establish behavioral correctness.
+
+** Let each service publish its own full specification and server URL
+
+Rejected because that repeats the predecessor's topology leak, exposes internal
+names, loses the actual application mount table, and makes a local/remote
+provider swap change client configuration.
+
+** Merge colliding components by implicit renaming or last write wins
+
+Rejected because it silently changes references and makes public schema identity
+depend on composition order. Capability-qualified names make ownership and
+collisions explicit.
+
+** Permit external file or network references
+
+Rejected because a build or boot would depend on ambient checkout layout,
+network availability, unpinned changing content, and potential hostile reference
+resolution. All target references resolve locally inside the composed document.
+
+** Document only default-enabled capabilities
+
+Rejected because an optional capability can be deliberately enabled in a valid
+deployment. Every legal activation plan must compose its actual document, while
+disabled capabilities contribute nothing.
+
+** Keep service-specific health and debug routes out of coverage
+
+Rejected because the predecessor inventory shows how easily operational paths
+drift. Target health is application-owned and documented; only the explicit CORS
+transport allowlist is outside public OpenAPI operations.
+
+* Acceptance criteria
+
+Implementation is complete only after watched-failure demonstrations establish:
+
+- [ ] A malformed YAML input, duplicate key, merge key, alias, external
+  reference, absent =x-konbini-fragment= marker, fixed server URL, or forbidden
+  fragment root field fails before document composition.
+- [ ] A fragment relative path with an API root, configured mount, trailing
+  slash, parameter, dot segment, percent escape, wildcard, or invalid delimiter
+  fails before it can affect a composed path.
+- [ ] =/api/v1/archives= composed with the Akaibu-backed archives provider
+  produces public archive paths and operation identifiers containing neither
+  =akaibu= nor a provider URL; a conforming replacement provider produces the
+  same complete capability contract.
+- [ ] Duplicate capability declarations, tag names, component keys, operation
+  identifiers, final method/path pairs, unresolved local references, and
+  reference cycles each cause a stable composition failure rather than automatic
+  renaming or order-dependent output.
+- [ ] Common components are supplied once by the base document, while a fragment
+  can use a capability-prefixed component and a base Problem Details reference in
+  the same response without an external =$ref=.
+- [ ] Every legal optional-capability combination produces one structurally valid
+  document containing exactly its enabled capability paths, tags, components, and
+  examples; a disabled provider leaves no stale component or operation behind.
+- [ ] Adding a public route descriptor without an OpenAPI operation, adding an
+  operation without a route descriptor, or changing only an =operationId= makes
+  the route/spec comparator fail before listener bind.
+- [ ] A route registered outside the descriptor path or an undeclared transport
+  route fails structural validation; the allowed CORS preflight cannot dispatch a
+  domain operation.
+- [ ] A resolved operation example validates against its request or response
+  schema; an emitted but undocumented status/media-type pair, malformed Problem
+  Details response, wrong security requirement, or undocumented cache behavior
+  fails the HTTP contract suite.
+- [ ] The built executable starts without repository source, source YAML, OCICL
+  vendor tree, compiler, or network access and serves byte-identical canonical
+  =/openapi.json= content with the expected strong ETag.
+- [ ] A runtime configuration whose document cannot compose or compare exits
+  nonzero before public request admission, while =GET /health= and
+  =GET /health/ready= retain their ADR 0007 descriptions in every valid document.
+- [ ] The first released =v1= artifact becomes a digest-recorded baseline; a
+  later removal or incompatible wire change under =v1= fails the release review
+  until it is rejected, restored, or assigned a new public major version.
+
+* Evidence and follow-up
+
+- =.plans/characterization/route-inventory.tsv= records 88 documented and
+  registered predecessor operations and the single Shimbun wildcard =OPTIONS=
+  transport row. =phase-00-characterization.org= records their public capability
+  mapping and the absence of OpenAPI-only predecessor operations.
+- Akaibu pinned commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= has a 3.1
+  document and focused OpenAPI dialect tests; Shimbun pinned commit
+  =2debe198b1e90585a6770ecc6d358b1531c6c18e= has a measured 25-operation
+  route/spec comparison. These are evidence for checks, not target wire shapes.
+- The [OpenAPI 3.1.2 specification](https://spec.openapis.org/oas/v3.1.2.html)
+  defines JSON/YAML OpenAPI documents, 3.1 feature-version behavior, relative
+  server URLs, and component-key rules used by this profile. Its structural
+  schema is an audit check; the specification remains normative.
+- ADR 0003 supplies the public mount, wire, Problem Details, compatibility, and
+  coverage invariants that this record mechanizes. Accepted ADR 0007 supplies
+  the health endpoint bodies and lifecycle point at which composition must fail.
+- Phase 1 must first implement =konbini.openapi= with deliberately failing
+  fragment, collision, route/spec, and source-free publication tests before an
+  API provider depends on it. ADR 0010 owns later cross-service tag semantics;
+  this record does not invent shared tag schemas or a tag registry.
