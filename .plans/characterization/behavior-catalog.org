@@ -5,10 +5,10 @@
 
 * Status
 
-Draft for review. This is the first populated Workstream 2 catalog: every row
-has one proposed final disposition and a focused proof. There are no =Open=
-dispositions. A review that discovers a material ownership or product ambiguity
-adds a decision-record question; it does not leave the behavior unclassified.
+Accepted on 2026-09-20. This Workstream 2 catalog gives every row one final
+disposition and a focused proof. There are no =Open= dispositions. A later
+review that discovers a material ownership or product ambiguity adds a
+decision-record question; it does not leave the behavior unclassified.
 
 ADRs 0001 through 0010 are accepted. A later amendment revises the affected row
 and proof; it does not restore an =Open= disposition.
