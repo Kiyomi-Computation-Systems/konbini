@@ -32,7 +32,7 @@ therefore reserved as ADR 0009 and is authored first.
 | ADR 0006 | Shimbun shared content, subscriptions, subject ownership, private feeds, FTS, and retention data | 4 | Reserved |
 | ADR 0007 | Service lifecycle, worker supervision, health, readiness, and shutdown aggregation | 5 | Reserved |
 | ADR 0008 | OpenAPI fragments, composition, route/spec coverage, and publication | 6 | Reserved |
-| ADR 0009 | Configuration declaration, ownership, validation, secret references, redaction, and effective-config inspection | 1 | Next ADR |
+| ADR 0009 | Configuration declaration, ownership, validation, secret references, redaction, and effective-config inspection | 1 | Proposed |
 
 ADR 0009 decides generic configuration mechanics and the ownership of secret
 *references*, not identity protocols. ADR 0004 still decides Koseki's credential
@@ -137,7 +137,8 @@ the catalog does not use =Open= as a substitute for a missing decision.
 
 * Next review tranche
 
-1. Draft ADR 0009 from the configuration and operational inventories.
+1. Review and accept or amend ADR 0009 from the configuration and operational
+   inventories.
 2. Draft ADR 0004, keeping Koseki protocol and identity-specific configuration
    decisions separate from ADR 0009.
 3. Use the accepted P0 decisions to classify account, reader, import, and

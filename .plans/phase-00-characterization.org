@@ -768,7 +768,7 @@ objects through =git show= and compares each row's predecessor, commit,
 variable, and source location. The inventory's =provisional_target_key= is a
 typed configuration concern and ownership classification, not a decision on
 the final target environment-variable API; that belongs to the configuration
-and secret-ownership ADR.
+and secret-ownership ADR 0009.
 
 ** Akaibu environment
 
@@ -1407,7 +1407,7 @@ credential forms and identity-specific setting names to ADR 0004.
 1. Review and accept or amend ADR 0001 service ownership boundaries.
 2. Review and accept or amend ADR 0002 ASDF and composition rules.
 3. Review and accept or amend ADR 0003 public API and wire conventions.
-4. Write ADR 0009 for configuration and secret ownership.
+4. Review and accept or amend ADR 0009 for configuration and secret ownership.
 5. Write ADR 0004 for Koseki identity, credentials, sessions, permissions, and
    internal trust.
 6. Write ADR 0005 for SQLite and migration policy, then ADR 0006 for reader
