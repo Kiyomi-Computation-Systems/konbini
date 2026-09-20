@@ -5,11 +5,10 @@
 
 * Status
 
-Proposed.
+Accepted on 2026-09-20.
 
-This record is ready for design review. It becomes Accepted only after the
-default capability mounts, URI rules, success and error shapes, pagination, and
-HTTP semantics are approved. It builds on the application/service boundary in
+This record governs the default capability mounts, URI rules, success and error
+shapes, pagination, and HTTP semantics below. It builds on the application/service boundary in
 ADR 0001 and the static-provider model in ADR 0002.
 
 * Decision
@@ -31,7 +30,7 @@ The initial default mount table is:
 
 The application may configure a different canonical mount for a capability. For
 example, the Akaibu implementation is compiled as
-=kcs-konbini.service.akaibu/http= and has the internal identifier =akaibu=, but
+=konbini.service.akaibu/http= and has the internal identifier =akaibu=, but
 its public provider is mounted at =/api/v1/archives=. Replacing Akaibu behind the
 =archives= capability does not change that path.
 
@@ -1252,8 +1251,7 @@ representation.
 
 * Acceptance criteria for this decision
 
-This ADR may move from Proposed to Accepted when the following statements are
-agreed:
+The following statements record this decision's acceptance conditions:
 
 1. The first public major root is =/api/v1=.
 2. Accounts, Archives, Reader, Weather, and Administration have the stated
@@ -1313,8 +1311,6 @@ This ADR deliberately does not settle:
   https://www.rfc-editor.org/rfc/rfc9562.html
 
 * Follow-up
-
-After accepting this record:
 
 1. Write ADR 0004 for identity, sessions, API keys, CSRF, permissions, and
    internal trust.

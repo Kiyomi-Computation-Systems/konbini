@@ -181,34 +181,34 @@ Each service instance
 
 * Repository and ASDF shape
 
-ADR 0002 proposes the exact names and system families. The intended dependency
+ADR 0002 specifies the exact names and system families. The intended dependency
 direction is:
 
 #+begin_example
 apps/
   konbini/
-    kcs-konbini.app.asd
+    konbini.app.asd
     src/
     tests/
 
 services/
   koseki/
-    kcs-konbini.service.koseki.asd
+    konbini.service.koseki.asd
     openapi.yaml
     src/
     tests/
   akaibu/
-    kcs-konbini.service.akaibu.asd
+    konbini.service.akaibu.asd
     openapi.yaml
     src/
     tests/
   shimbun/
-    kcs-konbini.service.shimbun.asd
+    konbini.service.shimbun.asd
     openapi.yaml
     src/
     tests/
   tenki/
-    kcs-konbini.service.tenki.asd
+    konbini.service.tenki.asd
     openapi.yaml
     src/
     tests/
@@ -246,9 +246,9 @@ Additional profiles or standalone service executables may be added later, for
 example:
 
 #+begin_example
-kcs-konbini.app/full
-kcs-konbini.service.akaibu/standalone
-kcs-konbini.service.shimbun/standalone
+konbini.app/full
+konbini.service.akaibu/standalone
+konbini.service.shimbun/standalone
 #+end_example
 
 ** Runtime configuration

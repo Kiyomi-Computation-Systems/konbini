@@ -1404,9 +1404,9 @@ credential forms and identity-specific setting names to ADR 0004.
 
 ** Blocking before the first service slice
 
-1. Review and accept or amend ADR 0001 service ownership boundaries.
-2. Review and accept or amend ADR 0002 ASDF and composition rules.
-3. Review and accept or amend ADR 0003 public API and wire conventions.
+1. ADR 0001 service ownership boundaries is accepted.
+2. ADR 0002 ASDF and composition rules is accepted.
+3. ADR 0003 public API and wire conventions is accepted.
 4. ADR 0009 configuration and secret ownership is accepted.
 5. ADR 0004 Koseki identity, credentials, sessions, permissions, and internal
    trust is accepted.
