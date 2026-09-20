@@ -1473,7 +1473,7 @@ an empty scaffold.
 4. Define an absence or deletion proof for material Retire rows.
 5. Escalate ownership ambiguities into =decision-backlog.org=.
 
-Output: =behavior-catalog.org= with no =Open= dispositions.
+Output: accepted =behavior-catalog.org= with no =Open= dispositions.
 
 ** Workstream 3: fixtures and contracts
 

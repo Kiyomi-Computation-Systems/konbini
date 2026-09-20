@@ -158,8 +158,7 @@ the catalog does not use =Open= as a substitute for a missing decision.
 
 * Next review tranche
 
-1. Review and accept or amend the populated =behavior-catalog.org=. Each row has
-   a disposition and proof; any newly discovered ownership ambiguity becomes a
-   separate ADR rather than an =Open= catalog row.
-2. Keep Koseki protocol and identity-specific configuration decisions in
-   accepted ADR 0004, separate from accepted ADR 0009.
+1. Start Workstream 3 with synthetic fixtures and watched-failure contracts for
+   the accepted catalog, beginning with the account-scoped Akaibu bookmark slice.
+2. Use accepted ADR 0004 for Koseki protocol and identity-specific settings, and
+   accepted ADR 0009 for generic configuration and secret mechanics.
