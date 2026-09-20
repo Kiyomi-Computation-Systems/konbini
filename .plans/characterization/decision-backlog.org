@@ -27,12 +27,12 @@ therefore reserved as ADR 0009 and is authored first.
 
 | Record | Stable subject | Authoring order | Status |
 |--------+----------------+-----------------+--------|
-| ADR 0004 | Koseki identity, credentials, sessions, API keys, CSRF, permissions, and internal trust | 2 | Reserved |
+| ADR 0004 | Koseki identity, credentials, sessions, API keys, CSRF, permissions, and internal trust | 2 | Accepted |
 | ADR 0005 | SQLite driver, pool, pragmas, migration format, checksums, and boot locking | 3 | Reserved |
 | ADR 0006 | Shimbun shared content, subscriptions, subject ownership, private feeds, FTS, and retention data | 4 | Reserved |
 | ADR 0007 | Service lifecycle, worker supervision, health, readiness, and shutdown aggregation | 5 | Reserved |
 | ADR 0008 | OpenAPI fragments, composition, route/spec coverage, and publication | 6 | Reserved |
-| ADR 0009 | Configuration declaration, ownership, validation, secret references, redaction, and effective-config inspection | 1 | Proposed |
+| ADR 0009 | Configuration declaration, ownership, validation, secret references, redaction, and effective-config inspection | 1 | Accepted |
 
 ADR 0009 decides generic configuration mechanics and the ownership of secret
 *references*, not identity protocols. ADR 0004 still decides Koseki's credential
@@ -137,9 +137,8 @@ the catalog does not use =Open= as a substitute for a missing decision.
 
 * Next review tranche
 
-1. Review and accept or amend ADR 0009 from the configuration and operational
-   inventories.
-2. Draft ADR 0004, keeping Koseki protocol and identity-specific configuration
-   decisions separate from ADR 0009.
-3. Use the accepted P0 decisions to classify account, reader, import, and
-   operator behavior into =behavior-catalog.org=.
+1. Draft ADR 0005 for SQLite driver, pooling, migrations, and boot policy.
+2. Keep Koseki protocol and identity-specific configuration decisions in
+   accepted ADR 0004, separate from accepted ADR 0009.
+3. Use the accepted P0 decisions to classify their affected account, reader,
+   import, and operator behavior into =behavior-catalog.org=.
