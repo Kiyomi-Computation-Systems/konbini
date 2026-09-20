@@ -1,0 +1,201 @@
+#+title: Characterization Contract: Akaibu Bookmark Lifecycle and Delta Synchronization
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Draft. This is the second lower-layer Workstream 3 contract. It depends on the
+accepted URL and live-key contract, and gives the synthetic bookmark fixture a
+precise lifecycle and cursor-delta interpretation. It has no executable target
+yet; its watched failure is pending in =failure-ledger.org=.
+
+* Scope
+
+This contract retains AK-01 through AK-03 behavior below the HTTP adapter:
+
+- every bookmark belongs to exactly one opaque Koseki subject;
+- deletion makes a bookmark absent from normal reads and writes without erasing
+  its synchronization history;
+- a deleted normalized URL may be recreated by its owner under a new UUIDv7;
+  and
+- a subject receives an ordered, cursor-paged, snapshot-bounded delta containing
+  no other subject's events and one terminal event per changed bookmark.
+
+It does not choose a public route, JSON response schema, exact problem code,
+ETag representation, SQL table names, or the storage of tag, metadata, image,
+or full-text data. It defines logical records and transaction boundaries that a
+later SQLite repository design must realize under ADR 0005.
+
+* Bookmark lifecycle
+
+A bookmark begins =live=. Its creator supplies the opaque request =subject-id=;
+that value is immutable for the bookmark's lifetime. A mutation is authorized
+only after the repository constrains its selection by both bookmark ID and
+=subject-id=. An absent, deleted, or foreign bookmark has the same local
+=not-found= outcome; no lower layer reveals which case caused it.
+
+The only retained state transition is:
+
+#+begin_example
+create -> live -> deleted
+#+end_example
+
+=deleted= is a terminal tombstone state. It has a deletion time and no operation
+restores it. A successful later create of the same owner and deduplication key
+produces a distinct UUIDv7, as defined by the URL/live-key contract. Thus the
+fixture's =a-tombstone= and =a-recreated= rows are distinct resources even
+though they share a key.
+
+All live mutations that affect a bookmark's synchronized representation advance
+its immutable logical revision. Deletion advances the revision exactly once and
+records a deletion change. No metadata worker, import, or maintenance operation
+may advance a deleted bookmark's synchronized revision or emit a later
+=modified= event for it. A target may retain private maintenance history, but it
+must not make a tombstone reappear to a subject as live or modified.
+
+* Logical change records
+
+Each successful create, synchronized live mutation, or deletion appends one
+immutable *logical change record* in the same service transaction as the state
+change. The record contains at least:
+
+| Field | Contract |
+|-------+----------|
+| =sequence= | Service-local, strictly increasing positive change position. It need not be gapless and is not a public identifier. |
+| =bookmark-id= | The affected bookmark UUIDv7. |
+| =subject-id= | The bookmark's immutable opaque owner. |
+| =revision= | The bookmark revision resulting from this change. |
+| =kind= | One of =created=, =modified=, or =deleted=. |
+| =occurred-at= | A fake-clock-controlled UTC timestamp for audit and representation purposes; it does not break page ties. |
+
+The =sequence= is allocated atomically with the change. Its only ordering role
+is within Akaibu; it is neither a cross-service clock nor a Koseki identifier.
+A repository may use a transactionally allocated SQLite value or another
+equivalent mechanism, but it must not use wall-clock precision as its only
+ordering tie-breaker.
+
+* Snapshot delta protocol
+
+The domain operation is conceptually:
+
+#+begin_example
+begin-bookmark-delta(subject-id, completed-checkpoint?, page-cursor?, limit)
+  -> delta-page(events, next-cursor?, completed-checkpoint?)
+   | invalid-delta-cursor
+#+end_example
+
+=completed-checkpoint= denotes the upper change sequence from the last fully
+consumed synchronization. It is absent for an initial sync. On the first page,
+the operation captures =as-of-sequence= as the greatest committed sequence for
+Akaibu. It then derives the subject's terminal change for each bookmark whose
+change sequence lies in:
+
+#+begin_example
+(completed-checkpoint, as-of-sequence]
+#+end_example
+
+For each bookmark, only the latest change record in that interval is emitted.
+The public-facing event category maps terminal =created= to =added=, preserves
+=modified=, and preserves =deleted=. A terminal deletion is always =deleted=
+even if creation or modification also occurred in the interval. This retains the
+predecessor's useful deletion precedence: a bookmark created, edited, and
+deleted between synchronizations yields one deletion, not a list of transient
+states.
+
+The page order is ascending =(terminal-sequence, bookmark-id)=. The second value
+is the required unique tie-breaker even if the initial implementation allocates
+globally unique sequences. A page cursor contains the fixed
+=as-of-sequence=, the last emitted key, the requested limit policy version, the
+authenticated subject, and the delta operation version. A cursor is opaque,
+versioned, integrity-protected, and never exposes raw change values, SQL, or
+internal service names. It is invalid when used by another subject, operation,
+filter, or version, or when tampered with or expired, as required by ADR 0003.
+
+Every later page uses the same snapshot bound and a strict keyset comparison.
+A create, edit, or delete committed after =as-of-sequence= is absent from all
+pages of that run and appears in the next completed synchronization. A client
+advances its stored checkpoint only after it consumes the page with no
+=next-cursor=; that terminal page returns an opaque checkpoint for
+=as-of-sequence=. Abandoning an intermediate cursor does not advance the
+checkpoint and may safely cause a later retry to repeat earlier events.
+
+The delta contract reports change references, not a promise that a subsequent
+normal bookmark read will still find a live representation. A resource may be
+deleted after the snapshot is captured; the next delta will communicate that
+later deletion. A future public representation contract decides whether event
+payloads include a projection, but may not weaken the ordering, ownership, or
+checkpoint rules established here.
+
+* Fixture interpretation
+
+For =subject-a= with an initial checkpoint and the fixture's declared event
+order, the delta terminal events are:
+
+| Terminal sequence order | Bookmark | Event kind | Why |
+|-------------------------+----------+------------+-----|
+| 101 | =a-existing= | =added= | Its creation is exactly at the inclusive initial boundary. |
+| 103 | =a-tombstone= | =deleted= | It predates the boundary but is deleted within it. |
+| 104 | =a-recreated= | =added= | It is a distinct later resource for the tombstoned key. |
+| 105 | =a-page= | =added= | It establishes a second page at a limit below four. |
+
+=b-equivalent= has the same normalized URL as =a-existing= but is never in a
+=subject-a= delta. With a page limit of two, the first page contains
+=a-existing= and =a-tombstone=; the second contains =a-recreated= and
+=a-page=. The fixture has no tied timestamps. A separate synthetic test creates
+tied =occurred-at= values and proves that =sequence=, not timestamp formatting,
+determines order.
+
+* Test contract plan
+
+| ID | Layer | Assertion | Fixture or synthetic extension |
+|----+-------+-----------+--------------------------------|
+| AKB-LIFE-01 | Repository | Every lookup and mutation selects both bookmark ID and request subject; foreign and absent have the same local outcome. | =a-existing= under both subjects |
+| AKB-LIFE-02 | Repository | Deleting a live bookmark emits one deletion change, makes normal lookup absent, and never permits a later synchronized modification. | =a-tombstone= scenario |
+| AKB-LIFE-03 | Repository | Recreating a tombstoned same-subject URL has a new UUIDv7 and a new =created= change. | =a-tombstone= and =a-recreated= |
+| AKB-DELTA-01 | Pure | Terminal-in-window classification favors the final deletion over prior created or modified records. | Fixture deletion plus a synthetic create-edit-delete sequence |
+| AKB-DELTA-02 | Repository | A subject-A initial delta returns the four declared terminal events in order and excludes =b-equivalent=. | Fixture =expected_delta= |
+| AKB-DELTA-03 | Repository | Keyset pages at limit two cover each event exactly once and the terminal page issues the new checkpoint. | Fixture four-event sequence |
+| AKB-DELTA-04 | Repository | A committed change after the initial snapshot is absent from its remaining pages and appears after the completed checkpoint. | Deterministic synthetic post-snapshot create |
+| AKB-DELTA-05 | Adapter later | Tampered, expired, cross-subject, operation-mismatched, and filter-mismatched cursor tokens become =invalid_cursor= without decoded detail. | Synthetic signed tokens only |
+
+The first implementation test must use a fake clock and a deterministic change
+sequence allocator. A test that relies on wall-clock ordering cannot prove the
+snapshot boundary or the no-duplicate keyset claim.
+
+* Watched failure requirement
+
+The first intentional defect classifies a terminal deletion as =modified= when
+the same bookmark has an earlier in-window update. Under that defect, the
+synthetic create-edit-delete sequence violates AKB-DELTA-01 and the fixture's
+=a-tombstone= is not reported as deleted. The watched-failure entry
+=FL-AKB-DELTA-01= records this required observation. It is pending until target
+tests exist; no simulated or predecessor run counts as a witnessed failure.
+
+* Provenance and redesign boundary
+
+| Source evidence at Akaibu commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/core/delta.lisp= and =tests/core-delta-test.lisp= | Retain pure bucketing, inclusive lower boundary, and deletion precedence. |
+| =src/bookmarks.lisp=: =list-changed-since= and =soft-delete-bookmark= | Retain owner scope, tombstones, and frozen deleted rows; do not copy table queries. |
+| =tests/bookmarks-test.lisp=: =list-changed-since-reports-added-modified-and-deleted= | Retain changed-row owner scope and deletion reporting. |
+| =tests/http-delta-test.lisp=: =delta-as-of-round-trips-to-empty= | Retain gap-free completed synchronization intent. |
+
+The predecessor's raw =since= timestamp and unpaged ID buckets are not carried
+forward. The target's opaque checkpoint, fixed snapshot bound, logical change
+records, keyset traversal, and terminal-per-bookmark collapse are intentional
+redesigns required by ADR 0003 and AK-03. The change record is an Akaibu-local
+concept; it does not create an application event bus or a cross-service log.
+
+* Acceptance gate
+
+Before acceptance:
+
+1. Review the terminal-per-bookmark delta choice against client synchronization
+   needs; an event-by-event feed would be a materially different contract.
+2. Add the pure and repository tests above with a fake clock and deterministic
+   sequence allocation.
+3. Demonstrate FL-AKB-DELTA-01 failing under the declared defect, then passing
+   after the precedence is restored.
+4. Specify the later public event representation and cursor codec in the
+   Akaibu OpenAPI/adapter work without exposing =sequence= or =subject-id=.
