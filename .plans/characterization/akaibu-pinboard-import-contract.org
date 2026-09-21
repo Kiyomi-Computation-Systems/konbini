@@ -1,0 +1,71 @@
+#+title: Characterization Contract: Akaibu Pinboard Import and Reconciliation
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This begins Workstream 4 for AK-10. Pinboard import is a versioned,
+runnable administration operation, not a request handler or metadata fetch path.
+
+* Inputs and identity
+
+The caller supplies a read-only JSON snapshot path, snapshot SHA-256, format
+version, and one explicit opaque Koseki subject ID. Username lookup, implicit
+bootstrap accounts, network access, and predecessor-database writes are absent.
+Each source record has a durable identity =(source-kind, snapshot-sha256,
+ordinal)=. The import ledger maps it to its target bookmark or quarantine result.
+
+The target record uses the URL contract, source =pinboard-import= provenance,
+Pinboard description/extended text, preserved UTC creation time, and TP1
+=organization= tags. A true =toread= adds =organization/read-later=. Default
+import never enqueues metadata work; an explicit later operation may do so after
+AK-07 policy is applied.
+
+* Disposition and reconciliation
+
+Every record is exactly one of =created=, =matched=, =merged=, =quarantined=,
+=rejected=, or =skipped=. Created and matched records are accepted. The report
+satisfies the Workstream 4 arithmetic:
+
+#+begin_example
+observed = accepted + merged + skipped + quarantined + rejected
+accepted = created + matched
+#+end_example
+
+Malformed structure is =rejected=. An invalid URL or invalid tag is quarantined
+with a stable reason. A live normalized URL owned by the target subject but not
+already mapped from the same source record is =live_url_conflict= quarantine;
+it is never silently merged or replaced. A mapped replay is =matched= and writes
+no bookmark, tag link, metadata job, or new map row. Target data is committed per
+record with its ledger result; a crash resumes from the first uncommitted ordinal.
+
+Dry run parses and classifies the same snapshot but performs zero target writes,
+ledger writes, metadata enqueues, or network requests. It reports the snapshot
+fingerprint, target subject, counts, and non-secret reasons. Execution writes
+only to an explicit fresh or designated Akaibu target database and rebuilds the
+derived search index after successful completion.
+
+* Fixture and test plan
+
+The fixture creates Alpha and Beta; quarantines the relative URL and the second
+same-subject live URL; and adds one read-later tag. A replay recognizes the two
+target records and the two recorded quarantine results, then creates nothing.
+
+| ID | Layer | Assertion |
+|----+-------+-----------|
+| AKB-IMP-01 | Repository | Dry-run/effective-run counts reconcile and dry run changes no target fingerprint. |
+| AKB-IMP-02 | Repository | Valid records retain UTC ordering, canonical URLs, TP1 tags, and explicit subject ownership. |
+| AKB-IMP-03 | Repository | Invalid and unproven duplicate records enter quarantines with stable reason codes. |
+| AKB-IMP-04 | Repository | Replay follows the source-record map and creates no duplicate bookmark or association. |
+| AKB-IMP-05 | Repository | Failure after one record preserves an auditable checkpoint and resumes without double creation. |
+
+* Watched failure and acceptance
+
+The intentional defect omits the source-record map lookup on replay. A second
+run then recreates a target or conflicts after partial side effects; AKB-IMP-04
+must fail. =FL-AKB-IMP-01= records the pending proof.
+
+Source evidence is Akaibu =1a023a200e308bf7829beb8ce54dae9ff8dab118=:
+=src/import.lisp= and =tests/import-test.lisp=. The predecessor's username
+selection, skip-on-URL behavior, and optional fetch side effect are redesigned.

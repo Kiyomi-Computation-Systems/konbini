@@ -1,0 +1,14 @@
+{
+  "fixture_id": "akaibu-pinboard-import-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "subject-scoped Pinboard JSON import",
+  "subject": "0195c0f0-0000-7000-8000-000000000001",
+  "records": [
+    {"ordinal": 1, "href": "https://import.example.test/a?utm_source=fixture#part", "description": "Synthetic Alpha", "extended": "Import note", "time": "2020-01-02T03:04:05Z", "toread": "yes", "tags": "lisp vim"},
+    {"ordinal": 2, "href": "https://import.example.test/b", "description": "Synthetic Beta", "extended": "", "time": "2021-06-07T08:09:10Z", "toread": "no", "tags": ""},
+    {"ordinal": 3, "href": "/", "description": "Invalid", "extended": "", "time": "2021-06-07T08:09:10Z", "toread": "no", "tags": ""},
+    {"ordinal": 4, "href": "https://import.example.test/a", "description": "Conflicting duplicate", "extended": "", "time": "2021-06-07T08:09:10Z", "toread": "no", "tags": ""}
+  ],
+  "expected": {"observed": 4, "created": 2, "quarantined": 2, "reason_codes": ["invalid_bookmark_url", "live_url_conflict"], "read_later_tags": 1}
+}
