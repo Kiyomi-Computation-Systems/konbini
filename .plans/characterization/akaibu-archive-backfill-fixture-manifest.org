@@ -1,0 +1,19 @@
+#+title: Fixture Manifest: Akaibu Archive Backfill
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This synthetic fixture models candidate disposition only. It contains no
+URL, archive response body, credential, historical snapshot, or source database.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| AKB-ARCH-01 | =expected_dry_run= | Dry run performs zero requests and zero writes. |
+| AKB-ARCH-02 | =recover=, =none= | Terminal results persist provenance or a checked absence once. |
+| AKB-ARCH-03 | =deferred= | A transient result remains resumable from the prior durable checkpoint. |
+| AKB-ARCH-04 | =deleted= | Deleted rows never enter a candidate snapshot. |
+
+Expected fixture checksum:
+=e9480b3c7f361fb7c27b9b5cc31c0dd3e6b32e9a38c290196213c856c5774fb9=.

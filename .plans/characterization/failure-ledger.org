@@ -160,3 +160,18 @@ claim write. A single-worker retry test cannot detect a lease ownership race.
 | Restored passing command | Pending. |
 | Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/core/fetch.lisp= and fetcher transport tests. |
 | Reviewer | Pending. |
+
+** FL-AKB-ARCH-01: dry run mutates candidate state
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-ARCH-01 |
+| Claimed invariant | Archive dry run performs no network request, database write, lease, idempotency write, or checkpoint update. |
+| Intentional defect | Route dry run through the execution candidate-reservation path. |
+| Negative fixture | =akaibu-archive-backfill-v1= with a fake transport counter and database fingerprint. |
+| Expected failure | The plan changes candidate state or invokes the fake archive transport instead of reporting zero writes and requests. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/archive.lisp= and archive tests. |
+| Reviewer | Pending. |

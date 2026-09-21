@@ -1,0 +1,86 @@
+#+title: Characterization Contract: Akaibu Archive Lookup and Backfill Operation
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This is the ninth Workstream 3 contract. It redesigns AK-09 as an
+operator-controlled, idempotent, checkpointed Akaibu operation; it is not a
+background metadata-worker side effect.
+
+* Operation boundary
+
+An authorized operator requests either a pure dry run or a durable execution:
+
+#+begin_example
+plan-archive-backfill(selection) -> archive-plan
+start-archive-backfill(idempotency-key, selection) -> archive-backfill-operation
+resume-archive-backfill(operation-id) -> archive-backfill-operation
+#+end_example
+
+A dry run selects the same ordered live terminal-failure candidate snapshot that
+execution would select, reports counts and safe reason classes, and performs no
+network request, database write, idempotency write, lease, or checkpoint update.
+Execution persists an operation with the selection, candidate snapshot boundary,
+opaque checkpoint, and per-candidate result. Reusing the same idempotency key and
+effective request returns the same operation; a different request is a conflict.
+
+* Candidate processing and checkpoints
+
+Candidates are owned live bookmarks whose metadata state is eligible for archive
+recovery and has no terminal archive disposition. They are ordered by immutable
+bookmark ID under a fixed operation snapshot. Each candidate has one durable
+result: =recovered=, =no-snapshot=, =unusable=, =deferred=, or =skipped_changed=.
+The operation checkpoint advances only after its result is durably recorded.
+
+Network lookup and snapshot download run outside a database transaction through
+the AK-08 safe transport. The subsequent write transaction rechecks that the
+bookmark is still live and still eligible, stores source provenance for a
+recovery, or records a terminal absence/unusable reason. If concurrent work made
+the row ineligible, it records =skipped_changed= without overwriting newer data.
+A deferred transport/provider failure records no terminal disposition and leaves
+the candidate resumable. The next resume starts from the last durable checkpoint
+and may retry only deferred or unprocessed candidates.
+
+Recovered data has explicit provenance: configured archive provider identity,
+snapshot locator, capture time, retrieval time, and the original bookmark ID.
+It must not replace the original canonical bookmark URL, invent a Koseki owner,
+or expose archive-provider internals in ordinary API errors. Whether recovered
+title/description becomes visible or searchable remains a later metadata
+projection amendment; this operation may store provenance without changing a
+bookmark's public revision until that policy is selected.
+
+* Fixture and test plan
+
+The fixture has three live candidates and one deleted exclusion. Its dry run
+reports exactly =recover=, =none=, and =deferred= with zero side effects. An
+execution records one recovery, one confirmed absence, and one resumable deferred
+result; its checkpoint is the last completed terminal candidate, =none=.
+
+| ID | Layer | Assertion | Fixture |
+|----+-------+-----------+---------|
+| AKB-ARCH-01 | Repository | Dry run performs no request or write yet predicts the same candidate set. | =expected_dry_run= |
+| AKB-ARCH-02 | Repository | Recovery and confirmed absence are atomic, provenance-bearing, and replay-safe. | =recover=, =none= |
+| AKB-ARCH-03 | Repository | Deferred failure preserves resumability; resume neither duplicates terminal work nor skips it. | =deferred= |
+| AKB-ARCH-04 | Repository | Candidate snapshot and commit recheck exclude deleted or concurrently changed bookmarks. | =deleted= plus race extension |
+| AKB-ARCH-05 | Application later | Same idempotency key replays one operation; a changed request conflicts. | Synthetic keys |
+
+* Watched failure and provenance
+
+The intentional defect runs the ordinary candidate-reservation path for a dry
+run. It changes a row or sends an archive request despite reporting a plan;
+AKB-ARCH-01 must fail against a database fingerprint and fake transport counter.
+=FL-AKB-ARCH-01= records the pending observation.
+
+Source evidence is Akaibu =1a023a200e308bf7829beb8ce54dae9ff8dab118=:
+=src/archive.lisp= retains out-of-transaction network calls, terminal versus
+deferred outcomes, and provenance intent; =src/core/archive.lisp= retains pure
+availability parsing. The predecessor's global CLI loop, non-durable counters,
+and implicit metadata/search update are deliberately redesigned.
+
+* Acceptance gate
+
+Add dry-run, replay, deferred-resume, crash-boundary, and concurrent-change
+tests; observe FL-AKB-ARCH-01; then select the metadata/search projection policy
+before exposing recovered content in a bookmark representation.
