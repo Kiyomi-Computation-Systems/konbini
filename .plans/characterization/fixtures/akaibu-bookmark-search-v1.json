@@ -1,0 +1,88 @@
+{
+  "fixture_id": "akaibu-bookmark-search-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "account-scoped Akaibu bookmark full-text search",
+  "subjects": [
+    {"id": "0195c0d0-0000-7000-8000-000000000001", "handle": "subject-a"},
+    {"id": "0195c0d0-0000-7000-8000-000000000002", "handle": "subject-b"}
+  ],
+  "bookmarks": [
+    {
+      "id": "0195c0d1-0000-7000-8000-000000000001",
+      "handle": "a-title",
+      "subject": "subject-a",
+      "state": "live",
+      "url": "https://search.example.test/library/title-signal",
+      "title": "Lantern Signal",
+      "description": "A synthetic title-field search vector.",
+      "organization_tags": []
+    },
+    {
+      "id": "0195c0d1-0000-7000-8000-000000000002",
+      "handle": "a-description",
+      "subject": "subject-a",
+      "state": "live",
+      "url": "https://search.example.test/library/description-note",
+      "title": "Synthetic Notes",
+      "description": "The lantern signal appears in this description.",
+      "organization_tags": ["research"]
+    },
+    {
+      "id": "0195c0d1-0000-7000-8000-000000000003",
+      "handle": "a-url",
+      "subject": "subject-a",
+      "state": "live",
+      "url": "https://search.example.test/library/umbra-catalogue?kind=reference",
+      "title": "Reference Catalogue",
+      "description": null,
+      "organization_tags": []
+    },
+    {
+      "id": "0195c0d1-0000-7000-8000-000000000004",
+      "handle": "a-tag",
+      "subject": "subject-a",
+      "state": "live",
+      "url": "https://search.example.test/library/tagged-entry",
+      "title": "Tagged Entry",
+      "description": null,
+      "organization_tags": ["common-lisp"]
+    },
+    {
+      "id": "0195c0d1-0000-7000-8000-000000000005",
+      "handle": "a-tombstone",
+      "subject": "subject-a",
+      "state": "deleted",
+      "url": "https://search.example.test/library/retired-signal",
+      "title": "Retired Lantern Signal",
+      "description": "A stale index row must not surface this bookmark.",
+      "organization_tags": ["research"]
+    },
+    {
+      "id": "0195c0d1-0000-7000-8000-000000000006",
+      "handle": "b-foreign",
+      "subject": "subject-b",
+      "state": "live",
+      "url": "https://search.example.test/private/lantern-signal",
+      "title": "Foreign Lantern Signal",
+      "description": "A foreign index row must not surface for subject A.",
+      "organization_tags": ["common-lisp"]
+    }
+  ],
+  "expected_searches": [
+    {"subject": "subject-a", "query": "lantern", "bookmarks": ["a-title", "a-description"]},
+    {"subject": "subject-a", "query": "umbra", "bookmarks": ["a-url"]},
+    {"subject": "subject-a", "query": "common", "bookmarks": ["a-tag"]},
+    {"subject": "subject-b", "query": "lantern", "bookmarks": ["b-foreign"]},
+    {"subject": "subject-a", "query": "lantern research", "bookmarks": ["a-description"]}
+  ],
+  "expected_rebuild": {
+    "indexed_live_bookmarks": ["a-title", "a-description", "a-url", "a-tag", "b-foreign"],
+    "excluded_bookmarks": ["a-tombstone"]
+  },
+  "negative_queries": [
+    {"input": "   ", "expected": "invalid-search-query"},
+    {"input": "\" * :", "expected": "invalid-search-query"},
+    {"input": "lantern OR foreign", "expected": "literal-terms-not-fts-syntax"}
+  ]
+}
