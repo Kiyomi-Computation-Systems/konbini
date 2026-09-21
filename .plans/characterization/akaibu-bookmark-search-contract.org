@@ -1,0 +1,148 @@
+#+title: Characterization Contract: Akaibu Bookmark Full-Text Search
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This is the sixth lower-layer Workstream 3 contract. It implements the
+AK-06 retained behavior as a subject-scoped derived search projection. Its
+watched failure is pending until a target test harness exists.
+
+* Scope and boundary
+
+Search finds live bookmarks owned by one opaque Koseki subject. Its document is
+derived from authoritative bookmark state: stored title, stored description,
+immutable display URL, and canonical TP1 organization-tag values. It retains
+the predecessor's useful FTS behavior while rejecting its raw FTS expression as
+the target public query language.
+
+This contract does not expose rank values, select an SQL schema or tokenizer,
+include fetched metadata or image text, define the HTTP route or JSON schema, or
+provide cursor traversal. Metadata projection is deferred to AK-07. The initial
+search operation is deliberately bounded and non-paginated under ADR 0003; a
+later ranked cursor contract must bind the canonical query and rank tie-breaker
+before search paging is added.
+
+* Query and domain operation
+
+The functional core accepts one user string and produces an immutable sequence
+of canonical literal terms:
+
+#+begin_example
+parse-bookmark-search-query(input)
+  -> bookmark-search-query(terms)
+   | invalid-search-query
+
+search-live-bookmarks(subject-id, query, organization-tag-set, limit)
+  -> bounded-search-results(items, truncated?)
+#+end_example
+
+The parser NFC-normalizes input, splits it into Unicode letter-or-number runs,
+case-folds terms, and rejects a result with no terms. FTS operators, quoting,
+prefix markers, column selectors, and wildcard syntax are not part of the
+language: punctuation only separates terms. A backend serializes each canonical
+term as a literal escaped term and ANDs the terms; it never embeds raw user text
+in a =MATCH= expression. The target must use the same Unicode test vectors for
+the parser and backend tokenizer, including diacritic behavior.
+
+=organization-tag-set= is the canonical TP1 filter set from the collection
+contract. It has AND semantics in addition to the search terms. Limit follows
+ADR 0003's 1 through 100 policy; the bounded search default is 50. If more than
+the requested limit match, the result states =truncated=true= and issues no
+cursor. An empty matching result returns an empty item collection with
+=truncated=false=.
+
+Result ordering is the configured backend relevance order with bookmark UUIDv7
+as its deterministic tie-breaker. Numeric scores and backend query syntax never
+cross the domain boundary. Tests assert declared membership and tie behavior,
+not a particular SQLite rank number.
+
+* Derived projection and consistency
+
+The search index is replaceable derived state. One projection document contains
+one bookmark ID and text gathered from the authoritative bookmark and tag tables;
+it does not store a Koseki identity, authorization grant, or independent owner
+record. Any index candidate is joined back to an owned, live bookmark before it
+can become a result. Thus a stale, duplicate, deleted, or foreign index row can
+at worst cause an omission until rebuild; it cannot disclose a bookmark.
+
+Create, mutable bookmark replacement, TP1 tag replacement or rename, and
+deletion update the derived document in their owning transaction. The derived
+write neither advances a bookmark revision nor creates a second logical change.
+If it cannot be updated, the authoritative mutation rolls back. An explicit
+rebuild is required after an import or repair: it constructs documents only from
+current authoritative live state, removes obsolete rows, and completes before
+the operation reports success.
+
+Metadata is not included in this first projection. When AK-07 later selects any
+fetched title or description as a visible bookmark field, it must specify the
+precedence over stored values, atomic reindex behavior, and revision/change
+effect before those values enter search.
+
+* Fixture-derived examples
+
+=akaibu-bookmark-search-v1= has four ways for subject A to match a term:
+
+| Query | Expected subject-A result | Indexed field |
+|-------+---------------------------+---------------|
+| =lantern= | =a-title=, =a-description= | title and description |
+| =umbra= | =a-url= | display URL |
+| =common= | =a-tag= | TP1 organization tag |
+| =lantern research= | =a-description= | ANDed title/description term plus organization tag |
+
+=a-tombstone= and =b-foreign= deliberately also contain =lantern=. Subject-A
+search must return neither, even if a simulated stale index contains their
+documents. Subject B receives only =b-foreign=. A rebuild indexes all and only
+the five declared live rows.
+
+* Test contract plan
+
+| ID | Layer | Assertion | Fixture or synthetic extension |
+|----+-------+-----------+--------------------------------|
+| AKB-SEARCH-01 | Pure | Blank, punctuation-only, and FTS-operator inputs produce a typed invalid query or literal terms, never executable FTS syntax. | =negative_queries= plus Unicode vectors |
+| AKB-SEARCH-02 | Repository | Title, description, display URL, and TP1 organization values each contribute a subject-A match. | Declared four field vectors |
+| AKB-SEARCH-03 | Repository | Authoritative subject and live predicates exclude stale tombstone and foreign index documents. | =a-tombstone= and =b-foreign= |
+| AKB-SEARCH-04 | Repository | Search terms and canonical organization filters each use AND semantics. | =lantern research= and =research= |
+| AKB-SEARCH-05 | Repository | Create, mutable replacement, tag change, and deletion replace or remove the derived document without changing bookmark revision twice. | Deterministic mutation extension |
+| AKB-SEARCH-06 | Repository | A rebuild leaves exactly one document for every live authoritative bookmark and none for tombstones or missing rows. | =expected_rebuild= plus injected stale/duplicate rows |
+
+Tests seed only opaque fixture subjects. They assert both sides of isolation:
+subject A cannot obtain =b-foreign= and subject B can obtain its own row. A test
+that checks only a clean index does not prove the defensive authoritative join.
+
+* Watched failure requirement
+
+The first intentional defect trusts the FTS candidate table without joining it
+to an owned live bookmark. After injecting index documents for =a-tombstone= and
+=b-foreign=, a subject-A =lantern= search incorrectly returns one or both. This
+must fail AKB-SEARCH-03 before the authoritative subject/live join is restored.
+=FL-AKB-SEARCH-01= records the pending required observation; a predecessor or
+simulated result is not watched-failure evidence.
+
+* Provenance and redesign boundary
+
+| Source evidence at Akaibu commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/migrations.lisp=: FTS migrations =0013= and =0014= | Retain a rebuildable FTS projection, not predecessor migration mechanics. |
+| =src/search.lisp=: =refresh-bookmark-fts= and =backfill-fts= | Retain derived rebuild, live-row exclusion, and title/description/URL/tag source fields. |
+| =src/core/search.lisp= and =tests/search-test.lisp= | Retain safe literal-term query construction; replace raw FTS expression behavior with a target query value. |
+| =tests/search-repo-test.lisp= and =tests/bookmarks-test.lisp= | Retain tag search, owner filtering, tombstone exclusion, and rebuilt-index behavior. |
+
+The predecessor's raw query string, blank-query fallback to ordinary listing,
+unpaged rank results, and metadata fallback precedence are not carried forward.
+Target search has a typed query, a bounded non-paginated result, canonical TP1
+tags, and an authoritative ownership/liveness join.
+
+* Acceptance gate
+
+Before acceptance:
+
+1. Confirm the target Unicode tokenizer and diacritic policy against the parser
+   vectors; do not accept implementation-specific behavior implicitly.
+2. Add the pure and repository tests, including intentionally stale deleted and
+   foreign index rows.
+3. Demonstrate FL-AKB-SEARCH-01 under the missing authoritative-join defect,
+   then record the restored passing command and reviewer.
+4. Extend this contract only after AK-07 chooses metadata projection precedence;
+   do not index fetched fields opportunistically.

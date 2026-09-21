@@ -108,3 +108,22 @@ The test must synchronize both attempts after they receive the same initial
 revision, then release them to the repository. A sequential stale-write test is
 necessary but insufficient: it can pass even when the implementation separates
 the revision check from the write.
+
+** FL-AKB-SEARCH-01: unscoped stale index candidates become results
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-SEARCH-03 |
+| Claimed invariant | Every search candidate is selected again by subject and live bookmark state before it can become a result. |
+| Intentional defect | Return FTS candidate rows without joining to owned live bookmarks. |
+| Negative fixture | Inject =a-tombstone= and =b-foreign= documents, then search subject A for =lantern=. |
+| Expected failure | The defective search returns a deleted or subject-B bookmark instead of only subject-A live matches. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/search.lisp=, =src/bookmarks.lisp=, and =tests/search-repo-test.lisp=. |
+| Reviewer | Pending. |
+
+The test intentionally makes the derived table stale. A deletion path that only
+removes the matching index row proves ordinary cleanup, not the non-disclosure
+guarantee when derived state is delayed, corrupted, or awaiting rebuild.

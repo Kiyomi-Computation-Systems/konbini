@@ -1,0 +1,50 @@
+#+title: Fixture Manifest: Account-Scoped Akaibu Bookmark Search
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This synthetic fixture is the AK-06 search companion to
+=akaibu-bookmark-core-v1=. It does not reuse source rows, a predecessor database,
+metadata payload, image, archive body, credential, or private URL.
+
+* Purpose and data shape
+
+=akaibu-bookmark-search-v1= proves that the search projection is derived from
+authoritative Akaibu bookmark and TP1 organization-tag data. It contains two
+opaque Koseki subjects, four live subject-A vectors, one deleted matching row,
+and one matching subject-B row. The terms exercise title, description, URL, and
+organization-tag indexing, plus AND semantics across terms.
+
+| Field | Value |
+|-------+-------|
+| Fixture class | Synthetic; reserved =example.test= URLs and fixed UUIDv7 values |
+| Pinned source | Akaibu =1a023a200e308bf7829beb8ce54dae9ff8dab118= |
+| Target identity | Opaque Koseki subjects; no foreign key to Koseki storage |
+| Target tag model | TP1 =organization= values only |
+| Search documents | Five live bookmark projections; one deleted row explicitly excluded |
+| Metadata projection | Excluded until the AK-07 metadata contract decides its visible fields and reindex trigger |
+
+The test harness rebuilds the index from fixture state; no committed FTS database
+or manually maintained index row is an oracle. The fixture's expected results
+assert membership, not a backend-specific numeric relevance score.
+
+* Contract matrix
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| AKB-SEARCH-01 | =negative_queries= | User syntax never becomes executable FTS syntax. |
+| AKB-SEARCH-02 | Subject-A title, description, URL, and tag vectors | Every declared indexed field contributes a match. |
+| AKB-SEARCH-03 | =a-tombstone= and =b-foreign= | A stale deleted or foreign index row cannot appear in a subject-A result. |
+| AKB-SEARCH-04 | =lantern research= | Canonical query terms have AND semantics. |
+| AKB-SEARCH-05 | =expected_rebuild= | A rebuild indexes all and only live authoritative bookmark projections. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=06f3ba3b04aad91adc65cac0f71134b20f2b3ae4afd053b154569a031da83060=.
+
+The committed data contains invented identifiers, titles, descriptions, tags,
+and reserved-domain URLs only. Content review and a fixture-specific privacy
+scan are pending until an executable target harness exists.
