@@ -1,0 +1,69 @@
+#+title: Characterization Contract: Akaibu Outbound Metadata-Fetch Safety
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This eighth Workstream 3 contract implements AK-08. It supplies the safe
+transport port used by the AK-07 metadata worker; it does not change job leases,
+retry ownership, or metadata presentation.
+
+* Safety boundary
+
+The transport operation accepts a canonical HTTP(S) URL and a bounded request
+policy, then returns a typed fetched response or safe failure. It accepts only
+HTTP and HTTPS, rejects userinfo and unsupported schemes, and allows only the
+policy's explicitly configured ports (default 80 and 443). It never receives a
+raw client socket, credential, or Koseki authority.
+
+Before every connection, including every redirect hop, the transport parses the
+URL, resolves its host, fails closed for an empty or unparseable answer, and
+rejects any loopback, unspecified, private, link-local, CGNAT, multicast,
+reserved, IPv4-mapped, or IPv6 ULA address. It connects only to the validated
+resolved address for that hop while preserving the host name for TLS/SNI; it does
+not delegate a second unvalidated DNS resolution to the HTTP client. A redirect
+is a new URL with a new validation decision. Redirect count, total elapsed time,
+connect/read deadline, response bytes, and body nesting are bounded by policy.
+
+No transaction or database lease remains held during DNS, connection, TLS, body
+read, redirect, cancellation, timeout, or parsing. Every acquired resolver,
+socket, response stream, and worker lease is released or completed through the
+AK-07 outcome transition on every exit path. Upstream URLs, response bodies,
+and transport implementation names are not public problem detail.
+
+* Outcomes and fixtures
+
+The domain result is =fetched=, =unchanged=, =blocked_destination=,
+=unsupported_destination=, =redirect_limit=, =response_too_large=,
+=deadline_exceeded=, =retryable_transport_failure=, or
+=terminal_transport_failure=. AK-07 maps these typed outcomes to retry or
+terminal job state. A blocked destination is never retried through another URL
+candidate. The fixture's public case is permitted; =private-ip= and the private
+redirect are blocked; oversize and timeout return their named outcomes after
+cleanup.
+
+* Test contract plan
+
+| ID | Layer | Assertion | Fixture |
+|----+-------+-----------+---------|
+| AKB-FETCH-01 | Pure | Address classification is fail-closed and covers IPv4, IPv6, mapped, malformed, and empty answers. | =private-ip= plus literal vectors |
+| AKB-FETCH-02 | Adapter | Initial and redirected destinations are separately resolved and connected only through validated answers. | =redirect-private= |
+| AKB-FETCH-03 | Adapter | Oversize, timeout, cancellation, and parse failure close every transport handle and release the job lease. | =oversize= and =timeout= |
+| AKB-FETCH-04 | Adapter | Redirect, byte, and deadline budgets terminate deterministically without a database lease. | Synthetic fake clock and transport |
+
+* Watched failure and provenance
+
+The intentional defect validates only the initial URL. The fixture then redirects
+to =10.0.0.8= and the unsafe connection is attempted; AKB-FETCH-02 must fail.
+=FL-AKB-FETCH-01= is pending until target tests exist.
+
+The retained evidence is Akaibu =1a023a200e308bf7829beb8ce54dae9ff8dab118=:
+=src/core/fetch.lisp= address classification and =tests/fetcher-transport-test.lisp=
+deadline regressions. The target replaces incidental HTTPS-first fallback and
+transport-library behavior with per-hop validated connection ownership.
+
+* Acceptance gate
+
+Add fake resolver/transport tests, observe FL-AKB-FETCH-01, and prove handle and
+lease cleanup under all bounded exits before binding a real network library.

@@ -145,3 +145,18 @@ guarantee when derived state is delayed, corrupted, or awaiting rebuild.
 
 The test must synchronize after candidate selection and before the conditional
 claim write. A single-worker retry test cannot detect a lease ownership race.
+
+** FL-AKB-FETCH-01: redirect destination bypasses address validation
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-FETCH-02 |
+| Claimed invariant | Every connected destination, including redirect targets, has a fresh fail-closed address validation. |
+| Intentional defect | Validate only the initial URL before following redirects. |
+| Negative fixture | =redirect-private= resolves its second host to =10.0.0.8=. |
+| Expected failure | The fake transport receives a private redirect connection instead of =blocked_destination=. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/core/fetch.lisp= and fetcher transport tests. |
+| Reviewer | Pending. |
