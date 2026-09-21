@@ -1,0 +1,66 @@
+{
+  "fixture_id": "akaibu-legacy-wire-retirement-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "retired Akaibu authentication dialect and response envelopes",
+  "request_cases": [
+    {
+      "case_id": "legacy_header_only",
+      "legacy_header_present": true,
+      "legacy_header_value_shape": "username:opaque-value",
+      "koseki_credential_present": false
+    },
+    {
+      "case_id": "koseki_context",
+      "legacy_header_present": false,
+      "fixture_request_context": "authorized_subject"
+    }
+  ],
+  "route_cases": {
+    "retired": [
+      {"method": "POST", "path": "/user/token/roll/"},
+      {"method": "POST", "path": "/api/akaibu/identity/roll"}
+    ],
+    "target_capability_prefix": "/api/v1/archives"
+  },
+  "representation_cases": {
+    "direct_success": {
+      "bookmark_id": "0195c0f3-0000-7000-8000-000000000001",
+      "title": "Synthetic bookmark",
+      "tags": []
+    },
+    "cursor_page": {
+      "items": [],
+      "next_cursor": null
+    },
+    "problem_details": {
+      "type": "urn:kcs:konbini:problem:unauthenticated",
+      "title": "Authentication required",
+      "status": 401,
+      "code": "unauthenticated",
+      "request_id": "0195c0f3-0000-7000-8000-000000000002"
+    },
+    "forbidden_success_wrapper": {
+      "status": "ok",
+      "data": {"bookmark_id": "not-a-target-shape"}
+    },
+    "forbidden_error_wrapper": {
+      "status": "error",
+      "message": "not-a-target-problem"
+    }
+  },
+  "expected": {
+    "legacy_header_only": {
+      "request_context_constructed": false,
+      "response_kind": "problem_details",
+      "legacy_value_echoed": false
+    },
+    "koseki_context": {
+      "capability_receives_explicit_context": true
+    },
+    "retired_routes_present": false,
+    "success_shapes": ["direct_resource", "cursor_page", "named_operation"],
+    "universal_status_or_data_wrapper_present": false,
+    "problem_status_member_permitted": true
+  }
+}

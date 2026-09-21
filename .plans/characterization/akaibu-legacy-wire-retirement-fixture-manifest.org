@@ -1,0 +1,21 @@
+#+title: Fixture Manifest: Akaibu Legacy Wire Retirement
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. The fixture contains only opaque identifiers, reserved target paths, and
+non-credential dialect shapes. It contains no bearer value, session, password,
+token hash, secret header, predecessor response body, or personal data.
+
+| Contract ID | Evidence | Assertion |
+|-------------+----------+-----------|
+| APP-AKB-RET-01 | =legacy_header_only= | The legacy header cannot create a Koseki request context and its value is never echoed. |
+| APP-AKB-RET-02 | Retired routes | Legacy Akaibu token/identity routes are absent from route descriptors and composed OpenAPI. |
+| APP-AKB-RET-03 | =koseki_context= | A capability receives only an explicit authenticated context, not an Akaibu credential parser result. |
+| APP-AKB-RET-04 | =direct_success= and =cursor_page= | Successful target representations are direct named schemas; the approved cursor page is not a universal wrapper. |
+| APP-AKB-RET-05 | =problem_details= | Errors use RFC 9457 Problem Details; its required =status= member is not mistaken for a legacy success wrapper. |
+| APP-AKB-RET-06 | Forbidden wrappers | The schema/serializer and public-artifact scan reject the predecessor =status=/=data= and flat error wrappers. |
+
+Expected fixture checksum: =c50eb932da6743ab4635fe6ddcae5f162be09670d0159c3a202221ea6a4bb111=.
