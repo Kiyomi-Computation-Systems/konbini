@@ -88,3 +88,23 @@ partial collision fix from passing by merely preserving =a-page=.
 The eventual test also changes the subject and tampers with the token. Filter
 binding is the focused defect because a generic signature check can pass while a
 cursor remains valid in the wrong query context.
+
+** FL-AKB-MUT-01: revision is read before an unconditional update
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-MUT-05 |
+| Claimed invariant | Two owned live mutations with one expected revision yield at most one success; the other reports =bookmark_revision_precondition_failed=. |
+| Intentional defect | Read the bookmark revision, compare it outside the write predicate, then issue an unconditional update. |
+| Negative fixture | Two deterministic subject-A replacement requests for =a-existing=, each with its initial revision =1=. |
+| Expected failure | Both requests report success and append two =modified= changes, rather than one succeeding at revision =2= and one failing the precondition. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | ADR 0003 validators; Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/bookmarks.lisp= and =src/http-bookmarks.lisp=. |
+| Reviewer | Pending. |
+
+The test must synchronize both attempts after they receive the same initial
+revision, then release them to the repository. A sequential stale-write test is
+necessary but insufficient: it can pass even when the implementation separates
+the revision check from the write.
