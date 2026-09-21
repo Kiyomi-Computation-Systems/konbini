@@ -1,0 +1,193 @@
+#+title: Characterization Contract: Akaibu Organization Tags and Bookmark Associations
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Draft. This is the third lower-layer Workstream 3 contract. It applies accepted
+ADR 0010 Tag Profile 1 (TP1) to Akaibu's subject-scoped bookmark organization.
+It is not a second tag grammar or a public API specification. Its watched
+failure is pending in =failure-ledger.org= until target tests exist.
+
+* Scope and boundary
+
+Akaibu owns only TP1 =organization= tag resources and their bookmark
+associations. An opaque Koseki =subject-id= scopes every tag resource, bookmark,
+association lookup, rename, and filter. Akaibu does not accept =source= or
+=system= tags as user-managed bookmark labels, does not open Koseki storage, and
+does not create a global tag registry.
+
+The pure =konbini.lib.tags= TP1 parser is the only authority for tag input. It
+accepts a JSON string and produces either one canonical tag name or an
+=invalid-tag= result. It owns Unicode NFC normalization, default case-folding,
+the 1 through 255 scalar-value limit, and the connector/character grammar.
+Akaibu must neither reimplement it with implementation-specific Unicode support
+nor persist a second spelling or display case.
+
+This document defines internal domain and repository behavior. HTTP field
+omission, JSON Merge Patch, ETag headers, typed query-token parsing, Problem
+Details, and OpenAPI representations are later adapter work under ADRs 0003,
+0008, and 0010.
+
+* Local organization-tag resources
+
+An organization-tag resource has a local UUIDv7, one =subject-id=, =kind=
+=organization=, and one canonical TP1 =name=. It is unique by:
+
+#+begin_example
+(subject-id, kind, name)
+#+end_example
+
+The local UUIDv7 is valid only at Akaibu's capability boundary. Equal
+=organization/common-lisp= values in two subjects have the same portable TP1
+meaning but are different local resources with different association graphs.
+No tag operation may reveal, select, rename, delete, or attach another subject's
+local resource.
+
+* Exact association replacement
+
+The domain operation is conceptually:
+
+#+begin_example
+replace-bookmark-organization-tags(subject-id, bookmark-id, tag-inputs)
+  -> effective-canonical-tag-set
+   | invalid-tag
+   | bookmark-not-found
+#+end_example
+
+It first parses every input through TP1, rejects the whole operation if any
+value is invalid, then deduplicates canonical values. It selects the bookmark by
+both ID and subject and requires it to be live. In one service transaction it
+ensures the subject-local resources for the effective values, replaces that live
+bookmark's organization association set exactly, and records one =modified=
+logical bookmark change only when the effective set changes. An empty input set
+clears all organization associations. A no-op replacement changes neither the
+bookmark revision nor its delta state.
+
+An implementation may retain an unused local tag resource after its last
+association disappears, but normal tag counts and bookmark filters consider only
+live bookmark associations. A deleted bookmark cannot receive a replacement;
+its retained association history must not make the tombstone reappear in a
+bookmark list, search result, count, or delta as =modified=.
+
+The later HTTP adapter decides how create/replace/merge-patch omission maps to
+this operation. It may not change the operation's exact-set semantics once it
+has selected a replacement.
+
+* Rename and collision merge
+
+The rename operation is conceptually:
+
+#+begin_example
+rename-organization-tag(subject-id, source-local-id, target-input)
+  -> renamed(surviving-local-id)
+   | merged(surviving-local-id)
+   | no-op(surviving-local-id)
+   | tag-not-found
+   | invalid-tag
+#+end_example
+
+It parses =target-input= through TP1 and selects the source resource by local ID
+and subject. Its effects are one atomic transaction:
+
+| Situation | Required effect |
+|-----------+-----------------|
+| Target canonical name equals the source name | No-op; retain the source ID and create no bookmark changes. |
+| Target name is unused in this subject | Retain the source ID and change its canonical name. Every affected live bookmark gets one =modified= change. |
+| Target resource exists in this subject | Move the source associations into the target, deduplicate pairs already attached to both, remove the source resource, and report the target ID. Every affected live bookmark gets at most one =modified= change. |
+| Target name exists only for another subject | Treat it as unused in this subject. |
+
+The union, association deduplication, source removal, and resulting bookmark
+revisions/change records occur in the same transaction. A failed transaction
+leaves both tag resources, associations, and bookmark revisions unchanged. A
+tombstoned associated bookmark may retain historical links, but it produces no
+new modification event. The target resource's local ID survives a collision;
+the source local ID is removed and is never repurposed.
+
+* Filtering and ordering
+
+The lower layer accepts a deduplicated set of canonical TP1 =organization=
+values and returns only live bookmarks owned by the request subject that have
+every requested value. Repeated equal input values remain one predicate. This
+is AND semantics, not OR, prefix, or free-text search. A request with an
+unavailable type is rejected by the adapter; it is never coerced into an
+organization value.
+
+The target's generic tag query token is =organization/name= under ADR 0010.
+Its HTTP parsing, collection cursor binding, count representation, and any tag
+resource endpoint remain separate work. This contract only requires that later
+filters begin with the subject and live-bookmark predicates before inspecting
+tag associations.
+
+* Fixture-derived proof
+
+The synthetic fixture has independent =organization/common-lisp= resources for
+=subject-a= and =subject-b=. For =subject-a=, =a-existing= has both =to-read=
+and =common-lisp=, =a-page= has only =to-read=, and =a-recreated= has only
+=common-lisp=. Renaming =to-read= to =common-lisp= must yield:
+
+| Resource or bookmark | Required result |
+|----------------------+-----------------|
+| Subject-A =to-read= resource | Removed. |
+| Subject-A =common-lisp= resource | Survives with its existing local ID. |
+| =a-existing= | Exactly one =organization/common-lisp= association. |
+| =a-page= | Its =to-read= association becomes =organization/common-lisp=. |
+| =a-recreated= | Remains associated with =organization/common-lisp=. |
+| Subject-B =common-lisp= resource and =b-equivalent= | Unchanged. |
+
+The affected live subject-A bookmarks receive at most one modification event
+each. This is deliberately checked alongside the delta contract: a collision
+merge cannot create duplicate associations or duplicate delta events.
+
+* Test contract plan
+
+| ID | Layer | Assertion | Fixture evidence |
+|----+-------+-----------+------------------|
+| AKB-TAG-01 | Pure | TP1-equivalent spellings parse to one canonical name; invalid values produce no partial association change. | TP1 vectors plus fixture tag names |
+| AKB-TAG-02 | Repository | Replacement is exact, canonical-value deduplicated, and scoped to a live bookmark of the request subject. | =a-existing= and both subjects |
+| AKB-TAG-03 | Repository | Subject-A and subject-B each retain a distinct local =common-lisp= resource. | =a-common-lisp= and =b-common-lisp= |
+| AKB-TAG-04 | Repository | Collision rename preserves the target ID, moves =a-page=, and leaves one =a-existing= association. | =to-read= -> =common-lisp= scenario |
+| AKB-TAG-05 | Repository | Each affected live bookmark gets at most one modification change; tombstones receive none. | Rename scenario plus =a-tombstone= |
+| AKB-TAG-06 | Repository | An organization filter has AND semantics, excludes deleted bookmarks, and never returns a foreign subject's bookmark. | Subject-A tags and =b-equivalent= |
+
+The target test system must use TP1's sealed vectors rather than SBCL's Unicode
+functions as the oracle. It must assert the positive association state and the
+excluded state: one association on =a-existing=, preservation of
+=a-recreated=, and no change to =subject-b=.
+
+* Watched failure requirement
+
+The first intentional defect handles a collision by removing the source tag and
+its associations without first moving source-only links to the target. The
+fixture's =a-page= then loses =organization/common-lisp= after the rename.
+AKB-TAG-04 must be observed failing before the atomic merge is restored. The
+pending ledger entry =FL-AKB-TAG-01= records this required run; a simulated or
+predecessor failure does not count.
+
+* Provenance and redesign boundary
+
+| Source evidence at Akaibu commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/core/tag.lisp= and =tests/tag-test.lisp= | Retain normalization and validation intent, but replace implementation-specific Unicode behavior with TP1. |
+| =src/tags.lisp=: =set-bookmark-tags= | Retain atomic exact replacement and canonical deduplication. |
+| =src/tags.lisp=: =rename-tag= and =tests/tags-test.lisp=: =rename-tag-merges-with-dedup= | Retain collision union/deduplication and source removal. |
+| =tests/bookmarks-test.lisp=: =list-bookmarks-and-filters-by-tags= | Retain subject-scoped AND filtering. |
+
+The predecessor's untyped string arrays, flat routes, case-fold implementation,
+and rejection of a same-name rename are not target contracts. TP1 typed values,
+opaque local IDs, subject scope, ETag-aware adapter behavior, and synchronized
+bookmark revisions are deliberate target design.
+
+* Acceptance gate
+
+Before acceptance:
+
+1. Confirm that an unused local tag resource may remain after association
+   removal, while public counts remain live-association based.
+2. Add the pure and repository tests above using TP1 vectors and the synthetic
+   fixture.
+3. Demonstrate FL-AKB-TAG-01 failing under the declared collision defect, then
+   passing after the atomic move/deduplication is restored.
+4. Define the later typed tag resource and bookmark representation fragments in
+   Akaibu's OpenAPI work without introducing untyped =tags= strings.
