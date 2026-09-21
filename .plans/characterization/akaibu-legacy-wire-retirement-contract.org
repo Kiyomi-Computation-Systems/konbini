@@ -1,0 +1,117 @@
+#+title: Characterization Contract: Akaibu Legacy Wire Retirement
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This combined Workstream 3 contract retires AK-12's Akaibu
+=X-Auth-Token= and =user:= authentication dialect and AK-13's universal
+=status=/=data= response envelopes. It selects absence proof at the application
+boundary; it does not reimplement Akaibu authentication or preserve compatibility
+aliases.
+
+* Target boundary
+
+Koseki is the only component that authenticates an external credential and
+constructs a request context. Its authenticated session or standard
+=Authorization: Bearer= result becomes an explicit immutable context passed to an
+Akaibu capability operation. Akaibu has no public account, token-roll, session,
+or credential-parsing route and does not parse an external credential.
+
+The predecessor =X-Auth-Token: username:TOKEN= dialect is retired. A request
+containing only that header cannot construct a context, invoke an Akaibu
+operation, select an account, or affect authorization. It receives the ordinary
+unauthenticated RFC 9457 Problem Details response without echoing a header value,
+a username, or a parse-specific diagnostic. If a valid Koseki credential is also
+present, the legacy header remains inert and absent from logs, metrics, errors,
+and request context.
+
+The legacy =POST /user/token/roll/= and Old Konbini
+=/api/akaibu/identity/roll= shapes are absent. Koseki may later expose its own
+account/token operations beneath =/api/v1/accounts=, but they are Koseki
+operations with ADR 0004 credential semantics, target schemas, and target
+OpenAPI security definitions.
+
+* Representation boundary
+
+Successful JSON responses contain their named resource or operation result
+directly. Cursor collections use ADR 0003's named =items=/=next_cursor= page
+schema. Errors with a body use RFC 9457 Problem Details and
+=application/problem+json=. No public success or error response receives a
+universal predecessor wrapper such as:
+
+#+begin_example
+{"status": "ok", "data": { ... }}
+{"status": "error", "message": "..."}
+#+end_example
+
+This is a structural rule, not a raw member-name ban. Problem Details requires an
+integer =status= member, and a named domain operation may deliberately define a
+field named =status= or =data=. Such a field is permitted only when it belongs to
+that operation's explicit target schema; it cannot be a fixed outer wrapper
+applied across unrelated routes.
+
+* Absence-proof surface
+
+The implementation proves retirement through both structural and behavioral
+checks. The structural input is the target's public route descriptors, composed
+OpenAPI document, security-scheme declarations, HTTP credential-dispatch table,
+response serializer/schema registry, public error catalog, and structured
+logging/metric key registry.
+
+The structural check rejects:
+
+- a public header parameter, security scheme, parser branch, log key, or metric
+  label for =X-Auth-Token= or the =username:TOKEN= dialect;
+- a public Akaibu account, token-roll, or identity-roll route;
+- a success/error serializer that wraps every result in fixed =status=,
+  =data=, or flat =message= members; and
+- an OpenAPI success schema or example that describes such a universal wrapper.
+
+The deliberate negative fixture and this contract may contain retired spellings
+as test evidence; they are excluded from a literal source scan. That exception
+does not weaken the proof: the parser, route, serializer, OpenAPI, and
+observability registries are independently inspected and executed.
+
+* Fixture and test plan
+
+The fixture has a header-only legacy request, an explicit authorized fixture
+context, retired route shapes, direct target success values, a valid Problem
+Details value, and forbidden predecessor wrapper shapes.
+
+| ID | Layer | Assertion |
+|----+-------+-----------|
+| APP-AKB-RET-01 | Application | A legacy-header-only request constructs no context, runs no capability operation, returns =unauthenticated= Problem Details, and records no header value. |
+| APP-AKB-RET-02 | Structural | Route descriptors and composed OpenAPI contain neither legacy token/identity route nor =X-Auth-Token= security/header declaration. |
+| APP-AKB-RET-03 | Unit and application | A capability accepts an explicit Koseki fixture context but has no credential/header parser dependency. |
+| APP-AKB-RET-04 | Serializer and OpenAPI | Direct resource, named operation, and cursor-page success schemas contain no universal =status=/=data= wrapper. |
+| APP-AKB-RET-05 | Application and OpenAPI | Authentication and validation errors conform to the shared Problem Details schema, including its legitimate integer =status=. |
+| APP-AKB-RET-06 | Structural | Serializer, public-artifact, and observability scans reject predecessor wrappers and credential-dialect labels without rejecting named target fields. |
+
+* Watched failures and acceptance
+
+=FL-APP-AKB-AUTH-01= injects a compatibility parser for the legacy header. It
+must make APP-AKB-RET-01 fail by constructing a context or reaching a protected
+operation. =FL-APP-AKB-ENVELOPE-01= injects a universal success wrapper. It must
+make APP-AKB-RET-04 and APP-AKB-RET-06 fail while the independent Problem Details
+case remains valid.
+
+Acceptance requires both observed failures, restored passing tests, and a
+composed OpenAPI/route scan. It also requires an inspection that ordinary public
+paths, headers, schemas, logs, metrics, and Problems do not expose predecessor
+credential material, service identity, or wrapper semantics.
+
+* Provenance and redesign boundary
+
+Akaibu at =1a023a200e308bf7829beb8ce54dae9ff8dab118= exposes the legacy
+=user/token/roll= route in its OpenAPI and HTTP registration; the mechanically
+pinned route inventory records that route and Old Konbini's identity-roll proxy.
+ADR 0004 records Akaibu's =X-Auth-Token: username:TOKEN= convention and selects
+Koseki-issued session/bearer credentials. ADR 0003 selects direct success
+schemas, cursor pages, RFC 9457 Problems, =snake_case=, and the public
+=/api/v1/archives= mount. ADR 0008 supplies route/OpenAPI/security coverage.
+
+The predecessor header grammar, token-roll endpoint, unversioned service paths,
+flat success/error envelopes, and pass-through behavior are evidence only. They
+are not aliases, migration targets, or target public surface.
