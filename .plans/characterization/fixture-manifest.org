@@ -97,8 +97,9 @@ The first exact pure and repository contract is now
 =akaibu-bookmark-url-contract.org=. The separate
 =akaibu-bookmark-lifecycle-and-delta-contract.org= assigns the fixture's delta
 order, lifecycle, snapshot boundary, and opaque checkpoint semantics. Tag
-renaming remains a later contract. Required watched failures are recorded as
-pending in =failure-ledger.org= until an executable target test harness exists.
+renaming is assigned by =akaibu-organization-tag-contract.org=. Required
+watched failures are recorded as pending in =failure-ledger.org= until an
+executable target test harness exists.
 
 * Counts, checksum, and table disposition
 
