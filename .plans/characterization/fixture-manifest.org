@@ -73,6 +73,12 @@ The expected delta events declare the fixed service-local sequences =101=,
 snapshot keyset contract. The public cursor remains opaque, integrity-protected,
 and separately specified by the lifecycle and delta contract.
 
+Each bookmark also declares its final private logical =revision=. A newly
+created live fixture bookmark has revision =1=; =a-tombstone= has revision =2=
+because its deletion is the one later synchronized change. The matching expected
+delta events state their resulting revisions. These are lower-layer test values,
+not a public database version or HTTP =ETag=.
+
 The =expected_collections= entries declare live, =created_desc= views for both
 subjects and their organization-tag filters. They are the cursor-collection
 oracle; =a-tombstone= appears in none of them.
@@ -96,6 +102,7 @@ All three entries are TP1 =organization= values. =subject-a= has =to-read= and
 | AKB-C-04 | =a-tombstone= then =a-recreated= | Delete is soft, the tombstone is emitted once as deleted, and recreation receives a new ID. |
 | AKB-C-05 | Declared live collection views | Page traversal returns every live subject-A row once in =created_at DESC, id DESC= order, and binds its canonical tag filter. |
 | AKB-C-06 | Subject-A tag collision rows | A TP1 organization-tag rename merges and deduplicates local associations atomically. |
+| AKB-C-07 | Declared revisions and delta revisions | An owned live mutation consumes one expected revision, advances it once with one change record, and a stale concurrent mutation cannot succeed. |
 
 The first exact pure and repository contract is now
 =akaibu-bookmark-url-contract.org=. The separate
@@ -103,8 +110,10 @@ The first exact pure and repository contract is now
 order, lifecycle, snapshot boundary, and opaque checkpoint semantics. Tag
 renaming is assigned by =akaibu-organization-tag-contract.org=.
 =akaibu-bookmark-collection-contract.org= assigns the ordinary live collection
-order and cursor context. Required watched failures are recorded as pending in
-=failure-ledger.org= until an executable target test harness exists.
+order and cursor context. =akaibu-bookmark-mutation-and-revision-contract.org=
+assigns owned create, replacement, deletion, and revision semantics. Required
+watched failures are recorded as pending in =failure-ledger.org= until an
+executable target test harness exists.
 
 * Counts, checksum, and table disposition
 
@@ -126,7 +135,7 @@ fixture bytes, so a reviewer can detect an unreviewed data change.
 | =schema_migrations= and indexes | 0 committed | N/A: runtime/schema-owned | A target test database owns its own migration bookkeeping. |
 
 Expected fixture checksum:
-=1f1d9f2b9e1647cafa368bc18ec81fcb1b815e1e32bd6aadc96c0743ab976b7e=.
+=aa90f2a39c3eefa0998a1f5aa18f594f7ca8e0c23d03355759c175d5ad7582e0=.
 
 * Privacy and review
 

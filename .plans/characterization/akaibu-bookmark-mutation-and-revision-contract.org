@@ -1,0 +1,241 @@
+#+title: Characterization Contract: Akaibu Bookmark Mutation and Revision
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This is the fifth lower-layer Workstream 3 contract. It composes the URL
+and live-key, lifecycle/delta, and TP1 organization-tag contracts into one owned
+bookmark mutation boundary. It introduces the domain-side revision comparison
+required by accepted ADR 0003; its watched failure remains pending until a
+target test harness exists.
+
+* Scope and non-goals
+
+This contract defines Akaibu's functional-core and repository behavior for
+creating, reading, replacing, and deleting an account-scoped bookmark. It fixes:
+
+- opaque Koseki subject ownership and non-disclosing absence;
+- one atomic create, live-key, tag-association, revision, and logical-change
+  transaction;
+- replacement of bookmark text and organization tags, guarded by the current
+  revision; and
+- terminal deletion guarded by the current revision.
+
+It does not select public routes, JSON field omission, JSON Merge Patch syntax,
+HTTP status bodies, quoted =ETag= strings, idempotency-key storage, metadata
+fetching, full-text indexing, or an SQL schema. Those are adapter or later
+capability work. ADR 0003 remains authoritative for HTTP =If-Match=, =412=,
+=428=, and create idempotency behavior.
+
+The target is intentionally not an upsert. A duplicate live URL is a typed
+conflict, never an implicit replacement of an existing bookmark. This avoids
+turning an ambiguous retried create into a silent overwrite and separates
+creation from the later idempotency-record contract.
+
+* Domain boundary and outcomes
+
+After the adapter has interpreted its public operation, it invokes concepts
+equivalent to the following. A =bookmark-draft= contains validated scalar values,
+a successful canonical URL result, and a canonical exact TP1 organization-tag
+set. A =bookmark-replacement= contains only validated mutable scalar values and
+a canonical exact TP1 organization-tag set: its canonical URL and live key are
+immutable after creation.
+
+#+begin_example
+create-bookmark(subject-id, bookmark-draft)
+  -> created(bookmark)
+   | live-bookmark-url-conflict
+
+read-live-bookmark(subject-id, bookmark-id)
+  -> bookmark
+   | bookmark-not-found
+
+replace-bookmark(subject-id, bookmark-id, expected-revision, bookmark-replacement)
+  -> updated(bookmark)
+   | bookmark-not-found
+   | bookmark-revision-precondition-failed
+
+delete-bookmark(subject-id, bookmark-id, expected-revision)
+  -> deleted
+   | bookmark-not-found
+   | bookmark-revision-precondition-failed
+#+end_example
+
+The application compares =expected-revision= only inside its write transaction.
+It is a private typed value, not an HTTP header, public JSON field, timestamp,
+or database implementation requirement. The HTTP adapter owns quoted opaque
+=ETag= parsing and rendering; it passes the resulting expected revision to this
+boundary without performing a separate read-then-write comparison. A strong
+=ETag= is an opaque representation-specific projection of the current revision,
+not the decimal revision itself.
+
+The service selects normal reads and all mutations by both =subject-id= and
+=bookmark-id= while requiring a live state. Missing, deleted, and foreign
+resources return the same local =bookmark-not-found= outcome. Once a live owned
+bookmark has been found in the transaction, a nonmatching expected revision
+returns =bookmark-revision-precondition-failed=. The adapter maps the two local
+outcomes to ADR 0003's external non-disclosure and precondition behavior.
+
+* Revision and synchronized-representation rules
+
+Every bookmark starts at positive logical revision =1=. A successful state
+change that affects its synchronized bookmark representation increases the
+revision exactly once and appends exactly one lifecycle logical change record in
+the same transaction. =created= records revision =1=; =modified= and =deleted=
+records contain the resulting revision. This adopts the change-record rules in
+=akaibu-bookmark-lifecycle-and-delta-contract.org=.
+
+The persisted synchronized representation comprises the canonical stored URL
+values, title, description, and exact organization-tag set. The canonical URL
+and live key are immutable after creation. A replacement first computes its
+complete desired mutable representation: title, description, and exact
+organization-tag set. If it is semantically identical to the current mutable
+representation, it is a successful no-op after its expected revision has
+matched: it emits no change and retains its revision and validator. The eventual
+HTTP response may therefore return the unchanged strong =ETag=.
+
+The tag contract already requires tag replacement and tag rename to advance
+each affected live bookmark at most once. This contract makes that shared
+revision rule explicit: a mutation combining scalar edits with exact tag
+replacement still advances the bookmark once and writes one =modified= record,
+not one record per field or association. A later metadata or indexing contract
+must state separately whether its representation belongs to this revision; it
+may not quietly update a deleted bookmark or produce a later live modification.
+
+* Atomic operations
+
+** Create
+
+The caller canonicalizes the draft URL through the URL contract and parses all
+TP1 tags before it begins the write. In one transaction, Akaibu:
+
+1. claims the subject-scoped live =(subject-id, dedup-key)= pair;
+2. allocates a new bookmark UUIDv7 and sets its revision to =1=;
+3. persists the live bookmark and exact subject-local organization associations;
+   and
+4. appends one =created= logical change record with the same resulting revision.
+
+Any uniqueness conflict, invalid already-rejected input, or persistence failure
+leaves no bookmark, tag association, revision, or change record behind. The
+database mechanism may differ from the predecessor, but concurrent claims for
+one subject and key must still yield one creation and one typed conflict.
+
+The ADR 0003 idempotency gate runs before this operation invokes a new create.
+For an identical retained idempotency replay it returns the prior durable result
+instead of calling =create-bookmark= again. That gate and its request digest are
+specified later; this contract only requires that its successful call creates
+one resource and one change.
+
+** Replacement
+
+The adapter may later offer full replacement or JSON Merge Patch, but it must
+resolve either form to one complete desired mutable representation before this
+boundary. Replacement may change title, description, and the exact TP1
+organization-tag set. It cannot change the canonical URL or its live key. An
+adapter rejects an attempted URL update rather than silently ignoring it; the
+exact external problem mapping is later adapter work.
+
+In one write transaction, Akaibu finds the owned live bookmark, verifies the
+expected revision, compares the complete desired mutable representation, and
+atomically persists the new mutable state and exact associations, increases the
+revision once, and appends one =modified= change. A persistence failure leaves
+the title, description, tags, revision, and change history untouched.
+Replacement never claims, releases, or otherwise changes the bookmark's live
+key.
+
+The matching revision is consumed only by a state-changing replacement. A
+no-op leaves it current, so an identical retry with the same validator remains
+a no-op rather than becoming stale. This rule does not relax HTTP precondition
+requirements: the adapter must still reject a missing or malformed validator
+according to ADR 0003 before invoking the operation.
+
+** Deletion
+
+Deletion finds the owned live bookmark and compares the expected revision in
+the same write transaction. A match marks the bookmark deleted, advances its
+revision once, releases its live URL key, and appends exactly one =deleted=
+logical change. Associations may remain as tombstone history but cannot be
+enumerated, edited, or produce a later =modified= event. A repeated, foreign,
+or already deleted request has =bookmark-not-found=; it does not create a second
+deletion record or reveal a historical revision.
+
+* Fixture-derived mutation cases
+
+The fixture now declares final private revisions. =a-existing=, =a-recreated=,
+=a-page=, and =b-equivalent= are fresh live resources at revision =1=.
+=a-tombstone= is revision =2=: its historical create was revision =1= and its
+fixture deletion is revision =2=. Its delta event explicitly records =2=.
+
+The following independent test transactions begin from a fresh fixture copy:
+
+| Case | Request and expected outcome |
+|------+------------------------------|
+| Owned replacement | Subject A replaces =a-existing= with a changed title and the exact tag set =organization/common-lisp=. Revision becomes =2= and one =modified= record results. |
+| Semantic no-op | Subject A supplies the exact current representation of =a-existing= with expected revision =1=. It succeeds without a revision or change increment. |
+| URL stability | Subject A replaces =a-page='s title and tags with expected revision =1=. Its canonical URL and live key remain unchanged while its revision becomes =2=. |
+| Foreign resource | Subject B reads, replaces, or deletes =a-existing=. Every operation returns =bookmark-not-found= and leaves the subject-A graph unchanged. |
+| Concurrent revision | Two subject-A replacements of =a-existing= begin with expected revision =1=. One becomes revision =2= with one =modified= record; the other returns =bookmark-revision-precondition-failed=. |
+| Deletion | Subject A deletes =a-page= with expected revision =1=. It becomes a revision =2= tombstone with one =deleted= record, and normal read or mutation is then not found. |
+
+The fresh-copy requirement prevents a test from accidentally accepting an
+outcome because an earlier case already changed the fixture's revision or tags.
+It also lets the fixture's existing collection and delta oracles remain stable.
+
+* Test contract plan
+
+| ID | Layer | Assertion | Fixture or synthetic extension |
+|----+-------+-----------+--------------------------------|
+| AKB-MUT-01 | Repository | A create atomically persists one live row at revision =1=, its exact canonical TP1 associations, and one =created= record. | A deterministic unused subject-A URL and tag set |
+| AKB-MUT-02 | Repository | An owned replacement changes its complete mutable representation, advances revision once, and writes one =modified= record even when scalar and tag values both change. | =a-existing= |
+| AKB-MUT-03 | Repository | A matching-revision semantic no-op writes neither a revision increment nor a change record. | =a-existing= at revision =1= |
+| AKB-MUT-04 | Repository | A forced persistence failure during replacement rolls back its scalar values, exact tags, revision, and change record. | =a-page= with a deterministic repository fault |
+| AKB-MUT-05 | Repository | Two concurrent writes using the same expected revision have at most one success; the loser is =bookmark_revision_precondition_failed=. | Two synchronized replacements of =a-existing= |
+| AKB-MUT-06 | Repository | Missing, deleted, and foreign read/replace/delete operations have the same local not-found outcome and no side effect. | Both subjects and =a-tombstone= |
+| AKB-MUT-07 | Repository | A matching-revision deletion advances once, emits one =deleted= record, and frees the key only after the tombstone is durable. | =a-page= then a distinct recreation request |
+
+The first target tests use a fake clock, deterministic UUIDv7 generator, and
+deterministic change-sequence allocator. The concurrent test uses a barrier
+after both operations hold the same initial expected revision; serial calls do
+not prove the required atomic comparison.
+
+* Watched failure requirement
+
+The first intentional defect reads and compares =a-existing='s revision before
+performing an unconditional write. Two synchronized replacements with expected
+revision =1= can then both report success and append two modifications.
+AKB-MUT-05 must be observed failing under that defect before the conditional
+transactional write is restored. =FL-AKB-MUT-01= records the required evidence;
+it is pending because no target test system exists, and no predecessor or
+simulated run counts as a watched failure.
+
+* Provenance and redesign boundary
+
+| Source evidence at Akaibu commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/http-bookmarks.lisp=: =create-bookmark-response= and =patch-bookmark-response= | Retain one write transaction spanning bookmark and exact tag state; replace create-upsert behavior with explicit conflict and idempotency. |
+| =src/bookmarks.lisp=: =find-bookmark=, =replace-bookmark=, =patch-bookmark=, and =soft-delete-bookmark= | Retain owner-scoped live selection and terminal tombstones; replace unguarded writes with atomic expected-revision writes. |
+| =tests/bookmarks-test.lisp=: =insert-and-find-owner-scoped=, =replace-bookmark-clears-omitted-and-bumps-updated=, and =soft-delete-frees-unique-slot= | Retain ownership, mutable bookmark data, and key release after delete. |
+| ADR 0003 validators | Add strong ETag preconditions, opaque revision independence, and the at-most-one concurrent successful write rule. |
+
+The predecessor's POST-upsert, mutable URL replacement, route-specific field
+rules, raw database timestamps as the mutation signal, and unguarded delete are
+not target behavior. The target's immutable URL, typed local outcomes, private
+logical revision, conditional state change, UUIDv7 creation, and one logical
+change per effective mutation are deliberate redesigns.
+
+* Acceptance gate
+
+Before acceptance:
+
+1. Keep canonical URLs and live keys immutable after creation. A future
+   retarget or copy operation requires its own contract covering metadata,
+   archive, image, and search ownership before it can be implemented.
+2. Add the repository tests with the fixture's declared revisions, fake clock,
+   deterministic UUIDv7s, and deterministic change sequences.
+3. Demonstrate FL-AKB-MUT-01 failing under the unconditional-update defect,
+   then passing after the conditional transactional comparison is restored.
+4. Define the public create, read, replacement, deletion, ETag, and idempotency
+   schemas in later Akaibu adapter/OpenAPI work without exposing =revision= or
+   =dedup-key=.
