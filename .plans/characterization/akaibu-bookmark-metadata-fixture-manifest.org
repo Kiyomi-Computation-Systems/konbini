@@ -1,0 +1,33 @@
+#+title: Fixture Manifest: Akaibu Metadata-Fetch Work State
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. =akaibu-bookmark-metadata-v1= is a synthetic AK-07 fixture. It contains
+only fixed opaque identifiers, a fake UTC clock, and bookmark/job state; it has
+no URL, response body, header, credential, image, archive record, or transport.
+
+* Purpose
+
+The fixture proves durable work ownership independently of outbound transport.
+It has two due live subject-A jobs, one due tombstoned subject-A job, and one due
+subject-B job. It declares pending, retry, lease, success, terminal failure,
+expired-lease recovery, and deletion cancellation transitions.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| AKB-META-01 | =expected_transitions= | Only allowed state transitions occur and attempt counts are exact. |
+| AKB-META-02 | =a-pending= and =a-retry= | Concurrent claimers lease each due job at most once. |
+| AKB-META-03 | =a-deleted= | A deleted bookmark job is cancelled and no completion can write a live projection. |
+| AKB-META-04 | Lease-expired transition | Crash recovery makes abandoned work eligible without resetting its attempt count. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=badc638c07a340149af7dd4def55c2d1391692eb1032496e0d035fad4ac5ec20=.
+
+The committed data contains invented identifiers and times only. Content review
+and a fixture-specific privacy scan are pending until an executable target
+harness exists.
