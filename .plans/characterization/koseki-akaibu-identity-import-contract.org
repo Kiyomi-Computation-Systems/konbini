@@ -1,0 +1,101 @@
+#+title: Characterization Contract: Koseki Identity Map and Akaibu Credential Disposition
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This is the Workstream 4 contract for AK-11. It implements ADR 0004's
+identity boundary: Koseki owns target subjects and credentials; Akaibu retains
+only opaque subject ownership values and has no foreign key into Koseki.
+
+* Inputs and boundaries
+
+The administrator supplies read-only Akaibu snapshot and resolution-manifest
+paths, their SHA-256 fingerprints, and format versions. A resolution names one
+legacy =users.id= and exactly one approved Koseki subject action: =create= or
+=match=. A create is an explicit Koseki provisioning action; importing a legacy
+row never creates a subject implicitly. A match names an existing UUIDv7 subject.
+
+The source key is =(akaibu-users, snapshot-sha256, legacy-user-id)=. Koseki's
+durable, administrator-only reconciliation ledger maps that key to one opaque
+=subject-id= or a quarantine result. It records fingerprints, action, status,
+reason code, and timestamps, but never login names, display names, password
+hashes, token hashes, raw tokens, ciphertext, or key material. The report emits
+aggregate counts and stable non-secret reason codes only.
+
+Login names and display names are resolution hints outside the target identity
+key. They are never used for automatic matching, authorization, or a fallback
+subject. One target subject may be assigned to at most one legacy user within an
+import batch; a desired many-to-one consolidation requires a later accepted
+contract. A missing, duplicated, malformed, or already-assigned resolution is
+quarantined.
+
+| Source field or relation | Target disposition | Rule |
+|--------------------------+--------------------+------|
+| =users.id= | Koseki reconciliation key and Akaibu owner resolver input | Preserve only in the access-controlled migration ledger, keyed with snapshot fingerprint. |
+| =users.username= and =display_name= | Not automatically imported | May assist an administrator's out-of-band resolution; never matches a subject. |
+| =users.password_hash= | Skipped, credential reissue required | No value is read into a target credential store, report, log, or fixture. |
+| =api_tokens.token_hash= and token rows | Skipped, credential reissue required | No target API token is created; target users create fresh Koseki tokens. |
+| =bookmarks.owner_id= and dependent owner relations | Opaque Akaibu =subject-id= or quarantine | Consume only a finalized Koseki account map; no cross-database foreign key. |
+| Old Konbini singleton =akaibu_identity= | Separate ADR 0004 administrative path | It is not an account assignment and never becomes a target credential. |
+
+* Reconciliation and execution
+
+Each import class follows the common arithmetic:
+
+#+begin_example
+observed = accepted + merged + skipped + quarantined + rejected
+accepted = created + matched
+#+end_example
+
+For source users, =created= and =matched= mean an approved target subject map.
+For legacy password and API-token artifacts, every observed artifact is
+=skipped= with =credential_reissue_required=; it has no target credential value.
+For every Akaibu-owned row with an owner reference, the account-map lookup yields
+one =matched= subject assignment or =quarantined= with
+=unresolved_legacy_owner=. No dependent row may be imported until the account
+map has reconciled every observed source user. A source identity quarantined in a
+previous complete run remains the same quarantine on replay unless a new,
+explicitly fingerprinted resolution batch supersedes it.
+
+Dry run parses both inputs and computes exactly the same dispositions, but writes
+no Koseki or Akaibu row, account map, credential record, checkpoint, log event
+with source values, or network request. Execution commits each source-user map
+and its credential disposition atomically, checkpoints only after that commit,
+and passes the finalized map to the Akaibu importer as a controlled migration
+input. It never starts a credential enrollment flow, decrypts a token hash, or
+issues a browser session or API token. A crash resumes from the first uncommitted
+source identity; replay creates no extra subject, map, bookmark ownership, or
+credential artifact.
+
+* Fixture and test plan
+
+The fixture accepts only User 001. User 002 has no approved resolution; User 003
+attempts to reuse User 001's target subject. Both are quarantined. The fixture
+counts five legacy credential artifacts but carries none of their values. Of the
+three dependent bookmark-owner records, exactly one resolves to a subject.
+
+| ID | Layer | Assertion |
+|----+-------+-----------|
+| KOS-ID-01 | Repository | Dry-run and execution counts satisfy the arithmetic; dry run changes neither database fingerprint. |
+| KOS-ID-02 | Repository | An approved create or match yields one UUIDv7 subject mapping and persists no cross-database foreign key. |
+| KOS-ID-03 | Pure and repository | Missing resolution, malformed subject, and duplicate target subject quarantine rather than match by login name. |
+| KOS-ID-04 | Repository | Password/token counts are skipped for reissue; canary credential material is absent from persistence, report, condition, metric, and log capture. |
+| KOS-ID-05 | Repository | Every dependent Akaibu owner resolves through the finalized map or quarantines before any bookmark association is written. |
+| KOS-ID-06 | Repository | Replay and injected post-user failure resume without duplicate subject, map, bookmark owner assignment, or credential artifact. |
+
+* Watched failure and acceptance
+
+The intentional defect matches a legacy username to the first Koseki login name
+when an approved resolution is absent. It would attach User 002's bookmark data
+to an unrelated subject. KOS-ID-03 and KOS-ID-05 must fail; =FL-KOS-ID-01=
+records the required demonstration.
+
+Acceptance requires an account map covering every source user and a dependent
+owner report covering every source bookmark row. It also requires evidence that
+the target contains only fresh Koseki credentials and that no predecessor
+credential material entered target state or observability. This contract relies
+on ADR 0004 and the Akaibu pinned source
+=1a023a200e308bf7829beb8ce54dae9ff8dab118=, especially =src/migrations.lisp=,
+=src/auth.lisp=, and the account/token tests.
