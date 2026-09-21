@@ -1,0 +1,14 @@
+{
+  "fixture_id": "akaibu-archive-backfill-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "Akaibu archive backfill operation",
+  "candidates": [
+    {"handle": "recover", "subject": "subject-a", "state": "live", "fetch_state": "terminal-failed", "expected": "recovered"},
+    {"handle": "none", "subject": "subject-a", "state": "live", "fetch_state": "terminal-failed", "expected": "no-snapshot"},
+    {"handle": "deferred", "subject": "subject-b", "state": "live", "fetch_state": "terminal-failed", "expected": "deferred"},
+    {"handle": "deleted", "subject": "subject-a", "state": "deleted", "fetch_state": "terminal-failed", "expected": "excluded"}
+  ],
+  "expected_dry_run": {"candidates": ["recover", "none", "deferred"], "writes": 0, "requests": 0},
+  "expected_execution": {"recovered": 1, "no_snapshot": 1, "deferred": 1, "checkpoint_after": "none"}
+}
