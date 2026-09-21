@@ -87,12 +87,12 @@ the same transaction. =created= records revision =1=; =modified= and =deleted=
 records contain the resulting revision. This adopts the change-record rules in
 =akaibu-bookmark-lifecycle-and-delta-contract.org=.
 
-The persisted synchronized representation comprises the canonical stored URL
-values, title, description, and exact organization-tag set. The canonical URL
-and live key are immutable after creation. A replacement first computes its
-complete desired mutable representation: title, description, and exact
-organization-tag set. If it is semantically identical to the current mutable
-representation, it is a successful no-op after its expected revision has
+The persisted core synchronized representation comprises the canonical stored
+URL values, user title, user description, and exact organization-tag set. The
+canonical URL and live key are immutable after creation. A replacement first
+computes its complete desired mutable representation: title, description, and
+exact organization-tag set. If it is semantically identical to the current
+mutable representation, it is a successful no-op after its expected revision has
 matched: it emits no change and retains its revision and validator. The eventual
 HTTP response may therefore return the unchanged strong =ETag=.
 
@@ -100,9 +100,12 @@ The tag contract already requires tag replacement and tag rename to advance
 each affected live bookmark at most once. This contract makes that shared
 revision rule explicit: a mutation combining scalar edits with exact tag
 replacement still advances the bookmark once and writes one =modified= record,
-not one record per field or association. A later metadata or indexing contract
-must state separately whether its representation belongs to this revision; it
-may not quietly update a deleted bookmark or produce a later live modification.
+not one record per field or association. The enrichment projection contract is
+the sole extension selected so far: a published public enrichment change advances
+this revision once and appends one =modified= record atomically with its search
+replacement. Private worker state, an identical re-publication, and a completion
+for a deleted bookmark do not alter this revision or produce a later live
+modification.
 
 * Atomic operations
 
