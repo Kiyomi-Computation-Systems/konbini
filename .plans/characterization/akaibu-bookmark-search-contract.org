@@ -12,17 +12,19 @@ watched failure is pending until a target test harness exists.
 * Scope and boundary
 
 Search finds live bookmarks owned by one opaque Koseki subject. Its document is
-derived from authoritative bookmark state: stored title, stored description,
-immutable display URL, and canonical TP1 organization-tag values. It retains
-the predecessor's useful FTS behavior while rejecting its raw FTS expression as
-the target public query language.
+derived from authoritative bookmark state: user title and description, immutable
+display URL, published resolved destination and enrichment text, and canonical
+TP1 organization-tag values. It retains the predecessor's useful FTS behavior
+while rejecting its raw FTS expression as the target public query language.
 
 This contract does not expose rank values, select an SQL schema or tokenizer,
-include fetched metadata or image text, define the HTTP route or JSON schema, or
-provide cursor traversal. Metadata projection is deferred to AK-07. The initial
-search operation is deliberately bounded and non-paginated under ADR 0003; a
-later ranked cursor contract must bind the canonical query and rank tie-breaker
-before search paging is added.
+include raw response bodies, image text, worker activity, or publisher-canonical
+claims; define the HTTP route or JSON schema; or provide cursor traversal.
+Published direct-fetch and archive enrichment are included only under
+=akaibu-bookmark-enrichment-projection-contract.org=. The initial search
+operation is deliberately bounded and non-paginated under ADR 0003; a later
+ranked cursor contract must bind the canonical query and rank tie-breaker before
+search paging is added.
 
 * Query and domain operation
 
@@ -61,11 +63,12 @@ not a particular SQLite rank number.
 * Derived projection and consistency
 
 The search index is replaceable derived state. One projection document contains
-one bookmark ID and text gathered from the authoritative bookmark and tag tables;
-it does not store a Koseki identity, authorization grant, or independent owner
-record. Any index candidate is joined back to an owned, live bookmark before it
-can become a result. Thus a stale, duplicate, deleted, or foreign index row can
-at worst cause an omission until rebuild; it cannot disclose a bookmark.
+one bookmark ID and text gathered from authoritative bookmark/tag state and the
+published enrichment projection; it does not store a Koseki identity,
+authorization grant, or independent owner record. Any index candidate is joined
+back to an owned, live bookmark before it can become a result. Thus a stale,
+duplicate, deleted, or foreign index row can at worst cause an omission until
+rebuild; it cannot disclose a bookmark.
 
 Create, mutable bookmark replacement, TP1 tag replacement or rename, and
 deletion update the derived document in their owning transaction. The derived
@@ -75,10 +78,10 @@ rebuild is required after an import or repair: it constructs documents only from
 current authoritative live state, removes obsolete rows, and completes before
 the operation reports success.
 
-Metadata is not included in this first projection. When AK-07 later selects any
-fetched title or description as a visible bookmark field, it must specify the
-precedence over stored values, atomic reindex behavior, and revision/change
-effect before those values enter search.
+Published enrichment is included only through the enrichment projection contract.
+That contract supplies user/fetched/archive precedence, atomic reindex behavior,
+and revision/change effect. Unpublished candidate values and private worker state
+cannot enter search.
 
 * Fixture-derived examples
 
@@ -130,9 +133,10 @@ simulated result is not watched-failure evidence.
 | =tests/search-repo-test.lisp= and =tests/bookmarks-test.lisp= | Retain tag search, owner filtering, tombstone exclusion, and rebuilt-index behavior. |
 
 The predecessor's raw query string, blank-query fallback to ordinary listing,
-unpaged rank results, and metadata fallback precedence are not carried forward.
-Target search has a typed query, a bounded non-paginated result, canonical TP1
-tags, and an authoritative ownership/liveness join.
+unpaged rank results, and implicit metadata fallback precedence are not carried
+forward. Target search has a typed query, a bounded non-paginated result,
+canonical TP1 tags, an authoritative ownership/liveness join, and published
+enrichment membership defined by the enrichment projection contract.
 
 * Acceptance gate
 
@@ -144,5 +148,5 @@ Before acceptance:
    foreign index rows.
 3. Demonstrate FL-AKB-SEARCH-01 under the missing authoritative-join defect,
    then record the restored passing command and reviewer.
-4. Extend this contract only after AK-07 chooses metadata projection precedence;
-   do not index fetched fields opportunistically.
+4. Apply the enrichment projection contract before indexing fetched or archive
+   fields; do not index unpublished values opportunistically.

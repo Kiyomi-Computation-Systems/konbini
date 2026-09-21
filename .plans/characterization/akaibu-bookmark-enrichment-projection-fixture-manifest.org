@@ -1,0 +1,21 @@
+#+title: Fixture Manifest: Akaibu Bookmark Enrichment Projection
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. The fixture uses invented IDs, reserved-domain URLs, and synthetic page
+text. It has no raw response body, headers, credential, archive provider token,
+private URL, or predecessor data.
+
+| Contract ID | Evidence | Assertion |
+|-------------+----------+-----------|
+| AKB-PROJ-01 | =a-personal= | Published fetched data is distinct from user text, revision-visible, and atomically searchable. |
+| AKB-PROJ-02 | =b-automatic= | Blank create fields render fetched title/summary as labeled automatic fallbacks without materializing user text. |
+| AKB-PROJ-03 | =c-archive-fallback= | Archive snapshot title/summary are a distinct published fallback with provenance, never a saved-link replacement. |
+| AKB-PROJ-04 | =d-pending= | Ordinary bookmark reads expose no worker lease, attempt, retry, or private fetch state. |
+| AKB-PROJ-05 | =e-deleted= | A late completion cannot publish enrichment, update search, revision, or delta state. |
+| AKB-PROJ-06 | =search_matches= | Every enrichment-derived match is published and identified in the corresponding search result. |
+
+Expected fixture checksum: =43c5f315132cbc9501e6dbecec81758e4c24ad8431eb897b50cf3e7aa9bf31cb=.

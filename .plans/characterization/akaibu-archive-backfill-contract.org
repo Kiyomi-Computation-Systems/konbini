@@ -46,10 +46,10 @@ and may retry only deferred or unprocessed candidates.
 Recovered data has explicit provenance: configured archive provider identity,
 snapshot locator, capture time, retrieval time, and the original bookmark ID.
 It must not replace the original canonical bookmark URL, invent a Koseki owner,
-or expose archive-provider internals in ordinary API errors. Whether recovered
-title/description becomes visible or searchable remains a later metadata
-projection amendment; this operation may store provenance without changing a
-bookmark's public revision until that policy is selected.
+or expose archive-provider internals in ordinary API errors. A recovered snapshot
+uses =akaibu-bookmark-enrichment-projection-contract.org='s publication
+transaction before its locator, capture time, title, or description becomes
+visible or searchable; private operation progress remains private.
 
 * Fixture and test plan
 
@@ -82,5 +82,5 @@ and implicit metadata/search update are deliberately redesigned.
 * Acceptance gate
 
 Add dry-run, replay, deferred-resume, crash-boundary, and concurrent-change
-tests; observe FL-AKB-ARCH-01; then select the metadata/search projection policy
+tests; observe FL-AKB-ARCH-01; then satisfy the enrichment projection contract
 before exposing recovered content in a bookmark representation.

@@ -15,12 +15,14 @@ Akaibu owns one durable metadata-fetch job per bookmark. The job is service data
 not a package-global thread queue or Koseki record. It has a bookmark ID, state,
 attempt count, next eligibility time, optional lease token and expiry, and a
 safe outcome class. Its rows are private worker state; ordinary subject reads
-may expose only a later documented metadata projection.
+may expose only the published enrichment projection selected by
+=akaibu-bookmark-enrichment-projection-contract.org=.
 
 This contract selects job state and transaction boundaries. It does not define
 HTML extraction, image storage, conditional HTTP fields, archive fallback,
-network safety, worker lifecycle, public refresh endpoints, or metadata
-presentation precedence. Those require their own contracts.
+network safety, worker lifecycle, or public refresh endpoints. The enrichment
+projection contract separately selects metadata presentation and search
+precedence.
 
 * State machine and operations
 
@@ -98,7 +100,7 @@ simulated run counts as observed evidence.
 The predecessor's package-global fetcher, timestamp-only lease, owner-agnostic
 completion writes, and implicit metadata/search precedence are not target
 behavior. Target state uses explicit leases, conditional completion, deletion
-cancellation, and a later explicit projection contract.
+cancellation, and the explicit enrichment projection contract.
 
 * Acceptance gate
 

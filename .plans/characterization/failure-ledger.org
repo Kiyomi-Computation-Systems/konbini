@@ -205,3 +205,18 @@ claim write. A single-worker retry test cannot detect a lease ownership race.
 | Restored passing command | Pending. |
 | Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/migrations.lisp=, =src/auth.lisp=, and account/token tests; ADR 0004. |
 | Reviewer | Pending. |
+
+** FL-AKB-PROJ-01: enrichment publication commits before search replacement
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-PROJ-01 |
+| Claimed invariant | A published enrichment representation, its search document, revision, and logical change become visible atomically. |
+| Intentional defect | Commit the public fetched projection and revision before a separately fallible search-document replacement. |
+| Negative fixture | =akaibu-bookmark-enrichment-projection-v1= with a forced derived-index write failure for =a-personal=. |
+| Expected failure | The owner can read =Fetched Alpha summary= while search for =fetched= returns no =a-personal= result. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/metadata.lisp=, =src/search.lisp=, =src/archive.lisp=, and their tests. |
+| Reviewer | Pending. |

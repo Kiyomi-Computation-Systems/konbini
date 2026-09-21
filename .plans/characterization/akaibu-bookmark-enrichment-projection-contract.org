@@ -1,0 +1,149 @@
+#+title: Characterization Contract: Akaibu Bookmark Enrichment Projection
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This resolves the metadata-projection policy deferred by the metadata
+fetch, archive backfill, search, and bookmark mutation contracts. It is an
+Akaibu presentation and derived-projection contract, not an identity or routing
+ADR.
+
+* Scope and vocabulary
+
+A bookmark retains its user-intended link and separately presents facts learned
+from a successful fetch or recovered archive snapshot. No fetch, redirect, HTML
+canonical declaration, or archive operation silently replaces the saved link.
+
+| Term | Meaning and presentation rule |
+|------+--------------------------------|
+| Saved link | The immutable URL contract =display-url=. It remains the bookmark's ordinary open and copy target. |
+| Resolved destination | The final URL reached by a successful fetch. It is shown as =Opens at= only after publication. |
+| Publisher canonical URL | A document's canonical-link declaration. It is labeled as the publisher's claim and never becomes the saved link or default open target. |
+| Fetched enrichment | Validated title and description extracted from the directly fetched destination, with fetch provenance. |
+| Archive enrichment | Validated title and description from a recovered snapshot, with a separately labeled snapshot locator and capture time. |
+| Worker activity | Lease, attempts, retry time, failure class, and terminal status. It is not an ordinary bookmark-representation field. |
+
+A normal open follows the saved link, even after a redirect has been recorded. A
+user may explicitly open the resolved destination or archive snapshot. When the
+resolved destination has a different host or effective port, a collection or
+detail view shows that destination host adjacent to the primary open action. A
+same-host path redirect may be a quieter detail. A future =Adopt destination=
+operation is a separate deliberate retarget/copy contract; it is not a fetch
+side effect.
+
+* Effective presentation and text ownership
+
+User title and description are user-authored fields. Enrichment never writes,
+clears, or changes their stored values. Detail views retain separate labeled
+=Your title=, =Your note=, =Page title=, and =Page summary= values whenever they
+exist.
+
+For each title or description display slot, presentation selects the first
+available value in this order:
+
+#+begin_example
+non-blank user value
+  > published fetched value
+  > published archive value
+  > absent
+#+end_example
+
+Thus a blank title or description on create means =automatic fallback allowed=,
+not =copy fetched text into the user field=. In particular, a blank description
+renders the published fetched description as a labeled page summary; if no
+fetched value exists, a published archive summary may fill that slot. If the user
+later supplies a note, it becomes primary and the enrichment remains separately
+available. Suppressing an available page summary requires a future explicit
+presentation choice; an empty user field does not carry that ambiguous meaning.
+
+A collection may render its one summary line from this effective value. A search
+result whose match came from a different visible enrichment value includes a
+labeled match excerpt or source indicator; it must not appear to match invisible
+text.
+
+* Publication, revision, and activity boundary
+
+Fetching, redirect following, extraction, and archive retrieval produce
+tentative worker results. They are not visible or searchable merely because a
+worker completed a request or an archive operation stored private progress.
+
+A successful publication transaction:
+
+1. validates and normalizes the candidate fields and provenance;
+2. rechecks that the bookmark is live, owned, and eligible for the completing
+   fetch lease or archive operation result;
+3. writes the new public enrichment projection and its source-specific
+   provenance;
+4. replaces the bookmark's derived search document from the resulting
+   authoritative public projection; and
+5. if any ordinary bookmark representation changes, advances its revision once
+   and appends exactly one =modified= logical change.
+
+The enrichment, search-document replacement, revision, and logical change are
+one transaction. If any part fails, none becomes visible. A completion for a
+deleted bookmark, an expired/superseded lease, or an ineligible archive candidate
+writes no enrichment, search document, revision, or logical change. Publishing
+the same effective public projection again is a successful no-op: it writes no
+revision, delta record, or search change.
+
+A recovered archive snapshot becomes visible only when its locator, capture time,
+and any accepted archive text commit through this publication boundary. A
+=no-snapshot=, =unusable=, deferred, or private worker failure does not add an
+ordinary bookmark field. Direct fetched enrichment has display precedence over
+archive enrichment, but both sources remain separately visible in detail when
+present.
+
+An initiating client may show a local =Checking destination= indicator after it
+requests metadata work. It is not persisted in the synchronized bookmark
+representation. A product that needs durable cross-client progress must define a
+separate volatile activity resource with no bookmark ETag, revision, delta, or
+search effect; this contract selects no such resource.
+
+* Search projection
+
+The search document indexes only published text that an owner can inspect:
+
+- saved link;
+- resolved destination;
+- user title and description;
+- published fetched title and page summary;
+- published archive title and archive summary; and
+- canonical TP1 organization tags.
+
+It does not index raw response bodies, redirect chains, publisher-canonical
+claims, image text, archive-provider internals, worker activity, failures, or
+unpublished candidate values. A final destination is searchable only after it is
+shown as =Opens at=. An archive term is searchable only after the corresponding
+archive text and snapshot provenance are visible. Search continues to join each
+candidate to a live bookmark owned by the subject before returning it.
+
+* Fixture and test plan
+
+The fixture distinguishes user text, automatic fetched fallback, archive fallback,
+private pending activity, and a late completion for a deleted bookmark. Its
+cross-host saved-link/destination pair requires explicit destination presentation.
+
+| ID | Layer | Assertion |
+|----+-------+-----------|
+| AKB-PROJ-01 | Repository | A successful fetched publication atomically changes the owner-visible projection, search document, revision, and one logical change. |
+| AKB-PROJ-02 | Pure and repository | Blank create title/description use labeled fetched fallbacks without materializing user fields; later user text has precedence. |
+| AKB-PROJ-03 | Repository | A usable archive result publishes a distinct snapshot link and fallback text without replacing the saved link or fetched enrichment. |
+| AKB-PROJ-04 | Repository | Pending, retry, and terminal worker details never enter an ordinary bookmark representation, ETag, delta, or search document. |
+| AKB-PROJ-05 | Repository | Deleted, stale-lease, and ineligible completions publish nothing and leave no revision, change, or search row. |
+| AKB-PROJ-06 | Repository and adapter later | Every fetched/archive/destination search match comes from a currently visible labeled source in the corresponding result. |
+
+* Watched failure and acceptance
+
+The intentional defect commits the public fetched projection and revision before
+attempting its derived search replacement. A forced index-write failure then
+makes a page summary readable but unfindable. AKB-PROJ-01 must fail under that
+defect; =FL-AKB-PROJ-01= records the required observed failure.
+
+Acceptance requires a review of the saved-link, resolved-destination, canonical
+claim, and archive-snapshot labels in the target presentation. It also requires
+tests for atomic publication, blank-description fallback, explicit source labels,
+cross-host destination display, deleted completion, and no invisible search
+terms. The target's public bookmark and search schemas may choose field names
+later, but they must preserve this source and visibility behavior.

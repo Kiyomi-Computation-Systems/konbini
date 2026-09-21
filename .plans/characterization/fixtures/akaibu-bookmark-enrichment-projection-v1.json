@@ -1,0 +1,91 @@
+{
+  "fixture_id": "akaibu-bookmark-enrichment-projection-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "published bookmark enrichment and search visibility",
+  "subject": "0195c0f2-0000-7000-8000-000000000001",
+  "bookmarks": [
+    {
+      "bookmark_id": "a-personal",
+      "saved_link": "https://links.example.test/go/alpha",
+      "user_title": "Personal Alpha",
+      "user_description": "Personal Alpha note",
+      "fetched": {
+        "resolved_destination": "https://pages.example.test/articles/alpha",
+        "publisher_canonical_url": "https://pages.example.test/alpha",
+        "title": "Fetched Alpha title",
+        "description": "Fetched Alpha summary"
+      }
+    },
+    {
+      "bookmark_id": "b-automatic",
+      "saved_link": "https://links.example.test/go/beta",
+      "user_title": "",
+      "user_description": "",
+      "fetched": {
+        "resolved_destination": "https://pages.example.test/articles/beta",
+        "title": "Fetched Beta title",
+        "description": "Automatic Beta summary"
+      }
+    },
+    {
+      "bookmark_id": "c-archive-fallback",
+      "saved_link": "https://links.example.test/go/gamma",
+      "user_title": "Personal Gamma",
+      "user_description": "",
+      "archive": {
+        "snapshot_locator": "https://archive.example.test/snapshots/gamma",
+        "captured_at": "2024-03-14T12:00:00Z",
+        "title": "Archived Gamma title",
+        "description": "Archive Gamma summary"
+      }
+    },
+    {
+      "bookmark_id": "d-pending",
+      "saved_link": "https://links.example.test/go/pending",
+      "user_title": "Pending",
+      "user_description": "",
+      "private_fetch_state": "pending"
+    },
+    {
+      "bookmark_id": "e-deleted",
+      "saved_link": "https://links.example.test/go/deleted",
+      "deleted": true,
+      "late_fetched_completion": {
+        "resolved_destination": "https://pages.example.test/articles/deleted",
+        "title": "Late title",
+        "description": "Late description"
+      }
+    }
+  ],
+  "expected": {
+    "a-personal": {
+      "display_description_source": "user",
+      "visible_sources": ["saved_link", "resolved_destination", "publisher_canonical_url", "user_description", "fetched_description"]
+    },
+    "b-automatic": {
+      "display_title_source": "fetched",
+      "display_description_source": "fetched",
+      "visible_sources": ["saved_link", "resolved_destination", "fetched_title", "fetched_description"]
+    },
+    "c-archive-fallback": {
+      "display_description_source": "archive",
+      "visible_sources": ["saved_link", "archive_snapshot", "archive_title", "archive_description"]
+    },
+    "d-pending": {
+      "visible_sources": ["saved_link"],
+      "ordinary_representation_has_private_fetch_state": false
+    },
+    "e-deleted": {
+      "published": false,
+      "searchable": false
+    },
+    "search_matches": [
+      {"term": "personal", "bookmark_id": "a-personal", "source": "user_description"},
+      {"term": "fetched", "bookmark_id": "a-personal", "source": "fetched_description"},
+      {"term": "automatic", "bookmark_id": "b-automatic", "source": "fetched_description"},
+      {"term": "archive", "bookmark_id": "c-archive-fallback", "source": "archive_description"},
+      {"term": "pages", "bookmark_id": "a-personal", "source": "resolved_destination"}
+    ]
+  }
+}
