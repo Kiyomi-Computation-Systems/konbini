@@ -175,3 +175,18 @@ claim write. A single-worker retry test cannot detect a lease ownership race.
 | Restored passing command | Pending. |
 | Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/archive.lisp= and archive tests. |
 | Reviewer | Pending. |
+
+** FL-AKB-IMP-01: replay omits source-record identity lookup
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-IMP-04 |
+| Claimed invariant | Replaying one snapshot creates no bookmark, association, metadata job, or map row. |
+| Intentional defect | Classify every record without first reading its durable source-record map entry. |
+| Negative fixture | Execute =akaibu-pinboard-import-v1= twice against one target database. |
+| Expected failure | The second execution creates a duplicate/partial result or misclassifies a mapped record as a new URL conflict. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/import.lisp= and =tests/import-test.lisp=. |
+| Reviewer | Pending. |

@@ -1,0 +1,18 @@
+#+title: Fixture Manifest: Akaibu Pinboard Import
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. Synthetic JSON only; it contains a fixed target subject, reserved-domain
+URLs, invented titles, and no copied Pinboard export or credential.
+
+| Contract ID | Evidence | Assertion |
+|-------------+----------+-----------|
+| AKB-IMP-01 | =expected= | Dry run is write-free and predicts disposition arithmetic. |
+| AKB-IMP-02 | Records 1 and 2 | Import creates canonical URLs, TP1 organization tags, and preserved UTC creation ordering. |
+| AKB-IMP-03 | Records 3 and 4 | Invalid URL and unproven live URL collision are quarantined with stable codes. |
+| AKB-IMP-04 | Replaying fixture | Durable source-record map makes the second run create no logical row or link. |
+
+Expected fixture checksum: =f0dbe6d67f834aba2c4562c44bac6dd6cc9075e05f70dad373f6e6b2f30f180d=.
