@@ -190,3 +190,18 @@ claim write. A single-worker retry test cannot detect a lease ownership race.
 | Restored passing command | Pending. |
 | Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/import.lisp= and =tests/import-test.lisp=. |
 | Reviewer | Pending. |
+
+** FL-KOS-ID-01: unassigned legacy user falls back to login-name match
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | KOS-ID-03, KOS-ID-05 |
+| Claimed invariant | Every legacy owner has an explicit Koseki subject map or a quarantine; login names never create a fallback assignment. |
+| Intentional defect | When a resolution is missing, select the first Koseki login name equal to the legacy username. |
+| Negative fixture | =akaibu-koseki-identity-v1=, where =legacy-user-002= is unassigned and a Koseki subject has the same synthetic login name. |
+| Expected failure | The defective importer assigns =legacy-bookmark-002= instead of recording =missing_approved_resolution= and =unresolved_legacy_owner= quarantines. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/migrations.lisp=, =src/auth.lisp=, and account/token tests; ADR 0004. |
+| Reviewer | Pending. |

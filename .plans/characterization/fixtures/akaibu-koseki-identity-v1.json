@@ -1,0 +1,26 @@
+{
+  "fixture_id": "akaibu-koseki-identity-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "Akaibu account ownership reconciliation and credential retirement",
+  "source_snapshot": "synthetic-akaibu-identity-snapshot",
+  "source_users": [
+    {"legacy_user_id": "legacy-user-001", "login_name": "synthetic-alpha", "password_hash_present": true, "api_token_count": 2},
+    {"legacy_user_id": "legacy-user-002", "login_name": "synthetic-beta", "password_hash_present": true, "api_token_count": 0},
+    {"legacy_user_id": "legacy-user-003", "login_name": "synthetic-gamma", "password_hash_present": false, "api_token_count": 1}
+  ],
+  "approved_resolutions": [
+    {"legacy_user_id": "legacy-user-001", "action": "create", "subject_id": "0195c0f1-0000-7000-8000-000000000001"},
+    {"legacy_user_id": "legacy-user-003", "action": "match", "subject_id": "0195c0f1-0000-7000-8000-000000000001"}
+  ],
+  "dependent_bookmark_owners": [
+    {"legacy_bookmark_id": "legacy-bookmark-001", "legacy_owner_id": "legacy-user-001"},
+    {"legacy_bookmark_id": "legacy-bookmark-002", "legacy_owner_id": "legacy-user-002"},
+    {"legacy_bookmark_id": "legacy-bookmark-003", "legacy_owner_id": "legacy-user-003"}
+  ],
+  "expected": {
+    "account_map": {"observed": 3, "accepted": 1, "created": 1, "matched": 0, "merged": 0, "skipped": 0, "quarantined": 2, "rejected": 0, "reason_codes": ["missing_approved_resolution", "target_subject_already_assigned"]},
+    "credentials": {"observed": 5, "accepted": 0, "created": 0, "matched": 0, "merged": 0, "skipped": 5, "quarantined": 0, "rejected": 0, "reason_codes": ["credential_reissue_required"]},
+    "bookmark_owners": {"observed": 3, "accepted": 1, "created": 0, "matched": 1, "merged": 0, "skipped": 0, "quarantined": 2, "rejected": 0, "reason_codes": ["unresolved_legacy_owner"]}
+  }
+}

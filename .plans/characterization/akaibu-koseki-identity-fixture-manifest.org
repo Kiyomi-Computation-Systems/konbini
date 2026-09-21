@@ -1,0 +1,20 @@
+#+title: Fixture Manifest: Akaibu to Koseki Identity Reconciliation
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This is synthetic evidence only: all login names, source IDs, and UUIDs
+are invented. The fixture records credential *presence and count* but contains no
+password hash, token hash, raw token, ciphertext, or secret-reference value.
+
+| Contract ID | Evidence | Assertion |
+|-------------+----------+-----------|
+| KOS-ID-01 | =expected.account_map= | Dry run is write-free and account-map arithmetic reconciles. |
+| KOS-ID-02 | User 001 | An approved create resolution produces exactly one opaque subject assignment. |
+| KOS-ID-03 | Users 002 and 003 | Missing resolution and duplicate target subject are quarantined, never guessed from login name. |
+| KOS-ID-04 | =expected.credentials= | Every legacy credential artifact is skipped for reissue and no value enters target storage or reporting. |
+| KOS-ID-05 | Dependent owner rows | Each bookmark owner is resolvable to one subject or quarantined before Akaibu row import. |
+
+Expected fixture checksum: =0a22d780083b928e8e6f6102c284a29f8c2775874551f16e31606ab3fa143923=.
