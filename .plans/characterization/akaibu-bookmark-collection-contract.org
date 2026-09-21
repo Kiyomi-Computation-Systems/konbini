@@ -1,0 +1,164 @@
+#+title: Characterization Contract: Akaibu Bookmark Collection and Keyset Traversal
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-20
+#+startup: overview
+
+* Status
+
+Draft. This is the fourth lower-layer Workstream 3 contract and is intentionally
+stacked on the organization-tag contract. It defines ordinary live bookmark
+collection traversal. It is separate from the snapshot delta protocol and has a
+pending watched failure in =failure-ledger.org=.
+
+* Scope
+
+The collection operation returns only live bookmarks belonging to one opaque
+Koseki subject. It retains the predecessor's useful newest-first collection
+behavior while replacing raw identifier cursors with the opaque, context-bound
+keyset cursors required by ADR 0003.
+
+It covers:
+
+- deterministic ordering of a subject's live bookmarks;
+- opaque keyset traversal with no offset-shift duplicates;
+- TP1 organization-tag filters with AND semantics; and
+- subject, operation, sort, filter, and limit-policy cursor binding.
+
+It does not define text search, created-time range filters, bookmark summary
+fields, OpenAPI schemas, ETags, or delta snapshots. Search has separate AK-06
+evidence, while snapshot synchronization is governed by the lifecycle and delta
+contract.
+
+* Domain operation and query context
+
+The lower-layer operation is conceptually:
+
+#+begin_example
+list-live-bookmarks(subject-id, organization-tag-set, page-cursor?, limit)
+  -> bookmark-page(items, next-cursor?)
+   | invalid-bookmark-cursor
+#+end_example
+
+=organization-tag-set= is a deduplicated, canonically sorted collection of TP1
+=organization= names. The adapter parses generic =organization/name= query
+tokens and rejects unsupported tag kinds before invoking the operation. The
+repository selects by =subject-id= and live state before joining associations.
+A foreign subject's bookmark is indistinguishable from a missing one because it
+cannot enter the collection in the first place.
+
+Every requested tag has AND semantics: an item must have all requested values.
+An empty tag set matches every live bookmark in the subject's collection. A
+deleted bookmark is absent even if its retained associations match. Repeating a
+canonical value does not add a predicate or affect a cursor's identity.
+
+* Ordering and keyset position
+
+The collection sort is fixed as:
+
+#+begin_example
+(created-at DESC, bookmark-id DESC)
+#+end_example
+
+=created-at= is immutable. =bookmark-id= is the UUIDv7 unique tie-breaker, so
+fixtures and imports with equal timestamps still have a deterministic order.
+The order is deliberately based on the domain creation timestamp rather than
+the predecessor's incidental lexical-ID ordering: imports may preserve an older
+creation time while assigning a new target UUIDv7.
+
+For a later page, the repository selects a key strictly after the last emitted
+key in this descending order:
+
+#+begin_example
+(created-at, bookmark-id) < (last-created-at, last-bookmark-id)
+#+end_example
+
+This is a live collection, not a snapshot. An item created after the first page
+may sort before the cursor and is found by a later fresh traversal; it is not
+inserted into the current traversal. An item deleted between pages may be absent
+from a later page. Such changes must not cause an already emitted item to repeat
+because the keyset predicate, not an offset, determines position.
+
+* Cursor and limits
+
+Limits use the ADR 0003 collection policy: default =50=, minimum =1=, maximum
+=100=, with invalid or out-of-range values rejected rather than silently
+clamped. The cursor is server-issued, opaque, versioned, and integrity-protected.
+It binds at least:
+
+- authenticated subject;
+- Akaibu collection operation and its version;
+- the fixed =created-at DESC, bookmark-id DESC= sort;
+- the canonically sorted TP1 organization-tag filter set;
+- the applicable limit-policy version; and
+- the last emitted key.
+
+A cursor used with a different subject, operation, sort, canonical filter set,
+or policy version is invalid. Tampering, expiry, and context mismatches return
+the typed local =invalid_bookmark_cursor= outcome without decoded cursor detail.
+The external Problem Details mapping is adapter work. The cursor never exposes
+the subject ID, database ordering values, an internal service name, or SQL.
+
+* Fixture-derived collection views
+
+The synthetic fixture declares the following collection results. The tombstone
+is intentionally absent from every view.
+
+| Subject | Organization filter | Ordered live bookmarks |
+|---------+---------------------+------------------------|
+| =subject-a= | none | =a-page=, =a-recreated=, =a-existing= |
+| =subject-a= | =common-lisp= | =a-recreated=, =a-existing= |
+| =subject-a= | =to-read= | =a-page=, =a-existing= |
+| =subject-b= | =common-lisp= | =b-equivalent= |
+
+At a limit of two, subject A's unfiltered first page is =a-page= then
+=a-recreated=; its second page is =a-existing=. A cursor issued from the
+=common-lisp= view must not be reusable with the =to-read= filter, even though
+both filters include =a-existing=.
+
+* Test contract plan
+
+| ID | Layer | Assertion | Fixture or synthetic extension |
+|----+-------+-----------+--------------------------------|
+| AKB-COL-01 | Repository | An unfiltered subject-A collection has exactly the three declared live rows, in order; it excludes =a-tombstone= and =b-equivalent=. | Fixture unfiltered view |
+| AKB-COL-02 | Repository | Limit-two keyset traversal returns each subject-A row once, then terminates. | Fixture unfiltered view |
+| AKB-COL-03 | Repository | Canonical organization filters have AND semantics, deduplicate equivalent values, and exclude tombstoned and foreign rows. | Fixture filter views |
+| AKB-COL-04 | Pure/adapter later | A cursor binds its canonical filter set, subject, operation, and policy version; mismatches are =invalid_bookmark_cursor=. | A =common-lisp= cursor reused for =to-read= |
+| AKB-COL-05 | Repository | A synthetic insert or deletion after page one cannot repeat a previously emitted item. | Deterministic live-write extension |
+
+Tests must assert both sides of the owner boundary: =subject-a= cannot receive
+=b-equivalent=, and =subject-b= receives its own equivalent normalized URL. A
+one-subject success case would not detect an accidentally global collection.
+
+* Watched failure requirement
+
+The first intentional defect omits the canonical organization-tag filter set
+from the cursor's authenticated context. A valid =common-lisp= cursor is then
+accepted with a =to-read= request, violating AKB-COL-04. The pending entry
+=FL-AKB-COL-01= requires a watched failing run before the cursor binding is
+considered complete. A test that only checks cursor tampering cannot detect this
+context-confusion defect.
+
+* Provenance and redesign boundary
+
+| Source evidence at Akaibu commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/bookmarks.lisp=: =list-bookmarks= and =tests/bookmarks-test.lisp=: =list-bookmarks-orders-filters-and-paginates= | Retain owner-scoped live listing, tag AND filtering, and newest-first traversal. |
+| =tests/bookmarks-test.lisp=: =list-bookmarks-filters-by-created-at-half-open-range= | Time filtering is evidence retained for later collection-filter work, not selected here. |
+| =src/tags.lisp= and =tests/tags-test.lisp= | Retain subject-local association lookup; use TP1 instead of predecessor tag parsing. |
+
+The predecessor's raw UUID cursor, ID-only ordering, offset-like handler shape,
+and untyped bare =tag= query are not target behavior. Target cursors are opaque
+and context-bound; target tag queries are typed TP1 values; target ordering uses
+immutable creation time plus UUIDv7.
+
+* Acceptance gate
+
+Before acceptance:
+
+1. Review =created-at DESC, bookmark-id DESC= as the collection's fixed sort.
+2. Add the repository and cursor tests with the fixture's declared collection
+   views and a deterministic concurrent-write extension.
+3. Demonstrate FL-AKB-COL-01 failing under the filter-unbound cursor defect,
+   then passing after context binding is restored.
+4. Define the public collection representation and its OpenAPI fragment without
+   exposing the keyset values or an untyped tag filter.

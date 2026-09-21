@@ -73,6 +73,10 @@ The expected delta events declare the fixed service-local sequences =101=,
 snapshot keyset contract. The public cursor remains opaque, integrity-protected,
 and separately specified by the lifecycle and delta contract.
 
+The =expected_collections= entries declare live, =created_desc= views for both
+subjects and their organization-tag filters. They are the cursor-collection
+oracle; =a-tombstone= appears in none of them.
+
 ** Tags and associations
 
 All three entries are TP1 =organization= values. =subject-a= has =to-read= and
@@ -90,16 +94,17 @@ All three entries are TP1 =organization= values. =subject-a= has =to-read= and
 | AKB-C-02 | =a-existing= and its negative create operation | A same-subject alias normalizes to the live key and conflicts. |
 | AKB-C-03 | =a-existing= and =b-equivalent= | The same normalized key is independent across subjects. |
 | AKB-C-04 | =a-tombstone= then =a-recreated= | Delete is soft, the tombstone is emitted once as deleted, and recreation receives a new ID. |
-| AKB-C-05 | Three live subject-A rows | Page traversal returns every live subject-A row once, in the contract's declared order. |
+| AKB-C-05 | Declared live collection views | Page traversal returns every live subject-A row once in =created_at DESC, id DESC= order, and binds its canonical tag filter. |
 | AKB-C-06 | Subject-A tag collision rows | A TP1 organization-tag rename merges and deduplicates local associations atomically. |
 
 The first exact pure and repository contract is now
 =akaibu-bookmark-url-contract.org=. The separate
 =akaibu-bookmark-lifecycle-and-delta-contract.org= assigns the fixture's delta
 order, lifecycle, snapshot boundary, and opaque checkpoint semantics. Tag
-renaming is assigned by =akaibu-organization-tag-contract.org=. Required
-watched failures are recorded as pending in =failure-ledger.org= until an
-executable target test harness exists.
+renaming is assigned by =akaibu-organization-tag-contract.org=.
+=akaibu-bookmark-collection-contract.org= assigns the ordinary live collection
+order and cursor context. Required watched failures are recorded as pending in
+=failure-ledger.org= until an executable target test harness exists.
 
 * Counts, checksum, and table disposition
 
@@ -121,7 +126,7 @@ fixture bytes, so a reviewer can detect an unreviewed data change.
 | =schema_migrations= and indexes | 0 committed | N/A: runtime/schema-owned | A target test database owns its own migration bookkeeping. |
 
 Expected fixture checksum:
-=28acee1f1e8158682d6dcecb147f83f648281cf6fd299066a9fc5252937e4abc=.
+=1f1d9f2b9e1647cafa368bc18ec81fcb1b815e1e32bd6aadc96c0743ab976b7e=.
 
 * Privacy and review
 
