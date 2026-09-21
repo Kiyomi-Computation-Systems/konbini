@@ -153,6 +153,32 @@
       }
     ]
   },
+  "expected_collections": [
+    {
+      "subject": "subject-a",
+      "organization_tags": [],
+      "sort": "created_desc",
+      "bookmarks": ["a-page", "a-recreated", "a-existing"]
+    },
+    {
+      "subject": "subject-a",
+      "organization_tags": ["common-lisp"],
+      "sort": "created_desc",
+      "bookmarks": ["a-recreated", "a-existing"]
+    },
+    {
+      "subject": "subject-a",
+      "organization_tags": ["to-read"],
+      "sort": "created_desc",
+      "bookmarks": ["a-page", "a-existing"]
+    },
+    {
+      "subject": "subject-b",
+      "organization_tags": ["common-lisp"],
+      "sort": "created_desc",
+      "bookmarks": ["b-equivalent"]
+    }
+  ],
   "negative_operations": [
     {
       "operation": "create",
