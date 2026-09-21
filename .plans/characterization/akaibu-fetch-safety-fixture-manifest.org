@@ -1,0 +1,19 @@
+#+title: Fixture Manifest: Akaibu Outbound Fetch Safety
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-21
+#+startup: overview
+
+* Status
+
+Draft. This is a synthetic fake-resolver/fake-transport fixture with reserved
+documentation addresses. It makes no network request and contains no URL from a
+predecessor database.
+
+| Contract ID | Fixture case | Required assertion |
+|-------------+--------------+--------------------|
+| AKB-FETCH-01 | =private-ip= | Private, loopback, link-local, ULA, multicast, and unparseable addresses fail closed. |
+| AKB-FETCH-02 | =redirect-private= | Every redirect is independently parsed, resolved, validated, and budgeted. |
+| AKB-FETCH-03 | =oversize=, =timeout= | Size and deadline failures release transport resources and return typed outcomes. |
+
+Expected fixture checksum:
+=8403e41c5d1cdd69f63ca9fb4766f6cf5a28b520f165bce50a317ad16d7bc4af=.

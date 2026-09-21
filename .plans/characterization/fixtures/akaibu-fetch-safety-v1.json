@@ -1,0 +1,13 @@
+{
+  "fixture_id": "akaibu-fetch-safety-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "Akaibu outbound metadata-fetch safety",
+  "cases": [
+    {"handle": "public", "url": "https://public.example.test/page", "resolved_ips": ["203.0.113.10"], "expected": "permitted"},
+    {"handle": "private-ip", "url": "http://169.254.169.254/latest/meta-data", "resolved_ips": ["169.254.169.254"], "expected": "blocked"},
+    {"handle": "redirect-private", "url": "https://public.example.test/start", "redirect_to": "https://internal.example.test/secret", "resolved_ips": ["203.0.113.10"], "redirect_ips": ["10.0.0.8"], "expected": "blocked"},
+    {"handle": "oversize", "url": "https://public.example.test/large", "resolved_ips": ["203.0.113.10"], "body_bytes": "over-limit", "expected": "oversize"},
+    {"handle": "timeout", "url": "https://public.example.test/stall", "resolved_ips": ["203.0.113.10"], "transport": "deadline-exceeded", "expected": "timeout"}
+  ]
+}
