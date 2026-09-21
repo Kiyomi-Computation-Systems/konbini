@@ -127,3 +127,21 @@ the revision check from the write.
 The test intentionally makes the derived table stale. A deletion path that only
 removes the matching index row proves ordinary cleanup, not the non-disclosure
 guarantee when derived state is delayed, corrupted, or awaiting rebuild.
+
+** FL-AKB-META-01: split metadata-job claim leases one attempt twice
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-META-02 |
+| Claimed invariant | Concurrent workers receive at most one lease for one due bookmark attempt. |
+| Intentional defect | Select a due job, then update it without a state, due-time, and lease predicate. |
+| Negative fixture | Two synchronized workers claim the due =a-pending= job. |
+| Expected failure | Both workers report a lease for =a-pending= instead of exactly one claim succeeding. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/metadata.lisp= and =tests/fetcher-test.lisp=. |
+| Reviewer | Pending. |
+
+The test must synchronize after candidate selection and before the conditional
+claim write. A single-worker retry test cannot detect a lease ownership race.
