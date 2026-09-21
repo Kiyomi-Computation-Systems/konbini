@@ -68,9 +68,10 @@ values a target fixture constructor supplies as the request subject.
 | =a-page= | =subject-a= | live | Third live subject-A row; makes pagination traversal observable. |
 
 The timestamps are UTC and contain no ties among =subject-a='s delta changes.
-The expected delta order is by increasing =changed_at= as declared in the JSON
-fixture. This declares the data needed to test a future cursor contract; it does
-not decide the cursor encoding or tie-break rule before that contract exists.
+The expected delta events declare the fixed service-local sequences =101=,
+=103=, =104=, and =105=; this ordering key, not timestamp rendering, drives the
+snapshot keyset contract. The public cursor remains opaque, integrity-protected,
+and separately specified by the lifecycle and delta contract.
 
 ** Tags and associations
 
@@ -93,9 +94,10 @@ All three entries are TP1 =organization= values. =subject-a= has =to-read= and
 | AKB-C-06 | Subject-A tag collision rows | A TP1 organization-tag rename merges and deduplicates local associations atomically. |
 
 The first exact pure and repository contract is now
-=akaibu-bookmark-url-contract.org=. It fixes URL canonicalization and the
-subject-scoped live-key claim only; pagination, delta cursor semantics, and tag
-renaming remain separate contracts. Its required watched failure is recorded as
+=akaibu-bookmark-url-contract.org=. The separate
+=akaibu-bookmark-lifecycle-and-delta-contract.org= assigns the fixture's delta
+order, lifecycle, snapshot boundary, and opaque checkpoint semantics. Tag
+renaming remains a later contract. Required watched failures are recorded as
 pending in =failure-ledger.org= until an executable target test harness exists.
 
 * Counts, checksum, and table disposition
@@ -118,7 +120,7 @@ fixture bytes, so a reviewer can detect an unreviewed data change.
 | =schema_migrations= and indexes | 0 committed | N/A: runtime/schema-owned | A target test database owns its own migration bookkeeping. |
 
 Expected fixture checksum:
-=78e66e1dcb488baa7e34f11c5670d9de626e022bd3e1ed5fb782811033f7867a=.
+=28acee1f1e8158682d6dcecb147f83f648281cf6fd299066a9fc5252937e4abc=.
 
 * Privacy and review
 

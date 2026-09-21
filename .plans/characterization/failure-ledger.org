@@ -31,3 +31,22 @@ The future test must use only the synthetic fixture and a target test database.
 It must not open, alter, or rely on a predecessor database. When a target test
 system exists, replace the pending fields with the command output evidence and
 retain the defect description so the check remains auditable.
+
+** FL-AKB-DELTA-01: deletion classified after modification
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-DELTA-01, AKB-DELTA-02 |
+| Claimed invariant | The terminal deletion in a delta interval appears once as =deleted= and never as =modified=. |
+| Intentional defect | Classify an in-window update before checking the terminal deletion. |
+| Negative fixture | A synthetic subject-A create-edit-delete sequence, plus the fixture's =a-tombstone= shape. |
+| Expected failure | The defective classifier emits =modified= or omits the deletion; the assertion for one =deleted= event fails. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/core/delta.lisp= and =tests/core-delta-test.lisp=. |
+| Reviewer | Pending. |
+
+The eventual proof also exercises snapshot paging and subject binding, but this
+entry deliberately isolates deletion precedence. A passing test that only sees
+a deletion with no earlier in-window mutation cannot detect the declared defect.
