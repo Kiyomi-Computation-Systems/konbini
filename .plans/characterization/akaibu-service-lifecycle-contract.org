@@ -1,0 +1,176 @@
+#+title: Characterization Contract: Akaibu Service Lifecycle and Fetcher Ownership
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-24
+#+startup: overview
+
+* Status
+
+Draft. This resolves AK-14, =Package-global fetcher and service ownership=. It
+applies ADR 0007's lifecycle protocol to Akaibu and establishes the ownership
+boundary that AK-15 will use for request-pool saturation and readiness checks.
+
+* Scope and boundary
+
+An Akaibu service is an explicit, single-use runtime value. It owns its request
+pool, bootstrap resources, service-local clients and caches, metadata-fetcher
+supervisor, every fetcher generation, each fetcher's dedicated database
+connection, cancellation cells, and safe lifecycle observations. None of those
+objects is a package-global owner or is shared with another service instance.
+
+This contract governs construction, preflight, start, partial-start cleanup,
+worker initial readiness, drain, stop, and reconstruction. It does not select
+the request-pool checkout bound, public health response, metadata-job state
+machine, fetch transport policy, or restart budget. Those remain respectively
+AK-15, ADR 0007, the metadata-fetch work-state contract, the fetch-safety
+contract, and the service worker declaration.
+
+The service receives validated configuration and explicit imperative
+dependencies: a pool factory, a bootstrap-connection factory, factories for
+its local clients/caches and metadata worker/supervisor, a monotonic clock, and
+a safe observation sink. Factories are test seams, not service locators. The
+domain core receives neither a service value nor mutable runtime handles.
+
+* Lifecycle protocol
+
+The target specializes the ADR 0007 operations below. A wait takes the
+application's remaining absolute monotonic deadline; an operation returns a
+typed report or signals a stable lifecycle condition.
+
+| Operation | Akaibu requirement |
+|-----------+--------------------|
+| =make-akaibu-service= | Holds validated configuration and explicit dependencies, enters =:constructed=, and performs no I/O, pool checkout, worker creation, migration, or thread start. |
+| =preflight-akaibu-service= | Uses a temporary bootstrap connection only for bounded, non-mutating store availability, migration-history, and local-configuration checks; it closes that connection before returning. |
+| =start-akaibu-service= | Acquires Akaibu runtime resources in the stated order and returns =:running= only after the metadata fetcher reports its initial state. |
+| =akaibu-service-health= | Returns an instance-local safe observation from current state and bounded local checks; it neither starts work nor calls an external provider. |
+| =drain-akaibu-service= | Refuses new service work, prevents a new metadata claim, and requests cooperative cancellation from every owned worker. |
+| =stop-akaibu-service= | Stops and releases the instance's resources by the remaining deadline. It is idempotent and valid after a partial start. |
+
+The service follows ADR 0007's =:constructed=, =:starting=, =:running=,
+=:draining=, =:stopping=, =:failed=, and =:stopped= states. Start is valid
+only from =:constructed=. A failed or stopped instance is never restarted:
+reconstruction means a new call to =make-akaibu-service= with fresh
+dependencies and a fresh generation namespace.
+
+* Ownership and startup ordering
+
+=make-akaibu-service= establishes identity and dependencies only. A test can
+construct any number of values without creating a database handle, thread,
+socket, cache entry, or worker cancellation cell.
+
+=preflight-akaibu-service= opens at most its temporary bootstrap resource. It
+must close that resource on success, failure, deadline, and unwinding. A
+preflight failure leaves the value failed and eligible only for drain/stop; it
+must not have allocated a request pool or metadata worker.
+
+After a successful preflight, start acquires resources in this exact order:
+
+1. create and verify the Akaibu request pool;
+2. create service-local clients and caches;
+3. allocate a fresh metadata-fetcher generation with its own cancellation cell;
+4. open that generation's dedicated worker connection;
+5. start the worker and its service-owned supervisor; and
+6. receive the fetcher's initial safe state report.
+
+The worker's connection is never checked out from the request pool. The
+metadata fetcher is readiness-critical: a returned successful start proves
+that its first report was received and neither a worker crash nor a stalled
+initialization was silently accepted. The report may be a ready, empty-queue,
+or safe failure/degradation observation as selected by the worker contract, but
+it must be current and let ADR 0007 determine application readiness. An
+application does not bind its listener until the service has completed this
+start protocol.
+
+Every runtime handle carries its owning service-instance identifier and, for
+workers, its generation identifier. A supervisor observes only workers it
+created. It may restart one of those workers under the declared policy, but a
+replacement uses a new cancellation cell and cannot make an older generation
+resume. A service's health observation must identify component kinds and safe
+states without returning service names, URLs, database paths, subjects, raw
+conditions, or another service's observations.
+
+* Partial start, drain, and stop
+
+Start records each successfully acquired handle before acquiring the next one.
+If any later acquisition, worker start, initial report, or deadline fails, the
+service records a safe failed report, admits no service work, and releases the
+recorded handles in reverse order:
+
+1. request cancellation, inhibit replacement, and stop the started supervisor;
+2. join the started worker after no replacement can be launched;
+3. close its dedicated worker connection only after that worker has exited;
+4. close local clients and caches; and
+5. close the request pool.
+
+An unstarted worker has no join or connection-close action. A failed initial
+report after a worker starts still requires cancellation, supervisor stop, worker
+join, dedicated connection close, and then reverse cleanup. Cleanup attempts
+every recorded resource even when an earlier close reports a condition. A result
+records
+complete release or only safe resource kinds and reason codes; it never
+pretends a live worker or connection was closed.
+
+Drain first closes the service's work-admission and metadata-claim gates, then
+requests cancellation and inhibits worker replacement. Stop stops the supervisor,
+then waits only to the supplied remaining deadline for worker exit. It must not
+close a dedicated SQLite connection beneath a live worker or a request
+connection beneath an admitted request. After worker exit, it releases the
+dedicated connection, local clients/caches, and pool in reverse startup order. A
+deadline that leaves a worker alive records an incomplete stop and lets the
+application exit nonzero under ADR 0007; it does not force thread termination,
+reuse the instance, or start a replacement generation.
+
+Repeated drain or stop requests are harmless. Each resource's release action
+happens at most once, even after a partial start or a repeated signal. Stopping
+instance A must not cancel, join, close, drain, mutate observations for, or
+otherwise affect instance B.
+
+* Fixture and characterization tests
+
+=akaibu-service-lifecycle-v1= is a synthetic lifecycle schedule with two
+successfully running instances, one deliberate partial-start failure, a repeated
+stop, and reconstruction. It uses fake resource factories and opaque IDs only;
+it has no predecessor database, URL, credential, HTTP response, thread, or
+socket.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| AKB-LIFE-01 | Construction | Constructing service values invokes no pool, bootstrap, client/cache, connection, worker, or supervisor factory. |
+| AKB-LIFE-02 | Lifecycle integration | Preflight closes its temporary bootstrap connection on success and failure, without allocating a request pool or worker. |
+| AKB-LIFE-03 | Lifecycle integration | Two running instances own distinct pool, client/cache, cancellation, worker-generation, supervisor, and dedicated-connection handles. |
+| AKB-LIFE-04 | Lifecycle integration | A configured start failure after local clients/caches exist and before worker connection success releases only its own recorded resources in reverse order, once. |
+| AKB-LIFE-05 | Lifecycle integration | A successful start waits for the readiness-critical fetcher's initial report and assigns that worker a dedicated, non-pool connection. |
+| AKB-LIFE-06 | Lifecycle integration | Draining then stopping A twice closes A's handles at most once while B remains running and its handles remain untouched. |
+| AKB-LIFE-07 | Lifecycle integration | A reconstructed service is a fresh value with a new instance ID, pool, cancellation cell, worker generation, supervisor, and worker connection; stopped or failed values cannot restart. |
+
+The target harness uses deterministic fake factories that record acquisition,
+close, cancellation, join, and initial-report events. It must assert both sides
+of each isolation property: that the target instance was released as required
+and that its sibling was not released, cancelled, or made unready. A test that
+only counts all closes could pass while closing the wrong service's resource.
+
+* Watched failure and acceptance
+
+The first intentional defect retains one package-global fetcher/supervisor slot.
+Start A, then B, so B overwrites that slot; stopping A now cancels or closes B
+while A leaks or remains running. AKB-LIFE-02 and AKB-LIFE-05 must fail under
+that defect. =FL-AKB-LIFE-01= records the required observed command and
+restored passing command once a target test harness exists.
+
+Acceptance requires tests for side-effect-free construction, preflight cleanup,
+partial-start reverse cleanup, readiness-critical initial reporting, dedicated
+worker connections, sibling isolation, repeated stop, and reconstruction. The
+tests must be observed failing under the recorded global-owner defect before the
+contract is considered complete.
+
+* Provenance and redesign boundary
+
+| Source evidence at Akaibu commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/fetcher.lisp=: metadata fetcher setup, dedicated SQLite connection, and bounded stop | Retain dedicated worker connection and bounded/idempotent stop; make all handles service-instance-owned. |
+| =src/main.lisp=: fetcher supervision and process startup | Retain supervised worker intent; replace package-global fetcher ownership with an explicit service value. |
+| =src/http.lisp= and =src/http-fetcher.lisp=: liveness, readiness, and fetcher status | Retain separable safe observations; route public health aggregation through the application under ADR 0007. |
+| =tests/fetcher-test.lisp= and graceful-shutdown coverage | Retain startup/stop scrutiny; add two-instance, partial-failure, and reconstruction proofs. |
+
+The predecessor's package-global fetcher handle, process-scoped cancellation
+state, implicit service construction, and any stop path that can act on a later
+instance are not target behavior.

@@ -250,3 +250,22 @@ claim write. A single-worker retry test cannot detect a lease ownership race.
 | Restored passing command | Pending. |
 | Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118= OpenAPI/HTTP evidence, =route-inventory.tsv=, and ADRs 0003 and 0008. |
 | Reviewer | Pending. |
+
+** FL-AKB-LIFE-01: a package-global fetcher slot crosses service boundaries
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-LIFE-03, AKB-LIFE-06 |
+| Claimed invariant | Each Akaibu service owns independent fetcher/supervisor, cancellation, worker connection, and close path; stopping A cannot affect B. |
+| Intentional defect | Retain one package-global fetcher or supervisor slot that each successful start overwrites. |
+| Negative fixture | =akaibu-service-lifecycle-v1=: start =akaibu-a=, start =akaibu-b=, then drain and stop =akaibu-a= twice. |
+| Expected failure | Draining or stopping A cancels, joins, or closes B's current global worker while A remains live or leaks a handle; B is no longer running although A's lifecycle must leave it untouched. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/fetcher.lisp=, =src/main.lisp=, and =tests/fetcher-test.lisp=; ADR 0007. |
+| Reviewer | Pending. |
+
+The eventual test must assert both that A's handles close exactly once and that
+B has zero cancellation, join, and close events. A global close count alone can
+pass when the implementation closes the wrong service's worker.

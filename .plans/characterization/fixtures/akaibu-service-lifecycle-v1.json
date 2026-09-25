@@ -1,0 +1,221 @@
+{
+  "fixture_id": "akaibu-service-lifecycle-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "Akaibu service lifecycle and fetcher ownership",
+  "clock": {"kind": "fake-monotonic", "origin_ms": 0},
+  "service_instances": [
+    {
+      "handle": "akaibu-a",
+      "instance_id": "service-a",
+      "start_outcome": "running",
+      "preflight_resource": "bootstrap-a",
+      "resources": {
+        "pool": "pool-a",
+        "cache": "cache-a",
+        "cancellation": "cancel-a-generation-1",
+        "worker_connection": "worker-connection-a-generation-1",
+        "worker_generation": "fetcher-a-generation-1",
+        "supervisor": "supervisor-a"
+      },
+      "initial_report": "fetcher-a-ready"
+    },
+    {
+      "handle": "akaibu-b",
+      "instance_id": "service-b",
+      "start_outcome": "running",
+      "preflight_resource": "bootstrap-b",
+      "resources": {
+        "pool": "pool-b",
+        "cache": "cache-b",
+        "cancellation": "cancel-b-generation-1",
+        "worker_connection": "worker-connection-b-generation-1",
+        "worker_generation": "fetcher-b-generation-1",
+        "supervisor": "supervisor-b"
+      },
+      "initial_report": "fetcher-b-empty-queue"
+    },
+    {
+      "handle": "akaibu-failing",
+      "instance_id": "service-failing",
+      "start_outcome": "fails-at-worker-connection",
+      "preflight_resource": "bootstrap-failing",
+      "resources": {
+        "pool": "pool-failing",
+        "cache": "cache-failing",
+        "cancellation": "cancel-failing-generation-1",
+        "worker_generation": "fetcher-failing-generation-1"
+      }
+    },
+    {
+      "handle": "akaibu-preflight-failing",
+      "instance_id": "service-preflight-failing",
+      "preflight_outcome": "fails-availability-check",
+      "preflight_resource": "bootstrap-preflight-failing"
+    },
+    {
+      "handle": "akaibu-a-reconstructed",
+      "instance_id": "service-a-reconstructed",
+      "start_outcome": "running",
+      "preflight_resource": "bootstrap-a-reconstructed",
+      "resources": {
+        "pool": "pool-a-reconstructed",
+        "cache": "cache-a-reconstructed",
+        "cancellation": "cancel-a-generation-2",
+        "worker_connection": "worker-connection-a-generation-2",
+        "worker_generation": "fetcher-a-generation-2",
+        "supervisor": "supervisor-a-reconstructed"
+      },
+      "initial_report": "fetcher-a-reconstructed-ready"
+    }
+  ],
+  "schedule": [
+    {
+      "step": 1,
+      "operation": "construct",
+      "instances": [
+        "akaibu-a",
+        "akaibu-b",
+        "akaibu-failing",
+        "akaibu-preflight-failing"
+      ],
+      "expected_factory_calls": 0
+    },
+    {
+      "step": 2,
+      "operation": "preflight",
+      "instances": [
+        "akaibu-a",
+        "akaibu-b",
+        "akaibu-failing",
+        "akaibu-preflight-failing"
+      ],
+      "expected_states_after": {
+        "akaibu-a": "constructed",
+        "akaibu-b": "constructed",
+        "akaibu-failing": "constructed",
+        "akaibu-preflight-failing": "failed"
+      },
+      "expected_event_order": [
+        "bootstrap-a:opened",
+        "bootstrap-a:closed",
+        "bootstrap-b:opened",
+        "bootstrap-b:closed",
+        "bootstrap-failing:opened",
+        "bootstrap-failing:closed",
+        "bootstrap-preflight-failing:opened",
+        "bootstrap-preflight-failing:availability-check-failed",
+        "bootstrap-preflight-failing:closed"
+      ],
+      "runtime_factory_calls": 0
+    },
+    {
+      "step": 3,
+      "operation": "start",
+      "instance": "akaibu-a",
+      "expected_state": "running",
+      "expected_event_order": [
+        "pool-a:acquired",
+        "cache-a:acquired",
+        "cancel-a-generation-1:allocated",
+        "worker-connection-a-generation-1:opened",
+        "fetcher-a-generation-1:started",
+        "supervisor-a:started",
+        "fetcher-a-ready:received"
+      ]
+    },
+    {
+      "step": 4,
+      "operation": "start",
+      "instance": "akaibu-b",
+      "expected_state": "running",
+      "expected_event_order": [
+        "pool-b:acquired",
+        "cache-b:acquired",
+        "cancel-b-generation-1:allocated",
+        "worker-connection-b-generation-1:opened",
+        "fetcher-b-generation-1:started",
+        "supervisor-b:started",
+        "fetcher-b-empty-queue:received"
+      ]
+    },
+    {
+      "step": 5,
+      "operation": "start",
+      "instance": "akaibu-failing",
+      "expected_state": "failed",
+      "expected_event_order": [
+        "pool-failing:acquired",
+        "cache-failing:acquired",
+        "cancel-failing-generation-1:allocated",
+        "worker-connection:open-failed",
+        "cache-failing:closed",
+        "pool-failing:closed"
+      ]
+    },
+    {
+      "step": 6,
+      "operation": "drain",
+      "instance": "akaibu-a",
+      "expected_state": "draining",
+      "expected_event_order": [
+        "metadata-claims-a:closed",
+        "cancel-a-generation-1:requested"
+      ],
+      "sibling_assertions": {
+        "akaibu-b": {
+          "state": "running",
+          "cancel_requests": 0,
+          "join_calls": 0,
+          "close_calls": 0
+        }
+      }
+    },
+    {
+      "step": 7,
+      "operation": "stop",
+      "instance": "akaibu-a",
+      "repeat": 2,
+      "expected_state": "stopped",
+      "expected_event_order": [
+        "supervisor-a:stopped",
+        "fetcher-a-generation-1:joined",
+        "worker-connection-a-generation-1:closed",
+        "cache-a:closed",
+        "pool-a:closed"
+      ],
+      "sibling_assertions": {
+        "akaibu-b": {
+          "state": "running",
+          "cancel_requests": 0,
+          "join_calls": 0,
+          "close_calls": 0
+        }
+      }
+    },
+    {
+      "step": 8,
+      "operation": "construct-preflight-and-start",
+      "instance": "akaibu-a-reconstructed",
+      "expected_state": "running",
+      "must_differ_from": "akaibu-a",
+      "rejected_operations": [
+        {
+          "operation": "start",
+          "instance": "akaibu-a",
+          "reason": "single-use-lifecycle-instance"
+        },
+        {
+          "operation": "start",
+          "instance": "akaibu-failing",
+          "reason": "single-use-lifecycle-instance"
+        },
+        {
+          "operation": "start",
+          "instance": "akaibu-preflight-failing",
+          "reason": "single-use-lifecycle-instance"
+        }
+      ]
+    }
+  ]
+}
