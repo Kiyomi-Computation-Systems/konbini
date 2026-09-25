@@ -152,7 +152,7 @@ only counts all closes could pass while closing the wrong service's resource.
 
 The first intentional defect retains one package-global fetcher/supervisor slot.
 Start A, then B, so B overwrites that slot; stopping A now cancels or closes B
-while A leaks or remains running. AKB-LIFE-02 and AKB-LIFE-05 must fail under
+while A leaks or remains running. AKB-LIFE-03 and AKB-LIFE-06 must fail under
 that defect. =FL-AKB-LIFE-01= records the required observed command and
 restored passing command once a target test harness exists.
 

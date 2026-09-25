@@ -1,0 +1,37 @@
+#+title: Fixture Manifest: Akaibu Request-Pool Saturation and Readiness
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-25
+#+startup: overview
+
+* Status
+
+Draft. =akaibu-pool-saturation-v1= is a synthetic AK-15 fixture. It contains
+only opaque connection/request handles, fake monotonic times, and expected
+pool/probe events. It has no database file, SQLite query text, HTTP endpoint,
+credential, source row, network activity, or wall-clock timing dependency.
+
+* Purpose
+
+The fixture makes a size-one request pool deterministically saturated. It
+distinguishes a request checkout from liveness, an immediate unready capacity
+observation from a queued readiness checkout, an idle readiness probe from a
+slow probe, and a timed-out pool from a closed one.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| AKB-POOL-01 | =request-a= holds =connection-1=; =request-b= waits | The second request expires at 100 ms with =database_pool_exhausted/timeout=. |
+| AKB-POOL-02 | =request-b= adapter result | Exhaustion becomes the generic =503 service_unavailable= problem. |
+| AKB-POOL-03 | =liveness-under-saturation= | Liveness is live with zero handler pool/probe activity while a business waiter exists. |
+| AKB-POOL-04 | =readiness-under-saturation= | Readiness is unready at 0 ms without adding a waiter or query. |
+| AKB-POOL-05 | =readiness-after-release= | One idle connection is exclusively reserved, probed, restored, and returned. |
+| AKB-POOL-06 | =slow-readiness-probe= | The probe ends at the 25 ms readiness deadline and its connection is not reused uncertainly. |
+| AKB-POOL-07 | =close-wakes-waiter= | Close wakes the waiter as =closed= and a late return disconnects. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=7067fd42a4b265ff42fef07549df4d049c462bfb61c968e6f6d67c506b82258c=.
+
+The committed data contains invented labels and times only. Content review and a
+fixture-specific privacy scan are pending until an executable target harness
+exists.
