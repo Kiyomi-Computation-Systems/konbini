@@ -1,0 +1,142 @@
+{
+  "fixture_id": "akaibu-pool-saturation-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "Akaibu request-pool saturation and readiness",
+  "clock": {"kind": "fake-monotonic", "origin_ms": 0},
+  "configuration": {
+    "pool_size": 1,
+    "checkout_timeout_ms": 100,
+    "readiness_timeout_ms": 25,
+    "application_readiness_budget_ms": 50
+  },
+  "resources": {
+    "request_connection": "connection-1",
+    "request_a": "request-a",
+    "request_b": "request-b",
+    "health_probe": "probe-a"
+  },
+  "schedule": [
+    {
+      "step": 1,
+      "operation": "request-checkout",
+      "request": "request-a",
+      "expected_event": "connection-1:leased",
+      "expected_pool": {"idle": 0, "leased": 1, "closed": false}
+    },
+    {
+      "step": 2,
+      "operation": "request-checkout",
+      "request": "request-b",
+      "starts_at_ms": 0,
+      "expected_event": "request-b:waiting",
+      "expected_pool": {"idle": 0, "leased": 1, "waiters": 1, "closed": false}
+    },
+    {
+      "step": 3,
+      "operation": "liveness",
+      "while": "connection-1-is-leased-and-request-b-is-waiting",
+      "expected_at_ms": 0,
+      "expected_public_status": 200,
+      "expected_public_body": {"status": "live"},
+      "expected_handler_side_effects": {
+        "pool_checkout_calls": 0,
+        "pool_waiters_added": 0,
+        "database_queries": 0,
+        "cache_accesses": 0,
+        "worker_lock_acquisitions": 0
+      }
+    },
+    {
+      "step": 4,
+      "operation": "readiness",
+      "while": "connection-1-is-leased-and-request-b-is-waiting",
+      "input_remaining_budget_ms": 50,
+      "expected_at_ms": 0,
+      "expected_service_reason": "pool_saturated",
+      "expected_public_status": 503,
+      "expected_public_body": {"status": "not_ready"},
+      "expected_handler_side_effects": {
+        "pool_checkout_calls": 0,
+        "pool_waiters_added": 0,
+        "database_queries": 0
+      }
+    },
+    {
+      "step": 5,
+      "operation": "advance-clock",
+      "to_ms": 100,
+      "expected_condition": {
+        "code": "database_pool_exhausted",
+        "reason": "timeout"
+      },
+      "expected_adapter_problem": {
+        "status": 503,
+        "code": "service_unavailable",
+        "forbidden_fields": ["pool_size", "wait_ms", "database_path", "service_name"]
+      },
+      "expected_pool": {"idle": 0, "leased": 1, "waiters": 0, "closed": false}
+    },
+    {
+      "step": 6,
+      "operation": "request-checkin",
+      "request": "request-a",
+      "expected_event": "connection-1:returned",
+      "expected_pool": {"idle": 1, "leased": 0, "closed": false}
+    },
+    {
+      "step": 7,
+      "operation": "readiness",
+      "input_remaining_budget_ms": 50,
+      "probe_duration_ms": 10,
+      "expected_deadline_ms": 25,
+      "expected_event_order": [
+        "connection-1:readiness-reserved",
+        "probe-a:schema-presence-succeeds",
+        "connection-1:configured-state-restored",
+        "connection-1:returned"
+      ],
+      "expected_service_reason": "ready",
+      "expected_public_status": 200,
+      "expected_public_body": {"status": "ready"}
+    },
+    {
+      "step": 8,
+      "operation": "readiness",
+      "input_remaining_budget_ms": 50,
+      "probe_duration_ms": "never-completes",
+      "expected_deadline_ms": 25,
+      "expected_event_order": [
+        "connection-1:readiness-reserved",
+        "probe-a:deadline-reached",
+        "connection-1:interrupted-or-discarded"
+      ],
+      "expected_service_reason": "database_readiness_timeout",
+      "expected_public_status": 503,
+      "expected_public_body": {"status": "not_ready"},
+      "forbidden_event": "connection-1:returned"
+    },
+    {
+      "step": 9,
+      "operation": "close-wakes-waiter",
+      "setup": {
+        "replacement_connection": "connection-2",
+        "held_by": "request-a",
+        "waiter": "request-b"
+      },
+      "expected_event_order": [
+        "pool:closed",
+        "request-b:database_pool_exhausted/closed",
+        "connection-2:late-return-disconnected"
+      ],
+      "expected_waiter_elapsed_ms": 0
+    }
+  ],
+  "negative_schedule": {
+    "intentional_defect": "readiness-uses-ordinary-blocking-request-checkout",
+    "while": "connection-1-is-leased",
+    "expected_defective_at_ms": 100,
+    "forbidden_deadline_ms": 50,
+    "forbidden_side_effect": "request-pool-waiter-created"
+  }
+}

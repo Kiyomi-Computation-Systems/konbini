@@ -269,3 +269,22 @@ claim write. A single-worker retry test cannot detect a lease ownership race.
 The eventual test must assert both that A's handles close exactly once and that
 B has zero cancellation, join, and close events. A global close count alone can
 pass when the implementation closes the wrong service's worker.
+
+** FL-AKB-POOL-01: readiness queues behind an ordinary request checkout
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-POOL-04 |
+| Claimed invariant | With no idle connection, readiness fails as =pool_saturated= without adding a request-pool waiter or running a store query. |
+| Intentional defect | Implement readiness by calling the ordinary blocking request checkout. |
+| Negative fixture | =akaibu-pool-saturation-v1=: sole connection held, request checkout timeout =100 ms=, readiness timeout =25 ms=, application budget =50 ms=. |
+| Expected failure | Readiness returns only at 100 ms and creates a request-pool waiter, exceeding both selected readiness bounds instead of returning immediately as =pool_saturated=. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/http.lisp=, =src/store.lisp=, =tests/pool-test.lisp=, and =tests/http-test.lisp=; ADRs 0005 and 0007. |
+| Reviewer | Pending. |
+
+The eventual test must record the probe's fake-clock completion time and waiter
+count. A test that only asserts a final =503= passes for the defective
+full-request-timeout path and therefore does not prove bounded readiness.

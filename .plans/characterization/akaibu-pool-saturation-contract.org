@@ -1,0 +1,186 @@
+#+title: Characterization Contract: Akaibu Request-Pool Saturation and Readiness
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-25
+#+startup: overview
+
+* Status
+
+Draft. This resolves AK-15, =Bounded pool saturation and readiness=. It applies
+the persistence rules in ADR 0005 and the public-health aggregation rules in
+ADR 0007 to the Akaibu service runtime established by the service-lifecycle
+contract.
+
+* Scope and ownership
+
+One running Akaibu service instance owns one request pool. The pool contains
+only configured, idle request connections. Each connection is leased
+exclusively to one request for one lexical scope, then returned or closed; a
+metadata fetcher, bootstrap check, migration, verifier, backup, or another
+service never borrows it. The fetcher continues to own its dedicated connection
+under =akaibu-service-lifecycle-contract.org=.
+
+This contract selects request backpressure, pool observations, service
+readiness, and the distinction between a full request pool and process
+liveness. It does not select SQLite connection setup, migration validity,
+worker lifecycle, public route paths/bodies, request admission, or retry policy
+for a domain operation. Those remain ADRs 0005, 0007, 0003, and the relevant
+service contract.
+
+* Configuration and pool operations
+
+The validated Akaibu declarations from ADR 0005 are:
+
+| Key | Validation | Default |
+|-----+------------+---------|
+| =akaibu.database.pool-size= | integer 1 through 64 | 6 |
+| =akaibu.database.checkout-timeout-ms= | integer 1 through 30000 | 10000 |
+| =akaibu.database.readiness-timeout-ms= | integer 1 through 5000 and no greater than checkout timeout | 2000 |
+
+Every wait receives an absolute monotonic deadline. A request checkout deadline
+is its start time plus =checkout-timeout-ms=. An Akaibu readiness probe uses the
+earlier of the caller's remaining application deadline and
+=readiness-timeout-ms=. It never silently inherits a request's longer checkout
+deadline. Configuration validation rejects a readiness timeout greater than the
+checkout timeout before the pool, worker, or listener is constructed.
+
+The persistence shell provides these conceptual operations:
+
+#+begin_example
+with-akaibu-request-connection(pool, request-deadline, thunk) -> values
+try-checkout-akaibu-readiness-connection(pool) -> connection | no-capacity | closed
+probe-akaibu-store(connection, readiness-deadline) -> healthy | timed-out | unavailable
+pool-observation(pool, now) -> safe observation
+#+end_example
+
+=with-akaibu-request-connection= waits only until its request deadline. On an
+open but fully leased pool it signals the stable persistence condition
+=database-pool-exhausted= with reason =timeout=. On a closed/draining pool it
+signals the same condition with reason =closed= without waiting. Its
+implementation may use a Lisp condition class named =database-pool-exhausted=;
+the underscore form is the stable condition code used in reports and tests.
+
+The lexical wrapper returns a connection exactly once with =unwind-protect=.
+When the pool closes while a connection is leased, a later return closes that
+connection rather than placing it back into the pool. Pool close wakes waiting
+checkouts so each receives =database-pool-exhausted/closed= immediately. It
+never closes a connection beneath an admitted request; lifecycle drain and stop
+ordering remain governed by ADR 0007.
+
+* Saturation, request mapping, and observations
+
+Pool saturation is ordinary backpressure, not an internal error and not an
+authorization result. A business or administration request that cannot acquire
+a request connection maps =database_pool_exhausted= to the ADR 0003 =503=
+Problem Details code =service_unavailable=. The response exposes no pool size,
+wait time, database path, service implementation name, or internal condition.
+=Retry-After= is absent unless a future operation-specific policy can provide a
+real delay; the pool does not invent one.
+
+The service records only bounded safe observations:
+
+- configured capacity, idle count, leased count, and whether the pool is closed;
+- current and cumulative bounded checkout wait values and timeout count;
+- the most recent safe failure reason (=timeout=, =closed=, or =unavailable=);
+  and
+- the monotonic time of the observation.
+
+They are service-internal data for the application health aggregator and
+operator instrumentation. Public health responses remain the fixed,
+topology-neutral bodies selected by ADR 0007.
+
+* Liveness and readiness
+
+=GET /health= is an application liveness dispatch test. While the listener can
+answer it, it returns the ADR 0007 =200= live response even when every Akaibu
+request connection is leased, the pool is closed, or a readiness check has
+failed. The handler reads application state only: it performs zero pool
+checkout, no pool wait, no database query, no cache access, no worker lock, and
+no external I/O.
+
+For an enabled running Akaibu service, a readiness evaluation proceeds as
+follows:
+
+1. Reject if the service lifecycle, migration observation, or required fetcher
+   observation is not ready.
+2. Take an atomic bounded pool observation. If the pool is closed or has no
+   idle connection, return =pool_saturated= immediately. Do not queue behind a
+   request lease, start a waiter, or run a store query.
+3. If capacity is available, atomically reserve one idle connection with
+   =try-checkout-akaibu-readiness-connection=. This is a non-queuing operation:
+   a request that wins the same race makes the probe unready rather than delaying
+   it behind that request.
+4. Probe the migrated service store through that exclusive connection, within
+   the remaining readiness deadline. The probe uses a fixed service-local
+   schema-presence query, not user data or an external provider. It finalizes
+   its statement and restores the connection's configured state before checkin.
+5. Return the connection only after the probe finishes. If a probe deadline,
+   cancellation, or persistence error leaves its connection's safety uncertain,
+   interrupt or discard it through the persistence adapter; never check an
+   uncertain connection into the request pool.
+
+The store adapter must enforce the probe deadline even though ordinary SQLite
+connections use ADR 0005's five-second busy timeout. It may temporarily lower
+the probe connection's busy limit and must restore the configured limit before a
+healthy checkin; an adapter that permits a readiness probe to run beyond its
+deadline fails this contract. A deliberately slow or unavailable probe therefore
+returns =database_readiness_timeout= or =database_unavailable= by the earlier
+deadline and makes Akaibu unready.
+
+The application gives each enabled service one shared remaining readiness
+deadline. It aggregates an Akaibu =pool_saturated=,
+=database_readiness_timeout=, or =database_unavailable= observation to the
+fixed =503 {"status":"not_ready"}= public body. The public response does not
+say which service, database, worker, or pool caused it. A saturated pool is
+therefore visible as temporary request =503= backpressure and process
+not-readiness, while liveness remains true.
+
+* Fixture and characterization tests
+
+=akaibu-pool-saturation-v1= uses a size-one fake pool, fake monotonic clock,
+fake request handlers, and fake probe adapter. It has no SQLite file, network
+listener, URL, credential, predecessor row, thread, or wall-clock sleep.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| AKB-POOL-01 | Pool | One request holds the sole connection; a second waits exactly to its configured deadline and receives =database_pool_exhausted/timeout=. |
+| AKB-POOL-02 | Adapter | The exhausted business request maps to =503 service_unavailable= with no capacity, timeout, path, or implementation disclosure. |
+| AKB-POOL-03 | Application health | With the pool full, liveness returns =200= live and performs zero pool checkout, wait, database query, cache access, and worker-lock acquisition. |
+| AKB-POOL-04 | Service and application health | With no idle connection, readiness returns =pool_saturated= without creating a pool waiter or query; application readiness returns its fixed =503= body within the shared deadline. |
+| AKB-POOL-05 | Service health | When an idle connection exists, readiness atomically reserves it, runs the bounded schema-presence probe, restores its connection state, and returns it once. |
+| AKB-POOL-06 | Service health | A probe that exceeds the smaller service/application deadline returns =database_readiness_timeout=; its connection is interrupted or discarded and never reused uncertainly. |
+| AKB-POOL-07 | Pool and lifecycle integration | Closing the pool wakes a waiting request as =closed=, and a request that returns after close disconnects rather than reinserts its connection. |
+
+The tests use barriers and the fake monotonic clock. They assert the exact
+selected deadline and event order rather than an unreliable wall-clock
+threshold. In particular, the saturated readiness test must assert both that it
+is unready and that no ordinary request checkout was queued; merely receiving a
+=503= cannot distinguish prompt backpressure from a hidden full-timeout wait.
+
+* Watched failure and acceptance
+
+The first intentional defect implements readiness by calling the ordinary
+blocking request checkout. With the fixture's sole connection held,
+=checkout-timeout-ms= at 100, =readiness-timeout-ms= at 25, and the application
+budget at 50, the defective readiness path waits until 100. AKB-POOL-04 must
+fail: it exceeds both readiness bounds and creates a request-pool waiter.
+=FL-AKB-POOL-01= records the required observed failing and restored passing
+commands once a target harness exists.
+
+Acceptance requires the size-one saturation fixture, a closing-pool wakeup
+fixture, deterministic fake-clock deadline assertions, the no-pool-liveness
+probe, the no-queue saturated-readiness probe, an idle successful readiness
+probe, and an over-deadline readiness-probe cleanup test. Each must first be
+observed failing under the recorded ordinary-checkout defect.
+
+* Provenance and redesign boundary
+
+| Source evidence at Akaibu commit =1a023a200e308bf7829beb8ce54dae9ff8dab118= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/store.lisp=: exclusive checkout, timeout condition, partial construction cleanup, close wakeup, and late-return close | Retain exclusive ownership, bounded request backpressure, and close semantics under ADR 0005's service-owned pool. |
+| =src/http.lisp=: request-pool wrapper, =/health= bypass, and =/health/ready= database check | Retain liveness without a lease; redesign readiness so it does not queue behind a saturated request connection. |
+| =tests/pool-test.lisp= and =tests/http-test.lisp= | Retain size-one saturation and liveness tests; add fake-clock deadline, no-readiness-waiter, probe-deadline, and safe public-response proofs. |
+| =AKAIBU_DB_POOL_SIZE= inventory entry | Retain the predecessor's pool-size range/default as the ADR 0005 target declaration; add explicit target checkout/readiness declarations. |
+
+The predecessor's fixed ten-second request timeout used by readiness, global
+health routing, legacy envelopes, and ordinary-pool readiness queueing are not
+target behavior.
