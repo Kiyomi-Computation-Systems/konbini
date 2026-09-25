@@ -20,9 +20,10 @@ may expose only the published enrichment projection selected by
 
 This contract selects job state and transaction boundaries. It does not define
 HTML extraction, image storage, conditional HTTP fields, archive fallback,
-network safety, worker lifecycle, or public refresh endpoints. The enrichment
-projection contract separately selects metadata presentation and search
-precedence.
+network safety, service lifecycle, or public refresh endpoints. The
+=akaibu-service-lifecycle-contract.org= contract applies ADR 0007's
+instance-owned worker lifecycle; the enrichment projection contract separately
+selects metadata presentation and search precedence.
 
 * State machine and operations
 
@@ -60,8 +61,9 @@ is never due.
 
 Workers are owner-agnostic only for internal scheduling; results still join to a
 live bookmark before storage. This preserves subject isolation even though a
-worker schedules all service jobs. ADR 0007 later supplies supervision,
-readiness, and bounded-stop behavior without changing this state machine.
+worker schedules all service jobs. The Akaibu service-lifecycle contract applies
+ADR 0007's supervision, readiness, and bounded-stop behavior without changing
+this state machine.
 
 * Fixture-derived cases and tests
 
@@ -110,5 +112,5 @@ Before acceptance:
    retry-boundary tests with the fake clock.
 2. Demonstrate FL-AKB-META-01 under the split-claim defect, then record the
    restored passing command and reviewer.
-3. Define transport safety in AK-08 and worker supervision under ADR 0007
-   without weakening durable job ownership.
+3. Define transport safety in AK-08 and apply the explicit Akaibu service
+   lifecycle contract without weakening durable job ownership.

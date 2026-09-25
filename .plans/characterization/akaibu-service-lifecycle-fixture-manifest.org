@@ -1,0 +1,38 @@
+#+title: Fixture Manifest: Akaibu Service Lifecycle and Fetcher Ownership
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-24
+#+startup: overview
+
+* Status
+
+Draft. =akaibu-service-lifecycle-v1= is a synthetic AK-14 fixture. It declares
+only opaque runtime identifiers, a fake monotonic clock, deterministic factory
+outcomes, and expected lifecycle events. It has no source database, URL,
+credential, network activity, filesystem path, thread, or socket.
+
+* Purpose
+
+The fixture distinguishes side-effect-free construction from start, two
+independent running service instances from a partial-start failure, exactly-once
+cleanup from global aggregate cleanup, and fresh reconstruction from forbidden
+reuse. Its fake factories let a target test make acquisition and teardown order
+observable without any live operating-system resource.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| AKB-LIFE-01 | =construct= schedule | All runtime factory counters remain zero after four constructions. |
+| AKB-LIFE-02 | =preflight= schedule | Every temporary bootstrap connection closes before preflight returns, with no runtime allocation. |
+| AKB-LIFE-03 | =akaibu-a= and =akaibu-b= | Successfully running siblings receive no shared runtime handle or cancellation cell. |
+| AKB-LIFE-04 | =akaibu-failing= configured =worker_connection= failure | Its local cache then pool close in reverse order exactly once; neither sibling changes state. |
+| AKB-LIFE-05 | A and B =initial_report= events | A running result follows the initial report and uses a dedicated worker connection. |
+| AKB-LIFE-06 | Repeated =drain= and =stop= for A | A closes once while B remains running with zero cancellation, join, and close events. |
+| AKB-LIFE-07 | =akaibu-a-reconstructed= | The fresh service has distinct instance and generation handles; restarting stopped A is rejected. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=14f77fed6f280789fbf661aa5e5b86446aeebd8f614df1be019df6656200b806=.
+
+The committed data contains invented identifiers, labels, and event names only.
+Content review and a fixture-specific privacy scan are pending until an
+executable target harness exists.
