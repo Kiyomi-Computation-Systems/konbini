@@ -1,0 +1,421 @@
+{
+  "fixture_version": 1,
+  "clock": "2026-05-21T12:00:00.000000Z",
+  "transport_policy": {
+    "max_redirect_hops": 5,
+    "allowed_schemes": [
+      "http",
+      "https"
+    ],
+    "forbid_https_to_http_redirect": true,
+    "require_public_destination_per_hop": true
+  },
+  "source_snapshots": {
+    "canonical": {
+      "source_id": "0196d110-0000-7000-8000-000000000001",
+      "version": 12,
+      "visibility": "shared",
+      "normalized_source_url": "https://feeds.example.test/canonical.xml",
+      "enabled_subscription_count": 1,
+      "validator": {
+        "representation_url": "https://feeds.example.test/canonical.xml",
+        "etag": "\"v2\"",
+        "last_modified": "Wed, 20 May 2026 08:00:00 GMT"
+      },
+      "article_state": {
+        "article_count": 2,
+        "latest_revision": 4
+      }
+    },
+    "old_url": {
+      "source_id": "0196d110-0000-7000-8000-000000000002",
+      "version": 3,
+      "visibility": "shared",
+      "normalized_source_url": "https://feeds.example.test/old.xml",
+      "enabled_subscription_count": 1,
+      "validator": null,
+      "article_state": {
+        "article_count": 1,
+        "latest_revision": 1
+      }
+    },
+    "private_mover": {
+      "source_id": "0196d110-0000-7000-8000-000000000003",
+      "version": 7,
+      "visibility": "private",
+      "owner_subject_id": "0196d000-0000-7000-8000-000000000001",
+      "normalized_source_url": "https://private.example.test/old.xml",
+      "enabled_subscription_count": 1,
+      "validator": {
+        "representation_url": "https://private.example.test/old.xml",
+        "etag": "\"private-v1\"",
+        "last_modified": null
+      },
+      "article_state": {
+        "article_count": 1,
+        "latest_revision": 1
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "id": "conditional_304",
+      "source_snapshot": "canonical",
+      "steps": [
+        {
+          "request": {
+            "url": "https://feeds.example.test/canonical.xml",
+            "conditional_headers": {
+              "If-None-Match": "\"v2\"",
+              "If-Modified-Since": "Wed, 20 May 2026 08:00:00 GMT"
+            }
+          },
+          "response": {
+            "status": 304,
+            "headers": {
+              "ETag": "\"v2\""
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "not-modified",
+        "parser_invocations": 0,
+        "upsert_count": 0,
+        "article_state_unchanged": true,
+        "validator": {
+          "representation_url": "https://feeds.example.test/canonical.xml",
+          "etag": "\"v2\"",
+          "last_modified": "Wed, 20 May 2026 08:00:00 GMT"
+        },
+        "successful_check_at": "2026-05-21T12:00:00.000000Z"
+      }
+    },
+    {
+      "id": "accepted_200",
+      "source_snapshot": "canonical",
+      "steps": [
+        {
+          "request": {
+            "url": "https://feeds.example.test/canonical.xml",
+            "conditional_headers": {
+              "If-None-Match": "\"v2\"",
+              "If-Modified-Since": "Wed, 20 May 2026 08:00:00 GMT"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "ETag": "\"v3\""
+            },
+            "parse_result_reference": "shimbun-feed-parsing-v1/updated_entry"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "representation-applied",
+        "parser_invocations": 1,
+        "source_version_after": 13,
+        "validator": {
+          "representation_url": "https://feeds.example.test/canonical.xml",
+          "etag": "\"v3\"",
+          "last_modified": null
+        },
+        "article_count_after": 2,
+        "latest_revision_after": 5
+      }
+    },
+    {
+      "id": "invalid_200",
+      "source_snapshot": "canonical",
+      "steps": [
+        {
+          "request": {
+            "url": "https://feeds.example.test/canonical.xml",
+            "conditional_headers": {
+              "If-None-Match": "\"v2\"",
+              "If-Modified-Since": "Wed, 20 May 2026 08:00:00 GMT"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "ETag": "\"bad-v3\""
+            },
+            "parse_result": "feed_content_invalid"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "content-invalid",
+        "parser_invocations": 1,
+        "upsert_count": 0,
+        "source_state_unchanged": true
+      }
+    },
+    {
+      "id": "permanent_relative",
+      "source_snapshot": "old_url",
+      "steps": [
+        {
+          "request": {
+            "url": "https://feeds.example.test/old.xml",
+            "conditional_headers": {}
+          },
+          "response": {
+            "status": 301,
+            "headers": {
+              "Location": "/moved/v1.xml"
+            }
+          }
+        },
+        {
+          "request": {
+            "url": "https://feeds.example.test/moved/v1.xml",
+            "conditional_headers": {}
+          },
+          "response": {
+            "status": 308,
+            "headers": {
+              "Location": "v2.xml"
+            }
+          }
+        },
+        {
+          "request": {
+            "url": "https://feeds.example.test/moved/v2.xml",
+            "conditional_headers": {}
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "ETag": "\"moved-v1\""
+            },
+            "parse_result_reference": "shimbun-feed-parsing-v1/dialect_equivalence"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "representation-applied",
+        "persisted_normalized_source_url": "https://feeds.example.test/moved/v2.xml",
+        "validator_representation_url": "https://feeds.example.test/moved/v2.xml",
+        "source_version_after": 4
+      }
+    },
+    {
+      "id": "temporary_chain",
+      "source_snapshot": "old_url",
+      "steps": [
+        {
+          "request": {
+            "url": "https://feeds.example.test/old.xml",
+            "conditional_headers": {}
+          },
+          "response": {
+            "status": 301,
+            "headers": {
+              "Location": "https://feeds.example.test/mostly-permanent.xml"
+            }
+          }
+        },
+        {
+          "request": {
+            "url": "https://feeds.example.test/mostly-permanent.xml",
+            "conditional_headers": {}
+          },
+          "response": {
+            "status": 302,
+            "headers": {
+              "Location": "https://feeds.example.test/temporary-final.xml"
+            }
+          }
+        },
+        {
+          "request": {
+            "url": "https://feeds.example.test/temporary-final.xml",
+            "conditional_headers": {}
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "ETag": "\"temporary-v1\""
+            },
+            "parse_result_reference": "shimbun-feed-parsing-v1/dialect_equivalence"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "representation-applied",
+        "persisted_normalized_source_url": "https://feeds.example.test/old.xml",
+        "validator_representation_url": "https://feeds.example.test/temporary-final.xml"
+      }
+    },
+    {
+      "id": "redirect_validator_boundary",
+      "source_snapshot": "canonical",
+      "steps": [
+        {
+          "request": {
+            "url": "https://feeds.example.test/canonical.xml",
+            "conditional_headers": {
+              "If-None-Match": "\"v2\"",
+              "If-Modified-Since": "Wed, 20 May 2026 08:00:00 GMT"
+            }
+          },
+          "response": {
+            "status": 302,
+            "headers": {
+              "Location": "https://redirect-target.example.test/current.xml"
+            }
+          }
+        },
+        {
+          "request": {
+            "url": "https://redirect-target.example.test/current.xml",
+            "conditional_headers": {}
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "ETag": "\"redirected-v1\""
+            },
+            "parse_result_reference": "shimbun-feed-parsing-v1/dialect_equivalence"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "representation-applied",
+        "persisted_normalized_source_url": "https://feeds.example.test/canonical.xml",
+        "validator_representation_url": "https://redirect-target.example.test/current.xml"
+      }
+    },
+    {
+      "id": "downgrade_refused",
+      "source_snapshot": "canonical",
+      "steps": [
+        {
+          "request": {
+            "url": "https://feeds.example.test/canonical.xml",
+            "conditional_headers": {
+              "If-None-Match": "\"v2\"",
+              "If-Modified-Since": "Wed, 20 May 2026 08:00:00 GMT"
+            }
+          },
+          "response": {
+            "status": 301,
+            "headers": {
+              "Location": "http://feeds.example.test/insecure.xml"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "redirect-refused",
+        "outbound_request_count": 1,
+        "source_state_unchanged": true
+      }
+    },
+    {
+      "id": "redirect_limit",
+      "source_snapshot": "old_url",
+      "redirect_locations": [
+        "https://feeds.example.test/h1.xml",
+        "https://feeds.example.test/h2.xml",
+        "https://feeds.example.test/h3.xml",
+        "https://feeds.example.test/h4.xml",
+        "https://feeds.example.test/h5.xml",
+        "https://feeds.example.test/h6.xml"
+      ],
+      "expected": {
+        "outcome": "redirect-limit",
+        "outbound_request_urls": [
+          "https://feeds.example.test/old.xml",
+          "https://feeds.example.test/h1.xml",
+          "https://feeds.example.test/h2.xml",
+          "https://feeds.example.test/h3.xml",
+          "https://feeds.example.test/h4.xml",
+          "https://feeds.example.test/h5.xml"
+        ],
+        "source_state_unchanged": true
+      }
+    },
+    {
+      "id": "permanent_target_conflict",
+      "source_snapshot": "private_mover",
+      "existing_target_source": {
+        "source_id": "0196d110-0000-7000-8000-000000000004",
+        "visibility": "private",
+        "owner_subject_id": "0196d000-0000-7000-8000-000000000001",
+        "normalized_source_url": "https://private.example.test/target.xml"
+      },
+      "steps": [
+        {
+          "request": {
+            "url": "https://private.example.test/old.xml",
+            "conditional_headers": {
+              "If-None-Match": "\"private-v1\""
+            }
+          },
+          "response": {
+            "status": 301,
+            "headers": {
+              "Location": "https://private.example.test/target.xml"
+            }
+          }
+        },
+        {
+          "request": {
+            "url": "https://private.example.test/target.xml",
+            "conditional_headers": {}
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "ETag": "\"target-v1\""
+            },
+            "parse_result_reference": "shimbun-feed-parsing-v1/dialect_equivalence"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "redirect-target-conflict",
+        "parser_invocations": 1,
+        "upsert_count": 0,
+        "mover_state_unchanged": true,
+        "target_state_unchanged": true
+      }
+    },
+    {
+      "id": "eligibility_lost_during_fetch",
+      "source_snapshot": "canonical",
+      "state_at_apply_gate": {
+        "enabled_subscription_count": 0,
+        "version": 13
+      },
+      "steps": [
+        {
+          "request": {
+            "url": "https://feeds.example.test/canonical.xml",
+            "conditional_headers": {
+              "If-None-Match": "\"v2\"",
+              "If-Modified-Since": "Wed, 20 May 2026 08:00:00 GMT"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "ETag": "\"v3\""
+            },
+            "parse_result_reference": "shimbun-feed-parsing-v1/updated_entry"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "discarded-not-eligible",
+        "upsert_count": 0,
+        "retrieval_state_unchanged": true,
+        "article_state_unchanged": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+#+title: Fixture Manifest: Shimbun Feed Parsing and Source-Entry Identity
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-25
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-feed-parsing-v1= is a synthetic SH-02 fixture. It contains
+short RSS, Atom, and JSON Feed strings, invented UUIDv7 identifiers,
+=example.test= URLs, fixed UTC values, and no credentials or network access.
+
+* Purpose
+
+The fixture supplies one logical entry in three dialects, priority-order
+identity cases, repeated and updated entries, same-link entries from two private
+sources, and malformed-document cases. Its expected values describe the common
+parser model rather than a predecessor API body.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| SHB-PARSE-01 | =dialect_equivalence= | RSS, Atom, and JSON Feed yield one equivalent normalized entry. |
+| SHB-PARSE-02 | =identity_cases= | Upstream ID, URL, and exact documented content digest are selected in order. |
+| SHB-PARSE-03 | =repeated_entry= | First document-order entry wins; one duplicate issue and one upsert result. |
+| SHB-PARSE-04 | =updated_entry= | Stable source-entry key retains article ID and increments revision exactly once. |
+| SHB-PARSE-05 | =cross_source_same_link= | Same link in separate private sources becomes distinct articles. |
+| SHB-PARSE-06 | =invalid_documents= | Feed-level invalid documents mutate nothing; per-entry handling is explicit. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=42d34b32a0470168080c4d43d892e8b3b5252572e1e646def7935b6cf13ac119=.
+
+Content review and the watched-failure observation remain pending until an
+executable target parser and migration harness exist.

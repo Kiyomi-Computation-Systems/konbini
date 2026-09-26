@@ -1,0 +1,150 @@
+#+title: Characterization Contract: Shimbun Conditional Retrieval and Redirects
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-25
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-03, =Conditional fetch and redirects=. It defines the
+source-owned transport observation that feeds SH-02/SH-05 ingestion and SH-04
+scheduling. It does not choose retry delays, deactivation thresholds, scheduler
+worker ownership, or a subject-facing manual-fetch operation.
+
+* Fetch boundary and ownership
+
+Only a service-scoped worker may call the conceptual operation below. It takes
+a snapshot of one fetch-eligible source and returns a typed observation; no
+reader subject invokes it and no source URL, response body, validator, or
+destination is returned through a public reader response.
+
+#+begin_example
+fetch-source(source-snapshot, transport-policy, now)
+  -> representation-applied | not-modified | source-gone |
+     redirect-refused | redirect-limit | redirect-target-conflict |
+     unexpected-not-modified | content-invalid | http-failure | transport-failure |
+     discarded-not-eligible
+#+end_example
+
+Source retrieval state includes =normalized-source-url=, an optional validator
+tuple (=etag= and =last-modified=), the =validator-representation-url= to which
+that tuple is bound, and check/success timestamps. All belong to the source:
+private sources never share them, while a shared source has one tuple for its
+one deliberately shared corpus. The source snapshot is selected and released
+before DNS, connection, TLS, body read, redirect handling, parsing, or
+cancellation. The persistence transaction is acquired only after I/O and is
+briefly held to recheck eligibility and apply one accepted observation.
+
+* Conditional requests and response application
+
+The transport sends =If-None-Match= and/or =If-Modified-Since= only when the
+request URL exactly equals the stored =validator-representation-url=. It never
+forwards either header to a different redirect URL or host. This prevents a
+redirect target from learning an opaque validator for another representation.
+When no representation URL is stored, no conditional header is sent.
+
+A =304 Not Modified= is successful only when the actual request carried at
+least one stored conditional validator and targeted that same representation
+URL. It runs neither SH-02 parsing nor article upsert, preserves stored content
+and source-entry revisions, records a successful check, and retains existing
+validator fields. A 304 header that supplies a replacement =ETag= or
+=Last-Modified= replaces that field only; an omitted field remains unchanged.
+An unsolicited 304 is =unexpected-not-modified= and changes no source content,
+validator, or successful-check state.
+
+Exactly =200 OK= may supply a representation for parsing. Its document passes
+through SH-02 then SH-05 before one transaction applies source-entry upserts,
+records the final representation URL, and replaces the validator tuple as a
+whole: an absent 200 validator clears the corresponding stored value. A malformed
+or rejected body is =content-invalid= and does not overwrite a last known-good
+validator or representation URL. Other statuses produce a typed safe observation only; =410= is
+=source-gone= for SH-04 to act on, while =429=, =503=, and response cache
+directives are scheduling inputs owned by SH-04.
+
+Before applying an accepted 200 or 304, the transaction rechecks that the
+source still has an enabled subscription and that the snapshot has not been
+superseded by a source edit. If not, it returns =discarded-not-eligible= and
+writes neither article data nor retrieval metadata. Article uniqueness remains
+protected by SH-02's =(source-id, source-entry-key)= constraint even before
+SH-11 supplies scheduler single-flight ownership.
+
+* Redirect policy and source identity
+
+The target follows only =301=, =302=, =303=, =307=, and =308= responses with a
+non-empty =Location=. It resolves a relative location against the immediately
+previous request URL, validates the result anew, and permits at most five
+redirect edges (therefore at most six requests). Every hop accepts only an
+anonymous HTTP(S) URL with no userinfo or request credential, resolves and
+connects only to a policy-permitted public destination, and observes the same
+deadline, byte, and cancellation bounds as the initial request. Loopback,
+unspecified, private, link-local, CGNAT, multicast, reserved, mapped, ULA,
+empty, malformed, or unresolvable destinations are refused. A redirect from
+HTTPS to HTTP is refused before the HTTP request is made. These decisions are
+per hop; the HTTP library must not perform an unvalidated second resolution.
+
+A redirect chain consisting entirely of =301= and =308= may propose its final
+normalized URL as a permanent source move only after a valid =200= representation
+has passed parsing/sanitization. A chain containing any =302=, =303=, or =307=
+is temporary and never changes the source's normalized URL. A permitted
+cross-host permanent move is retained with a source-safe audit event; it does
+not expose the prior or final URL to another subject.
+
+Permanent move persistence uses the SH-01 natural key for the source's existing
+visibility and anonymous retrieval policy. If that target key already belongs
+to another source, the outcome is =redirect-target-conflict=: the source is not
+renamed, the target is not merged or disclosed, and the fetched body, validators,
+and source-entry changes are discarded. A redirect never turns private into
+shared, transfers source ownership, or makes a source discoverable. Missing
+=Location=, an unsupported redirect status, a blocked hop, or a hop-budget
+exhaustion similarly applies no representation state.
+
+* Fixture and characterization tests
+
+=shimbun-conditional-fetch-v1= contains scripted request/response steps only.
+It uses invented source IDs, reserved URLs, fixed timestamps, opaque validator
+strings, and references to synthetic SH-02 parse results; it performs no DNS,
+network, or predecessor database access.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| SHB-FETCH-01 | Adapter | Stored validators are sent only to their bound representation URL; a redirect target receives none. |
+| SHB-FETCH-02 | Repository | A valid 304 parses nothing, creates no article revision, preserves validator state, and records a successful check. |
+| SHB-FETCH-03 | Adapter and repository | Relative all-permanent redirects persist the final URL only after valid 200 ingestion; temporary or mixed chains do not rename. |
+| SHB-FETCH-04 | Adapter | Blocked, credential-bearing, downgraded, missing-location, and over-budget redirects make no additional unsafe request or state change. |
+| SHB-FETCH-05 | Repository | Permanent redirect target collision creates no implicit source merge, rename, content write, or validator update. |
+| SHB-FETCH-06 | Repository | Losing the last enabled subscription or superseding the snapshot during I/O discards the response without source or article mutation. |
+| SHB-FETCH-07 | Repository | Valid 200 replaces validators only after accepted parse/sanitize/upsert; invalid content retains last known-good state. |
+
+Use a fake resolver, clock, transport, parser, and transaction recorder. The
+tests assert no database lease spans a transport event and both sides of every
+no-mutation case: the source snapshot is unchanged and no new upsert or
+outbound-hop event appears. A valid 304 and each refused redirect also assert
+zero parser invocation; an accepted 200 may be parsed before a later
+eligibility or source-version gate discards it.
+
+* Watched failure and acceptance
+
+The first intentional defect builds conditional headers once and reuses them for
+every redirect hop. A source with validators redirects to a different host; the
+defect sends =If-None-Match= and =If-Modified-Since= to that host. The fake
+transport's per-request header log must make =FL-SHB-FETCH-01= fail before the
+correct URL-bound policy is restored.
+
+Acceptance requires URL-bound conditional headers, no-parser 304 behavior,
+validator replacement after accepted 200 only, all-permanent versus mixed
+redirect distinction, per-hop destination validation, HTTPS-downgrade refusal,
+collision non-merge, and post-I/O eligibility recheck. The redirect-header
+leakage defect must be observed failing before this contract is complete.
+
+* Provenance and redesign boundary
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/rss.lisp=: conditional headers, =200=/=304= handling, validator columns | Retain conditional retrieval and no-content 304 behavior; bind validators to one representation URL and commit only accepted content. |
+| =src/rss.lisp=: manual 301/302/303/307/308 loop and relative =Location= resolution | Retain bounded explicit redirect handling; validate every destination and forbid HTTPS downgrade before connection. |
+| =src/rss.lisp=: forwards conditionals on every hop | Redesign so validators never leave their representation URL. |
+| =src/rss.lisp=: permanent redirect rename guard and URL collision skip | Retain no-downgrade and collision scrutiny; make collision a no-content, no-validator, no-merge transaction outcome. |
+| =tests/main.lisp=: validator lifecycle, 304, redirect, collision, and downgrade cases | Retain transport-state coverage; add per-hop header privacy, eligibility race, and atomic accepted-body proof. |
+
+The predecessor's unconditional cross-hop validator forwarding, body processing
+before redirect-target identity is settled, and transaction-shaped fetch path
+are not target behavior.
