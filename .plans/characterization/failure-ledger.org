@@ -288,3 +288,23 @@ pass when the implementation closes the wrong service's worker.
 The eventual test must record the probe's fake-clock completion time and waiter
 count. A test that only asserts a final =503= passes for the defective
 full-request-timeout path and therefore does not prove bounded readiness.
+
+** FL-SHB-SRC-01: private-source lookup ignores the subject
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-SRC-01, SHB-SRC-03 |
+| Claimed invariant | Private source identity includes the owning subject; the same normalized URL privately submitted by two subjects creates two isolated sources. |
+| Intentional defect | Look up a private source by =normalized-source-url= alone before creating its subscription. |
+| Negative fixture | =shimbun-source-subscription-v1= =private-same-url= scenario: subject A then subject B subscribe privately to the same URL. |
+| Expected failure | Subject B reuses subject A's private source identifier/state, or receives an ownership-revealing duplicate result, instead of a distinct B-owned source and subscription. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/models.lisp=, =src/database.lisp=, =src/api.lisp=, and feed CRUD tests; ADR 0006. |
+| Reviewer | Pending. |
+
+The eventual test must assert both source identifiers/states are distinct and
+that a foreign guessed subscription is indistinguishable from a random absent
+identifier. A test that only rejects a duplicate URL can retain global
+uniqueness while failing the private-source isolation requirement.
