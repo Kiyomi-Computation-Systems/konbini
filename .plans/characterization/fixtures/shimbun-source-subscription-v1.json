@@ -1,0 +1,152 @@
+{
+  "fixture_id": "shimbun-source-subscription-v1",
+  "format_version": 1,
+  "fixture_class": "synthetic",
+  "scope": "Shimbun source and subject subscription ownership",
+  "clock": {"timezone": "UTC", "now": "2026-05-20T12:00:00.000000Z"},
+  "subjects": [
+    {"handle": "subject-a", "id": "0196d000-0000-7000-8000-000000000001"},
+    {"handle": "subject-b", "id": "0196d000-0000-7000-8000-000000000002"}
+  ],
+  "sources": [
+    {
+      "handle": "private-source-a",
+      "id": "0196d001-0000-7000-8000-000000000001",
+      "visibility": "private",
+      "owner": "subject-a",
+      "normalized_source_url": "https://private.example.test/feed.xml",
+      "anonymous_retrieval_policy": "default",
+      "source_state": "private-a-state"
+    },
+    {
+      "handle": "private-source-b",
+      "id": "0196d001-0000-7000-8000-000000000002",
+      "visibility": "private",
+      "owner": "subject-b",
+      "normalized_source_url": "https://private.example.test/feed.xml",
+      "anonymous_retrieval_policy": "default",
+      "source_state": "private-b-state"
+    },
+    {
+      "handle": "shared-source",
+      "id": "0196d001-0000-7000-8000-000000000003",
+      "visibility": "shared",
+      "normalized_source_url": "https://shared.example.test/feed.xml",
+      "anonymous_retrieval_policy": "default",
+      "source_state": "shared-state"
+    }
+  ],
+  "subscriptions": [
+    {
+      "handle": "a-private-subscription",
+      "id": "0196d002-0000-7000-8000-000000000001",
+      "subject": "subject-a",
+      "source": "private-source-a",
+      "display_name": "A private display",
+      "enabled": true,
+      "organization": ["a-reading"]
+    },
+    {
+      "handle": "b-private-subscription",
+      "id": "0196d002-0000-7000-8000-000000000002",
+      "subject": "subject-b",
+      "source": "private-source-b",
+      "display_name": "B private display",
+      "enabled": true,
+      "organization": ["b-reading"]
+    },
+    {
+      "handle": "a-shared-subscription",
+      "id": "0196d002-0000-7000-8000-000000000003",
+      "subject": "subject-a",
+      "source": "shared-source",
+      "display_name": "A shared display",
+      "enabled": true,
+      "organization": ["a-reading"]
+    },
+    {
+      "handle": "b-shared-subscription",
+      "id": "0196d002-0000-7000-8000-000000000004",
+      "subject": "subject-b",
+      "source": "shared-source",
+      "display_name": "B shared display",
+      "enabled": true,
+      "organization": ["b-reading"]
+    }
+  ],
+  "scenarios": [
+    {
+      "handle": "private-same-url",
+      "subject_a_source": "private-source-a",
+      "subject_b_source": "private-source-b",
+      "required_distinct_fields": ["id", "owner", "source_state"],
+      "required_equal_fields": ["normalized_source_url", "anonymous_retrieval_policy"]
+    },
+    {
+      "handle": "shared-same-url",
+      "source": "shared-source",
+      "subscriptions": ["a-shared-subscription", "b-shared-subscription"],
+      "expected_source_count": 1,
+      "expected_subscription_count": 2,
+      "same_subject_replay": {
+        "subject": "subject-a",
+        "expected_result": "existing-subscription",
+        "expected_subscription_count": 1
+      }
+    },
+    {
+      "handle": "foreign-access",
+      "actor": "subject-b",
+      "foreign_subscription": "a-private-subscription",
+      "random_subscription_id": "0196d002-0000-7000-8000-0000000000ff",
+      "expected_result": "absent",
+      "forbidden_fields": ["source_id", "source_state", "visibility", "owner"]
+    },
+    {
+      "handle": "update-a-private",
+      "actor": "subject-a",
+      "subscription": "a-private-subscription",
+      "replace": {
+        "display_name": "A renamed display",
+        "enabled": false,
+        "organization": ["a-later"]
+      },
+      "unchanged": [
+        "private-source-a.normalized_source_url",
+        "private-source-a.source_state",
+        "b-private-subscription.display_name",
+        "b-private-subscription.enabled",
+        "b-private-subscription.organization"
+      ]
+    },
+    {
+      "handle": "unsubscribe-shared",
+      "first": {
+        "actor": "subject-a",
+        "subscription": "a-shared-subscription",
+        "expected_shared_source_fetch_eligible": true,
+        "expected_remaining_subscription": "b-shared-subscription"
+      },
+      "last": {
+        "actor": "subject-b",
+        "subscription": "b-shared-subscription",
+        "expected_shared_source_fetch_eligible": false,
+        "forbidden_effect": "synchronous-source-or-content-purge"
+      }
+    },
+    {
+      "handle": "concurrent-shared-create",
+      "normalized_source_url": "https://race.example.test/feed.xml",
+      "actors": ["subject-a", "subject-b"],
+      "barrier": "after-source-key-selection",
+      "expected_source_count": 1,
+      "expected_subscription_count_per_subject": 1
+    }
+  ],
+  "rejected_inputs": [
+    {
+      "url": "https://reader:secret@credential.example.test/feed.xml",
+      "expected_result": "credential_bearing_source_url"
+    }
+  ]
+}

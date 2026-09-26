@@ -1,0 +1,150 @@
+#+title: Characterization Contract: Shimbun Sources and Subject Subscriptions
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-25
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-01, =Feed create, update, and delete=. It applies ADR
+0006's explicit private/shared source model before parsing, fetch scheduling, or
+subject-facing article operations are characterized.
+
+* Scope and vocabulary
+
+A =source= is Shimbun-owned retrieval and corpus state: a normalized feed URL,
+visibility class, anonymous retrieval policy, validators, schedule, failure
+state, parsed articles, and source-derived tags. A =subscription= is one
+subject's relationship to one source: its display name, enabled state, and
+organization/category links. A source and a subscription have separate UUIDv7
+identifiers and neither is a Koseki record.
+
+The terms replace the predecessor's one global =feed= resource. They do not
+select feed URL normalization, egress validation, redirects, parser identity,
+HTTP routes, organization-tag semantics, category ordering, article visibility,
+OPML, scheduler behavior, or retention implementation. Those are separate
+contracts under ADRs 0003, 0006, and 0007. This contract requires the
+source-URL policy to supply a validated =normalized-source-url=; it never
+follows a redirect or changes a source identity during subscription creation.
+
+* Ownership, identity, and visibility
+
+The subject explicitly selects =private= or =shared= when it creates a
+subscription. Private is the default. The source natural keys are:
+
+| Source class | Natural key | Ownership and reuse |
+|--------------+-------------+---------------------|
+| Private | =(subject-id, normalized-source-url, anonymous-retrieval-policy)= | One subject owns the source; another subject with the same URL gets a distinct source, validators, schedule, articles, and source tags. |
+| Shared | =(normalized-source-url, anonymous-retrieval-policy)= | Shimbun owns the source corpus; any subject may create its own subscription to the same source, but no source catalogue or discovery surface reveals it beforehand. |
+
+A subscription is unique by =(subject-id, source-id)=. Repeating an equivalent
+create never makes a second source or subscription. Source visibility is
+immutable: changing a private source to shared, or the reverse, requires an
+explicit future copy/share operation with its own review and provenance policy.
+It is not an update side effect.
+
+A subject-facing read, update, delete, subscription list, source-derived article
+list, or count begins with the request subject's subscription predicate. A
+foreign, deleted, or absent subscription produces the ADR 0003 non-disclosing
+=404= result. A subject cannot infer another subject's private source, a shared
+source it has not subscribed to, another subscriber, validator, schedule,
+failure state, source tags, article count, or source identifier.
+
+Initial sources are anonymous HTTP(S) feeds only. Userinfo-bearing URLs,
+credential-bearing URLs, and request credentials are rejected before a source or
+subscription is written. =Private= classifies visibility; it does not permit
+persisting feed credentials.
+
+* Subject operations and transaction boundaries
+
+The target service core accepts a request subject and a validated source request;
+the persistence shell executes one service-local transaction for each operation.
+Names below are conceptual, not final generic-function or HTTP spellings.
+
+#+begin_example
+subscribe-source(subject, normalized-url, visibility, display-name, organization)
+  -> created-subscription | existing-subscription
+update-subscription(subject, subscription-id, display-name?, enabled?, organization?)
+  -> updated-subscription | absent
+unsubscribe-source(subject, subscription-id)
+  -> removed | absent
+#+end_example
+
+=subscribe-source= chooses only the natural key selected by the requested
+visibility. It creates/selects the source and creates/selects the subject's
+subscription atomically. A shared creation by two subjects may select one
+source, but creates one subscription per subject. A private creation by two
+subjects with the same normalized URL creates two sources. An existing
+subscription is an idempotent domain result; a future public create operation
+may add an ADR 0003 idempotency key without changing these identity rules.
+
+=update-subscription= may change only the caller's display name, enabled state,
+and subject organization/category links. It cannot change the source URL,
+visibility, anonymous retrieval policy, validators, scheduling state, source
+tags, parsed articles, or another subject's subscription. A disabled
+subscription is not normally article-visible and does not make a source
+fetch-eligible by itself. Re-enabling it resumes eligibility according to the
+scheduler contract; it does not reset source validators or fabricate an
+immediate fetch.
+
+=unsubscribe-source= removes the caller's subscription and its organization and
+category links atomically. It does not delete a shared source or any other
+subject's subscription. A source with an enabled remaining subscription remains
+fetch-eligible. When its last enabled subscription is removed, it becomes
+ineligible for further fetches and is handled only by the retention policy; it
+is not synchronously purged. Existing subject retained-star references remain
+subject-private and continue to follow ADR 0006's archive rule.
+
+The persistence boundary enforces both natural-key uniqueness and subscription
+uniqueness. A select-then-insert implementation is insufficient: concurrent
+create operations must either select the committed source/subscription or
+resolve a uniqueness conflict to that same logical result.
+
+* Fixture and characterization tests
+
+=shimbun-source-subscription-v1= is a synthetic two-subject dataset. It uses
+opaque UUIDv7 identifiers, reserved =example.test= feed URLs, source state
+labels, and organization labels only. It contains no predecessor database,
+credential, article body, network response, scheduler, or source-derived tag.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| SHB-SRC-01 | Repository | Subjects A and B subscribing privately to the same normalized URL receive distinct private sources, independent source state, and one subscription each. |
+| SHB-SRC-02 | Repository | Subjects A and B explicitly subscribing shared to the same normalized URL select one shared source and create distinct subscriptions; replay adds neither. |
+| SHB-SRC-03 | Repository | Foreign or absent subscription read, update, delete, and list predicates all return the same non-disclosing absence result and reveal no source state. |
+| SHB-SRC-04 | Repository | Updating A's subscription changes only A's display/organization/enabled values; source state and B's subscription remain byte-for-byte unchanged. |
+| SHB-SRC-05 | Repository | Removing A's shared subscription preserves B's subscription and source eligibility; removing B's last enabled subscription makes the source ineligible without a synchronous source/content purge. |
+| SHB-SRC-06 | Repository | Two concurrent shared subscriptions create/select one source and one subscription per subject; the same-subject replay has one subscription. |
+
+The fixture test database uses target migrations and fake source-state values.
+It must not open, change, or derive a predecessor database. The foreign-result
+tests assert both sides: A's source/subscription is unchanged and B receives the
+same absent result for a guessed identifier as for a random identifier.
+
+* Watched failure and acceptance
+
+The first intentional defect performs private-source lookup only by
+=normalized-source-url=. After A privately subscribes, B's private create of the
+same URL reuses A's source instead of allocating B's independent source. The
+test must fail because B receives A's source identifier or state rather than a
+new B-owned source. =FL-SHB-SRC-01= records the required observed failing and
+restored passing commands once a target harness exists.
+
+Acceptance requires private same-URL isolation, explicit shared-source reuse,
+same-subject replay, concurrent shared creation, source/subscription update
+separation, foreign absence equivalence, last-enabled-unsubscribe eligibility,
+and credential-bearing URL rejection. The intentional subject-less private
+lookup must be observed failing before this contract is considered complete.
+
+* Provenance and redesign boundary
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/models.lisp=: one global =feed= with globally unique URL and source state | Retain source retrieval state; split global feed into explicit source and subject subscription. |
+| =src/database.lisp=: =create-feed-with-tags= and =update-feed-with-tags= | Retain atomic relation creation/update intent; move display and organization to the subscription and isolate source state. |
+| =src/api.lisp=: feed create, update, and delete operations | Retain the user capability; replace global resource IDs and predecessor wire forms with subject-bound operations. |
+| =src/rss.lisp=: source validators, schedule, failure count, and due selection | Retain source-owned retrieval state; shared sources fetch once while private sources remain isolated. |
+| =tests/main.lisp=: feed CRUD, duplicate URL, and update coverage | Retain CRUD and duplicate scrutiny; add subject, visibility, concurrency, and non-disclosure proofs. |
+
+The predecessor's global URL uniqueness, global display/organization state,
+cross-user source discovery, and deletion of the sole global feed are not target
+behavior.

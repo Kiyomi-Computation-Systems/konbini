@@ -1,0 +1,36 @@
+#+title: Fixture Manifest: Shimbun Sources and Subject Subscriptions
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-25
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-source-subscription-v1= is a synthetic SH-01 fixture. It uses
+invented UUIDv7 identifiers, =example.test= URLs, fixed UTC times, and opaque
+source-state labels. It contains no account name, credential, production feed
+URL, article body, header, validator value, database, or network access.
+
+* Purpose
+
+The fixture gives two subjects the same private URL and the same explicitly
+shared URL. It demonstrates that private source state is never deduplicated
+across subjects, while a shared source has one corpus/fetch state and two private
+subscriptions. It also supplies foreign access, subscription update, final
+unsubscribe, and concurrency shapes.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| SHB-SRC-01 | =private-source-a= and =private-source-b= | Same normalized URL, different private source IDs and state labels. |
+| SHB-SRC-02 | =shared-source= and both shared subscriptions | One shared source, one subscription per subject, and replay stability. |
+| SHB-SRC-03 | =foreign-access= | A foreign subscription ID and random ID both return absent. |
+| SHB-SRC-04 | =update-a-private= | Only A's subscription display/organization/enabled values change. |
+| SHB-SRC-05 | =unsubscribe-shared= | First removal preserves shared eligibility; final removal makes it ineligible without purge. |
+| SHB-SRC-06 | =concurrent-shared-create= | Two subjects race to select/create one shared source without duplicate subscriptions. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=d9a96fe044950dd8904165e17f5b4404234525750289e5525da2b1d99ccec11b=.
+
+Content review and a fixture-specific privacy scan are pending until an
+executable target harness exists.
