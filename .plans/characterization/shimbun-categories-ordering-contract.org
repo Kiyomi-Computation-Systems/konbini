@@ -1,0 +1,87 @@
+#+title: Characterization Contract: Shimbun Categories and Subject-Local Ordering
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-08, =Categories and ordering=. It applies the
+subject boundary in ADR 0006, optimistic mutation rules in ADR 0003, and TP1
+organization tags in ADR 0010. It does not define OPML interchange (SH-10) or
+article filtering (SH-09).
+
+* Category ownership and shape
+
+A category is an owned reader organization resource:
+
+#+begin_example
+category := (category-id, subject-id, name, description, sort-position,
+             revision, created-at, updated-at)
+#+end_example
+
+=category-id= is a UUIDv7 local to the reader capability. =subject-id= is
+never serialized. A category name is a required trimmed display string; it has
+no global uniqueness rule. A category belongs to exactly one subject, and an
+absent, foreign, or deleted category has the same non-disclosing =404= result.
+Its direct representation includes only its ID, display fields, current
+revision/ETag, order position, owned subscription IDs, and typed
+=organization= tag values. It excludes source URLs, source validators,
+article state, another subject, and parsed =source= tags.
+
+Only enabled or disabled subscriptions owned by the category's subject may be
+associated. Associations are sets: repeated IDs or tags do not create duplicate
+join rows. A category is not an authorization grant: disabling a subscription
+does not expose it to another subject, and deleting a category removes only its
+own association rows. Source tags and system tags cannot be attached to a
+category. Every organization tag is parsed by TP1, then is local and unique by
+=(subject-id, organization, canonical-name)=.
+
+* Ordered mutation protocol
+
+The collection is ordered within one subject, ascending by =sort-position= and
+then =category-id=. Creation appends after that subject's last position. A
+reorder replaces the full ordered ID sequence for the caller's current category
+collection; it requires the collection ETag, rejects duplicates, omissions,
+foreign IDs, and a stale ETag, and updates all positions in one transaction.
+The resulting positions are consecutive nonnegative integers. Create, update,
+delete, association replacement, and reorder use the relevant ADR 0003 ETag
+precondition; a no-op retains its revision.
+
+There is no global position, category list, or cross-subject reorder. A retry
+after an ambiguous mutation uses the documented idempotency mechanism where the
+public command needs one; it cannot silently turn an old full-order request
+into a partial reorder. List pagination, if needed after ordinary category
+counts become material, uses ADR 0003 keysets; the predecessor's offset
+collection is not retained.
+
+* Fixture and characterization tests
+
+=shimbun-categories-ordering-v1= supplies two subjects with same display
+spelling, subject-A category moves, subject-local associations, and an attempted
+foreign reorder. It uses invented IDs and no URLs, feed bodies, credentials, or
+database.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-CAT-01 | Category lookup and all associations are rooted in the request subject. |
+| SHB-CAT-02 | Replacement associations accept only caller-owned subscriptions and TP1 organization values. |
+| SHB-CAT-03 | Full-list reorder is atomic, consecutive, and cannot affect subject B. |
+| SHB-CAT-04 | Foreign/absent category and stale/invalid reorder are distinguished only where ADR 0003 permits. |
+
+Use a fixed clock and target migration with an atomic transaction seam. Do not
+open a predecessor database. The watched failure must precede acceptance.
+
+* Watched failure and redesign boundary
+
+The first intentional defect applies =reorder-categories= to all category rows
+without a subject predicate. Reordering A then changes B's positions or accepts
+B's ID. =FL-SHB-CAT-01= records the future failing and restored passing runs.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/database.lisp=: global category CRUD, position rewrite, feed/tag joins | Retain explicit order and replacement joins; scope all data and mutation by subject. |
+| =src/api.lisp=: category list/update/reorder routes | Retain reader organization capability; replace numeric/global IDs and offset wire form. |
+| ADRs 0003, 0006, 0010 | Supply ETags, ownership, and typed tag meaning. |
+
+The predecessor's global category table, global sort positions, numeric IDs,
+untyped tag associations, and offset envelope are not target behavior.

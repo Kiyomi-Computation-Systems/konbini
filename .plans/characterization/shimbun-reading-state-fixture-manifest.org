@@ -1,0 +1,34 @@
+#+title: Fixture Manifest: Shimbun Subject Read and Star State
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-reading-state-v1= is a synthetic SH-07 fixture. It uses two
+invented subject IDs, source/article/subscription UUIDv7 values, fixed server
+times, and an opaque retained label. It contains no account name, URL, feed body,
+credential, database, or network action.
+
+* Purpose
+
+The fixture makes per-subject state, idempotent timestamps, concurrent upsert,
+bulk selection, foreign absence, and retained-star cleanup independently
+observable.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| SHB-STATE-01 | =shared_article_state= | A and B retain independent state for one shared article. |
+| SHB-STATE-02 | =idempotent_transitions= | Repeated desired state does not change its original timestamp. |
+| SHB-STATE-03 | =concurrent_read_star= | One pair row contains both independent fields. |
+| SHB-STATE-04 | =foreign_and_invisible= | Foreign/absent/disabled/archive cases have equal absence. |
+| SHB-STATE-05 | =bulk_mark_read= | Only A's selected active articles change and count as new once. |
+| SHB-STATE-06 | =retained_unstar= | Clearing A's final archive star changes only A's retention reference. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=c44a177e41ff2fc8408d03ec4659ec0a8a99ec2c29747e38b99a9aef93be3b11=.
+
+Content review and watched-failure observation remain pending until target
+migrations, state repository, and archive seam exist.

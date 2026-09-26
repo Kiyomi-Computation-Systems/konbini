@@ -1,0 +1,22 @@
+{
+  "fixture": "shimbun-categories-ordering-v1",
+  "subjects": {
+    "a": "00000000-0000-7000-8000-000000000801",
+    "b": "00000000-0000-7000-8000-000000000802"
+  },
+  "subscriptions": [
+    {"id": "00000000-0000-7000-8000-000000000811", "subject": "a", "enabled": true},
+    {"id": "00000000-0000-7000-8000-000000000812", "subject": "a", "enabled": false},
+    {"id": "00000000-0000-7000-8000-000000000813", "subject": "b", "enabled": true}
+  ],
+  "categories": [
+    {"id": "00000000-0000-7000-8000-000000000821", "subject": "a", "name": "Reading", "position": 0, "revision": 3, "subscriptions": ["00000000-0000-7000-8000-000000000811"], "tags": [{"kind": "organization", "name": "common-lisp"}]},
+    {"id": "00000000-0000-7000-8000-000000000822", "subject": "a", "name": "Later", "position": 1, "revision": 1, "subscriptions": ["00000000-0000-7000-8000-000000000812"], "tags": []},
+    {"id": "00000000-0000-7000-8000-000000000823", "subject": "b", "name": "Reading", "position": 0, "revision": 4, "subscriptions": ["00000000-0000-7000-8000-000000000813"], "tags": [{"kind": "organization", "name": "common-lisp"}]}
+  ],
+  "scenarios": {
+    "a_reorder": {"subject": "a", "if_match_revision": 3, "order": ["00000000-0000-7000-8000-000000000822", "00000000-0000-7000-8000-000000000821"], "expected_positions": [0, 1]},
+    "foreign_reorder": {"subject": "a", "order": ["00000000-0000-7000-8000-000000000821", "00000000-0000-7000-8000-000000000823"], "expected": "not_found"},
+    "wrong_kind_tag": {"subject": "a", "tag": {"kind": "source", "name": "programming"}, "expected": "tag_kind_unsupported"}
+  }
+}

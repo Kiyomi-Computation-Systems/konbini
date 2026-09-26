@@ -1,0 +1,148 @@
+#+title: Characterization Contract: Shimbun Subject-Visible Article Lists and Counts
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-06, =Article listing and counts=. It applies ADRs 0003
+and 0006 to Shimbun's article-read surface. It assumes SH-02 source-entry
+identity and SH-05 canonical article content, but it does not define state
+transitions (SH-07), typed tag filtering (SH-09), full-text search, retention
+workflow (SH-12), or final HTTP route descriptors.
+
+* Visibility relation and article representation
+
+Every reader operation receives a Koseki-derived request subject before it
+queries an article. The shared repository relation is:
+
+#+begin_example
+active-visible(subject, article) :=
+  article is active content
+  AND article.source has one enabled subscription owned by subject
+
+retained-star-visible(subject, article) :=
+  article has verified retained payload
+  AND subject's article state has non-null starred-at
+#+end_example
+
+An active article is listed, counted, and detailed only through
+=active-visible=. A retained article is excluded from ordinary lists, counts,
+and search; it is visible only in an explicit starred-history view through
+=retained-star-visible=. A source with two subscribers still yields one article
+per subject, through that subject's sole subscription. A private source/article
+cannot become visible, countable, or inferable to another subject merely because
+the entry URL or source-entry key matches.
+
+The reader-facing article projection contains its UUIDv7 =article-id=, the
+caller's =subscription-id= when active, safe title/excerpt/canonical content as
+the operation requires, published/updated/ingested timestamps, parsed-content
+tag placeholders, and the caller's =read= and =starred= booleans. It excludes
+source visibility, owner subject, other subscribers, validators, failures,
+schedule, raw body, private URL, and another subject's state. A retained starred
+projection is labelled =retained= and may use the verified archive payload; it
+does not invent an active subscription identifier.
+
+* List, detail, count, and cursor semantics
+
+The conceptual operations are subject-bound and share one visibility predicate:
+
+#+begin_example
+list-articles(subject, view, filters, limit, cursor) -> page
+read-article(subject, article-id, view) -> article | absent
+article-counts(subject, filters) -> counts
+#+end_example
+
+=view= is =active= by default or =starred-history=. Active filters may select
+one or more caller-owned subscription IDs, =read= (=read= or =unread=),
+=starred= (=true= or =false=), and inclusive published-before/after timestamps.
+Starred history implicitly selects =starred=true= and may include verified
+retained payload. A supplied subscription ID is resolved through the caller's
+subscription predicate; foreign, absent, disabled-as-invisible, and deleted IDs
+all produce the same ADR 0003 =404=. An owned filter with no matching articles
+returns an empty page. Typed organization and parsed-content tag filters await
+SH-09 rather than accepting an untyped =tags= parameter.
+
+The initial ordering is descending =(effective-published-at, article-id)=,
+where =effective-published-at= is publisher =published-at= or, when absent,
+the immutable ingestion timestamp. The UUIDv7 tie-breaker is mandatory. The
+public collection uses ADR 0003's ={items, page: {limit, next_cursor}}= schema,
+with default limit 50 and maximum 100. It has no offset parameter. A cursor is
+opaque, integrity-protected, versioned, and bound to subject, operation/view,
+canonical filters, ordering version, and last keyset tuple. A mismatched,
+expired, or tampered cursor yields =422 invalid_cursor= without decoded data.
+
+Collections are live rather than snapshot-pinned: concurrent source ingestion,
+state change, or retention may affect later pages, but the keyset predicate
+prevents simple offset-shift duplicates. A detail lookup uses the same visibility
+predicate as the list. A foreign, archived-without-star, deleted, or random
+article ID is the same non-disclosing =404= result.
+
+=article-counts= is a separate exact-at-query-time operation; pages do not carry
+a total. Its initial fields are =active= (active-visible articles), =unread=
+(active-visible where =read-at= is absent), and =starred= (the caller's active
+visible or retained-star-visible non-null =starred-at= state). Optional active
+filters apply to both
+=active= and =unread=; =starred= retains its personal-history meaning. An
+optional =by_subscription= map includes only requested/caller-owned active
+subscriptions. Counts never group by global source, URL, or another subject.
+
+* Query and persistence rules
+
+The repository starts every list, detail, filter validation, cursor continuation,
+and count from the subject's subscriptions or article-state rows. It never first
+selects global articles and applies a subject filter afterward. The visibility
+join, state join, keyset predicate, and count query are constructed from one
+pure query specification so a count cannot disagree with the equivalent list.
+
+The list obtains =limit + 1= rows to decide =next_cursor= and never probes an
+unowned row merely to fill a page. Cursor data contains no raw source URL,
+content, account name, credential, SQL, or internal table name. The count and
+page may differ after a concurrent write; neither promises a transaction-wide
+snapshot without a later explicit snapshot operation.
+
+* Fixture and characterization tests
+
+=shimbun-article-listing-v1= is a synthetic two-subject source/article/state
+graph. It uses invented UUIDv7 IDs, fixed UTC values, safe short titles/excerpts,
+and opaque archive labels. It contains no feed body, private URL, account name,
+credential, database, or network access.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| SHB-LIST-01 | Repository | Active list/detail/count begin with owned enabled subscriptions; A's private article is absent to B. |
+| SHB-LIST-02 | Repository | One shared article is visible once per subscribed subject with independent read/star booleans and no subscriber disclosure. |
+| SHB-LIST-03 | Repository | Retained payload is excluded from active views but appears only in its owner's starred history. |
+| SHB-LIST-04 | Cursor seam | Keyset traversal has deterministic time/UUID ordering, no offset parameter, and no duplicate from an intervening insert. |
+| SHB-LIST-05 | Cursor seam | Reusing A's cursor as B, changing filters/view, or tampering returns =invalid_cursor= without cursor data. |
+| SHB-LIST-06 | Repository | Page and count agree on active/unread/starred definitions; foreign filter and foreign detail are indistinguishable from absent. |
+
+Use target migrations with a fake cursor signer and fixed clock. The fixture
+does not require a search index or tag implementation; it must not derive data
+from a predecessor database.
+
+* Watched failure and acceptance
+
+The first intentional defect starts from the global article table and applies
+only a requested filter, omitting the subject subscription join. Subject B then
+receives A's private article or a count that includes it. =FL-SHB-LIST-01=
+records the observed failing and restored passing commands when the target
+harness exists.
+
+Acceptance requires subject-rooted queries, exact foreign/absent equivalence,
+separate starred-retention view, live keyset traversal, cursor binding, and
+list/count agreement. The global-first list defect must be observed failing
+before this contract is complete.
+
+* Provenance and redesign boundary
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/database.lisp=: article filters, joins, counts, ordering, and offset lists | Retain useful read/star/date article selection; redesign every query around subject subscriptions and opaque keysets. |
+| =src/api.lisp=: article list, detail, count, and serialization routes | Retain the reader capability; replace global feed IDs, wire shape, and offset envelope with ADR 0003 conventions. |
+| =tests/main.lisp=: list/filter/count/detail and ordering coverage | Retain selection/count scrutiny; add two-subject, archive-star, and cursor-context proofs. |
+| ADR 0006: source/article ownership and retained-star visibility | Apply the accepted shared/private and archived-content visibility matrix. |
+
+The predecessor's global article table starting point, global unread-by-feed
+counts, direct feed IDs, offset pagination, and globally visible detail route
+are not target behavior.

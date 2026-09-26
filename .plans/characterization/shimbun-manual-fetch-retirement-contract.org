@@ -1,0 +1,80 @@
+#+title: Characterization Contract: Shimbun Manual Fetch Command and Unsafe GET Retirement
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-13a, =Manual fetch redesign=, and SH-13b, =GET fetch
+retirement=. It applies ADR 0003's safe-method and idempotency rules, SH-04
+retry planning, SH-11 scheduler ownership, and SH-01 subscription visibility.
+
+* Explicit manual-fetch command
+
+Manual refresh is a subject-authorized command, conceptually:
+
+#+begin_example
+request-manual-fetch(subject, subscription-id, idempotency-key, now)
+  -> accepted-operation | completed-observation
+#+end_example
+
+The target router exposes it only as an ADR 0003 =POST= operation below the
+reader capability mount; its final external path is owned by the composed route
+artifact. The command resolves the subscription through the caller's owned
+subscription relation. Foreign, disabled-as-invisible, deleted, and random
+identifiers return the same non-disclosing absence result. A valid command
+records a subject-bound operation with safe state/reason/progress timestamps;
+it does not return raw feed bytes, credentials, validator headers, or another
+subscriber's identity.
+
+The idempotency identity is =(subject, operation kind, idempotency key,
+normalized request fingerprint)=. Repeating the same request returns the same
+operation/result; a different fingerprint with that key conflicts. It queues
+or joins the service-owned scheduler's durable source work and obeys the same
+lease, source serialization, conditional fetch, parser, sanitizer, and retry
+outcomes as scheduled work. It never starts a request-thread fetcher. If shared
+source work is coalesced, each subject receives only its own operation view.
+Admission refusal, source cooldown, and shutdown are explicit temporary or
+accepted states, never hidden synchronous GET side effects.
+
+* Legacy GET is impossible
+
+No target route descriptor, OpenAPI operation, middleware alias, redirect,
+compatibility parser, or handler dispatch permits a =GET= (or =HEAD=) request
+to cause fetch, retry reset, source mutation, queue insertion, or archive work.
+The predecessor's unsafe GET endpoints are absent, so their former exact paths
+produce ordinary non-mutating route absence/method behavior under ADR 0003.
+An inbound GET must not even allocate a manual-fetch idempotency record.
+Read-only source/article GET operations remain safe and do not implicitly
+refresh stale data.
+
+* Fixture and characterization tests
+
+=shimbun-manual-fetch-retirement-v1= provides one owned subscription, one
+foreign subscription, an idempotency replay/mismatch, scheduler coalescing, and
+legacy GET probes. It includes opaque IDs and reason codes only.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-MFETCH-01 | Owned POST creates/joins one durable manual operation. |
+| SHB-MFETCH-02 | Same subject/key/fingerprint replays; different fingerprint conflicts. |
+| SHB-MFETCH-03 | Foreign/absent POST is non-disclosing and cannot queue source work. |
+| SHB-MFETCH-04 | Every legacy GET/HEAD probe has zero mutation, queue, and idempotency effects. |
+
+Use an HTTP router spy plus fake scheduler work store and fixed clock. Do not
+make an actual HTTP fetch.
+
+* Watched failure and redesign boundary
+
+The first defect retains a legacy GET route that calls the new command handler.
+A crawler-style GET then queues a source operation. =FL-SHB-MFETCH-01= records
+the future failing and restored passing runs.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/api.lisp= manual fetch GET route and fetch dispatch | Retain explicit user refresh intent; replace it with authorized idempotent POST. |
+| =src/rss.lisp= fetch effects and scheduler paths | Route all fetch work through one durable service-owned work discipline. |
+| ADR 0003 | Requires safe GET and command/idempotency semantics. |
+
+The predecessor's GET-triggered fetch, direct request-thread effect, numeric
+global feed ID, and compatibility route are not target behavior.

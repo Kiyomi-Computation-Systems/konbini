@@ -1,0 +1,119 @@
+#+title: Characterization Contract: Shimbun Subject Read and Star State
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-07, =Read and star state=. It implements ADR 0006's
+per-subject article state on top of SH-06 visibility. It does not choose the
+final HTTP verbs, category organization, retention job, or bulk import format.
+
+* State ownership and visibility gate
+
+Shimbun stores one =subject-article-state= row keyed by
+=(subject-id, article-id)=. Its only mutable values are nullable =read-at= and
+=starred-at= UTC timestamps. The unique constraint is service-local and
+authoritative; a select-then-insert sequence is insufficient under concurrent
+requests. The row has no source-owner, subscription-owner, or global meaning.
+
+An active article may be read, unread, or starred only when SH-06
+=active-visible(subject, article)= is true. A retained article may be unstarred
+only when =retained-star-visible(subject, article)= is true, so its owner can
+remove the archive-retention reference after a subscription or active payload is
+gone. All other foreign, absent, deleted, disabled, archived-without-star, or
+random article references return the same ADR 0003 =404= result and mutate
+nothing. An operation never asks whether a different subject has state for the
+article.
+
+* Individual transitions and idempotence
+
+The conceptual core operations are:
+
+#+begin_example
+set-read(subject, article-id, desired, server-now) -> state | absent
+set-star(subject, article-id, desired, server-now) -> state | absent
+mark-visible-read(subject, selection, server-now) -> changed-count
+#+end_example
+
+=set-read(..., true)= sets =read-at= to =server-now= only if it is null;
+=set-read(..., false)= clears it. =set-star(..., true)= sets =starred-at= only
+if null; =set-star(..., false)= clears it. Repeating a successful desired state
+is a no-op: it returns the current state and does not advance an existing
+timestamp. Clients cannot supply either timestamp. A state row is deleted only
+when both timestamps are null and it is not needed as a retained-star reference.
+
+The state upsert/revision happens atomically with the visibility predicate. A
+concurrent read/star change to the same pair preserves both columns: a
+read operation cannot clear a concurrent star and vice versa. A source or
+subscription change that makes the article invisible between lookup and write
+causes no row mutation. Every returned state is derived through the request
+subject, never by a global article-state lookup.
+
+=mark-visible-read= is the retained bulk capability. Its selection has the
+same subject-bound active visibility predicate as SH-06, with caller-owned
+subscription IDs and an optional inclusive published-before timestamp. An absent
+selection marks all of the caller's active-visible articles; an explicitly empty
+selection marks none. It inserts only missing read timestamps, reports the
+number newly changed, and cannot select a foreign subscription or retained-only
+article. It is one bounded service transaction and has no effect on =starred-at=.
+
+* Retention and reader-query interaction
+
+A non-null =starred-at= is the personal archive-retention reference described by
+ADR 0006; it does not keep active content for every subscriber. When SH-12
+archives an article, it keeps the stable article ID, source provenance, verified
+archive payload, and subject state relation. The owner sees it only through
+SH-06's starred-history view. Clearing the final star removes that personal
+reference and makes the archive row eligible for later archive-expiry policy;
+it does not synchronously delete any archive payload.
+
+=read-at= affects only the caller's unread filter/count. =starred-at= affects
+only the caller's starred filter/count and retained visibility. Neither changes
+the source, parsed tags, subscription enabled state, another subject's list or
+count, or scheduler eligibility. SH-06 constructs list/count booleans from this
+one relation, so no independently stored =is_read= or =is_starred= flag exists.
+
+* Fixture and characterization tests
+
+=shimbun-reading-state-v1= is a synthetic two-subject article graph with active
+shared/private entries and one verified retained archive label. It uses invented
+UUIDv7 IDs and fixed UTC timestamps only. It contains no account name, feed URL,
+credential, response body, database, or network action.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| SHB-STATE-01 | Repository | A's read/star transition affects A's one state row and leaves B's shared-article state/list/count unchanged. |
+| SHB-STATE-02 | Repository | Repeating mark/unmark/star/unstar is idempotent and preserves the original non-null timestamp. |
+| SHB-STATE-03 | Repository | Concurrent read and star writes leave both fields present; the unique pair has exactly one row. |
+| SHB-STATE-04 | Repository | Foreign, random, disabled, and archive-without-star operations all return absence with no state write. |
+| SHB-STATE-05 | Repository | Bulk mark-read is subject-scoped, honors own subscription/before selection, and returns only newly changed count. |
+| SHB-STATE-06 | Repository | Retained owner unstar clears its personal reference without deleting another state or synchronously purging archive content. |
+
+Use a fixed server clock and target-migrated constraints. Tests must assert both
+subjects' rows before and after every transition and must exercise an actual
+uniqueness conflict or concurrent-upsert seam rather than only sequential calls.
+
+* Watched failure and acceptance
+
+The first intentional defect upserts article state by =article-id= alone. After
+A stars a shared article, B's mark-read then changes A's row or observes A's
+star. =FL-SHB-STATE-01= records the observed failing and restored passing
+commands once the target harness exists.
+
+Acceptance requires a subject/article unique relation, subject-first visibility,
+timestamp idempotence, atomic two-column preservation, subject-scoped bulk read,
+and retained-star cleanup without cross-subject impact. The article-only state
+lookup defect must be observed failing before this contract is complete.
+
+* Provenance and redesign boundary
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/database.lisp=: global read/star DAO rows and bulk mark-read | Retain idempotent individual and bulk reader actions; redesign state identity to =(subject-id, article-id)=. |
+| =src/api.lisp=: read/star and bulk endpoints | Retain useful reader transitions; replace global IDs and envelopes with request-subject operations. |
+| =tests/main.lisp=: idempotence, bulk scope, list filters, and star count coverage | Retain state/count scrutiny; add true two-subject isolation and concurrent-upsert proof. |
+| ADR 0006: subject_article_state and retained star policy | Apply the accepted ownership and archive-reference rules. |
+
+The predecessor's global state rows, global bulk mark-all, cross-reader star
+retention, and article-only lookup are not target behavior.

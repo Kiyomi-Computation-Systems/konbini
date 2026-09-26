@@ -1,0 +1,83 @@
+#+title: Characterization Contract: Shimbun Explicit Service Runtime and Global-State Retirement
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-15, =Package-global lifecycle retirement=. It applies
+ADR 0007's explicit application/service runtime ownership and ADR 0005's
+resource/pool rules. SH-11 specifies scheduler work behavior; this artifact
+specifies the service object and isolation boundary that owns it.
+
+* Service value and lifecycle ownership
+
+=make-shimbun-service(config, dependencies)= returns a constructed, side-effect
+free service value. It owns immutable validated configuration, injected ports,
+and no open resource. A successfully started service instance owns precisely its
+request pool, scheduler/supervisor, worker connection, health state, admission
+gate, cancellation cells, and close bookkeeping. Every public operation receives
+the explicit service/runtime through the application registry; no handler,
+repository, health function, signal callback, or worker obtains the current
+service from a package special or mutable singleton.
+
+The lifecycle is:
+
+#+begin_example
+constructed -> starting -> running -> draining -> stopped
+                    \-> failed
+#+end_example
+
+=start-service= allocates resources in dependency order and records enough
+state to clean up a partial start. =drain-service= is idempotent and prevents
+new request/work admission. =stop-service= is idempotent, joins workers under
+the caller's deadline, and releases only resources owned by that instance.
+Failure cleanup follows the same reverse ownership order. A stopped/failed
+instance is single-use; reconstruction allocates a new service value.
+
+* Isolation and operational consequences
+
+Two Shimbun instances can exist in one process with distinct databases,
+configurations, pools, workers, cancellation cells, and health reports. Starting
+B does not overwrite A. Draining/stopping/failing A cannot cancel, join, close,
+or degrade B. A runtime report contains opaque service-instance identity and
+safe reason classes only; public health remains the aggregate format of ADR
+0007 and does not reveal names, paths, URLs, or topology.
+
+Legacy globals such as =*pool*=, =*app*=, current DB connection, scheduler
+thread, server handle, or mutable config are permitted only as sealed
+test-adapter locals that cannot participate in the target application path.
+They are absent from production ownership, injection, and route construction.
+Thread-local request binding may carry an already-authorized context/leased
+connection during an operation, but it is bounded to that call and is never a
+lifecycle owner.
+
+* Fixture and characterization tests
+
+=shimbun-service-lifecycle-v1= starts A and B, drains/stops A twice, injects
+A start failure, and reconstructs A2. All handles are opaque test labels.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-LIFE-01 | Construction makes no I/O and start owns only explicit resources. |
+| SHB-LIFE-02 | Partial start cleanup is complete and cannot close a foreign instance. |
+| SHB-LIFE-03 | Stop/drain A twice is harmless and leaves B running with zero touched handles. |
+| SHB-LIFE-04 | Reconstruction gets fresh pool/worker/cancellation/health state. |
+
+Use injected pool/worker/listener factories and per-instance close spies. The
+watched defect must fail before target acceptance.
+
+* Watched failure and redesign boundary
+
+The first intentional defect stores each start's scheduler in one
+=*scheduler*= special. Starting B overwrites A; stopping A then joins/cancels
+B. =FL-SHB-LIFE-01= records the future failing and restored passing runs.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/server.lisp=, =src/pool.lisp=, =src/main.lisp=, scheduler state | Retain operational resources; move ownership into explicit service instances. |
+| Package specials =*app*=, =*pool*=, connection/config runtime state | Retire from production service lifecycle. |
+| ADRs 0005 and 0007 | Define explicit ownership, partial cleanup, shutdown, and fresh reconstruction. |
+
+The predecessor's singleton server/pool/scheduler/config lifecycle is not
+target behavior.

@@ -1,0 +1,149 @@
+{
+  "fixture_version": 1,
+  "now": "2026-05-22T12:00:00.000000Z",
+  "policy": {
+    "refresh_interval_seconds": 1800,
+    "maximum_consecutive_failures": 10,
+    "backoff_cap_seconds": 86400,
+    "server_deferral_cap_seconds": 604800
+  },
+  "success_cache_floor": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000001",
+      "failure_count": 4,
+      "health": "active"
+    },
+    "observation": "representation-applied",
+    "headers": {
+      "Cache-Control": "public, max-age=7200",
+      "Expires": "Fri, 22 May 2026 20:00:00 GMT"
+    },
+    "expected": {
+      "failure_count": 0,
+      "health": "active",
+      "next_eligible_at": "2026-05-22T14:00:00.000000Z"
+    }
+  },
+  "not_modified": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000002",
+      "failure_count": 2,
+      "health": "active"
+    },
+    "observation": "not-modified",
+    "headers": {},
+    "expected": {
+      "failure_count": 0,
+      "next_eligible_at": "2026-05-22T12:30:00.000000Z"
+    }
+  },
+  "retry_after": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000003",
+      "failure_count": 0,
+      "health": "active"
+    },
+    "observation": "http-failure",
+    "status": 429,
+    "headers": {
+      "Retry-After": "7200"
+    },
+    "expected": {
+      "failure_count": 1,
+      "local_backoff_seconds": 3600,
+      "next_eligible_at": "2026-05-22T14:00:00.000000Z"
+    }
+  },
+  "capped_failure": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000004",
+      "failure_count": 5,
+      "health": "active"
+    },
+    "observation": "transport-failure",
+    "status": null,
+    "headers": {},
+    "expected": {
+      "failure_count": 6,
+      "local_backoff_seconds": 86400,
+      "next_eligible_at": "2026-05-23T12:00:00.000000Z"
+    }
+  },
+  "invalid_200": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000005",
+      "failure_count": 2,
+      "health": "active",
+      "last_successful_at": "2026-05-21T12:00:00.000000Z"
+    },
+    "observation": "content-invalid",
+    "http_status": 200,
+    "expected": {
+      "failure_count": 3,
+      "health": "active",
+      "last_successful_at_unchanged": true,
+      "next_eligible_at": "2026-05-22T16:00:00.000000Z"
+    }
+  },
+  "threshold_deactivation": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000006",
+      "failure_count": 9,
+      "health": "active",
+      "enabled_subscription_count": 1,
+      "article_count": 3,
+      "star_reference_count": 1
+    },
+    "observation": "transport-failure",
+    "expected": {
+      "failure_count": 10,
+      "health": "deactivated",
+      "deactivation_reason": "consecutive_fetch_failures",
+      "next_eligible_at": null,
+      "subscription_and_reader_data_unchanged": true
+    }
+  },
+  "source_gone": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000007",
+      "failure_count": 3,
+      "health": "active",
+      "article_count": 2
+    },
+    "observation": "source-gone",
+    "expected": {
+      "failure_count": 3,
+      "health": "deactivated",
+      "deactivation_reason": "upstream_gone",
+      "next_eligible_at": null,
+      "article_count_unchanged": true
+    }
+  },
+  "stale_observation": {
+    "snapshot": {
+      "source_id": "0196d120-0000-7000-8000-000000000008",
+      "version": 7,
+      "failure_count": 0
+    },
+    "state_at_apply": {
+      "version": 8,
+      "enabled_subscription_count": 0,
+      "failure_count": 0,
+      "next_eligible_at": null
+    },
+    "observation": "transport-failure",
+    "expected": {
+      "outcome": "discarded-not-eligible",
+      "state_unchanged": true
+    }
+  },
+  "fair_due_pass": {
+    "initial_due_order": [
+      "0196d120-0000-7000-8000-000000000009",
+      "0196d120-0000-7000-8000-000000000010"
+    ],
+    "source_a_observation": "transport-failure",
+    "source_a_expected_next_eligible_at": "2026-05-22T13:00:00.000000Z",
+    "expected_selected_in_same_pass": "0196d120-0000-7000-8000-000000000010"
+  }
+}

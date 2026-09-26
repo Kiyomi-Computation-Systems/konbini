@@ -1,0 +1,23 @@
+#+title: Fixture Manifest: Shimbun Manual Fetch Command and Unsafe GET Retirement
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-manual-fetch-retirement-v1= is synthetic command/router data:
+opaque IDs, fixed fingerprints, and no URL or transport action.
+
+* Required evidence
+
+| Contract ID | Fixture evidence | Assertion |
+|-------------+------------------+-----------|
+| SHB-MFETCH-01 | =initial= | One owned POST admits durable source work. |
+| SHB-MFETCH-02 | =replay= and =mismatch= | Idempotency has exact replay/conflict behavior. |
+| SHB-MFETCH-03 | =foreign= | Foreign source work is neither visible nor queued. |
+| SHB-MFETCH-04 | =legacy_get_probes= | GET/HEAD leave all fetch-related stores unchanged. |
+
+Expected fixture checksum: =52f85fd5d4d6fbdd5539a96c7d0d81efb1723994fdccc43a1b689a6613e25ee5=.
+
+The target suite needs a handler/queue/idempotency spy; a status-only GET test
+is inadequate because it may miss a hidden side effect.

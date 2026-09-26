@@ -1,0 +1,23 @@
+#+title: Fixture Manifest: Shimbun Scheduler Lifecycle and Recovery
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-scheduler-lifecycle-v1= is a synthetic fake-clock trace, not
+an executable worker configuration.
+
+* Required evidence
+
+| Contract ID | Fixture evidence | Assertion |
+|-------------+------------------+-----------|
+| SHB-SCH-01 | =construct= through =initial_health= | Start remains unready until an initial scheduler report. |
+| SHB-SCH-02 | =claim= through =reclaim_expired= | Work has durable claim/recovery semantics. |
+| SHB-SCH-03 | =failure_cases= | Failure and stall are readiness-critical with safe observations. |
+| SHB-SCH-04 | =drain= through =reconstruct= | Shutdown is ordered/bounded and generation state is fresh. |
+
+Expected fixture checksum: =092a264bd1dadc1f18220c670104695478da64f10a61d7262b251ef2a9120ecd=.
+
+The eventual test substitutes a worker and connection spy; it must not depend
+on scheduler timing or a real feed.

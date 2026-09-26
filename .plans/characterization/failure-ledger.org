@@ -346,3 +346,241 @@ pass while a global URL query has mutated A's row.
 The eventual test must inspect each outbound request, not only the final
 response. A test that checks the initial request has validators passes while a
 redirect target receives the same opaque representation state.
+
+** FL-SHB-RETRY-01: any HTTP 200 resets failure state before content acceptance
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-RETRY-02, SHB-RETRY-03 |
+| Claimed invariant | Only =representation-applied= and a valid =not-modified= reset failures; malformed 200 content is =content-invalid= and follows failure backoff. |
+| Intentional defect | Classify HTTP status 200 as success before parser/sanitizer outcome is known. |
+| Negative fixture | =shimbun-retry-scheduling-v1= =invalid_200=: source has failure count 2 and a malformed 200 body. |
+| Expected failure | Count becomes 0 or next eligibility uses the regular interval rather than count 3 and the 4-hour backoff. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/rss.lisp= outcome and next-fetch planning; =tests/main.lisp= backoff tests. |
+| Reviewer | Pending. |
+
+The eventual test must assert count, next time, and unchanged last-successful
+time. A test that only observes a recorded parse error can pass while the source
+silently returns to its normal fetch cadence.
+
+** FL-SHB-SAN-01: URL scheme check misses embedded control characters
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-SAN-01, SHB-SAN-03 |
+| Claimed invariant | Sanitized links never retain an unsafe URL scheme, including one obscured by whitespace or control characters. |
+| Intentional defect | Check the literal prefix before removing controls or normalizing the URL scheme. |
+| Negative fixture | =shimbun-article-sanitization-v1= =hostile_markup= contains =java<newline>script:= in an anchor. |
+| Expected failure | Canonical output retains an =href= whose normalized scheme is =javascript= instead of stripping the attribute. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/html-cleanup.lisp= URL scheme and attribute rules; =tests/main.lisp= hostile URL tests. |
+| Reviewer | Pending. |
+
+The eventual test must inspect canonical HTML rather than only rendered text.
+A text-only assertion passes while an unsafe attribute remains available to a
+browser client.
+
+** FL-SHB-LIST-01: article listing starts from global content
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-LIST-01, SHB-LIST-06 |
+| Claimed invariant | Lists, details, filters, and counts begin with the request subject's enabled subscriptions or personal retained-star state. |
+| Intentional defect | Query global active articles before adding any subject/subscription predicate. |
+| Negative fixture | =shimbun-article-listing-v1= =private_visibility=: subject B requests A's private article/list/count. |
+| Expected failure | B receives A's article projection or its count changes, instead of the same absence result as a random article ID. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/database.lisp= article query/count paths, =src/api.lisp= article routes, and list tests; ADR 0006. |
+| Reviewer | Pending. |
+
+The eventual test must compare foreign detail, foreign filter, and random-ID
+results and assert B's count is unchanged. A filter-only test can miss the
+global starting relation when it happens to receive an empty fixture.
+
+** FL-SHB-STATE-01: article state lookup omits the subject
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-STATE-01, SHB-STATE-03, SHB-STATE-04 |
+| Claimed invariant | Read/star state is unique by =(subject-id, article-id)=; a transition for one subject cannot see or change another's row. |
+| Intentional defect | Select or upsert =subject-article-state= by =article-id= alone. |
+| Negative fixture | =shimbun-reading-state-v1= =shared_article_state=: A stars a shared article and B marks it read. |
+| Expected failure | B overwrites or observes A's star/read timestamp, or the relation has one row instead of one row for each subject. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/database.lisp= global article-read/article-star rows and =src/api.lisp= state routes; ADR 0006. |
+| Reviewer | Pending. |
+
+The eventual test must assert both rows and both independent timestamp fields.
+A test that only sees B marked read passes even if A's personal star was lost.
+
+** FL-SHB-CAT-01: category reorder omits the subject predicate
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-CAT-01, SHB-CAT-03 |
+| Claimed invariant | A category order is entirely local to one subject and a subject cannot reorder another subject’s category. |
+| Intentional defect | Rewrite positions for every category row named by an order request without first constraining the category collection to its subject. |
+| Negative fixture | =shimbun-categories-ordering-v1= =foreign_reorder= after subject A’s valid reorder. |
+| Expected failure | A accepts B’s category or changes B’s position, rather than returning the non-disclosing absent result with B unchanged. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/database.lisp= category reorder and =src/api.lisp= category routes; ADRs 0003 and 0006. |
+| Reviewer | Pending. |
+
+The eventual test must compare B’s complete ordered collection before and after
+both A operations. A test that only checks A’s returned rows can pass after a
+global rewrite happens to leave B at a plausible position.
+
+** FL-SHB-TAG-01: tag join ignores kind and ownership scope
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-TAG-01, SHB-TAG-04 |
+| Claimed invariant | A typed source label never satisfies an organization association or filter, and private source metadata remains unenumerable. |
+| Intentional defect | Join tag associations by canonical name alone, dropping tag kind and source/subject scope. |
+| Negative fixture | =shimbun-typed-tags-v1= =kind_collision= and =typed_and=, with the private source tag present. |
+| Expected failure | A source =common-lisp= matches the organization query or the private source changes a visible tag result. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: global tag joins in =src/database.lisp=; ADRs 0006 and 0010. |
+| Reviewer | Pending. |
+
+The eventual test must assert both the matching article IDs and the absent
+private result. A pure normalization test cannot prove the association boundary.
+
+** FL-SHB-OPML-01: OPML import reuses a private source globally
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-OPML-02, SHB-OPML-04 |
+| Claimed invariant | An OPML import creates or finds private source identity within its explicit target subject only. |
+| Intentional defect | Resolve imported source URL globally before applying the target-subject private-source predicate. |
+| Negative fixture | =shimbun-opml-interchange-v1= imports A’s normalized duplicate after an equivalent private B source exists. |
+| Expected failure | A attaches to B’s source or learns a conflict derived from it instead of receiving an isolated A source/subscription. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/opml.lisp= and global feed lookup in =src/database.lisp=; ADR 0006. |
+| Reviewer | Pending. |
+
+The eventual test must assert source identifiers, private ownership, and export
+isolation after import. A row-count-only test cannot detect unsafe reuse.
+
+** FL-SHB-SCH-01: scheduler reports ready before its initial state
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-SCH-01, SHB-SCH-03 |
+| Claimed invariant | Enabled Shimbun is ready only after its readiness-critical scheduler has reported an initial healthy state. |
+| Intentional defect | Mark the service running/ready immediately after spawning the scheduler before it reports initial health. |
+| Negative fixture | =shimbun-scheduler-lifecycle-v1= =initial_worker_failure= and the start events before =initial_health=. |
+| Expected failure | Readiness returns success while the scheduler is absent or failed, instead of =not_ready= with a safe internal reason. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: scheduler/main startup; ADR 0007. |
+| Reviewer | Pending. |
+
+The eventual test must observe readiness before and after the initial report.
+A post-start-only health test cannot distinguish the premature-ready defect.
+
+** FL-SHB-RET-01: retention purges before archive verification
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-RET-01, SHB-RET-02 |
+| Claimed invariant | Active article data is removed only after a matching canonical archive payload has been verified. |
+| Intentional defect | Delete active content/index before writing and verifying the archive record. |
+| Negative fixture | =shimbun-archive-retention-v1= =digest_mismatch=. |
+| Expected failure | The mismatch leaves neither active content nor verified archive, rather than active content unchanged for retry. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: archive/cleanup paths; ADR 0006. |
+| Reviewer | Pending. |
+
+The eventual test must query both active visibility and archive verification.
+An archive-row count alone can pass despite irrecoverable content loss.
+
+** FL-SHB-MFETCH-01: retired GET invokes manual fetch
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-MFETCH-01, SHB-MFETCH-04 |
+| Claimed invariant | Fetching is an authorized idempotent POST command; legacy GET/HEAD cannot create or join any work. |
+| Intentional defect | Register the predecessor GET route as an alias that calls the manual-fetch command handler. |
+| Negative fixture | =shimbun-manual-fetch-retirement-v1= =legacy_get_probes= with queue and idempotency spies. |
+| Expected failure | A GET/HEAD increments queue or operation/idempotency state instead of leaving all mutation counters zero. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: manual fetch API route; ADR 0003. |
+| Reviewer | Pending. |
+
+The eventual test must inspect handler and work-store side effects as well as
+HTTP response. A 404/405-only assertion cannot prove GET safety.
+
+** FL-SHB-OFF-01: an offset alias survives in a target handler
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-OFF-01, SHB-OFF-02 |
+| Claimed invariant | No public Shimbun collection accepts a numeric offset or silently translates it to keyset traversal. |
+| Intentional defect | Keep =offset= in the article handler and pass it to the internal repository skip parameter. |
+| Negative fixture | =shimbun-offset-pagination-retirement-v1= articles =offset= query with a repository invocation spy. |
+| Expected failure | The response succeeds or the repository sees an offset instead of validation failing with zero repository calls. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =normalize-pagination-params= and article routes; ADR 0003. |
+| Reviewer | Pending. |
+
+The eventual test must observe both validator result and repository call count.
+An OpenAPI-only check does not prove a hidden compatibility query is inert.
+
+** FL-SHB-LIFE-01: a package-global scheduler crosses service instances
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-LIFE-02, SHB-LIFE-03 |
+| Claimed invariant | Every Shimbun service owns its scheduler, pool, cancellation, and close sequence; stopping A cannot affect B. |
+| Intentional defect | Store each successful start's scheduler in one package-global special that B overwrites. |
+| Negative fixture | =shimbun-service-lifecycle-v1= =two_instances= followed by =stop_a_twice=. |
+| Expected failure | Stopping A cancels/joins B's worker or leaks A's worker, rather than closing A once with zero B events. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =*pool*= / app/scheduler runtime specials in server/pool/main paths; ADR 0007. |
+| Reviewer | Pending. |
+
+The eventual test must record A and B cancellation, join, and close events
+separately. An aggregate resource count may conceal a cross-instance close.
+
+** FL-SHB-POOL-01: readiness queues behind an ordinary request checkout
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-POOL-03, SHB-POOL-04 |
+| Claimed invariant | Under request-pool saturation, readiness fails within its own budget without creating a request waiter or running a repository query. |
+| Intentional defect | Implement readiness by the same blocking checkout operation used by ordinary requests. |
+| Negative fixture | =shimbun-pool-readiness-v1= with the only connection leased at time zero. |
+| Expected failure | Readiness completes at the 100 ms request timeout and increments waiter count, instead of =pool_saturated= by 25 ms with zero waiters. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/pool.lisp= and =src/server.lisp=; ADRs 0005 and 0007. |
+| Reviewer | Pending. |
+
+The eventual test must assert completion time, waiter count, and query count.
+A 503-only readiness assertion passes for the defective full-timeout path.

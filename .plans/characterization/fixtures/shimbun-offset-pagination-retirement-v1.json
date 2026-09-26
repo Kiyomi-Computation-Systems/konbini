@@ -1,0 +1,14 @@
+{
+  "fixture": "shimbun-offset-pagination-retirement-v1",
+  "collections": [
+    {"name": "articles", "allowed": ["limit", "cursor", "read", "starred", "tag"], "forbidden": ["offset", "page", "pagination[offset]"], "cursor_context": ["subject", "view", "filters", "ordering"]},
+    {"name": "subscriptions", "allowed": ["limit", "cursor"], "forbidden": ["offset", "page"], "cursor_context": ["subject", "ordering"]},
+    {"name": "categories", "allowed": ["limit", "cursor"], "forbidden": ["offset", "page"], "cursor_context": ["subject", "ordering"]},
+    {"name": "tags", "allowed": ["limit", "cursor", "kind"], "forbidden": ["offset", "page"], "cursor_context": ["subject", "kind", "ordering"]}
+  ],
+  "live_insert": {
+    "first_page_keys": [["2031-01-03T00:00:00Z", "00000000-0000-7000-8000-000000001401"], ["2031-01-02T00:00:00Z", "00000000-0000-7000-8000-000000001402"]],
+    "inserted_before_continuation": ["2031-01-04T00:00:00Z", "00000000-0000-7000-8000-000000001403"],
+    "expected_continuation_excludes": "00000000-0000-7000-8000-000000001402"
+  }
+}

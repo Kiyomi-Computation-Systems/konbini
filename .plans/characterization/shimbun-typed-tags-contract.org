@@ -1,0 +1,94 @@
+#+title: Characterization Contract: Shimbun Typed Organization and Source Tags
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-09, =Feed/article tags and organization tags=. ADR
+0010 owns TP1 parsing, kinds, filtering form, and interchange rules; this
+contract assigns the Shimbun records and mutations. It assumes subject-scoped
+subscriptions (SH-01) and source-entry identity (SH-02).
+
+* Separate values, resources, and associations
+
+Shimbun has two distinct tag domains:
+
+| Kind | Scope and association | Writer |
+|------+-----------------------+--------|
+| =organization= | Subject-local resource, attached to that subject's subscriptions and categories | Authorized subject |
+| =source= | Source record or article record, attached to parsed metadata | Ingestion only |
+
+Every exposed value is a TP1 ={kind, name}= object. Organization resources have
+a local UUIDv7 and uniqueness =(subject-id, organization, canonical-name)=.
+Source tags may be derived records or local resources scoped by their source or
+article; their local IDs, if any, never travel across the reader mount. The
+same TP1 name in the two kinds remains two values with different ownership and
+authority. =system= is unsupported by this reader surface until a later
+capability decision documents one.
+
+The ingestion projection replaces source/article tags only after parsing and
+normalizing every supplied label through TP1. Invalid or ambiguous parsed
+labels are omitted from the projected tag set and recorded by safe reason code;
+they cannot be converted to organization labels. A user can create, rename,
+attach, and detach only organization values; a collision rename follows ADR
+0010's transactional association merge. An organization value is never
+attached to an article, and a source value is never attached to a category.
+
+* Subject visibility and query semantics
+
+Subscription/category representations contain the caller's organization values.
+Article representations contain parsed source values. Reader article filtering
+uses ADR 0010's repeated typed query:
+
+#+begin_example
+?tag=organization/common-lisp&tag=source/programming
+#+end_example
+
+Repeated tags deduplicate after TP1 parsing and have AND semantics. The article
+query supports =organization= by joining only the caller's subscription/category
+organization associations, and =source= by joining only article/source parsed
+metadata. An unknown kind, bare name, invalid TP1 name, or a kind not supported
+by the operation is a validation error. The query is still rooted in the
+subject's visible article relation from SH-06, so source tags on a private
+source do not reveal it to another subject.
+
+Tag list/search responses are capability-local and subject-bound when they
+include organization values. There is no global tag endpoint, cross-service
+tag database, or global tag ID. Parsed source values may be shown only through
+a source/article already visible to the caller; their result count must not
+disclose hidden source memberships.
+
+* Fixture and characterization tests
+
+=shimbun-typed-tags-v1= includes equal spelling in both kinds, two subjects'
+equal organization names, a private-source metadata tag, a normalization
+collision, and unsupported input. It contains no URLs, raw feed body, account,
+credential, or database.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-TAG-01 | Equal text with =organization= and =source= kinds stays distinct. |
+| SHB-TAG-02 | Organization write and collision merge stay in the request subject's scope. |
+| SHB-TAG-03 | Parsed source metadata is ingestion-owned and cannot be user-retagged. |
+| SHB-TAG-04 | Typed AND filters are subject-rooted; untyped or unsupported values fail validation. |
+
+Target tests use the sealed TP1 vectors, a fixed subject mapping, and an
+ingestion seam. They must not use implementation-dependent case conversion or
+a predecessor tag table.
+
+* Watched failure and redesign boundary
+
+The first intentional defect joins tag rows by canonical name alone, ignoring
+kind and source/subject scope. A source =common-lisp= then satisfies an
+organization filter or a private source becomes enumerable. =FL-SHB-TAG-01=
+records the future failing and restored passing runs.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/models.lisp= and =src/database.lisp=: one global tags table and feed/article/category joins | Retain parsed metadata usefulness; split typed ownership and association boundaries. |
+| =src/api.lisp=: global tag/filter routes | Retain reader tag filtering only; replace global/untyped and offset behavior. |
+| ADR 0006 and ADR 0010 | Define personal versus parsed meaning and TP1 wire form. |
+
+The predecessor's global tag registry, slug-only matching, untyped arrays, and
+user mutation of a parsed label are not target behavior.

@@ -1,0 +1,73 @@
+#+title: Characterization Contract: Shimbun Offset Pagination Retirement
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-14, =Offset pagination retirement=. SH-06 defines
+article keysets; this artifact proves the retirement is complete across the
+reader public surface and cannot survive as a compatibility query path.
+
+* Public collection rule
+
+Every paginated Shimbun target collection uses ADR 0003's direct
+={items, page}= representation with bounded =limit= and an opaque,
+integrity-protected, versioned =cursor= when more data exists. The cursor is
+bound to request subject, operation/view, canonical filters, ordering version,
+and last keyset tuple. Collection-specific ordering always has a deterministic
+unique tie-breaker. A collection without an established public pagination need
+not invent one; when added it follows this rule rather than inheriting
+predecessor offset semantics.
+
+=offset=, =page= used as a numeric skip, =pagination[offset]=, predecessor
+envelope metadata, and any undocumented synonym are unknown query members and
+are rejected by ADR 0003 validation. They are not silently ignored, translated
+to a cursor, accepted internally at an HTTP handler, included in OpenAPI, or
+reflected in a response. Internal repository offsets may exist behind a sealed
+implementation port only when they cannot alter public cursor traversal.
+
+* Completion matrix
+
+| Public reader collection | Target status |
+|--------------------------+---------------|
+| Articles and article search | SH-06 keyset, subject/view/filter bound |
+| Subscriptions | Keyset when pagination is exposed; no numeric skip |
+| Categories | Keyset when pagination is exposed; subject-local order |
+| Tag resource/search lists | Keyset when exposed; typed/supported-kind bound |
+| Operations/history lists | Keyset when exposed; subject-bound |
+
+The route table, request schema validator, OpenAPI fragments/examples, cursor
+serializer, and negative HTTP suite all share one allowed-query declaration.
+This makes an offset alias impossible to reintroduce in only one layer.
+
+* Fixture and characterization tests
+
+=shimbun-offset-pagination-retirement-v1= describes each collection's allowed
+query names, forbidden legacy names, a valid bound cursor, and a live-insert
+traversal observation. It contains no decoded/signed token and no database.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-OFF-01 | No public reader descriptor or OpenAPI schema advertises offset/page skip fields. |
+| SHB-OFF-02 | Every forbidden alias produces validation failure without repository invocation. |
+| SHB-OFF-03 | A valid cursor is operation/subject/filter-bound; a live insert cannot cause simple offset duplication. |
+| SHB-OFF-04 | Internal adapters cannot serialize offset-derived metadata to the response. |
+
+The target test uses a repository invocation spy, fake cursor signer, and fixed
+sort keys. It need not use a large table to prove public retirement.
+
+* Watched failure and redesign boundary
+
+The first defect retains =offset= in an otherwise target article handler and
+maps it to internal row skipping. The request succeeds despite absent OpenAPI
+support. =FL-SHB-OFF-01= records the future failing and restored passing runs.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/database.lisp=: pagination normalizer and offset across feeds/articles/categories/tags | Retain bounded collections; remove numeric public traversal. |
+| =src/api.lisp=: ={data,pagination}= responses | Replace envelope/count-offset fields with ADR 0003 cursor pages. |
+| ADR 0003 | Owns query validation, page form, and keyset rules. |
+
+The predecessor's offset query aliases, offset response metadata, and global
+numeric page traversal are not target behavior.

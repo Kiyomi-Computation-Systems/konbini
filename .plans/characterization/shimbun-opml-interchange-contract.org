@@ -1,0 +1,79 @@
+#+title: Characterization Contract: Shimbun Subject-Scoped OPML Interchange
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-10, =OPML import/export=. It applies ADR 0006's
+subject-scoped subscription and organization rules, ADR 0003 command
+validation, and ADR 0010 TP1 interchange. It does not define a generic
+cross-capability backup format.
+
+* Export
+
+=export-opml(subject)= produces a deterministic OPML document for that request
+subject only. It emits that subject's subscription display names, feed
+addresses needed for a usable reader export, enabled state where OPML can
+represent it, subject-local category placement, and organization tag values
+with an explicit TP1 profile marker. It never emits subject IDs, local resource
+IDs, source sharing/private markers, validators, fetch/retry state, article
+content, read/star state, Koseki data, or another subject's subscriptions.
+
+The serializer uses a fixed XML declaration, a documented outline ordering
+(category order then subscription display name and UUID tie-breaker), escaped
+text, and no unsafe XML extensions. Repeated organization values use TP1
+canonical names and retain kind; parsed =source= values are not exported as
+personal organization. An export is a read operation: it creates no sources,
+tags, categories, subscriptions, or work.
+
+* Import
+
+=import-opml(subject, document, idempotency-key)= parses a bounded XML document
+with DTDs, external entities, network resolution, recursive expansion, and
+unbounded input rejected before any write. It validates each outline feed
+address through the SH-01 source policy, TP1 organization value, and category
+placement before applying a target transaction. Imported sources default to
+private for the supplied subject. They neither reuse another subject's private
+source nor copy validators, failure counts, archive state, or parsed tags.
+
+Equivalent outlines are deduplicated by the target subscription identity and
+canonical organization/category associations. Replaying the same successful
+idempotency key and normalized input returns the recorded result and creates no
+additional logical subscription or association. A reused key with a different
+input is the ADR 0003 conflict. Validation failures have stable line/outline
+locations and safe reason codes; the operation does not silently skip an
+invalid input or create a fallback owner. A dry run uses exactly the validation
+and normalization path but performs no write.
+
+* Fixture and characterization tests
+
+=shimbun-opml-interchange-v1= has subject A's two subscriptions/categories,
+subject B's excluded subscription, a normalization duplicate, and prohibited
+XML/input cases. The feed addresses are reserved synthetic examples only.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-OPML-01 | Export contains A-only portable reader organization data and no internal/private state. |
+| SHB-OPML-02 | Import validates completely before its atomic subject-scoped write. |
+| SHB-OPML-03 | Replays deduplicate subscriptions/tags/categories; a changed idempotency payload conflicts. |
+| SHB-OPML-04 | DTD/entity, foreign data, invalid TP1 values, and invalid feed outlines create no partial records. |
+
+Use target XML/parser seams and a fake source normalizer. No test fetches a feed
+or reads an actual OPML export from the predecessor.
+
+* Watched failure and redesign boundary
+
+The first defect imports a private source by global normalized URL and reuses
+the first matching source before applying the subject boundary. Subject A's
+OPML can then attach B to A's private source. =FL-SHB-OPML-01= records the
+future failing and restored passing runs.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/opml.lisp= and =src/database.lisp=: outline import/export and full feed listing | Retain portable reader purpose; rebuild subject isolation, validation, and atomic replay. |
+| =src/api.lisp=: OPML routes | Retain an explicit import/export capability; replace global feed scope and legacy envelope. |
+| ADRs 0003, 0006, 0010 | Supply idempotency, private ownership, and typed portable tags. |
+
+The predecessor's global export, global import lookup, permissive XML surface,
+and untyped tag serialization are not target behavior.

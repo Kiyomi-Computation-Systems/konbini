@@ -1,0 +1,18 @@
+{
+  "fixture": "shimbun-manual-fetch-retirement-v1",
+  "subjects": {"a": "00000000-0000-7000-8000-000000001301", "b": "00000000-0000-7000-8000-000000001302"},
+  "subscriptions": {
+    "a_owned": "00000000-0000-7000-8000-000000001311",
+    "b_foreign": "00000000-0000-7000-8000-000000001312"
+  },
+  "commands": {
+    "initial": {"subject": "a", "subscription_id": "00000000-0000-7000-8000-000000001311", "idempotency_key": "manual-a-1", "fingerprint": "empty-command", "expected": "accepted"},
+    "replay": {"subject": "a", "subscription_id": "00000000-0000-7000-8000-000000001311", "idempotency_key": "manual-a-1", "fingerprint": "empty-command", "expected": "same-operation"},
+    "mismatch": {"subject": "a", "subscription_id": "00000000-0000-7000-8000-000000001311", "idempotency_key": "manual-a-1", "fingerprint": "different-request", "expected": "idempotency_key_reused"},
+    "foreign": {"subject": "a", "subscription_id": "00000000-0000-7000-8000-000000001312", "idempotency_key": "manual-a-2", "expected": "not_found"}
+  },
+  "legacy_get_probes": [
+    {"method": "GET", "path_label": "predecessor-manual-fetch", "expected_queue_delta": 0},
+    {"method": "HEAD", "path_label": "predecessor-manual-fetch", "expected_queue_delta": 0}
+  ]
+}

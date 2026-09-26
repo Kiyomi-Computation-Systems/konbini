@@ -1,0 +1,130 @@
+#+title: Characterization Contract: Shimbun Retry, Backoff, and Source Deactivation
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-04, =Retry, backoff, deactivation, and Retry-After=.
+It consumes SH-03's typed source-fetch observations and produces source-owned
+eligibility state. It does not define worker lifecycle or single-flight
+ownership (SH-11), source-body parsing (SH-02/SH-05), or a manual recovery
+command (SH-13a).
+
+* Source-owned scheduling state
+
+Each source has =fetch-health= (=active= or =deactivated=),
+=consecutive-failure-count=, =next-eligible-at=, =last-attempted-at=,
+=last-successful-at=, and an optional safe =deactivation-reason=. This state is
+owned by the source, never its subscriptions: a shared source has one schedule
+and a private source has only its owner's schedule. A source is fetch-eligible
+only when its health is =active=, it has at least one enabled subscription, and
+=next-eligible-at= is absent or not later than the scheduler's clock.
+
+The functional core computes a plan from a source snapshot, a SH-03 observation,
+validated scheduling configuration, and =now=. The imperative shell persists it
+in the same short source transaction that records the final observation. It
+never sleeps, performs I/O, scans an arbitrary source set, or keeps a database
+lease while SH-03 is in transit.
+
+#+begin_example
+plan-next-eligibility(source-state, fetch-observation, now, policy)
+  -> (next-eligible-at, consecutive-failure-count, fetch-health,
+      deactivation-reason, observation-class)
+#+end_example
+
+The initial policy is typed configuration: refresh interval =30 minutes=,
+maximum consecutive failures =10=, exponential-backoff cap =24 hours=, and
+server-deferral cap =7 days=. These values are defaults, not package globals;
+invalid values fail boot. The source's due order is ascending
+=(next-eligible-at, source-id)=. A scheduler pass must advance to the next due
+source after it records a plan and must not reselect a source whose next time is
+later than its clock.
+
+* Outcome classification and deterministic plans
+
+| SH-03 observation | Plan class | State transition |
+|-------------------+------------+------------------|
+| =representation-applied= or =not-modified= | Success | Set failures to zero and schedule no earlier than =now + refresh-interval=. |
+| =source-gone= | Gone | Immediately set =fetch-health= to =deactivated=, preserve the failure count, and clear next eligibility. |
+| =discarded-not-eligible= | Discarded | Do not mutate source scheduling state; the source changed after its snapshot. |
+| =content-invalid=, =unexpected-not-modified=, =redirect-refused=, =redirect-limit=, =redirect-target-conflict=, =http-failure=, or =transport-failure= | Failure | Increment the count once, schedule backoff, and deactivate at the configured threshold. |
+
+For failure number =n= after the increment, the local delay is
+=min(backoff-cap, refresh-interval * 2^n)=. Thus the first failed attempt
+waits twice the regular interval. A successful 200 or valid 304 is the only
+event that resets the count; merely receiving 200 before parsing/sanitization
+has accepted content is =content-invalid= and remains a failure.
+
+On successful content or 304, =Cache-Control: max-age= takes precedence over
+=Expires= when both parse, and creates a floor on next eligibility. On 429 or
+503 only, a valid =Retry-After= delta or HTTP date creates a failure-plan floor.
+The selected next time is the later of the local plan and the relevant server
+floor, with server-supplied values capped at seven days after =now=. Invalid,
+negative, absent, or irrelevant directives are ignored. A server may defer a
+fetch but can never accelerate it. This policy is source-internal: no
+=Retry-After= header is synthesized for reader responses.
+
+At the threshold, the source becomes =deactivated= with reason
+=consecutive_fetch_failures= and no next eligibility. =source-gone= uses
+=upstream_gone=. Deactivation does not remove subscriptions, articles, stars,
+or retained content, and it does not turn off another source. It may be cleared
+only by an explicit future recovery operation; toggling a subscription does not
+reset validators, failures, or force a fetch.
+
+* Fairness, persistence, and observability
+
+The scheduler selects only due sources in deterministic due-order and applies
+one plan per completed attempt. Because every failure moves the source strictly
+past =now=, a repeatedly failing source cannot monopolize a pass while another
+source is due. SH-11 will add worker ownership and crash recovery, but its loop
+must preserve this per-attempt progress rule.
+
+Each plan records source-safe observation class, attempt time, next eligibility,
+failure count, and deactivation reason. It logs neither response body nor a
+reader-visible private URL. A source state update uses a version/lease predicate
+so a stale worker cannot overwrite a newer source edit, unsubscribe transition,
+or recovery command. A rejected stale update is =discarded-not-eligible=, not a
+new failure.
+
+* Fixture and characterization tests
+
+=shimbun-retry-scheduling-v1= contains fixed clock values, invented UUIDv7
+source identifiers, and typed observations only. It does not contain a network
+response, URL, account, credential, database, or real scheduler.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| SHB-RETRY-01 | Pure | Success and valid 304 reset failures, respect a cache floor, and never schedule earlier than the regular interval. |
+| SHB-RETRY-02 | Pure | Failure increments exactly once; exponential delay, cap, and 429/503 Retry-After floor are deterministic. |
+| SHB-RETRY-03 | Repository | Invalid content after HTTP 200 retains last successful state and follows the failure plan rather than resetting it. |
+| SHB-RETRY-04 | Repository | Threshold and 410 deactivation clear eligibility without deleting subscriptions, articles, or stars. |
+| SHB-RETRY-05 | Scheduler seam | A failure that moves source A past =now= permits due source B to run in the same pass. |
+| SHB-RETRY-06 | Repository | A stale or post-unsubscribe observation changes no health, count, timestamp, or eligibility field. |
+
+Use a fake clock and a pure header parser. The scheduler seam records selected
+source IDs and plans; it must not use wall time or a predecessor worker thread.
+
+* Watched failure and acceptance
+
+The first intentional defect treats any HTTP 200 as success before SH-02/SH-05
+accept the representation. A malformed 200 then resets a source with failures
+instead of incrementing it. =FL-SHB-RETRY-01= records the required observed
+failing and restored passing commands when the target harness exists.
+
+Acceptance requires exact success/failure boundary, Retry-After and cache floors,
+backoff/deactivation caps, stale-plan non-mutation, and one-failing-source
+fairness. The premature-200-success defect must be observed failing before this
+contract is complete.
+
+* Provenance and redesign boundary
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/rss.lisp=: =next-fetch-plan=, backoff cap, Retry-After, cache floors, and failure threshold | Retain bounded exponential retries and server floors; make the input a typed SH-03 outcome. |
+| =src/rss.lisp=: =process-feed= 200/304/410 transitions | Retain 304 success and 410 deactivation; do not classify malformed 200 content as success. |
+| =src/rss.lisp=: due predicate and next-fetch timestamp | Retain persisted due eligibility; make ordering and stale-observation behavior explicit. |
+| =tests/main.lisp=: backoff, server-directive, threshold, and integration tests | Retain exact-clock coverage; add source isolation and starvation proof. |
+
+The predecessor's implicit package parameters, body-oblivious success boundary,
+and global scheduler assumptions are not target behavior.
