@@ -1,0 +1,83 @@
+#+title: Characterization Contract: Shimbun Bounded Pool Capacity and Readiness
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-16, =Bounded pool and readiness retain=. It applies
+ADR 0005's service-local request pool/dedicated worker connection and ADR
+0007's readiness-critical capacity rule. It does not turn liveness into a
+database probe.
+
+* Pool and request ownership
+
+Each explicit Shimbun service owns a bounded request-pool configured before
+startup. A request borrows at most one pool connection for the dynamic extent of
+its repository transaction and returns it on all ordinary/error/cancellation
+paths. Checkout has a finite configured deadline. No request shares a mutable
+connection, calls the repository without its lease, or returns a connection
+still in a transaction. The scheduler and retention worker use their own
+dedicated connection and never consume a request-pool slot.
+
+If all request connections are leased, ordinary work waits only to its request
+checkout deadline and then returns ADR 0003 temporary-unavailability Problem
+Details with the stable safe code =database_pool_exhausted=. It does not grow
+the pool, spin, leak waiters, or repurpose a worker connection. A connection
+condition/invariant failure evicts that lease, records a safe pool reason, and
+cannot re-enter the idle pool. Startup failure after a partial pool open closes
+the partial pool through the owning service lifecycle.
+
+* Liveness and readiness
+
+=GET /health= follows ADR 0007: while the listener can dispatch, it returns
+only ={"status":"live"}= with =Cache-Control: no-store= and leases no pool
+connection. =GET /health/ready= is bounded by a dedicated short readiness
+budget and reports success only when the service is running, migration state is
+valid, pool capacity is usable, and the readiness-critical scheduler is healthy.
+It may use a bounded non-waiting/reserved maintenance probe and trivial local
+query, but it must never join the ordinary request checkout queue, borrow an
+in-flight request lease, call a remote feed, or wait beyond its readiness
+budget. At saturation it fails immediately with safe internal
+=pool_saturated= and public ={"status":"not_ready"}=; it has zero effect on
+ordinary waiter count.
+
+Health observations are limited to safe state, bounded wait/capacity/progress
+measurements, and reason classes. They exclude database path, service mount,
+source URL, content, subject, and raw DB conditions. A request may time out
+while liveness remains true; readiness failure signals admission/degradation,
+not process death.
+
+* Fixture and characterization tests
+
+=shimbun-pool-readiness-v1= holds a sole request connection, probes readiness,
+starts a timed ordinary request, returns the lease, injects a broken lease, and
+observes worker/pool separation. All values are fake-clock labels.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-POOL-01 | Request checkout/return is bounded and exception-safe. |
+| SHB-POOL-02 | Scheduler work never leases a request-pool slot. |
+| SHB-POOL-03 | Saturated request gets =database_pool_exhausted= at its own deadline. |
+| SHB-POOL-04 | Saturated readiness fails within readiness budget with zero ordinary waiter/query effects; liveness remains pool-free. |
+| SHB-POOL-05 | Broken/partial resources are evicted/closed only by their owning instance. |
+
+Target tests use fake pool, clock, readiness probe, worker connection, and
+repository spies. They do not create a real database or wait on wall clock.
+
+* Watched failure and redesign boundary
+
+The first defect implements readiness by ordinary blocking checkout. With the
+sole lease held, readiness creates a waiter and returns only after the longer
+request timeout. =FL-SHB-POOL-01= records the future failing and restored
+passing runs.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/pool.lisp=: bounded DB pool and middleware checkout | Retain bounded request capacity; make ownership explicit and tests failure-sensitive. |
+| =src/server.lisp= and health paths | Retain separate health routing; require pool-free liveness/bounded readiness. |
+| Scheduler/DB connection use | Preserve dedicated worker connection separation. |
+| ADRs 0005 and 0007 | Define pool lifecycle, readiness criticality, and public health form. |
+
+The predecessor's package-global pool, readiness-through-ordinary-checkout, and
+any unbounded pool wait are not target behavior.

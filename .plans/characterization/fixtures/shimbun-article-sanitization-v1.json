@@ -1,0 +1,75 @@
+{
+  "fixture_version": 1,
+  "base_url": "https://articles.example.test/reader/entry",
+  "hostile_markup": {
+    "raw_content": "<p onclick=\"steal()\">Hello <a href=\"java\nscript:alert(1)\">bad</a><img src=\"data:image/png;base64,AA==\"><script>run()</script><svg><use href=\"#x\"/></svg></p>",
+    "content_kind": "html",
+    "expected_canonical_html": "<p>Hello <a>bad</a></p>",
+    "forbidden_fragments": [
+      "onclick",
+      "javascript:",
+      "data:image",
+      "<script",
+      "<svg",
+      "steal()"
+    ]
+  },
+  "safe_markup": {
+    "raw_content": "<p>Read <a title=\"Related\" href=\"/related\">more</a> or <a href=\"mailto:editor@example.test\">mail</a>.</p><img width=\"48\" class=\"drop\" src=\"https://cdn.example.test/image.png\" alt=\"Image\" height=\"24\">",
+    "content_kind": "html",
+    "expected_canonical_html": "<p>Read <a href=\"https://articles.example.test/related\" title=\"Related\">more</a> or <a href=\"mailto:editor@example.test\">mail</a>.</p><img alt=\"Image\" height=\"24\" src=\"https://cdn.example.test/image.png\" width=\"48\">",
+    "expected_excerpt": "Read more or mail."
+  },
+  "plain_text": {
+    "raw_content": "First & <line>\nsecond\n\nThird",
+    "content_kind": "text",
+    "expected_canonical_html": "<p>First &amp; &lt;line&gt;<br>second</p><p>Third</p>",
+    "expected_excerpt": "First & <line> second Third"
+  },
+  "idempotence": {
+    "first_input_reference": "safe_markup",
+    "second_input_reference": "safe_markup.expected_canonical_html",
+    "expected_byte_identical": true
+  },
+  "excerpt_cases": {
+    "whitespace": {
+      "canonical_html": "<p>Alpha&nbsp;&nbsp;<strong>beta</strong>\n gamma</p>",
+      "expected_excerpt": "Alpha beta gamma"
+    },
+    "grapheme_boundary": {
+      "generator": {
+        "grapheme": "é",
+        "count": 301
+      },
+      "expected": {
+        "visible_graphemes_before_ellipsis": 300,
+        "suffix": "…",
+        "does_not_split_grapheme": true
+      }
+    }
+  },
+  "revision_cases": {
+    "article_id": "0196d130-0000-7000-8000-000000000001",
+    "initial": {
+      "canonical_html": "<p>Stable text</p>",
+      "excerpt": "Stable text",
+      "revision": 4
+    },
+    "equivalent_raw_input": "<div><p>Stable text</p><script>discard()</script></div>",
+    "changed_raw_input": "<p>Changed text</p>",
+    "expected": {
+      "revision_after_equivalent": 4,
+      "revision_after_changed": 5,
+      "article_id_stable": true
+    }
+  },
+  "invalid_content": {
+    "raw_octets_hex": "c328",
+    "content_kind": "text",
+    "expected": {
+      "outcome": "article-content-invalid",
+      "article_write_count": 0,
+      "validator_write_count": 0
+    }
+  }
+}

@@ -1,0 +1,34 @@
+#+title: Fixture Manifest: Shimbun Subject-Visible Article Lists and Counts
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-article-listing-v1= is a synthetic SH-06 fixture. It uses
+invented UUIDv7 IDs, fixed timestamps, opaque labels, and safe short article
+projections. It contains no source URL, feed body, account name, credential,
+database, signed production cursor, or network action.
+
+* Purpose
+
+The fixture gives A a private source, A and B one shared source, independent
+state, a retained A star, and a cross-subject cursor attempt. It makes visibility
+and counts verifiable without any predecessor wire envelope.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| SHB-LIST-01 | =private_visibility= | B gets absence for A's private article, list, and count. |
+| SHB-LIST-02 | =shared_visibility= | Each subscriber sees one shared article with only personal state. |
+| SHB-LIST-03 | =retained_star_history= | Retained content is only A's explicit starred-history result. |
+| SHB-LIST-04 | =keyset_live_insert= | Deterministic keyset continuation avoids offset-shift duplication. |
+| SHB-LIST-05 | =cursor_binding= | Subject/filter/view mismatch is =invalid_cursor=. |
+| SHB-LIST-06 | =counts= and =foreign_access= | Counts share visibility rules and foreign equals absent. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=3031d7b3b6c8b6604d0ad2894888111199b96839c4ee2d4868c8e4f86bd24c67=.
+
+Content review and watched-failure observation remain pending until target
+migrations, repository queries, and cursor seam exist.

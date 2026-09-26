@@ -1,0 +1,24 @@
+#+title: Fixture Manifest: Shimbun Bounded Pool Capacity and Readiness
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-pool-readiness-v1= is a synthetic one-slot pool/fake-clock
+fixture. It includes no database path, source URL, credential, or network I/O.
+
+* Required evidence
+
+| Contract ID | Fixture evidence | Assertion |
+|-------------+------------------+-----------|
+| SHB-POOL-01 | lease/return and =broken_lease= | Request leases return or evict on every path. |
+| SHB-POOL-02 | =scheduler_tick= | Worker work has zero request-pool delta. |
+| SHB-POOL-03 | =request_b_checkout= | Ordinary wait ends at its configured deadline. |
+| SHB-POOL-04 | =readiness_probe= and =liveness_probe= | Readiness is immediate/no-waiter; liveness leases nothing. |
+| SHB-POOL-05 | =partial_start= | Partial resource open cleans only acquired resources. |
+
+Expected fixture checksum: =b0c2930ef58a936a16b723e6881325bc9e6b69ab565f895a3cd148486365db79=.
+
+The eventual harness must record fake completion time, waiter count, and query
+count. A final status-only assertion cannot detect readiness queueing.

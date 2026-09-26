@@ -1,0 +1,234 @@
+{
+  "fixture_version": 1,
+  "clock": "2026-05-23T12:00:00.000000Z",
+  "subjects": {
+    "a": "0196d000-0000-7000-8000-000000000001",
+    "b": "0196d000-0000-7000-8000-000000000002"
+  },
+  "sources": {
+    "private_a": {
+      "id": "0196d140-0000-7000-8000-000000000001",
+      "visibility": "private",
+      "owner_subject_id": "0196d000-0000-7000-8000-000000000001"
+    },
+    "shared": {
+      "id": "0196d140-0000-7000-8000-000000000002",
+      "visibility": "shared"
+    },
+    "private_b_disabled": {
+      "id": "0196d140-0000-7000-8000-000000000003",
+      "visibility": "private",
+      "owner_subject_id": "0196d000-0000-7000-8000-000000000002"
+    }
+  },
+  "subscriptions": {
+    "a_private": {
+      "id": "0196d141-0000-7000-8000-000000000001",
+      "subject": "a",
+      "source": "private_a",
+      "enabled": true
+    },
+    "a_shared": {
+      "id": "0196d141-0000-7000-8000-000000000002",
+      "subject": "a",
+      "source": "shared",
+      "enabled": true
+    },
+    "b_shared": {
+      "id": "0196d141-0000-7000-8000-000000000003",
+      "subject": "b",
+      "source": "shared",
+      "enabled": true
+    },
+    "b_disabled": {
+      "id": "0196d141-0000-7000-8000-000000000004",
+      "subject": "b",
+      "source": "private_b_disabled",
+      "enabled": false
+    }
+  },
+  "articles": {
+    "private_a": {
+      "id": "0196d142-0000-7000-8000-000000000001",
+      "source": "private_a",
+      "status": "active",
+      "published_at": "2026-05-23T09:00:00.000000Z",
+      "ingested_at": "2026-05-23T09:01:00.000000Z",
+      "title": "A private item",
+      "excerpt": "Private projection"
+    },
+    "shared_new": {
+      "id": "0196d142-0000-7000-8000-000000000002",
+      "source": "shared",
+      "status": "active",
+      "published_at": "2026-05-23T12:00:00.000000Z",
+      "ingested_at": "2026-05-23T12:00:00.000000Z",
+      "title": "Shared newest",
+      "excerpt": "Shared projection"
+    },
+    "shared_old": {
+      "id": "0196d142-0000-7000-8000-000000000003",
+      "source": "shared",
+      "status": "active",
+      "published_at": "2026-05-23T10:00:00.000000Z",
+      "ingested_at": "2026-05-23T10:00:00.000000Z",
+      "title": "Shared older",
+      "excerpt": "Older projection"
+    },
+    "retained_a_star": {
+      "id": "0196d142-0000-7000-8000-000000000004",
+      "source": "shared",
+      "status": "retained",
+      "verified_archive_label": "archive-a",
+      "published_at": "2026-05-22T10:00:00.000000Z",
+      "ingested_at": "2026-05-22T10:00:00.000000Z",
+      "title": "Retained for A",
+      "excerpt": "Archived projection"
+    },
+    "disabled_b": {
+      "id": "0196d142-0000-7000-8000-000000000006",
+      "source": "private_b_disabled",
+      "status": "active",
+      "published_at": "2026-05-23T11:30:00.000000Z",
+      "ingested_at": "2026-05-23T11:31:00.000000Z",
+      "title": "Disabled B item",
+      "excerpt": "Invisible projection"
+    }
+  },
+  "subject_article_state": {
+    "a_private": {
+      "subject": "a",
+      "article": "private_a",
+      "read_at": "2026-05-23T11:00:00.000000Z",
+      "starred_at": null
+    },
+    "a_retained": {
+      "subject": "a",
+      "article": "retained_a_star",
+      "read_at": "2026-05-22T11:00:00.000000Z",
+      "starred_at": "2026-05-22T11:05:00.000000Z"
+    },
+    "b_shared_new": {
+      "subject": "b",
+      "article": "shared_new",
+      "read_at": "2026-05-23T12:05:00.000000Z",
+      "starred_at": null
+    }
+  },
+  "private_visibility": {
+    "request_subject": "b",
+    "article": "private_a",
+    "expected": {
+      "detail": "absent",
+      "list_contains_article": false,
+      "count_includes_article": false,
+      "foreign_subscription_filter": "absent"
+    }
+  },
+  "disabled_visibility": {
+    "request_subject": "b",
+    "article": "disabled_b",
+    "expected": {
+      "detail": "absent",
+      "list_contains_article": false,
+      "count_includes_article": false
+    }
+  },
+  "shared_visibility": {
+    "article": "shared_new",
+    "expected_a": {
+      "subscription_id": "0196d141-0000-7000-8000-000000000002",
+      "read": false,
+      "starred": false
+    },
+    "expected_b": {
+      "subscription_id": "0196d141-0000-7000-8000-000000000003",
+      "read": true,
+      "starred": false
+    },
+    "forbidden_fields": [
+      "source_id",
+      "source_visibility",
+      "other_subscription_id",
+      "other_subject_state"
+    ]
+  },
+  "retained_star_history": {
+    "request_subject": "a",
+    "article": "retained_a_star",
+    "expected": {
+      "active_view_contains_article": false,
+      "starred_history_contains_article": true,
+      "projection_retained": true,
+      "subject_b_detail": "absent"
+    }
+  },
+  "keyset_live_insert": {
+    "request_subject": "a",
+    "view": "active",
+    "limit": 1,
+    "first_page_article_ids": [
+      "0196d142-0000-7000-8000-000000000002"
+    ],
+    "cursor_handle": "fixture-cursor-a-active-v1",
+    "insert_between_pages": {
+      "id": "0196d142-0000-7000-8000-000000000005",
+      "source": "shared",
+      "status": "active",
+      "published_at": "2026-05-23T11:00:00.000000Z"
+    },
+    "expected_second_page_article_ids": [
+      "0196d142-0000-7000-8000-000000000005"
+    ],
+    "expected_no_duplicate_of_first_page": true,
+    "offset_parameter": "rejected"
+  },
+  "cursor_binding": {
+    "cursor_handle": "fixture-cursor-a-active-v1",
+    "valid_context": {
+      "subject": "a",
+      "view": "active",
+      "filters": {}
+    },
+    "invalid_contexts": [
+      {
+        "subject": "b",
+        "view": "active",
+        "filters": {}
+      },
+      {
+        "subject": "a",
+        "view": "starred-history",
+        "filters": {}
+      },
+      {
+        "subject": "a",
+        "view": "active",
+        "filters": {
+          "read": "unread"
+        }
+      },
+      {
+        "tampered_handle": "fixture-cursor-a-active-v1x"
+      }
+    ],
+    "expected": "invalid_cursor"
+  },
+  "counts": {
+    "subject_a": {
+      "active": 3,
+      "unread": 2,
+      "starred": 1,
+      "by_subscription": {
+        "0196d141-0000-7000-8000-000000000001": 1,
+        "0196d141-0000-7000-8000-000000000002": 2
+      }
+    },
+    "subject_b": {
+      "active": 2,
+      "unread": 1,
+      "starred": 0
+    },
+    "foreign_detail_and_random_detail": "absent"
+  }
+}

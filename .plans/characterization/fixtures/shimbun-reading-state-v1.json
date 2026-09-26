@@ -1,0 +1,203 @@
+{
+  "fixture_version": 1,
+  "server_clock": "2026-05-24T12:00:00.000000Z",
+  "subjects": {
+    "a": "0196d000-0000-7000-8000-000000000001",
+    "b": "0196d000-0000-7000-8000-000000000002"
+  },
+  "subscriptions": {
+    "a_shared": {
+      "id": "0196d151-0000-7000-8000-000000000001",
+      "subject": "a",
+      "enabled": true
+    },
+    "a_private": {
+      "id": "0196d151-0000-7000-8000-000000000002",
+      "subject": "a",
+      "enabled": true
+    },
+    "b_shared": {
+      "id": "0196d151-0000-7000-8000-000000000003",
+      "subject": "b",
+      "enabled": true
+    },
+    "b_disabled": {
+      "id": "0196d151-0000-7000-8000-000000000004",
+      "subject": "b",
+      "source_kind": "private_b",
+      "enabled": false
+    }
+  },
+  "articles": {
+    "shared": {
+      "id": "0196d152-0000-7000-8000-000000000001",
+      "status": "active",
+      "source_kind": "shared"
+    },
+    "private_a": {
+      "id": "0196d152-0000-7000-8000-000000000002",
+      "status": "active",
+      "source_kind": "private_a"
+    },
+    "retained_a": {
+      "id": "0196d152-0000-7000-8000-000000000003",
+      "status": "retained",
+      "verified_archive_label": "archive-state-a"
+    },
+    "disabled_b": {
+      "id": "0196d152-0000-7000-8000-000000000004",
+      "status": "active",
+      "source_kind": "private_b"
+    }
+  },
+  "shared_article_state": {
+    "operations": [
+      {
+        "subject": "a",
+        "operation": "set-star",
+        "article": "shared",
+        "desired": true,
+        "at": "2026-05-24T12:00:00.000000Z"
+      },
+      {
+        "subject": "b",
+        "operation": "set-read",
+        "article": "shared",
+        "desired": true,
+        "at": "2026-05-24T12:01:00.000000Z"
+      }
+    ],
+    "expected": {
+      "a": {
+        "read_at": null,
+        "starred_at": "2026-05-24T12:00:00.000000Z"
+      },
+      "b": {
+        "read_at": "2026-05-24T12:01:00.000000Z",
+        "starred_at": null
+      },
+      "pair_row_count": 2
+    }
+  },
+  "idempotent_transitions": {
+    "subject": "a",
+    "article": "private_a",
+    "operations": [
+      {
+        "operation": "set-read",
+        "desired": true,
+        "at": "2026-05-24T12:00:00.000000Z"
+      },
+      {
+        "operation": "set-read",
+        "desired": true,
+        "at": "2026-05-24T12:05:00.000000Z"
+      },
+      {
+        "operation": "set-star",
+        "desired": true,
+        "at": "2026-05-24T12:06:00.000000Z"
+      },
+      {
+        "operation": "set-star",
+        "desired": true,
+        "at": "2026-05-24T12:07:00.000000Z"
+      }
+    ],
+    "expected": {
+      "read_at": "2026-05-24T12:00:00.000000Z",
+      "starred_at": "2026-05-24T12:06:00.000000Z",
+      "pair_row_count": 1
+    }
+  },
+  "concurrent_read_star": {
+    "subject": "a",
+    "article": "shared",
+    "operations": [
+      {
+        "operation": "set-read",
+        "desired": true,
+        "at": "2026-05-24T12:00:00.000000Z"
+      },
+      {
+        "operation": "set-star",
+        "desired": true,
+        "at": "2026-05-24T12:00:01.000000Z"
+      }
+    ],
+    "expected": {
+      "read_at_non_null": true,
+      "starred_at_non_null": true,
+      "pair_row_count": 1
+    }
+  },
+  "foreign_and_invisible": {
+    "requests": [
+      {
+        "subject": "b",
+        "operation": "set-star",
+        "article": "private_a",
+        "desired": true
+      },
+      {
+        "subject": "b",
+        "operation": "set-read",
+        "article": "0196d152-0000-7000-8000-000000000099",
+        "desired": true
+      },
+      {
+        "subject": "b",
+        "operation": "set-star",
+        "article": "retained_a",
+        "desired": true
+      },
+      {
+        "subject": "b",
+        "operation": "set-read",
+        "article": "disabled_b",
+        "desired": true
+      }
+    ],
+    "expected": {
+      "result": "absent",
+      "new_state_rows": 0
+    }
+  },
+  "bulk_mark_read": {
+    "subject": "a",
+    "selection": {
+      "subscription_ids": [
+        "0196d151-0000-7000-8000-000000000002"
+      ],
+      "published_before": "2026-05-24T12:00:00.000000Z"
+    },
+    "eligible_article_ids": [
+      "0196d152-0000-7000-8000-000000000002"
+    ],
+    "foreign_subscription_id": "0196d151-0000-7000-8000-000000000003",
+    "expected": {
+      "first_changed_count": 1,
+      "second_changed_count": 0,
+      "subject_b_state_unchanged": true,
+      "starred_at_unchanged": true
+    }
+  },
+  "retained_unstar": {
+    "subject": "a",
+    "article": "retained_a",
+    "initial_state": {
+      "read_at": "2026-05-22T12:00:00.000000Z",
+      "starred_at": "2026-05-22T12:01:00.000000Z"
+    },
+    "operation": {
+      "operation": "set-star",
+      "desired": false
+    },
+    "expected": {
+      "read_at": "2026-05-22T12:00:00.000000Z",
+      "starred_at": null,
+      "archive_purge_synchronous": false,
+      "subject_b_state_unchanged": true
+    }
+  }
+}

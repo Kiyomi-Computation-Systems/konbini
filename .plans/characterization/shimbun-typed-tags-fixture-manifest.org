@@ -1,0 +1,23 @@
+#+title: Fixture Manifest: Shimbun Typed Organization and Source Tags
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-typed-tags-v1= is a synthetic SH-09 fixture. Its names are TP1
+values; identifiers and scopes are invented opaque test labels.
+
+* Required evidence
+
+| Contract ID | Fixture evidence | Assertion |
+|-------------+------------------+-----------|
+| SHB-TAG-01 | =kind_collision= | Equal spellings do not collapse across kinds. |
+| SHB-TAG-02 | =foreign_organization= | A cannot observe or mutate B's local tag resource. |
+| SHB-TAG-03 | =source_tags= | Parsed labels cannot be written through organization operations. |
+| SHB-TAG-04 | =typed_and= and =invalid_inputs= | Typed AND filtering and strict TP1 validation hold. |
+
+Expected fixture checksum: =4152606a386696f905d5af09a7866eab14aef354e02db8acb661737753a490a5=.
+
+Content review and the deliberate kind/scope join failure remain pending until
+the target tag repository, TP1 library, and article query seam exist.

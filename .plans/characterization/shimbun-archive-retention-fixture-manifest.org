@@ -1,0 +1,23 @@
+#+title: Fixture Manifest: Shimbun Archive-Then-Purge Retention
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-archive-retention-v1= uses a synthetic safe payload and digest
+labels only. It is suitable for a fake archive/verifier test seam.
+
+* Required evidence
+
+| Contract ID | Fixture scenario | Assertion |
+|-------------+------------------+-----------|
+| SHB-RET-01 | =digest_mismatch= | Failed verification preserves active content and index. |
+| SHB-RET-02 | =crash_after_archive= | Retry reaches one verified/purged outcome without data loss. |
+| SHB-RET-03 | =verified_purge= | Only the starred subject gets explicit retained history. |
+| SHB-RET-04 | =star_race= | Concurrent personal state is preserved across retention. |
+
+Expected fixture checksum: =ebf8acfe12801a33c91ef01253ababe56863bce83439ace800bd1f585167607e=.
+
+The target harness must expose archive, transaction, and index failpoints. It
+must not test archive behavior by destroying a predecessor database row.

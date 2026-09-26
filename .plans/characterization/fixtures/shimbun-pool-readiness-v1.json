@@ -1,0 +1,14 @@
+{
+  "fixture": "shimbun-pool-readiness-v1",
+  "pool": {"capacity": 1, "request_checkout_timeout_ms": 100, "readiness_budget_ms": 25, "application_budget_ms": 50},
+  "events": [
+    {"at_ms": 0, "event": "request_a_lease", "leased": 1, "waiters": 0},
+    {"at_ms": 1, "event": "readiness_probe", "expected": "pool_saturated", "max_complete_at_ms": 26, "expected_waiters": 0, "expected_repository_calls": 0},
+    {"at_ms": 2, "event": "request_b_checkout", "expected": "database_pool_exhausted", "complete_at_ms": 102},
+    {"at_ms": 3, "event": "liveness_probe", "expected": "live", "expected_pool_leases": 1},
+    {"at_ms": 4, "event": "scheduler_tick", "expected_request_pool_delta": 0},
+    {"at_ms": 5, "event": "return_a"},
+    {"at_ms": 6, "event": "broken_lease", "expected": "evicted_not_idle"}
+  ],
+  "partial_start": {"opened": ["connection-1"], "failure_after": "connection-1", "expected_closed": ["connection-1"]}
+}

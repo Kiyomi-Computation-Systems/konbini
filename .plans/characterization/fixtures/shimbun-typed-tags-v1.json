@@ -1,0 +1,20 @@
+{
+  "fixture": "shimbun-typed-tags-v1",
+  "subjects": {"a": "00000000-0000-7000-8000-000000000901", "b": "00000000-0000-7000-8000-000000000902"},
+  "organization_tags": [
+    {"id": "00000000-0000-7000-8000-000000000911", "subject": "a", "kind": "organization", "name": "common-lisp"},
+    {"id": "00000000-0000-7000-8000-000000000912", "subject": "a", "kind": "organization", "name": "to-read"},
+    {"id": "00000000-0000-7000-8000-000000000913", "subject": "b", "kind": "organization", "name": "common-lisp"}
+  ],
+  "source_tags": [
+    {"scope": "a-visible-article", "kind": "source", "name": "common-lisp"},
+    {"scope": "a-visible-article", "kind": "source", "name": "programming"},
+    {"scope": "a-private-source", "kind": "source", "name": "private-topic"}
+  ],
+  "scenarios": {
+    "typed_and": {"subject": "a", "query": ["organization/common-lisp", "source/programming"], "expected_article_scope": "a-visible-article"},
+    "kind_collision": {"subject": "a", "same_name_kinds": ["organization/common-lisp", "source/common-lisp"], "expected_distinct": true},
+    "foreign_organization": {"subject": "a", "foreign_tag_id": "00000000-0000-7000-8000-000000000913", "expected": "not_found"},
+    "invalid_inputs": ["common-lisp", "source/java/script", "system/curated", "organization/not allowed"]
+  }
+}

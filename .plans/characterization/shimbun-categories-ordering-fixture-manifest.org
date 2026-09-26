@@ -1,0 +1,23 @@
+#+title: Fixture Manifest: Shimbun Categories and Subject-Local Ordering
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-categories-ordering-v1= is a synthetic SH-08 fixture. It has
+two subjects, invented UUIDs, fixed positions, and TP1 values only.
+
+* Required evidence
+
+| Contract ID | Fixture scenario | Assertion |
+|-------------+------------------+-----------|
+| SHB-CAT-01 | all categories | Same display spelling stays subject-local. |
+| SHB-CAT-02 | =wrong_kind_tag= | A source value cannot become category organization data. |
+| SHB-CAT-03 | =a_reorder= | A's positions are atomically rewritten; B remains position zero. |
+| SHB-CAT-04 | =foreign_reorder= | A cannot name B's category. |
+
+Expected fixture checksum: =98f28176c44a996f81cd1a61f60d68e379c000e2199720da1de9ae02b855dd27=.
+
+The content review and watched failure remain pending until a target category
+repository and mutation harness exist.

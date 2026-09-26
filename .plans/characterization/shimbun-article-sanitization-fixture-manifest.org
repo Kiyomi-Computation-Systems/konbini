@@ -1,0 +1,34 @@
+#+title: Fixture Manifest: Shimbun Article Sanitization and Excerpts
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-article-sanitization-v1= is a synthetic SH-05 fixture. It uses
+short malicious and safe markup, fixed expected output, and =example.test=
+bases only. It has no production content, URL, account, credential, or network
+action.
+
+* Purpose
+
+The fixture exercises default-deny markup, obfuscated scheme handling, safe
+semantic content, plain-text conversion, idempotence, excerpts, and canonical
+revision comparison.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| SHB-SAN-01 | =hostile_markup= | Dangerous nodes/attributes/schemes are absent. |
+| SHB-SAN-02 | =safe_markup= | Allowed semantic HTML and safe URL resolution are retained. |
+| SHB-SAN-03 | =plain_text= and =idempotence= | Conversion is escaped and canonical output is stable. |
+| SHB-SAN-04 | =excerpt_cases= | Excerpts use canonical text, whitespace collapse, and grapheme-safe truncation. |
+| SHB-SAN-05 | =revision_cases= | Canonically identical input is a no-op; changed output advances exactly once. |
+| SHB-SAN-06 | =invalid_content= | Failure leaves no partially persisted article state. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=55fd40318455e23fa20dbb317777512804dce9c7d89d52dd063488b43c647eb2=.
+
+Content review and watched-failure observation remain pending until a target
+sanitizer, digest implementation, and migration harness exist.

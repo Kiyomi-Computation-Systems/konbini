@@ -1,0 +1,80 @@
+#+title: Characterization Contract: Shimbun Scheduler Lifecycle and Recovery
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-11, =Scheduler lifecycle=. It applies ADR 0007's
+explicit service lifecycle, readiness-critical worker requirements, dedicated
+worker connection, bounded shutdown, and durable recovery. It uses SH-04's
+eligibility policy and SH-12's retention work but does not define global-state
+retirement mechanics (SH-15).
+
+* Scheduler ownership and work protocol
+
+The Shimbun service owns one scheduler worker instance per running service
+generation. It has an explicit generation ID, cancellation cell, dedicated
+database connection, bounded wake deadline, last-progress observation, safe
+reason code, and durable work lease. It never borrows a request-pool connection
+and is never a package-global thread. Construction performs no I/O. Start opens
+the verified request pool, then the dedicated worker connection, acquires or
+recovers leases, and returns only after the scheduler reports an initial
+healthy idle or running state.
+
+Each tick selects only due source work using a conditional durable claim.
+Fetching, retry planning, and retention are independently transactional and
+idempotent. A stop/crash between claim and commit leaves a lease that expires
+or is safely reclaimed by a later generation; it cannot acknowledge a mutation
+twice or lose a due source. A manual fetch command joins the same source work
+discipline (SH-13), not a second unsupervised fetch thread. The worker catches
+conditions at its top boundary, records a safe class, and lets supervision
+replace/recover it according to the explicit policy.
+
+* Readiness, drain, stop, and reconstruction
+
+The scheduler is readiness-critical while Shimbun is enabled. An initial start
+failure, unhandled worker failure, expired progress/stall threshold, unavailable
+dedicated connection, or unrecoverable durable lease state makes Shimbun
+unready. It never calls a remote feed merely to determine readiness. Health
+reports are bounded and safe: generation, state, progress age, attempt count,
+and reason code—not URL, content, subject, or raw condition.
+
+Drain first closes work admission, requests cancellation, and stops new claims.
+Stop joins no longer than the remaining application deadline, releases the
+dedicated connection only after the worker ends, then releases idle pool
+connections. It does not kill a thread or close an in-use connection beneath a
+worker. A stopped or failed service generation is single-use: a later start
+constructs a new service and new worker/cancellation cell rather than restarting
+the old scheduler.
+
+* Fixture and characterization tests
+
+=shimbun-scheduler-lifecycle-v1= is a fake-clock event trace with a due source,
+lease expiry, initial-health failure, drain, and fresh reconstruction. It has
+no URL, content, provider, thread, or database.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-SCH-01 | Construction has no I/O; start reports initial scheduler state before ready. |
+| SHB-SCH-02 | Tick claims each durable work item at most once and recovers an expired lease. |
+| SHB-SCH-03 | Scheduler failure/stall makes readiness false with a safe reason. |
+| SHB-SCH-04 | Drain/stop are bounded; a new service generation never reuses old cancellation or connection state. |
+
+Tests use fake worker, clock, lease store, and connection-close spy. The defect
+must be witnessed before this contract can be accepted.
+
+* Watched failure and redesign boundary
+
+The first defect records a successful worker start before the scheduler's
+initial state reports, allowing readiness while no worker can process due work.
+=FL-SHB-SCH-01= records the future failing and restored passing command.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/scheduler.lisp= and =src/main.lisp=: RSS loop, start/stop, daily cleanup | Retain scheduled fetch/retention purpose; replace unbounded/global lifecycle behavior. |
+| =src/pool.lisp=: request pool | Keep it separate from the scheduler's dedicated connection. |
+| ADRs 0005, 0006, 0007 | Define resource ownership, data recovery, and readiness/shutdown semantics. |
+
+The predecessor's best-effort scheduler startup, global coordination state, and
+indefinite or unobserved worker behavior are not target behavior.

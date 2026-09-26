@@ -1,0 +1,81 @@
+#+title: Characterization Contract: Shimbun Archive-Then-Purge Retention
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-12, =Archive-then-purge retention=. It applies ADR
+0006's retained-content and personal-star rules, SH-05's canonical safe article
+projection, SH-06 visibility, and ADR 0007 durable worker recovery.
+
+* Retention states and atomicity
+
+An eligible active article transitions through a verified retained representation:
+
+#+begin_example
+active -> archive-written -> archive-verified -> active-purged
+#+end_example
+
+The archive record is keyed by immutable article UUID and stores the canonical
+safe representation, provenance needed to establish identity, archive format
+version, content digest, byte/count bounds, and verification time. It never
+stores raw fetched bodies, source credentials, user state, or an alternate
+unsanitized rendering. The archive writer verifies the canonical payload and
+digest before it permits removal of active content/index state.
+
+The target transaction/recovery protocol has exactly two externally recoverable
+states after a crash: the active representation remains available, or a verified
+archive exists and active content has been purged. A temporary verified duplicate
+may exist during recovery, but there is never neither active content nor a
+verified archive. Replaying archive/purge work for an article is idempotent.
+An archive verification failure leaves active content/index unchanged and
+records a safe retryable reason. Retention decisions are evaluated again under
+the current transaction so a concurrent personal star cannot be lost.
+
+* Visibility and cleanup
+
+Active content may be purged by policy only after archive verification. Personal
+read/star rows survive. A subject with =starred-at= can access a verified retained
+article only through SH-06's explicit starred-history view; it is not returned
+by active lists, counts, ordinary search, or another subject's star. A subject
+without a star receives the same absence result as a random archived article.
+Source/subscription/category/tag associations are retained or collected only
+when their own ADR 0006 reachability rules prove no visible/preserved reference;
+an archive cleanup never deletes a live source merely because one article aged.
+
+The retention worker uses durable claim/lease recovery (SH-11). It does not
+perform archive I/O while holding a request-path pool connection, and its safe
+observability identifies only article work class/count/digest status, not
+content or source addresses.
+
+* Fixture and characterization tests
+
+=shimbun-archive-retention-v1= supplies an eligible article, a verified archive,
+a forced digest mismatch, concurrent star timing, and two subjects' star state.
+It contains only safe short payloads and opaque IDs.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| SHB-RET-01 | Purge is impossible before canonical archive verification. |
+| SHB-RET-02 | Crash/retry is idempotent and leaves active or verified retained content, never neither. |
+| SHB-RET-03 | Retained content is personal starred history, not an ordinary/global article. |
+| SHB-RET-04 | Digest failure and concurrent star preserve active content/state for safe retry. |
+
+Use fake archive storage, digest verifier, transaction failpoints, and fixed
+clock. The fixture is not a storage migration input.
+
+* Watched failure and redesign boundary
+
+The first defect deletes the active article/index before attempting archive
+verification. The forced mismatch then leaves no readable representation.
+=FL-SHB-RET-01= records the future failing and restored passing runs.
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
+|-----------------------------------------------------------------------------------+--------------------|
+| =src/archive.lisp= and scheduler cleanup | Retain compact retention purpose; require verified archive before purging. |
+| =src/database.lisp= article/read/star tables | Retain state preservation intent; make it subject-scoped and archive-aware. |
+| ADR 0006 and ADR 0007 | Define archive visibility/invariants and recoverable background work. |
+
+The predecessor's deletion-first cleanup, unverified archive assumptions, and
+global article access are not target behavior.

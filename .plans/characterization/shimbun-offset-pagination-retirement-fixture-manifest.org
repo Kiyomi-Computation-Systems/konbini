@@ -1,0 +1,23 @@
+#+title: Fixture Manifest: Shimbun Offset Pagination Retirement
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-offset-pagination-retirement-v1= is a route/schema contract
+fixture with opaque key labels; it does not include a real cursor token.
+
+* Required evidence
+
+| Contract ID | Fixture evidence | Assertion |
+|-------------+------------------+-----------|
+| SHB-OFF-01 | =collections= | All public descriptors omit numeric skip names. |
+| SHB-OFF-02 | each =forbidden= value | Validator rejects before the repository is called. |
+| SHB-OFF-03 | =live_insert= | Keyset continuation excludes the already-delivered key. |
+| SHB-OFF-04 | response serializer spy | Offset metadata cannot leak into target page body. |
+
+Expected fixture checksum: =33753d882922352d37c61c074efa1b9dd88de8e29de375a54a11c25210307507=.
+
+The target harness must compare route/OpenAPI/query declarations, not merely
+grep one handler; a compatibility alias can exist outside the primary router.

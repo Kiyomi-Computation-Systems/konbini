@@ -1,0 +1,20 @@
+{
+  "fixture": "shimbun-scheduler-lifecycle-v1",
+  "clock": "2031-02-03T04:05:06Z",
+  "service": {"id": "shimbun-a", "generation": "g1", "stall_seconds": 90},
+  "events": [
+    {"at": 0, "event": "construct", "expected_io": 0},
+    {"at": 1, "event": "start_pool_then_worker_connection"},
+    {"at": 2, "event": "initial_health", "state": "idle", "expected_ready": true},
+    {"at": 3, "event": "claim", "work_id": "due-source-1", "lease": "lease-1"},
+    {"at": 4, "event": "crash_before_commit"},
+    {"at": 65, "event": "reclaim_expired", "work_id": "due-source-1", "expected_claims": 2},
+    {"at": 66, "event": "drain"},
+    {"at": 70, "event": "stop", "expected_connection_close_after_join": true},
+    {"at": 71, "event": "reconstruct", "generation": "g2", "expected_new_cancellation": true}
+  ],
+  "failure_cases": {
+    "initial_worker_failure": {"reason": "scheduler_initialization_failed", "expected_ready": false},
+    "stalled_worker": {"progress_age_seconds": 91, "expected_ready": false}
+  }
+}

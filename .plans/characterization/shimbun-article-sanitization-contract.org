@@ -1,0 +1,130 @@
+#+title: Characterization Contract: Shimbun Article Sanitization and Excerpts
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-26
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-05, =Article sanitization and excerpts=. It transforms
+SH-02's transient publisher content into canonical stored article content. It
+does not choose parser identity, fetch retry, reader visibility, parsed-content
+tag ownership, or a client rendering framework.
+
+* Safety boundary and canonical content
+
+The functional core accepts a =raw-content= value, =content-kind= (=html= or
+=text=), and a safe document base chosen by SH-02. It returns either
+=sanitized-content=, =empty-content=, or =article-content-invalid=. It performs
+no network access, database access, reader-subject lookup, or site-specific
+remote action. The ingestion shell runs it after SH-02 and before a SH-03
+accepted-200 transaction can persist an article revision.
+
+Only canonical sanitized HTML, its deterministic plain-text excerpt, and a
+SHA-256 digest of canonical HTML are stored as article content. The raw body is
+not retained for rendering or included in an archive, log, problem, fixture
+report, or public response. A content-fallback identity retains its documented
+digest and metadata inputs from SH-02, not a second copy of arbitrary raw body.
+Re-sanitizing canonical output is byte-for-byte idempotent.
+
+Text content is UTF-8-normalized, HTML-escaped, and split into paragraphs; a
+single newline becomes =<br>= and a blank-line run separates =<p>= elements.
+HTML content is parsed as a fragment. Malformed markup is normalized by the
+parser; an input that cannot be bounded, decoded, or transformed returns
+=article-content-invalid= and the enclosing entry is not written.
+
+* Markup and URL policy
+
+The sanitizer is default-deny. It preserves semantic text and an explicit
+allowlist of document elements: paragraphs/headings, lists, block quotes,
+preformatted/code text, tables, figures/captions, horizontal rules, breaks,
+links, images, and the ordinary inline emphasis, citation, time, abbreviation,
+subscript, superscript, mark, and span elements. Unknown elements are unwrapped
+only when their children are safe text/allowed markup. The following and their
+entire subtrees are removed: script, style, iframe, object, embed, form/control,
+template, link/meta/head/title, canvas, media, dialog, SVG, MathML, comments,
+processing instructions, and doctypes.
+
+All attributes are removed unless an element-specific allowlist permits them:
+
+| Element | Retained attributes |
+|---------+---------------------|
+| =a= | =href=, =title= |
+| =img= | =src=, =alt=, =title=, bounded numeric =width=/=height= |
+| =time= | =datetime= |
+| =abbr= | =title= |
+| =th=, =td= | bounded numeric =colspan=/=rowspan= |
+
+=class=, =id=, =style=, event handlers, =data-*=, namespace attributes, and
+unknown attributes never survive. A link is retained only when its resolved URL
+is HTTP(S) or its literal scheme is =mailto=. Relative links resolve against the
+safe base; unresolved or unsafe links lose =href=. An image must resolve to an
+absolute HTTP(S) URL; otherwise the image is removed. =javascript:=, =data:=,
+=blob:=, =file:=, control-character-obfuscated schemes, and an HTTPS-to-HTTP
+base downgrade are refused. The target does not fetch, proxy, pre-load, or
+rewrite images during sanitization.
+
+Canonical serialization lowercases HTML names, orders retained attributes by
+name, uses normalized escaping, drops empty block elements, and removes leading
+presentation-only inline runs before the first block. The generic contract does
+not preserve predecessor publisher-specific chrome rules: a future reviewed
+per-source policy may add an explicit pure rule, but cannot widen the global
+allowlist or create a network action.
+
+* Excerpt and provenance rules
+
+An excerpt derives only from canonical sanitized HTML. It strips markup, decodes
+text, normalizes Unicode whitespace to one space, trims, and returns =null= for
+empty content. Its maximum is 300 Unicode grapheme clusters before a trailing
+U+2026 ellipsis. It breaks at the last whitespace at or before the limit; when
+none exists, it breaks at a grapheme boundary. It never exposes stripped markup,
+an unsafe URL, a raw attribute, or an invalid byte sequence.
+
+The content digest covers the exact canonical HTML UTF-8 bytes. An accepted
+upsert changes article content/revision only when canonical HTML, excerpt, or
+the typed parser metadata changes. Distinct raw input that sanitizes to identical
+canonical content does not fabricate an article revision. The source retains
+parser dialect and entry-identity provenance from SH-02; the public article
+representation later exposes only safe, selected fields.
+
+* Fixture and characterization tests
+
+=shimbun-article-sanitization-v1= uses short invented markup and text, fixed
+expected canonical HTML/excerpts/digests, and =example.test= document bases.
+It contains no live article, credential, source database, or network access.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| SHB-SAN-01 | Pure | Script/style/SVG/controls, event attributes, CSS, data attributes, and unsafe schemes are absent from canonical output. |
+| SHB-SAN-02 | Pure | Safe semantic markup, allowed attributes, and resolved HTTP(S)/mailto links survive in canonical order. |
+| SHB-SAN-03 | Pure | Plain text escapes correctly, malformed HTML stays contained, and sanitize(sanitize(x)) is byte-identical. |
+| SHB-SAN-04 | Pure | Excerpts are derived after sanitization, collapse whitespace, preserve grapheme boundaries, and use deterministic ellipsis. |
+| SHB-SAN-05 | Repository | Equivalent canonical output creates no new revision; changed canonical output updates digest, excerpt, and revision atomically. |
+| SHB-SAN-06 | Repository | Sanitization failure writes no article body, digest, excerpt, tag link, or validator update. |
+
+The pure tests have no database or HTTP dependency. Repository tests use a
+target-migrated source/article fixture and assert both stored canonical fields
+and the absence of raw content.
+
+* Watched failure and acceptance
+
+The first intentional defect checks a URL scheme before stripping embedded
+control characters. The fixture's obfuscated =java<newline>script:= link then
+survives as =href=. =FL-SHB-SAN-01= records the observed failing and restored
+passing commands when the target harness exists.
+
+Acceptance requires default-deny output, per-attribute URL validation,
+canonical idempotence, excerpt-after-sanitization, raw-content non-retention,
+and revision-on-canonical-change only. The obfuscated-scheme defect must be
+observed failing before this contract is complete.
+
+* Provenance and redesign boundary
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/html-cleanup.lisp=: pure DOM cleaner, allowlists, URL checks, and excerpt helper | Retain a pure sanitizer and derived excerpt; formalize canonical serialization, raw non-retention, and base-aware URL policy. |
+| =src/rss.lisp=: parser calls cleaning/excerpt creation while extracting feed items | Retain safe ingestion; separate raw parsing from final content policy as SH-02 requires. |
+| =tests/main.lisp=: hostile markup, URL scheme, image, and excerpt cases | Retain adversarial coverage; add idempotence, digest/revision, and raw-storage absence proof. |
+
+The predecessor's publisher-specific cleanup folklore, relative image refusal
+without an explicit document base, and parser-owned final HTML policy are not
+target behavior.
