@@ -1,0 +1,147 @@
+{
+  "fixture_version": 1,
+  "clock": "2026-05-21T12:00:00.000000Z",
+  "source_id": "0196d100-0000-7000-8000-000000000001",
+  "dialect_equivalence": {
+    "expected_common_entry": {
+      "source_entry_key": "upstream-id:v1:urn:example:entry-42",
+      "identity_class": "upstream-id",
+      "upstream_id": "urn:example:entry-42",
+      "canonical_entry_url": "https://articles.example.test/entry-42",
+      "title": "Same logical entry",
+      "author": "Example Author",
+      "published_at": "2026-05-20T08:30:00Z",
+      "raw_content": "<p>Same body</p>",
+      "content_kind": "html",
+      "parsed_content_tags": [
+        "policy",
+        "systems"
+      ]
+    },
+    "documents": [
+      {
+        "case": "rss",
+        "representation_url": "https://feeds.example.test/rss.xml",
+        "content_type": "application/rss+xml",
+        "expected_dialect": "rss",
+        "document": "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><item><guid isPermaLink=\"false\">urn:example:entry-42</guid><link>https://articles.example.test/entry-42</link><title>Same logical entry</title><author>Example Author</author><pubDate>Wed, 20 May 2026 08:30:00 +0000</pubDate><description><![CDATA[<p>Same body</p>]]></description><category>Policy</category><category>Systems</category></item></channel></rss>"
+      },
+      {
+        "case": "atom",
+        "representation_url": "https://feeds.example.test/atom.xml",
+        "content_type": "application/atom+xml",
+        "expected_dialect": "atom",
+        "document": "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><id>urn:example:entry-42</id><link href=\"https://articles.example.test/entry-42\"/><title>Same logical entry</title><author><name>Example Author</name></author><published>2026-05-20T08:30:00Z</published><content type=\"html\">&lt;p&gt;Same body&lt;/p&gt;</content><category term=\"Policy\"/><category term=\"Systems\"/></entry></feed>"
+      },
+      {
+        "case": "json-feed",
+        "representation_url": "https://feeds.example.test/feed.json",
+        "content_type": "application/feed+json",
+        "expected_dialect": "json-feed",
+        "document": "{\"version\":\"https://jsonfeed.org/version/1.1\",\"items\":[{\"id\":\"urn:example:entry-42\",\"url\":\"https://articles.example.test/entry-42\",\"title\":\"Same logical entry\",\"authors\":[{\"name\":\"Example Author\"}],\"date_published\":\"2026-05-20T08:30:00Z\",\"content_html\":\"<p>Same body</p>\",\"tags\":[\"Policy\",\"Systems\"]}]}"
+      }
+    ]
+  },
+  "identity_cases": {
+    "url_fallback": {
+      "representation_url": "https://feeds.example.test/fallback/rss.xml",
+      "entry": {
+        "dialect": "rss",
+        "guid": null,
+        "link": "https://articles.example.test/url-fallback",
+        "title": "URL fallback"
+      },
+      "expected_source_entry_key": "entry-url:v1:https://articles.example.test/url-fallback"
+    },
+    "content_fallback": {
+      "canonical_identity_json": "{\"author\":\"Fallback Author\",\"content\":\"Fallback body\",\"published_at\":\"2026-05-21T00:00:00Z\",\"title\":\"Fallback entry\"}",
+      "entry": {
+        "dialect": "json-feed",
+        "id": null,
+        "url": null,
+        "external_url": null,
+        "title": "Fallback entry",
+        "author": "Fallback Author",
+        "published_at": "2026-05-21T00:00:00Z",
+        "raw_content": "Fallback body"
+      },
+      "expected_source_entry_key": "content-fallback:v1:bcbf5a0ee5378020a526446652b0bc4dde72f814a96bc8fbfa96290d11ac5da4"
+    }
+  },
+  "repeated_entry": {
+    "representation_url": "https://feeds.example.test/repeated.xml",
+    "document": "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><item><guid>repeat-7</guid><link>https://articles.example.test/repeated</link><title>First winner</title></item><item><guid>repeat-7</guid><link>https://articles.example.test/repeated-revision</link><title>Second suppressed duplicate</title></item></channel></rss>",
+    "expected": {
+      "source_entry_key": "upstream-id:v1:repeat-7",
+      "winner_title": "First winner",
+      "entry_issue_codes": [
+        "duplicate_entry_key"
+      ],
+      "upsert_count": 1
+    }
+  },
+  "updated_entry": {
+    "source_id": "0196d100-0000-7000-8000-000000000002",
+    "first_document": "{\"version\":\"https://jsonfeed.org/version/1\",\"items\":[{\"id\":\"update-9\",\"url\":\"https://articles.example.test/update-9\",\"title\":\"Original title\",\"content_text\":\"Original body\",\"date_modified\":\"2026-05-20T10:00:00Z\"}]}",
+    "second_document": "{\"version\":\"https://jsonfeed.org/version/1\",\"items\":[{\"id\":\"update-9\",\"url\":\"https://articles.example.test/update-9-revised\",\"title\":\"Revised title\",\"content_text\":\"Revised body\",\"date_modified\":\"2026-05-21T10:00:00Z\"}]}",
+    "expected": {
+      "source_entry_key": "upstream-id:v1:update-9",
+      "article_id": "0196d101-0000-7000-8000-000000000001",
+      "first_revision": 1,
+      "second_revision": 2,
+      "article_count_after_second_document": 1,
+      "final_title": "Revised title"
+    }
+  },
+  "cross_source_same_link": {
+    "source_a": {
+      "source_id": "0196d100-0000-7000-8000-000000000003",
+      "visibility": "private",
+      "owner_subject_id": "0196d000-0000-7000-8000-000000000001",
+      "article_id": "0196d101-0000-7000-8000-000000000002"
+    },
+    "source_b": {
+      "source_id": "0196d100-0000-7000-8000-000000000004",
+      "visibility": "private",
+      "owner_subject_id": "0196d000-0000-7000-8000-000000000002",
+      "article_id": "0196d101-0000-7000-8000-000000000003"
+    },
+    "entry": {
+      "source_entry_key": "upstream-id:v1:same-link-1",
+      "canonical_entry_url": "https://articles.example.test/shared-link",
+      "source_a_title": "A private version",
+      "source_b_title": "B private version"
+    },
+    "expected": {
+      "distinct_article_ids": true,
+      "source_a_unchanged_after_source_b_ingest": true,
+      "source_b_article_count": 1
+    }
+  },
+  "invalid_documents": {
+    "feed_level": [
+      {
+        "case": "xml_internal_dtd",
+        "document": "<!DOCTYPE rss [<!ENTITY xxe \"blocked\">]><rss version=\"2.0\"><channel><item><title>&xxe;</title></item></channel></rss>",
+        "expected_outcome": "feed_content_invalid",
+        "expected_upsert_count": 0
+      },
+      {
+        "case": "json_without_items",
+        "document": "{\"version\":\"https://jsonfeed.org/version/1.1\",\"title\":\"Not a feed\"}",
+        "expected_outcome": "feed_content_invalid",
+        "expected_upsert_count": 0
+      }
+    ],
+    "entry_level": {
+      "document": "{\"version\":\"https://jsonfeed.org/version/1.1\",\"items\":[42,{\"id\":\"valid-after-invalid\",\"url\":\"https://articles.example.test/valid-after-invalid\",\"title\":\"Valid sibling\"}]}",
+      "expected": {
+        "accepted_entry_count": 1,
+        "entry_issue_codes": [
+          "entry_content_invalid"
+        ],
+        "accepted_source_entry_key": "upstream-id:v1:valid-after-invalid"
+      }
+    }
+  }
+}

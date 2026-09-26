@@ -308,3 +308,41 @@ The eventual test must assert both source identifiers/states are distinct and
 that a foreign guessed subscription is indistinguishable from a random absent
 identifier. A test that only rejects a duplicate URL can retain global
 uniqueness while failing the private-source isolation requirement.
+
+** FL-SHB-PARSE-01: article lookup ignores the source identity
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-PARSE-04, SHB-PARSE-05 |
+| Claimed invariant | Article identity is unique by =(source-id, source-entry-key)=; a matching entry URL in another source neither suppresses nor updates the first source's article. |
+| Intentional defect | Find an existing article by =canonical-entry-url= alone before source-entry upsert. |
+| Negative fixture | =shimbun-feed-parsing-v1= =cross_source_same_link=: private source A then private source B ingest the same entry URL. |
+| Expected failure | B creates no article or overwrites A's title/content/revision, instead of receiving B's distinct article UUID with A unchanged. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/rss.lisp= article URL lookup and =tests/main.lisp= parser/ingest tests; ADR 0006. |
+| Reviewer | Pending. |
+
+The eventual test must assert two article IDs, their distinct source IDs, and
+both before/after source-A fields. A test that merely counts one B result can
+pass while a global URL query has mutated A's row.
+
+** FL-SHB-FETCH-01: conditional validators leak to a redirect target
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-FETCH-01, SHB-FETCH-03 |
+| Claimed invariant | A source validator tuple is sent only to its stored representation URL, never to a different redirect URL or host. |
+| Intentional defect | Construct conditional request headers before entering the redirect loop and pass the same headers to every hop. |
+| Negative fixture | =shimbun-conditional-fetch-v1= =redirect_validator_boundary=: canonical source redirects temporarily to a different host. |
+| Expected failure | The fake transport records =If-None-Match= or =If-Modified-Since= on the redirected-host request, rather than an empty conditional header set. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | Shimbun pin =2debe198b1e90585a6770ecc6d358b1531c6c18e=: =src/rss.lisp= conditional headers and manual redirect loop; =tests/main.lisp= redirect tests. |
+| Reviewer | Pending. |
+
+The eventual test must inspect each outbound request, not only the final
+response. A test that checks the initial request has validators passes while a
+redirect target receives the same opaque representation state.

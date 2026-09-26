@@ -1,0 +1,150 @@
+#+title: Characterization Contract: Shimbun Feed Parsing and Source-Entry Identity
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-25
+#+startup: overview
+
+* Status
+
+Draft. This resolves SH-02, =RSS, Atom, and JSON Feed parsing=. It makes the
+source-entry identity required by ADR 0006 concrete without deciding retrieval,
+retry scheduling, HTML sanitization, article presentation, or subject-facing
+listing.
+
+* Boundary and common parsed-entry model
+
+Parsing is a pure, bounded transformation from one successfully fetched feed
+representation to a =parsed-feed= result. It receives a decoded document, its
+media type, and the final representation URL. It performs no network access,
+database access, scheduler mutation, or subject lookup. A caller may retain a
+safe parser issue code and source identifier for operations, but it never
+publishes an upstream document, item identifier, URL, or parser implementation
+detail as a public problem response.
+
+Every accepted RSS, Atom, or JSON Feed item becomes this common intermediate
+model before it reaches the ingestion transaction:
+
+| Field | Meaning |
+|-------+---------|
+| =source-entry-key= | Versioned, deterministic key unique only with =source-id=. |
+| =identity-class= | =upstream-id=, =entry-url=, or =content-fallback=. |
+| =upstream-id= | Non-empty normalized publisher item identifier when it determined the key; otherwise absent. |
+| =canonical-entry-url= | Canonical absolute HTTP(S) entry URL when supplied or resolvable; otherwise absent. |
+| =title=, =author=, =published-at=, =updated-at= | Optional normalized metadata; timestamps are UTC instants or absent, never a substituted current time. |
+| =raw-content= and =content-kind= | Transient publisher content and whether it was HTML or text; SH-05 sanitizes it before storage or response use. |
+| =parsed-content-tags= | Ordered, normalized source-derived labels; these are never subject organization tags. |
+| =dialect= and =entry-order= | =rss=, =atom=, or =json-feed= and the document order used for deterministic duplicate handling. |
+
+The persistence model records the identity class and its canonical input with
+the source entry. A new Shimbun UUIDv7 article ID is allocated only for a new
+=(source-id, source-entry-key)= pair. The article ID is stable across later
+updates to that pair. Neither the source-entry key nor article ID asserts that
+an item in another source with the same identifier or URL is the same article.
+
+* Dialect normalization and identity selection
+
+The parser recognizes RSS 2.0/RDF =item= documents, Atom =entry= documents,
+and JSON Feed 1.0/1.1 objects with an =items= array. Content-Type may select
+JSON Feed; a leading JSON object is the fallback discriminator. XML parsing
+disables DTD and entity expansion, and JSON decoding does not intern
+publisher-controlled names. A malformed, unrecognized, or structurally invalid
+document returns =feed_content_invalid= and produces no parsed entries.
+
+For every syntactically valid entry, identity is selected in this order:
+
+| Dialect | Stable upstream identifier | Canonical entry URL fallback |
+|---------+----------------------------+------------------------------|
+| RSS/RDF | non-empty =guid=, whether or not =isPermaLink= is true | =link= |
+| Atom | non-empty =id= | first non-=self= =link=, then a =self= link |
+| JSON Feed | non-empty =id=, including a non-URL opaque identifier | =url=, then =external_url= |
+
+Identifiers are Unicode-normalized and trimmed; their exact resulting bytes
+are prefixed as =upstream-id:v1:=. A candidate link is resolved against the
+final representation URL, normalized by the source URL policy, and accepted
+only when it is absolute HTTP(S). Its key is =entry-url:v1:= followed by that
+canonical URL. A relative or unsupported link may still be retained only as
+non-identity provenance if the parser can safely represent it; it never becomes
+an article identity key.
+
+If neither identifier nor acceptable entry URL exists, the parser uses
+=content-fallback:v1:= plus the SHA-256 of a canonical UTF-8 JSON object whose
+keys, in this exact order, are =author=, =content=, =published_at=, and =title=.
+Absent values encode as JSON =null=, timestamps use canonical UTC RFC 3339
+strings, and content is the pre-sanitization normalized text/markup value. This
+fallback deliberately treats a later content change as a new entry: the feed
+gave no stable way to identify an update. The canonical input and digest remain
+source-owned provenance, not a public cross-feed matching key.
+
+An item may omit title, author, date, tags, and content. An invalid optional
+date becomes absent, never =now=. An item whose structure cannot supply a safe
+common model is skipped with =entry_content_invalid=; valid siblings remain
+eligible. SH-05, not this contract, defines sanitization, excerpts, and the
+permitted final article body.
+
+* Batch, update, and transaction rules
+
+The parser preserves document order. When more than one valid entry in a single
+representation has the same =source-entry-key=, the first valid entry wins;
+later entries are suppressed with =duplicate_entry_key=. Thus a repeated item
+cannot create two upserts merely because a publisher repeated it in one body.
+
+The ingestion shell supplies one =source-id= and atomically applies a parsed
+batch after SH-05 has produced its canonical stored content. For an existing
+=(source-id, source-entry-key)=, it updates parsed metadata and canonical
+content only when the semantic stored model differs, retaining the existing
+article UUIDv7 and recording a new revision. For a new pair it allocates one
+article UUIDv7. The unique database constraint, not an in-memory preflight,
+settles concurrent ingestion attempts.
+
+A feed-level parse failure writes no article, parsed tag, identity input,
+validator, or source metadata. A per-entry skip writes no partial row for that
+entry. The caller records the typed outcome; SH-03 owns response/validator
+commit rules and SH-04 owns retry, failure count, and next eligibility.
+
+* Fixture and characterization tests
+
+=shimbun-feed-parsing-v1= uses invented UUIDv7 values, fixed timestamps,
+=example.test= URLs, and short synthetic documents. It contains no predecessor
+feed, account, credential, production article, or network access.
+
+| Contract ID | Layer | Required assertion |
+|-------------+-------+--------------------|
+| SHB-PARSE-01 | Pure parser | Equivalent RSS, Atom, and JSON Feed inputs normalize to the same common-entry fields and upstream-ID key. |
+| SHB-PARSE-02 | Pure parser | Stable identifier, canonical URL, and content fallback are selected in order; the fallback digest uses the documented canonical input. |
+| SHB-PARSE-03 | Ingestion | A repeated same-key item in one representation yields one winner and one duplicate issue, never two writes. |
+| SHB-PARSE-04 | Repository | A later representation with the same source-entry key updates one stable article UUID and revision; it adds no second article. |
+| SHB-PARSE-05 | Repository | Two private sources with the same entry link create distinct source-scoped article IDs and cannot update each other. |
+| SHB-PARSE-06 | Pure parser and repository | DTD/XML failure, malformed JSON, and invalid entry shapes create no partial feed-level state; valid siblings have explicit issue handling. |
+
+The target harness must run the pure parsing cases without a database and use a
+target-migrated database only for source-scoped upsert tests. It must not open or
+derive a predecessor database. The cross-source test asserts both sides: A's
+article remains byte-for-byte unchanged after B's ingest, and B receives its
+own article ID despite the shared entry URL.
+
+* Watched failure and acceptance
+
+The first intentional defect queries an existing article by entry URL alone.
+After source A ingests a private article, source B ingests the same link; the
+defect suppresses B's article or mutates A's row. =FL-SHB-PARSE-01= records the
+required observed failing and restored passing commands when the target harness
+exists.
+
+Acceptance requires common model equivalence across all three dialects,
+document-order duplicate handling, stable-ID update without duplicate article,
+URL and content-fallback identity coverage, source-scoped same-link isolation,
+and feed-level failure atomicity. The URL-global lookup defect must be observed
+failing before this contract is complete.
+
+* Provenance and redesign boundary
+
+| Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Retained or redesigned behavior |
+|-----------------------------------------------------------------------------------+--------------------------------|
+| =src/rss.lisp=: RSS/RDF, Atom, and JSON Feed parsing plus per-item error handling | Retain the three dialects and fault containment; normalize them into one explicit intermediate model. |
+| =src/rss.lisp=: URL-based =find-article-by-url= ingest check | Redesign to source-entry identity; an article URL is not global identity under ADR 0006. |
+| =src/rss.lisp=: JSON Feed accepts only HTTP(S) =id= fallback | Retain safe entry URLs; accept a stable opaque JSON Feed =id= as the primary identity input. |
+| =src/rss.lisp=: cleaning and excerpt derivation inside extractors | Move final sanitization/excerpt rules to SH-05 so parsing does not define public content safety. |
+| =tests/main.lisp=: RSS, Atom, JSON Feed, date, malformed-input, and update coverage | Retain dialect and malformed-input scrutiny; add deterministic identity, revision, and source-isolation proofs. |
+
+The predecessor's global URL de-duplication, implicit treatment of a JSON ID as
+a URL, parser-owned final HTML policy, and silent current-time substitution are
+not target behavior.

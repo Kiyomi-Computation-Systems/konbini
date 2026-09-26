@@ -1,0 +1,36 @@
+#+title: Fixture Manifest: Shimbun Conditional Retrieval and Redirects
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-25
+#+startup: overview
+
+* Status
+
+Draft. =shimbun-conditional-fetch-v1= is a synthetic SH-03 fixture. It has
+scripted fake transport events, reserved URLs, invented UUIDv7 source IDs,
+fixed times, and opaque validator values. It contains no real destination,
+credential, response body, or network access.
+
+* Purpose
+
+The fixture records exact outbound request headers and a source-state snapshot
+for 304, accepted 200, permanent/temporary redirects, redirect-policy refusal,
+identity collision, and an eligibility race. It refers to a synthetic SH-02
+parse result rather than duplicating parser content.
+
+| Contract ID | Fixture evidence | Required assertion |
+|-------------+------------------+--------------------|
+| SHB-FETCH-01 | =redirect_validator_boundary= | Conditional headers appear at the stored representation URL and nowhere else. |
+| SHB-FETCH-02 | =conditional_304= | No parser/upsert activity; validators and article revision remain stable. |
+| SHB-FETCH-03 | =permanent_relative= and =temporary_chain= | Only an all-permanent chain rewrites the source URL after accepted content. |
+| SHB-FETCH-04 | =downgrade_refused= and =redirect_limit= | Unsafe or excessive redirects create no extra unsafe request or mutation. |
+| SHB-FETCH-05 | =permanent_target_conflict= | Target collision does not merge, rename, or apply response state. |
+| SHB-FETCH-06 | =eligibility_lost_during_fetch= | Response is discarded when the final enabled subscription disappears. |
+| SHB-FETCH-07 | =accepted_200= and =invalid_200= | Validator replacement follows accepted content only. |
+
+* Checksum and review
+
+Expected fixture checksum:
+=c94e6ddb5a8266508ddc05393811342d570f863f8e6233f480c082a02f48ca27=.
+
+Content review and the watched-failure observation remain pending until an
+executable target transport and transaction harness exist.
