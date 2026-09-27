@@ -128,10 +128,11 @@ or API semantics of newly created Tenki locations. A later Tenki capability ADR
 must choose subject-local or explicitly shared-public meaning before its CRUD
 surface and schema are implemented.
 
-* Proposed review order
+* Next Workstream 4 inputs
 
-1. Review and accept ADR 0011.
-2. Keep IMP-01/IMP-02 as explicit per-snapshot run inputs, not repository
+1. Keep IMP-01/IMP-02 as explicit per-snapshot run inputs, not repository
    constants or a hidden default account.
-3. Extend =data-import-map.org= with final reason-code tables
-   and construct the disposable rehearsal plan.
+2. Use =import-reconciliation-contract.org= for final reason codes and report
+   arithmetic.
+3. Use =import-rehearsal-plan.org= once target migrations and a sealed importer
+   exist.

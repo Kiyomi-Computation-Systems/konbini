@@ -11,10 +11,11 @@ evolved archive table recorded in =schema-inventory.tsv=. It is a target
 import design, not an executable migration, a permission to open production
 databases, or a decision to cut over any predecessor.
 
-The map applies accepted ADRs 0004 through 0010 and the Workstream 3 contracts.
-Rows marked =Decision required= are collected, with recommendations, in
-=import-ownership-decision-register.org=. An import may not run while a decision
-required for its selected source is unresolved.
+The map applies accepted ADRs 0004 through 0011 and the Workstream 3 contracts.
+=import-ownership-decision-register.org= separates accepted import policy from
+the explicit administrator inputs required for a selected source snapshot. An
+import may not run while a required account-resolution, bootstrap, or sharing
+manifest is absent.
 
 * Common import protocol
 
@@ -144,5 +145,5 @@ correlations and quarantines without article content or feed URL.
 | IMP-05 Shimbun retrieval state seeding | Source fetch scheduler behavior | Accepted: preserve legacy =active= only as subscription =enabled=; reset validators/retries and schedule deterministic initial eligibility. |
 | IMP-06 Tenki legacy city import | City import | ADR 0011: no legacy city import; preserve source snapshot outside target stores. |
 
-The next Workstream 4 artifact defines which gates are settled design, which
-are run-specific administrator inputs, and which require an additional ADR.
+The reconciliation contract and rehearsal plan define the exact report,
+reason-code, dry-run, and first-execution evidence required for this map.
