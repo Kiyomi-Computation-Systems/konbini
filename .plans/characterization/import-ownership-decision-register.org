@@ -1,0 +1,137 @@
+#+title: Workstream 4 Import Ownership and Correlation Decisions
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-27
+#+startup: overview
+
+* Status
+
+Draft. This is Workstream 4 step 2. It separates accepted architectural policy
+from decisions an import administrator must supply for a particular snapshot.
+It records accepted IMP-03 through IMP-05 policy and does not reopen ADRs 0004,
+0006, or 0010.
+
+* Decision classification
+
+| ID | Subject | Kind | Status |
+|----+---------+------+--------|
+| IMP-01 | Akaibu legacy-user to Koseki subject resolution | Per-import administrator input | Required before Akaibu owner data is applied |
+| IMP-02 | Shimbun bootstrap subject and sharing selections | Per-import administrator input | Required before subject-visible reader data is applied |
+| IMP-03 | Shimbun active/archive graph correlation | Import-policy decision | Accepted 2026-09-27 |
+| IMP-04 | Akaibu fetched metadata, images, and archive observations | Import-policy decision | Accepted 2026-09-27 |
+| IMP-05 | Shimbun validators, schedules, and retry state | Import-policy decision | Accepted 2026-09-27 |
+| IMP-06 | Tenki legacy city import | Architecture/product decision | Accepted 2026-09-27; ADR 0011 |
+
+* Settled policy with required administrator input
+
+** IMP-01: Akaibu account resolution
+
+ADR 0004 and =koseki-akaibu-identity-import-contract.org= settle the policy:
+the administrator supplies an approved resolution manifest mapping every legacy
+=users.id= to exactly one =create=, =match=, or quarantine result. Login names,
+display names, hashes, and tokens never select a subject automatically.
+
+There is no further architecture choice. The import-run decision is the reviewed
+manifest and its fingerprint. Recommended operating default: begin with dry run
+and quarantine every unresolved user, then apply only after every dependent
+bookmark/tag row reconciles to that manifest.
+
+** IMP-02: Shimbun bootstrap subject and sharing manifest
+
+ADR 0006 settles the only allowed modes:
+
+| Invocation selection | Meaning |
+|----------------------+---------|
+| =--bootstrap-subject UUIDv7= | Map the global predecessor graph to private data for that named subject. |
+| =--quarantine-unassigned= | Create no subject-visible reader records; report every global row as unassigned. |
+
+A reviewed per-source sharing manifest is the sole way to create a shared target
+source from legacy data. It identifies the bootstrap subject, mapped source, and
+explicit sharing choice. No URL or source ID makes a source shared by default.
+
+Recommended operating default: use =--quarantine-unassigned= until a Koseki
+subject exists and the operator has explicitly affirmed that the predecessor
+reader data belongs to it. Start with no sharing-manifest entries; private import
+is the safe baseline.
+
+* Accepted import-policy decisions
+
+** IMP-03: active/archive correlation and duplicate precedence
+
+The active and independently evolved archive databases may contain overlapping
+or archive-only feed/article graphs. ADR 0006 requires one stable target map but
+does not prescribe the exact mechanical correlation key.
+
+Accepted policy:
+
+1. Correlate feed graphs only when normalized anonymous URL and a compatible
+   source policy match exactly. Otherwise keep separate private target source
+   provenance or quarantine invalid/ambiguous rows.
+2. Correlate articles only beneath a correlated source and only through a
+   durable map or one unambiguous approved key. Never globally merge equal URLs.
+3. When active and archive observations refer to one article, active safe
+   projection is current-content authority; archive becomes its retained
+   payload/provenance. Preserve the later valid read timestamp in the bootstrap
+   subject state, and preserve any star as an archive reference.
+4. An archive-only article becomes a retained-only target graph, excluded from
+   ordinary lists/search. Ambiguous pairs are quarantined, not guessed.
+
+This is a data-correlation policy, not a change to Shimbun ownership. Accepting
+it lets the field map define stable keys and reconciliation equations.
+
+** IMP-04: Akaibu derived fetched data
+
+The predecessor has fetched metadata, unvalidated archive observations, image
+URLs, and raw HTML. Workstream 3 makes target publication/search atomic and
+sanitized, but does not require cached predecessor remote data to survive.
+
+Import only authored bookmark fields, organization tags, and
+safe tombstone/provenance facts. Do not import =raw= HTML or image URLs. Do not
+make predecessor validators, fetch counters, next-attempt times, resolved
+metadata, or archive observations target-visible/searchable. Initialize target
+metadata as not fetched and let the target metadata/backfill operations acquire
+fresh safe projections. A later narrowly scoped import may carry verified
+archive provenance after it has a validation contract.
+
+This preserves user-authored value while preventing stale/unsafe network-derived
+data from acquiring target authority.
+
+** IMP-05: Shimbun retrieval state
+
+Feed validators, failures, retry counters, and next-fetch timestamps describe
+one predecessor scheduler at one snapshot time. Copying them can strand a source
+in deactivation, abuse stale =Retry-After=, or serialize incompatible validator
+state.
+
+Preserve source display/provenance and article graph, but reset
+target validators, retry count, deactivation, and eligibility according to the
+target SH-04 initial schedule policy. Legacy =feeds.active= maps only to the
+bootstrap subscription's =enabled= flag. Each enabled imported source has no
+validator tuple and receives a deterministic initial eligibility between import
+completion and one configured refresh interval later, derived from its target
+source ID and snapshot fingerprint. Disabled subscriptions create no due work.
+The first target fetch establishes its own validator tuple. The import report
+counts retrieval-state fields as
+=skipped retrieval_state_reinitialized=, rather than pretending they were
+lossless domain rows.
+
+* Selected architecture/product decision
+
+** IMP-06: Tenki starts without legacy city import
+
+The predecessor city table is global and mutable. We will not import it. Tenki
+starts with newly created target locations; read-only predecessor snapshots stay
+outside target databases, and each observed legacy city reports
+=legacy_city_import_not_selected=. ADR 0011 records this decision.
+
+This deliberately does *not* select the ownership, authorization, uniqueness,
+or API semantics of newly created Tenki locations. A later Tenki capability ADR
+must choose subject-local or explicitly shared-public meaning before its CRUD
+surface and schema are implemented.
+
+* Proposed review order
+
+1. Review and accept ADR 0011.
+2. Keep IMP-01/IMP-02 as explicit per-snapshot run inputs, not repository
+   constants or a hidden default account.
+3. Extend =data-import-map.org= with final reason-code tables
+   and construct the disposable rehearsal plan.
