@@ -1,0 +1,25 @@
+#+title: Fixture Manifest: Workstream 4 Import Reconciliation
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-27
+#+startup: overview
+
+* Status
+
+Draft. =import-reconciliation-v1= is a synthetic counter/reason fixture. It
+contains no source row, target ID, subject, URL, content, credential, path, or
+database.
+
+* Required evidence
+
+| Contract ID | Fixture evidence | Assertion |
+|-------------+------------------+-----------|
+| IMP-REC-01 | every =classes= entry | Per-class and aggregate arithmetic balance. |
+| IMP-REC-02 | each skipped/quarantined/rejected counter | The reason vocabulary is stable and disposition-compatible. |
+| IMP-REC-03 | =target_deltas= | Created entities/associations equal fresh-target deltas and parents close. |
+| IMP-REC-04 | =dry_run_first_execution_plan_equal= | Planning parity is independent of writes. |
+
+Expected fixture checksum: =4badaeacfcceb399c7e87ac6a5de7a1fd1514a6a91970dc0f57be039ee1a2d27=.
+
+The target harness must calculate counters from its durable source map and
+target queries. It must not pass by comparing this expected JSON to a
+hand-constructed report.

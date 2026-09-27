@@ -1,0 +1,133 @@
+#+title: Workstream 4 Disposable-Target Import Rehearsal Plan
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-27
+#+startup: overview
+
+* Status
+
+Draft. This is Workstream 4 step 4. It defines the first dry-run/execution
+rehearsal once Phase 1 supplies target migrations and a sealed import runner.
+No rehearsal has been run: the target systems and importer do not yet exist.
+
+* Purpose and non-negotiable isolation
+
+The rehearsal proves that dry run and first execution classify the same frozen
+input and that execution's report reconciles to one disposable target. It does
+not prove replay (step 5) or injected failure recovery (step 6).
+
+Each run uses a newly created disposable workspace with:
+
+| Area | Rule |
+|------+------|
+| Source inputs | Read-only synthetic fixtures first; only a reviewed sanitized copy may be added later. Never use a live predecessor database. |
+| Target databases | Fresh Koseki, Akaibu, and Shimbun databases created only by target migrations. No target may point at predecessor paths. |
+| Import state | A target-owned source-map/checkpoint ledger in the disposable target only. |
+| External effects | Network disabled; no metadata fetch, archive request, scheduler tick, OPML fetch, secret resolution, or image retrieval. |
+| Evidence | Versioned reports, command transcript, migration/version fingerprints, count/closure query results, and safe log capture. |
+
+The workspace is discarded after review. Source files are never deleted,
+rewritten, migrated, or journal-recovered. A failure that indicates a source
+write stops the rehearsal immediately and preserves the evidence.
+
+* Preconditions
+
+Before execution, the project must provide:
+
+1. Target migration runners for Koseki, Akaibu, and Shimbun, each with the ADR
+   0005 preflight/checksum behavior.
+2. One sealed import command that receives explicit input manifests, target
+   database paths, mode, Koseki resolution manifest, and Shimbun mode/sharing
+   manifest. It rejects a source path that is also a target path.
+3. An =ImportReportV1= encoder and target-count/closure query seam defined by
+   =import-reconciliation-contract.org=.
+4. Fake clock and disabled transport/scheduler ports, plus a no-write source
+   filesystem guard.
+5. Synthetic =import-reconciliation-v1= support. A reviewed sanitized snapshot
+   is optional only after synthetic coverage cannot prove a mapped case.
+
+No command string is recorded until this runner exists. Inventing successful
+command output now would be false rehearsal evidence.
+
+* Rehearsal procedure
+
+** R0: materialize and preflight
+
+1. Create a new disposable workspace and copy only the fixture/input manifest.
+2. Make source inputs read-only and record their SHA-256 digests.
+3. Create empty target databases and run target migrations.
+4. Record source fingerprints, target migration versions, zero/seed target
+   counts, source-map count, and network/worker spy counters.
+5. Validate the selected Koseki resolution and Shimbun bootstrap/unassigned and
+   sharing manifests before scanning a row.
+
+Any preflight error exits before a report or target write. A source guard or
+network-spy event is a stop condition.
+
+** R1: dry run
+
+Run the importer in =dry-run= mode with the exact R0 inputs. Capture
+=ImportReportV1= and its plan fingerprint. Then prove:
+
+- every target database fingerprint and all domain/source-map/checkpoint counts
+  equal their R0 values;
+- every network, scheduler, metadata, archive, and image spy counter remains
+  zero;
+- report arithmetic, reason-code compatibility, and planned target deltas pass;
+  and
+- only safe report/transcript material is retained.
+
+** R2: first execution
+
+Without changing inputs, target baseline, runner version, or approved manifests,
+run =execution= against the same disposable targets. Capture its report,
+checkpoint sequence, and post-run target counts/closure result. Then prove:
+
+- R1/R2 class roster, observation counts, dispositions, reason counts,
+  correlation fingerprint, and target-delta plan agree;
+- R2 actual target deltas equal its plan and only =created= increments fresh
+  target entity/association counts;
+- every retained target relation has mapped compatible parents and target-owned
+  reconstruction; and
+- no network/worker side effect occurred.
+
+R2 ends here. Do not call replay or simulate crash recovery under this step.
+
+* Required scenario matrix
+
+| Scenario | R1/R2 expected result |
+|----------+-----------------------|
+| Approved Akaibu user + bookmark/tag | Subject map and owned bookmark/tag target deltas reconcile. |
+| Missing/duplicate Akaibu resolution | Non-disclosing quarantine, no dependent target graph. |
+| Credential artifacts and raw/derived Akaibu data | Stable skipped counts, zero target credential/HTML/image projection. |
+| Shimbun bootstrap private source, disabled feed, and typed tags | Subscription enabled intent is preserved; retrieval state is reinitialized; tag classes remain typed. |
+| Shimbun active/archive pair and archive-only article | Only unambiguous correlation, retained-only graph is not ordinary-visible. |
+| Invalid/ambiguous Shimbun source/article/tag | Rejected/quarantined with stable reason and no target-visible relation. |
+| Unassigned Shimbun mode | No subject-visible reader data. |
+| Old Konbini cities and identity | City rows are skipped per ADR 0011; identity has no usable target credential. |
+
+* Evidence record and success condition
+
+The rehearsal record stores a digest of each report, manifests, migration
+versions, safe command transcript, target count matrix, closure result, and
+reviewer. It links source evidence by snapshot digest only. It does not store
+the source data, target database, raw report ledger, or secrets in Git.
+
+R0--R2 are successful only when every listed check passes and R1/R2 plan
+fingerprints agree. The evidence then satisfies Workstream 4 step 4 for the
+selected fixture/source class. It does not mark Workstream 4 complete: replay,
+failure injection, and semantic sampling still require their own evidence.
+
+* Stop conditions
+
+Stop and preserve safe evidence if:
+
+- a source file changes or an import target aliases any source;
+- dry run changes a target or source-map/checkpoint fingerprint;
+- an external effect spy is nonzero;
+- report arithmetic, reason-code compatibility, expected target delta, or
+  referential closure fails;
+- an input cannot obtain an approved owner/bootstrap/sharing decision; or
+- a report/log contains a prohibited source value or secret.
+
+The next work item defines R3 replay idempotence. It must start from the
+successful R2 target, not from a manually edited substitute.

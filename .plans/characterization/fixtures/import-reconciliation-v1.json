@@ -1,0 +1,129 @@
+{
+  "fixture": "import-reconciliation-v1",
+  "report_version": 1,
+  "classes": [
+    {
+      "class": "koseki.identity",
+      "observed": 3,
+      "created": 1,
+      "matched": 0,
+      "merged": 0,
+      "skipped": 0,
+      "quarantined": 2,
+      "rejected": 0,
+      "reasons": {"missing_approved_resolution": 1, "invalid_approved_resolution": 1}
+    },
+    {
+      "class": "koseki.credential-artifact",
+      "observed": 2,
+      "created": 0,
+      "matched": 0,
+      "merged": 0,
+      "skipped": 2,
+      "quarantined": 0,
+      "rejected": 0,
+      "reasons": {"credential_reissue_required": 2}
+    },
+    {
+      "class": "akaibu.bookmark",
+      "observed": 4,
+      "created": 1,
+      "matched": 0,
+      "merged": 0,
+      "skipped": 0,
+      "quarantined": 2,
+      "rejected": 1,
+      "reasons": {"unresolved_legacy_owner": 1, "live_bookmark_url_conflict": 1, "source_record_malformed": 1}
+    },
+    {
+      "class": "akaibu.organization-tag",
+      "observed": 2,
+      "created": 0,
+      "matched": 0,
+      "merged": 1,
+      "skipped": 0,
+      "quarantined": 1,
+      "rejected": 0,
+      "reasons": {"invalid_tag": 1}
+    },
+    {
+      "class": "akaibu.derived-metadata",
+      "observed": 3,
+      "created": 0,
+      "matched": 0,
+      "merged": 0,
+      "skipped": 3,
+      "quarantined": 0,
+      "rejected": 0,
+      "reasons": {"derived_metadata_reinitialized": 2, "raw_metadata_not_imported": 1}
+    },
+    {
+      "class": "shimbun.source",
+      "observed": 3,
+      "created": 2,
+      "matched": 0,
+      "merged": 0,
+      "skipped": 0,
+      "quarantined": 0,
+      "rejected": 1,
+      "reasons": {"source_url_invalid": 1}
+    },
+    {
+      "class": "shimbun.article-active",
+      "observed": 3,
+      "created": 1,
+      "matched": 0,
+      "merged": 0,
+      "skipped": 0,
+      "quarantined": 2,
+      "rejected": 0,
+      "reasons": {"active_archive_correlation_ambiguous": 1, "article_content_invalid": 1}
+    },
+    {
+      "class": "shimbun.retrieval-state",
+      "observed": 2,
+      "created": 0,
+      "matched": 0,
+      "merged": 0,
+      "skipped": 2,
+      "quarantined": 0,
+      "rejected": 0,
+      "reasons": {"retrieval_state_reinitialized": 2}
+    },
+    {
+      "class": "shimbun.article-archive",
+      "observed": 2,
+      "created": 1,
+      "matched": 0,
+      "merged": 1,
+      "skipped": 0,
+      "quarantined": 0,
+      "rejected": 0,
+      "reasons": {}
+    },
+    {
+      "class": "tenki.legacy-city",
+      "observed": 2,
+      "created": 0,
+      "matched": 0,
+      "merged": 0,
+      "skipped": 2,
+      "quarantined": 0,
+      "rejected": 0,
+      "reasons": {"legacy_city_import_not_selected": 2}
+    }
+  ],
+  "expected": {
+    "all_classes_balanced": true,
+    "target_deltas": {
+      "koseki.subject-map": 1,
+      "akaibu.bookmark": 1,
+      "shimbun.source": 2,
+      "shimbun.subscription": 2,
+      "shimbun.article-active": 1,
+      "shimbun.article-archive": 1
+    },
+    "referential_closure": true,
+    "dry_run_first_execution_plan_equal": true
+  }
+}

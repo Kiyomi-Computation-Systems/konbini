@@ -1,0 +1,192 @@
+#+title: Workstream 4 Import Reconciliation Contract
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-27
+#+startup: overview
+
+* Status
+
+Draft. This is Workstream 4 step 3. It defines the versioned, non-secret report,
+reason-code vocabulary, and exact arithmetic that every target import must
+produce. It applies =data-import-map.org= and does not claim a completed
+dry-run, execution, replay, or failure-injection observation.
+
+* Report boundary
+
+Each import invocation emits one immutable =ImportReportV1= after preflight
+accepts the source manifest and target. It contains no source row values,
+identifiers, URLs, article bodies, bookmark descriptions, credentials, headers,
+tokens, Koseki subject IDs, database paths, or raw condition text. An
+access-controlled import ledger retains the per-row source-map evidence; its
+row keys are not part of this report.
+
+#+begin_example
+{
+  "report_version": 1,
+  "mode": "dry-run | execution | replay | resume",
+  "input": {
+    "snapshot_group_digest": "sha256:...",
+    "format_versions": ["akaibu-sqlite-v1"],
+    "target_scope_digest": "sha256:..."
+  },
+  "classes": [
+    {
+      "class": "akaibu.bookmark",
+      "observed": 12,
+      "created": 8,
+      "matched": 0,
+      "merged": 1,
+      "skipped": 0,
+      "quarantined": 2,
+      "rejected": 1,
+      "reasons": {"live_bookmark_url_conflict": 2}
+    }
+  ],
+  "reconciliation": {"all_classes_balanced": true},
+  "report_digest": "sha256:..."
+}
+#+end_example
+
+=target_scope_digest= binds the selected target configuration and approved
+resolution/sharing manifests without exposing their subject values. The report
+does not promise a target primary key or stable source-row ordering. A failed
+preflight that cannot safely open or validate an input produces a separate safe
+run failure, not a partial report claiming that unscanned rows were observed.
+
+* Classes and arithmetic
+
+Each source row or source association appears in exactly one reported class.
+A predecessor table may yield more than one target class only when the map
+explicitly splits its meaning, such as Shimbun's global tags by association.
+The reported classes are:
+
+| Source scope | Required classes |
+|--------------+------------------|
+| Akaibu active | =koseki.identity=, =koseki.credential-artifact=, =akaibu.bookmark=, =akaibu.organization-tag=, =akaibu.bookmark-tag=, =akaibu.derived-metadata=, =akaibu.derived-image=, =akaibu.derived-search=, =schema.predecessor= |
+| Shimbun active | =shimbun.source=, =shimbun.article-active=, =shimbun.source-tag=, =shimbun.article-tag=, =shimbun.subject-state=, =shimbun.category=, =shimbun.category-subscription=, =shimbun.category-tag=, =shimbun.retrieval-state=, =schema.predecessor= |
+| Shimbun archive | =shimbun.source-archive=, =shimbun.article-archive=, =shimbun.archive-source-tag=, =shimbun.archive-article-tag=, =shimbun.archive-subject-state=, =schema.predecessor= |
+| Old Konbini | =tenki.legacy-city=, =koseki.legacy-identity-artifact=, =schema.predecessor= |
+
+For every class, including a class with zero observations:
+
+#+begin_example
+accepted = created + matched
+observed = accepted + merged + skipped + quarantined + rejected
+reason-total(disposition) = disposition
+#+end_example
+
+=reason-total(disposition)= sums only reason counts belonging to that
+disposition. A reason-free =created= or =matched= is normal. A class with
+=observed= zero still appears with every counter zero, so an omitted archive or
+derived table cannot disappear from review.
+
+The aggregate report is the component-wise sum of its classes. No aggregate
+counter may be hand-entered or computed from target row counts alone. A
+predecessor source primary key, a target UUID, an archive correlation edge, and
+a target association are distinct observations only when the import map gives
+each a separate class. This prevents parent/child rows from being both silently
+dropped and masked by a plausible target total.
+
+* Target-delta and closure checks
+
+For a fresh disposable target, each target entity/association class obeys:
+
+#+begin_example
+target-after = target-before
+               + sum(created contributions from report classes)
+#+end_example
+
+=matched=, =merged=, =skipped=, =quarantined=, and =rejected= do not create a
+new target entity. A report class declares each target entity/association it can
+contribute: for example, one accepted =shimbun.source= in bootstrap mode
+contributes one source and one subscription, while an accepted
+=shimbun.category-subscription= contributes only one association. A derived
+index rebuild is not an imported entity. The execution report records the
+resulting expected target delta by target class, then compares it with target
+counts queried after all commits.
+
+Referential closure is a separate boolean/vector in the reconciliation result:
+
+- every accepted association has accepted/matched parents in compatible owner
+  scope;
+- every bootstrap subject state/category/organization association has the named
+  bootstrap subject only;
+- every archive article has an archive payload digest and mapped source
+  provenance;
+- every reported =merged= names its approved transformation policy;
+- no =quarantined= or =rejected= row creates a target-visible relation; and
+- every predecessor derived/schema artifact is counted as =skipped= with its
+  expected reason.
+
+Failure of an arithmetic or closure check makes the run unsuccessful, preserves
+the safe report and durable completed checkpoints, and blocks a claim of
+reconciled import. It never rolls an already committed source unit backward by
+destroying target data outside the normal resume protocol.
+
+* Stable reason-code vocabulary
+
+Reason code spelling is part of =ImportReportV1=. A later compatible report may
+add a code, but may not repurpose a published code or change its disposition.
+
+| Class or source concern | Code | Disposition |
+|-------------------------+------+-------------|
+| Any row malformed for declared source format | =source_record_malformed= | =rejected= |
+| Duplicate/malformed source primary identity | =source_identity_invalid= | =rejected= |
+| Child lacks an accepted/mapped compatible parent | =parent_not_importable= | =quarantined= |
+| Predecessor migration, index, or schema evolution | =predecessor_schema_not_imported= | =skipped= |
+| Derived predecessor search index | =derived_index_rebuilt= | =skipped= |
+| Akaibu user has no approved manifest action | =missing_approved_resolution= | =quarantined= |
+| Approved Koseki resolution is malformed/reused | =invalid_approved_resolution= | =quarantined= |
+| Dependent Akaibu row has no resolved owner | =unresolved_legacy_owner= | =quarantined= |
+| Akaibu password/API-token artifact | =credential_reissue_required= | =skipped= |
+| Akaibu URL fails target normalization/policy | =bookmark_url_invalid= | =quarantined= |
+| Unmapped record conflicts with live owner-scoped URL | =live_bookmark_url_conflict= | =quarantined= |
+| Akaibu tag fails TP1 | =invalid_tag= | =quarantined= |
+| Akaibu raw fetched body | =raw_metadata_not_imported= | =skipped= |
+| Akaibu other fetched state/archive observation | =derived_metadata_reinitialized= | =skipped= |
+| Akaibu image URL/metadata | =image_projection_reinitialized= | =skipped= |
+| Shimbun mode is absent or invalid | =bootstrap_subject_required= | =quarantined= |
+| Shimbun row in explicit unassigned mode | =unassigned_legacy_reader_data= | =quarantined= |
+| Shimbun source URL fails anonymous policy | =source_url_invalid= | =rejected= |
+| Legacy tag has no one typed association meaning | =tag_kind_ambiguous= | =quarantined= |
+| Legacy article fails safe parsing/sanitization | =article_content_invalid= | =quarantined= |
+| Active/archive candidate has no unambiguous approved correlation | =active_archive_correlation_ambiguous= | =quarantined= |
+| Shimbun validators/retry/schedule fields | =retrieval_state_reinitialized= | =skipped= |
+| Old Konbini city | =legacy_city_import_not_selected= | =skipped= |
+| Old Konbini sealed identity without explicit authorization | =legacy_identity_not_authorized= | =skipped= |
+
+An authorization or snapshot verification error that prevents any safe scan uses
+a run-level Problem/condition code and has no row-class count. An unexpected
+implementation condition is likewise a run failure, never an invented
+=source_record_malformed= result.
+
+* Dry-run parity
+
+For unchanged inputs, target baseline, approved manifests, and importer version,
+dry run and first execution must emit identical:
+
+- class roster and =observed= counts;
+- disposition/reason counts;
+- correlation, transformation, and target-delta plan fingerprints; and
+- report input fields, except =mode=, run time, and report digest.
+
+Execution replaces a dry-run’s planned target delta with the verified actual
+delta after commit; the numeric delta must agree. Replay is deliberately a
+separate Workstream 4 step: its source rows will normally become =matched=, so
+it does not share first-execution =created= counts.
+
+* Fixture and acceptance
+
+=import-reconciliation-v1= is a synthetic counter-only fixture covering
+accepted, merged, skipped, quarantined, rejected, derived, unassigned, archive,
+and no-legacy-city cases. It carries no production value or target ID.
+
+| Contract ID | Required assertion |
+|-------------+--------------------|
+| IMP-REC-01 | Every class and aggregate satisfy both arithmetic equations. |
+| IMP-REC-02 | Every nonzero =skipped=, =quarantined=, or =rejected= disposition has compatible stable reason codes. |
+| IMP-REC-03 | Target entity/association deltas and referential closure agree with the execution report. |
+| IMP-REC-04 | Dry-run and first-execution plan fingerprints agree while dry run writes no state. |
+
+Acceptance requires an executable target importer to witness these checks. The
+future test must use synthetic fixture values or a reviewed sanitized copy; it
+must never place raw source values in a report assertion.
