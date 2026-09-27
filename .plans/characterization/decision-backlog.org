@@ -34,6 +34,7 @@ therefore reserved as ADR 0009 and is authored first.
 | ADR 0008 | OpenAPI fragments, composition, route/spec coverage, and publication | 6 | Accepted |
 | ADR 0009 | Configuration declaration, ownership, validation, secret references, redaction, and effective-config inspection | 1 | Accepted |
 | ADR 0010 | Cross-service tag vocabulary, normalization, ownership, portability, filtering, and import/export contract | 7 | Accepted |
+| ADR 0011 | Tenki legacy-city import disposition | 8 | Accepted |
 
 ADR 0009 decides generic configuration mechanics and the ownership of secret
 *references*, not identity protocols. ADR 0004 still decides Koseki's credential

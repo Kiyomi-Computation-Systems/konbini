@@ -1,0 +1,106 @@
+#+title: ADR 0011: Tenki Starts Without Legacy City Import
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-27
+#+startup: overview
+
+* Status
+
+Accepted on 2026-09-27.
+
+* Decision
+
+Tenki will start with no import of Old Konbini's legacy =cities= table. The
+target contains only locations created through its future target experience and
+its own schema. An import report classifies every observed legacy city as
+=skipped= with reason =legacy_city_import_not_selected=; it creates no target
+city, subject association, source-to-target map, deduplication record, or
+synthetic owner.
+
+The original or reviewed sanitized city snapshot remains read-only migration
+evidence outside target databases. It may support later investigation, but it
+does not become a runtime catalog, a fallback location, or a hidden seed.
+
+This decision intentionally does not define whether a newly created Tenki
+location is subject-local or shared-public, nor its authorization, uniqueness,
+or API contract. A later Tenki capability ADR must decide those semantics before
+Tenki city CRUD or persistence is implemented.
+
+* Context
+
+Old Konbini has one mutable global =cities= table with no Koseki subject or
+documented shared-public authority. Its rows contain place names, coordinates,
+optional postal codes, metadata, and timestamps. Copying them would force the
+new system to guess whether a row belongs to a particular subject, is an
+operator-curated public location, or is merely a predecessor-local preference.
+
+The behavior catalog redesigns city/location CRUD as Tenki-owned and requires
+explicit subject or documented shared-public ownership. The Phase 00 import map
+must give every source table a disposition without inventing that ownership.
+Unlike Akaibu's account rows and Shimbun's explicit bootstrap/quarantine mode,
+the city table has no accepted, safe owner-resolution protocol.
+
+* Decision drivers
+
+- Do not fabricate Koseki ownership or retain an ungoverned global mutable
+  collection.
+- Keep the first Tenki schema and API free to choose intentional target
+  ownership semantics.
+- Preserve predecessor evidence without treating it as target runtime data.
+- Make the absence of a city migration auditable and replay-safe.
+
+* Consequences
+
+** Positive
+
+- The import map completely and explicitly accounts for the legacy city table.
+- No target city, public location, or subject preference is exposed by accident.
+- Tenki can be designed around actual target product requirements rather than
+  predecessor row shape.
+- A later import requires an explicit successor decision and cannot silently
+  reappear as a seed script.
+
+** Costs
+
+- Existing locations are not present when Tenki first becomes available.
+- Any later desire to preserve them requires a new import policy, target
+  ownership decision, reconciliation rules, and rehearsal.
+- Operators must retain appropriate read-only migration evidence outside the
+  target service database if they may need to revisit the decision.
+
+* Alternatives considered
+
+** Import every city as subject-local
+
+Rejected. The predecessor has no trustworthy subject relation, so assigning one
+would require an invented bootstrap account or a broad account map unrelated to
+the source data.
+
+** Import every city as one shared-public catalog
+
+Rejected. A global mutable table alone does not establish public meaning,
+operator authority, mutation policy, or deduplication rules.
+
+** Import nothing and start Tenki fresh
+
+Selected. It is the only option that fully accounts for source rows without
+guessing their ownership or making a premature Tenki product commitment.
+
+* Acceptance criteria
+
+- [ ] A legacy-city import dry run reports every row as
+  =legacy_city_import_not_selected= and reports no target city candidate.
+- [ ] Execution produces no Tenki city row, source map, subject association, or
+  derived location record.
+- [ ] The target Tenki schema contains no implicit seed/fallback query against
+  predecessor data.
+- [ ] A later city-import proposal is blocked until a successor ADR supplies
+  owner, deduplication, authorization, reconciliation, and replay policy.
+
+* Evidence and follow-up
+
+- =schema-inventory.tsv= records Old Konbini's subject-less =cities= table and
+  its unversioned schema evolution.
+- =behavior-catalog.org= classifies city/location CRUD as Tenki redesign work.
+- =data-import-map.org= gives every city row the selected skipped disposition.
+- A future Tenki design should decide new-location ownership before accepting
+  any public city CRUD or weather-preference implementation.

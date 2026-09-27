@@ -1,0 +1,148 @@
+#+title: Phase 00 Data Import Map
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-09-27
+#+startup: overview
+
+* Status
+
+Draft. This is Workstream 4 step 1: the source-to-target field and relation
+map. It covers every table, derived index, migration record, and separately
+evolved archive table recorded in =schema-inventory.tsv=. It is a target
+import design, not an executable migration, a permission to open production
+databases, or a decision to cut over any predecessor.
+
+The map applies accepted ADRs 0004 through 0010 and the Workstream 3 contracts.
+Rows marked =Decision required= are collected, with recommendations, in
+=import-ownership-decision-register.org=. An import may not run while a decision
+required for its selected source is unresolved.
+
+* Common import protocol
+
+** Immutable inputs and source identity
+
+Every invocation receives a read-only source snapshot or reviewed sanitized
+copy, its SHA-256 digest, declared format version, predecessor name, and source
+database scope. A Shimbun active/archive pair is one =snapshot group= with a
+fingerprint for each member. The importer never writes, migrates, vacuums, or
+otherwise opens a predecessor snapshot read-write.
+
+Every imported source row has an access-controlled durable map key:
+
+#+begin_example
+(predecessor, database-scope, snapshot-sha256, table, legacy-primary-key)
+#+end_example
+
+The map records the target local ID or a terminal non-secret disposition. It is
+the idempotency authority; target UUIDs, source numeric IDs, URLs, row bodies,
+credentials, and user names are not report keys. Associations use their mapped
+parent identities and receive their own source key where their predecessor table
+has a primary key. An active/archive correlation may add an approved
+=correlation-key=, but never substitutes a guessed owner or silently merges an
+ambiguous graph.
+
+** Dispositions and report arithmetic
+
+Every observed row has exactly one terminal disposition:
+
+| Disposition | Meaning |
+|-------------+---------|
+| =created= | A new target logical record or association was committed. |
+| =matched= | A prior durable source map identifies the same already-committed target result. |
+| =merged= | An approved normalization/correlation rule combined equivalent source facts. |
+| =skipped= | The row is intentionally not target data, with a stable reason code. |
+| =quarantined= | The row is retained as non-secret provenance pending an explicit resolution. |
+| =rejected= | The row is invalid for the declared source format/policy. |
+
+#+begin_example
+observed = accepted + merged + skipped + quarantined + rejected
+accepted = created + matched
+#+end_example
+
+A dry run executes the same parsing, validation, source-map lookup, correlation,
+and classification as execution but writes no target domain row, map, checkpoint,
+or side-effect request. Execution writes each committed unit with its source-map
+result and advances a checkpoint only after that commit. Replaying a completed
+snapshot cannot create another logical record or association.
+
+** Target-owned reconstruction
+
+Target migration registries, indexes, FTS/search documents, normalized keys,
+sanitized article HTML, excerpts, tag canonical values, revisions, ETags, and
+UUIDv7 values are constructed under target policy. Predecessor migration
+bookkeeping, index definitions, raw credentials, raw HTML, unbounded error
+text, and package/runtime state are never copied.
+
+* Akaibu active database
+
+| Source table or artifact | Source fields/relations | Target owner and disposition | Target rule |
+|--------------------------+-------------------------+------------------------------+-------------|
+| =users= | =id=, =username=, =display_name=, =password_hash=, timestamps | Koseki identity ledger; =created=, =matched=, or =quarantined= by approved resolution | Follow =koseki-akaibu-identity-import-contract.org=. =id= is map input only; names are operator hints only; no password hash enters target data. |
+| =api_tokens= | =id=, =user_id=, =token_hash=, label, use time | Koseki; =skipped credential_reissue_required= | Do not copy verifier/hash, label, or last-use data. Target users create fresh Koseki credentials. |
+| =bookmarks= | =id=, =owner_id=, URL fields, title/description/source, create/update/delete times | Akaibu bookmark aggregate; =created=, =matched=, =quarantined=, or =rejected= | Require a finalized owner map. Recompute target normalized URL; preserve safe authored fields/provenance and tombstone intent under AK-01--AK-05. An unassigned owner is =quarantined unresolved_legacy_owner=. |
+| =bookmark_metadata= | fetch state, validators, final/canonical URLs, resolved fields, raw body, archive observations | Akaibu enrichment/operation provenance; =skipped derived_metadata_reinitialized= | Do not import/publish remote-derived fields. =raw= is =skipped raw_metadata_not_imported=. Target fetch/backfill operations establish a fresh safe projection. |
+| =bookmark_images= | image URL, source, dimensions, alt, MIME type, position | Akaibu derived media projection; =skipped image_projection_reinitialized= | Do not import image URLs or metadata. A future target media operation must acquire and validate a new projection before publication. |
+| =tags= | owner relation and name | Akaibu TP1 organization resource; =created=, =matched=, or =merged= | Require owner map; parse TP1, unique by target subject/kind/name, and record normalization collision merges. |
+| =bookmark_tags= | bookmark/tag association | Akaibu organization association; =created=, =matched=, or =quarantined= | Both mapped parents must have the same mapped subject. Deduplicate target association; otherwise quarantine with a non-secret referential reason. |
+| =bookmarks_fts= | title, description, URL, tag text, bookmark ID | Akaibu derived index; =skipped derived_index_rebuilt= | Rebuild only from committed target bookmarks and organization tags. No predecessor FTS content is imported. |
+| =schema_migrations=, migrations, indexes, schema evolutions | IDs, definitions, archive columns | Target schema registry; =skipped predecessor_schema_not_imported= | Target service migrations own schema and indexes. The source digest/version remains only in the import report/map. |
+
+* Shimbun active database
+
+The accepted ADR 0006 legacy mode is explicit: an invocation supplies exactly
+one =--bootstrap-subject= UUIDv7 or =--quarantine-unassigned=. The first maps
+global reader data to private data for that named subject; the second creates no
+subject-visible source, subscription, category, or state. Neither mode infers
+or creates a Koseki subject. A reviewed sharing manifest is separately required
+to create a shared target source.
+
+| Source table or artifact | Source fields/relations | Target owner and disposition | Target rule |
+|--------------------------+-------------------------+------------------------------+-------------|
+| =feeds= | ID, display fields, URL, active/fetch/validator/failure timestamps | Shimbun source plus bootstrap subscription; =created=, =matched=, =quarantined=, or =rejected= | Normalize/validate anonymous feed URL. Default creates one private source/subscription for the bootstrap subject; legacy =active= maps only to its =enabled= flag. A reviewed manifest may select shared source creation. Validators/retry state are reinitialized under IMP-05. |
+| =tags= | global tag ID/name | Shimbun typed tag association input; =created=, =matched=, =merged=, or =quarantined= | Its type is derived only from a mapped association: =feed_tags=/=article_tags= yield =source=; =category_tags= yields bootstrap =organization=. Detached or multiply ambiguous legacy tag rows are =quarantined tag_kind_ambiguous=. |
+| =feed_tags= | feed/tag relation | Shimbun source-tag association; =created=, =matched=, or =quarantined= | Require mapped source and TP1 source value; ingestion metadata remains read-only. |
+| =articles= | feed ID, title/content/excerpt/URL/author/published/create/update times | Shimbun active article; =created=, =matched=, =merged=, =quarantined=, or =rejected= | Require mapped source. Build a stable import source-entry identity and UUIDv7 through the source map, sanitize content/excerpt under SH-05, and preserve only safe provenance. Active/archive graph correlation follows IMP-03. |
+| =article_tags= | article/tag relation | Shimbun article source-tag association; =created=, =matched=, or =quarantined= | Require mapped article and a TP1 =source= value; no legacy row becomes an organization label. |
+| =articles_read= | article relation and read timestamp | Bootstrap =subject_article_state=; =created=, =matched=, or =quarantined= | In bootstrap mode set only that subject's =read-at= when the article graph maps; quarantine in unassigned mode. |
+| =articles_starred= | article relation and star timestamp | Bootstrap =subject_article_state= / archive reference; =created=, =matched=, or =quarantined= | In bootstrap mode set only that subject's =starred-at=. It preserves retained-history access but does not globally exempt active content from retention. |
+| =categories= | ID, name, description, position, metadata | Bootstrap category; =created=, =matched=, =merged=, or =quarantined= | Create subject-local category and consecutive order. Metadata is not copied as an untyped blob; only later approved mapped fields may survive. |
+| =category_feeds= | category/feed relation | Bootstrap category/subscription association; =created=, =matched=, or =quarantined= | Both parents must map for the bootstrap subject. A category cannot link a source directly. |
+| =category_tags= | category/tag relation | Bootstrap organization-tag association; =created=, =matched=, or =quarantined= | Require mapped category and TP1 =organization= value. |
+| =schema_migrations=, baseline migration, indexes | migration rows/DDL | Target schema registry; =skipped predecessor_schema_not_imported= | Never run Mito or predecessor migrations against target/import copies. |
+
+* Shimbun retention archive
+
+The unversioned archive is imported only as part of an explicit snapshot group
+with its active database. It never becomes a second target database. The
+importer reports active and archive observations separately, then reports
+correlations and quarantines without article content or feed URL.
+
+| Source table or artifact | Source fields/relations | Target owner and disposition | Target rule |
+|--------------------------+-------------------------+------------------------------+-------------|
+| archive =feeds= | ID, display fields, URL, historical retrieval fields | Shimbun source provenance; =matched=, =created=, or =quarantined= | Match only through IMP-03's approved active/archive correlation. An archive-only source may create a retained-only source graph for the bootstrap subject; it does not become public/shared by inference. |
+| archive =tags= and =feed_tags= | global tag and relation | Shimbun source-tag provenance; =matched=, =created=, =merged=, or =quarantined= | Apply the active tag-kind rules. Archive source tags remain source metadata. |
+| archive =articles= | article fields and URL | Shimbun verified retained payload candidate; =created=, =matched=, =merged=, =quarantined=, or =rejected= | Map through the same source/article map as active data; sanitize then create target archive payload/digest before any active purge is considered. Archive-only rows stay non-ordinary-visible. |
+| archive =article_tags= | article/tag relation | Shimbun archived article source tags; =created=, =matched=, or =quarantined= | Require mapped archive article and typed =source= tag. |
+| archive =articles_read= | article relation/read time | Bootstrap personal state; =created=, =matched=, or =quarantined= | Apply only in bootstrap mode. If an active row also exists, preserve the later valid timestamp under IMP-03; do not create two states. |
+| archive schema evolution =articles.excerpt= | DDL fact | Target schema registry; =skipped predecessor_schema_not_imported= | Target archive format/version owns its own schema. |
+
+* Old Konbini database
+
+| Source table or artifact | Source fields/relations | Target owner and disposition | Target rule |
+|--------------------------+-------------------------+------------------------------+-------------|
+| =cities= | generated ID, name/country, coordinates, postal code, metadata, timestamps | No target record; =skipped legacy_city_import_not_selected= | ADR 0011 starts Tenki without legacy city import. Preserve the read-only source snapshot outside target databases; do not create a city map, target row, or inferred owner. |
+| =akaibu_identity= | singleton ID, username, sealed token, label, timestamps | Koseki one-time administrative conversion; =skipped= or =quarantined= | It is never a target credential/store. By default do not decrypt it and record =skipped legacy_identity_not_authorized=. A separately authorized ADR 0004 command may use it transiently for one named subject, without storing/logging usable secret material. |
+| unversioned city schema evolutions | postal-code/metadata DDL | Target schema registry; =skipped predecessor_schema_not_imported= | A target Tenki schema is not inferred from old best-effort DDL. |
+
+* Required decision gates and next evidence
+
+| Gate | Blocks | Current safe behavior |
+|------+--------+-----------------------|
+| IMP-01 Koseki account-resolution manifest | Akaibu user-owned rows | Quarantine unresolved owner graph; never name-match automatically. |
+| IMP-02 Shimbun bootstrap mode and reviewed sharing manifest | Any subject-visible Shimbun import | Use =--quarantine-unassigned= if no explicit named subject/manifest exists. |
+| IMP-03 active/archive correlation and precedence | Shimbun archive graph reconciliation | Accepted: correlate only unambiguous source/article pairs, preserve active current projection and archive retained provenance, quarantine ambiguity. |
+| IMP-04 Akaibu derived metadata/images/archive observations | Akaibu enrichment/media import | Accepted: import authored bookmark/tag data only; reinitialize remote-derived projections. |
+| IMP-05 Shimbun retrieval state seeding | Source fetch scheduler behavior | Accepted: preserve legacy =active= only as subscription =enabled=; reset validators/retries and schedule deterministic initial eligibility. |
+| IMP-06 Tenki legacy city import | City import | ADR 0011: no legacy city import; preserve source snapshot outside target stores. |
+
+The next Workstream 4 artifact defines which gates are settled design, which
+are run-specific administrator inputs, and which require an additional ADR.
