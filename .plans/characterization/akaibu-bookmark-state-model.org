@@ -1,0 +1,334 @@
+#+title: Akaibu Bookmark and Metadata Refresh State Model
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-10-04
+#+startup: overview
+
+* Status
+
+Draft implementation-handoff contract. The bookmark lifecycle, mutation,
+metadata-fetch, enrichment, search, and API contracts remain authoritative for
+their individual concerns. This document composes them into one executable model
+and selects a distinct durable operation for every metadata refresh.
+
+Implementation may not begin until this model is reviewed with the Phase 1 TDD
+plan. A later implementation plan must cite the transition IDs below and name
+the first failing test for every transition in its slice.
+
+* Purpose
+
+Akaibu has two related but independent lifecycles:
+
+1. the bookmark aggregate, whose public representation is subject-owned,
+   revisioned, searchable, and eventually tombstoned; and
+2. metadata refresh operations, which may be leased, retried, completed, or
+   cancelled without exposing private worker state as bookmark fields.
+
+Treating their Cartesian product as states such as =live-fetching=,
+=live-retrying=, and =deleted-fetching= would duplicate rules and admit
+impossible combinations. The target instead implements two cooperating extended
+state machines with explicit guards and transactional coupling.
+
+The model defines commands, states, guards, emitted effects, and race outcomes.
+It does not prescribe CLOS classes, SQL table names, a generic job framework, or
+the final HTTP schemas.
+
+* Normative inputs and precedence
+
+This model composes the following accepted planning constraints:
+
+- ADR 0003 for capability routes, asynchronous operation resources, ETags,
+  preconditions, and idempotency keys;
+- ADR 0004 for opaque Koseki subjects and non-disclosing ownership checks;
+- ADR 0005 for service-owned SQLite transactions and migration policy;
+- ADR 0007 for instance-owned worker supervision and shutdown;
+- the Akaibu URL, lifecycle/delta, mutation/revision, metadata-fetch,
+  fetch-safety, enrichment-projection, and search contracts.
+
+If a later Akaibu implementation plan or OpenAPI fragment conflicts with a
+transition or invariant here, it must amend this document and the affected
+source contract in the same review. Code or schema shape alone cannot silently
+change the model.
+
+* Modeling boundary
+
+** Aggregate identity
+
+One bookmark aggregate is identified by one UUIDv7 and one immutable opaque
+=subject-id=. The saved display URL and subject-scoped deduplication key are
+immutable after creation. Deleting the bookmark leaves a terminal tombstone for
+that UUID. Recreating the same released key creates a different aggregate with a
+new UUIDv7.
+
+** Extended state
+
+The bookmark state name is only =live= or =deleted=. The complete transition
+decision also considers:
+
+- subject ownership;
+- logical revision;
+- saved URL and live-key claim;
+- user title, user description, and exact TP1 organization-tag set;
+- published fetched and archive enrichment with provenance; and
+- the derived search projection.
+
+The metadata refresh operation state is one of =pending=, =leased=, =retry=,
+=completed=, =terminal-failed=, or =cancelled=. Its transition decision also
+considers:
+
+- operation ID, bookmark ID, and immutable subject ownership;
+- attempt count and maximum-attempt policy;
+- next eligibility time;
+- lease token and lease expiry;
+- safe outcome class; and
+- idempotency identity for a public refresh request.
+
+An absent bookmark or absent refresh operation is not a persisted state. It is
+an input condition from which a successful create may produce a resource.
+
+* Bookmark aggregate machine
+
+#+begin_example
+              effective replacement
+              changed enrichment
+                     +----+
+                     |    v
+absent -- create --> live -------- delete --------> deleted
+                     ^  |                           terminal
+                     +--+
+                 semantic no-op
+#+end_example
+
+Normal reads, collection reads, search, and delta reads observe state; they do
+not cause transitions. Search and collection results must still revalidate the
+authoritative live subject-owned bookmark before returning it.
+
+** Bookmark transition table
+
+| ID | Command | Source | Guard | Target and atomic effects |
+|----+---------+--------+-------+---------------------------|
+| BM-01 | =create-bookmark= | absent | valid canonical URL; no live subject/key claim; valid user fields and exact tags | =live= at revision 1; persist aggregate and tags; replace search document; append one =created= change; optionally create MR-01 in the same transaction |
+| BM-02 | =read-live-bookmark= | =live= | request subject owns bookmark | no state change; return current public representation and strong ETag |
+| BM-03 | =replace-bookmark= | =live= | owner and expected revision match; desired mutable representation differs | remain =live=; replace user fields/tags and search document; advance revision once; append one =modified= change |
+| BM-04 | =replace-bookmark= | =live= | owner and expected revision match; desired mutable representation is identical | remain =live=; no write, revision advance, change, or search replacement |
+| BM-05 | =publish-refresh-result= | =live= | current lease, eligible operation, valid candidate; public projection differs | remain =live=; publish enrichment and provenance; replace search document; advance revision once; append one =modified= change; complete operation atomically |
+| BM-06 | =publish-refresh-result= | =live= | same as BM-05; resulting public projection is identical | remain =live=; do not advance revision or write a bookmark change; complete operation atomically |
+| BM-07 | =delete-bookmark= | =live= | owner and expected revision match | become =deleted=; advance revision once; release live key; remove search document; append one =deleted= change; cancel every active refresh operation atomically |
+
+For BM-02 through BM-07, absent, deleted, and foreign bookmarks share the same
+local =bookmark-not-found= outcome. BM-03, BM-04, and BM-07 compare the expected
+revision inside the write transaction. The saved URL cannot be supplied as a
+replacement field.
+
+BM-05 and BM-06 apply the candidate to the current aggregate inside the
+completion transaction. They must not construct a search document from a stale
+bookmark snapshot obtained before network I/O.
+
+* Metadata refresh operation machine
+
+Every initial fetch or later manual refresh is a distinct durable operation with
+its own UUIDv7. A bookmark may have any number of terminal historical operations
+but at most one active operation in =pending=, =leased=, or =retry=. There is no
+transition from a terminal operation back to =pending=.
+
+#+begin_example
+absent -- request ------------------------------> pending
+pending or retry -- claim ----------------------> leased
+leased -- successful eligible completion ------> completed
+leased -- retryable failure or expired lease --> retry
+leased -- terminal outcome ---------------------> terminal-failed
+pending, leased, or retry -- bookmark deletion -> cancelled
+#+end_example
+
+The arrow from =absent= to =pending= creates a new operation; it never reopens a
+terminal one.
+
+** Refresh transition table
+
+| ID | Command or event | Source | Guard | Target and effects |
+|----+------------------+--------+-------+--------------------|
+| MR-01 | =request-metadata-refresh= | absent | bookmark is live and owned; no active operation; idempotency gate permits creation | create =pending= operation at attempt 0 with =next-at <= now= |
+| MR-02 | =claim-due-metadata-refreshes= | =pending= or =retry= | bookmark remains live; =next-at <= now=; conditional claim succeeds | =leased=; increment attempt once; set unguessable token and expiry |
+| MR-03 | successful completion | =leased= | token matches and is unexpired; bookmark live; operation still eligible | =completed= in the BM-05 or BM-06 publication transaction |
+| MR-04 | retryable completion | =leased= | token matches and is unexpired; attempts remain | =retry= with bounded deterministic =next-at= and safe outcome class |
+| MR-05 | terminal completion | =leased= | token matches and is unexpired; outcome is non-retryable or attempt limit reached | =terminal-failed= with safe outcome class |
+| MR-06 | lease recovery | =leased= | lease expired and operation/bookmark remain eligible | =retry= without resetting attempt count; old token can no longer complete |
+| MR-07 | bookmark deletion | =pending=, =leased=, or =retry= | BM-07 wins the write transaction | =cancelled=; invalidate any lease; never due again |
+
+=completed=, =terminal-failed=, and =cancelled= are terminal. A later request
+uses MR-01 to create a new operation. A request while another operation is
+active returns the typed local =metadata-refresh-already-active= outcome; it
+does not silently coalesce requests or create concurrent work. The later HTTP
+contract chooses the exact Problem Details mapping and whether it links to the
+active operation.
+
+An identical =Idempotency-Key= replay returns the originally created operation
+and status. Reusing the key with a different effective request follows ADR
+0003's =idempotency_key_reused= behavior. The active-operation guard is checked
+after the idempotency replay gate so a legitimate replay is not reported as a
+conflict.
+
+* Public and private visibility
+
+A bookmark representation may include only published user-visible data. It does
+not include refresh lease tokens, worker IDs, attempt timing, raw failures,
+redirect chains, or unpublished candidates.
+
+A metadata refresh is a separate inspectable operation resource. Its safe
+representation may expose its ID, bookmark reference, state, creation and
+completion times, and a stable safe terminal outcome. Exact schemas and
+retention are deferred to the Akaibu OpenAPI work. Lease tokens, internal worker
+identity, unsafe destination detail, and stack or transport errors remain
+private. Reading an owned operation is an observation and causes no transition;
+an absent or foreign operation has the same non-disclosing local outcome.
+
+An operation captures the bookmark's immutable subject ownership when it is
+created. During its retention window, its owner may inspect a terminal
+=cancelled= operation even after the bookmark becomes a tombstone; this does not
+make the bookmark readable again. Cleanup never removes an active operation and
+retains a terminal operation for at least the applicable idempotency window.
+
+Publishing enrichment never changes the saved link or materializes fetched text
+as user-authored title or description. A blank user field only enables the
+established fetched/archive presentation fallback. Search indexes a fetched
+value only in the same transaction that makes that labeled value visible.
+
+* Transaction and shell boundaries
+
+No DNS, connection, TLS, redirect, body read, extraction, or archive lookup may
+run while a database transaction or request-pool connection is held.
+
+The imperative shell performs a refresh as:
+
+1. atomically claim MR-02 using the worker-owned database connection;
+2. release the database transaction;
+3. perform bounded transport and pure extraction through the AK-08 ports;
+4. submit a typed outcome with the lease token; and
+5. atomically apply exactly one of MR-03 through MR-05, rechecking live bookmark
+   state and operation eligibility.
+
+The functional core owns pure decisions for semantic bookmark equality,
+candidate normalization, retry classification, backoff, and allowed state
+transitions. The repository shell owns conditional writes and atomic effects.
+The transport shell owns resource cleanup. No package-global queue or worker is
+part of the model.
+
+* Cross-machine invariants
+
+1. A deleted bookmark has no active refresh operation and is never claimable.
+2. At most one refresh operation is active for one bookmark.
+3. At most one worker holds a valid lease for one operation attempt.
+4. A stale, expired, cancelled, unknown, or already consumed lease changes
+   neither operation nor bookmark state.
+5. A refresh failure changes no bookmark revision, delta, enrichment, or search
+   document.
+6. A successful identical publication completes the operation without changing
+   the bookmark revision.
+7. A successful changed publication updates enrichment, search, revision, and
+   one logical =modified= change in one transaction.
+8. Every effective bookmark mutation replaces or removes its derived search
+   document in the owning transaction without a second revision increment.
+9. No transition changes =subject-id=, saved URL, deduplication key, bookmark
+   ID, or refresh-operation ID.
+10. Recreating a released URL key creates a new bookmark; refreshing creates a
+    new operation. Neither action resurrects a terminal resource.
+
+* Race outcomes
+
+| Race | Required winner-dependent result |
+|------+----------------------------------|
+| Two creates for one subject/key | One BM-01 succeeds; the other returns =live-bookmark-url-conflict=. |
+| Two user writes with one revision | At most one effective transition succeeds; the other returns =bookmark-revision-precondition-failed=. |
+| User replacement and changed publication | Both may serialize successfully only when each applies to the then-current aggregate; a stale client ETag cannot overwrite the publication. |
+| Delete before refresh completion | BM-07 commits cancellation; the stale completion publishes nothing. |
+| Changed publication before delete | BM-05 advances the revision; a delete carrying the prior ETag fails and may be retried with the current ETag. |
+| Two refresh requests | An idempotency replay returns its prior operation; otherwise one MR-01 succeeds and the other returns =metadata-refresh-already-active=. |
+| Two claims for one due operation | One MR-02 succeeds and receives the only valid lease token. |
+| Lease recovery and late worker completion | MR-06 invalidates the old lease; the late completion has no effect. |
+
+Tests for these rows require deterministic barriers or conditional-write probes.
+Serial calls do not prove race behavior.
+
+* Command and transition outcomes
+
+The domain layer returns typed outcomes rather than HTTP responses. At minimum:
+
+#+begin_example
+create-bookmark
+  -> created | live-bookmark-url-conflict
+
+read-live-bookmark
+  -> bookmark | bookmark-not-found
+
+replace-bookmark
+  -> updated | unchanged | bookmark-not-found
+   | bookmark-revision-precondition-failed
+
+delete-bookmark
+  -> deleted | bookmark-not-found
+   | bookmark-revision-precondition-failed
+
+request-metadata-refresh
+  -> accepted(operation) | bookmark-not-found
+   | metadata-refresh-already-active | idempotency-key-reused
+
+read-metadata-refresh
+  -> operation | metadata-refresh-not-found
+
+complete-metadata-refresh
+  -> completed | retry-scheduled | terminal-failed
+   | cancelled | stale-lease
+#+end_example
+
+The adapter maps these values under ADR 0003. Domain conditions must not contain
+HTTP header syntax, public route strings, or Problem Details documents.
+
+* Test and implementation traceability
+
+| Model concern | Required existing contracts | Required implementation proof |
+|---------------+-----------------------------+-------------------------------|
+| BM-01 through BM-04 and BM-07 | AKB-URL, AKB-LIFE, AKB-MUT, AKB-SEARCH | Pure equality tests plus repository transaction, rollback, isolation, ETag, and race tests |
+| BM-05 and BM-06 | AKB-META, AKB-PROJ, AKB-SEARCH | Changed and identical publication tests with injected index failure |
+| MR-01 through MR-07 | AKB-META and AKB-FETCH | Pure transition/backoff tests, conditional claim tests, lease recovery, deletion race, and transport cleanup tests |
+| Public refresh operation | ADR 0003 and AKB-PROJ | Route/OpenAPI parity, ownership, idempotency replay, active conflict, safe representation, and no bookmark-state leakage |
+| Process ownership | ADR 0007 and Akaibu lifecycle contract | Start, readiness, bounded stop, expired-lease recovery, and reconstruction tests |
+
+Every implementation PR that introduces an Akaibu state transition must include
+the transition ID in its plan and test name or test documentation. The first PR
+for a transition must observe its new tests failing for the intended reason. The
+slice's designated characterization defect and command are also recorded in
+=failure-ledger.org= before the implementation is accepted.
+
+* Implementation handoff gate
+
+Before repository or worker implementation begins:
+
+1. The Phase 1 TDD plan selects a vertical slice of transition IDs and names
+   the first failing test for each.
+2. The schema design demonstrates the live-key, one-active-refresh, revision,
+   logical-change, and conditional-lease invariants without cross-service keys.
+3. The API plan distinguishes bookmark resources from metadata refresh
+   operation resources and applies separate idempotency behavior.
+4. The repository test harness supplies a fake clock, deterministic UUIDv7 and
+   sequence sources, conditional-write barriers, and failure injection.
+5. The implementation review checks every transition's guards, effects, and
+   forbidden effects against this document.
+
+An implementation is not conformant merely because its happy-path states have
+matching names. It must prove the atomic effects, negative guards, terminal
+states, stale-token behavior, and race outcomes.
+
+* Decision boundary
+
+The distinct refresh-operation choice is an Akaibu capability contract under
+the asynchronous-operation rules already accepted in ADR 0003. It does not yet
+justify a generic cross-service job abstraction or another architecture ADR.
+If a second service later needs identical durable operation machinery, compare
+the two concrete models before extracting shared code.
+
+The following remain for the Akaibu API and retention design:
+
+- exact capability-relative route and JSON field names;
+- operation retention and cleanup duration;
+- exact Problem Details mapping for an already-active refresh;
+- whether safe attempt count or next eligibility is public; and
+- administrative inspection beyond the owning subject's operation resource.

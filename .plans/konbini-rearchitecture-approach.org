@@ -630,6 +630,10 @@ are consumable without importing the Koseki implementation into other services.
 Purpose: migrate the service already closest to the target shape.
 
 - Move pure bookmark behavior with characterization coverage.
+- Treat =.plans/characterization/akaibu-bookmark-state-model.org= as the
+  implementation contract: each slice names its transition IDs and proves its
+  guards, atomic effects, terminal states, and race outcomes before repository
+  or worker code is accepted.
 - Replace Akaibu-owned accounts and tokens with Koseki subject IDs.
 - Adopt the shared SQLite and lifecycle libraries.
 - Preserve fetcher, pool, migration, archive, search, and shutdown invariants.

@@ -60,7 +60,7 @@ and 0005.
 | AK-04 | Organization tags, rename, and collision merge | Retain | Akaibu | =A1= | TP1 rename collision atomically deduplicates bookmark links within one subject scope. |
 | AK-05 | Normalized live-URL uniqueness | Retain | Akaibu | =A1= | Equivalent live URLs conflict for one subject, may exist for another, and deleted rows do not block recreate. |
 | AK-06 | Full-text bookmark search | Retain | Akaibu | =A2= | Rebuilt FTS indexes title, description, URL, and organization tags without deleted or foreign rows. |
-| AK-07 | Metadata-fetch queue and retry states | Retain | Akaibu | =A2= | Claimed jobs move through attempt, retry, completion, and terminal failure without duplicate ownership. |
+| AK-07 | Metadata refresh operations and retry states | Retain | Akaibu | =A2= | Distinct operations move through claim, attempt, retry, completion, terminal failure, and cancellation with one active operation per bookmark and no duplicate lease ownership. |
 | AK-08 | Outbound-fetch safety limits | Retain | Akaibu | =A2= | DNS, redirect, size, timeout, and private-address tests release every transport, lease, and connection. |
 | AK-09 | Archive lookup and backfill | Redesign | Akaibu | =A3= | Explicit idempotent archive operation dry-runs, checkpoints partial work, and preserves provenance. |
 | AK-10 | Pinboard import | Redesign | Akaibu | =A3= | Write-free dry run predicts execution; replay adds no bookmark or TP1 tag association. |

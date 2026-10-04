@@ -23,7 +23,8 @@ canonical declaration, or archive operation silently replaces the saved link.
 | Publisher canonical URL | A document's canonical-link declaration. It is labeled as the publisher's claim and never becomes the saved link or default open target. |
 | Fetched enrichment | Validated title and description extracted from the directly fetched destination, with fetch provenance. |
 | Archive enrichment | Validated title and description from a recovered snapshot, with a separately labeled snapshot locator and capture time. |
-| Worker activity | Lease, attempts, retry time, failure class, and terminal status. It is not an ordinary bookmark-representation field. |
+| Refresh operation | The separate durable operation that owns pending, leased, retry, completed, terminal-failed, or cancelled work. Its safe status is not an ordinary bookmark-representation field. |
+| Private worker activity | Lease token, worker identity, internal timing, and unsafe failure detail. It is never public bookmark or operation data. |
 
 A normal open follows the saved link, even after a redirect has been recorded. A
 user may explicitly open the resolved destination or archive snapshot. When the
@@ -96,10 +97,11 @@ archive enrichment, but both sources remain separately visible in detail when
 present.
 
 An initiating client may show a local =Checking destination= indicator after it
-requests metadata work. It is not persisted in the synchronized bookmark
-representation. A product that needs durable cross-client progress must define a
-separate volatile activity resource with no bookmark ETag, revision, delta, or
-search effect; this contract selects no such resource.
+requests metadata work. Durable cross-client progress is represented by the
+separate metadata refresh operation selected in
+=akaibu-bookmark-state-model.org=. Its safe state has its own representation and
+does not enter the bookmark ETag, revision, delta, or search document. Private
+lease and worker details remain hidden.
 
 * Search projection
 
@@ -130,7 +132,7 @@ cross-host saved-link/destination pair requires explicit destination presentatio
 | AKB-PROJ-01 | Repository | A successful fetched publication atomically changes the owner-visible projection, search document, revision, and one logical change. |
 | AKB-PROJ-02 | Pure and repository | Blank create title/description use labeled fetched fallbacks without materializing user fields; later user text has precedence. |
 | AKB-PROJ-03 | Repository | A usable archive result publishes a distinct snapshot link and fallback text without replacing the saved link or fetched enrichment. |
-| AKB-PROJ-04 | Repository | Pending, retry, and terminal worker details never enter an ordinary bookmark representation, ETag, delta, or search document. |
+| AKB-PROJ-04 | Repository and adapter later | Refresh operation status never enters an ordinary bookmark representation, ETag, delta, or search document; private worker details enter neither public representation. |
 | AKB-PROJ-05 | Repository | Deleted, stale-lease, and ineligible completions publish nothing and leave no revision, change, or search row. |
 | AKB-PROJ-06 | Repository and adapter later | Every fetched/archive/destination search match comes from a currently visible labeled source in the corresponding result. |
 

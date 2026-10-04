@@ -1,4 +1,4 @@
-#+title: Fixture Manifest: Akaibu Metadata-Fetch Work State
+#+title: Fixture Manifest: Akaibu Metadata Refresh Operation State
 #+author: Kiyomi Computation Systems LLC
 #+date: 2026-09-21
 #+startup: overview
@@ -6,27 +6,37 @@
 * Status
 
 Draft. =akaibu-bookmark-metadata-v1= is a synthetic AK-07 fixture. It contains
-only fixed opaque identifiers, a fake UTC clock, and bookmark/job state; it has
-no URL, response body, header, credential, image, archive record, or transport.
+only fixed opaque identifiers, a fake UTC clock, and bookmark/operation state;
+it has no URL, response body, header, credential, image, archive record, or
+transport.
 
 * Purpose
 
 The fixture proves durable work ownership independently of outbound transport.
-It has two due live subject-A jobs, one due tombstoned subject-A job, and one due
-subject-B job. It declares pending, retry, lease, success, terminal failure,
-expired-lease recovery, and deletion cancellation transitions.
+It has two due live subject-A operations, one cancelled operation for a
+tombstoned subject-A bookmark, one completed subject-A operation, and one due
+subject-B operation. It declares pending, retry, lease, success, terminal
+failure, expired-lease recovery, deletion cancellation, idempotent replay,
+active-operation conflict, and terminal-history refresh behavior.
 
 | Contract ID | Fixture evidence | Required assertion |
 |-------------+------------------+--------------------|
 | AKB-META-01 | =expected_transitions= | Only allowed state transitions occur and attempt counts are exact. |
-| AKB-META-02 | =a-pending= and =a-retry= | Concurrent claimers lease each due job at most once. |
-| AKB-META-03 | =a-deleted= | A deleted bookmark job is cancelled and no completion can write a live projection. |
+| AKB-META-02 | =a-pending-op= and =a-retry-op= | Concurrent claimers lease each due operation at most once. |
+| AKB-META-03 | =a-cancelled-op= and deletion transition vectors | A deleted bookmark has only cancelled history and no completion can write a live projection. |
 | AKB-META-04 | Lease-expired transition | Crash recovery makes abandoned work eligible without resetting its attempt count. |
+| AKB-META-05 | Retry and terminal transition vectors | Failure classification preserves exact attempts and next eligibility. |
+| AKB-META-06 | =a-pending-op= replay case | Replaying its create identity returns the same pending operation. |
+| AKB-META-07 | =expected_requests= and =a-completed-op= | A different request conflicts while work is active; a request after terminal history creates a new operation ID. |
+
+The transition vectors are pure inputs and may describe a source state that is
+not persisted in the fixture snapshot. The persisted snapshot itself obeys the
+state-model invariant that a deleted bookmark has no active operation.
 
 * Checksum and review
 
 Expected fixture checksum:
-=badc638c07a340149af7dd4def55c2d1391692eb1032496e0d035fad4ac5ec20=.
+=8e194be673575948f7c247d04cfce77d8b2d038ef842da53fb6ec611154bd996=.
 
 The committed data contains invented identifiers and times only. Content review
 and a fixture-specific privacy scan are pending until an executable target

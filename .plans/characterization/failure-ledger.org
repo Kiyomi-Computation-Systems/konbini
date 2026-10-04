@@ -128,16 +128,16 @@ The test intentionally makes the derived table stale. A deletion path that only
 removes the matching index row proves ordinary cleanup, not the non-disclosure
 guarantee when derived state is delayed, corrupted, or awaiting rebuild.
 
-** FL-AKB-META-01: split metadata-job claim leases one attempt twice
+** FL-AKB-META-01: split metadata-operation claim leases one attempt twice
 
 | Field | Value |
 |-------+-------|
 | Status | Pending: target test harness does not yet exist. |
 | Contract IDs | AKB-META-02 |
-| Claimed invariant | Concurrent workers receive at most one lease for one due bookmark attempt. |
-| Intentional defect | Select a due job, then update it without a state, due-time, and lease predicate. |
-| Negative fixture | Two synchronized workers claim the due =a-pending= job. |
-| Expected failure | Both workers report a lease for =a-pending= instead of exactly one claim succeeding. |
+| Claimed invariant | Concurrent workers receive at most one lease for one due refresh-operation attempt. |
+| Intentional defect | Select a due operation, then update it without a state, due-time, and lease predicate. |
+| Negative fixture | Two synchronized workers claim the due =a-pending-op= operation. |
+| Expected failure | Both workers report a lease for =a-pending-op= instead of exactly one claim succeeding. |
 | Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
 | Restored passing command | Pending. |
 | Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/metadata.lisp= and =tests/fetcher-test.lisp=. |
@@ -145,6 +145,26 @@ guarantee when derived state is delayed, corrupted, or awaiting rebuild.
 
 The test must synchronize after candidate selection and before the conditional
 claim write. A single-worker retry test cannot detect a lease ownership race.
+
+** FL-AKB-META-02: refresh reopens a terminal operation
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | AKB-META-07; state-model MR-01 |
+| Claimed invariant | A refresh after terminal history creates a distinct operation ID and never reopens the terminal operation. |
+| Intentional defect | Implement refresh by resetting the latest =completed= operation to =pending=. |
+| Negative fixture | Request a new refresh for =a-completed= after =a-completed-op= is terminal. |
+| Expected failure | The operation ID remains =a-completed-op= instead of creating the fixture's new operation ID; terminal-history assertions fail. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | ADR 0003 asynchronous operations and =akaibu-bookmark-state-model.org= MR-01; predecessor metadata rows are redesign evidence only. |
+| Reviewer | Pending. |
+
+The restored test also proves that a different request while =a-pending-op= is
+active returns =metadata-refresh-already-active= and that an idempotency replay
+returns the original operation. Those cases prevent a distinct-operation fix
+from admitting concurrent active work.
 
 ** FL-AKB-FETCH-01: redirect destination bypasses address validation
 
