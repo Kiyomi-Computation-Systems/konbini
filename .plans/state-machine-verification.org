@@ -1,0 +1,499 @@
+#+title: State-Machine Verification Strategy
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-10-04
+#+startup: overview
+
+* Status
+
+Proposed implementation-handoff strategy.
+
+This document defines how the Akaibu bookmark/metadata-refresh and Shimbun
+subscription/fetch/article/retention state models will be checked. It does not
+claim that either model has been implemented or verified. The repository does
+not yet have the target ASDF systems, test harness, transition coverage
+manifest, or formal-model tooling described below.
+
+The normative domain behavior remains in:
+
+- =.plans/characterization/akaibu-bookmark-state-model.org=; and
+- =.plans/characterization/shimbun-feed-state-model.org=.
+
+This strategy governs verification technique and evidence. It does not add,
+remove, or reinterpret a state transition. A discovered contradiction requires
+an amendment to the affected state model and source contract, not a test-only
+exception.
+
+* Decision summary
+
+Use complementary checks rather than treating one test style as proof of the
+whole model:
+
+1. lint the model inventory and its implementation traceability;
+2. test every pure transition decision and independent guard class;
+3. generate deterministic command sequences against an independent reference
+   model;
+4. run the same sequences through the SQLite repository and compare normalized
+   observations;
+5. force races with barriers at conditional-write boundaries;
+6. force crashes and failures at durable checkpoints;
+7. witness the intentional defects named in the failure ledger; and
+8. model-check the small concurrent protocols whose interleavings are hardest
+   to cover convincingly with examples.
+
+A read-only invariant verifier will provide post-test and operational evidence
+for invariants that can be checked from durable state. None of these layers
+replaces contract, adapter, HTTP, security, migration, or performance tests.
+
+* Verification claims and limits
+
+The word =verified= must name a specific claim and evidence layer.
+
+| Evidence | Supports | Does not establish alone |
+|----------+----------+--------------------------|
+| Model lint | ID and coverage completeness | Semantic correctness |
+| Example | One named path | Other sequences or races |
+| Generated sequence | Sampled histories match an oracle | All histories or real concurrency |
+| Bounded enumeration | All histories inside stated bounds | Behavior outside the bounds |
+| Repository conformance | Durable effects match the model | HTTP or process-crash behavior |
+| Barrier race | One controlled interleaving | Every uncontrolled interleaving |
+| Failpoint | One named interruption recovers | Every machine or process failure |
+| Mutation | A test detects one plausible defect | Absence of other defects |
+| Bounded model check | An abstraction is safe in stated bounds | Full production equivalence |
+| Invariant audit | Current durable state is consistent | Past transient safety or liveness |
+
+Passing tests therefore mean only that the recorded claims passed at the named
+revision, seed, bounds, database engine, and tool versions.
+
+* Verification architecture
+
+** Independent executable reference model
+
+Create a test-only, in-memory Common Lisp reference model for each service. It
+is a functional core:
+
+#+begin_example
+(model-state, command, controlled-inputs)
+  -> (next-model-state, typed-outcome, declared-effects)
+#+end_example
+
+The model contains no SQL, threads, clocks, random reads, HTTP values, or
+external I/O. Time, UUIDs, lease tokens, transport observations, parser results,
+and archive results are explicit inputs. It represents only values needed to
+decide transitions and public or durable observations.
+
+The reference model must be independently implemented from the production
+transition code. Tests may share immutable value constructors and comparison
+utilities, but they must not call the production decision function to compute
+their expected answer. Otherwise the oracle can repeat the same defect.
+
+One command returns:
+
+- the next abstract state;
+- a typed domain outcome;
+- durable effects that must occur atomically;
+- forbidden effects that must remain unchanged; and
+- any newly enabled commands.
+
+The model keeps terminal resources so generated histories can try illegal
+resurrection, duplicate completion, stale-token use, and reads after removal.
+
+** System-under-test driver
+
+A separate driver translates the same abstract command into calls to the
+production functional core or repository port. It normalizes results back into
+the reference vocabulary before comparison. Adapter details such as JSON,
+Problem Details, header parsing, and route paths are verified in their own
+contract suites and do not contaminate the domain oracle.
+
+Repository traces start from a fresh database and use deterministic sources for
+time, UUIDv7 values, lease tokens, and external observations. After each
+command, the driver compares:
+
+1. the typed outcome;
+2. the affected aggregate or operation projection;
+3. the expected revision and terminal state;
+4. the declared durable side effects; and
+5. the absence of forbidden writes.
+
+Direct SQL inspection is permitted for invariants that are intentionally not
+public, such as one-active-work uniqueness. Commands themselves still enter
+through the production port so test setup does not bypass transition logic.
+
+** Reproducible traces
+
+Every generated or concurrent failure prints a replayable trace containing:
+
+- model name and version;
+- seed and generator size;
+- initial fixture ID;
+- ordered commands and controlled inputs;
+- normalized expected and actual observations;
+- database and implementation version; and
+- the first mismatching step.
+
+Failure output must contain safe symbolic fixture IDs rather than URLs, content,
+lease tokens, or subject identifiers from non-synthetic data. The harness must
+be able to replay an exact trace without invoking the generator.
+
+* Layer 0: model and traceability lint
+
+Before implementation, a project check reads a small machine-readable coverage
+manifest and fails when:
+
+- a transition ID is duplicated or absent;
+- a manifest ID does not exist in its state model;
+- a terminal state has an undeclared outgoing transition;
+- a transition has no positive scenario;
+- a race row or cross-machine invariant has no assigned proof;
+- an implementation test names no model revision; or
+- a required evidence cell remains empty for a completed slice.
+
+The state-model Org tables remain the human-reviewed contract. The manifest is
+an explicit index, not a second semantic definition. Store it at
+=.plans/verification/state-machine-coverage.tsv= once the test systems exist.
+Use these columns:
+
+#+begin_example
+model  model_revision  transition_id  positive_test  guard_tests
+repository_test  race_test  recovery_test  mutation_id  formal_action  status
+#+end_example
+
+One row may cite =not-applicable= only with a short reason. =planned= is valid
+while a slice is pending; no transition in an accepted implementation slice may
+remain merely planned.
+
+* Layer 1: pure transition examples
+
+For each introduced transition, FiveAM examples prove:
+
+- the allowed source state and successful target state;
+- every independent guard class, including ownership, revision, token, expiry,
+  eligibility, version, digest, and idempotency where applicable;
+- the complete declared effect set;
+- fields that must not change;
+- semantic no-op behavior;
+- terminal-state behavior; and
+- the typed outcome returned to the shell.
+
+Table-driven cases are preferred where only inputs and expected decisions vary.
+A positive state-name assertion is insufficient: tests must also check revisions,
+logical changes, search/index effects, scheduling, and forbidden mutations.
+
+Pure retry, backoff, equality, eligibility, and candidate-normalization
+functions receive boundary and property tests independently of the machine
+driver. Fake time uses exact instants; assertions pin both sides of an allowed
+time window so an incorrect default cannot pass.
+
+* Layer 2: generated histories and bounded enumeration
+
+** Deterministic command generation
+
+Provide project-local generators compatible with FiveAM =for-all=. Generation
+starts from the abstract state, chooses both currently legal commands and
+deliberately invalid commands, and supplies controlled inputs. It must emphasize:
+
+- repeated no-ops;
+- stale revisions, versions, digests, and lease tokens;
+- retries at exact eligibility and expiry boundaries;
+- duplicate idempotency keys with equal and unequal requests;
+- commands against terminal resources;
+- deletion, disablement, or removal immediately before completion; and
+- reappearance or recreation after a terminal transition.
+
+Seeds are fixed in the normal suite and may be expanded in a slower CI suite.
+On failure, minimize first by removing command suffixes and then by removing
+interior commands while preserving the mismatch. Record both the original seed
+and minimized trace.
+
+** Bounded exhaustive enumeration
+
+For especially small pure machines, enumerate every command sequence within
+declared bounds. Initial bounds should use two subjects, two workers, two
+aggregate identities, two lease epochs, and histories through six commands.
+Symmetry reduction may canonicalize interchangeable IDs, but the report must
+state the reduced and explored counts.
+
+Bounded enumeration complements generation: it covers all small histories and
+often finds terminal-state and stale-token defects with a shorter counterexample.
+It does not replace longer seeded traces.
+
+* Layer 3: repository model conformance
+
+Run selected generated and enumerated traces against a disposable SQLite
+database. The repository suite verifies that uniqueness constraints,
+conditional writes, transactions, and derived indexes implement the abstract
+decision rather than merely returning the same outcome name.
+
+At each step:
+
+1. invoke the production repository port;
+2. commit or roll back normally;
+3. compare the normalized aggregate and operation views;
+4. query private invariant counts;
+5. compare change, index, association, and work projections; and
+6. continue the history after rejected commands to prove they caused no drift.
+
+The comparison is semantic. It ignores database row order, internal surrogate
+keys, and timestamps not included in the contract. It does not ignore logical
+revision, ownership, source version, work state, verified archive identity, or
+search visibility.
+
+Each trace owns its database. Parallel tests never share a database, clock,
+connection pool, scheduler, or package-global mutable state.
+
+* Layer 4: deterministic race verification
+
+Race tests use explicit barriers and conditional-write probes, never sleeps.
+The repository shell exposes test-only instrumentation at stable boundaries;
+production behavior remains unchanged when no probe is installed.
+
+Required barrier points include:
+
+- after candidate selection but before a conditional claim;
+- after reading an expected revision but before the guarded write;
+- after external work but before lease/version revalidation;
+- after an archive candidate is durable but before verification;
+- after archive verification but before the purge transaction; and
+- after eligibility is read but before final disable, unsubscribe, or delete.
+
+The test releases actors in each meaningful order and asserts both the winner
+and the losing actor's lack of forbidden effects. A sequential stale-write test
+does not satisfy a race row.
+
+Each state-model race table is mandatory coverage. Additional minimum races are:
+
+| Model | Race | Required proof |
+|-------+------+----------------|
+| Akaibu | Two claims for one refresh | Exactly one current lease can commit |
+| Akaibu | Delete versus refresh publication | Deleted bookmark has no published late result |
+| Akaibu | Replacement versus publication | No lost user fields or stale search data |
+| Shimbun | Final disable/unsubscribe versus fetch | No result after eligibility is lost |
+| Shimbun | Scheduled and manual admission | One source work item, distinct subject operations |
+| Shimbun | Source move/version versus completion | Stale work has no domain effect |
+| Shimbun | Article update versus retention purge | Old revision/digest cannot purge new content |
+| Shimbun | Star write versus purge | Subject state and retained visibility remain consistent |
+
+* Layer 5: failpoint and recovery verification
+
+Named failpoints surround durable boundaries. They throw a controlled error for
+transaction rollback checks or terminate a disposable child process for crash
+checks. Catching a condition in the same process is not evidence of process
+recovery when open connections, locks, or in-memory state matter.
+
+The initial failpoint vocabulary is:
+
+#+begin_example
+before-transaction
+after-conditional-write
+before-commit
+after-commit-before-ack
+after-archive-write
+after-archive-verification
+before-active-content-purge
+during-service-drain
+#+end_example
+
+Recovery creates a fresh service instance from durable state. It must prove:
+
+- committed effects are not duplicated after a lost acknowledgement;
+- rolled-back effects are absent;
+- expired leases are recoverable and old tokens remain stale;
+- terminal work is never reopened;
+- an unverified archive never authorizes purge;
+- a verified current archive permits idempotent resume; and
+- reconstruction does not depend on stale package-global state.
+
+The exact failpoints required by a slice follow its transitions. A failpoint
+that cannot distinguish correct from incorrect behavior is removed or replaced.
+
+* Layer 6: intentional-defect and mutation checks
+
+The failure ledger is the authoritative mutation list. Before accepting a
+transition slice:
+
+1. introduce or select its named defect;
+2. run the sealed focused suite;
+3. record the failure command and diagnostic excerpt;
+4. restore the correct implementation;
+5. run the same command to green; and
+6. record reviewer and commit evidence.
+
+The defect must reach the assertion intended to protect the invariant. Compile
+failures, missing functions, fixture load failures, and unrelated earlier
+assertions do not count as watched failures.
+
+At minimum, the state-machine work consumes the existing metadata-claim,
+enrichment-publication, Shimbun source/fetch/retry/manual-fetch/scheduler, and
+retention ledger entries. Add a focused entry when a new transition introduces
+a risk not represented by an existing defect. Mutation evidence supplements
+normal tests; it is not a target percentage or permission to add indiscriminate
+source mutations.
+
+* Layer 7: bounded formal checking
+
+Use small TLA+/PlusCal specifications for the concurrency protocols, not as a
+formal rewrite of the whole application. The specifications may share an
+abstract lease vocabulary without requiring production services to share a job
+framework.
+
+** Work lease and stale-result specification
+
+Model Akaibu MR-02, MR-03, MR-06, MR-07 and the equivalent Shimbun FW-02,
+FW-03, FW-04 through FW-06 concepts. Include:
+
+- two workers and two lease epochs;
+- claim, expiry, recovery, cancellation, deletion/lost eligibility;
+- completion before and after a source/aggregate version change; and
+- acknowledgement loss after commit.
+
+Check at least:
+
+#+begin_example
+AtMostOneCommittingLease
+TerminalWorkNeverReopens
+StaleCompletionHasNoDomainEffect
+DeletedOrIneligibleWorkCannotPublish
+#+end_example
+
+** Shimbun retention specification
+
+Model ART-02 and ART-04 through ART-06 with RT-01 through RT-08 for one current
+article and two revisions. Check at least:
+
+#+begin_example
+AlwaysActiveOrVerifiedCurrentContent
+UnverifiedCandidateNeverReplacesLastVerifiedArchive
+StalePinnedRevisionNeverPurgesCurrentContent
+ReappearancePreservesIdentityAndAvailability
+#+end_example
+
+Use fixed small bounds first, then increase them until the reviewed CI budget is
+reached. Pin the checker version and invocation. A checked-in counterexample
+trace becomes a deterministic regression test before the model or production
+design is amended. The coverage manifest links specification actions and
+invariants to the applicable transition IDs.
+
+Formal checking is supplementary because an incorrect abstraction can prove the
+wrong system. Repository race and recovery tests remain required.
+
+* Read-only durable invariant verifier
+
+Provide a maintenance command that opens a database read-only, uses a consistent
+snapshot, performs no repair, and exits nonzero on a violation. Its report gives
+bounded counts and safe synthetic or opaque references; it does not emit user
+content, URLs, tokens, or raw upstream failures.
+
+The first Akaibu checks are:
+
+- no deleted bookmark has active refresh work;
+- at most one active refresh operation exists per live bookmark;
+- no terminal refresh is due or leased;
+- live-key and subject ownership uniqueness hold; and
+- live search documents correspond to current live bookmark projections.
+
+The first Shimbun checks are:
+
+- at most one active source-fetch work item exists per source;
+- active fetch work belongs to an active source with an enabled subscription;
+- private source natural keys include their owning subject;
+- retained articles have a verified archive for the pinned revision/digest;
+- every purge left either active content or verified retained content;
+- unverified candidates did not replace the last verified archive; and
+- active index rows agree with current active article revisions.
+
+The verifier is useful after migration rehearsal, failpoint tests, restore
+tests, and before rollout. A clean current snapshot does not prove that no
+transient violation occurred, so transaction and race tests remain necessary.
+
+* Required coverage by model area
+
+| Model area | Pure/model emphasis | Shell emphasis |
+|------------+---------------------+----------------|
+| Akaibu BM-01--BM-04 | equality, ownership, revision, no-op | key/ETag races; rollback; search |
+| Akaibu BM-05--BM-07 | publication, identity, cancellation | atomic projection; delete race |
+| Akaibu MR-01--MR-07 | eligibility, retry, expiry, terminality | lease race; crash; stale result |
+| Shimbun SUB-01--SUB-07 | keys, equality, enable/disable/remove | isolation; ETag/final races |
+| Shimbun SRC-01--SRC-07 | observations, versions, redirects | stale apply; collision; schedule |
+| Shimbun FW-01--FW-07 | admission, lease, eligibility | single work; coalescing; recovery |
+| Shimbun MO-01--MO-05 | ownership, idempotency, cooldown | shared work; cancel; no inline I/O |
+| Shimbun ART-01--ART-06 | identity, equality, reappearance | atomic article/index; visibility |
+| Shimbun RT-01--RT-08 | eligibility, pinned revision/digest | verified purge; resume; races |
+
+The double hyphen in ranges is prose punctuation. The manifest contains one row
+per exact transition ID and never treats a range as one coverage item.
+
+* Per-slice TDD workflow
+
+Every implementation slice follows this order:
+
+1. Name the transition IDs, invariants, races, and non-goals.
+2. Add their manifest rows as =planned= and select failure-ledger defects.
+3. Add reference-model examples and generated-history properties.
+4. Add a production-facing test that fails for the intended missing behavior,
+   not because the system or function is absent.
+5. Record the watched failure.
+6. Implement the smallest pure decision and repository behavior that passes.
+7. Add required repository conformance, race, and failpoint coverage.
+8. Run the intentional defect and restore it to green.
+9. Run applicable bounded model checks and the invariant verifier.
+10. Mark manifest evidence complete and run the containing full suite.
+
+The focused command uses the repository's sealed form:
+
+#+begin_src sh
+make test-verbose SUITE=<test-package>::<suite-name>
+#+end_src
+
+The implementation plan chooses real package and suite names after the ASDF
+layout exists. The final slice gate also runs =make test=. Test output must
+retain FiveAM's =FOR-ALL-TEST-PASSED= result type when property tests pass.
+
+* Acceptance gates
+
+A state-machine implementation slice is ready for review only when:
+
+- [ ] every included transition has a positive example;
+- [ ] every independent guard class has a rejection or alternate-transition test;
+- [ ] declared atomic and forbidden effects are checked;
+- [ ] generated traces are deterministic and replayable;
+- [ ] repository conformance covers every transition that writes durable state;
+- [ ] every applicable state-model race row uses a deterministic barrier;
+- [ ] every applicable durable checkpoint has rollback or restart evidence;
+- [ ] selected failure-ledger defects were observed failing and restored passing;
+- [ ] selected formal invariants pass at recorded bounds;
+- [ ] the read-only invariant verifier passes on the test database;
+- [ ] the coverage manifest has no unexplained empty cell for the slice; and
+- [ ] the focused and full test commands pass from restored ocicl dependencies.
+
+Review must reject a test that passes with the transition's critical guard or
+atomic effect intentionally removed. Matching only the happy-path state name is
+not conformance.
+
+* Tooling and dependency boundary
+
+The Common Lisp harness, reference models, generators, drivers, and invariant
+checks live in test systems and use dependencies pinned through =ocicl.csv=.
+No Quicklisp bootstrap is permitted. External formal-model tooling must have a
+pinned version and reproducible project command; if delivered through a
+container, pin the image by digest.
+
+The normal test suite must not require network access. Clocks, UUIDs, DNS,
+transport, parser output, archive stores, and process supervision are controlled
+ports. SQLite concurrency tests use real separate connections and deterministic
+coordination. A fake in-memory repository cannot satisfy repository, locking,
+transaction, or recovery evidence.
+
+* Deferred choices
+
+These choices belong in the first implementation plan and do not change the
+strategy:
+
+- exact test-system and package names;
+- the project-local generator representation and trace file format;
+- whether model lint parses Org tables directly or consumes a reviewed export;
+- the pinned TLA+ runner and CI time budget;
+- slow-suite cadence and seed count; and
+- the operational command name and report format for invariant audits.
+
+Choose these before the first affected test is committed. Do not create a
+generic production state-machine or job framework merely to share test tooling.
