@@ -74,19 +74,19 @@ and 0005.
 
 | ID | Behavior | Disposition | Target owner | Source | Focused acceptance or deletion proof |
 |----+----------+-------------+--------------+--------+--------------------------------------|
-| SH-01 | Feed create, update, and delete | Retain | Shimbun | =S1= | Subject-scoped source/subscription operations preserve private-by-default and explicit shared-source behavior. |
+| SH-01 | Subscription create, read, update, and delete | Retain | Shimbun | =S1= | Revision-guarded subject subscriptions preserve private-by-default and explicit shared-source behavior without exposing source state. |
 | SH-02 | RSS, Atom, and JSON Feed parsing | Retain | Shimbun | =S1= | Dialect fixtures produce one article model across missing IDs, repeated items, and updates. |
-| SH-03 | Conditional fetch and redirects | Retain | Shimbun | =S1= | ETag/Last-Modified, allowed redirects, and 304 handling update eligibility without duplicate content. |
-| SH-04 | Retry, backoff, deactivation, and Retry-After | Retain | Shimbun | =S1= | A failing feed cannot starve due feeds; 429 and recovery advance next eligibility deterministically. |
+| SH-03 | Conditional fetch and redirects | Retain | Shimbun | =S1= | One leased source work item applies URL-bound validators, allowed redirects, accepted content, and scheduling atomically. |
+| SH-04 | Retry, backoff, deactivation, and Retry-After | Retain | Shimbun | =S1= | A failing source cannot starve due sources; retry floors and terminal deactivation advance eligibility deterministically. |
 | SH-05 | Article sanitization and excerpts | Retain | Shimbun | =S1= | Hostile HTML never reaches a response unsanitized; excerpts and provenance remain deterministic. |
 | SH-06 | Article listing and counts | Redesign | Shimbun | =S2= | Subject-visible subscriptions and retained stars drive keyset lists and counts with no inference. |
 | SH-07 | Read and star state | Redesign | Shimbun | =S2= | One subject's state transition cannot alter another's state or archive access. |
 | SH-08 | Categories and ordering | Redesign | Shimbun | =S2= | Category membership and order are constrained to one subject; changing one leaves another unchanged. |
 | SH-09 | Feed, article, and organization tags | Redesign | Shimbun | =S2= | Typed TP1 organization and source values remain distinct in storage, filtering, OpenAPI, and import. |
 | SH-10 | OPML import and export | Redesign | Shimbun | =S2= | Subject-scoped replay is idempotent, creates private sources, and reveals no other subject's URL or tag. |
-| SH-11 | Scheduler lifecycle | Retain | Shimbun | =S3= | Start, tick, stop, restart, and crash recovery preserve schedule state and one worker owner. |
-| SH-12 | Archive-then-purge retention | Redesign | Shimbun | =S3= | Every crash boundary leaves active content or verified in-service archive, never neither or duplicate association. |
-| SH-13a | Manual feed-fetch action | Redesign | Shimbun | =S3= | Non-safe idempotency-keyed command exposes a bounded operation result without a GET mutation. |
+| SH-11 | Scheduler lifecycle | Retain | Shimbun | =S3= | Start, claim, stop, reconstruction, and lease recovery preserve distinct source-fetch/retention work and one worker owner. |
+| SH-12 | Archive-then-purge retention | Redesign | Shimbun | =S3= | Revision/digest-pinned work leaves active content or verified archive at every crash/race boundary, never neither. |
+| SH-13a | Manual feed-fetch action | Redesign | Shimbun | =S3= | Each idempotency-keyed subject operation may join one private source-work item without bypassing cooldown or using GET. |
 | SH-13b | =GET /feeds/{id}/fetch= | Retire | Application | =S3= | No target route descriptor or OpenAPI operation permits a GET domain mutation. |
 | SH-14 | Offset pagination | Retire | Application | =S3= | Reader collections use ADR 0003 keyset cursors; offset parameters are rejected as unknown. |
 | SH-15 | Package-global runtime and scheduler state | Retire | Shimbun | =S3= | Two Shimbun instances run independently; no package special retains active service or worker state. |

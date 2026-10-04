@@ -9,7 +9,8 @@ Draft. This resolves SH-04, =Retry, backoff, deactivation, and Retry-After=.
 It consumes SH-03's typed source-fetch observations and produces source-owned
 eligibility state. It does not define worker lifecycle or single-flight
 ownership (SH-11), source-body parsing (SH-02/SH-05), or a manual recovery
-command (SH-13a).
+command (SH-13a). The composed SRC and FW transitions are fixed by
+=shimbun-feed-state-model.org=.
 
 * Source-owned scheduling state
 
@@ -71,6 +72,11 @@ At the threshold, the source becomes =deactivated= with reason
 or retained content, and it does not turn off another source. It may be cleared
 only by an explicit future recovery operation; toggling a subscription does not
 reset validators, failures, or force a fetch.
+
+Manual fetch also cannot bypass this state. During cooldown it may attach a
+subject operation to pending work at the existing =next-eligible-at=; while
+deactivated it is not admitted. A later automatic attempt is a new source-work
+identity rather than a reopening of the completed failed attempt.
 
 * Fairness, persistence, and observability
 

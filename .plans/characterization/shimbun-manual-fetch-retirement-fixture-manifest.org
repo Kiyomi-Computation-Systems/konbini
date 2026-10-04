@@ -6,18 +6,21 @@
 * Status
 
 Draft. =shimbun-manual-fetch-retirement-v1= is synthetic command/router data:
-opaque IDs, fixed fingerprints, and no URL or transport action.
+opaque IDs, fixed fingerprints, source-work/operation states, and no URL or
+transport action.
 
 * Required evidence
 
 | Contract ID | Fixture evidence | Assertion |
 |-------------+------------------+-----------|
-| SHB-MFETCH-01 | =initial= | One owned POST admits durable source work. |
+| SHB-MFETCH-01 | =initial= and =a-cooldown-op= | One owned POST creates a subject operation and admits durable source work without bypassing cooldown. |
 | SHB-MFETCH-02 | =replay= and =mismatch= | Idempotency has exact replay/conflict behavior. |
 | SHB-MFETCH-03 | =foreign= | Foreign source work is neither visible nor queued. |
 | SHB-MFETCH-04 | =legacy_get_probes= | GET/HEAD leave all fetch-related stores unchanged. |
+| SHB-MFETCH-05 | =cooldown= and =deactivated= sources | Cooldown leaves work pending at the existing floor; deactivation creates neither operation nor work. |
+| SHB-MFETCH-06 | =coalescing= | Two subjects retain separate operation views while joining one shared leased source-work item. |
 
-Expected fixture checksum: =52f85fd5d4d6fbdd5539a96c7d0d81efb1723994fdccc43a1b689a6613e25ee5=.
+Expected fixture checksum: =3d2df321729b87f9b820751e0218880f412b9b96b0e902e841d2d651fec7bbdf=.
 
 The target suite needs a handler/queue/idempotency spy; a status-only GET test
 is inadequate because it may miss a hidden side effect.

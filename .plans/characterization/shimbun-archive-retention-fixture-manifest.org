@@ -16,8 +16,9 @@ labels only. It is suitable for a fake archive/verifier test seam.
 | SHB-RET-02 | =crash_after_archive= | Retry reaches one verified/purged outcome without data loss. |
 | SHB-RET-03 | =verified_purge= | Only the starred subject gets explicit retained history. |
 | SHB-RET-04 | =star_race= | Concurrent personal state is preserved across retention. |
+| SHB-RET-05 | =stale_after_verification= and =retained_reappearance= | Pinned revision/digest guards prevent stale purge; reappearance restores active state under the stable article ID. |
 
-Expected fixture checksum: =ebf8acfe12801a33c91ef01253ababe56863bce83439ace800bd1f585167607e=.
+Expected fixture checksum: =cf2d208f2e57cd656d07984a71df9fbaf43a057dd396dbe485a9add420e242ad=.
 
 The target harness must expose archive, transaction, and index failpoints. It
 must not test archive behavior by destroying a predecessor database row.

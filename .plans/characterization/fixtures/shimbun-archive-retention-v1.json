@@ -1,7 +1,7 @@
 {
   "fixture": "shimbun-archive-retention-v1",
   "clock": "2031-03-04T05:06:07Z",
-  "article": {"id": "00000000-0000-7000-8000-000000001201", "state": "active", "canonical_payload": "<p>retained</p>", "digest": "sha256:test-retained", "eligible": true},
+  "article": {"id": "00000000-0000-7000-8000-000000001201", "revision": 4, "state": "active", "canonical_payload": "<p>retained</p>", "digest": "sha256:test-retained", "eligible": true},
   "states": [
     {"subject": "00000000-0000-7000-8000-000000001202", "article_id": "00000000-0000-7000-8000-000000001201", "starred_at": "2031-03-01T00:00:00Z"},
     {"subject": "00000000-0000-7000-8000-000000001203", "article_id": "00000000-0000-7000-8000-000000001201", "starred_at": null}
@@ -10,6 +10,8 @@
     "verified_purge": {"archive_digest": "sha256:test-retained", "expected": "retained_visible_only_to_starred_subject"},
     "digest_mismatch": {"archive_digest": "sha256:not-the-payload", "expected": "active_unchanged"},
     "crash_after_archive": {"archive_verified": true, "active_purged": false, "retry_expected": "purge_once"},
-    "star_race": {"star_written_before_purge_commit": true, "expected": "verified_retained_history"}
+    "star_race": {"star_written_before_purge_commit": true, "expected": "verified_retained_history"},
+    "stale_after_verification": {"archive_pinned_revision": 4, "archive_digest": "sha256:test-retained", "active_revision_at_purge": 5, "active_digest_at_purge": "sha256:newer-active", "expected": "discard_work_active_unchanged"},
+    "retained_reappearance": {"starting_state": "retained", "starting_revision": 5, "incoming_source_entry_key_matches": true, "expected_state": "active", "expected_revision": 6, "expected_article_id_unchanged": true, "stale_cleanup_expected": "discarded"}
   }
 }

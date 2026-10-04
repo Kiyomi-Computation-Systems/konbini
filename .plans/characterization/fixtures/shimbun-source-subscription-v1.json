@@ -34,6 +34,15 @@
       "normalized_source_url": "https://shared.example.test/feed.xml",
       "anonymous_retrieval_policy": "default",
       "source_state": "shared-state"
+    },
+    {
+      "handle": "resubscribe-source",
+      "id": "0196d001-0000-7000-8000-000000000004",
+      "visibility": "private",
+      "owner": "subject-a",
+      "normalized_source_url": "https://resubscribe.example.test/feed.xml",
+      "anonymous_retrieval_policy": "default",
+      "source_state": "retained-source-state"
     }
   ],
   "subscriptions": [
@@ -43,6 +52,8 @@
       "subject": "subject-a",
       "source": "private-source-a",
       "display_name": "A private display",
+      "state": "enabled",
+      "revision": 1,
       "enabled": true,
       "organization": ["a-reading"]
     },
@@ -52,6 +63,8 @@
       "subject": "subject-b",
       "source": "private-source-b",
       "display_name": "B private display",
+      "state": "enabled",
+      "revision": 1,
       "enabled": true,
       "organization": ["b-reading"]
     },
@@ -61,6 +74,8 @@
       "subject": "subject-a",
       "source": "shared-source",
       "display_name": "A shared display",
+      "state": "enabled",
+      "revision": 1,
       "enabled": true,
       "organization": ["a-reading"]
     },
@@ -70,8 +85,32 @@
       "subject": "subject-b",
       "source": "shared-source",
       "display_name": "B shared display",
+      "state": "enabled",
+      "revision": 1,
       "enabled": true,
       "organization": ["b-reading"]
+    },
+    {
+      "handle": "a-removed-subscription",
+      "id": "0196d002-0000-7000-8000-000000000005",
+      "subject": "subject-a",
+      "source": "resubscribe-source",
+      "display_name": "Removed display",
+      "state": "removed",
+      "revision": 2,
+      "enabled": false,
+      "organization": []
+    },
+    {
+      "handle": "a-resubscribed",
+      "id": "0196d002-0000-7000-8000-000000000006",
+      "subject": "subject-a",
+      "source": "resubscribe-source",
+      "display_name": "Resubscribed display",
+      "state": "enabled",
+      "revision": 1,
+      "enabled": true,
+      "organization": ["a-reading"]
     }
   ],
   "scenarios": [
@@ -141,6 +180,25 @@
       "barrier": "after-source-key-selection",
       "expected_source_count": 1,
       "expected_subscription_count_per_subject": 1
+    },
+    {
+      "handle": "concurrent-subscription-revision",
+      "subscription": "a-private-subscription",
+      "expected_revision": 1,
+      "barrier": "after-both-read-revision",
+      "requests": ["replace-display", "disable"],
+      "expected_effective_successes": 1,
+      "expected_final_revision": 2,
+      "loser": "subscription-revision-precondition-failed"
+    },
+    {
+      "handle": "resubscribe-after-remove",
+      "removed": "a-removed-subscription",
+      "replacement": "a-resubscribed",
+      "same_source": "resubscribe-source",
+      "required_distinct_fields": ["id"],
+      "expected_removed_revision": 2,
+      "expected_replacement_revision": 1
     }
   ],
   "rejected_inputs": [

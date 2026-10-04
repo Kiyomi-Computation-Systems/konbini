@@ -7,7 +7,8 @@
 
 Draft. This resolves SH-12, =Archive-then-purge retention=. It applies ADR
 0006's retained-content and personal-star rules, SH-05's canonical safe article
-projection, SH-06 visibility, and ADR 0007 durable worker recovery.
+projection, SH-06 visibility, and ADR 0007 durable worker recovery. Its ART and
+RT transition IDs are fixed by =shimbun-feed-state-model.org=.
 
 * Retention states and atomicity
 
@@ -19,10 +20,15 @@ active -> archive-written -> archive-verified -> active-purged
 
 The archive record is keyed by immutable article UUID and stores the canonical
 safe representation, provenance needed to establish identity, archive format
-version, content digest, byte/count bounds, and verification time. It never
+version, pinned article revision, content digest, byte/count bounds, and
+verification time. It never
 stores raw fetched bodies, source credentials, user state, or an alternate
 unsanitized rendering. The archive writer verifies the canonical payload and
 digest before it permits removal of active content/index state.
+
+An unverified write uses an isolated candidate and never replaces an existing
+verified archive. Candidate metadata becomes the article's verified archive
+only after its payload, bounds, identity, pinned revision, and digest pass.
 
 The target transaction/recovery protocol has exactly two externally recoverable
 states after a crash: the active representation remains available, or a verified
@@ -32,6 +38,18 @@ verified archive. Replaying archive/purge work for an article is idempotent.
 An archive verification failure leaves active content/index unchanged and
 records a safe retryable reason. Retention decisions are evaluated again under
 the current transaction so a concurrent personal star cannot be lost.
+
+The purge transaction also rechecks the article revision, canonical digest, and
+current retention eligibility. A feed update or reappearance after retention
+selection makes the pinned work stale: active content remains authoritative and
+the work is discarded or replanned. A verified archive of an older revision
+cannot authorize purging a newer active representation.
+
+A retained article that reappears in an accepted source batch is reactivated
+under its stable article UUIDv7 and advances its article revision once. Active
+content, source tags, and index projection are restored atomically. Its prior
+verified archive may remain as non-current retained material until policy-driven
+cleanup; stale retention work cannot purge the reactivated representation.
 
 * Visibility and cleanup
 
@@ -61,6 +79,7 @@ It contains only safe short payloads and opaque IDs.
 | SHB-RET-02 | Crash/retry is idempotent and leaves active or verified retained content, never neither. |
 | SHB-RET-03 | Retained content is personal starred history, not an ordinary/global article. |
 | SHB-RET-04 | Digest failure and concurrent star preserve active content/state for safe retry. |
+| SHB-RET-05 | Article revision/content change or retained reappearance invalidates pinned work; stale archive state cannot purge the current active representation. |
 
 Use fake archive storage, digest verifier, transaction failpoints, and fixed
 clock. The fixture is not a storage migration input.
@@ -69,7 +88,9 @@ clock. The fixture is not a storage migration input.
 
 The first defect deletes the active article/index before attempting archive
 verification. The forced mismatch then leaves no readable representation.
-=FL-SHB-RET-01= records the future failing and restored passing runs.
+=FL-SHB-RET-01= records the future failing and restored passing runs. A second
+planned defect omits the pinned revision predicate so an older verified archive
+purges a concurrently updated article; =FL-SHB-RET-02= records that proof.
 
 | Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
 |-----------------------------------------------------------------------------------+--------------------|

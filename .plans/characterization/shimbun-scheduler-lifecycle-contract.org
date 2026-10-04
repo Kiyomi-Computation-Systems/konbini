@@ -9,7 +9,8 @@ Draft. This resolves SH-11, =Scheduler lifecycle=. It applies ADR 0007's
 explicit service lifecycle, readiness-critical worker requirements, dedicated
 worker connection, bounded shutdown, and durable recovery. It uses SH-04's
 eligibility policy and SH-12's retention work but does not define global-state
-retirement mechanics (SH-15).
+retirement mechanics (SH-15). The source-fetch and retention-work transition
+IDs are fixed by =shimbun-feed-state-model.org=.
 
 * Scheduler ownership and work protocol
 
@@ -30,6 +31,13 @@ twice or lose a due source. A manual fetch command joins the same source work
 discipline (SH-13), not a second unsupervised fetch thread. The worker catches
 conditions at its top boundary, records a safe class, and lets supervision
 replace/recover it according to the explicit policy.
+
+A source has at most one active fetch work item in =pending= or =leased=.
+Claiming follows FW-02; expiry follows FW-04; an applied failure completes that
+work and schedules a later distinct work item rather than reopening it.
+Retention work separately follows RT-01 through RT-08 and may resume only from
+its last verified checkpoint. The scheduler implementation may share lease
+mechanics, but it may not collapse the two domain machines or their outcomes.
 
 * Readiness, drain, stop, and reconstruction
 
@@ -60,6 +68,7 @@ no URL, content, provider, thread, or database.
 | SHB-SCH-02 | Tick claims each durable work item at most once and recovers an expired lease. |
 | SHB-SCH-03 | Scheduler failure/stall makes readiness false with a safe reason. |
 | SHB-SCH-04 | Drain/stop are bounded; a new service generation never reuses old cancellation or connection state. |
+| SHB-SCH-05 | Source fetch work and retention work obey their separate transition tables, one-active constraints, terminal identity, and checkpoint-specific recovery. |
 
 Tests use fake worker, clock, lease store, and connection-close spy. The defect
 must be witnessed before this contract can be accepted.
