@@ -222,6 +222,7 @@ Phase 0 will add the following files as evidence is gathered:
     behavior-catalog.org               final disposition catalog
     data-import-map.org                source-to-target field decisions
     decision-backlog.org               blocking questions and dependencies
+    akaibu-bookmark-state-model.org    implementation-facing state transitions
     provenance.org                     copied/adapted source lineage
     route-inventory.tsv                mechanical route comparison
     configuration-inventory.tsv        mechanical environment comparison
@@ -1483,8 +1484,12 @@ Output: accepted =behavior-catalog.org= with no =Open= dispositions.
 4. Add lower-layer characterization contracts.
 5. Demonstrate the watched failure for each new contract.
 6. Record source-test provenance and eliminate redundant handler-shape tests.
+7. Compose stateful contracts into an implementation-facing state model with
+   named transitions, guards, atomic effects, and race outcomes before selecting
+   their implementation slice.
 
-Outputs: fixture manifests, fixtures, characterization tests, and failure ledger.
+Outputs: fixture manifests, fixtures, characterization tests, state models, and
+failure ledger.
 
 ** Workstream 4: import design and rehearsal
 
@@ -1504,7 +1509,9 @@ Output: =data-import-map.org= and rehearsal evidence.
 2. Review retained operational invariants with deployment evidence.
 3. Review fixture privacy and source provenance.
 4. Confirm all exit checks below.
-5. Choose the Phase 1 vertical slice and write its implementation plan.
+5. Choose the Phase 1 vertical slice and write its implementation plan. For an
+   Akaibu slice, map every included command and worker action to the transition
+   IDs in =characterization/akaibu-bookmark-state-model.org=.
 
 * Exit criteria
 
@@ -1551,6 +1558,8 @@ Phase 0 is complete only when all boxes are checked.
 - [ ] The first vertical slice is selected by risk-reduction value.
 - [ ] Its dependencies are resolved and its non-goals are explicit.
 - [ ] A Phase 1 TDD plan names the first failing contract.
+- [ ] Any Akaibu bookmark slice names its state-model transition IDs, guards,
+      atomic effects, race tests, and watched failures.
 - [ ] No application scaffolding is created merely to claim Phase 0 progress.
 
 * Stop conditions
@@ -1579,7 +1588,9 @@ That slice exercises the hardest cross-cutting contracts early:
 - application-owned =/api/v1/archives= mounting without exposing =akaibu=;
 - explicit local provider construction;
 - one service-owned SQLite database and migration registry;
-- ADR 0003 success, problem, identifier, cursor, and concurrency rules; and
+- ADR 0003 success, problem, identifier, cursor, and concurrency rules;
+- the bookmark and metadata-refresh transition IDs in
+  =characterization/akaibu-bookmark-state-model.org=; and
 - local/remote port parity if a transitional remote adapter is required.
 
 This is a recommendation, not a Phase 0 conclusion. The final behavior catalog,

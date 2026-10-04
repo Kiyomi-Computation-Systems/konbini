@@ -1,4 +1,4 @@
-#+title: Characterization Contract: Akaibu Bookmark Metadata-Fetch Work State
+#+title: Characterization Contract: Akaibu Bookmark Metadata Refresh Operation State
 #+author: Kiyomi Computation Systems LLC
 #+date: 2026-09-21
 #+startup: overview
@@ -6,38 +6,44 @@
 * Status
 
 Draft. This is the seventh lower-layer Workstream 3 contract. It defines AK-07's
-durable job ownership and retry state; AK-08 separately defines safe transport,
+durable operation ownership and retry state; AK-08 separately defines safe transport,
 DNS, redirect, byte, and timeout behavior.
 
 * Scope
 
-Akaibu owns one durable metadata-fetch job per bookmark. The job is service data,
-not a package-global thread queue or Koseki record. It has a bookmark ID, state,
-attempt count, next eligibility time, optional lease token and expiry, and a
-safe outcome class. Its rows are private worker state; ordinary subject reads
-may expose only the published enrichment projection selected by
+Akaibu owns one durable metadata refresh operation per requested fetch and
+permits at most one active operation per bookmark. An operation is service data,
+not a package-global thread queue or Koseki record. It has an operation ID,
+bookmark ID, immutable opaque subject ownership, state, attempt count, next
+eligibility time, optional lease token and expiry, and a safe outcome class. Its
+worker fields are private; ordinary subject reads may expose only the published
+enrichment projection selected by
 =akaibu-bookmark-enrichment-projection-contract.org=.
 
-This contract selects job state and transaction boundaries. It does not define
+This contract selects operation state and transaction boundaries. It does not define
 HTML extraction, image storage, conditional HTTP fields, archive fallback,
-network safety, service lifecycle, or public refresh endpoints. The
+network safety, service lifecycle, or the exact public refresh schema. The
 =akaibu-service-lifecycle-contract.org= contract applies ADR 0007's
 instance-owned worker lifecycle; the enrichment projection contract separately
-selects metadata presentation and search precedence.
+selects metadata presentation and search precedence. The composed bookmark and
+operation semantics are fixed by =akaibu-bookmark-state-model.org=.
 
 * State machine and operations
 
 #+begin_example
-enqueue-metadata-fetch(bookmark-id) -> pending | existing-job
-claim-due-metadata-fetches(worker-id, limit, now) -> leases
-complete-metadata-fetch(lease, outcome, now) -> completed | retry | terminal-failed | cancelled
+request-metadata-refresh(subject-id, bookmark-id, idempotency-context)
+  -> pending(operation) | existing-idempotent-operation
+   | metadata-refresh-already-active | bookmark-not-found
+claim-due-metadata-refreshes(worker-id, limit, now) -> leases
+complete-metadata-refresh(lease, outcome, now)
+  -> completed | retry | terminal-failed | cancelled | stale-lease
 recover-expired-metadata-leases(now) -> recovered-count
-cancel-bookmark-metadata-fetch(bookmark-id) -> cancelled | absent
+cancel-bookmark-metadata-refreshes(bookmark-id) -> cancelled-count
 #+end_example
 
 The only states are =pending=, =leased=, =retry=, =completed=,
 =terminal-failed=, and =cancelled=. =pending= and =retry= are due only when
-=next-at <= now=. An atomic claim changes one due live job to =leased=, sets an
+=next-at <= now=. An atomic claim changes one due live operation to =leased=, sets an
 unguessable lease token and expiry, and increments its attempt count. At most one
 worker receives a lease for a bookmark attempt. Claim order is deterministic by
 =(next-at, bookmark-id)= but exposes neither order nor token to clients.
@@ -46,46 +52,58 @@ A matching unexpired lease may complete once. Success writes the selected result
 and becomes =completed=. A retryable failure schedules =retry= under the pure
 bounded backoff policy. A non-retryable failure, or failure at the configured
 maximum attempt, becomes =terminal-failed=. Unknown, expired, superseded, or
-cancelled leases have no effect. Recovery changes expired =leased= jobs to
+cancelled leases have no effect. Recovery changes expired =leased= operations to
 =retry= without resetting attempts. Therefore network delivery is at-least-once,
 but stale workers cannot commit two durable outcomes for one lease.
 
+=completed=, =terminal-failed=, and =cancelled= are terminal for their operation.
+A later refresh creates a new operation ID rather than reopening the terminal
+row. At most one operation for a bookmark may be in =pending=, =leased=, or
+=retry=. A non-idempotent request while one is active returns the typed
+=metadata-refresh-already-active= outcome.
+
 * Bookmark lifecycle and ownership
 
-Enqueue is in the same transaction as a created bookmark when metadata work is
-requested. It is idempotent and creates no second active job. Deletion atomically
-cancels a pending or retry job and prevents an in-flight completion from writing
-metadata, images, search projection, revision, or a logical bookmark change. A
-deleted bookmark is not claimable. A cancelled row may remain as audit state but
-is never due.
+The initial operation is created in the same transaction as a bookmark when
+metadata work is requested. The bookmark-create idempotency record replays both
+resources and creates no second active operation. A later manual refresh uses
+its own ADR 0003 idempotency identity and creates a distinct operation only when
+no operation is active.
+
+Deletion atomically cancels a pending, leased, or retry operation, invalidates
+any lease, and prevents an in-flight completion from writing metadata, images,
+search projection, revision, or a logical bookmark change. A deleted bookmark
+is not claimable. A cancelled row may remain as operation history but is never
+due.
 
 Workers are owner-agnostic only for internal scheduling; results still join to a
 live bookmark before storage. This preserves subject isolation even though a
-worker schedules all service jobs. The Akaibu service-lifecycle contract applies
+worker schedules all service operations. The Akaibu service-lifecycle contract applies
 ADR 0007's supervision, readiness, and bounded-stop behavior without changing
 this state machine.
 
 * Fixture-derived cases and tests
 
 At the fixture clock, =a-pending= and =a-retry= are due. Concurrent claimers may
-receive distinct leases for them, but never two leases for one job. A retryable
+receive distinct leases for them, but never two leases for one operation. A retryable
 failure of =a-pending= leaves attempt =1= and schedules retry; its next claim is
 attempt =2=. =a-deleted= is cancelled before claim, and a racing completion has
-no durable output. Subject B's independent job never appears in subject A's
+no durable output. Subject B's independent operation never appears in subject A's
 metadata projection.
 
 | ID | Layer | Assertion | Fixture or synthetic extension |
 |----+-------+-----------+--------------------------------|
 | AKB-META-01 | Pure | The transition function permits only declared states and applies attempt/backoff policy deterministically. | =expected_transitions= |
 | AKB-META-02 | Repository | Concurrent claims give each due bookmark attempt to at most one worker and persist distinct leases. | =a-pending= and =a-retry= |
-| AKB-META-03 | Repository | Deleted jobs are never claimed; delete racing completion writes no metadata, image, search, revision, or change. | =a-deleted= plus leased extension |
+| AKB-META-03 | Repository | Deleted-bookmark operations are never claimed; delete racing completion writes no metadata, image, search, revision, or change. | =a-deleted= plus leased extension |
 | AKB-META-04 | Repository | Expired leases recover without resetting attempts; the stale worker cannot complete afterward. | Leased =a-pending= extension |
 | AKB-META-05 | Repository | Retryable and terminal outcomes preserve exact attempt and next-at semantics. | Fixed fake-clock outcomes |
-| AKB-META-06 | Repository | A live create with fetch requested makes one pending job; replay does not duplicate it. | Deterministic create/replay |
+| AKB-META-06 | Repository | A live create with fetch requested makes one pending operation; replay does not duplicate it. | Deterministic create/replay |
+| AKB-META-07 | Repository and application | A later request after a terminal operation creates a new operation ID; an active conflict does not; an idempotency replay returns its original operation. | Completed and active synthetic extensions |
 
 * Watched failure requirement
 
-The first intentional defect claims due jobs with a select-then-unconditional
+The first intentional defect claims due operations with a select-then-unconditional
 update. Two worker transactions can then lease =a-pending= concurrently.
 AKB-META-02 must observe two successful claims before the atomic conditional
 claim is restored. =FL-AKB-META-01= records the pending proof; no predecessor or
@@ -100,17 +118,23 @@ simulated run counts as observed evidence.
 | =src/core/metadata.lisp= | Keep extraction separate from queue ownership and transport. |
 
 The predecessor's package-global fetcher, timestamp-only lease, owner-agnostic
-completion writes, and implicit metadata/search precedence are not target
-behavior. Target state uses explicit leases, conditional completion, deletion
-cancellation, and the explicit enrichment projection contract.
+completion writes, implicit metadata/search precedence, and reusable per-row
+refresh state are not target behavior. Target state uses distinct operation
+identities, one active operation per bookmark, explicit leases, conditional
+completion, deletion cancellation, and the explicit enrichment projection
+contract.
 
 * Acceptance gate
 
 Before acceptance:
 
-1. Add pure transition, concurrent-claim, stale-completion, deletion-race, and
-   retry-boundary tests with the fake clock.
-2. Demonstrate FL-AKB-META-01 under the split-claim defect, then record the
-   restored passing command and reviewer.
-3. Define transport safety in AK-08 and apply the explicit Akaibu service
-   lifecycle contract without weakening durable job ownership.
+1. Add pure transition, distinct-operation, active-conflict, idempotency,
+   concurrent-claim, stale-completion, deletion-race, and retry-boundary tests
+   with the fake clock.
+2. Demonstrate FL-AKB-META-01 under the split-claim defect and FL-AKB-META-02
+   under the terminal-operation-reopen defect, then record the restored passing
+   commands and reviewers.
+3. Implement the transitions and cross-machine invariants from
+   =akaibu-bookmark-state-model.org=.
+4. Define transport safety in AK-08 and apply the explicit Akaibu service
+   lifecycle contract without weakening durable operation ownership.

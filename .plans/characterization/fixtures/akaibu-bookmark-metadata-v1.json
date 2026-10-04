@@ -1,8 +1,8 @@
 {
   "fixture_id": "akaibu-bookmark-metadata-v1",
-  "format_version": 1,
+  "format_version": 2,
   "fixture_class": "synthetic",
-  "scope": "Akaibu metadata-fetch work state",
+  "scope": "Akaibu metadata refresh operation state",
   "clock": {"timezone": "UTC", "now": "2026-04-10T10:00:00.000000Z"},
   "subjects": [
     {"id": "0195c0e0-0000-7000-8000-000000000001", "handle": "subject-a"},
@@ -12,13 +12,15 @@
     {"id": "0195c0e1-0000-7000-8000-000000000001", "handle": "a-pending", "subject": "subject-a", "state": "live"},
     {"id": "0195c0e1-0000-7000-8000-000000000002", "handle": "a-retry", "subject": "subject-a", "state": "live"},
     {"id": "0195c0e1-0000-7000-8000-000000000003", "handle": "a-deleted", "subject": "subject-a", "state": "deleted"},
-    {"id": "0195c0e1-0000-7000-8000-000000000004", "handle": "b-pending", "subject": "subject-b", "state": "live"}
+    {"id": "0195c0e1-0000-7000-8000-000000000004", "handle": "b-pending", "subject": "subject-b", "state": "live"},
+    {"id": "0195c0e1-0000-7000-8000-000000000005", "handle": "a-completed", "subject": "subject-a", "state": "live"}
   ],
-  "jobs": [
-    {"bookmark": "a-pending", "state": "pending", "attempts": 0, "due_at": "2026-04-10T10:00:00.000000Z"},
-    {"bookmark": "a-retry", "state": "retry", "attempts": 1, "due_at": "2026-04-10T10:00:00.000000Z"},
-    {"bookmark": "a-deleted", "state": "pending", "attempts": 0, "due_at": "2026-04-10T10:00:00.000000Z"},
-    {"bookmark": "b-pending", "state": "pending", "attempts": 0, "due_at": "2026-04-10T10:00:00.000000Z"}
+  "operations": [
+    {"id": "0195c0e2-0000-7000-8000-000000000001", "handle": "a-pending-op", "bookmark": "a-pending", "subject": "subject-a", "state": "pending", "attempts": 0, "due_at": "2026-04-10T10:00:00.000000Z"},
+    {"id": "0195c0e2-0000-7000-8000-000000000002", "handle": "a-retry-op", "bookmark": "a-retry", "subject": "subject-a", "state": "retry", "attempts": 1, "due_at": "2026-04-10T10:00:00.000000Z"},
+    {"id": "0195c0e2-0000-7000-8000-000000000003", "handle": "a-cancelled-op", "bookmark": "a-deleted", "subject": "subject-a", "state": "cancelled", "attempts": 0, "due_at": null},
+    {"id": "0195c0e2-0000-7000-8000-000000000004", "handle": "b-pending-op", "bookmark": "b-pending", "subject": "subject-b", "state": "pending", "attempts": 0, "due_at": "2026-04-10T10:00:00.000000Z"},
+    {"id": "0195c0e2-0000-7000-8000-000000000005", "handle": "a-completed-op", "bookmark": "a-completed", "subject": "subject-a", "state": "completed", "attempts": 1, "due_at": null}
   ],
   "expected_transitions": [
     {"from": "pending", "event": "claim", "to": "leased", "attempts": 1},
@@ -27,6 +29,12 @@
     {"from": "leased", "event": "success", "to": "completed", "attempts": 2},
     {"from": "leased", "event": "terminal-failure", "to": "terminal-failed", "attempts": 1},
     {"from": "leased", "event": "lease-expired", "to": "retry", "attempts": 1},
-    {"from": "pending", "event": "bookmark-deleted", "to": "cancelled", "attempts": 0}
+    {"from": "pending", "event": "bookmark-deleted", "to": "cancelled", "attempts": 0},
+    {"from": "leased", "event": "bookmark-deleted", "to": "cancelled", "attempts": 1}
+  ],
+  "expected_requests": [
+    {"bookmark": "a-pending", "idempotency_case": "replay", "outcome": "existing-idempotent-operation", "operation": "a-pending-op"},
+    {"bookmark": "a-pending", "idempotency_case": "distinct", "outcome": "metadata-refresh-already-active"},
+    {"bookmark": "a-completed", "idempotency_case": "new", "outcome": "pending", "new_operation_id": "0195c0e2-0000-7000-8000-000000000006"}
   ]
 }
