@@ -1,0 +1,469 @@
+#+title: Shimbun Subscription, Fetch, and Retention State Model
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-10-04
+#+startup: overview
+
+* Status
+
+Draft implementation-handoff contract. The source/subscription, parsing,
+sanitization, conditional-fetch, retry, manual-fetch, article-visibility,
+reading-state, retention, scheduler, and service-lifecycle contracts remain
+authoritative for their individual concerns. This document composes them into
+cooperating extended state machines.
+
+Implementation may not begin until this model is reviewed with the applicable
+TDD plan. A later Shimbun implementation slice must cite the transition IDs
+below and name the first failing test for each transition it introduces.
+
+* Purpose
+
+The predecessor called several different things a feed. The target deliberately
+separates them:
+
+1. a subject-owned =subscription= is the public CRUD resource;
+2. a =source= owns retrieval identity, shared or private corpus state,
+   validators, health, and scheduling;
+3. a =source fetch work item= serializes one durable retrieval attempt;
+4. a =manual fetch operation= represents one subject's asynchronous command and
+   may share source work with other subjects or the scheduler; and
+5. an =article= moves independently through ingestion, revision, verified
+   archive, purge, and possible reactivation.
+
+Combining these as states such as =enabled-fetching-archiving= would leak source
+internals into subject resources and create an unmanageable Cartesian product.
+The target implements cooperating machines with explicit guards, short
+transactions, and cross-machine invariants.
+
+The model does not prescribe CLOS classes, SQL table names, a generic job
+framework, final HTTP routes, or a shared cross-service event bus.
+
+* Normative inputs and precedence
+
+This model composes:
+
+- ADR 0003 for capability routes, asynchronous operations, ETags,
+  preconditions, and idempotency;
+- ADR 0004 for opaque Koseki subjects and non-disclosing ownership checks;
+- ADR 0005 for service-owned SQLite transactions and migrations;
+- ADR 0006 for source, subscription, article, state, and retained-content
+  ownership;
+- ADR 0007 for readiness-critical scheduler ownership and bounded shutdown;
+- ADR 0010 for subject organization tags and source-derived tag separation;
+- the Shimbun Workstream 3 contracts named in the status above.
+
+If an implementation plan, schema, or OpenAPI fragment conflicts with a
+transition or invariant here, it must amend this model and the affected source
+contract in the same review. Code shape alone cannot silently change the model.
+
+* Machine overview
+
+| Machine | Identity | States or important dimensions | Public visibility |
+|---------+----------+--------------------------------|-------------------|
+| Subscription | UUIDv7 plus immutable subject/source relation | =enabled=, =disabled=, =removed=; logical revision | Subject-owned CRUD resource |
+| Source scheduling | Source UUIDv7 | =active= or =deactivated= health; eligibility fields and source version | Never an independently discoverable public resource |
+| Source fetch work | Work UUIDv7 plus source | =pending=, =leased=, =completed=, =discarded=, =cancelled= | Private scheduler state |
+| Manual fetch operation | Operation UUIDv7 plus subject/subscription | =pending=, =running=, =completed=, =failed=, =cancelled= | Safe subject-owned async operation |
+| Article representation | Stable article UUIDv7 plus source-entry key | =active=, =active+verified-archive=, =retained= | Subject-filtered active or starred-history projection |
+| Retention work | Work UUIDv7 plus article revision/digest | =pending=, =leased=, =archive-written=, =archive-verified=, =retry=, =completed=, =discarded= | Private scheduler state |
+
+Absence is an input condition, not a persisted state. Terminal resources may be
+retained for audit, idempotency, or recovery without becoming normally visible.
+
+* Subscription aggregate machine
+
+The public resource commonly presented as a feed is the caller's subscription,
+not the underlying shared/private source.
+
+#+begin_example
+absent -- subscribe --> enabled <------> disabled
+                            \              /
+                             +--> removed <+
+                                  terminal
+#+end_example
+
+Reading and listing observe an owned non-removed subscription and cause no
+transition. A foreign, removed, or random subscription has the same local
+=subscription-not-found= outcome.
+
+** Subscription transition table
+
+| ID | Command | Source | Guard | Target and atomic effects |
+|----+---------+--------+-------+---------------------------|
+| SUB-01 | =subscribe-source= | absent | valid anonymous URL and visibility; natural-key and subject/source claims succeed | create/select source; create =enabled= subscription at revision 1 with organization/category links |
+| SUB-02 | =read-subscription= | =enabled= or =disabled= | request subject owns subscription | no transition; return subject projection and strong ETag |
+| SUB-03 | =replace-subscription= | =enabled= or =disabled= | owner and expected revision match; mutable representation differs without changing enabled state | retain state; replace display and organization/category values; advance revision once |
+| SUB-04 | =replace-subscription= | =enabled= or =disabled= | owner and expected revision match; desired representation is identical | no write and no revision advance |
+| SUB-05 | disable through replacement | =enabled= | owner and expected revision match | become =disabled=; advance revision once; if this removes the final enabled relation, make source fetch-ineligible and apply FW-05 |
+| SUB-06 | enable through replacement | =disabled= | owner and expected revision match | become =enabled=; advance revision once; resume the source's existing schedule without resetting validators, failures, or eligibility time |
+| SUB-07 | =unsubscribe-source= | =enabled= or =disabled= | owner and expected revision match | become =removed=; advance revision once; remove subject organization/category links; preserve reader-state retention references; if final enabled relation, apply FW-05 |
+
+The source URL, visibility class, anonymous retrieval policy, and source ID are
+immutable through subscription replacement. A semantic no-op still requires a
+matching expected revision. The adapter owns strong ETag parsing and ADR 0003's
+=428= and =412= mappings.
+
+SUB-05 and SUB-06 may combine the enabled-state transition with display and
+organization/category replacement. The complete desired representation commits
+atomically and advances the revision once, not once per changed field.
+
+=removed= is terminal for that subscription ID. A later subscription to the
+same source creates a new UUIDv7 relation at revision 1; it does not resurrect
+the removed resource. Removing the final subscription does not synchronously
+delete the source, its articles, archives, or subject article-state rows.
+
+* Source identity, health, and scheduling machine
+
+A source has immutable UUIDv7 identity, visibility, anonymous retrieval policy,
+and private ownership when applicable. An accepted all-permanent redirect may
+change its normalized URL without changing source identity or visibility.
+
+The source health machine is:
+
+#+begin_example
+active -- source gone or failure threshold --> deactivated
+#+end_example
+
+No transition out of =deactivated= is selected yet. Recovery requires a later
+explicit operation contract. Enabling a subscription or requesting a manual
+fetch cannot reactivate a source.
+
+Source fetch eligibility is a derived predicate, not another persisted state:
+
+#+begin_example
+fetch-eligible(source, now) :=
+  source.fetch-health = active
+  AND source has at least one enabled subscription
+  AND source.next-eligible-at is absent or <= now
+  AND source has no active fetch work
+  AND scheduler admission is open
+#+end_example
+
+Each source also retains a private version, validator tuple and representation
+URL, failure count, next eligibility, last attempt/success timestamps, and safe
+reason fields. A shared source owns one copy; private sources never share them.
+
+** Source transition table
+
+| ID | Event | Guard | Source effects |
+|----+-------+-------+----------------|
+| SRC-01 | new source selected by SUB-01 | natural-key claim succeeds | create =active= source with no validators/failures and initial due work according to policy |
+| SRC-02 | accepted =representation-applied= or valid =not-modified= | current FW lease, source version, and enabled-subscription guard | remain =active=; reset failures; update accepted retrieval fields; schedule no earlier than refresh interval/server floor |
+| SRC-03 | retryable fetch observation | same current-work guards | remain =active= below threshold; increment failures once and schedule bounded backoff/server floor |
+| SRC-04 | =source-gone= or failure threshold | same current-work guards | become =deactivated=; record safe reason; clear next eligibility; preserve subscriptions, articles, stars, and archives |
+| SRC-05 | =discarded-not-eligible= | stale source version, lost eligibility, or invalidated work | change no validator, health, failure, timestamp, content, or scheduling field |
+| SRC-06 | accepted permanent redirect move | all hops permanent; accepted 200; target natural key unclaimed for this visibility/policy | retain source ID; replace normalized URL and validator representation binding in the accepted-ingestion transaction |
+| SRC-07 | permanent redirect target conflict | target key belongs to another source | do not rename, merge, ingest, or replace validators; classify through SRC-03 |
+
+An accepted source transition advances the private source version once. A
+subscription mutation changes the derived enabled count and invalidates a stale
+fetch application without permitting the worker to overwrite the subscription.
+
+* Durable source-fetch work machine
+
+One source work item represents one scheduled or manually requested attempt.
+The service permits at most one active item in =pending= or =leased= for a
+source. Terminal work is never reopened; later due work receives a new UUIDv7.
+
+#+begin_example
+absent -- schedule/admit --> pending -- claim --> leased -- apply --> completed
+                                      ^    |          +-----> discarded
+                                      |    +---------------> cancelled
+                                      +-- expired lease
+#+end_example
+
+** Fetch-work transition table
+
+| ID | Command or event | Source | Guard | Target and effects |
+|----+------------------+--------+-------+--------------------|
+| FW-01 | schedule or manual admission | absent | source active; enabled subscription exists; no active work | create =pending= work with =eligible-at= equal to the source's current policy floor |
+| FW-02 | scheduler claim | =pending= | =eligible-at <= now=; source still active/enabled; conditional claim succeeds | =leased=; increment work attempt; set unguessable token, source snapshot version, and expiry |
+| FW-03 | apply typed observation | =leased= | token current and unexpired; source/apply guards hold | =completed= atomically with one SRC-02, SRC-03, SRC-04, SRC-06, or SRC-07 transition and attached MO completions |
+| FW-04 | recover expired lease | =leased= | expiry passed; source remains eligible | =pending= without erasing attempt history; invalidate old token |
+| FW-05 | final enabled subscription lost | =pending= or =leased= | source has no enabled subscription | =cancelled= for pending work; invalidate leased work so completion takes FW-06 |
+| FW-06 | stale or no-longer-eligible completion | =leased= or invalidated =cancelled= work | token/source version/eligibility guard fails | =discarded=; apply SRC-05; cancel attached manual operations safely |
+| FW-07 | service drain cancellation | =pending= or =leased= | bounded shutdown owns work cancellation | cancel pending work; a leased worker may acknowledge =cancelled=, otherwise leave its lease to expire for recovery by the next generation |
+
+The transport may execute at least once after a crash or lease expiry, but only
+one current lease may commit durable source/article effects. A failed fetch
+completes its work item and schedules a later distinct item through source
+eligibility; it does not loop the same item indefinitely.
+
+* Fetch pipeline and transaction boundary
+
+The imperative shell executes one fetch as:
+
+1. atomically claim FW-02 on the scheduler's dedicated connection;
+2. release the transaction and connection lease;
+3. perform bounded DNS, transport, redirect handling, parsing, and sanitization;
+4. produce one typed SH-03 observation and pure SH-04 scheduling plan; and
+5. atomically recheck work token, source version, health, and enabled
+   subscription presence, then apply FW-03 or FW-06.
+
+No database or request-pool lease spans network or parser work. Accepted 200
+application atomically commits source-entry upserts, canonical article content,
+source tags, validators, any permitted permanent move, source scheduling, work
+completion, and attached manual-operation completion. A failure commits no
+article or validator data. A valid 304 invokes no parser and applies only its
+permitted validator/check/scheduling effects.
+
+* Subject manual-fetch operation machine
+
+Every admitted POST has a distinct subject-owned operation UUIDv7. An identical
+idempotency replay returns the same operation. Different subjects, including
+subscribers to one shared source, never share an operation representation, but
+their operations may attach to the same source work item.
+
+#+begin_example
+absent -- admitted --> pending -- work claimed --> running
+                         |                         /   |   \
+                         +------------------------+    |    +--> failed
+                                                     +------> completed
+                                                     +------> cancelled
+#+end_example
+
+** Manual-operation transition table
+
+| ID | Command or event | Source | Guard | Target and effects |
+|----+------------------+--------+-------+--------------------|
+| MO-01 | =request-manual-fetch= | absent | owned enabled subscription; source active; idempotency gate permits | create =pending= operation and create or join FW-01 for its source |
+| MO-02 | attached work claimed | =pending= | referenced work enters =leased= | become =running= with safe progress time; reveal no worker or source internals |
+| MO-03 | attached work succeeds | =pending= or =running= | FW-03 applies =representation-applied= or =not-modified= | become =completed= with safe outcome and completion time |
+| MO-04 | attached work fails | =pending= or =running= | FW-03 applies a safe failure observation | become =failed=; later automatic retry uses new work and does not reopen this operation |
+| MO-05 | work discarded/cancelled | =pending= or =running= | FW-05, FW-06, or bounded drain wins | become =cancelled= with safe reason |
+
+Manual fetch never bypasses source backoff. During cooldown, MO-01 may create or
+join =pending= work whose eligibility is the existing =next-eligible-at=. It
+does not reset validators, failures, or scheduling state. A deactivated source
+returns a typed =source-deactivated= admission outcome and creates no operation
+or work; explicit recovery must be designed separately. Closed admission during
+drain likewise creates no operation or idempotency success record.
+
+Multiple manual operations may attach to one source work item. Each completes
+from the same safe observation but remains visible only to its owning subject.
+An operation read is an observation; foreign and absent operation IDs produce
+the same non-disclosing outcome. Exact route, representation, and retention
+remain for the Shimbun OpenAPI contract.
+
+* Article ingestion machine
+
+An article UUIDv7 is stable for one =(source-id, source-entry-key)=. The article
+revision changes only when its canonical stored model or availability changes.
+
+#+begin_example
+absent -- accepted new entry --> active
+active -- changed entry ------> active
+active -- verified archive ---> active+verified-archive
+active+verified-archive -- purge --> retained
+retained -- accepted reappearance --> active
+#+end_example
+
+An identical active upsert is a no-op. A retained article that reappears in an
+accepted feed batch becomes active again under the same article ID and advances
+its revision once, even when its canonical payload is unchanged, because active
+availability changed. Its verified archive remains prior retained material
+until policy-driven cleanup; it is not treated as the current active index row.
+
+** Article transition table
+
+| ID | Event | Source | Guard | Target and atomic effects |
+|----+-------+--------+-------+---------------------------|
+| ART-01 | accepted new source entry | absent | canonical parsed/sanitized entry; unique source-entry claim | create =active= article revision 1, source tags, and active index projection |
+| ART-02 | accepted changed source entry | =active= or =active+verified-archive= | same source-entry key; canonical stored model differs | become/remain =active=; advance revision once; atomically replace canonical fields/tags/index; prior archive no longer authorizes purge |
+| ART-03 | accepted identical source entry | =active= or =active+verified-archive= | canonical stored model identical | no article revision or index write |
+| ART-04 | retention verification | =active= | verified archive matches current article revision and digest | become =active+verified-archive=; retain active content until RT-05 |
+| ART-05 | retention purge | =active+verified-archive= | revision/digest/eligibility recheck succeeds | become =retained=; remove active content/index, preserve stable identity, provenance, verified payload, and subject read/star state |
+| ART-06 | accepted retained reappearance | =retained= | same source-entry key appears in an accepted batch | become =active=; advance revision once; restore active canonical content/tags/index under the same article ID; retain the prior archive only as non-current history |
+
+Active visibility is always derived through an enabled owned subscription.
+Retained visibility is available only through the owning subject's explicit
+starred-history relation. Neither state makes global article detail visible.
+
+* Retention-work machine
+
+Retention work is separate from source fetch work. It is idempotent and
+checkpointed because archive storage and the active SQLite transaction cannot
+be one atomic resource.
+
+#+begin_example
+absent -> pending -> leased -> archive-written -> archive-verified -> completed
+              ^         |             |                  |
+              +---------+---------- retry <--------------+
+                                      \-----------------> discarded
+#+end_example
+
+** Retention transition table
+
+| ID | Event | Source | Guard | Target and effects |
+|----+-------+--------+-------+---------------------|
+| RT-01 | retention selection | absent | article active and policy-eligible; no active retention work | create =pending= work pinned to article ID, revision, and canonical digest |
+| RT-02 | scheduler claim | =pending= or =retry= | conditional claim succeeds | =leased= with token/expiry; retain pinned revision and digest |
+| RT-03 | bounded archive write | =leased= | canonical payload obtained for pinned revision | =archive-written= checkpoint; active content/index remain authoritative |
+| RT-04 | archive verification | =archive-written= | payload, format, bounds, identity, and digest verify | =archive-verified= and apply ART-04 without removing active content |
+| RT-05 | purge transaction | =archive-verified= | article still matches pinned revision/digest and current retention eligibility | =completed= atomically with ART-05 |
+| RT-06 | verification or storage failure | =leased= or =archive-written= | safe retry policy permits | =retry=; active content/index remain unchanged |
+| RT-07 | stale revision, reactivation, or lost eligibility | any nonterminal state | current article no longer matches pinned work | =discarded=; do not purge or replace current active state |
+| RT-08 | expired lease recovery | =leased=, =archive-written=, or =archive-verified= | checkpoint is durable and current | resume from the last verified checkpoint without duplicating purge |
+
+The system must always retain either active canonical content or a verified
+archive. An unverified write is never sufficient to purge. A temporary verified
+duplicate is permitted. Concurrent star/read state is rechecked and preserved;
+personal state is never embedded in the archive payload.
+
+An =archive-written= checkpoint is an isolated candidate. It cannot overwrite
+or invalidate an earlier verified archive until the new candidate verifies and
+the database commits its replacement metadata. This matters when a retained
+article was reactivated and its earlier archive still backs starred history.
+
+* Cross-machine invariants
+
+1. Subscription CRUD never mutates source URL, visibility, validators, health,
+   schedule, articles, or another subject's relation.
+2. Source visibility and private ownership never change through fetch or
+   subscription update.
+3. A source is fetched only while active and while at least one enabled
+   subscription exists.
+4. At most one source fetch work item is active per source and at most one lease
+   token may commit one work attempt.
+5. Manual operations are subject-owned even when their source work is shared.
+6. Manual fetch never bypasses cooldown, reactivates a source, resets failure
+   state, or runs transport in a request thread.
+7. A stale/discarded fetch changes no article, validator, health, scheduling,
+   source identity, or subscriber-visible state.
+8. Accepted 200 ingestion and source scheduling commit atomically; invalid
+   content cannot become retrieval success.
+9. Article identity is source-scoped and stable across update, retention, purge,
+   and reactivation.
+10. Active purge requires a verified archive of the current article revision
+    and digest; the system never has neither active nor verified content.
+11. An unverified archive candidate never replaces the last verified archive.
+12. Read/star state remains subject-owned across subscription removal and
+    retention; only a star grants retained-history visibility.
+13. Last unsubscribe or disable makes a source fetch-ineligible but does not
+    authorize synchronous source, article, archive, or state deletion.
+
+* Race outcomes
+
+| Race | Required result |
+|------+-----------------|
+| Two private subscriptions to the same URL by different subjects | SUB-01 creates distinct private sources and subscriptions. |
+| Two shared subscriptions to the same URL | One shared source is selected and each subject receives one independent subscription. |
+| Two writes with one subscription ETag | At most one effective transition succeeds; the other fails its revision precondition. |
+| Final disable/unsubscribe during fetch | The subscription commits; the worker is cancelled or FW-06 discards its result without source/article mutation. |
+| Manual request while scheduled work exists | Create a subject operation and attach it to the existing source work; do not start another fetch. |
+| Two workers claim one source | One FW-02 succeeds and owns the only committing lease. |
+| Source edit/permanent move during transport | Only the current version may apply; stale work follows SRC-05/FW-06. |
+| Article update during retention | Revision/digest mismatch forces RT-07; current active content is not purged. |
+| Star written before purge commit | RT-05 preserves the state and verified retained visibility for that subject. |
+| Crash after verified archive but before purge | RT-08 resumes idempotently; active or verified content remains available. |
+| Retained article reappears during cleanup | ART-06 wins current availability; stale cleanup follows RT-07. |
+
+Tests for these rows require conditional-write barriers or deterministic
+failpoints. Sequential calls do not prove the race contracts.
+
+* Domain outcomes
+
+The domain layer returns typed outcomes, not HTTP responses. At minimum:
+
+#+begin_example
+subscribe-source
+  -> created-subscription | existing-subscription | invalid-source
+
+read-subscription
+  -> subscription | subscription-not-found
+
+replace-subscription
+  -> updated | unchanged | subscription-not-found
+   | subscription-revision-precondition-failed
+
+unsubscribe-source
+  -> removed | subscription-not-found
+   | subscription-revision-precondition-failed
+
+request-manual-fetch
+  -> accepted(operation) | subscription-not-found
+   | source-deactivated | admission-closed | idempotency-key-reused
+
+read-manual-fetch-operation
+  -> operation | manual-fetch-operation-not-found
+
+complete-source-fetch
+  -> completed | discarded | cancelled | stale-lease
+#+end_example
+
+The adapter maps these under ADR 0003. Domain conditions contain no HTTP header
+syntax, route strings, Problem Details documents, source URLs, raw upstream
+content, or foreign subject identifiers.
+
+* Functional core and imperative shell
+
+The functional core owns:
+
+- URL/source-key construction after safe normalization;
+- semantic subscription equality;
+- parser normalization and source-entry identity;
+- canonical sanitization and digesting;
+- typed fetch-observation classification;
+- retry/backoff/server-floor planning;
+- allowed transition decisions; and
+- retention eligibility and pinned-revision comparisons.
+
+The repository shell owns conditional claims, uniqueness, revision checks, and
+atomic multi-record effects. The transport/archive shells own bounded external
+I/O and cleanup. The service shell owns admission, scheduler generation,
+readiness, drain, and stop. No package-global worker, pool, source, or service
+state participates in these machines.
+
+* Test and implementation traceability
+
+| Model area | Existing contracts | Required implementation proof |
+|------------+--------------------+-------------------------------|
+| SUB-01 through SUB-07 | SHB-SRC, ADR 0003, ADR 0010 | Subject isolation, natural-key races, ETag race, no-op, enable/disable, terminal remove, and no synchronous purge |
+| SRC-01 through SRC-07 | SHB-FETCH, SHB-RETRY | Pure plans, validator/redirect rules, source-version rejection, collision non-merge, and deactivation |
+| FW-01 through FW-07 | SHB-SCH, SHB-FETCH, SHB-RETRY | One-active-work constraint, lease race/recovery, no transaction during I/O, cancellation, and stale completion |
+| MO-01 through MO-05 | SHB-MFETCH, ADR 0003 | Subject ownership, idempotency, cooldown deferral, work coalescing, deactivated refusal, and GET/HEAD non-mutation |
+| ART-01 through ART-06 | SHB-PARSE, SHB-SAN, SHB-LIST | Source-scoped identity, semantic revisions, safe indexing, retained visibility, and reactivation |
+| RT-01 through RT-08 | SHB-RET, SHB-STATE, SHB-SCH | Verified-before-purge, failpoints, stale digest/revision, star race, lease recovery, and never-neither invariant |
+| Service ownership | SHB-LIFE, SHB-SCH, ADR 0007 | Two-instance isolation, readiness-critical scheduler, bounded drain/stop, and fresh reconstruction |
+
+Every implementation PR introducing a transition includes its ID in the plan
+and test name or test documentation. New tests are observed failing for their
+intended reason before implementation. The slice's designated intentional
+defects and commands are recorded in =failure-ledger.org=.
+
+* Implementation handoff gate
+
+Before Shimbun repository, fetch-worker, or retention-worker implementation:
+
+1. The implementation plan selects a vertical slice of transition IDs and names
+   its first failing tests.
+2. The schema design proves private/shared natural keys, live subscription
+   identity, source versioning, one active fetch work per source, subject-owned
+   operation idempotency, source-entry identity, and verified archive linkage.
+3. The harness supplies fake clock, UUIDv7, transport, resolver, parser,
+   sanitizer, archive store, lease store, conditional barriers, and transaction
+   failpoints appropriate to the slice.
+4. The API plan presents subscriptions as the feed CRUD resource and keeps
+   sources, work leases, validators, schedules, and archive internals private.
+5. Review checks every included transition's guards, atomic effects, forbidden
+   effects, terminal states, and race outcomes against this document.
+
+Matching state names on a happy path is insufficient. Conformance requires the
+negative guards, ownership boundaries, short transaction rules, and recovery
+invariants.
+
+* Deferred decisions and safe defaults
+
+The following do not block the machines above:
+
+- A source reactivation operation is deferred. Until specified, =deactivated=
+  is terminal and manual fetch cannot bypass it.
+- Source/corpus garbage collection after the last subscription is deferred.
+  Until specified, last unsubscribe only removes eligibility; it never deletes
+  source or retained data.
+- Manual operation and terminal work retention durations await the OpenAPI and
+  maintenance design. Active work is never collected, and public operations are
+  retained for at least their idempotency window.
+- Exact safe progress fields and Problem Details mappings remain adapter work.
+- A generic job framework remains deferred until another service demonstrates
+  the same abstraction. Shimbun source work, manual operations, and retention
+  work remain explicit domain concepts.

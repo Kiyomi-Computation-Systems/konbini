@@ -533,6 +533,24 @@ A post-start-only health test cannot distinguish the premature-ready defect.
 The eventual test must query both active visibility and archive verification.
 An archive-row count alone can pass despite irrecoverable content loss.
 
+** FL-SHB-RET-02: stale verified archive purges a newer article revision
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-RET-05; state-model ART-04, ART-05, RT-05, RT-07 |
+| Claimed invariant | Archive verification authorizes purge only while the active article still has the pinned revision and canonical digest. |
+| Intentional defect | Purge by article ID after verification without comparing the pinned revision and digest. |
+| Negative fixture | Extend =shimbun-archive-retention-v1= so the article changes after archive verification and before purge. |
+| Expected failure | The older archive causes the newer active article/index to be removed instead of discarding stale retention work. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | =shimbun-feed-state-model.org= retention guards; ADR 0006; SHB-PARSE-04 stable-ID updates. |
+| Reviewer | Pending. |
+
+The restored test also reactivates a retained article before stale cleanup. The
+same revision/digest predicate must preserve the reactivated active projection.
+
 ** FL-SHB-MFETCH-01: retired GET invokes manual fetch
 
 | Field | Value |
@@ -550,6 +568,25 @@ An archive-row count alone can pass despite irrecoverable content loss.
 
 The eventual test must inspect handler and work-store side effects as well as
 HTTP response. A 404/405-only assertion cannot prove GET safety.
+
+** FL-SHB-MFETCH-02: manual fetch bypasses source cooldown
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SHB-MFETCH-05, SHB-MFETCH-06; state-model FW-01, MO-01 |
+| Claimed invariant | A manual operation may join source work but cannot reset or bypass the source's existing cooldown/deactivation policy. |
+| Intentional defect | Set =next-eligible-at= to =now= whenever a manual request is admitted. |
+| Negative fixture | =shimbun-manual-fetch-retirement-v1= =cooldown= source and =a-cooldown-op=. |
+| Expected failure | The source schedule changes and work becomes immediately claimable instead of remaining pending at the existing 13:00 floor. |
+| Observed failure command and excerpt | Pending. Do not fill this from a simulated or predecessor run. |
+| Restored passing command | Pending. |
+| Source behavior references | =shimbun-feed-state-model.org= FW/MO rules; SH-04 scheduling policy; ADR 0003 async operations. |
+| Reviewer | Pending. |
+
+The restored suite also proves that a deactivated source creates no operation
+or work and that two subject-owned operation views may join one shared work item
+without cross-subject visibility.
 
 ** FL-SHB-OFF-01: an offset alias survives in a target handler
 

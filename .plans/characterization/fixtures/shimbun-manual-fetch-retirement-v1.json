@@ -1,15 +1,154 @@
 {
   "fixture": "shimbun-manual-fetch-retirement-v1",
-  "subjects": {"a": "00000000-0000-7000-8000-000000001301", "b": "00000000-0000-7000-8000-000000001302"},
-  "subscriptions": {
-    "a_owned": "00000000-0000-7000-8000-000000001311",
-    "b_foreign": "00000000-0000-7000-8000-000000001312"
+  "format_version": 2,
+  "clock": "2031-04-05T12:00:00Z",
+  "subjects": {
+    "a": "00000000-0000-7000-8000-000000001301",
+    "b": "00000000-0000-7000-8000-000000001302"
   },
+  "sources": {
+    "cooldown": {
+      "id": "00000000-0000-7000-8000-000000001321",
+      "visibility": "shared",
+      "health": "active",
+      "next_eligible_at": "2031-04-05T13:00:00Z"
+    },
+    "deactivated": {
+      "id": "00000000-0000-7000-8000-000000001322",
+      "visibility": "private",
+      "owner": "a",
+      "health": "deactivated",
+      "next_eligible_at": null
+    },
+    "shared_running": {
+      "id": "00000000-0000-7000-8000-000000001323",
+      "visibility": "shared",
+      "health": "active",
+      "next_eligible_at": "2031-04-05T11:30:00Z"
+    }
+  },
+  "subscriptions": {
+    "a_owned": {
+      "id": "00000000-0000-7000-8000-000000001311",
+      "subject": "a",
+      "source": "cooldown",
+      "enabled": true
+    },
+    "b_foreign": {
+      "id": "00000000-0000-7000-8000-000000001312",
+      "subject": "b",
+      "source": "cooldown",
+      "enabled": true
+    },
+    "a_deactivated": {
+      "id": "00000000-0000-7000-8000-000000001313",
+      "subject": "a",
+      "source": "deactivated",
+      "enabled": true
+    },
+    "a_shared": {
+      "id": "00000000-0000-7000-8000-000000001314",
+      "subject": "a",
+      "source": "shared_running",
+      "enabled": true
+    },
+    "b_shared": {
+      "id": "00000000-0000-7000-8000-000000001315",
+      "subject": "b",
+      "source": "shared_running",
+      "enabled": true
+    }
+  },
+  "source_work": [
+    {
+      "handle": "cooldown-work",
+      "id": "00000000-0000-7000-8000-000000001331",
+      "source": "cooldown",
+      "state": "pending",
+      "eligible_at": "2031-04-05T13:00:00Z"
+    },
+    {
+      "handle": "shared-work",
+      "id": "00000000-0000-7000-8000-000000001332",
+      "source": "shared_running",
+      "state": "leased",
+      "eligible_at": "2031-04-05T11:30:00Z"
+    }
+  ],
+  "manual_operations": [
+    {
+      "handle": "a-cooldown-op",
+      "id": "00000000-0000-7000-8000-000000001341",
+      "subject": "a",
+      "subscription": "a_owned",
+      "source_work": "cooldown-work",
+      "state": "pending"
+    },
+    {
+      "handle": "a-shared-op",
+      "id": "00000000-0000-7000-8000-000000001342",
+      "subject": "a",
+      "subscription": "a_shared",
+      "source_work": "shared-work",
+      "state": "running"
+    },
+    {
+      "handle": "b-shared-op",
+      "id": "00000000-0000-7000-8000-000000001343",
+      "subject": "b",
+      "subscription": "b_shared",
+      "source_work": "shared-work",
+      "state": "running"
+    }
+  ],
   "commands": {
-    "initial": {"subject": "a", "subscription_id": "00000000-0000-7000-8000-000000001311", "idempotency_key": "manual-a-1", "fingerprint": "empty-command", "expected": "accepted"},
-    "replay": {"subject": "a", "subscription_id": "00000000-0000-7000-8000-000000001311", "idempotency_key": "manual-a-1", "fingerprint": "empty-command", "expected": "same-operation"},
-    "mismatch": {"subject": "a", "subscription_id": "00000000-0000-7000-8000-000000001311", "idempotency_key": "manual-a-1", "fingerprint": "different-request", "expected": "idempotency_key_reused"},
-    "foreign": {"subject": "a", "subscription_id": "00000000-0000-7000-8000-000000001312", "idempotency_key": "manual-a-2", "expected": "not_found"}
+    "initial": {
+      "subject": "a",
+      "subscription": "a_owned",
+      "idempotency_key": "manual-a-1",
+      "fingerprint": "empty-command",
+      "expected": "accepted",
+      "operation": "a-cooldown-op"
+    },
+    "replay": {
+      "subject": "a",
+      "subscription": "a_owned",
+      "idempotency_key": "manual-a-1",
+      "fingerprint": "empty-command",
+      "expected": "same-operation",
+      "operation": "a-cooldown-op"
+    },
+    "mismatch": {
+      "subject": "a",
+      "subscription": "a_owned",
+      "idempotency_key": "manual-a-1",
+      "fingerprint": "different-request",
+      "expected": "idempotency_key_reused"
+    },
+    "foreign": {
+      "subject": "a",
+      "subscription": "b_foreign",
+      "idempotency_key": "manual-a-2",
+      "expected": "subscription_not_found"
+    },
+    "deactivated": {
+      "subject": "a",
+      "subscription": "a_deactivated",
+      "idempotency_key": "manual-a-3",
+      "expected": "source_deactivated",
+      "expected_operation_delta": 0,
+      "expected_work_delta": 0
+    }
+  },
+  "coalescing": {
+    "source": "shared_running",
+    "source_work": "shared-work",
+    "operations": ["a-shared-op", "b-shared-op"],
+    "expected_active_work_count": 1,
+    "operation_visibility": {
+      "a": ["a-shared-op"],
+      "b": ["b-shared-op"]
+    }
   },
   "legacy_get_probes": [
     {"method": "GET", "path_label": "predecessor-manual-fetch", "expected_queue_delta": 0},

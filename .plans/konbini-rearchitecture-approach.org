@@ -658,6 +658,10 @@ Exit: Konbini knows only Tenki's application port, not weather domain details.
 
 Purpose: introduce multi-user subscriptions without duplicating fetched content.
 
+- Treat =.plans/characterization/shimbun-feed-state-model.org= as the
+  implementation contract: each slice names its transition IDs and proves its
+  guards, atomic effects, terminal states, and race outcomes before repository,
+  fetch-worker, or retention-worker code is accepted.
 - Separate feed sources from subject-owned subscriptions.
 - Separate shared articles from per-subject read/starred state.
 - Make tags and categories explicitly subject-owned.

@@ -8,6 +8,8 @@
 Draft. This resolves SH-13a, =Manual fetch redesign=, and SH-13b, =GET fetch
 retirement=. It applies ADR 0003's safe-method and idempotency rules, SH-04
 retry planning, SH-11 scheduler ownership, and SH-01 subscription visibility.
+Its operation and coalesced source-work transitions are fixed by
+=shimbun-feed-state-model.org=.
 
 * Explicit manual-fetch command
 
@@ -15,7 +17,8 @@ Manual refresh is a subject-authorized command, conceptually:
 
 #+begin_example
 request-manual-fetch(subject, subscription-id, idempotency-key, now)
-  -> accepted-operation | completed-observation
+  -> accepted-operation | subscription-not-found | source-deactivated
+   | admission-closed | idempotency-key-reused
 #+end_example
 
 The target router exposes it only as an ADR 0003 =POST= operation below the
@@ -27,6 +30,12 @@ records a subject-bound operation with safe state/reason/progress timestamps;
 it does not return raw feed bytes, credentials, validator headers, or another
 subscriber's identity.
 
+Every admitted command creates a distinct operation UUIDv7 in =pending=. An
+identical idempotency replay returns that operation. A terminal operation is
+never reopened. A source work item may be shared, but the operation remains
+visible only to its subject and moves through =pending=, =running=, and one of
+=completed=, =failed=, or =cancelled=.
+
 The idempotency identity is =(subject, operation kind, idempotency key,
 normalized request fingerprint)=. Repeating the same request returns the same
 operation/result; a different fingerprint with that key conflicts. It queues
@@ -36,6 +45,14 @@ outcomes as scheduled work. It never starts a request-thread fetcher. If shared
 source work is coalesced, each subject receives only its own operation view.
 Admission refusal, source cooldown, and shutdown are explicit temporary or
 accepted states, never hidden synchronous GET side effects.
+
+A manual command never bypasses source backoff. During cooldown, the accepted
+operation remains =pending= on work whose eligibility is the existing source
+floor. A deactivated source returns =source-deactivated= without creating an
+operation or work item; only the future explicit recovery contract may
+reactivate it. Closed admission during drain likewise creates no operation or
+successful idempotency record. One failed attempt makes its manual operation
+terminal =failed=; a later scheduled attempt is distinct and does not reopen it.
 
 * Legacy GET is impossible
 
@@ -60,6 +77,8 @@ legacy GET probes. It includes opaque IDs and reason codes only.
 | SHB-MFETCH-02 | Same subject/key/fingerprint replays; different fingerprint conflicts. |
 | SHB-MFETCH-03 | Foreign/absent POST is non-disclosing and cannot queue source work. |
 | SHB-MFETCH-04 | Every legacy GET/HEAD probe has zero mutation, queue, and idempotency effects. |
+| SHB-MFETCH-05 | Cooldown keeps an accepted operation pending without changing source schedule; deactivation refuses admission; terminal operations never reopen. |
+| SHB-MFETCH-06 | Subject-owned operations for one shared source may join one work item but never reveal or reuse another subject's operation. |
 
 Use an HTTP router spy plus fake scheduler work store and fixed clock. Do not
 make an actual HTTP fetch.
@@ -68,7 +87,9 @@ make an actual HTTP fetch.
 
 The first defect retains a legacy GET route that calls the new command handler.
 A crawler-style GET then queues a source operation. =FL-SHB-MFETCH-01= records
-the future failing and restored passing runs.
+the future failing and restored passing runs. A second defect resets a source's
+cooldown when manual work is admitted; =FL-SHB-MFETCH-02= proves cooldown and
+deactivation cannot be bypassed.
 
 | Source evidence at Shimbun commit =2debe198b1e90585a6770ecc6d358b1531c6c18e= | Target disposition |
 |-----------------------------------------------------------------------------------+--------------------|

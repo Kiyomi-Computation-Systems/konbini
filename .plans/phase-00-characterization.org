@@ -223,6 +223,7 @@ Phase 0 will add the following files as evidence is gathered:
     data-import-map.org                source-to-target field decisions
     decision-backlog.org               blocking questions and dependencies
     akaibu-bookmark-state-model.org    implementation-facing state transitions
+    shimbun-feed-state-model.org       implementation-facing state transitions
     provenance.org                     copied/adapted source lineage
     route-inventory.tsv                mechanical route comparison
     configuration-inventory.tsv        mechanical environment comparison
@@ -1484,7 +1485,7 @@ Output: accepted =behavior-catalog.org= with no =Open= dispositions.
 4. Add lower-layer characterization contracts.
 5. Demonstrate the watched failure for each new contract.
 6. Record source-test provenance and eliminate redundant handler-shape tests.
-7. Compose stateful contracts into an implementation-facing state model with
+7. Compose stateful contracts into implementation-facing state models with
    named transitions, guards, atomic effects, and race outcomes before selecting
    their implementation slice.
 
@@ -1509,9 +1510,10 @@ Output: =data-import-map.org= and rehearsal evidence.
 2. Review retained operational invariants with deployment evidence.
 3. Review fixture privacy and source provenance.
 4. Confirm all exit checks below.
-5. Choose the Phase 1 vertical slice and write its implementation plan. For an
-   Akaibu slice, map every included command and worker action to the transition
-   IDs in =characterization/akaibu-bookmark-state-model.org=.
+5. Choose the Phase 1 vertical slice and write its implementation plan. Every
+   Akaibu or Shimbun slice maps included commands and worker actions to the
+   applicable transition IDs in =characterization/akaibu-bookmark-state-model.org=
+   or =characterization/shimbun-feed-state-model.org=.
 
 * Exit criteria
 
@@ -1560,6 +1562,8 @@ Phase 0 is complete only when all boxes are checked.
 - [ ] A Phase 1 TDD plan names the first failing contract.
 - [ ] Any Akaibu bookmark slice names its state-model transition IDs, guards,
       atomic effects, race tests, and watched failures.
+- [ ] Any Shimbun slice names its state-model transition IDs, guards, atomic
+      effects, race tests, and watched failures.
 - [ ] No application scaffolding is created merely to claim Phase 0 progress.
 
 * Stop conditions

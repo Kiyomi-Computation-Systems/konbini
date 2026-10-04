@@ -8,7 +8,8 @@
 Draft. This resolves SH-03, =Conditional fetch and redirects=. It defines the
 source-owned transport observation that feeds SH-02/SH-05 ingestion and SH-04
 scheduling. It does not choose retry delays, deactivation thresholds, scheduler
-worker ownership, or a subject-facing manual-fetch operation.
+worker ownership, or a subject-facing manual-fetch operation. The composed
+source/work application transitions are fixed by =shimbun-feed-state-model.org=.
 
 * Fetch boundary and ownership
 
@@ -66,6 +67,11 @@ superseded by a source edit. If not, it returns =discarded-not-eligible= and
 writes neither article data nor retrieval metadata. Article uniqueness remains
 protected by SH-02's =(source-id, source-entry-key)= constraint even before
 SH-11 supplies scheduler single-flight ownership.
+
+The same application transaction completes the current durable source-work
+item and updates attached subject manual operations with safe outcomes. A stale
+or cancelled lease cannot apply a response. Failure completes that work item;
+later retry eligibility creates a distinct work identity.
 
 * Redirect policy and source identity
 
