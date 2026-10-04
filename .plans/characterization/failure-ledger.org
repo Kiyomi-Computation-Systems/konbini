@@ -226,6 +226,65 @@ from admitting concurrent active work.
 | Source behavior references | Akaibu pin =1a023a200e308bf7829beb8ce54dae9ff8dab118=: =src/migrations.lisp=, =src/auth.lisp=, and account/token tests; ADR 0004. |
 | Reviewer | Pending. |
 
+** FL-KOS-LIFE-01: re-enable resurrects pre-disable bearers
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | KAC-05, KAC-06, SES-05, TOK-05 |
+| Claimed invariant | Disablement revokes all bearers; re-enable restores none. |
+| Intentional defect | Change only account state during disablement. |
+| Negative fixture | Synthetic active subject with one session and one API token. |
+| Expected failure | An old bearer authenticates after disable/re-enable. |
+| Observed failure command and excerpt | Pending. Do not simulate this evidence. |
+| Restored passing command | Pending. |
+| Source behavior references | ADRs 0004 and 0012; Koseki state model. |
+| Reviewer | Pending. |
+
+The test disables and re-enables the subject, then tries both original bearers.
+It also asserts that new authentication can succeed after fresh issuance. A
+test that stops after the disabled-state rejection cannot detect resurrection.
+
+** FL-KOS-SECRET-01: idempotency storage retains a raw bearer
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | SES-01, SES-03, SES-08, TOK-01, TOK-03, TOK-08 |
+| Claimed invariant | A raw bearer appears once and is never persisted for replay. |
+| Intentional defect | Store the raw bearer in the idempotency response record. |
+| Negative fixture | Synthetic canary session and token issuance requests. |
+| Expected failure | The canary appears in persistence or an identical replay. |
+| Observed failure command and excerpt | Pending. Do not print the canary. |
+| Restored passing command | Pending. |
+| Source behavior references | ADRs 0003, 0004, and 0012; Koseki state model. |
+| Reviewer | Pending. |
+
+The future test scans database values, captured logs, audit, conditions, metrics,
+and traces using a boolean canary detector. Failure output reports only the
+channel and count, never the secret value. The replay must create no duplicate
+and return =credential-secret-not-replayable= without the raw secret.
+
+** FL-KOS-DEL-01: deletion finalizes with an unacknowledged participant
+
+| Field | Value |
+|-------+-------|
+| Status | Pending: target test harness does not yet exist. |
+| Contract IDs | KAC-07, KAC-08, DEL-01, DEL-03, DEL-08 |
+| Claimed invariant | Finalization requires the exact participant acknowledgement set. |
+| Intentional defect | Compare acknowledgement count without participant identity. |
+| Negative fixture | Three participants with one duplicated and one missing receipt. |
+| Expected failure | Koseki deletes the account despite the missing participant. |
+| Observed failure command and excerpt | Pending. Do not simulate this evidence. |
+| Restored passing command | Pending. |
+| Source behavior references | ADRs 0001, 0005, and 0012; Koseki state model. |
+| Reviewer | Pending. |
+
+The test binds each receipt to deletion operation, subject, and capability. A
+duplicate receipt makes the defective count equal the participant count while
+one required participant remains absent. Correct code leaves the account
+deletion-pending and refuses DEL-08.
+
 ** FL-AKB-PROJ-01: enrichment publication commits before search replacement
 
 | Field | Value |

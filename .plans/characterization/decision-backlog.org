@@ -35,6 +35,7 @@ therefore reserved as ADR 0009 and is authored first.
 | ADR 0009 | Configuration declaration, ownership, validation, secret references, redaction, and effective-config inspection | 1 | Accepted |
 | ADR 0010 | Cross-service tag vocabulary, normalization, ownership, portability, filtering, and import/export contract | 7 | Accepted |
 | ADR 0011 | Tenki legacy-city import disposition | 8 | Accepted |
+| ADR 0012 | Koseki account, credential, and deletion lifecycle | 9 | Proposed |
 
 ADR 0009 decides generic configuration mechanics and the ownership of secret
 *references*, not identity protocols. ADR 0004 still decides Koseki's credential
@@ -76,6 +77,21 @@ identity values typed but unresolved rather than preempting ADR 0004.
 - Acceptance proof: authentication occurs before capability handlers; a subject
   cannot observe or mutate another subject's state; reset and one-time conversion
   paths cannot reveal or reuse legacy ciphertext.
+
+** P0: ADR 0012 — Koseki account, credential, and deletion lifecycle
+
+- Evidence: ADR 0004; ADR 0001's application coordinator boundary; ADR 0005's
+  separate service databases; the Phase 3 account-lifecycle requirement.
+- Question: how do disablement, re-enablement, password changes, session/token
+  rotation, verifier-key rotation, and irreversible deletion interact?
+- Blocks: Koseki account and credential implementation, the Accounts capability
+  contract, and deletion of subject-owned state from capability databases.
+- Required decision: define bearer invalidation, secret-bearing idempotency,
+  deletion coordination, participant acknowledgement, crash recovery, login-name
+  release, and the terminal account tombstone.
+- Acceptance proof: re-enable revives no bearer; raw secrets are never persisted
+  for replay; and account deletion cannot finalize until every snapshotted
+  participant has acknowledged idempotent cleanup.
 
 ** P0: ADR 0005 — service persistence and migration policy
 

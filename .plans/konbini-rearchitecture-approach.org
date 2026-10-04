@@ -615,11 +615,18 @@ Exit: the new Konbini shell is deployable and its API conventions are fixed.
 
 Purpose: establish the identity boundary needed by every tenant-aware service.
 
+- Treat ADR 0012 and
+  =.plans/characterization/koseki-account-state-model.org= as the lifecycle
+  contract. Each slice names its account, password, session, token, key, and
+  deletion transition IDs as applicable.
 - Implement users, password authentication, API keys, sessions, roles or
   permissions, revocation, and audit records.
 - Implement browser-session and API-key middleware.
 - Pass immutable request contexts into a small protected test service.
-- Define account disablement and deletion workflows.
+- Implement reversible disablement and irreversible deletion without reviving
+  old credentials.
+- Coordinate subject deletion through explicit capability ports and durable,
+  idempotent participant acknowledgements; do not span service databases.
 - Create the default account used to import existing single-user data.
 
 Exit: authentication and tenant context work through the complete process and
