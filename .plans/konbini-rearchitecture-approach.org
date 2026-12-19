@@ -10,6 +10,9 @@
 - It describes the target architecture and the phased migration strategy. It is
   not an implementation plan; each phase will receive a separate plan after its
   governing decisions are recorded in =.plans/decisions/=.
+- ADRs 0001 through 0012 are accepted and govern. This document was revised on
+  2026-12-19 to match them. Where it and an accepted ADR disagree, the ADR
+  wins.
 
 * Executive summary
 
@@ -70,7 +73,7 @@ discarding this operational hardening.
 - One public HTTP front door owned by the Konbini application.
 - A versioned JSON API with application-owned public capability namespaces.
 - Public paths that remain independent of internal service and ASDF names.
-- Explicit account, session, API-key, and permission ownership in Koseki.
+- Explicit account, session, API-token, and permission ownership in Koseki.
 - Explicit service ownership of configuration, data, migrations, workers, and
   health state.
 - In-process calls for services assembled into the monolith, without internal
@@ -124,19 +127,22 @@ dependencies. Pools, stores, clients, caches, and worker handles belong to those
 instances. Package-global mutable state should not be the primary ownership
 mechanism.
 
-A conceptual service contract is:
+ADR 0007 defines the lifecycle protocol. Its operations are:
 
-#+begin_src lisp
-(make-service config dependencies) -> service
-(start service)                     -> service
-(stop service)                      -> nil
-(health service)                    -> health-report
-(register-routes service router prefix) -> router
-#+end_src
+| Operation | Purpose |
+|-----------+---------|
+| =make-service= | Allocate a service value from validated configuration and explicit dependencies; no I/O |
+| =preflight-service= | Bounded, non-mutating boot checks, including migration history |
+| =start-service= | Acquire runtime resources and start readiness-critical workers |
+| =service-health= | Return a structured, safe health observation |
+| =drain-service= | Refuse new work and cancel or quiesce owned workers |
+| =stop-service= | Release owned resources by a deadline; idempotent |
 
-The exact Common Lisp protocol will be designed separately. The important
-properties are explicit ownership, idempotent cleanup, observable health, and
-testable construction.
+ADR 0007 allows the spelling to vary; =AGENTS.md= naming rules decide the final
+names (side-effecting operations end in =!=). Routes are not registered through
+this protocol: a provider supplies mount-relative routes as data and the
+application composes them (ADR 0003). The important properties are explicit
+ownership, idempotent cleanup, observable health, and testable construction.
 
 ** Local and remote ports
 
@@ -152,8 +158,10 @@ fallbacks belong to remote adapters, not to local calls.
 
 A transaction never spans service databases. Multi-service workflows must use
 explicit ordering, idempotent operations, and compensating behavior where
-needed. Account deletion, for example, should first disable access in Koseki and
-then trigger independently retryable cleanup in each data-owning service.
+needed. Account deletion, for example, moves the account to =deletion-pending=
+in Koseki, revokes its credentials, and records a durable deletion operation;
+each data-owning capability then acknowledges its own retryable cleanup before
+Koseki finalizes the deletion (ADR 0012).
 
 * Target composition
 
@@ -166,10 +174,13 @@ Konbini HTTP shell
   |- Koseki-backed authentication and authorization
   |- request-context construction
   `- public mount table and route registry
-       |- configured public mount -> Koseki local or remote adapter
-       |- /api/v1/archives         -> Akaibu local or remote adapter
-       |- configured public mount -> Shimbun local or remote adapter
-       `- configured public mount -> Tenki local or remote adapter
+       |- /api/v1/accounts -> Koseki local or remote adapter
+       |- /api/v1/archives -> Akaibu local or remote adapter
+       |- /api/v1/reader   -> Shimbun local or remote adapter
+       |- /api/v1/weather  -> Tenki local or remote adapter
+       `- /api/v1/admin    -> Konbini application
+
+These are the ADR 0003 default mounts; each is configurable.
 
 Each service instance
   |- application operations
@@ -185,10 +196,17 @@ ADR 0002 specifies the exact names and system families. The intended dependency
 direction is:
 
 #+begin_example
+konbini.product.asd
+ocicl.csv
+Makefile
+
 apps/
   konbini/
     konbini.app.asd
     src/
+    profiles/
+    openapi/
+      base.yaml
     tests/
 
 services/
@@ -215,6 +233,9 @@ services/
 
 libraries/
   config/
+    konbini.lib.config.asd
+    src/
+    tests/
   identity/
   json/
   http/
@@ -222,15 +243,24 @@ libraries/
   sqlite/
   lifecycle/
   uuidv7/
+  tags/
+  openapi/
+
+scripts/
+  sbcl-sealed.sh
 
 ops/
-  compose.yaml
 #+end_example
 
-The sealed ASDF source registry will use explicit trees for =apps/=, =services/=,
-and =libraries/=, so systems below these directories remain discoverable without
-making every repository directory a system root. Application systems may depend
-on services; services depend only on libraries and external packages.
+Every library directory follows the complete =config/= shape. The root
+=konbini.product.asd= defines product convenience systems and contains no
+application or domain source.
+
+=scripts/sbcl-sealed.sh= is the single supported entry into SBCL. The sealed
+ASDF source registry includes only the vendored =ocicl/= tree and the explicit
+repository system roots, and ignores inherited ASDF configuration. Application
+systems may depend on services; services depend only on libraries and external
+packages.
 
 * Build profiles and runtime configuration
 
@@ -253,13 +283,22 @@ konbini.service.shimbun/standalone
 
 ** Runtime configuration
 
-Runtime configuration controls which compiled-in services are enabled, their
-database paths, worker settings, and external credentials. It does not ask a
-source-free production image to discover or compile arbitrary ASDF systems.
+Runtime configuration controls which compiled-in optional services are
+enabled, their database paths, worker settings, and external credentials. It
+does not ask a source-free production image to discover or compile arbitrary
+ASDF systems. A change takes effect on process restart; there is no reload.
 
-Each service owns a typed configuration object and its environment-variable
-prefix. Shared config code supplies parsing and validation primitives; it does
-not grow into one global structure containing every service's settings.
+ADR 0009 governs configuration. Every declaration has exactly one owner and a
+stable dotted key, type, validator, and default or required state. Every
+environment variable is =KONBINI_= plus the uppercased key, so
+=application.listener.port= binds to =KONBINI_APPLICATION_LISTENER_PORT=. There
+are no per-service prefixes and no predecessor-name aliases. A secret is
+declared as an =env:NAME= or =file:/absolute/path= reference, never a literal.
+The application assembles the configuration once, rejects unknown, inapplicable,
+missing, or malformed declarations before any service is constructed, and passes
+each owner an immutable slice. Shared config code supplies the declaration,
+parsing, and validation mechanics; it does not grow into one global structure
+containing every service's settings.
 
 * API and HTTP composition
 
@@ -270,7 +309,17 @@ mounts. The application binds each stable public mount to a route provider backe
 by the selected local or remote implementation. The service identity, ASDF name,
 package name, public API name, and URL prefix are separate concepts.
 
-For example, Akaibu may provide the implementation behind an =archives= API:
+ADR 0003 sets the default mount table:
+
+| Capability | Default public mount | Initial provider |
+|------------+----------------------+------------------|
+| Accounts | =/api/v1/accounts= | Koseki |
+| Archives | =/api/v1/archives= | Akaibu |
+| Reader | =/api/v1/reader= | Shimbun |
+| Weather | =/api/v1/weather= | Tenki |
+| Administration | =/api/v1/admin= | Konbini application |
+
+For example, Akaibu provides the implementation behind the =archives= API:
 
 #+begin_example
 GET  /api/v1/archives/bookmarks
@@ -291,25 +340,40 @@ validated before the listener starts: they must be absolute, remain beneath the
 configured API version root, avoid reserved health paths and route parameters,
 and be unique after normalization.
 
-Trailing-slash and naming conventions, envelope shapes, pagination, error
-objects, timestamps, identifiers, and JSON null/false behavior must be decided
-once and checked across every service.
+ADR 0003 decides the wire conventions once for every service:
+
+- successful responses contain the resource directly, with no universal
+  =status= or =data= wrapper;
+- collections use one cursor-pagination envelope; offset pagination is retired;
+- errors use RFC 9457 Problem Details with a small stable Konbini error code;
+- public JSON names use =snake_case=;
+- public identifiers are canonical lowercase UUIDv7 values;
+- creation returns =201= with =Location=, accepted asynchronous work returns
+  =202=, and deletion returns =204=; unsafe work never occurs through =GET=; and
+- mutable resources use strong ETags and =If-Match= preconditions.
 
 ** Route ownership
 
-Services register relative routes beneath a prefix supplied by the application.
-Konbini owns the listener, middleware stack, and public mount table. A service
+Each enabled provider supplies mount-relative routes. The application validates
+and composes them with its mount table before starting the listener; route
+registration has no load-time side effect and does not depend on registration
+order. Konbini owns the listener, middleware stack, and public mount table. A
+service
 must not infer a prefix from its own name. A standalone adapter can mount the
 same service routes beneath a deployment-selected prefix, keeping HTTP behavior
 consistent without making HTTP the in-process abstraction.
 
 ** OpenAPI ownership and composition
 
-Each service owns an OpenAPI fragment whose paths are relative to its public
-mount. The application applies the mount table and publishes a composed
-specification for the complete enabled API. This ensures the served document
-matches deployment configuration even when the public prefix differs from the
-implementation name. Automated checks must verify:
+ADR 0008 governs OpenAPI. Each capability owns a fragment whose paths are
+relative to its public mount; the application owns one base document
+(=apps/konbini/openapi/base.yaml=). The application applies the mount table and
+publishes one OpenAPI 3.1.2 document for the enabled API of each running
+instance. Sources are JSON-compatible YAML. Nothing is generated from OpenAPI:
+handlers and fragments are authored independently and compared mechanically.
+This ensures the served document matches deployment configuration even when the
+public prefix differs from the implementation name. Automated checks must
+verify:
 
 - every registered public route has an OpenAPI operation;
 - every OpenAPI operation has a registered route;
@@ -331,9 +395,15 @@ GET /health/ready
 
 Each service owns health logic as data. Konbini aggregates enabled-service
 readiness into the process report. A standalone adapter exposes the same service
-health through its own process-level endpoints. Optional namespaced diagnostic
-health routes may exist, but service internals should not become public by
-default.
+health through its own process-level endpoints.
+
+ADR 0007 fixes the public contract. =/health= returns ={"status":"live"}= and
+reads only application state; it never touches a pool, database, or provider.
+=/health/ready= returns =200= with ={"status":"ready"}= only when every
+readiness-critical enabled component is ready, and otherwise =503= with only
+={"status":"not_ready"}=. Public probes never expose a service name, path,
+secret, or topology; detailed reports go to logs, metrics, and authenticated
+administration.
 
 * Identity, sessions, and authorization
 
@@ -343,56 +413,78 @@ Koseki is a service, not a general-purpose shared library. It owns:
 
 - user accounts and profile identity;
 - password hashes;
-- API-key issuance, lookup, rotation, and revocation;
+- API-token issuance, lookup, rotation, and revocation;
 - browser sessions and expiration;
-- roles, groups, or permission membership; and
+- permission membership; and
 - authentication audit data.
+
+Koseki is the only component that authenticates an external credential and
+constructs a request context (ADR 0004). ADR 0012 defines the account,
+credential, and deletion lifecycles.
 
 A small identity library owns only transport-neutral values and predicates, such
 as =subject-id=, =request-context=, permission names, and policy combinators.
 
-** Passwords, API keys, and sessions
+** Passwords, API tokens, and sessions
 
-- Passwords use a password-hashing algorithm and per-password parameters.
-- API keys are random high-entropy secrets, not deterministic hashes of account
-  fields. Only a digest and non-secret lookup identifier are stored.
-- Browser sessions use random opaque identifiers, expiry, and revocation. Cookie
-  security and CSRF behavior are part of the HTTP design decision.
+ADR 0004 decides:
+
+- Passwords are stored as Argon2id PHC strings with a unique salt, checked
+  against a blocklist, with no composition rules or forced periodic change.
+- API tokens are opaque 256-bit random bearer values, not deterministic hashes
+  of account fields. The value is returned once; only a keyed HMAC verifier and
+  a public token identifier are stored. Callers send =Authorization: Bearer=.
+- Browser sessions are opaque random values with expiry and revocation, stored
+  only as a keyed HMAC verifier. The cookie is =__Host-konbini_session= with
+  =Secure=, =HttpOnly=, and =SameSite=Lax=. A session-authenticated unsafe
+  request carries =X-CSRF-Token=, and the edge validates =Origin=.
+- The predecessor =AUTH_TOKEN= and Akaibu =X-Auth-Token= are not accepted.
 - Secrets are never logged or returned after their one-time issuance boundary.
 
 ** Request context
 
-After authenticating a request, the front door constructs an immutable context
-containing at least:
+After Koseki authenticates a request, it constructs an immutable context
+containing:
 
 #+begin_example
-subject-id
+subject-id       (UUIDv7 generated by Koseki)
+principal-kind
 permissions
-authentication-method
 request-id
 #+end_example
+
+Access is denied by default. A subject may operate only on state it owns unless
+an operation explicitly requires and checks a named permission. The initial
+permission vocabulary contains only =admin=.
 
 The context is passed explicitly to service operations. Services use the subject
 ID to scope all account-owned reads and writes. They do not query Koseki on every
 operation and do not rely on a dynamically bound current-user global.
 
-When a service is remote, Konbini must send a cryptographically authenticated
-internal identity assertion. A hashed account ID is still only an identifier and
-is not sufficient proof of authorization.
+The first target has no remote identity assertion: in-process explicit context
+passing is the only internal identity trust mechanism. A separately deployed
+Koseki, a reverse-proxy assertion, or a signed service-to-service claim requires
+a new accepted ADR (ADR 0004). A hashed account ID is only an identifier and is
+never sufficient proof of authorization.
 
 * Service data ownership
 
 ** Koseki
 
 Koseki has its own SQLite database. Other services store Koseki subject IDs as
-opaque values but have no foreign key into the Koseki database. Disabling an
-account takes effect at the front door immediately; downstream cleanup is a
-separate retryable workflow.
+opaque values but have no foreign key into the Koseki database.
+
+An account is =active=, =disabled=, =deletion-pending=, or =deleted= (ADR 0012).
+Disabling is reversible and revokes every session and API token at once;
+re-enabling never restores them. Deletion is irreversible; downstream cleanup
+is a separate retryable workflow that each capability acknowledges.
 
 ** Akaibu
 
 Akaibu retains bookmark, tag, metadata, archive, search, and fetch-queue
-ownership. Account and token tables move to Koseki. Akaibu records =owner-id= as
+ownership. Account and credential ownership moves to Koseki, but existing
+Akaibu password hashes and API tokens are not imported: each user enrolls a
+Koseki password and creates new tokens (ADR 0004). Akaibu records =owner-id= as
 the Koseki subject ID and receives it through the request context.
 
 The existing per-owner uniqueness and query-scoping behavior is a strong donor,
@@ -402,29 +494,40 @@ the Akaibu service core.
 ** Shimbun
 
 Shimbun uses one service-owned SQLite database, not one database file per user.
-The model separates shared fetched content from user-owned state:
+ADR 0006 separates source content from subject-owned state:
 
 #+begin_example
-feed-sources
-  canonical URL, fetch validators, fetch schedule, failure state
+sources
+  shared: one per normalized public URL, no owning subject
+  private: owned by one subject, never deduplicated with another subject's
+  both: fetch validators, fetch schedule, failure state
 
 articles
-  source content, canonical identity, publication data, search text
+  belong to a source; a source-entry key is unique within its source
 
 subscriptions
-  subject ID, feed source, display settings, active state
+  subject ID, source, display name, enabled state
 
-article-state
+subject-article-state
   subject ID, article, read-at, starred-at
 
-user tags and categories
-  subject-scoped organization and membership
+organization tags and categories
+  subject-scoped organization and ordering
+
+parsed content tags
+  read-only ingestion metadata on the source or article
 #+end_example
 
-This allows one fetch and one stored article to serve multiple subscribers while
-all user-visible queries remain subject-scoped. Feed URLs containing credentials
-or other private capability material must not be deduplicated across accounts
-unless their security scope is part of the canonical identity.
+A subject chooses =private= or =shared= explicitly, and private is the default.
+A shared source is fetched once for all its subscribers, and a subject sees a
+source and its articles only through its own subscription. Feed URLs containing
+credentials are rejected in the initial target; authenticated feeds require a
+later decision. Organization tags and parsed content tags are never mixed into
+one untyped =tags= list (ADR 0010 defines the shared tag value contract).
+
+The retention archive is part of the same service database, not a separate
+file. A starred article stays addressable to its owner through the archive
+after active content is cleaned up.
 
 Search should use shared article content, normally through FTS5, joined against
 the caller's visible subscriptions. Tenant-isolation tests must prove that
@@ -433,8 +536,11 @@ account boundaries.
 
 ** Tenki
 
-Tenki owns saved cities, account-specific preferences, weather clients, and
-weather caching. Saved-city records are subject-scoped in Tenki's database.
+Tenki owns saved cities, weather preferences, weather clients, projections, and
+weather caching. ADR 0011 decides that Tenki starts with no import of the
+legacy =cities= table. Whether a Tenki location is subject-local or shared, and
+its authorization and API contract, are not yet decided: a later Tenki
+capability ADR must settle them before city persistence is implemented.
 
 Fetched forecast data may be shared as a cache keyed by coordinates, units, and
 request parameters because the upstream result is not inherently user-owned.
@@ -448,59 +554,83 @@ Shared libraries should remain small and policy-light.
 | Library | Initial responsibility |
 |---------+------------------------|
 | =uuidv7= | Pure UUIDv7 generation and parsing |
-| =config= | Environment readers and pure typed validation primitives |
+| =config= | Declaration model, environment adapter, secret references, typed validation (ADR 0009) |
 | =identity= | Request-context values, subject IDs, permission predicates |
-| =json= | Jzon-based encoding/decoding, null/false conventions, envelopes |
+| =json= | Jzon-based encoding/decoding, null/false conventions, pagination envelope |
 | =http= | Clack/Ningle response mechanics, routing helpers, CORS and request IDs |
 | =logging= | Structured JSON events, context propagation, redaction |
-| =sqlite= | Connection factory, pragmas, pool, readiness, migration runner |
-| =lifecycle= | Service start/stop/health protocol and application supervisor |
+| =sqlite= | =cl-sqlite= adapter, connection factory, pragmas, pool, transaction wrapper, migration runner, backup adapter (ADR 0005) |
+| =lifecycle= | Lifecycle protocol, state gates, deadlines, reports, coordination primitives (ADR 0007) |
+| =tags= | Pure tag value parsing, normalization, and serialization (ADR 0010) |
+| =openapi= | Fragment parsing, composition, and validation (ADR 0008) |
 
 The HTTP library does not own Koseki's session records or authorization policy.
-The SQLite library does not own service schemas. The lifecycle library does not
-initially own fetcher or scheduler business logic.
+The SQLite library does not own service schemas. The lifecycle library owns no
+service instance, worker, thread, or business policy; the application shell
+owns process lifecycle.
 
 * SQLite and migrations
 
 ** Common connection layer
 
-The shared SQLite layer should standardize on one connection abstraction where
-practical. DBI connections are the likely common denominator because Akaibu and
-Shimbun already use DBI/Mito, while new services can issue SQL through DBI without
-adopting Mito as their domain model.
+ADR 0005 governs. The shared SQLite layer uses the =cl-sqlite= binding
+directly, not DBI or Mito. Repositories use static, hand-authored SQL with
+bound values; no ORM creates or migrates a target schema. Each enabled service
+owns exactly one database file.
 
-Every connection must receive uniform, explicit pragmas. A connection is owned
-by at most one thread at a time. Request pools provide bounded checkout and
-backpressure. Dedicated worker connections prevent slow background work from
-starving request traffic.
+Every connection receives the same verified settings: =journal_mode=WAL=,
+=foreign_keys=ON=, =busy_timeout= of 5000 milliseconds, and =synchronous=FULL=.
+None is environment-selectable. The runtime must link SQLite 3.51.3 or newer
+(or the 3.50.7 or 3.44.6 backport); an unsupported library is boot-fatal.
+
+A connection is owned by at most one thread at a time. Request pools provide
+bounded checkout and backpressure. A background worker has its own dedicated
+connection for its lifetime and never borrows a request connection.
 
 ** Migration engine
 
-Yes, migration execution should be shared. Each service supplies its own
-append-only registry. The engine should provide:
+Migration execution is shared (ADR 0005). Each service supplies its own
+checked-in, append-only registry. The engine provides:
 
-- ordered migration IDs;
-- one transaction per migration;
-- SQL statement lists and an explicit path for data transformations;
-- applied timestamps and migration checksums;
-- refusal when an applied migration has been edited;
-- a migration status/readiness report;
-- safe concurrent-boot behavior; and
+- strictly increasing migration IDs of the form =NNNN-name=;
+- one transaction per migration, covering its statements and its history row;
+- static SQL statement lists with a declared SHA-256 digest;
+- refusal when history is not an exact, digest-matching prefix of the registry;
+- a migration lock, so a contending migration fails rather than retrying; and
 - failure without starting request or worker threads.
 
-Because every service has its own database, each may use a local
+=serve= never migrates. It refuses to start when an enabled service database
+has a pending migration or an invalid history. A database is migrated only by
+the explicit =migrate SERVICE= command. =verify-db SERVICE= reports integrity
+without changing anything, and =backup SERVICE DESTINATION= uses the SQLite
+online backup API.
+
+Because every service has its own database, each uses a local
 =schema_migrations= table without cross-service collision.
 
-Legacy data conversion belongs in idempotent import programs. Imports read
-copies of old database files and populate freshly migrated service databases.
-They report counts, rejects, and reconciliation evidence. They never experiment
-directly on the only production copy.
+Legacy data conversion belongs in idempotent import programs. Predecessor
+databases are import sources, not migration candidates: an importer reads a
+reviewed snapshot, never modifies it, and writes only a freshly migrated target
+database. Imports report counts, rejects, and reconciliation evidence.
 
 * Lifecycle and worker supervision
 
-The application supervisor starts components in dependency order and stops them
-in reverse order. A service is not ready until its configuration is valid, its
-database is migrated, its pool is open, and required workers are running.
+ADR 0007 governs. The application shell owns process lifecycle. It builds one
+=application-runtime= per =serve= invocation, holding explicit =service-runtime=
+instances; a stopped or failed runtime is single-use. Application and services
+share one state vocabulary: =:new=, =:preflighting=, =:constructed=,
+=:starting=, =:running=, =:draining=, =:stopping=, =:failed=, and =:stopped=.
+
+Boot validates configuration, constructs each enabled service without side
+effects, preflights it (migration history must already be current), starts it,
+and binds the listener only after every readiness-critical component is ready.
+Components start in dependency order and stop in reverse order. Koseki is a
+required dependency of the request edge.
+
+On the first =SIGTERM= or =SIGINT= the application enters =:draining=, readiness
+returns =503=, and new requests are refused. Shutdown is bounded by
+=application.shutdown.grace-ms= (default 30000); =serve= exits nonzero if a
+resource cannot stop by the deadline.
 
 The following predecessor invariants are retained:
 
@@ -533,7 +663,9 @@ boundaries without changing domain operations.
 * Testing strategy
 
 TDD applies at every phase. A test is complete only after its failure has been
-observed for the intended reason.
+observed for the intended reason. Tests use Parachute; property tests use the
+project-local harness described in =state-machine-verification.org=, which also
+defines how each state model is verified.
 
 ** Characterization
 
@@ -619,15 +751,17 @@ Purpose: establish the identity boundary needed by every tenant-aware service.
   =.plans/characterization/koseki-account-state-model.org= as the lifecycle
   contract. Each slice names its account, password, session, token, key, and
   deletion transition IDs as applicable.
-- Implement users, password authentication, API keys, sessions, roles or
-  permissions, revocation, and audit records.
-- Implement browser-session and API-key middleware.
+- Implement users, password authentication, API tokens, sessions, permissions,
+  revocation, and audit records.
+- Implement browser-session and API-token middleware.
 - Pass immutable request contexts into a small protected test service.
 - Implement reversible disablement and irreversible deletion without reviving
   old credentials.
 - Coordinate subject deletion through explicit capability ports and durable,
   idempotent participant acknowledgements; do not span service databases.
-- Create the default account used to import existing single-user data.
+- Provision the administrator-named bootstrap subject that legacy imports
+  target. No import creates a default, fallback, or inferred account (ADRs 0004
+  and 0006).
 
 Exit: authentication and tenant context work through the complete process and
 are consumable without importing the Koseki implementation into other services.
@@ -641,7 +775,8 @@ Purpose: migrate the service already closest to the target shape.
   implementation contract: each slice names its transition IDs and proves its
   guards, atomic effects, terminal states, and race outcomes before repository
   or worker code is accepted.
-- Replace Akaibu-owned accounts and tokens with Koseki subject IDs.
+- Replace Akaibu-owned accounts and tokens with Koseki subject IDs. Legacy
+  password hashes and API tokens are not imported.
 - Adopt the shared SQLite and lifecycle libraries.
 - Preserve fetcher, pool, migration, archive, search, and shutdown invariants.
 - Import legacy Akaibu data into a fresh database and reconcile every owner.
@@ -654,9 +789,11 @@ Exit: namespaced bookmark operations run locally with multi-user isolation.
 Purpose: separate weather behavior from the application shell.
 
 - Move cities, weather projections, upstream clients, caching, and configuration.
-- Add subject ownership to saved cities and preferences.
+- Record the Tenki capability ADR that ADR 0011 requires: location ownership,
+  authorization, uniqueness, and API contract.
 - Decide whether any fetched weather data needs persistence.
-- Import legacy city data under the default account.
+- Do not import legacy city data; report every legacy city as skipped
+  (ADR 0011).
 - Remove weather stores and clients from the Konbini application system.
 
 Exit: Konbini knows only Tenki's application port, not weather domain details.
@@ -669,14 +806,17 @@ Purpose: introduce multi-user subscriptions without duplicating fetched content.
   implementation contract: each slice names its transition IDs and proves its
   guards, atomic effects, terminal states, and race outcomes before repository,
   fetch-worker, or retention-worker code is accepted.
-- Separate feed sources from subject-owned subscriptions.
+- Separate shared and private sources from subject-owned subscriptions.
 - Separate shared articles from per-subject read/starred state.
-- Make tags and categories explicitly subject-owned.
+- Make organization tags and categories explicitly subject-owned, and keep
+  parsed content tags separate.
 - Add subject-filtered article search.
 - Preserve scheduler, conditional-fetch, pool, migration, retention, and parsing
   behavior.
-- Import the legacy database under the default account and reconcile feeds,
-  articles, tags, categories, and state.
+- Import the legacy database as private data for an explicit
+  =--bootstrap-subject=, or in =--quarantine-unassigned= mode; create shared
+  sources only through a reviewed sharing manifest. Reconcile feeds, articles,
+  tags, categories, and state.
 - Switch the Shimbun port from remote to local; keep remote contract tests.
 
 Exit: namespaced feed operations run locally with proven tenant isolation and
@@ -698,18 +838,22 @@ Purpose: demonstrate that the assembled system is operable and recoverable.
 Exit: the new process can replace the existing deployment with documented
 evidence and recovery paths.
 
-* Initial decision records
+* Decision records
 
-The first decision records should be:
+The accepted decision records are:
 
 1. =0001-modular-monolith-boundaries.org=
 2. =0002-asdf-layout-build-profiles-and-runtime-registration.org=
 3. =0003-api-namespaces-and-wire-conventions.org=
-4. =0004-identity-sessions-and-internal-trust.org=
-5. =0005-sqlite-connections-and-migration-engine.org=
-6. =0006-shimbun-tenancy-and-content-deduplication.org=
-7. =0007-service-lifecycle-and-health.org=
-8. =0008-openapi-ownership-and-composition.org=
+4. =0004-koseki-identity-and-request-context.org=
+5. =0005-sqlite-persistence-and-migration-policy.org=
+6. =0006-reader-subjects-tenancy-and-data-ownership.org=
+7. =0007-service-lifecycle-worker-supervision-and-health.org=
+8. =0008-openapi-fragment-composition-publication-and-coverage.org=
+9. =0009-configuration-and-secret-ownership.org=
+10. =0010-cross-capability-tag-contract.org=
+11. =0011-tenki-starts-without-legacy-city-import.org=
+12. =0012-koseki-account-credential-and-deletion-lifecycle.org=
 
 Implementation plans should reference these records rather than silently making
 the same architectural choices again.
@@ -732,9 +876,8 @@ the same architectural choices again.
 
 * Immediate next work
 
-1. Review and accept or revise this overall approach.
-2. Create the decision-record template and the first two boundary decisions.
-3. Write the Phase 0 characterization plan with a concrete evidence matrix for
-   Akaibu, Shimbun, and Konbini.
-4. Do not scaffold service code until the ASDF/build-profile and identity-boundary
-   decisions are settled.
+The decision records above and the Phase 0 plan
+(=phase-00-characterization.org=) now exist. Remaining before implementation:
+
+1. Record the Tenki capability ADR required by ADR 0011.
+2. Write the Phase 1 implementation plan against the accepted decision records.

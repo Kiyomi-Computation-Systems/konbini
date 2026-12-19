@@ -1,4 +1,10 @@
 * Konbini Refactor Project
+
+These are the original project notes. The decisions they led to are recorded in
+=.plans/decisions/=; where these notes and an accepted ADR disagree, the ADR
+wins. Revised on 2026-12-19 to match ADRs 0001 through 0012; each open question
+below now carries its answer.
+
 ** Goals
 - Move to Kiyomi Computation Systems repo and copyright.
 - Refactor Konbini, Shimbun, and Akaibu into a "monolith" of lisp systems (ASDF).
@@ -22,10 +28,12 @@ The existing services (Konbini, Shimbun, Akaibu) have some rough edges in their 
 - Shimbun and Akaibu become services.
 - Weather features move into a Tenki service.
 - User accounts move into a Koseki service.
-- Each service should have its own config, DB ownership, migrations, health endpoint. Sharing a DB schema between services quietly couples them together.
-  - Each service manages its own SQLite DB files.
+- Each service should have its own config, DB ownership, migrations, health observations. Sharing a DB schema between services quietly couples them together.
+  - Each service owns exactly one SQLite DB file (ADR 0005).
   - We move common DB handling code into a shared library.
+  - Only the application exposes health endpoints (=/health=, =/health/ready=); services report health to it as data (ADR 0007).
   - Question: should we have shared code for handling migrations so its consistent?
+    - Answered: yes. One shared migration runner, one append-only registry per service (ADR 0005).
 - We want to start as a configurable monolith now, but be able to break services out into their own containers with minimal work later.
 - Services should export relative endpoint handlers alongside an openapi.yaml spec.
   The application assigns each public capability a configurable, versioned mount
@@ -37,62 +45,80 @@ Example:
 
 #+begin_example
   konbini/
+    konbini.product.asd
+    ocicl.csv
+    Makefile
+    apps/
+      konbini/
+        konbini.app.asd
+        src/
+        profiles/
+        tests/
     services/
       akaibu/
-        akaibu.asd
+        konbini.service.akaibu.asd
         openapi.yaml
         src/
         tests/
       koseki/
-        koseki.asd
+        konbini.service.koseki.asd
         openapi.yaml
         src/
         tests/
       shimbun/
-        shimbun.asd
+        konbini.service.shimbun.asd
         openapi.yaml
         src/
         tests/
       tenki/
-        tenki.asd
+        konbini.service.tenki.asd
         openapi.yaml
         src/
         tests/
-      ...
-    libraries
-      app-core/
-        app-core.asd
+    libraries/
+      config/
+        konbini.lib.config.asd
         src/
         tests/
       ...
+    scripts/
+      sbcl-sealed.sh
     ops/
-      compose.yaml
 #+end_example
+
+ADR 0002 has the full layout and naming rules.
 
 *** Konbini
 - Becomes a high level application which glues services together into an application.
 - Weather features (OpenWeatherMap) are moved to a new service: Tenki.
 - User account management is moved to a new service: Koseki.
 - Remains a JSON API, however will need some public and private endpoints.
-- Is always the front door. Even if other services (ex: Akaibu, Shimbun) break out into their own standalone containers Konbini remains the front-line API on the web. Requests to downstream services can carry api key (hashed account ID) information in headers for resolution. Downstream services are not exposed to the net.
+- Is always the front door. Even if other services (ex: Akaibu, Shimbun) break out into their own standalone containers Konbini remains the front-line API on the web. Downstream services are not exposed to the net.
+  - In the monolith, identity reaches a service as an explicit request context, not a header. Sending identity to a separately deployed service needs a new ADR; a hashed account ID is not proof of authorization (ADR 0004).
 
 *** Akaibu (bookmarks)
-- We can remove the account handling code and switch to accepting account IDs for user segmentation in the DB.
+- We can remove the account handling code and switch to accepting Koseki subject IDs for user segmentation in the DB.
+  - Existing Akaibu password hashes and API tokens are not imported (ADR 0004).
 
 *** Koseki (user management)
 - Switch to a full blown username/password system to handle multiple user accounts.
-- Every user account gets an API key (hash of id, username, salt, etc)
-- Need to add some basic permission groups (admin, user, demo)
+- Users create API tokens: opaque random bearer values, stored only as a keyed verifier. They are not hashes of account fields (ADR 0004).
+- Permissions: access is owner-only by default; the initial permission vocabulary is just =admin= (ADR 0004).
+- Accounts are active, disabled, deletion-pending, or deleted (ADR 0012).
 - Question: We want to use sessions and proper-session handling in request/responses. Is that a shared library?
+  - Answered: no. Koseki owns sessions, the session cookie, and CSRF tokens (ADR 0004).
 - Question: Is Koseki a service or shared library (or both?)
+  - Answered: a service. A small identity library holds only the request-context values and permission predicates (ADRs 0001 and 0004).
 
 *** Shimbun (rss feeds)
 - Question: do we keep one DB file for all feeds or create separate DB files per user?
   - if we keep one DB file can we dedupe feeds / articles?
+  - Answered: one DB file. Only sources a subject explicitly marks shared are deduplicated; private is the default and private sources are never deduplicated (ADR 0006).
 - Add search for news items.
 
 *** Tenki (weather)
-- Move weather information into its own DB segmented by user account.
+- Move weather information into its own DB.
+  - Tenki starts with no import of the legacy cities. Whether locations are per-user or shared is not yet decided and needs a Tenki ADR (ADR 0011).
 
 *** Libraries
 - uuidv7: extract https://github.com/DarrenN/akaibu/blob/main/src/uuid.lisp into a shared lib.
@@ -100,8 +126,14 @@ Example:
 - json: standardize on jzon, extract https://github.com/DarrenN/akaibu/blob/main/src/json.lisp and https://github.com/DarrenN/shimbun/blob/main/src/json.lisp into a common set of utilities.
 - http: ningle/clack basics, plus CORS middleware
 - Logging: We should have a common logger and format library in place. Logs should always be structured (JSON). log4cl?
+- tags: a shared, pure tag value contract (ADR 0010).
+- openapi: fragment composition and validation (ADR 0008).
 - Question: Shimbun and Akaibu have their own DB request-path SQLite connection pool. Can we standardize this on a common library? (ex: https://github.com/DarrenN/akaibu/blob/main/src/store.lisp, https://github.com/DarrenN/shimbun/blob/main/src/pool.lisp)
   - Also, DB connections should be consistent so we can enforce uniform pragmas across services.
+  - Answered: yes. One shared SQLite library on =cl-sqlite= (not DBI or Mito), with fixed pragmas on every connection (ADR 0005).
 - Question: Shimbun and Akaibu has slightly different migration strategies. Can we standardize this on a common library?
+  - Answered: yes, the same shared library (ADR 0005).
 - Question: Shimbun and Akaibu both manage threads to handle schedules and workers. Can we standardize this on a common library?
+  - Answered: partly. A shared lifecycle library supplies the protocol, deadlines, and reports; each service still owns its own workers and threads (ADR 0007).
 - Question: Should user handling / sessions be moved into a common library? Or should we explicitly hand service methods/functions user information from the request/response boundary? Feel like this might need to be middleware at the request/response boundary, so a library makes sense?
+  - Answered: Koseki authenticates at the request edge and builds an immutable request context, which is passed explicitly to each service operation (ADR 0004).
