@@ -531,6 +531,13 @@ catalog before Phase 0 exits.
 
 - Evidence: city store, OpenWeather client, weather projections, cache tests, and
   generated overview handler.
+- Geocoding evidence: =src/handlers/weather-handlers.lisp= =geocode-location=
+  and =src/stores/city-store.lisp= =validate-geocoding-input= at the pinned
+  commit. Creating or updating a city takes a country plus exactly one of a
+  city name or postal code, resolves it through the OpenWeather geocoding API
+  (zip lookup for a postal code, first direct match for a city name), and stores
+  the returned coordinates and canonical name. No match is =404=; a geocoding
+  failure is =502=. Callers never supply coordinates.
 - Redesign reason: city rows are global today and must acquire explicit ownership
   or an explicit shared/public meaning.
 - Retained invariant: external weather data is projected into a stable

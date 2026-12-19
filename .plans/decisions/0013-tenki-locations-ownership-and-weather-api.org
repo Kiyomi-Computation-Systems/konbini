@@ -424,8 +424,8 @@ weather preferences to Tenki.
 - =route-inventory.tsv= records the predecessor city and weather routes.
 - The predecessor's =openapi/konbini.yaml= =createCity= and update operations
   document geocoding by =country= plus =cityName= or =postalCode=, a not-found
-  result, and a geocoding-unavailable result. The Phase 00 inventories do not
-  record this; the behavior catalog should gain it under KO-08.
+  result, and a geocoding-unavailable result. =behavior-catalog.org= row KO-08
+  and the Phase 00 "Tenki extraction" section record this as of 2026-12-19.
 - =configuration-inventory.tsv= records the provisional =tenki.*= keys,
   including =tenki.units=, =tenki.cache.onecall-ttl-seconds=, and the circuit-
   breaker settings.

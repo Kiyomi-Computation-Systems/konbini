@@ -13,6 +13,10 @@ decision-record question; it does not leave the behavior unclassified.
 ADRs 0001 through 0010 are accepted. A later amendment revises the affected row
 and proof; it does not restore an =Open= disposition.
 
+Amended on 2026-12-19: KO-08 now records that the predecessor creates and
+updates every city by geocoding. The disposition is unchanged. Proposed
+ADR 0013 defines the target contract.
+
 * Purpose and reading rules
 
 This catalog turns the Phase 00 provisional matrix into target behavior. It does
@@ -103,7 +107,7 @@ and 0005.
 | KO-05 | Akaibu remote adapter | Redesign | Application | =K1= | Local and remote adapters satisfy identical port success and domain-failure contracts. |
 | KO-06 | Response cache for remote calls | Redesign | Remote seams | =K1= | Cache keys isolate provider, subject where applicable, operation, and parameters; local calls add no cache state. |
 | KO-07 | Circuit breaker for remote calls | Redesign | Remote seams | =K1= | Breaker state is provider-instance scoped and removed from local paths after cutover. |
-| KO-08 | City and location CRUD | Redesign | Tenki | =K2= | City records have explicit subject or documented shared-public ownership and no accidental global mutation. |
+| KO-08 | City and location CRUD, with server-side geocoding of a city name or postal code | Redesign | Tenki | =K2= | City records have explicit subject or documented shared-public ownership and no accidental global mutation. A country plus a city name or postal code still resolves to stored coordinates server-side; a no-match or unavailable geocoder creates no record. |
 | KO-09 | Weather retrieval and projection | Retain | Tenki | =K2= | Units, decimal URLs, missing fields, partial city failure, and stale data project deterministically. |
 | KO-10 | Generated weather overview | Redesign | Tenki | =K2= | Optional enrichment has provenance and timeout policy; absence never withdraws base weather readiness. |
 | KO-11 | Encrypted singleton Akaibu identity | Retire | Koseki | =K2= | Import explicitly consumes or ignores the source row; no steady-state database or log holds its credential. |
