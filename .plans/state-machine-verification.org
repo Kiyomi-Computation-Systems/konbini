@@ -188,8 +188,21 @@ time window so an incorrect default cannot pass.
 
 ** Deterministic command generation
 
-Provide project-local generators and a property-test driver that reports each
-generated case through Parachute. Generation
+Provide a project-local property-test harness in an explicit test-support
+system, following the pattern proven in the sibling project =techo.tui=
+(=tests/property.lisp=):
+
+- a seeded splitmix64 random source, so a seed fully determines a run;
+- generators as plain functions of that source;
+- a delta-debugging shrinker for lists, strings, integers, and fixed tuples; and
+- =check-property=, which draws a fixed number of cases and returns true when
+  all pass, or false plus a failure record.
+
+A Parachute test asserts on the result of =check-property=, so one property is
+one Parachute assertion. The default seed is fixed and can be overridden with
+=KONBINI_PROPERTY_SEED=. No property-testing library is added.
+
+Generation
 starts from the abstract state, chooses both currently legal commands and
 deliberately invalid commands, and supplies controlled inputs. It must emphasize:
 
@@ -446,8 +459,9 @@ make test-verbose SUITE=<test-package>::<suite-name>
 #+end_src
 
 The implementation plan chooses real package and suite names after the ASDF
-layout exists. The final slice gate also runs =make test=. Test output must
-report passing property tests as counted results, distinct from skipped tests.
+layout exists. The final slice gate also runs =make test=. A failing
+property must fail its Parachute test and print the property name, seed, case
+number, and shrunk input so the run can be replayed.
 
 * Acceptance gates
 

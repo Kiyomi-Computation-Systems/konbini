@@ -70,6 +70,13 @@ must be once the first implementation phase creates them.
   watched it fail.
 - Prefer a check to a comment.
 - Use Parachute.
+- Property tests use the project-local harness (seeded random source,
+  generators, shrinker, `check-property`), modelled on
+  `tests/property.lisp` in the sibling project `techo.tui`. Assert on it
+  from a Parachute test: `(true (check-property name generator
+  predicate))`. Do not add a property-testing library.
+- Property seeds are fixed by default; `KONBINI_PROPERTY_SEED` overrides
+  them. A failure must print its seed, case number and shrunk input.
 
 ### Guix development container
 

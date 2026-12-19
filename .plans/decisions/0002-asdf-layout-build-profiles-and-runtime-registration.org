@@ -630,8 +630,9 @@ The root =konbini.product= test operation invokes it. Focused Make targets accep
 allowlisted or safely passed system names without constructing arbitrary Lisp
 forms.
 
-The shared concise Parachute report must count both example-test and
-property-test results. Full and focused verbose modes remain available
+Property tests use a project-local harness in a test-support system and assert
+through Parachute, so the shared concise report counts them like any other
+test. Full and focused verbose modes remain available
 for diagnosis.
 
 Tests do not rely on another suite having already loaded packages or mutated
