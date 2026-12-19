@@ -138,7 +138,7 @@ access.
 
 ** Composition and boot contract
 
-=konbini.openapi= is a small application library with a pure composition core.
+=konbini.lib.openapi= is a small application library with a pure composition core.
 Given an immutable base document, the ADR 0002 profile, validated enabled
 provider bindings, validated public mounts, and non-secret build metadata, it
 returns either a canonical OpenAPI value or a typed composition failure. It owns
@@ -228,7 +228,7 @@ and temporary-unavailability paths rather than validating only happy responses.
 ** Validation, artifacts, and publication
 
 The project commits a versioned, SHA-256-recorded copy of the official OpenAPI
-3.1.2 structural schema as an audit input. =konbini.openapi= uses it as a
+3.1.2 structural schema as an audit input. =konbini.lib.openapi= uses it as a
 structural check, then applies the stricter Konbini fragment, naming, reference,
 wire, mount, and coverage checks in this record. The OpenAPI text remains the
 source contract; the schema copy is not treated as the authority for unspecified
@@ -461,7 +461,7 @@ Implementation is complete only after watched-failure demonstrations establish:
 - ADR 0003 supplies the public mount, wire, Problem Details, compatibility, and
   coverage invariants that this record mechanizes. Accepted ADR 0007 supplies
   the health endpoint bodies and lifecycle point at which composition must fail.
-- Phase 1 must first implement =konbini.openapi= with deliberately failing
+- Phase 1 must first implement =konbini.lib.openapi= with deliberately failing
   fragment, collision, route/spec, and source-free publication tests before an
   API provider depends on it. ADR 0010 owns later cross-service tag semantics;
   this record does not invent shared tag schemas or a tag registry.

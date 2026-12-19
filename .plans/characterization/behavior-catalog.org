@@ -166,7 +166,7 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
 
 ** FC-04: partial pool construction, closure, or exhaustion
 
-- Owner: =konbini.persistence.sqlite= and its owner service.
+- Owner: =konbini.lib.sqlite= and its owner service.
 - Outcome: partial construction closes acquired handles; bounded checkout signals
   =database_pool_exhausted= and maps to documented =503 service_unavailable=.
 - Retry and observation: callers retry only through documented operation policy;

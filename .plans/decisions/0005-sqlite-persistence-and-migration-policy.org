@@ -20,7 +20,7 @@ shares a connection, pool, database path, schema, migration registry, or
 transaction across services. A service may persist a Koseki =subject-id= as an
 opaque value, but has no cross-database foreign key.
 
-Shared infrastructure provides a small =konbini.persistence.sqlite= library for
+Shared infrastructure provides a small =konbini.lib.sqlite= library for
 the database handle, prepared statement lifecycle, parameter binding, connection
 initialization, pooling, transaction wrapper, migration runner, backup adapter,
 and stable persistence conditions. It owns no business schema or data. Each

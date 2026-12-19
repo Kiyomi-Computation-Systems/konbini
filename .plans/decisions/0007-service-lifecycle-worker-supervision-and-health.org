@@ -30,7 +30,7 @@ pools, or cancellation cells.
 
 ** Lifecycle protocol and states
 
-=konbini.lifecycle= defines the imperative-shell protocol below. The precise
+=konbini.lib.lifecycle= defines the imperative-shell protocol below. The precise
 Common Lisp generic-function spelling may vary, but each operation is explicit,
 receives an absolute monotonic deadline where it can wait, and returns a typed
 report or signals a stable lifecycle condition. Domain cores neither call this
