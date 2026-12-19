@@ -1,196 +1,243 @@
 # AGENTS.md
 
+## What this project is
+
+Konbini is a JSON web API for RSS feeds, bookmarks, weather and user
+accounts. It is a modular monolith: a set of ASDF systems in one
+repository, built into a single standalone SBCL binary that runs in a
+Docker container.
+
+- Services: Koseki (accounts), Akaibu (bookmarks), Shimbun (RSS), Tenki
+  (weather). Shared code lives in small libraries. Services never reach
+  into each other's source.
+- Overview: `.plans/konbini-monolith.org` and
+  `.plans/konbini-rearchitecture-approach.org`.
+- The decision records in `.plans/decisions` are binding. Read the
+  relevant ones before planning or changing a system. If this file and a
+  decision record disagree, stop and ask.
+
+**Status: planning phase.** The repository holds plans only. `Makefile`,
+`scripts/`, `ocicl.csv` and `CHANGELOG.md` are described below as they
+must be once the first implementation phase creates them.
+
 ## Project guidelines
 
-### Architecture & portability
+### Architecture
 
-* Use the functional core / imperative shell pattern
-* Follow the 12 Factor Apps philosophy
+- Use the functional core / imperative shell pattern. The core is pure
+  domain logic; the shell owns the environment, files, sockets, the
+  clock, threads and the database.
+- Follow the 12 Factor Apps philosophy. The same image runs in every
+  environment, so:
+  - **Config:** only the application shell reads the environment.
+    Variables are named `KONBINI_*`. Everything else receives validated,
+    immutable configuration values (ADR 0009).
+  - **Secrets:** configuration holds an `env:NAME` or
+    `file:/absolute/path` reference, never a literal secret. Never log a
+    secret (ADR 0009).
+  - **Build vs. run:** a build profile decides which services are
+    compiled into the binary; the environment decides which are enabled
+    (ADR 0002). Never read the environment at compile or load time: the
+    value would be baked into the binary.
+  - **Lifecycle:** the application serves `/health` and `/health/ready`
+    and shuts down within a bounded time on SIGTERM (ADR 0007).
+  - **Logs:** structured JSON, one event per line, to stdout. Never
+    write log files.
+  - **State:** the process keeps no local state except SQLite files
+    under a configured data path.
 
-### Layout, process & libraries
+### Layout & process
 
-* Plans live in `/.plans`, decision records in `/.plans/decisions`
-* The subagent-driven development ledger lives in `/.superpowers/sdd/`
-* Add entries to `CHANGELOG.md` for each release
-* `Makefile` should have a `help` command which lists all of its commands
+- Plans live in `/.plans`, decision records in `/.plans/decisions`
+- Add entries to `CHANGELOG.md` for each release
+- Run `make check` before every commit
+
+### Makefile
+
+- `make help` lists every target
+- Targets required by ADR 0002: `help`, `doctor`, `deps`, `test`,
+  `test-verbose`, `test-system SYSTEM=…`, `repl PROFILE=…`,
+  `build PROFILE=…`, `verify-sealed`, `check`
+- Every target that starts SBCL goes through `scripts/sbcl-sealed.sh`.
+  Never call `sbcl` directly.
 
 ### Testing & mutation discipline
 
-* Use TDD / test-driven development
-* A test that passes whether the code is right or wrong is worse than no test.
-* A test is not finished when it passes. It is finished when you have watched it fail.
-* Prefer a check to a comment.
+- Use TDD / test-driven development
+- A test that passes whether the code is right or wrong is worse than no
+  test.
+- A test is not finished when it passes. It is finished when you have
+  watched it fail.
+- Prefer a check to a comment.
+- Use Parachute.
 
 ### Guix development container
 
-* **On a Guix host, run every build and test through `scripts/guix-env`**,
-  e.g. `scripts/guix-env make info`. Batch commands with
-  `scripts/guix-env sh -c 'make a && make b'`: each call takes seconds to
-  start.
-* Edit, commit and push on the host. The container has no git identity,
+The container supplies the toolchain (SBCL, ocicl, native libraries)
+only. Lisp libraries still come only from `ocicl.csv` (ADR 0002).
+
+- **On a Guix host, run every build and test through
+  `scripts/guix-env`**, e.g. `scripts/guix-env make test`. Batch
+  commands with `scripts/guix-env sh -c 'make a && make b'`: each call
+  takes seconds to start.
+- On any other host, run `make` directly with your own SBCL and ocicl.
+- Edit, commit and push on the host. The container has no git identity,
   agents or tokens.
-* First time: `scripts/guix-env make ocicl`. Verify with `make check-guix`.
-* Never pass `ocicl` a terminal it can block on in scripts: redirect stdin
-  from `/dev/null`.
-
-### Dependency Management
-
-- ocicl everywhere; Quicklisp is fully removed from the repo's tooling
-- `ocicl.csv` is the committed lockfile (every dep pinned to a `ghcr.io/ocicl/...@sha256:` digest); the `ocicl/` vendor tree is gitignored — restore it with `make deps`
+- First time: `scripts/guix-env make ocicl` builds the pinned ocicl,
+  then `scripts/guix-env make deps` restores the libraries.
+- `make check-guix` runs on the host and verifies the container; it
+  enters the container itself.
+- Never pass `ocicl` a terminal it can block on in scripts: redirect
+  stdin from `/dev/null`.
 
 ### Dependencies
 
-- Alexandria
-
-## Closing ritual
-
-We run this when we're done and ready to merge the PR.
-
-**Important**: ALWAYS ask before running this.
-
-1. Squash merge the PR.
-2. Catch up local `main`.
-3. Clean up branches. Delete the merged branch locally and on the remote.
-4. Reflect.
+- ocicl only; never Quicklisp
+- `ocicl.csv` is the committed lockfile (every dep pinned to a
+  `ghcr.io/ocicl/...@sha256:` digest); the `ocicl/` vendor tree is
+  gitignored. Restore it with `make deps`
+- Agreed libraries:
+  - Alexandria: general utilities
+  - Serapeum: `nlet`, `~>` / `~>>` arrows, `filter`, `partition`,
+    `dict`, `ecase-of` / `etypecase-of`
+  - Trivia: pattern matching
+  - cl-transducers: single-pass collection pipelines
+  - Parachute: tests only
+- Ask before adding any other dependency. FSet is the agreed choice if
+  the core later needs persistent maps or sets.
 
 ## Common Lisp Code Style
 
-* **Documentation:** Prefer comprehensive documentation strings over inline comments across all functions, classes, and constructs. Overuse, rather than underuse, docstrings to provide complete standalone context.
+SBCL is the only target implementation.
 
-### Testing: Parachute
+The baseline is the two Google guides:
 
-Use Parachute for testing.
+- Style: <https://google.github.io/styleguide/lispguide.html>
+- Effective programming:
+  <https://google.github.io/styleguide/lispprogrammingguide.html>
 
-### Optimization Declarations
+Where a rule below disagrees with the guides, the rule below wins.
+Everything not mentioned here follows the guides.
 
-Development (default):
+### Overrides of the Google guides
 
-```lisp
-(declaim (optimize (safety 3) (debug 3) (speed 0)))
-```
+- **Recursion is allowed** under the rules in "Recursion and iteration".
+  The guides favour iteration because portable Common Lisp does not
+  guarantee tail calls; SBCL provides them.
+- **Keyword `loop` is banned** (`loop for …`, `loop while …`, and every
+  other clause form). The bare `(loop …)` form is allowed only for a
+  run-forever worker loop in the imperative shell.
+- **Package names are dotted** and mirror the owning ASDF system, for
+  example `konbini.service.akaibu.store` (ADR 0002). Still no package
+  nicknames, and prefer `:import-from` over `:use`.
+- **Predicates end in `?`**, not `p` / `-p`. This applies to names we
+  define; standard and library functions keep their names (`null`,
+  `endp`, `zerop`).
+- **Functions whose main purpose is a side effect end in `!`.**
+- **A `%` prefix** marks a low-level function with preconditions the
+  caller must uphold.
 
-Production / executables:
+### Functional style
 
-```lisp
-(declaim (optimize (speed 3) (safety 1) (debug 0)))
-```
+- The functional core is pure: no I/O, no clock, no environment, no
+  global state. Effects live in the imperative shell.
+- Treat every value you did not allocate as immutable. Never mutate an
+  argument.
+- Mutation is allowed only on a structure the function allocated itself
+  and has not yet returned or shared (for example `nreverse` on an
+  accumulator).
+- `defstruct` slots are `:read-only t`; classes expose `:reader`, not
+  `:accessor`, unless mutability is the point of the type.
+- Rebind instead of `setf` on local variables.
+- Use `~>` / `~>>` for linear pipelines of three or more steps.
+- Use `trivia:ematch` to destructure data instead of chains of `car` /
+  `cdr` / `getf`. Use `ematch`, not `match`, so an unhandled shape is an
+  error.
+- Closed sets of cases use `ecase` / `etypecase` (or Serapeum's
+  `ecase-of` / `etypecase-of` for exhaustiveness checks). Use generic
+  functions when other systems must be able to add cases.
+- Return multiple results with `values`, not a list.
 
-### Naming
+### Recursion and iteration
 
-Adhere strictly to these semantic naming signals:
-* **Low-Level / Unsafe (`%` Prefix):** When writing low-level code that punctures abstractions or carries unexpected preconditions, prefix the symbol with `%` (following and strictly enforcing the Common Lisp standard library convention).
-* **Side-Effects (`!` Suffix):** When writing functions that operate primarily through mutation or side effects, suffix the function name with `!` (Scheme convention).
-* **Predicates (`?` Suffix):** When writing boolean predicates, suffix the function name with `?` (Scheme convention).  Prefer the `?` suffix over the `p` suffix (Common Lisp convention) for clarity and consistency.
-* **Symmetrical Arguments:** In binary functions with symmetrical arguments, name the parameters `left` and `right` unless domain-specific names are distinctly superior.
-* **Argument Ordering (Noun-First & Variance Hierarchy):** When defining function parameter lists, order arguments deliberately from primary subject to variable context:
-  * **The "Noun" First:** The primary entity, target data structure, or receiver of the operation (the "noun") must occupy the leftmost argument position. Subsequent arguments must follow in descending order of importance, configuration, or specificity.
-  * **Dynamic Variance in Iteration:** When designing functions intended for collection transformations or iterative loops, order arguments such that the **rightmost argument changes fastest** (highest variance), while leftmost arguments remain invariant (lowest variance). This guarantees natural compatibility with left-to-right partial application (`curry`, `partial-apply-left`) when passing functions into higher-order combinators.
+Pick the first row that fits:
 
-* **String Literals for Package & Symbol Designators:** When generating package forms (e.g., `defpackage`, `in-package`), consistently use literal strings rather than symbols (`"MY-PACKAGE"` and `"MY-SYMBOL"`, uppercase per CL convention). For general non-symbol string designators, use literal lowercase strings (e.g., `"my-string"`).
+| Situation | Use |
+|---|---|
+| Transform, filter or fold a collection | `mapcar`, `reduce`, `remove-if-not`, or a transducer pipeline |
+| A loop with evolving state (parse, retry, paginate) | `serapeum:nlet` with the self-call in tail position |
+| Walk tree-shaped data (JSON, nested config) | Plain recursion |
+| Tail calls between separate functions (state machines) | Allowed; relies on the compiler policy below |
+| Side effect per element, in the shell only | `dolist`, `dotimes`, `maphash` |
 
-#### Variables
+- **Never recurse to a depth proportional to a collection's length
+  unless the call is in tail position.**
+- A call is *not* in tail position inside `unwind-protect`,
+  `handler-case`, `handler-bind`, `catch`, `multiple-value-prog1`, a
+  `let` that binds a special variable, or any `with-…` macro that
+  expands into one of these (for example `with-open-file`).
+- Prefer a transducer pipeline over chained `mapcar` / `remove-if`
+  passes when there are two or more steps over a large collection.
+- On a measured hot path, replace a transducer pipeline with `nlet`.
 
-- Lowercase with hyphens: `user-count` not `userCount`
-- Special variables: `*variable*`
-- Constants: `+constant+`
+### Compiler policy
 
-#### Functions
+- Development and tests: `(optimize (safety 3) (debug 2) (speed 0))`.
+  **Never use `(debug 3)` as a default**: SBCL stops merging tail calls
+  above `debug 2`.
+- Production: `(optimize (speed 3) (safety 1) (debug 0))`. Never
+  `(safety 0)`.
+- Set the policy once in the build entry point. Do not put
+  `(declaim (optimize …))` in source files.
+- The test suite must include a deep-recursion test (one million
+  iterations) for both `nlet` and a cross-function tail call, so a
+  policy change that breaks tail calls fails the build.
+- `make lint` must fail on any keyword `loop`.
 
-- Functions: use `&optional` and `&key` (never both together); avoid `&aux`. Use `&allow-other-keys` only in wrappers that forward a `&rest` plist.
+### Collection performance
 
-### Formatting
+- Build a list with `cons` and finish with `nreverse`. Never
+  `(append acc (list x))` inside a recursion or fold.
+- Never call `length`, `nth`, `last` or `elt` on a list inside a
+  traversal. Test for the end with `endp`.
+- Never call `member`, `find`, `assoc`, `position` or
+  `remove-duplicates` inside a traversal of a large collection. Build a
+  hash table first.
+- Use `alexandria:mappend`, not `(reduce #'append …)` or
+  `(apply #'append …)`.
+- Never `apply` a function to a list of unbounded length; use `reduce`.
+- Build strings with `with-output-to-string`, not repeated
+  `concatenate`.
+- Use a vector when you need random access.
+- `sort` and `stable-sort` are destructive: sort a copy unless the
+  function allocated the sequence itself.
+- Hash tables keyed by strings need `:test 'equal`.
 
-- Two-space indentation
-- Max 100 columns
-- Comments: `;;;;` file, `;;;` section, `;;` within code, `;` inline
+### Conditions
 
-### Data Structures & CLOS
+- Signal failures with a typed condition: `(error 'some-error …)`. Never
+  `(error "string")` in non-test code.
+- Do not use `signal`, `cerror`, `ccase` or `ctypecase`: a server has no
+  one to answer the debugger.
+- Use `check-type` on the arguments of exported functions.
+- Never handle `t` or `serious-condition`, and never use
+  `ignore-errors`.
 
-Emphasize immutability and declarative object dispatch:
-* **Immutability First:** Always prefer immutable data structures and pure functions.
-* **`defstruct` Standards:**
-  * Mark all slots as `:read-only t` unless explicitly intended to be mutable.
-  * Always use the `:conc-name` argument formatted as the type name followed by a slash (`type/`). For example, slot `bar` in struct `foo` generates the accessor `foo/bar`.
-* **`defclass` Standards:**
-  * Always prefer `:reader` methods over `:accessor` methods unless mutability is required.
-  * Reader methods must be prefixed with `get-` rather than the class name. For example, slot `bar` in class `foo` uses reader `get-bar`.
-* **Generic Dispatch over Branching:**
-  * Transform `etypecase` bodies into CLOS generic functions with methods specialized on the classes being dispatched.
-  * Transform `ecase` bodies into generic functions with methods specialized on `eql` values.
+### Pitfalls
 
-#### CLOS Slot Order
-`:accessor` → `:initarg` → `:initform` → `:type` → `:documentation`
+- **Double-float printing:** `(princ-to-string 40.7d0)` returns
+  `"40.7d0"`, including the `d0` suffix. When building URLs or external
+  API strings, use `(format nil "~F" val)`.
 
-### Collections
+## Closing ritual
 
-* **List Termination & Complexity:** Never check for an empty list using `(zerop (length ...))` or `(= (length ...) 0)`. Always use `endp` or `null?` for constant-time $O(1)$ boundary checks in recursive traversals.
+We run this when we’re done and ready to merge the PR.
 
-### Control Flow, Recursion & Scoping
-Prioritize explicit, descriptive, and well-scoped functional constructs over unstructured jumps:
-* **No Imperative Loops:** Strictly avoid imperative loop constructs. Do not use the `loop` macro.
-* **Proper Tail Recursion (TCO) & Constant Stack Space:** Assume the underlying Common Lisp implementation (such as SBCL) guarantees proper tail-call optimization (TCO). Tail-recursive calls—particularly within named `let` expressions—execute in constant $O(1)$ stack space without accumulating stack frames or risking stack overflow. Write tail-recursive algorithms with full confidence; when required to enforce or guarantee elimination across compiler policies, supply appropriate optimization declarations, such as `(declare (optimize (speed 3) (safety 1) (debug 1)))`.
-* **No Unstructured Control Flow:** Avoid generic `labels` or unstructured control-flow mechanisms (`tagbody`/`go`). Keep bindings clear, defined, and tightly scoped.
-* **Continuation-Passing Style (CPS):** Employ CPS when it is the most natural paradigm for the problem. When using CPS, always pass the continuation function as the final argument, invoking it with the computed result upon completion.
-* **Local Boilerplate (`macrolet`):** When generating repetitive boilerplate that does not escape the file, encapsulate it cleanly within a `macrolet`.
-* **Macro Hygiene & Single Evaluation:** When writing macros that take expressions as arguments, always use `alexandria:with-gensyms` to prevent variable capture and `alexandria:once-only` to guarantee arguments are evaluated exactly once and in left-to-right order.
-* **Expressive Destructuring:** Avoid deep accessor chains like `car`, `cadr`, or `cddr`. Favor `destructuring-bind` or `multiple-value-bind` to unpack compound structures into clearly named bindings at the entry of the computation.
-* **Structured Conditions:** When defining domain failure modes or invariant violations, prefer signaling typed conditions via `define-condition` and `cerror` / `signal` over generic raw-string `(error "...")` calls. This preserves restartability and structured inspection.
-* **Native Multiple Values over Consing:** When a function computes multiple related results, always use Common Lisp’s native `values` mechanism rather than consing intermediate lists or ad-hoc tuples. Callers should capture them cleanly via `multiple-value-bind` or `nth-value`.
-* **Defensive Type Checking:** Favor `check-type` at public function boundaries for defensive parameter verification, keeping invariant checks concise and declarative.
-* **Conditional branching:**
-  - `if` for two branches, `when`/`unless` for one, `cond` for many.
-  - Never use `progn` in an `if` clause — use `cond`, `when`, or `unless`.
-  - Factor complex conditions into predicate functions.
-  - `case`/`ecase` for numbers, characters, and symbols only; prefer `ecase`/`etypecase` over `case`/`typecase`.
-  - Never use `ccase` or `ctypecase` in server processes.
+**Important**: ALWAYS ask before running this.
 
-### Identity, Equality and Comparisons
-
-**Prefer `eql` over `eq`** — never use `eq` on numbers or characters; `eq` is for performance-critical pointer identity only.
-
-| Type              | Case-sensitive | Case-insensitive |
-|-------------------|----------------|------------------|
-| Numbers           | `=`            | —                |
-| Characters        | `char=`        | `char-equal`     |
-| Strings           | `string=`      | `string-equal`   |
-| Symbols / objects | `eql`          | —                |
-
-- Use `zerop` / `plusp` / `minusp` rather than `(= x 0)`.
-- Floats: never exact comparison — use a threshold. Use `eql` only when `0` / `0.0` / `-0.0` identity matters.
-- `search` on strings: `:test` receives **characters**, so use `char=` / `char-equal`, not `string=` / `string-equal` (functionally correct but slower in many implementations).
-
-### Collection Transformations & Higher-Order Functions
-Transform collections purely using higher-order combinators and pre-defined functional libraries:
-* **Pre-Loaded Libraries:** `Alexandria` is ready for use. Do not emit their implementations.
-* **Selection via `remove` (Inverted Logic):** Instead of a standard `filter` function, use `remove` paired with the negation of the selection predicate (e.g., using the `:test-not` keyword argument) to retain matching elements.
-* **Partial Application:** Utilize Alexandria’s `curry` and `rcurry` for clean, point-free partial function application.
-* **Higher-Order Callback Signatures (The Echo Principle):** When designing higher-order functions that accept a callable (combiner, transformer, predicate, or reducer) alongside domain arguments (collections, accumulators, seeds, or context), the parameters accepted by the callback must be an **exact positional echo** of the corresponding arguments in the enclosing higher-order signature:
-  * **Relative Positional Invariant:** The relative left-to-right order of domain arguments in the outer call dictates the parameter order passed into the inner callable.
-  * **Self-Documenting Invariant:** The outer call signature serves as an immediate, visual specification for the callback signature, completely eliminating ambiguity regarding whether an accumulator or an element comes first.
-
-### Functional Delegation: Thunks & Receivers
-Utilize nullary and callback closures to decouple computation, delay evaluation, and manage scope cleanly:
-
-* **Thunks (Zero-Argument Closures):**
-  * Use thunks (`(lambda () ...)`) to represent suspended, lazy, or deferred computations.
-  * When writing higher-order control functions (e.g., custom transaction wrappers, retry logic, timeout runners, or timing harnesses), accept a `thunk` rather than relying on complex macro body expansion.
-  * Accompany such functions with an ergonomic caller macro (e.g., `call-with-...` pattern paired with `with-...` macro) that wraps the user body in `(lambda () ...)` and delegates execution to the functional core.
-* **Receivers (Consumer Callbacks):**
-  * When a procedure produces complex, streaming, or multiple values that shouldn't escape as bare untyped lists, accept a `receiver` function (`(lambda (value ...) ...)`).
-  * Use receivers to cleanly decouple producers from consumers, process iterative elements without intermediate list allocations, and pass results forward in continuation-passing style.
-* **Naming Conventions:**
-  * Functions accepting a thunk or receiver should follow the canonical Lisp standard library convention: prefix with `call-with-` (e.g., `call-with-retry`, `call-with-transaction`).
-  * The thunk or receiver should be the last (rightmost) required argument or a keyword argument.
-  * Argument names in higher-order signatures should explicitly be named `thunk` or `receiver` to make the operational contract immediately clear.
-
-### Packages
-
-- Use `:import-from` over `:use`
-- Hierarchical names: `project.module.submodule`
-
-
-## Common Pitfalls
-
-### SBCL double-float stringification
-
-`(princ-to-string 40.7d0)` → `"40.7d0"` — includes the `d0` suffix. When building URLs or external API strings, coerce to single-float first: `(float val 0.0)`.
+1.  Squash merge the PR.
+2.  Catch up local `main`.
+3.  Clean up branches. Delete the merged branch locally and on the
+    remote.
+4.  Reflect: review the work just completed and save to memory whatever
+    would change how future work on this project is done.
