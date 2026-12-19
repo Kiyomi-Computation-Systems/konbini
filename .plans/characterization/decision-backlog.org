@@ -36,6 +36,7 @@ therefore reserved as ADR 0009 and is authored first.
 | ADR 0010 | Cross-service tag vocabulary, normalization, ownership, portability, filtering, and import/export contract | 7 | Accepted |
 | ADR 0011 | Tenki legacy-city import disposition | 8 | Accepted |
 | ADR 0012 | Koseki account, credential, and deletion lifecycle | 9 | Proposed |
+| ADR 0013 | Tenki location ownership, authorization, uniqueness, and weather API | 10 | Proposed |
 
 ADR 0009 decides generic configuration mechanics and the ownership of secret
 *references*, not identity protocols. ADR 0004 still decides Koseki's credential

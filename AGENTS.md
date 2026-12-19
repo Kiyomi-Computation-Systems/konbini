@@ -14,9 +14,11 @@ Docker container.
   `.plans/konbini-rearchitecture-approach.org`. These are early
   documents; where an accepted decision record disagrees with them, the
   decision record wins.
-- The decision records in `.plans/decisions` are binding. Read the
-  relevant ones before planning or changing a system. If this file and a
-  decision record disagree, stop and ask.
+- The accepted decision records in `.plans/decisions` are binding. Read
+  the relevant ones before planning or changing a system. If this file
+  and an accepted decision record disagree, stop and ask. A record whose
+  status is "Proposed" is not binding yet: do not implement it until it
+  is accepted.
 
 **Status: planning phase.** The repository holds plans only. `Makefile`,
 `scripts/`, `ocicl.csv` and `CHANGELOG.md` are described below as they

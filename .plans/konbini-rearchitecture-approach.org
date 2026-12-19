@@ -10,9 +10,9 @@
 - It describes the target architecture and the phased migration strategy. It is
   not an implementation plan; each phase will receive a separate plan after its
   governing decisions are recorded in =.plans/decisions/=.
-- ADRs 0001 through 0012 are accepted and govern. This document was revised on
-  2026-12-19 to match them. Where it and an accepted ADR disagree, the ADR
-  wins.
+- ADRs 0001 through 0011 are accepted and govern. ADRs 0012 and 0013 are
+  proposed. This document was revised on 2026-12-19 to match all thirteen.
+  Where it and an accepted ADR disagree, the ADR wins.
 
 * Executive summary
 
@@ -536,11 +536,11 @@ account boundaries.
 
 ** Tenki
 
-Tenki owns saved cities, weather preferences, weather clients, projections, and
-weather caching. ADR 0011 decides that Tenki starts with no import of the
-legacy =cities= table. Whether a Tenki location is subject-local or shared, and
-its authorization and API contract, are not yet decided: a later Tenki
-capability ADR must settle them before city persistence is implemented.
+Tenki owns saved locations, weather preferences, weather clients, projections,
+and weather caching. ADR 0011 decides that Tenki starts with no import of the
+legacy =cities= table. ADR 0013 (proposed) makes every location subject-local,
+unique per subject by coordinates, and readable only by its owner; it also
+defines the weather API and a units preference per subject.
 
 Fetched forecast data may be shared as a cache keyed by coordinates, units, and
 request parameters because the upstream result is not inherently user-owned.
@@ -789,8 +789,8 @@ Exit: namespaced bookmark operations run locally with multi-user isolation.
 Purpose: separate weather behavior from the application shell.
 
 - Move cities, weather projections, upstream clients, caching, and configuration.
-- Record the Tenki capability ADR that ADR 0011 requires: location ownership,
-  authorization, uniqueness, and API contract.
+- Accept ADR 0013, the Tenki capability decision ADR 0011 requires, and
+  implement its location ownership, uniqueness, and API contract.
 - Decide whether any fetched weather data needs persistence.
 - Do not import legacy city data; report every legacy city as skipped
   (ADR 0011).
@@ -840,7 +840,8 @@ evidence and recovery paths.
 
 * Decision records
 
-The accepted decision records are:
+The decision records are listed below. ADRs 0001 through 0011 are accepted;
+0012 and 0013 are proposed.
 
 1. =0001-modular-monolith-boundaries.org=
 2. =0002-asdf-layout-build-profiles-and-runtime-registration.org=
@@ -854,6 +855,7 @@ The accepted decision records are:
 10. =0010-cross-capability-tag-contract.org=
 11. =0011-tenki-starts-without-legacy-city-import.org=
 12. =0012-koseki-account-credential-and-deletion-lifecycle.org=
+13. =0013-tenki-locations-ownership-and-weather-api.org=
 
 Implementation plans should reference these records rather than silently making
 the same architectural choices again.
@@ -879,5 +881,5 @@ the same architectural choices again.
 The decision records above and the Phase 0 plan
 (=phase-00-characterization.org=) now exist. Remaining before implementation:
 
-1. Record the Tenki capability ADR required by ADR 0011.
+1. Review and accept or revise the proposed ADRs 0012 and 0013.
 2. Write the Phase 1 implementation plan against the accepted decision records.
