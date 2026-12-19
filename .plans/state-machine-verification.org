@@ -164,7 +164,7 @@ remain merely planned.
 
 * Layer 1: pure transition examples
 
-For each introduced transition, FiveAM examples prove:
+For each introduced transition, Parachute example tests prove:
 
 - the allowed source state and successful target state;
 - every independent guard class, including ownership, revision, token, expiry,
@@ -188,7 +188,8 @@ time window so an incorrect default cannot pass.
 
 ** Deterministic command generation
 
-Provide project-local generators compatible with FiveAM =for-all=. Generation
+Provide project-local generators and a property-test driver that reports each
+generated case through Parachute. Generation
 starts from the abstract state, chooses both currently legal commands and
 deliberately invalid commands, and supplies controlled inputs. It must emphasize:
 
@@ -446,7 +447,7 @@ make test-verbose SUITE=<test-package>::<suite-name>
 
 The implementation plan chooses real package and suite names after the ASDF
 layout exists. The final slice gate also runs =make test=. Test output must
-retain FiveAM's =FOR-ALL-TEST-PASSED= result type when property tests pass.
+report passing property tests as counted results, distinct from skipped tests.
 
 * Acceptance gates
 

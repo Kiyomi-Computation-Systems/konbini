@@ -630,8 +630,8 @@ The root =konbini.product= test operation invokes it. Focused Make targets accep
 allowlisted or safely passed system names without constructing arbitrary Lisp
 forms.
 
-The shared concise FiveAM reporter must count both =TEST-PASSED= and
-=FOR-ALL-TEST-PASSED= results. Full and focused verbose modes remain available
+The shared concise Parachute report must count both example-test and
+property-test results. Full and focused verbose modes remain available
 for diagnosis.
 
 Tests do not rely on another suite having already loaded packages or mutated
