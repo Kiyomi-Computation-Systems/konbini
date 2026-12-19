@@ -104,8 +104,10 @@ connections before returning; a partial failure closes every connection already
 opened. Acquiring a connection waits no longer than the owner's checkout
 timeout, then signals =database-pool-exhausted=. Closing a pool is idempotent:
 it marks the pool closed, wakes blocked acquirers, closes idle connections, and
-causes a late return to close its connection rather than reinsert it. ADR 0007
-will own worker and application stop ordering; this library owns the pool's
+causes a late return to close its connection rather than reinsert it. A woken
+or later acquirer on a closed pool gets =database-pool-closed= without waiting;
+this is a distinct condition from =database-pool-exhausted=. ADR 0007
+owns worker and application stop ordering; this library owns the pool's
 resource contract.
 
 The persistence shell exposes explicit lexical transaction forms. A read-only
@@ -335,7 +337,8 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] A read-then-write operation contending with another writer follows the
   =BEGIN IMMEDIATE= wait/fail policy rather than leaking =SQLITE_BUSY_SNAPSHOT=.
 - [ ] Pool partial construction closes opened connections; saturation returns
-  =database-pool-exhausted= within its bound, liveness takes no pool lease, and
+  =database-pool-exhausted= within its bound, a closed pool returns
+  =database-pool-closed= without waiting, liveness takes no pool lease, and
   readiness becomes false within its shorter bound.
 - [ ] Concurrent operations never use one connection at the same time, and all
   statement/cursor resources are closed before a connection returns to its pool.

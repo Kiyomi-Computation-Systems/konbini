@@ -126,7 +126,7 @@
       },
       "expected_event_order": [
         "pool:closed",
-        "request-b:database_pool_exhausted/closed",
+        "request-b:database_pool_closed",
         "connection-2:late-return-disconnected"
       ],
       "expected_waiter_elapsed_ms": 0

@@ -217,9 +217,11 @@ The coordinator sets a single absolute monotonic deadline from
 =:draining=. This immediately makes =/health/ready= return =503= and closes the
 business-request admission gate. An admitted request holds a lexical lease until
 its response or unwind completes; a request arriving after the gate closes gets
-the ADR 0003 temporary-unavailability response. Liveness and readiness handlers
-remain admissible while the listener runs, so an orchestrator can observe the
-unready drain state without a pool checkout.
+the ADR 0003 temporary-unavailability response. The application-owned
+operational routes (liveness, readiness, and ADR 0008's =GET /openapi.json=)
+remain admissible while the listener runs. None takes a pool checkout, so an
+orchestrator can observe the unready drain state and a client can still fetch
+the static document.
 
 The coordinator waits no longer than the lesser of the request-drain budget and
 the remaining global deadline for admitted requests to finish. It then stops the

@@ -237,11 +237,13 @@ Implementation is complete only after watched-failure demonstrations establish:
   and the import-only =KONBINI_SECRET_KEY= inputs.
 - Accepted ADR 0005 selects Koseki's service-owned persistence and migration
   model.
-- ADR 0006 must apply this record's subject boundary to reader data and feeds.
-- ADR 0007 must define lifecycle and health behavior for Koseki's rate-limit,
-  revocation, and persistence dependencies.
-- ADR 0008 must describe the public authentication schemes and error responses
-  in composed OpenAPI output.
+- Accepted ADR 0006 applies this record's subject boundary to reader data and
+  feeds.
+- Accepted ADR 0007 defines lifecycle and health behavior for Koseki's
+  rate-limit, revocation, and persistence dependencies.
+- Accepted ADR 0008 composes the public authentication schemes and error
+  responses into OpenAPI output; the Accounts fragment must describe them.
+- Accepted ADR 0012 decides the account, credential, and deletion lifecycle.
 
 * References
 

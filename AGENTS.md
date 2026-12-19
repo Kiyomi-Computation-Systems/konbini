@@ -63,6 +63,8 @@ must be once the first implementation phase creates them.
 - Targets required by ADR 0002: `help`, `doctor`, `deps`, `test`,
   `test-verbose`, `test-system SYSTEM=…`, `repl PROFILE=…`,
   `build PROFILE=…`, `verify-sealed`, `check`
+- Also required: `lint` (see "Compiler policy"), and `ocicl` and
+  `check-guix` (see "Guix development container")
 - Every target that starts SBCL goes through `scripts/sbcl-sealed.sh`.
   Never call `sbcl` directly.
 
@@ -117,6 +119,10 @@ into the repository by `make ocicl`, and Lisp libraries come only from
     `dict`, `ecase-of` / `etypecase-of`
   - Trivia: pattern matching
   - cl-transducers: single-pass collection pipelines
+  - Jzon: JSON encoding and decoding
+  - Clack and Ningle: HTTP server interface and routing
+  - log4cl: logging backend, used only behind the project-owned
+    logging interface
   - Parachute: tests only
 - A library named in an accepted decision record is also approved (for
   example `cl-sqlite` in ADR 0005).

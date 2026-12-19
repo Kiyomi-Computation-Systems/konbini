@@ -455,7 +455,7 @@ Every implementation slice follows this order:
 The focused command uses the repository's sealed form:
 
 #+begin_src sh
-make test-verbose SUITE=<test-package>::<suite-name>
+make test-system SYSTEM=<test-system>
 #+end_src
 
 The implementation plan chooses real package and suite names after the ASDF

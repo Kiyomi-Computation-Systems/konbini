@@ -281,8 +281,10 @@ starred-history relation. Neither state makes global article detail visible.
 * Retention-work machine
 
 Retention work is separate from source fetch work. It is idempotent and
-checkpointed because archive storage and the active SQLite transaction cannot
-be one atomic resource.
+checkpointed so that no single write transaction covers archive write,
+verification, and purge. The archive lives in the same Shimbun database (ADR
+0006), but one long transaction would hold the write lock against ingestion.
+Only the final purge (RT-05) must be atomic.
 
 #+begin_example
 absent -> pending -> leased -> archive-written -> archive-verified -> completed

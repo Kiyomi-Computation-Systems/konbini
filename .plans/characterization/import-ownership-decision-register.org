@@ -123,10 +123,9 @@ starts with newly created target locations; read-only predecessor snapshots stay
 outside target databases, and each observed legacy city reports
 =legacy_city_import_not_selected=. ADR 0011 records this decision.
 
-This deliberately does *not* select the ownership, authorization, uniqueness,
-or API semantics of newly created Tenki locations. A later Tenki capability ADR
-must choose subject-local or explicitly shared-public meaning before its CRUD
-surface and schema are implemented.
+This does not itself select the ownership, authorization, uniqueness, or API
+semantics of newly created Tenki locations. ADR 0013 does: locations are
+subject-local.
 
 * Next Workstream 4 inputs
 

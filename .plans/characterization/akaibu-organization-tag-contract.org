@@ -80,13 +80,20 @@ has selected a replacement.
 The rename operation is conceptually:
 
 #+begin_example
-rename-organization-tag(subject-id, source-local-id, target-input)
+rename-organization-tag(subject-id, source-local-id, expected-revision, target-input)
   -> renamed(surviving-local-id)
    | merged(surviving-local-id)
    | no-op(surviving-local-id)
    | tag-not-found
+   | revision-mismatch
    | invalid-tag
 #+end_example
+
+Each organization-tag resource has a revision that advances when it is renamed
+or when another resource is merged into it (ADR 0010). Attaching or detaching a
+bookmark does not advance it. A rename whose =expected-revision= is not the
+source resource's current revision returns =revision-mismatch= and changes
+nothing; the adapter maps this to the ADR 0003 =If-Match= precondition failure.
 
 It parses =target-input= through TP1 and selects the source resource by local ID
 and subject. Its effects are one atomic transaction:

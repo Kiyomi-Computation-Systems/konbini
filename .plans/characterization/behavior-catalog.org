@@ -10,12 +10,13 @@ disposition and a focused proof. There are no =Open= dispositions. A later
 review that discovers a material ownership or product ambiguity adds a
 decision-record question; it does not leave the behavior unclassified.
 
-ADRs 0001 through 0010 are accepted. A later amendment revises the affected row
+ADRs 0001 through 0013 are accepted. A later amendment revises the affected row
 and proof; it does not restore an =Open= disposition.
 
 Amended on 2026-12-19: KO-08 now records that the predecessor creates and
 updates every city by geocoding. The disposition is unchanged. ADR 0013
-defines the target contract.
+defines the target contract. KO-08 and KO-10 proofs were then aligned with
+ADR 0013, and KO-02 with ADR 0004's "API token" wording.
 
 * Purpose and reading rules
 
@@ -44,10 +45,11 @@ separates those implementation details from the actual user or operator outcome.
 | =K1= | Phase 00 “Front door, authentication, and CORS” and “Remote seams” |
 | =K2= | Phase 00 “Tenki extraction” and “Retired identity and wire leakage” |
 | =K3= | Phase 00 “Process and image behavior”; operational inventory |
-| =X1= | Phase 00 cross-cutting matrix; ADRs 0001 through 0010 |
+| =X1= | Phase 00 cross-cutting matrix; ADRs 0001 through 0013 |
 
 =A proof= is a watched target contract, migration rehearsal, or absence check. It
-must be made executable in Phase 1 before the behavior is declared delivered.
+must be made executable in the phase that implements the behavior before the
+behavior is declared delivered.
 All public outcomes use ADR 0003's RFC 9457 Problem Details and target wire rules;
 all service data and transactions remain within the owner selected by ADRs 0001
 and 0005.
@@ -101,15 +103,15 @@ and 0005.
 | ID | Behavior | Disposition | Target owner | Source | Focused acceptance or deletion proof |
 |----+----------+-------------+--------------+--------+--------------------------------------|
 | KO-01 | One application-owned public HTTP front door | Retain | Application | =K1= | One listener composes enabled capability mounts and health routes without service-owned listeners. |
-| KO-02 | Static process bearer token | Redesign | Koseki | =K1= | Session and API-key requests produce ADR 0004 context before protected capability dispatch. |
+| KO-02 | Static process bearer token | Redesign | Koseki | =K1= | Session and API-token requests produce ADR 0004 context before protected capability dispatch. |
 | KO-03 | CORS policy | Redesign | Application | =K1= | Allowlisted preflight is transport-only; invalid origin cannot dispatch a domain operation. |
 | KO-04 | Shimbun remote adapter | Redesign | Application | =K1= | Local and remote adapters satisfy identical port success and domain-failure contracts. |
 | KO-05 | Akaibu remote adapter | Redesign | Application | =K1= | Local and remote adapters satisfy identical port success and domain-failure contracts. |
 | KO-06 | Response cache for remote calls | Redesign | Remote seams | =K1= | Cache keys isolate provider, subject where applicable, operation, and parameters; local calls add no cache state. |
 | KO-07 | Circuit breaker for remote calls | Redesign | Remote seams | =K1= | Breaker state is provider-instance scoped and removed from local paths after cutover. |
-| KO-08 | City and location CRUD, with server-side geocoding of a city name or postal code | Redesign | Tenki | =K2= | City records have explicit subject or documented shared-public ownership and no accidental global mutation. A country plus a city name or postal code still resolves to stored coordinates server-side; a no-match or unavailable geocoder creates no record. |
+| KO-08 | City and location CRUD, with server-side geocoding of a city name or postal code | Redesign | Tenki | =K2= | Every location is subject-local under ADR 0013: no shared-public catalog, no cross-subject read or write, and no accidental global mutation. A country plus a city name or postal code still resolves to stored coordinates server-side; a no-match or unavailable geocoder creates no record. |
 | KO-09 | Weather retrieval and projection | Retain | Tenki | =K2= | Units, decimal URLs, missing fields, partial city failure, and stale data project deterministically. |
-| KO-10 | Generated weather overview | Redesign | Tenki | =K2= | Optional enrichment has provenance and timeout policy; absence never withdraws base weather readiness. |
+| KO-10 | Generated weather overview | Redesign | Tenki | =K2= | ADR 0013 defers the overview: the initial target exposes no overview route. If later restored, it has provenance and timeout policy, and its absence never withdraws base weather readiness. |
 | KO-11 | Encrypted singleton Akaibu identity | Retire | Koseki | =K2= | Import explicitly consumes or ignores the source row; no steady-state database or log holds its credential. |
 | KO-12 | Pass-through upstream wire shapes | Retire | Application | =K2= | Comparator rejects upstream envelopes, statuses, and errors not declared by target OpenAPI. |
 | KO-13 | Public =akaibu= path segment | Retire | Application | =K2= | Composed routes use =/api/v1/archives=; no ordinary path, header, or Problem value exposes =akaibu=. |
@@ -293,8 +295,9 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
   reconciles source, target, association, merge, and quarantine counts.
 - No public proof or observability label exposes raw tokens, credential material,
   private URLs, article bodies, bookmark descriptions, or unbounded account IDs.
-- The first vertical slice is selected only after this catalog is accepted. Its
-  proposed start remains one account-scoped Akaibu bookmark operation, but catalog
+- The first migrated vertical slice is selected only after this catalog is
+  accepted. Phase 1 is the platform spine and migrates no behavior. The proposed
+  first domain slice remains one account-scoped Akaibu bookmark operation, but catalog
   acceptance—not predecessor implementation order—controls the choice.
 
 * Evidence and follow-up
@@ -303,8 +306,8 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
   configuration, schema, and operational claims in this catalog.
 - =.plans/phase-00-characterization.org= supplies the detailed behavior ledger,
   required failure classes, fixture rules, and source-preservation requirements.
-- ADRs 0001 through 0010 supply the ownership, persistence, identity, lifecycle,
-  OpenAPI, configuration, and tag constraints applied to each row.
-- Phase 1 turns every focused proof into a deliberately failing then passing
-  contract. Workstream 3 records fixture, source-test provenance, and watched
+- ADRs 0001 through 0013 supply the ownership, persistence, identity, lifecycle,
+  OpenAPI, configuration, tag, and Tenki constraints applied to each row.
+- Each implementation phase turns the focused proofs of its behaviors into
+  deliberately failing then passing contracts. Workstream 3 records fixture, source-test provenance, and watched
   failure evidence before a behavior is marked implemented.

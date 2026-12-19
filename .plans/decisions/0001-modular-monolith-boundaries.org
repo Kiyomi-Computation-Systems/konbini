@@ -23,7 +23,7 @@ four domain services in one SBCL process:
 - Akaibu owns bookmarks, bookmark metadata, tags, archives, and bookmark search.
 - Shimbun owns feed sources, subscriptions, articles, feed organization, article
   state, and article search.
-- Tenki owns saved cities, weather preferences, weather retrieval, projections,
+- Tenki owns saved locations, weather preferences, weather retrieval, projections,
   and weather caching.
 
 Konbini is the application shell, not a fifth domain service. It owns the public
@@ -124,7 +124,7 @@ worker independently of a service instance.
 
 A port is an application-level interface used at a boundary. It describes an
 operation in terms of values meaningful to its consumer without exposing HTTP,
-SQLite rows, Mito objects, global variables, or another service's internal
+SQLite rows, ORM objects, global variables, or another service's internal
 packages.
 
 The consumer owns the port contract. The application injects a local or remote
@@ -226,8 +226,11 @@ separate steps.
 
 ** Conceptual service interface
 
-Every service must support the following capabilities, although ADR 0007 will
-choose the exact generic functions, protocols, and lifecycle states:
+Every service must support the following capabilities. This sketch is
+conceptual: ADR 0007 defines the exact operations and lifecycle states, and
+ADRs 0002 and 0003 replace =register-routes= with an immutable, mount-relative
+route manifest that the application composes, so a service never receives its
+public mount.
 
 #+begin_src lisp
 (make-service config dependencies) -> service
@@ -246,7 +249,7 @@ The required semantics are:
 - stop is idempotent and releases owned resources;
 - the application can stop successfully after a partially failed start;
 - health is structured data rather than pre-serialized JSON; and
-- route registration accepts an application-supplied prefix.
+- the application, not the service, applies the public mount (ADR 0003).
 
 ** Request and identity context
 
@@ -256,8 +259,8 @@ need subject or request information.
 
 Services do not depend on the Koseki implementation merely to identify the
 caller. They consume domain-neutral subject and permission values from the
-request context. The exact session, API-key, permission, and remote-trust model is
-deferred to ADR 0004.
+request context. The exact session, API-token, permission, and remote-trust
+model is decided by ADR 0004.
 
 Dynamic bindings may carry non-authoritative logging context within one call, but
 authorization and data scoping must not depend solely on an ambient
@@ -394,7 +397,7 @@ Owns bookmarks, normalized bookmark identity, bookmark metadata, images, tags,
 archive state, bookmark search, import/export behavior, and metadata-fetch work.
 
 It scopes user-owned records by Koseki subject ID. It does not own user passwords,
-API keys, sessions, or account provisioning.
+API tokens, sessions, or account provisioning.
 
 ** Shimbun service
 
@@ -406,8 +409,8 @@ The precise shared-content and subject-owned schema is deferred to ADR 0006.
 
 ** Tenki service
 
-Owns saved cities, weather preferences, OpenWeatherMap integration, projections,
-and caches. It does not own accounts or the application listener.
+Owns saved locations, weather preferences, OpenWeatherMap integration,
+projections, and caches (ADR 0013). It does not own accounts or the application listener.
 
 Whether historical weather is persisted is a product decision outside this ADR.
 
@@ -611,7 +614,7 @@ This ADR deliberately does not settle:
   runtime service registration: ADR 0002.
 - Exact public mount configuration, API paths, wire names, envelopes, errors,
   pagination, identifiers, and version evolution: ADR 0003.
-- Password hashing, API-key shape, sessions, permissions, request-context fields,
+- Password hashing, API-token shape, sessions, permissions, request-context fields,
   and remote identity assertions: ADR 0004.
 - SQLite driver choice, pragmas, pool API, migration format, migration checksums,
   and boot locking: ADR 0005.

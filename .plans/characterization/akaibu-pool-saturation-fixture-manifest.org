@@ -25,12 +25,12 @@ slow probe, and a timed-out pool from a closed one.
 | AKB-POOL-04 | =readiness-under-saturation= | Readiness is unready at 0 ms without adding a waiter or query. |
 | AKB-POOL-05 | =readiness-after-release= | One idle connection is exclusively reserved, probed, restored, and returned. |
 | AKB-POOL-06 | =slow-readiness-probe= | The probe ends at the 25 ms readiness deadline and its connection is not reused uncertainly. |
-| AKB-POOL-07 | =close-wakes-waiter= | Close wakes the waiter as =closed= and a late return disconnects. |
+| AKB-POOL-07 | =close-wakes-waiter= | Close wakes the waiter with =database_pool_closed= and a late return disconnects. |
 
 * Checksum and review
 
 Expected fixture checksum:
-=7067fd42a4b265ff42fef07549df4d049c462bfb61c968e6f6d67c506b82258c=.
+=a534d52a1f9c2a263652cb5e18560de500df9f911d091b08883265ebf87640fb=.
 
 The committed data contains invented labels and times only. Content review and a
 fixture-specific privacy scan are pending until an executable target harness

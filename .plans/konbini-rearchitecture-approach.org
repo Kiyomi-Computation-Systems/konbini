@@ -665,7 +665,8 @@ boundaries without changing domain operations.
 TDD applies at every phase. A test is complete only after its failure has been
 observed for the intended reason. Tests use Parachute; property tests use the
 project-local harness described in =state-machine-verification.org=, which also
-defines how each state model is verified.
+defines how the Akaibu and Shimbun state models are verified. It does not yet
+cover =koseki-account-state-model.org=.
 
 ** Characterization
 
@@ -788,10 +789,10 @@ Exit: namespaced bookmark operations run locally with multi-user isolation.
 
 Purpose: separate weather behavior from the application shell.
 
-- Move cities, weather projections, upstream clients, caching, and configuration.
+- Move weather projections, upstream clients, caching, and configuration.
 - Implement ADR 0013, the Tenki capability decision ADR 0011 required: location
   ownership, uniqueness, geocoding, and API contract.
-- Decide whether any fetched weather data needs persistence.
+- Persist no fetched weather data; the provider cache is in-process (ADR 0013).
 - Do not import legacy city data; report every legacy city as skipped
   (ADR 0011).
 - Remove weather stores and clients from the Konbini application system.

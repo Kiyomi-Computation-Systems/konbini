@@ -9,11 +9,14 @@ Draft execution plan with an initial source inventory.
 
 This document defines the work and evidence required to complete Phase 0. Its
 inventories are based on source inspection at the pinned predecessor commits
-below. The predecessor test suites and database rehearsals have not yet been run
-as part of this phase. A populated plan is not evidence that Phase 0 is complete.
+below. The predecessor test suites have been run and recorded in
+=characterization/predecessor-baselines.org=; the database import rehearsals
+have not yet been run. A populated plan is not evidence that Phase 0 is complete.
 
-Accepted ADRs are working constraints; a proposed ADR may be amended before
-acceptance when characterization evidence requires it.
+ADRs 0001 through 0013 are accepted and are working constraints. This plan was
+written while most of them were open, so a "Required decision" or "Design
+dependency" in the ledgers below records the question as it stood; where an
+accepted ADR has since answered it, the ADR governs.
 
 * Purpose
 
@@ -97,9 +100,9 @@ the item becomes a blocking decision with an owner and due point.
 
 - =.plans/konbini-monolith.org= supplies the original direction.
 - =.plans/konbini-rearchitecture-approach.org= defines the phased approach.
-- ADR 0001 proposes service ownership and modular-monolith boundaries.
-- ADR 0002 proposes the ASDF layout and static runtime composition.
-- ADR 0003 proposes versioned capability namespaces and wire conventions.
+- ADR 0001 decides service ownership and modular-monolith boundaries.
+- ADR 0002 decides the ASDF layout and static runtime composition.
+- ADR 0003 decides versioned capability namespaces and wire conventions.
 - =AGENTS.md= requires a functional core, an imperative shell, 12-factor
   operation, ocicl-only dependency management, and test-driven development.
 
@@ -212,7 +215,11 @@ and the restoring passing run. Temporary mutants never enter a commit.
 
 * Required evidence package
 
-Phase 0 will add the following files as evidence is gathered:
+Phase 0 planned the following files. =provenance.org= and the =tests/= tree do
+not exist yet; the per-behavior contracts, fixture manifests, fixtures,
+=failure-ledger.org=, the import documents, and
+=koseki-account-state-model.org= were added under =characterization/= and are
+not listed here:
 
 #+begin_example
 .plans/
@@ -377,7 +384,7 @@ catalog before Phase 0 exits.
   fake clock and deterministic identifiers.
 - Required proof: normalization aliases cannot create two live rows for one
   account but may exist independently for different accounts.
-- Design dependency: ADR 0006 must decide Shimbun ownership without weakening
+- Design dependency: ADR 0006 decides Shimbun ownership without weakening
   Akaibu's already-account-scoped semantics.
 
 *** Search and metadata (AK-06 through AK-08)
@@ -419,10 +426,11 @@ catalog before Phase 0 exits.
 
 - Evidence: =users= and =api_tokens= tables, token rolling endpoint, authentication
   middleware, and Akaibu-specific error catalog.
-- Redesign reason: accounts, sessions, API keys, and permissions belong to
+- Redesign reason: accounts, sessions, API tokens, and permissions belong to
   Koseki; Akaibu should receive an authenticated request context.
 - Import requirement: preserve stable account identity and bookmark ownership,
-  but do not assume existing token hashes can or should become Koseki API keys.
+  and do not import existing token hashes: ADR 0004 requires credential
+  reissuance.
 - Required proof: a documented account-ID map attaches every Akaibu-owned row to
   one Koseki account or explicitly quarantines it.
 - Retirement proof: no target route, header parser, OpenAPI component, or log key
@@ -464,13 +472,13 @@ catalog before Phase 0 exits.
   tags and categories, list/count operations, and OPML handlers.
 - Redesign reason: the new application is account-aware, but the predecessor
   tables contain no subject on read/star rows and treat organization as global.
-- Required decision: ADR 0006 must define whether feeds/articles are shared
-  content with account subscriptions, or account-owned duplicates.
+- Decided by ADR 0006: sources are private by default or explicitly shared, and
+  subscriptions are subject-owned.
 - Required decision: identify the owner of categories and user-applied tags.
 - Required proof: list, count, mark-read, star, category order, and OPML results
   cannot cross subjects.
 - Required proof: the import policy assigns every legacy global preference to an
-  explicit bootstrap account or records it as unassigned.
+  explicit bootstrap subject or records it as unassigned.
 - Pagination proof: selected list semantics must work with ADR 0003 cursor
   pagination; old offset fields are not preserved.
 
@@ -538,15 +546,15 @@ catalog before Phase 0 exits.
   (zip lookup for a postal code, first direct match for a city name), and stores
   the returned coordinates and canonical name. No match is =404=; a geocoding
   failure is =502=. Callers never supply coordinates.
-- Redesign reason: city rows are global today and must acquire explicit ownership
-  or an explicit shared/public meaning.
+- Redesign reason: city rows are global today. ADR 0013 makes every target
+  location subject-local, and ADR 0011 imports no legacy city.
 - Retained invariant: external weather data is projected into a stable
   application representation rather than passed through blindly.
 - Required proof: units, floating-point URL formatting, missing upstream fields,
   rate limits, stale cache, and partial city failure are deterministic.
-- Required decision: define whether AI-generated overview text is product
-  behavior, optional enrichment, or retired. It may not silently become a core
-  availability dependency.
+- Decided by ADR 0013: the AI-generated overview is not part of the initial
+  target and has no route. A later decision may restore it; it may not silently
+  become a core availability dependency.
 
 *** Retired identity and wire leakage (KO-11 through KO-14)
 
@@ -712,7 +720,7 @@ Target mapping:
 - =/health= and a distinct =/health/ready= remain application-owned.
 - =/api/test= is retired; test-only behavior does not ship as a public route.
 - Feed/article/category/OPML operations move beneath =/api/v1/reader=.
-- City and weather operations move beneath =/api/v1/weather=.
+- Location and weather operations move beneath =/api/v1/weather=.
 - Bookmark/tag/archive operations move beneath =/api/v1/archives=.
 - Identity and credential operations move beneath =/api/v1/accounts=.
 - Internal service names are absent from target paths and client-visible
@@ -983,7 +991,7 @@ Old Konbini owns:
 - a singleton =akaibu_identity= row containing an encrypted upstream token plus
   username, label, and timestamps.
 
-Cities move to Tenki only after ownership and deduplication rules are defined.
+Cities are not imported: ADR 0011 reports every legacy city as skipped.
 The singleton identity row is not a target account store.
 
 ** SQLite operating assumptions
@@ -1103,8 +1111,8 @@ Koseki reconciliation must prove:
 
 - every source user is created, matched, or quarantined;
 - username collisions follow an explicit policy;
-- old token hashes are retired, converted through an approved one-time mechanism,
-  or cause credential reissuance; and
+- old password and token hashes are never imported; each affected user is
+  reported as =credential_reissue_required= (ADR 0004); and
 - the account ID map is complete before dependent Akaibu rows are imported.
 
 Akaibu reconciliation must prove:
@@ -1120,9 +1128,9 @@ Akaibu reconciliation must prove:
 
 ** Shimbun reconciliation
 
-The bootstrap-account policy is a prerequisite. Reconciliation must prove:
+The bootstrap-subject policy is a prerequisite. Reconciliation must prove:
 
-- every global legacy preference is assigned to the bootstrap account,
+- every global legacy preference is assigned to the bootstrap subject,
   transformed into shared content, or quarantined;
 - feeds and articles follow the shared-versus-owned decision consistently;
 - feed/article identity and normalized URLs do not create accidental duplicates;
@@ -1137,7 +1145,9 @@ The bootstrap-account policy is a prerequisite. Reconciliation must prove:
 
 Reconciliation must prove:
 
-- every city row is assigned to an explicit subject or shared collection;
+- every city row is reported as skipped with reason
+  =legacy_city_import_not_selected= and none enters a target database
+  (ADR 0011);
 - coordinates and units retain meaning and precision;
 - duplicates follow a documented equality rule rather than display-name matching;
 - metadata is parsed or quarantined rather than passed through opaquely; and
@@ -1151,7 +1161,7 @@ The singleton old-Konbini credential requires a one-time report even if retired:
 - whether the row exists;
 - whether it refers to the Akaibu snapshot being imported;
 - whether decryption was attempted and under whose authorization;
-- which bootstrap account, if any, it identifies; and
+- which bootstrap subject, if any, it identifies; and
 - confirmation that the credential value and =KONBINI_SECRET_KEY= were not copied
   into a target steady-state database or log.
 
@@ -1428,13 +1438,18 @@ credential forms and identity-specific setting names to ADR 0004.
 
 ** Blocking before data importer implementation
 
-- Bootstrap-account selection and collision policy.
-- Stable identifier policy across Koseki and each service.
-- Shimbun shared-content versus account-owned-content model.
-- Category, tag, read, and star ownership.
-- Archive database ownership and retention invariants.
-- Credential reset versus one-time legacy credential conversion.
-- City ownership and deduplication.
+Each of these is now decided:
+
+- Bootstrap-subject selection and collision policy: ADR 0006 and
+  =characterization/import-ownership-decision-register.org=.
+- Stable identifier policy across Koseki and each service: ADRs 0003 and 0004.
+- Shimbun shared-content versus subject-owned-content model: ADR 0006.
+- Category, tag, read, and star ownership: ADRs 0006 and 0010.
+- Archive database ownership and retention invariants: ADR 0006.
+- Credential reset versus legacy credential conversion: ADR 0004 requires
+  reissuance; nothing is converted.
+- City ownership and deduplication: ADR 0011 imports no city; ADR 0013 decides
+  target locations.
 
 ** May remain deferred after Phase 0
 
@@ -1517,7 +1532,9 @@ Output: =data-import-map.org= and rehearsal evidence.
 2. Review retained operational invariants with deployment evidence.
 3. Review fixture privacy and source provenance.
 4. Confirm all exit checks below.
-5. Choose the Phase 1 vertical slice and write its implementation plan. Every
+5. Write the Phase 1 platform-spine plan and choose the first migrated vertical
+   slice. Phase 1 carries no migrated business logic
+   (=konbini-rearchitecture-approach.org=). Every
    Akaibu or Shimbun slice maps included commands and worker actions to the
    applicable transition IDs in =characterization/akaibu-bookmark-state-model.org=
    or =characterization/shimbun-feed-state-model.org=.
@@ -1555,8 +1572,8 @@ Phase 0 is complete only when all boxes are checked.
 
 ** Architecture and operations
 
-- [ ] ADRs 0001 through 0003 are accepted or amended.
-- [ ] Configuration/secret ownership and tenancy/data ownership ADRs are ready.
+- [X] ADRs 0001 through 0003 are accepted or amended.
+- [X] Configuration/secret ownership and tenancy/data ownership ADRs are ready.
 - [ ] Local and remote seam behavior is distinguished.
 - [ ] Worker, pool, health, readiness, and shutdown invariants are explicit.
 - [ ] Runtime image, writable path, backup, and migration assumptions are recorded.
@@ -1591,9 +1608,12 @@ quarantine the data, or create a decision with an explicit owner.
 
 * Recommended first handoff
 
-If the evidence confirms the provisional matrix, Phase 1 should begin with a thin
-application composition root plus one account-scoped Akaibu bookmark operation.
-That slice exercises the hardest cross-cutting contracts early:
+Phase 1 is the platform spine: two minimal services composed, started,
+health-checked, and stopped, with no migrated business logic. If the evidence
+confirms the provisional matrix, the first migrated domain slice should be one
+account-scoped Akaibu bookmark operation, opening Phase 4 once Phases 2 and 3
+supply the front door and the Koseki request context. That slice exercises the
+hardest cross-cutting contracts together:
 
 - Koseki request context without cross-database foreign keys;
 - application-owned =/api/v1/archives= mounting without exposing =akaibu=;

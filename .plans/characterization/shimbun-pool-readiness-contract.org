@@ -21,8 +21,9 @@ still in a transaction. The scheduler and retention worker use their own
 dedicated connection and never consume a request-pool slot.
 
 If all request connections are leased, ordinary work waits only to its request
-checkout deadline and then returns ADR 0003 temporary-unavailability Problem
-Details with the stable safe code =database_pool_exhausted=. It does not grow
+checkout deadline and then signals =database-pool-exhausted=, which maps to the
+ADR 0003 =503= Problem Details code =service_unavailable=; the response exposes
+no internal condition name. It does not grow
 the pool, spin, leak waiters, or repurpose a worker connection. A connection
 condition/invariant failure evicts that lease, records a safe pool reason, and
 cannot re-enter the idle pool. Startup failure after a partial pool open closes
@@ -58,7 +59,7 @@ observes worker/pool separation. All values are fake-clock labels.
 |-------------+--------------------|
 | SHB-POOL-01 | Request checkout/return is bounded and exception-safe. |
 | SHB-POOL-02 | Scheduler work never leases a request-pool slot. |
-| SHB-POOL-03 | Saturated request gets =database_pool_exhausted= at its own deadline. |
+| SHB-POOL-03 | Saturated request gets =503= =service_unavailable= at its own deadline. |
 | SHB-POOL-04 | Saturated readiness fails within readiness budget with zero ordinary waiter/query effects; liveness remains pool-free. |
 | SHB-POOL-05 | Broken/partial resources are evicted/closed only by their owning instance. |
 

@@ -11,7 +11,7 @@ evolved archive table recorded in =schema-inventory.tsv=. It is a target
 import design, not an executable migration, a permission to open production
 databases, or a decision to cut over any predecessor.
 
-The map applies accepted ADRs 0004 through 0011 and the Workstream 3 contracts.
+The map applies accepted ADRs 0004 through 0013 and the Workstream 3 contracts.
 =import-ownership-decision-register.org= separates accepted import policy from
 the explicit administrator inputs required for a selected source snapshot. An
 import may not run while a required account-resolution, bootstrap, or sharing

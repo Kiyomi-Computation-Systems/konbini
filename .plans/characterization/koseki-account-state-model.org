@@ -12,8 +12,8 @@ ADR 0004 remains authoritative for credential forms, password policy, sessions,
 API tokens, CSRF, permissions, and request-context content. ADR 0012 selects the
 account, credential, verifier-key, and deletion lifecycles composed here.
 
-Implementation may not begin until ADR 0012 and this model are accepted with the
-Phase 3 TDD plan. A later implementation slice must cite the transition IDs below
+ADR 0012 is accepted. Implementation may not begin until this model is accepted
+with the Phase 3 TDD plan. A later implementation slice must cite the transition IDs below
 and name the first failing test for every transition it introduces.
 
 * Purpose
@@ -698,7 +698,7 @@ and durable-invariant evidence for this model.
 
 Before Koseki account, credential, or deletion-worker implementation:
 
-1. ADR 0012 and the Accounts capability contract are accepted.
+1. The Accounts capability contract is accepted (ADR 0012 already is).
 2. The implementation plan selects a vertical slice of transition IDs and names
    its first failing tests and intentional defects.
 3. Schema design proves login uniqueness, account/credential revisions,

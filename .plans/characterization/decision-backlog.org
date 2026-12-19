@@ -5,8 +5,10 @@
 
 * Status
 
-Active. This is the first Workstream 2 artifact. It records unresolved decisions
-and their dependencies; it is not itself an acceptance of any proposed ADR.
+Closed as of 2026-12-19: every decision recorded here is an accepted ADR. This
+is the first Workstream 2 artifact. It records the decisions Phase 0 required,
+their dependencies, and what each blocked; it is not itself an acceptance of
+any ADR. The entries below keep the questions as they were asked.
 
 * Purpose
 
@@ -27,7 +29,7 @@ therefore reserved as ADR 0009 and is authored first.
 
 | Record | Stable subject | Authoring order | Status |
 |--------+----------------+-----------------+--------|
-| ADR 0004 | Koseki identity, credentials, sessions, API keys, CSRF, permissions, and internal trust | 2 | Accepted |
+| ADR 0004 | Koseki identity, credentials, sessions, API tokens, CSRF, permissions, and internal trust | 2 | Accepted |
 | ADR 0005 | SQLite driver, pool, pragmas, migration format, checksums, and boot locking | 3 | Accepted |
 | ADR 0006 | Shimbun shared content, subscriptions, subject ownership, private feeds, FTS, and retention data | 4 | Accepted |
 | ADR 0007 | Service lifecycle, worker supervision, health, readiness, and shutdown aggregation | 5 | Accepted |
@@ -40,7 +42,7 @@ therefore reserved as ADR 0009 and is authored first.
 
 ADR 0009 decides generic configuration mechanics and the ownership of secret
 *references*, not identity protocols. ADR 0004 still decides Koseki's credential
-forms, session/API-key/CSRF policies, permissions, remote identity assertions,
+forms, session/API-token/CSRF policies, permissions, remote identity assertions,
 and the final names of identity-specific settings. ADR 0009 must leave those
 identity values typed but unresolved rather than preempting ADR 0004.
 
@@ -68,7 +70,7 @@ identity values typed but unresolved rather than preempting ADR 0004.
 
 - Evidence: Akaibu =users= and =api_tokens= rows in =schema-inventory.tsv=;
   Old Konbini's singleton =akaibu_identity= row; ADRs 0001 and 0003.
-- Question: what subject, credential, session, API-key, permission, CSRF, and
+- Question: what subject, credential, session, API-token, permission, CSRF, and
   remote-trust model establishes the request context before any capability runs?
 - Blocks: public HTTP shell, account-scoped behavior catalog rows, and legacy
   credential conversion policy.

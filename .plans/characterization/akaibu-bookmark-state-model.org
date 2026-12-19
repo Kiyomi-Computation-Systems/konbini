@@ -10,7 +10,7 @@ metadata-fetch, enrichment, search, and API contracts remain authoritative for
 their individual concerns. This document composes them into one executable model
 and selects a distinct durable operation for every metadata refresh.
 
-Implementation may not begin until this model is reviewed with the Phase 1 TDD
+Implementation may not begin until this model is reviewed with the Phase 4 TDD
 plan. A later implementation plan must cite the transition IDs below and name
 the first failing test for every transition in its slice.
 
@@ -302,7 +302,7 @@ slice's designated characterization defect and command are also recorded in
 
 Before repository or worker implementation begins:
 
-1. The Phase 1 TDD plan selects a vertical slice of transition IDs and names
+1. The Phase 4 TDD plan selects a vertical slice of transition IDs and names
    the first failing test for each.
 2. The schema design demonstrates the live-key, one-active-refresh, revision,
    logical-change, and conditional-lease invariants without cross-service keys.

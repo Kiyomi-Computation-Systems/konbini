@@ -122,8 +122,11 @@ service transaction. If it has the existing canonical name, it is a no-op. If
 the target name is unused in that same scope, the resource keeps its local ID and
 changes name. If the target already exists, the operation atomically moves and
 deduplicates its local associations to the target, removes the former local
-resource, and reports the surviving local ID. It has the ETag precondition and
-conflict behavior required by ADR 0003. It cannot rename a second subject's tag.
+resource, and reports the surviving local ID. Every organization-tag resource
+therefore carries a revision, which advances when the resource is renamed or
+when another resource is merged into it. Rename and deletion require =If-Match=
+against the ETag derived from it and have the conflict behavior required by ADR
+0003. It cannot rename a second subject's tag.
 
 Source and system tags are not mutable through a generic tag endpoint. Ingestion
 may replace a source record's metadata transactionally according to source

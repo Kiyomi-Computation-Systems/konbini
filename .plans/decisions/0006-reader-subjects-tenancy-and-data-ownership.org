@@ -89,8 +89,9 @@ subscription removed follows the same retention path.
 
 An article is visible to a subject only when it belongs to an enabled subscription
 of that subject, or when the subject has a surviving star pointing to its retained
-archive entry. Creating or changing read/star state requires an enabled
-subscription. Listing, counts, filters, article detail, full-text search,
+archive entry. Marking read or unread, or adding a star, requires an enabled
+subscription. Removing a star requires only that the request subject owns it, so
+a star that outlived its subscription can still be cleared. Listing, counts, filters, article detail, full-text search,
 categories, and OPML all start from the subject's subscriptions or personal
 state; they never start from the global source or article table.
 
@@ -122,7 +123,10 @@ Shimbun's retention archive is a migrated part of its one service database, not
 a separate unversioned SQLite file. An archived article retains the same Shimbun
 article identifier, source identifier, identity inputs, provenance, and content
 digest. Its active full-text payload and index may be removed only after an
-archive payload exists and its digest is verified in one Shimbun transaction.
+archive payload exists and its digest is verified. Archive write and
+verification are separate checkpointed steps, so no write transaction holds the
+database for a whole batch. The final purge step rechecks the pinned revision
+and digest and removes the active payload and index in one Shimbun transaction.
 Thus a crash leaves the active payload, a verified archive payload, or a
 transaction rollback; it never leaves neither.
 
@@ -183,7 +187,7 @@ one database per service policy.
 The Phase 00 characterization calls out the required choice directly: retain
 feed ingestion and article parsing while redesigning lists/counts, read/star
 state, categories, tags, OPML, and retention. Its import contract requires an
-explicit bootstrap account or unassigned disposition, and reconciliation of the
+explicit bootstrap subject or unassigned disposition, and reconciliation of the
 active plus archived article graph. ADR 0001 assigns Shimbun the whole reader
 domain. ADR 0003 fixes UUIDv7 resource IDs, cursors, and non-leaking =404=
 semantics. ADR 0004 supplies the opaque request subject; ADR 0005 fixes the
@@ -289,7 +293,8 @@ Implementation is complete only after watched-failure demonstrations establish:
   one enabled subscription exists; private sources never share either state.
 - [ ] Removing a subscription stops normal visibility and category/tag links for
   that subject without deleting another subject's subscription or state; an
-  existing star remains readable only through the subject's retained archive.
+  existing star remains readable only through the subject's retained archive
+  and can still be removed by that subject.
 - [ ] Subject organization tags and categories cannot reference another subject's
   subscription, tag, or category; reordering one subject's categories leaves a
   second subject's order unchanged.
@@ -315,11 +320,11 @@ Implementation is complete only after watched-failure demonstrations establish:
   active and retention-archive tables, including subject-less read/star state and
   the archive's separate unversioned evolution.
 - =.plans/phase-00-characterization.org= records the subject-scoping, archive
-  crash, source-preserving import, bootstrap-account, and reconciliation gates
+  crash, source-preserving import, bootstrap-subject, and reconciliation gates
   on which this record relies.
 - ADR 0007 must select the worker supervision, schedule, readiness, and shutdown
   behavior for the source fetcher and retention process defined here.
 - ADR 0008 must publish the target reader operations, visibility rules, tag
   classes, archive views, and subject-scoped OpenAPI schemas.
-- Phase 1 must translate every acceptance criterion into a watched failure before
+- The Shimbun implementation plan must translate every acceptance criterion into a watched failure before
   a local Shimbun vertical slice is made production-capable.

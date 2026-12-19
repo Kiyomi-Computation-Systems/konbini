@@ -55,14 +55,16 @@ pool-observation(pool, now) -> safe observation
 =with-akaibu-request-connection= waits only until its request deadline. On an
 open but fully leased pool it signals the stable persistence condition
 =database-pool-exhausted= with reason =timeout=. On a closed/draining pool it
-signals the same condition with reason =closed= without waiting. Its
-implementation may use a Lisp condition class named =database-pool-exhausted=;
-the underscore form is the stable condition code used in reports and tests.
+signals the distinct condition =database-pool-closed= without waiting, as ADR
+0005 requires. Both map to the same =503 service_unavailable= response; they
+differ for readiness aggregation and logs. The Lisp condition classes are named
+=database-pool-exhausted= and =database-pool-closed=; the underscore forms are
+the stable condition codes used in reports and tests.
 
 The lexical wrapper returns a connection exactly once with =unwind-protect=.
 When the pool closes while a connection is leased, a later return closes that
 connection rather than placing it back into the pool. Pool close wakes waiting
-checkouts so each receives =database-pool-exhausted/closed= immediately. It
+checkouts so each receives =database-pool-closed= immediately. It
 never closes a connection beneath an admitted request; lifecycle drain and stop
 ordering remain governed by ADR 0007.
 
@@ -148,7 +150,7 @@ listener, URL, credential, predecessor row, thread, or wall-clock sleep.
 | AKB-POOL-04 | Service and application health | With no idle connection, readiness returns =pool_saturated= without creating a pool waiter or query; application readiness returns its fixed =503= body within the shared deadline. |
 | AKB-POOL-05 | Service health | When an idle connection exists, readiness atomically reserves it, runs the bounded schema-presence probe, restores its connection state, and returns it once. |
 | AKB-POOL-06 | Service health | A probe that exceeds the smaller service/application deadline returns =database_readiness_timeout=; its connection is interrupted or discarded and never reused uncertainly. |
-| AKB-POOL-07 | Pool and lifecycle integration | Closing the pool wakes a waiting request as =closed=, and a request that returns after close disconnects rather than reinserts its connection. |
+| AKB-POOL-07 | Pool and lifecycle integration | Closing the pool wakes a waiting request with =database-pool-closed=, and a request that returns after close disconnects rather than reinserts its connection. |
 
 The tests use barriers and the fake monotonic clock. They assert the exact
 selected deadline and event order rather than an unreliable wall-clock

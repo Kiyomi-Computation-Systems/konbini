@@ -192,8 +192,8 @@ GET  /api/v1/archives/bookmarks/{bookmark_id}
 GET  /api/v1/archives/tags
 GET  /api/v1/reader/feeds
 GET  /api/v1/reader/articles
-GET  /api/v1/weather/cities
-GET  /api/v1/weather/cities/{city_id}/forecast
+GET  /api/v1/weather/locations
+GET  /api/v1/weather/locations/{location_id}/forecast
 #+end_example
 
 These examples establish composition and naming, not the complete initial
@@ -203,8 +203,8 @@ resource inventory. Capability OpenAPI fragments will decide the endpoint set.
 
 The application configuration supplies one mount per enabled capability. It may
 retain the profile default or replace it with another canonical path below the
-same API version root. Environment-variable spelling and configuration-file
-syntax are deferred to the platform configuration plan.
+same API version root. ADR 0009 decides the environment-variable spelling and
+configuration mechanics.
 
 Mount configuration changes public addresses. It is supported so deployments
 can choose product terminology and implementations can be replaced, but it is
@@ -341,7 +341,7 @@ functions.
 #+begin_example
 /api/v1/archives/bookmarks
 /api/v1/reader/feed-categories
-/api/v1/accounts/api-keys
+/api/v1/accounts/api-tokens
 #+end_example
 
 Identifiers occupy their own segment. A mutable human name is not used as the
@@ -391,7 +391,8 @@ Common conventions are:
 - booleans are the lowercase strings =true= and =false=;
 - timestamps use the timestamp rules below;
 - a repeated parameter represents multiple filter values, for example
-  =tag=one&tag=two=;
+  =tag=organization/one&tag=organization/two= (ADR 0010 requires the typed
+  =kind/name= form for tags);
 - each operation documents whether repeated filters use AND or OR semantics;
 - comma-separated pseudo-arrays are not used;
 - empty and missing values are distinct and validated explicitly;
@@ -574,7 +575,7 @@ failure_count
 #+end_example
 
 String enum values also use lowercase =snake_case=. Acronyms are treated as
-words: =api_key=, =opml_import=, and =html_content=.
+words: =api_token=, =opml_import=, and =html_content=.
 
 Public serialization does not depend on a Common Lisp symbol's package, print
 case, keyword syntax, or a database column name. Adapters map explicitly between
@@ -919,7 +920,7 @@ unauthenticated and return only coarse information.
 Credentials are carried in headers or secure cookies selected by ADR 0004. They
 never appear in paths or query parameters. A =401= response includes the
 appropriate =WWW-Authenticate= challenge without disclosing whether a username,
-session, or API key exists.
+session, or API token exists.
 
 Authentication happens before a capability handler receives a request context.
 Authorization remains operation-specific and subject-scoped. The exact Koseki
@@ -1012,7 +1013,7 @@ At application build or boot, composition applies the configured mount table and
 combines only enabled providers. The served or generated complete document uses
 the actual canonical paths for that deployment.
 
-ADR 0008 will settle fragment format, component namespacing, generation timing,
+ADR 0008 settles fragment format, component namespacing, generation timing,
 served-document location, and route/spec comparison tooling. It may strengthen
 the mechanism but must preserve these ADR 0003 invariants:
 
@@ -1283,7 +1284,7 @@ The following statements record this decision's acceptance conditions:
 This ADR deliberately does not settle:
 
 - the complete resource and operation inventory for any capability;
-- password, browser session, API-key, CSRF, permission, and remote identity
+- password, browser session, API-token, CSRF, permission, and remote identity
   protocols: ADR 0004;
 - persistence representation for resource revisions, idempotency records, and
   UUID import mappings: service schema and ADRs 0005-0006;

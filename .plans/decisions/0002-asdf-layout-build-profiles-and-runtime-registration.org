@@ -495,8 +495,8 @@ A conceptual definition is:
          ...)))
 #+end_src
 
-This form is illustrative. ADR 0007 will choose the precise lifecycle protocol,
-and ADR 0003 will decide how capability mounts bind to route providers. The
+This form is illustrative. ADR 0007 chooses the precise lifecycle protocol,
+and ADR 0003 decides how capability mounts bind to route providers. The
 required property is an explicit, deterministic profile value rather than
 self-registration performed while systems load.
 
@@ -579,8 +579,8 @@ A disabled service is not partially alive. The application does not:
 - include it among required readiness dependencies.
 
 Administrative diagnostics may report that a compiled-in service is disabled,
-but ordinary public routes for it do not exist. ADR 0003 will decide the exact
-wire response when a disabled capability has no route.
+but ordinary public routes for it do not exist. ADR 0003 decides the wire
+response when a disabled capability has no route: =404=.
 
 ** Instance-local registration
 
@@ -878,8 +878,9 @@ This ADR deliberately does not settle:
 
 - public capability names, mount sources, normalization, aliases, API version
   rules, or disabled-route responses: ADR 0003;
-- Koseki credentials, sessions, permissions, environment-variable vocabulary,
-  and internal identity assertions: ADR 0004;
+- Koseki credentials, sessions, permissions, and internal identity assertions:
+  ADR 0004;
+- environment-variable vocabulary and configuration mechanics: ADR 0009;
 - SQLite driver, pool implementation, pragmas, migrations, and boot locking:
   ADR 0005;
 - exact lifecycle generic functions, state transitions, startup dependency

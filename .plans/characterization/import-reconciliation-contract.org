@@ -32,12 +32,12 @@ row keys are not part of this report.
     {
       "class": "akaibu.bookmark",
       "observed": 12,
-      "created": 8,
+      "created": 10,
       "matched": 0,
-      "merged": 1,
+      "merged": 0,
       "skipped": 0,
       "quarantined": 2,
-      "rejected": 1,
+      "rejected": 0,
       "reasons": {"live_bookmark_url_conflict": 2}
     }
   ],

@@ -36,7 +36,7 @@ OpenAPI security definitions.
 * Representation boundary
 
 Successful JSON responses contain their named resource or operation result
-directly. Cursor collections use ADR 0003's named =items=/=next_cursor= page
+directly. Cursor collections use ADR 0003's ={items, page: {limit, next_cursor}}= page
 schema. Errors with a body use RFC 9457 Problem Details and
 =application/problem+json=. No public success or error response receives a
 universal predecessor wrapper such as:
