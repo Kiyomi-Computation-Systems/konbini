@@ -11,7 +11,9 @@ Docker container.
   (weather). Shared code lives in small libraries. Services never reach
   into each other's source.
 - Overview: `.plans/konbini-monolith.org` and
-  `.plans/konbini-rearchitecture-approach.org`.
+  `.plans/konbini-rearchitecture-approach.org`. These are early
+  documents; where an accepted decision record disagrees with them, the
+  decision record wins.
 - The decision records in `.plans/decisions` are binding. Read the
   relevant ones before planning or changing a system. If this file and a
   decision record disagree, stop and ask.
@@ -38,13 +40,14 @@ must be once the first implementation phase creates them.
   - **Build vs. run:** a build profile decides which services are
     compiled into the binary; the environment decides which are enabled
     (ADR 0002). Never read the environment at compile or load time: the
-    value would be baked into the binary.
+    value would be baked into the binary. Test code is exempt.
   - **Lifecycle:** the application serves `/health` and `/health/ready`
     and shuts down within a bounded time on SIGTERM (ADR 0007).
-  - **Logs:** structured JSON, one event per line, to stdout. Never
-    write log files.
-  - **State:** the process keeps no local state except SQLite files
-    under a configured data path.
+  - **Logs:** structured JSON, one event per line, to standard output
+    or standard error. Never write log files.
+  - **State:** the process keeps no local state except each service's
+    SQLite database at its configured path and temporary backup
+    destinations (ADR 0005).
 
 ### Layout & process
 
@@ -76,12 +79,15 @@ must be once the first implementation phase creates them.
   from a Parachute test: `(true (check-property name generator
   predicate))`. Do not add a property-testing library.
 - Property seeds are fixed by default; `KONBINI_PROPERTY_SEED` overrides
-  them. A failure must print its seed, case number and shrunk input.
+  them. It is read only by test code and is not an application
+  configuration key. A failure must print its seed, case number and
+  shrunk input.
 
 ### Guix development container
 
-The container supplies the toolchain (SBCL, ocicl, native libraries)
-only. Lisp libraries still come only from `ocicl.csv` (ADR 0002).
+The container supplies SBCL and native libraries only. ocicl is built
+into the repository by `make ocicl`, and Lisp libraries come only from
+`ocicl.csv` (ADR 0002).
 
 - **On a Guix host, run every build and test through
   `scripts/guix-env`**, e.g. `scripts/guix-env make test`. Batch
@@ -110,6 +116,8 @@ only. Lisp libraries still come only from `ocicl.csv` (ADR 0002).
   - Trivia: pattern matching
   - cl-transducers: single-pass collection pipelines
   - Parachute: tests only
+- A library named in an accepted decision record is also approved (for
+  example `cl-sqlite` in ADR 0005).
 - Ask before adding any other dependency. FSet is the agreed choice if
   the core later needs persistent maps or sets.
 
@@ -140,7 +148,11 @@ Everything not mentioned here follows the guides.
 - **Predicates end in `?`**, not `p` / `-p`. This applies to names we
   define; standard and library functions keep their names (`null`,
   `endp`, `zerop`).
-- **Functions whose main purpose is a side effect end in `!`.**
+- **Functions whose main purpose is a side effect end in `!`.** This
+  includes the ADR 0007 lifecycle operations, for example
+  `start-service!`, `drain-service!` and `stop-service!`.
+- **Boolean keyword arguments and slots end in `?`** as well, for
+  example `:required?`.
 - **A `%` prefix** marks a low-level function with preconditions the
   caller must uphold.
 

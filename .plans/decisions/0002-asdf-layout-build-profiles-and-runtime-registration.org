@@ -483,13 +483,13 @@ A conceptual definition is:
    :id :full
    :services
    (list (make-service-spec :id :koseki
-                            :required-p t
-                            :default-enabled-p t
+                            :required? t
+                            :default-enabled? t
                             :constructor #'make-koseki-service
                             :route-provider #'make-koseki-routes)
          (make-service-spec :id :akaibu
-                            :required-p nil
-                            :default-enabled-p t
+                            :required? nil
+                            :default-enabled? t
                             :constructor #'make-akaibu-service
                             :route-provider #'make-akaibu-routes)
          ...)))
