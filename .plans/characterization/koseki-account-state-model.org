@@ -5,7 +5,8 @@
 
 * Status
 
-Draft implementation-handoff contract, dependent on acceptance of ADR 0012.
+Draft implementation-handoff contract. ADR 0012, on which it depends, was
+accepted on 2026-12-19.
 
 ADR 0004 remains authoritative for credential forms, password policy, sessions,
 API tokens, CSRF, permissions, and request-context content. ADR 0012 selects the
@@ -47,7 +48,7 @@ This model composes:
 - ADR 0005 for Koseki-owned SQLite transactions and migrations;
 - ADR 0007 for Koseki request-edge lifecycle criticality;
 - ADR 0009 for restart-only secret-reference configuration;
-- proposed ADR 0012 for account, credential, and deletion lifecycle; and
+- ADR 0012 for account, credential, and deletion lifecycle; and
 - the Koseki/Akaibu identity-import contract for legacy credential exclusion.
 
 ADR 0012's one-time secret rule specifically narrows ADR 0003's exact response

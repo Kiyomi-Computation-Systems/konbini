@@ -5,7 +5,7 @@
 
 * Status
 
-Proposed.
+Accepted on 2026-12-19.
 
 This record is the Tenki capability decision that ADR 0011 requires before
 Tenki city CRUD or persistence is implemented. It decides location ownership,
@@ -267,8 +267,8 @@ transaction:
   subject identifier, with no location data.
 
 A replay returns the same success from the receipt. The provider cache is left
-alone: it holds no subject data. Until ADR 0012 is accepted, this section states
-Tenki's cleanup semantics; the coordinator contract remains ADR 0012's.
+alone: it holds no subject data. This section states Tenki's cleanup
+semantics; the coordinator contract is ADR 0012's.
 
 * Context
 

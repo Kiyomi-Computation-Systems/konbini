@@ -14,8 +14,8 @@ ADRs 0001 through 0010 are accepted. A later amendment revises the affected row
 and proof; it does not restore an =Open= disposition.
 
 Amended on 2026-12-19: KO-08 now records that the predecessor creates and
-updates every city by geocoding. The disposition is unchanged. Proposed
-ADR 0013 defines the target contract.
+updates every city by geocoding. The disposition is unchanged. ADR 0013
+defines the target contract.
 
 * Purpose and reading rules
 
