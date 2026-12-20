@@ -1,0 +1,140 @@
+#!/bin/sh
+# `make doctor`: verify the local tools before anything is built.
+#
+#   SBCL_VERSION=2.6.4 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
+#   sh scripts/doctor.sh sqlite-version-ok VERSION    (exit 0 or 1; for tests)
+#
+# It checks that SBCL is the pinned version, that ocicl is the pinned
+# release, that SBCL can load SQLite and libargon2 by the names CFFI asks
+# for, that SQLite is a release ADR 0005 accepts, and that every library in
+# ocicl.csv has been restored. Every check runs; each failure names its
+# check and what to do, and the exit status is non-zero if any failed.
+set -u
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+
+# sqlite_version_ok VERSION: true when VERSION, as sqlite3_libversion
+# reports it, contains the WAL-reset fix (ADR 0005): 3.51.3 or newer, or
+# the backports 3.50.7 and later in 3.50, and 3.44.6 and later in 3.44.
+sqlite_version_ok() {
+  case $1 in
+    *[!0-9.]*|''|.*|*.|*..*) return 1 ;;
+  esac
+  old_ifs=$IFS
+  IFS=.
+  # shellcheck disable=SC2086
+  set -- $1
+  IFS=$old_ifs
+  [ $# -ge 3 ] || return 1
+  major=$1 minor=$2 patch=$3
+  [ "$major" -eq 3 ] || { [ "$major" -gt 3 ]; return; }
+  if [ "$minor" -gt 51 ]; then return 0; fi
+  case $minor in
+    51) [ "$patch" -ge 3 ] ;;
+    50) [ "$patch" -ge 7 ] ;;
+    44) [ "$patch" -ge 6 ] ;;
+    *)  return 1 ;;
+  esac
+}
+
+if [ "${1:-}" = sqlite-version-ok ]; then
+  sqlite_version_ok "${2:-}"
+  exit $?
+fi
+
+: "${SBCL_VERSION:?SBCL_VERSION unset: run through make doctor}"
+: "${OCICL_TAG:?OCICL_TAG unset: run through make doctor}"
+
+cd "$root" || exit 2
+fail=0
+ok()  { echo "doctor: ok $*"; }
+bad() { echo "doctor: FAILED $*" >&2; fail=1; }
+
+sealed() { scripts/sbcl-sealed.sh --non-interactive "$@" </dev/null 2>/dev/null; }
+
+# load_library NAME...: print the first of the NAMEs that the sealed SBCL
+# can load as a shared object; false when it can load none.
+load_library() {
+  for name in "$@"; do
+    if DOCTOR_LIBRARY=$name sealed \
+         --eval '(sb-alien:load-shared-object (posix-getenv "DOCTOR_LIBRARY"))' >/dev/null; then
+      printf '%s\n' "$name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# 1. SBCL is the pinned version.
+got=$("${SBCL:-sbcl}" --version 2>/dev/null)
+if [ "$got" = "SBCL $SBCL_VERSION" ]; then
+  ok "sbcl-version ($got)"
+else
+  bad "sbcl-version: found '${got:-no sbcl}', pinned 'SBCL $SBCL_VERSION' (on a Guix host: scripts/guix-env make doctor)"
+fi
+
+# 2. ocicl is the pinned release.
+if command -v ocicl >/dev/null 2>&1; then
+  got=$(ocicl version </dev/null 2>/dev/null | sed -n 's/^ocicl version: *//p')
+  if [ "$got" = "$OCICL_TAG" ]; then
+    ok "ocicl-version ($got)"
+  else
+    bad "ocicl-version: ocicl reports '${got:-nothing}', pinned $OCICL_TAG"
+  fi
+else
+  bad "ocicl-version: no ocicl on PATH (in the container: make ocicl)"
+fi
+
+# 3. SQLite loads by a name cl-sqlite asks CFFI for, and is a release with
+# the WAL-reset fix. The version comes from the loaded library, not from
+# the sqlite3 executable.
+if library=$(load_library libsqlite3.so.0 libsqlite3.so); then
+  version=$(DOCTOR_LIBRARY=$library sealed \
+    --eval '(sb-alien:load-shared-object (posix-getenv "DOCTOR_LIBRARY"))' \
+    --eval '(princ (sb-alien:alien-funcall (sb-alien:extern-alien "sqlite3_libversion" (function sb-alien:c-string))))')
+  if sqlite_version_ok "$version"; then
+    ok "sqlite ($library, $version)"
+  else
+    bad "sqlite: $library is version '${version:-unknown}'; ADR 0005 needs 3.51.3 or newer, 3.50.7+ or 3.44.6+"
+  fi
+else
+  bad "sqlite: SBCL cannot load libsqlite3.so.0 or libsqlite3.so"
+fi
+
+# 4. libargon2 loads and has the two functions Koseki's binding wraps
+# (ADR 0015).
+if library=$(load_library libargon2.so.1 libargon2.so); then
+  found=$(DOCTOR_LIBRARY=$library sealed \
+    --eval '(sb-alien:load-shared-object (posix-getenv "DOCTOR_LIBRARY"))' \
+    --eval '(princ (if (and (sb-sys:find-foreign-symbol-address "argon2id_hash_encoded") (sb-sys:find-foreign-symbol-address "argon2id_verify")) "both" "missing"))')
+  if [ "$found" = both ]; then
+    ok "argon2 ($library, argon2id_hash_encoded and argon2id_verify)"
+  else
+    bad "argon2: $library lacks argon2id_hash_encoded or argon2id_verify"
+  fi
+else
+  bad "argon2: SBCL cannot load libargon2.so.1 or libargon2.so"
+fi
+
+# 5. Every library pinned in ocicl.csv has been restored into ocicl/.
+if [ -f ocicl.csv ]; then
+  missing=$(awk -F', *' 'NF >= 3 { print $3 }' ocicl.csv | while IFS= read -r asd; do
+    [ -f "ocicl/$asd" ] || printf '%s\n' "$asd"
+  done)
+  total=$(awk -F', *' 'NF >= 3' ocicl.csv | wc -l | tr -d ' ')
+  if [ "$total" -eq 0 ]; then
+    bad "deps: ocicl.csv pins nothing"
+  elif [ -z "$missing" ]; then
+    ok "deps ($total systems restored from ocicl.csv)"
+  else
+    count=$(printf '%s\n' "$missing" | wc -l | tr -d ' ')
+    bad "deps: $count of $total systems in ocicl.csv are not in ocicl/, first $(printf '%s\n' "$missing" | head -n 1) (run make deps)"
+  fi
+else
+  bad "deps: no ocicl.csv"
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "doctor: ALL CHECKS PASSED"
+fi
+exit "$fail"

@@ -1,0 +1,46 @@
+(defsystem "konbini.lib.test-support"
+  :description "Test support for every Konbini system: the property-test
+harness, the test runner behind `make test`, and the structural checks behind
+`make lint` and `make verify-sealed`. Test code: no application, service or
+other library system depends on it outside a /tests or /conformance system."
+  :license "BSD-3-Clause"
+  :depends-on ("alexandria" "parachute" "serapeum" "trivia")
+  :pathname "src/"
+  :serial t
+  :components ((:file "package")
+               (:file "property")
+               (:file "runner")
+               (:file "loop-lint")
+               (:file "seal"))
+  :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
+
+(defsystem "konbini.lib.test-support/tests"
+  :description "The tests of konbini.lib.test-support, and the deep-recursion
+tests that fail the build if the compiler policy stops merging tail calls."
+  :license "BSD-3-Clause"
+  :depends-on ("alexandria" "konbini.lib.test-support" "parachute" "serapeum"
+               (:require "sb-cltl2"))
+  :pathname "tests/"
+  :serial t
+  :components ((:file "package")
+               (:file "property-tests")
+               (:file "planted")
+               (:file "runner-tests")
+               (:file "loop-lint-tests")
+               (:file "seal-tests")
+               (:file "tail-call-tests"))
+  :perform (test-op (operation component)
+             (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
+                               "KONBINI.LIB.TEST-SUPPORT.TESTS")))
+
+(defsystem "konbini.lib.test-support/failing-fixture"
+  :description "A system whose test operation always fails. It is in no
+aggregate. scripts/tests/check-test-fails.sh requires `make test-system` to
+fail on it, which proves that a failing test fails the command."
+  :license "BSD-3-Clause"
+  :depends-on ("konbini.lib.test-support" "parachute")
+  :pathname "tests/"
+  :components ((:file "failing-fixture"))
+  :perform (test-op (operation component)
+             (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
+                               "KONBINI.LIB.TEST-SUPPORT.FAILING-FIXTURE.TESTS")))

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Refuse a value that is not a plain name, before a Makefile recipe uses it.
+#
+#   sh scripts/checked-name.sh system VALUE   a konbini.* ASDF system name
+#   sh scripts/checked-name.sh spike VALUE    a directory name under spikes/
+#
+# Exit 0 when VALUE is acceptable; otherwise print why and exit 2. The whole
+# value is matched, a newline included: `case` does not work line by line.
+set -u
+
+kind=${1:-}
+value=${2:-}
+
+refuse() {
+  printf '%s\n' "$1" >&2
+  exit 2
+}
+
+case $kind in
+  system)
+    # Lower-case letters, digits, dots and hyphens after konbini., with at
+    # most one slash-qualified facet. TEST-COMMAND! applies the same rule.
+    case $value in
+      konbini.*) ;;
+      *) refuse "test-system: SYSTEM must name a konbini.* system (make test-system SYSTEM=konbini.lib.test-support)" ;;
+    esac
+    case $value in
+      *[!a-z0-9./-]*|*/*/*|*/|konbini./*)
+        refuse "test-system: SYSTEM may hold only lower-case letters, digits, dots, hyphens and one slash" ;;
+    esac
+    ;;
+  spike)
+    case $value in
+      ''|-*|*[!a-z0-9-]*)
+        refuse "spike: NAME must be a spike's directory name: lower-case letters, digits and hyphens (make spike NAME=platform-facts)" ;;
+    esac
+    ;;
+  *)
+    refuse "checked-name: unknown kind '$kind'"
+    ;;
+esac

@@ -11,6 +11,25 @@ Your one stop shop for RSS feeds, bookmarks, weather, and more!
 
 ** Development
 
+The repository is in its planning phase: it holds the plans (=.plans/=), the
+build toolchain and spikes (=spikes/=). There is no application yet.
+
+SBCL is the only supported Lisp. Lisp libraries come only from =ocicl.csv=,
+and every command that starts SBCL goes through =scripts/sbcl-sealed.sh=.
+
+On a Guix host, the pinned container supplies SBCL, SQLite and libargon2:
+
+#+begin_src sh
+scripts/guix-env make ocicl     # once: build the pinned ocicl
+scripts/guix-env make deps      # restore the libraries in ocicl.csv
+scripts/guix-env make doctor    # verify the tools
+scripts/guix-env make check     # every gate required before a commit
+#+end_src
+
+On any other host, install the SBCL and ocicl versions the =Makefile= pins,
+SQLite 3.51.3 or newer and libargon2, then run the same =make= targets
+directly. =make help= lists them all.
+
 ** Docker
 
 ** License
