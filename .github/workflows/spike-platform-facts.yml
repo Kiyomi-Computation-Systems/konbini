@@ -77,7 +77,10 @@ jobs:
       - name: Keep only this run's evidence
         run: rm -f spikes/platform-facts/out/*.txt
 
+      # A probe that crashes is a result: its output is kept, and the image
+      # part still runs.
       - name: Run the probes
+        continue-on-error: true
         run: make spike NAME=platform-facts
 
       - name: Build the image and observe the binary in it
