@@ -1,0 +1,239 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/sqlite.lisp
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/package.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/package-tmpGHU3ALSV.fasl
+; compilation finished in 0:00:00.003
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/sys-utils.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/sys-utils-tmpAAURSO1.fasl
+; compilation finished in 0:00:00.004
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/cffi-sbcl.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/cffi-sbcl-tmp5GEXGEG5.fasl
+; compilation finished in 0:00:00.072
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/utils.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/utils-tmpAR3FSGEY.fasl
+; compilation finished in 0:00:00.008
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/libraries.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/libraries-tmpJAIDFZTC.fasl
+; compilation finished in 0:00:00.055
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/early-types.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/early-types-tmp8V3J6PE9.fasl
+; compilation finished in 0:00:00.117
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/types.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/types-tmp9V47YWQF.fasl
+; compilation finished in 0:00:00.182
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/enum.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/enum-tmp9BN22RMA.fasl
+; compilation finished in 0:00:00.057
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/strings.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; file: /home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/strings.lisp
+; in: DEFPARAMETER *FOREIGN-STRING-MAPPINGS*
+;     (BABEL-ENCODINGS:INSTANTIATE-CONCRETE-MAPPINGS :OCTET-SEQ-GETTER CFFI::BGET
+;                                                    :OCTET-SEQ-SETTER CFFI::BSET
+;                                                    :OCTET-SEQ-TYPE
+;                                                    CFFI-SYS:FOREIGN-POINTER
+;                                                    :CODE-POINT-SEQ-GETTER
+;                                                    BABEL::STRING-GET
+;                                                    :CODE-POINT-SEQ-SETTER
+;                                                    BABEL::STRING-SET
+;                                                    :CODE-POINT-SEQ-TYPE ...)
+; --> FLET LET SETF SB-C::WITH-SOURCE-FORM BABEL-ENCODINGS:ENCODER LET* LAMBDA 
+; --> FUNCTION 
+; ==>
+;   (LET ((BABEL-ENCODINGS::C 0)
+;         BABEL-ENCODINGS::INDEX
+;         (BABEL-ENCODINGS::NOCTETS 0)
+;         (BABEL-ENCODINGS::MODE :ASCII))
+;     (LOOP BABEL-ENCODINGS::FOR BABEL-ENCODINGS::I BABEL-ENCODINGS::FROM BABEL-ENCODINGS::START BABEL-ENCODINGS::BELOW
+;           BABEL-ENCODINGS::END
+;           BABEL-ENCODINGS::FOR BABEL-ENCODINGS::CODE ALEXANDRIA:OF-TYPE BABEL-ENCODINGS::CODE-POINT = ...))
+; 
+; caught STYLE-WARNING:
+;   The variable BABEL-ENCODINGS::C is assigned but never read.
+; 
+; caught STYLE-WARNING:
+;   The variable BABEL-ENCODINGS::INDEX is defined but never used.
+
+; --> FLET LET PROGN SETF SB-C::WITH-SOURCE-FORM 
+; --> BABEL-ENCODINGS:CODE-POINT-COUNTER LET* LAMBDA 
+; ==>
+;   #'(LAMBDA
+;         (BABEL-ENCODINGS::SEQ BABEL-ENCODINGS::START BABEL-ENCODINGS::END MAX)
+;       (DECLARE (TYPE CFFI-SYS:FOREIGN-POINTER BABEL-ENCODINGS::SEQ)
+;                (FIXNUM BABEL-ENCODINGS::START BABEL-ENCODINGS::END))
+;       (LET ((COUNT 0) (BABEL-ENCODINGS::MODE :ASCII))
+;         (LOOP BABEL-ENCODINGS::WITH BABEL-ENCODINGS::I = BABEL-ENCODINGS::START
+;               BABEL-ENCODINGS::WHILE (< BABEL-ENCODINGS::I
+;                                         BABEL-ENCODINGS::END)
+;               DO (LET (#)
+;                    (COND # # # #))
+;               BABEL-ENCODINGS::FINALLY (RETURN
+;                                         (VALUES COUNT BABEL-ENCODINGS::I)))))
+; 
+; caught STYLE-WARNING:
+;   The variable MAX is defined but never used.
+
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/strings-tmp1CXFJSK9.fasl
+; compilation finished in 0:00:00.825
+WARNING:
+   Lisp compilation had style-warnings while
+   compiling #<CL-SOURCE-FILE "cffi" "src" "strings">
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/structures.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/structures-tmpX4BRKI0R.fasl
+; compilation finished in 0:00:00.020
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/functions.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/functions-tmpQ371UGST.fasl
+; compilation finished in 0:00:00.066
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/foreign-vars.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/foreign-vars-tmp2OWI3Q7U.fasl
+; compilation finished in 0:00:00.009
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/features.lisp" (written 20 DEC 2026 05:40:59 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/features-tmp9KKTJMYV.fasl
+; compilation finished in 0:00:00.006
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cl-sqlite-0.2.1/sqlite-ffi.lisp" (written 20 DEC 2026 05:41:16 PM):
+
+; file: /home/runner/work/konbini/konbini/ocicl/cl-sqlite-0.2.1/sqlite-ffi.lisp
+; in: DEFCTYPE P-SQLITE3
+;     (CFFI:DEFCTYPE SQLITE-FFI:P-SQLITE3 (:POINTER SQLITE-FFI::SQLITE3))
+; 
+; caught STYLE-WARNING:
+;   bare references to struct types are deprecated. Please use (:POINTER
+;                                                               (:STRUCT SQLITE3)) or (:STRUCT
+;                                                                                      SQLITE3) instead.
+
+; in: DEFCTYPE P-SQLITE3-STMT
+;     (CFFI:DEFCTYPE SQLITE-FFI:P-SQLITE3-STMT (:POINTER SQLITE-FFI::SQLITE3-STMT))
+; 
+; caught STYLE-WARNING:
+;   bare references to struct types are deprecated. Please use (:POINTER
+;                                                               (:STRUCT
+;                                                                SQLITE3-STMT)) or (:STRUCT
+;                                                                                   SQLITE3-STMT) instead.
+
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cl-sqlite-0.2.1/sqlite-ffi-tmpJU0JWO19.fasl
+; compilation finished in 0:00:00.158
+WARNING:
+   Lisp compilation had style-warnings while
+   compiling #<CL-SOURCE-FILE "sqlite" "sqlite-ffi">
+WARNING:
+   bare references to struct types are deprecated. Please use (:POINTER
+                                                               (:STRUCT
+                                                                SQLITE3)) or (:STRUCT
+                                                                              SQLITE3) instead.
+WARNING:
+   bare references to struct types are deprecated. Please use (:POINTER
+                                                               (:STRUCT
+                                                                SQLITE3-STMT)) or (:STRUCT
+                                                                                   SQLITE3-STMT) instead.
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cl-sqlite-0.2.1/cache.lisp" (written 20 DEC 2026 05:41:16 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cl-sqlite-0.2.1/cache-tmpZX2WN8N4.fasl
+; compilation finished in 0:00:00.015
+; compiling file "/home/runner/work/konbini/konbini/ocicl/cl-sqlite-0.2.1/sqlite.lisp" (written 20 DEC 2026 05:41:16 PM):
+
+; wrote /home/runner/work/konbini/konbini/.guix-env/cache/common-lisp/sbcl-2.6.4-linux-arm64/home/runner/work/konbini/konbini/ocicl/cl-sqlite-0.2.1/sqlite-tmpOU81XRV0.fasl
+; compilation finished in 0:00:00.081
+
+; file: /home/runner/work/konbini/konbini/ocicl/cffi-20261216-c7433c0/src/strings.lisp
+; in: DEFPARAMETER CFFI::*FOREIGN-STRING-MAPPINGS*
+;     (BABEL-ENCODINGS:INSTANTIATE-CONCRETE-MAPPINGS :OCTET-SEQ-GETTER CFFI::BGET
+;                                                    :OCTET-SEQ-SETTER CFFI::BSET
+;                                                    :OCTET-SEQ-TYPE
+;                                                    CFFI-SYS:FOREIGN-POINTER
+;                                                    :CODE-POINT-SEQ-GETTER
+;                                                    BABEL::STRING-GET
+;                                                    :CODE-POINT-SEQ-SETTER
+;                                                    BABEL::STRING-SET
+;                                                    :CODE-POINT-SEQ-TYPE ...)
+; --> FLET LET SETF SB-C::WITH-SOURCE-FORM BABEL-ENCODINGS:ENCODER LET* 
+; --> ALEXANDRIA:NAMED-LAMBDA LABELS BABEL-ENCODINGS::KSC-5601-ENCODER BLOCK 
+; --> LOOP BLOCK LET LET LET TAGBODY IF 
+; ==>
+;   (BABEL-ENCODINGS::HANDLE-ERROR)
+; 
+; caught STYLE-WARNING:
+;   undefined function: BABEL-ENCODINGS::HANDLE-ERROR
+; 
+; compilation unit finished
+;   Undefined function:
+;     BABEL-ENCODINGS::HANDLE-ERROR
+;   caught 6 STYLE-WARNING conditions
+
+== SQLite through cl-sqlite (SBCL 2.6.4, ARM64)
+
+== Library
+   sqlite_version(): "3.45.1"
+   library file: #P"libsqlite3.so.0"
+   sqlite3_threadsafe(): 1
+VERDICT sqlite: the loaded library has the WAL-reset fix that ADR 0005 requires | refuted | version 3.45.1
+
+== The four settings, on the connection that set them
+   PRAGMA journal_mode=WAL returns: "wal"
+   journal_mode: "wal"
+   foreign_keys: 1
+   busy_timeout: 5000
+   synchronous: 2
+VERDICT sqlite: journal_mode=WAL, foreign_keys=ON, busy_timeout=5000 and synchronous=FULL are set and read back | confirmed | 
+
+== The same settings on a second connection that set nothing
+   journal_mode: "wal"
+   foreign_keys: 0
+   busy_timeout: 0
+   synchronous: 2
+VERDICT sqlite: every connection must apply the settings itself | confirmed | journal_mode is a property of the database file and persists; foreign_keys and busy_timeout are per connection and default to off and 0
+
+== Foreign keys are enforced
+   insert of a child with no parent: (SQLITE:SQLITE-CONSTRAINT-ERROR
+                                      :CONSTRAINT)
+VERDICT sqlite: a foreign-key violation is a typed constraint error from cl-sqlite | confirmed | 
+
+== BEGIN IMMEDIATE against a held write lock: the busy timeout
+   busy_timeout 1000, lock never released (outcome, seconds): ((:ERROR :BUSY
+                                                                "database is locked")
+                                                               1.0)
+   busy_timeout 0, lock never released: ((:ERROR :BUSY "database is locked")
+                                         0.0)
+   busy_timeout 5000, lock released after 0.5 s: ((:OK :BEGAN) 0.53)
+VERDICT sqlite: BEGIN IMMEDIATE waits for a held write lock up to the busy timeout, then fails busy | confirmed | and succeeds as soon as the holder commits
+
+== Why BEGIN IMMEDIATE: a deferred transaction that reads, then writes
+   the upgrade to a write (outcome, seconds; busy_timeout was 2000): ((:ERROR
+                                                                       :BUSY
+                                                                       "database is locked")
+                                                                      0.0)
+VERDICT sqlite: a read-to-write upgrade on a stale snapshot fails at once, whatever the busy timeout | confirmed | cl-sqlite reports code :BUSY; the extended code SQLITE_BUSY_SNAPSHOT is not surfaced
+
+== One writer with an open write transaction, four readers
+   each reader while the writer held its transaction (outcome, seconds): (((:OK
+                                                                            1)
+                                                                           0.0)
+                                                                          ((:OK
+                                                                            1)
+                                                                           0.0)
+                                                                          ((:OK
+                                                                            1)
+                                                                           0.0)
+                                                                          ((:OK
+                                                                            1)
+                                                                           0.0))
+   a reader after the commit: 1000
+VERDICT sqlite: readers are not blocked by a writer in WAL and see the last committed state | confirmed | 
+
+== Files beside the database
+   directory contents while a connection is open: ("probe.db" "probe.db-shm"
+                                                   "probe.db-wal")
+   directory contents after the last connection closed: ("probe.db")
+[exit status 0]

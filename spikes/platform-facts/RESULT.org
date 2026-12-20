@@ -6,10 +6,15 @@ Filed on 2026-12-20, inside the 3-day time box.
 
 - *amd64:* every item observed. Eight probes ran in the Guix container
   (SBCL 2.6.4, SQLite 3.53.1) and the image part ran under Docker on the same
-  host.
-- *arm64:* not determined, except the tail-call facts, which the toolchain's
-  tests observe in CI. There is no arm64 host. The probes can run on the
-  =ubuntu-24.04-arm= CI runner; that needs a workflow job and a push.
+  host. Files =out/*.x86-64.txt=.
+- *arm64:* every item observed, on the =ubuntu-24.04-arm= CI runner (two
+  processors), because there is no arm64 host. The probes ran on Ubuntu
+  with the same SBCL 2.6.4 built from source, not in the Guix container, so
+  SQLite there is Ubuntu's 3.45.1. The image part ran under the runner's
+  Docker. Files =out/*.arm64.txt=, from the second of two runs.
+- The two architectures agree on every verdict but one: on arm64,
+  terminating a thread inside an Argon2 hash ended the whole process
+  (finding 2).
 
 The evidence is in =out/=. Each fact below names its file. "Refuted" in an
 evidence file means the sentence on that =VERDICT= line was false, which is
@@ -53,12 +58,15 @@ What it costs is the reason to keep the rule:
 - The terminated thread's SQLite connection was unusable afterwards: a
   read, a write and a close from another thread each hung. A fresh
   connection worked.
-- The terminated hash's 63 MiB stayed resident.
+- On amd64 the terminated hash's 63 MiB stayed resident.
+- On arm64 the same step ended the process, in both runs: "fatal error
+  encountered in SBCL ... Can't handle sig11 in non-lisp thread". A
+  =libargon2= worker thread faulted after its caller was unwound.
 
 The rule (bound the call, never interrupt it) stands. Its stated reason
 should read "must not be", not "cannot be". A consequence worth a sentence:
 an interruption that only sets a flag does run during the call, but the call
-still runs to its end. Evidence: =out/interrupt.x86-64.txt=.
+still runs to its end. Evidence: =out/interrupt.x86-64.txt=, =out/interrupt.arm64.txt=.
 
 ** 3. ADR 0005: the SQLite release floor is not met by Debian or Ubuntu   (qualifies)
 
@@ -68,12 +76,12 @@ ADR 0005 requires SQLite 3.51.3 or newer, or 3.50.7 or 3.44.6.
 |-------+--------+-----------------|
 | Guix container | 3.53.1 | yes |
 | =debian:trixie-slim= (=libsqlite3-0=) | 3.46.1 | no |
-| =ubuntu-24.04= CI runner | 3.45.x (not run; the package version) | no |
+| =ubuntu-24.04-arm= CI runner | 3.45.1 | no |
 
 The image cannot take SQLite from its base distribution. It has to build
 the pinned release or take it from somewhere else. CI is in the same
-position once a test opens a database. Evidence: =out/sqlite.x86-64.txt=,
-=out/image.x86-64.txt=.
+position once a test opens a database. Evidence: =out/sqlite.*.txt=,
+=out/image.*.txt=.
 
 ** 4. ADR 0005: the lock through =sb-posix= has a trap   (qualifies)
 
@@ -120,33 +128,33 @@ Evidence: =out/hunchentoot.x86-64.txt=, =out/image.x86-64.txt=.
 
 | Item | amd64 | arm64 | Evidence |
 |------+-------+-------+----------|
-| Hunchentoot 1.3.1 builds and serves without OpenSSL under =:hunchentoot-no-ssl= | confirmed | not determined | hunchentoot |
-| Library defaults are 100 threads, 120 accepts, 20 seconds | confirmed | not determined | hunchentoot |
-| No more than =max-thread-count= handlers run at once | confirmed | not determined | hunchentoot |
-| A connection beyond the accept limit gets a bare HTML =503= | confirmed | not determined | hunchentoot |
-| The accept limit and thread count behave as ADR 0015 words them | refuted in part: finding 5 | not determined | hunchentoot |
-| Persistent connections off: a second request on the connection is not served | confirmed | not determined | hunchentoot |
-| A silent connection is closed at the timeout (2.0 s for a 2 s timeout) | confirmed | not determined | hunchentoot |
-| The timeout bounds one wait, not the request (a 6 s request passed a 2 s timeout) | confirmed | not determined | hunchentoot |
-| Unequal read and write timeouts are refused on SBCL | confirmed, see finding 5 | not determined | hunchentoot |
-| Clack's stop does not wait for a request in flight | confirmed | not determined | shutdown |
-| The bounded drain of ADR 0007 can be built | confirmed | not determined | shutdown |
-| A thread in SQLite or Argon2 cannot be interrupted | refuted: finding 2 | not determined | interrupt |
-| WAL and the four settings of ADR 0005 are set and read back | confirmed | not determined | sqlite |
-| =BEGIN IMMEDIATE= waits up to the busy timeout, then fails busy | confirmed | not determined | sqlite |
-| A read-to-write upgrade on a stale snapshot fails at once | confirmed | not determined | sqlite |
-| One writer does not block readers; they see the last commit | confirmed | not determined | sqlite |
-| The loaded SQLite meets the release floor | confirmed in Guix, refuted in the image: finding 3 | not determined | sqlite, image |
-| Advisory lock: taken, refused at once, released on =SIGKILL= | confirmed | not determined | file-lock |
-| The same across two containers sharing a volume | confirmed | not determined | image |
-| The lock belongs to the process whatever it does | refuted for =lockf=: finding 4 | not determined | file-lock |
-| A standalone binary reaches SQLite and =libargon2= through CFFI in the final image as a non-root user | confirmed | not determined | image |
-| =--help=, =--version=, =--core= and =--eval= reach the program; =--dynamic-space-size= is honoured | confirmed | not determined | image |
-| Jzon reads and writes decimals exactly | refuted for text, confirmed for value: finding 1 | not determined | jzon |
-| Argon2id at m=65536, t=3, p=4 hashes and verifies; four threads per hash | confirmed | not determined | argon2 |
-| Each hash holds about 64 MiB outside the Lisp heap, returned afterwards | confirmed | not determined | argon2 |
-| Tail calls: merged under development and production, not above =debug 2= | confirmed | development policy confirmed by the toolchain's tests in CI | tail-calls |
-| Tail calls: lost by a one-sided return type and by =the=, under every policy | confirmed | as above | tail-calls |
+| Hunchentoot 1.3.1 builds and serves without OpenSSL under =:hunchentoot-no-ssl= | confirmed | confirmed | hunchentoot |
+| Library defaults are 100 threads, 120 accepts, 20 seconds | confirmed | confirmed | hunchentoot |
+| No more than =max-thread-count= handlers run at once | confirmed | confirmed | hunchentoot |
+| A connection beyond the accept limit gets a bare HTML =503= | confirmed | confirmed | hunchentoot |
+| The accept limit and thread count behave as ADR 0015 words them | refuted in part: finding 5 | refuted in part: finding 5 | hunchentoot |
+| Persistent connections off: a second request on the connection is not served | confirmed | confirmed | hunchentoot |
+| A silent connection is closed at the timeout (2.0 s for a 2 s timeout) | confirmed | confirmed | hunchentoot |
+| The timeout bounds one wait, not the request (a 6 s request passed a 2 s timeout) | confirmed | confirmed | hunchentoot |
+| Unequal read and write timeouts are refused on SBCL | confirmed, see finding 5 | confirmed, see finding 5 | hunchentoot |
+| Clack's stop does not wait for a request in flight | confirmed | confirmed | shutdown |
+| The bounded drain of ADR 0007 can be built | confirmed | confirmed | shutdown |
+| A thread in SQLite or Argon2 cannot be interrupted | refuted: finding 2 | refuted, and fatal for Argon2: finding 2 | interrupt |
+| WAL and the four settings of ADR 0005 are set and read back | confirmed | confirmed | sqlite |
+| =BEGIN IMMEDIATE= waits up to the busy timeout, then fails busy | confirmed | confirmed | sqlite |
+| A read-to-write upgrade on a stale snapshot fails at once | confirmed | confirmed | sqlite |
+| One writer does not block readers; they see the last commit | confirmed | confirmed | sqlite |
+| The loaded SQLite meets the release floor | confirmed in Guix, refuted in the image: finding 3 | refuted on Ubuntu and in the image: finding 3 | sqlite, image |
+| Advisory lock: taken, refused at once, released on =SIGKILL= | confirmed | confirmed | file-lock |
+| The same across two containers sharing a volume | confirmed | confirmed | image |
+| The lock belongs to the process whatever it does | refuted for =lockf=: finding 4 | refuted for =lockf=: finding 4 | file-lock |
+| A standalone binary reaches SQLite and =libargon2= through CFFI in the final image as a non-root user | confirmed | confirmed | image |
+| =--help=, =--version=, =--core= and =--eval= reach the program; =--dynamic-space-size= is honoured | confirmed | confirmed | image |
+| Jzon reads and writes decimals exactly | refuted for text, confirmed for value: finding 1 | refuted for text, confirmed for value: finding 1 | jzon |
+| Argon2id at m=65536, t=3, p=4 hashes and verifies; four threads per hash | confirmed | confirmed | argon2 |
+| Each hash holds about 64 MiB outside the Lisp heap, returned afterwards | confirmed | confirmed | argon2 |
+| Tail calls: merged under development and production, not above =debug 2= | confirmed | confirmed | tail-calls |
+| Tail calls: lost by a one-sided return type and by =the=, under every policy | confirmed | confirmed | tail-calls |
 
 * Measurements and smaller facts
 
@@ -162,9 +170,19 @@ in the Guix container:
 | 4 | 106 to 124 | 256 MiB |
 | 8 | 200 to 245 | not measured |
 
+On the arm64 CI runner (two processors):
+
+| Hashes at once | Milliseconds each | Peak memory growth |
+|----------------+-------------------+--------------------|
+| 1 | 90 (median of 7) | 66 MiB |
+| 2 | 160 to 168 | 128 MiB |
+| 4 | 286 to 333 | 257 MiB |
+| 8 | 588 to 657 | not measured |
+
 A verify costs the same as a hash. In the Debian image one hash took 57 to
-61 ms. These are one fast machine's numbers; the sign-in bound needs the
-deployment's hardware, and arm64 is not measured.
+61 ms on amd64 and 90 to 93 ms on arm64. With fewer processors than hash
+threads, time grows in step with the number of hashes at once: eight took
+about seven times one. The sign-in bound needs the deployment's hardware.
 
 ** Shutdown
 
@@ -198,14 +216,14 @@ deployment's hardware, and arm64 is not measured.
 
 ** Image
 
-- 186 MB with =debian:trixie-slim=. The binary links only libc, libm and
+- 186 MB on amd64 and 154 MB on arm64 with =debian:trixie-slim=. The binary links only libc, libm and
   libzstd (core compression) itself; SQLite and =libargon2= are opened by
   name at start.
 - Standard output is UTF-8 with =LANG=C.UTF-8=.
 
 * What was not done
 
-- arm64, as above.
+- arm64 in the Guix container. The arm64 runs were on Ubuntu.
 - The lock on a network filesystem. ADR 0005 already rejects those.
 - Heap exhaustion, the secret and randomness rules, and the other ADR 0015
   acceptance items the spike plan does not list.

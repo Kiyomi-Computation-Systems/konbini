@@ -1,0 +1,57 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/shutdown.lisp
+WARNING: System definition file #P"/home/runner/work/konbini/konbini/ocicl/cl-fad-0.7.6/cl-fad.asd" contains definition for system "cl-fad-test". Please only define "cl-fad" and secondary systems with a name starting with "cl-fad/" (e.g. "cl-fad/test") in that file.
+
+; file: /home/runner/work/konbini/konbini/spikes/platform-facts/probes/http.lisp
+; in: DEFUN EXCHANGE
+;     (PLATFORM-FACTS::IGNORE-ERRORS-ON-CLOSE PLATFORM-FACTS::SOCKET)
+; 
+; caught STYLE-WARNING:
+;   undefined function: PLATFORM-FACTS::IGNORE-ERRORS-ON-CLOSE
+; 
+; compilation unit finished
+;   Undefined function:
+;     IGNORE-ERRORS-ON-CLOSE
+;   caught 1 STYLE-WARNING condition
+
+== Shutdown (SBCL 2.6.4, ARM64)
+
+== clack:stop with a 3-second request in flight, same process
+   clack:stop returned after (seconds): 0.501017d0
+   handlers still running when it returned: 1
+   a new connection after stop: :REFUSED
+   the request in flight (status, seconds): ("HTTP/1.1 200 OK" 3.1)
+VERDICT clack: stop does not wait for a request in flight | confirmed | stop returned first; the handler thread ran on and its reply arrived, because the process lived
+VERDICT clack: after stop the listener refuses new connections | confirmed | 
+
+== SIGTERM with SBCL's own handling, 3-second request in flight
+   IN-FLIGHT: (:CLOSED-WITHOUT-REPLY 0.5)
+   EXIT-STATUS: 0
+   SECONDS-FROM-SIGNAL-TO-EXIT: 0.0
+   CHILD: ("child: listening, mode default"
+           "Unhandled SB-THREAD:JOIN-THREAD-ERROR in thread #<error printing a SB-THREAD:THREAD: #<PRINT-NOT-READABLE {10052B22D3}>>: Joining thread failed: thread #<THREAD tid=2314 \"hunchentoot-listener-127.0.0.1:50329\" ABORTED {1003E33B23}> did not return normally."
+           "unhandled condition in --disable-debugger mode, quitting")
+VERDICT sbcl: without a handler of our own, SIGTERM lets a request in flight finish | refuted | the connection was closed without a reply; exit status 0 after 0.0 s
+
+== SIGTERM with a drain: 3-second request in flight, 5-second deadline
+   IN-FLIGHT: ("HTTP/1.1 200 OK" 3.0)
+   EXIT-STATUS: 0
+   SECONDS-FROM-SIGNAL-TO-EXIT: 3.0
+   DURING: "HTTP/1.1 200 OK"
+   CHILD: ("child: listening, mode drain"
+           "child: SIGTERM handler ran in thread \"main thread\"; 1 handler in flight"
+           "child: drain complete after 2.53 s; 0 still in flight"
+           "child: clack:stop returned after 0.50 s")
+VERDICT drain: a request in flight completes after SIGTERM and the process exits 0 | confirmed | a handler that only records the signal, a main thread that waits for the count of handlers in flight, then clack:stop
+VERDICT drain: the library refuses new requests while draining | refuted | the listener is up until clack:stop, so the application's own admission gate must refuse them (ADR 0007)
+
+== SIGTERM with a drain: 10-second request in flight, 2-second deadline
+   IN-FLIGHT: (:CLOSED-WITHOUT-REPLY 3.0)
+   EXIT-STATUS: 3
+   SECONDS-FROM-SIGNAL-TO-EXIT: 2.5
+   CHILD: ("child: listening, mode drain"
+           "child: SIGTERM handler ran in thread \"main thread\"; 1 handler in flight"
+           "child: drain deadline passed after 2.01 s; 1 still in flight"
+           "child: clack:stop returned after 0.50 s")
+VERDICT drain: a handler still running at the deadline does not delay the exit | confirmed | exit with :abort t; the client's connection is closed without a reply
+VERDICT adr 0007: the bounded drain can be built on SBCL, Clack and Hunchentoot | confirmed | the bound comes from the application's count and deadline, as ADR 0015 says; the libraries contribute nothing to it
+[exit status 0]
