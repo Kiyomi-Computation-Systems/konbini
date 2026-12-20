@@ -21,7 +21,7 @@ the explicit service/runtime through the application registry; no handler,
 repository, health function, signal callback, or worker obtains the current
 service from a package special or mutable singleton.
 
-The service uses ADR 0007's service transition table, SVC-01 through SVC-17,
+The service uses ADR 0007's service transition table, SVC-01 through SVC-19,
 without change: the same states (=:new=, =:constructed=, =:preflighting=,
 =:starting=, =:running=, =:draining=, =:stopping=, =:failed=, =:stopped=), the
 same events, the same guards, and the same targets. The order is construct,
@@ -40,7 +40,7 @@ value exists there.
 | SVC-01 =make-service= | =:new= | =:constructed= | Hold configuration and ports. No I/O. |
 | SVC-02 =preflight-service= | =:constructed= | =:preflighting= | Open a temporary bootstrap connection, check store availability and migration history, close it. |
 | SVC-03 preflight passes | =:preflighting= | =:preflighting= | Record =preflight passed=. |
-| SVC-04 =start-service= | =:preflighting= (passed) | =:starting= | Open and verify the request pool, then the scheduler's dedicated connection, then the scheduler and its supervisor, recording each handle. |
+| SVC-04 =start-service= | =:preflighting= (passed) | =:starting= | Open and verify the request pool, then the scheduler's dedicated connection and the supervisor's recovery connection (ADR 0007, "Leased work"), then the scheduler and its supervisor, recording each handle. |
 | SVC-05 start completes | =:starting= | =:running= | The scheduler reported healthy idle or healthy running. |
 | SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check or acquisition failed, or the scheduler's initial report is a safe failure observation. Release recorded handles in reverse order. |
 | SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
@@ -54,6 +54,8 @@ value exists there.
 | SVC-15 all released | =:stopping= | =:stopped= | Complete stop report. |
 | SVC-16 stop deadline | =:stopping= | =:stopped= | Incomplete stop report; a live worker's connection stays open. |
 | SVC-17 =stop-service= | =:stopping=, =:stopped= | unchanged | No effect. |
+| SVC-18 worker failure | =:starting= | =:starting= | A crash or stall of the scheduler or of a transport thread after it was started, other than the scheduler's initial report, changes only the health observation. The supervisor restarts the worker under the restart budget and the start still waits for the initial report. |
+| SVC-19 worker failure | =:draining=, =:stopping=, =:failed=, =:stopped= | unchanged | A crash or stall of a worker thread that has not yet exited is recorded while a report can still be written. No replacement is started, and no lease is released on the worker's behalf. |
 
 ADR 0007's initial-report rule applies as written: =start-service= returns only
 after the readiness-critical scheduler reports healthy idle or healthy running.
@@ -70,8 +72,12 @@ manual fetch or a retention run) is cancelled: it stays nonterminal and
 finishes after the next start (FW-07, RT-11, RR-06). A lease that outlives the
 process is recovered by the next one without spending an attempt or counting a
 failure (FW-13, RT-16), at most =application.worker.max-free-recoveries=
-times in a row per work item. A scheduler that the supervisor cancels for a
-stall outside drain releases nothing. The service descriptor declares the
+times in a row per source for fetch work and per article for retention
+work. A scheduler that the supervisor cancels for a stall releases nothing,
+unless the service's drain requested the cancellation. Expired leases are
+recovered by the scheduler and also by the service's supervisor, on a
+dedicated connection of its own, so recovery does not wait for a stalled
+scheduler (ADR 0007 "Leased work"). The service descriptor declares the
 scheduler's stall threshold as =shimbun.fetch.lease-seconds=. =shimbun-feed-state-model.org=
 owns those transitions.
 

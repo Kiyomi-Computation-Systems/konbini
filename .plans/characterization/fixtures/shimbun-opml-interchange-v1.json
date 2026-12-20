@@ -22,6 +22,11 @@
       "existing": [{"handle": "reading-0", "name": "Reading", "position": 0}, {"handle": "reading-1", "name": "reading ", "position": 1}],
       "outlines": [{"category": " READING", "expected_category": "reading-0"}, {"category": "New Shelf", "expected_category": "created", "expected_position": 2}],
       "expected_categories_created": 1
+    },
+    "matched_tags_untouched": {
+      "existing": [{"handle": "a-tagged", "visibility": "private", "xml_url": "https://example.test/tagged.xml", "tags": [{"kind": "organization", "name": "common-lisp"}], "revision": 3}],
+      "outlines": [{"xml_url": "https://example.test/tagged.xml", "tags": [{"kind": "organization", "name": "scheme"}], "expected_outcome": "matched", "expected_subscription": "a-tagged", "expected_tags": [{"kind": "organization", "name": "common-lisp"}], "expected_revision": 3}, {"xml_url": "https://example.test/new-tagged.xml", "tags": [{"kind": "organization", "name": "scheme"}], "expected_outcome": "created", "expected_tags": [{"kind": "organization", "name": "scheme"}]}],
+      "expected_subscriptions_created": 1
     }
   }
 }

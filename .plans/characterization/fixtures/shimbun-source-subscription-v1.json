@@ -227,7 +227,8 @@
       "orphan_retention_days": 30,
       "after_last_removal": {"expected_orphaned_at_set": true, "forbidden_effect": "synchronous-source-or-content-purge"},
       "resubscribe_within_period": {"expected_orphaned_at_set": false, "expected_same_source_id": true},
-      "after_period_without_subscription": {"expected_source_deleted": true, "expected_starred_articles": "retained", "expected_unstarred_articles": "deleted", "resubscribe_expected_same_source_id": false}
+      "after_period_without_subscription": {"expected_source_deleted": true, "expected_starred_articles": "retained", "expected_unstarred_articles": "deleted", "resubscribe_expected_same_source_id": false},
+      "resubscribe_while_collecting": {"source_state": "collecting", "old_source_rows_remaining": true, "expected_transition": "SRC-01", "expected_same_source_id": false, "expected_shared_articles": 0, "expected_old_source_state": "collecting"}
     },
     {
       "handle": "etag-after-source-change",
@@ -256,7 +257,9 @@
     {
       "handle": "foreign-category",
       "actor": "subject-a",
-      "operations": ["subscribe-source", "update-subscription"],
+      "operations": ["subscribe-source", "update-subscription", "update-subscription-disabling", "update-subscription-enabling"],
+      "expected_enabled_state_unchanged": true,
+      "with_stale_etag_expected_result": "category-not-found",
       "category_ids": {
         "owned_by_subject_b": "0196d003-0000-7000-8000-000000000002",
         "random": "0196d003-0000-7000-8000-0000000000ff"

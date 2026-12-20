@@ -185,10 +185,15 @@ to follow ADR 0006's archive rule.
 A source left with no live subscription, enabled or disabled, is marked
 orphaned at that moment (SRC-10). A new subscription clears the mark
 (SRC-11). After =shimbun.source.orphan-retention-days= without one, the
-retention run collects the source (SRC-12): it first archives each article
-that some subject has starred, then deletes the source, its fetch state and
-work, and its unstarred articles. The starred articles stay readable to their
-starrers as retained history.
+retention run collects the source (SRC-12 through SRC-14): it first archives
+each article that some subject has starred. Then it marks the source
+=collecting= (SRC-12). From that moment the source is invisible, is never
+fetched, holds no natural key, and accepts no subscription: a new
+subscription to its URL creates a new source (SRC-01), not SRC-11. The
+source's unstarred articles, markers, and fetch work are deleted in batches
+of at most 100 rows per scheduler tick (SRC-13), and the source row is
+deleted with the last batch (SRC-14). The starred articles stay readable to
+their starrers as retained history throughout.
 
 Removal compares the expected ETag in the same transaction, advances the
 revision once, and leaves a terminal non-visible tombstone for that subscription ID. A
@@ -219,10 +224,10 @@ credential, article body, network response, scheduler, or source-derived tag.
 | SHB-SRC-08 | Repository | At the subscription limit a create returns =subscription-limit-reached= and writes nothing; two concurrent creates at one below the limit yield one success; an existing subscription is still returned at the limit. |
 | SHB-SRC-09 | Repository | When A disables or removes its subscription to a source B also subscribes to, A's nonterminal manual operations become =cancelled= with the matching reason, and B's operation and the shared work are unchanged. |
 | SHB-SRC-10 | Repository | After the subject's deletion receipt exists, create, update, and removal return =subject-deleted= and write nothing. This includes a no-op update, a create for an existing subscription, an invalid request, and a request that names a missing subscription or carries a stale or missing ETag: the receipt is checked before validation, the precondition, and any row lookup. |
-| SHB-SRC-11 | Repository | A source with no live subscription is marked orphaned; a resubscription clears the mark; collection after the orphan period keeps only starred articles, in retained form. |
+| SHB-SRC-11 | Repository | A source with no live subscription is marked orphaned; a resubscription clears the mark; collection after the orphan period keeps only starred articles, in retained form. A subscription to the URL of a source that is =collecting= creates a new source with a new source ID, while rows of the old source still exist, and shares no article with it. |
 | SHB-SRC-12 | Repository | After the source's =feed_url= or =fetch_status= changes, a write that presents the ETag read before the change returns =revision-precondition-failed= although the subscription revision is unchanged; a write with the ETag read after it succeeds. |
 | SHB-SRC-13 | Repository | A tag rename or delete that changes the subscription's tags, and a category write that changes its category links, each advance its revision once (SUB-10, SUB-11); a subscription write with the earlier ETag then returns =revision-precondition-failed=. A tag or category write that does not touch the subscription leaves its revision unchanged. |
-| SHB-SRC-14 | Repository | A create or update that names a category of another subject returns =category-not-found=, the same result as for a random category identifier, and writes nothing. |
+| SHB-SRC-14 | Repository | A create or update that names a category of another subject returns =category-not-found=, the same result as for a random category identifier, and writes nothing. This includes an update that enables or disables the subscription (SUB-05, SUB-06): the enabled state does not change. With a foreign category and a stale ETag together the result is =category-not-found=, because the lookup comes before the ETag comparison (ADR 0018). |
 
 The fixture test database uses target migrations and fake source-state values.
 It must not open, change, or derive a predecessor database. The foreign-result

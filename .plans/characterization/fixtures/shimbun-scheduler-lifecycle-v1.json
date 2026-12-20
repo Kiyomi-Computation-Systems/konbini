@@ -1,7 +1,7 @@
 {
   "fixture": "shimbun-scheduler-lifecycle-v1",
   "clock": "2031-02-03T04:05:06Z",
-  "service": {"id": "shimbun-a", "generation": "g1", "process_generation": "p1", "fetch_lease_seconds": 300, "stall_threshold_seconds": 300, "max_free_recoveries": 2},
+  "service": {"id": "shimbun-a", "generation": "g1", "process_generation": "p1", "tick_seconds": 60, "http_timeout_seconds": 30, "fetch_lease_seconds": 360, "retention_lease_seconds": 300, "stall_threshold_seconds": 360, "max_concurrent": 4, "max_free_recoveries": 2},
   "events": [
     {"at": 0, "event": "construct", "expected_io": 0, "expected_state": "constructed"},
     {"at": 0, "event": "preflight", "expected_runtime_resources": 0, "expected_state": "preflighting"},
@@ -9,56 +9,105 @@
     {"at": 2, "event": "initial_health", "state": "idle", "expected_ready": true},
     {"at": 3, "event": "claim", "work_id": "due-source-1", "lease": "lease-1", "lease_process_generation": "p1"},
     {"at": 4, "event": "worker_error_before_commit", "process_generation": "p1"},
-    {"at": 304, "event": "late_completion", "work_id": "due-source-1", "lease": "lease-1", "token_current": true, "lease_expired": true, "expected": "stale-lease", "expected_writes": 0},
-    {"at": 304, "event": "recover_expired", "work_id": "due-source-1", "lease_process_generation": "p1", "current_process_generation": "p1", "expected_work_state": "pending", "expected_source_failures": 1, "expected_claims": 1},
-    {"at": 305, "event": "tick_before_backoff", "work_id": "due-source-1", "expected_claims": 1},
-    {"at": 3904, "event": "reclaim_expired", "work_id": "due-source-1", "expected_claims": 2},
-    {"at": 3905, "event": "drain", "work_id": "due-source-1", "expected_claim_gate": "closed", "expected_scans_after": 0, "expected_claims_after": 0, "expected_run_resumes_after": 0, "holder_releases": true, "expected_work_state": "pending", "expected_due_at_once": true, "expected_attempt_given_back": true, "expected_source_failures": 1, "expected_operations_cancelled": 0, "expected_retention_run_state_unchanged": true},
-    {"at": 3909, "event": "stop", "expected_connection_close_after_join": true},
-    {"at": 3910, "event": "reconstruct", "generation": "g2", "expected_new_cancellation": true}
+    {"at": 364, "event": "late_completion", "work_id": "due-source-1", "lease": "lease-1", "token_current": true, "lease_expired": true, "expected": "stale-lease", "expected_writes": 0},
+    {"at": 364, "event": "recover_expired", "work_id": "due-source-1", "lease_process_generation": "p1", "current_process_generation": "p1", "expected_work_state": "pending", "expected_source_failures": 1, "expected_source_process_recoveries": 0, "expected_claims": 1},
+    {"at": 365, "event": "tick_before_backoff", "work_id": "due-source-1", "expected_claims": 1},
+    {"at": 3964, "event": "reclaim_expired", "work_id": "due-source-1", "expected_claims": 2},
+    {"at": 3965, "event": "drain", "work_id": "due-source-1", "expected_claim_gate": "closed", "expected_scans_after": 0, "expected_claims_after": 0, "expected_run_resumes_after": 0, "cancellation_requested_by": "service_drain", "holder_releases": true, "expected_work_state": "pending", "expected_due_at_once": true, "expected_attempt_given_back": true, "expected_source_failures": 1, "expected_operations_cancelled": 0, "expected_retention_run_state_unchanged": true},
+    {"at": 3969, "event": "stop", "expected_connection_close_after_join": true},
+    {"at": 3970, "event": "reconstruct", "generation": "g2", "expected_new_cancellation": true}
   ],
   "earlier_process_lease": {
     "work_id": "due-source-2",
     "lease_process_generation": "p1",
     "current_process_generation": "p2",
     "lease_expired": true,
+    "counter_recorded_on": "source",
     "process_recoveries": 0,
     "expected_work_state": "pending",
     "expected_due_at_once": true,
     "expected_source_failures": 0,
     "expected_attempt_given_back": true,
     "expected_process_recoveries": 1,
-    "retention": {"process_recoveries": 0, "expected_work_state": "retry", "expected_due_at_once": true, "expected_attempt_given_back": true, "expected_checkpoint_kept": true, "expected_process_recoveries": 1}
+    "retention": {"counter_recorded_on": "article", "process_recoveries": 0, "expected_work_state": "retry", "expected_due_at_once": true, "expected_attempt_given_back": true, "expected_checkpoint_kept": true, "expected_process_recoveries": 1}
   },
   "earlier_process_lease_at_limit": {
     "work_id": "due-source-3",
     "lease_process_generation": "p3",
     "current_process_generation": "p4",
     "lease_expired": true,
+    "counter_recorded_on": "source",
     "process_recoveries": 2,
     "expected_work_state": "pending",
     "expected_due_at_once": false,
     "expected_source_failures": 1,
     "expected_attempt_given_back": false,
     "expected_process_recoveries": 2,
-    "retention": {"process_recoveries": 2, "expected_work_state": "retry", "expected_backoff_seconds": 60, "expected_attempt_given_back": false, "expected_checkpoint_kept": true, "expected_process_recoveries": 2}
+    "retention": {"counter_recorded_on": "article", "process_recoveries": 2, "expected_work_state": "retry", "expected_backoff_seconds": 60, "expected_attempt_given_back": false, "expected_checkpoint_kept": true, "expected_process_recoveries": 2}
+  },
+  "counter_across_work_items": {
+    "source": "source-4",
+    "source_process_recoveries": 2,
+    "previous_work": {"work_id": "due-source-4a", "state": "completed", "ended_by": "FW-12"},
+    "new_work": {"work_id": "due-source-4b", "lease_process_generation": "p4", "current_process_generation": "p5", "lease_expired": true, "expected": "counted", "expected_source_failures_delta": 1, "expected_process_recoveries": 2},
+    "live_completion": {"transition": "FW-03", "expected_process_recoveries": 0},
+    "live_discard": {"transition": "FW-06", "expected_process_recoveries": 0},
+    "drain_release": {"transition": "FW-07", "expected_process_recoveries_unchanged": true}
+  },
+  "wake": {
+    "tick_seconds": 60,
+    "slots": 1,
+    "due_sources": 10,
+    "fetch_seconds_each": 1,
+    "expected_all_applied_by_seconds": 15,
+    "expected_idle_waits_between_fetches": 0,
+    "finish_while_idle": {"expected_tick_begins": "at_once", "expected_first_step": "apply_finished_fetch_results", "expected_slot_claimed_in_same_tick": true},
+    "finish_during_tick": {"expected_applied": "start_of_next_tick", "expected_next_tick_begins": "when_current_tick_ends"},
+    "no_finished_fetch": {"expected_seconds_between_ticks": 60}
+  },
+  "lease_validation": {
+    "fetch": [
+      {"tick_seconds": 60, "http_timeout_seconds": 30, "fetch_lease_seconds": 360, "expected": "valid"},
+      {"tick_seconds": 60, "http_timeout_seconds": 30, "fetch_lease_seconds": 300, "expected": "invalid"},
+      {"tick_seconds": 1, "http_timeout_seconds": 30, "fetch_lease_seconds": 242, "expected": "valid"},
+      {"tick_seconds": 1, "http_timeout_seconds": 30, "fetch_lease_seconds": 241, "expected": "invalid"}
+    ],
+    "retention": [
+      {"tick_seconds": 60, "retention_lease_seconds": 300, "expected": "valid"},
+      {"tick_seconds": 60, "retention_lease_seconds": 120, "expected": "invalid"},
+      {"tick_seconds": 60, "retention_lease_seconds": 121, "expected": "valid"}
+    ],
+    "tick": [
+      {"tick_seconds": 0, "expected": "invalid"},
+      {"tick_seconds": 1, "expected": "valid"},
+      {"tick_seconds": 60, "expected": "valid"},
+      {"tick_seconds": 61, "expected": "invalid"}
+    ]
   },
   "tick_order": {
     "expected_steps": ["apply_finished_fetch_results", "recover_expired_leases", "scan_due_sources", "claim_fetches", "pass_work"],
     "finished_results_waiting": 3,
-    "expected_results_applied_before_pass_work": 3,
-    "pass_batch_limits": {"retention_rows": 100, "orphan_sources": 1, "maintenance_rows": 100},
-    "retention_rows_due": 250,
-    "expected_retention_rows_this_tick": 100,
-    "orphan_sources_due": 2,
-    "expected_sources_collected_this_tick": 1,
-    "expected_max_retention_leases_held": 1
+    "expected_results_applied_before_any_other_work": 3,
+    "scan_row_limit": 100,
+    "due_sources_without_work": 250,
+    "expected_work_rows_created_this_tick": 100,
+    "pass_work_at_most_once_per_seconds": 60,
+    "ticks_begun_by_wakes_within_60_seconds": 5,
+    "expected_pass_work_runs_within_60_seconds": 1,
+    "pass_batch_limits": {"retention_rows": 100, "collection_rows": 100, "maintenance_rows": 100},
+    "retention_order": ["continue_leased_item", "claim_and_work_other_due_items", "expiry_and_marker_cleanup", "select_new_articles"],
+    "retention_case": {"leased_items": 1, "waiting_items": 150, "eligible_unselected_articles": 500, "expected_first_row": "continue_leased_item", "expected_rows_this_tick": 100, "expected_selections_this_tick": 0},
+    "expected_max_retention_leases_held": 1,
+    "collection_case": {"collecting_source_rows": 250, "orphan_due_sources_not_yet_marked": 2, "expected_rows_this_tick": 100, "expected_transition": "SRC-13", "expected_sources_marked_this_tick": 0, "expected_source_state_after": "collecting"}
   },
   "failure_cases": {
     "initial_worker_failure": {"reason": "scheduler_initialization_failed", "expected_start": "failed", "expected_state": "failed", "expected_ready": false},
-    "stalled_worker": {"heartbeat_age_seconds": 301, "expected_stalled": true, "expected_ready": false},
-    "idle_worker": {"idle_seconds": 3600, "heartbeat_age_seconds": 1, "expected_stalled": false, "expected_ready": true},
+    "stalled_worker": {"heartbeat_age_seconds": 361, "expected_stalled": true, "expected_ready": false},
+    "idle_worker": {"idle_seconds": 3600, "heartbeat_age_seconds": 60, "expected_stalled": false, "expected_ready": true},
     "stall_cancel_outside_drain": {"work_state": "leased", "expected_release": false, "expected_work_state_after_cancel": "leased", "on_lease_expiry": {"lease_process_generation": "current", "expected_work_state": "pending", "expected_source_failures_delta": 1}},
+    "stall_cancel_after_shutdown_began": {"application_state": "draining", "cancellation_requested_by": "supervisor_stall", "service_drain_requested_cancellation": false, "work_state": "leased", "expected_release": false, "expected_work_state_after_cancel": "leased"},
+    "stall_then_process_exit": {"work_state": "leased", "expected_release": false, "next_process": {"lease_process_generation": "earlier", "source_process_recoveries": 0, "expected_recovery": "free", "expected_work_state": "pending", "expected_source_failures_delta": 0, "expected_process_recoveries": 1}},
+    "supervisor_recovery": {"scheduler_state": "stalled", "work_state": "leased", "lease_expired": true, "expected_recovered_by": "supervisor_tick", "expected_connection": "supervisor_dedicated", "expected_request_pool_delta": 0, "both_recover_same_lease": {"expected_writes_applied": 1, "expected_source_failures_delta": 1}},
     "worker_error": {"expected_new_generation": true, "expected_process_exit": false},
     "restart_budget_exhausted": {"expected_application": "coordinated_shutdown", "expected_exit": "nonzero"}
   }

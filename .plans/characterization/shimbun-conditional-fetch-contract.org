@@ -74,9 +74,11 @@ item and updates attached subject manual operations with safe outcomes. A stale
 or invalidated lease cannot apply a response: every completion requires a
 lease token that is current and unexpired, and anything else is =stale-lease=
 with no mutation. A fetch whose work row no longer exists is discarded. The
-lease must be greater than the worst case of one fetch:
-=shimbun.fetch.lease-seconds= is validated to be greater than six request
-timeouts plus 60 seconds. An applied failure observation completes that work
+lease must be greater than the worst case from the claim to the applied
+result: =shimbun.fetch.lease-seconds= is validated to be greater than
+=shimbun.scheduler.tick-seconds= plus six request timeouts plus 60 seconds
+(ADR 0017). A transport thread that finishes a fetch wakes the scheduler,
+which applies the result at the start of its next tick. An applied failure observation completes that work
 item; later retry eligibility creates a distinct work identity. A fetch that
 produces no observation is the exception, and the same work item is tried
 again: its lease expired (FW-04 below the failure threshold, FW-13 when an

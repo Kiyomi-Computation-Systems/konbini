@@ -30,15 +30,15 @@ unsubscribe, revision races, terminal resubscription, and concurrency shapes.
 | SHB-SRC-08 | =subscription-limit= | A create at the limit writes nothing; an existing subscription is still returned; a concurrent pair at one below the limit yields one creation. |
 | SHB-SRC-09 | =subscription_cancellation= in =shimbun-manual-fetch-retirement-v1= | Disable or removal cancels only the acting subject's operations. |
 | SHB-SRC-10 | =deletion-fence= | With a deletion receipt, every subscription mutation returns =subject-deleted= and writes nothing, including the no-op, invalid-request, missing-ETag, and missing-resource cases; the receipt is checked before validation, the precondition, and any row lookup. |
-| SHB-SRC-11 | =orphan-source= | Last removal sets the orphan mark; resubscription clears it; collection after the period keeps only starred articles, retained. |
+| SHB-SRC-11 | =orphan-source= | Last removal sets the orphan mark; resubscription clears it; collection after the period keeps only starred articles, retained. =resubscribe_while_collecting= gets a new source while the old one still has rows. |
 | SHB-SRC-12 | =etag-after-source-change= | A source change to =fetch_status= or =feed_url= leaves the revision at 1 and makes the earlier ETag fail the precondition. |
 | SHB-SRC-13 | =revision-advance-without-subscription-command= | A tag rename, a tag delete, and a category write each advance the touched subscription's revision once and leave the untouched one unchanged. |
-| SHB-SRC-14 | =foreign-category= | A foreign and a random category identifier both return =category-not-found= and write nothing. |
+| SHB-SRC-14 | =foreign-category= | A foreign and a random category identifier both return =category-not-found= and write nothing, on a create, an update, and an update that enables or disables; a stale ETag does not change the result. |
 
 * Checksum and review
 
 Expected fixture checksum:
-=4269b98157436cdfadcbf7209ec04e6f55dc277325f4cfbefac81d35d548a660=.
+=4cb309b26c5986e5414c8df4c09958dd4a36e051416cc6cd00b450846708e36b=.
 
 Content review and a fixture-specific privacy scan are pending until an
 executable target harness exists.

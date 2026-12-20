@@ -38,6 +38,17 @@ participants" says, as ADR 0012 does, that the port owns the absent-file and
 migration decisions and that a participant's state model records each
 result as a row for its database.
 
+Also amended on 2026-12-20: (1) Koseki's reconciliation port has five
+operations; the fifth, =unknown-subjects=, alone decides which subjects are
+unknown (ADR 0012). (2) A database file that cannot be opened joins the
+cases that the application's port decides by itself. (3) =serve= takes the
+database lock of ADR 0005 on the database of every compiled-in participant,
+enabled or disabled; that is not an opening of a disabled service's
+database. (4) A conformance system exports named test groups, and the
+conformance lint requires of each service exactly the runs that ADR 0018's
+table "Which service runs which group" assigns to it, no fewer and no more.
+(5) A =/conformance= system may depend on =konbini.lib.sqlite=.
+
 This record governs the system-naming rules, source-registry seal, profile model,
 and runtime enablement rules below. It refines the provisional layout in
 =.plans/konbini-rearchitecture-approach.org= and implements the dependency
@@ -374,13 +385,16 @@ Konbini application.
 ** Shared-library conformance secondary system
 
 The =/conformance= system of a library holds that library's conformance suite
-(ADR 0018, "Conformance suites"). It exports Parachute test definitions that
-take an adapter supplied by the consuming service. It never names a service.
+(ADR 0018, "Conformance suites"). It exports named /groups/ of Parachute
+tests. A group is one exported test definition that
+takes an adapter supplied by the consuming service. It never names a service.
 It is test code: no primary, =/http=, =/standalone=, or application profile
 system depends on it, so it is never part of a production image.
 
 Loading it defines no test for any service and runs nothing. A service's
-=/tests= system creates the tests by passing its own adapter.
+=/tests= system creates a group's tests by naming the group and passing its
+own adapter. That is one /run/ of the group. ADR 0018's table "Which
+service runs which group" assigns the runs to each service.
 
 The library's own =/tests= system tests the library's rule directly. The
 =/conformance= system tests that a consumer follows it. The two are separate
@@ -450,8 +464,11 @@ More precisely:
   each library that the service consumes. A service consumes a library when
   its primary or =/http= system names that library in =:depends-on=;
 - a library's =/conformance= system may depend on its own library, on
-  Parachute, and on the project-local property harness (the test-support
-  system of "Test systems and aggregation"). It must not depend on a service,
+  =konbini.lib.sqlite=, on Parachute, and on the project-local property
+  harness (the test-support
+  system of "Test systems and aggregation"). It needs =konbini.lib.sqlite=
+  to create a disposable database from the consuming service's migration
+  registry (ADR 0018). It must not depend on a service,
   on the application, or on another library's =/conformance= system;
 - no system other than a =/tests= system may depend on a =/conformance=
   system; and
@@ -588,8 +605,8 @@ failure (ADR 0012).
 Because each operation takes an open connection, none of them can see a
 database that cannot be opened. The application's port decides those cases
 itself, before it calls any descriptor operation: an absent database file, a
-pending migration, and an invalid migration history ("Deletion participants"
-gives each answer). A
+file that cannot be opened, a pending migration, and an invalid migration
+history ("Deletion participants" gives each answer). A
 descriptor operation is therefore called only with a connection to an
 existing database whose migration history is current.
 
@@ -676,7 +693,11 @@ A disabled service is not partially alive. The application does not:
 - construct its runtime instance;
 - open or migrate its database, with the single exception of the deletion-only
   opening described under "Deletion participants", which is made for an
-  account deletion and for startup reconciliation and never migrates;
+  account deletion and for startup reconciliation and never migrates. Taking
+  the database lock on the lock file beside a compiled-in participant's
+  database (ADR 0005, "Database lock") is not an opening of the database:
+  =serve= takes that lock for every compiled-in participant, enabled or
+  disabled, before it opens anything;
 - create its clients or connection pools;
 - start its workers;
 - register its relative routes or public mounts; or
@@ -720,8 +741,11 @@ sibling service.
   nothing is opened or created. If the file is created later, startup
   reconciliation (below) purges every deleted subject in it before the service
   starts.
-- *Pending migration or invalid migration history.* The participant reports a
-  retryable failure with a safe reason. The operator runs =migrate=; the
+- *Pending migration, invalid migration history, or a file that cannot be
+  opened.* The answer is a
+  retryable failure with a safe reason. For a pending migration the operator
+  stops =serve= and runs =migrate=, because =serve= holds the database lock
+  (ADR 0005); the
   deletion worker retries under ADR 0012.
 - *Not compiled in.* A capability that is not in the build profile is not a
   participant, and deletion does not wait for it. A deletion operation that
@@ -731,10 +755,11 @@ sibling service.
   added back later, startup reconciliation purges from its old database file
   every subject deleted in the meantime.
 
-The application's port, not the service, decides the absent-file, migration,
+The application's port, not the service, decides the absent-file,
+cannot-be-opened, migration,
 and not-compiled-in cases. It looks at the file and its migration history
-first, and calls =:deletion-purge= only when the database exists and is
-current. Each participant's state model still has a row for the absent-file
+first, and calls =:deletion-purge= only when the database exists, opens, and
+is current. Each participant's state model still has a row for the absent-file
 result and one for the retryable failure. Such a row records the outcome for
 that participant's database; it does not say that the participant's code
 decides it (ADR 0012, "Participant purge, receipt, and fence").
@@ -754,20 +779,33 @@ starts. An absent file is skipped and not created. A pending or invalid
 migration history here fails startup; for a disabled participant that is the
 one case where its database stops =serve= from starting.
 
-After the purges, startup calls =:deletion-subjects= for each participant and
-logs one warning event, =unknown_subject_data=, when a participant holds data
-of a subject that Koseki has neither an account nor a tombstone for. It
+After the purges, startup calls =:deletion-subjects= for each participant,
+gives the listed IDs to Koseki's =unknown-subjects= operation, and
+logs one warning event, =unknown_subject_data=, when that operation returns
+any of them. It
 purges nothing in that case; the operator command =purge-unknown-subjects=
 does (ADR 0012).
 
-Koseki is not a participant, so it has no descriptor operation for this. It
-exposes four operations to the application through its public interface (ADR
-0012 defines them): list its tombstones and its deletion-pending operations
-with their acknowledgements; re-admit a deletion that a receipt proves
-(KAC-11); record a tombstone for a subject it has no account for (KAC-12,
-which the operator command =purge-unknown-subjects= also uses); and
-answer whether a subject is =active=, which an operator command that writes
-subject data asks after reconciliation. The application alone calls them. No
+Koseki is not a participant, so it has no descriptor operation for this. Its
+part is a reconciliation port of five operations, which it exposes to the
+application through its public interface (ADR 0012 defines them):
+
+1. list the tombstones;
+2. list the deletion-pending operations with their acknowledgements;
+3. re-admit a deletion that a receipt proves (=readmit-account-deletion=,
+   KAC-11);
+4. record a tombstone for a subject it has no account for
+   (=record-tombstone=, KAC-12, which the operator command
+   =purge-unknown-subjects= also uses); and
+5. =unknown-subjects=: given a set of subject IDs, return those for which
+   Koseki holds no account in any state and no tombstone.
+
+The warning =unknown_subject_data= and the command =purge-unknown-subjects=
+decide "unknown" only by the fifth operation. A disabled or
+deletion-pending account is never unknown. Outside this port, Koseki also
+answers whether a subject is =active=, which an operator command that writes
+subject data asks after reconciliation, and whether it holds accounts but no
+counted administrator (ADR 0007). The application alone calls all of them. No
 participant calls Koseki, and Koseki imports no participant code.
 
 ADR 0009 keeps the database path key of a compiled-in participant valid and
@@ -830,18 +868,32 @@ Tests do not rely on another suite having already loaded packages or mutated
 globals. Each primary service test system must be runnable in a fresh sealed SBCL
 process without loading =konbini.app=.
 
-A service's =/tests= system runs the conformance suite of every library the
-service consumes that defines a =/conformance= system (ADR 0018). It depends
-on that system and passes its own adapter, which creates the suite's tests in
+A service's =/tests= system runs the conformance groups that ADR 0018
+assigns to the service ("Which service runs which group"). It depends on
+the =/conformance= system of each library that has an assigned group, names
+each group, and passes its own adapter, which creates that group's tests in
 the service's test package. They then run with the service's other tests and
 are counted in the same report.
 
-Each =/conformance= system exports the names of the tests it creates for an
-adapter. =make lint= uses that list. For each service and each consumed
-library with a =/conformance= system, lint fails when the service's =/tests=
-system does not depend on the =/conformance= system, or when, after the
-=/tests= system is loaded, one of the listed tests is not defined in the
-service's test package. =make check= runs =make lint=.
+Each =/conformance= system exports the names of its groups and, for each
+group, the names of the tests one run creates. The assignment of ADR 0018
+is checked in as data that =make lint= reads: one entry for each service,
+group, and adapter. For each service, lint requires exactly the assigned
+runs, by name:
+
+- every assigned run exists: the service's =/tests= system depends on the
+  group's =/conformance= system, and after the =/tests= system is loaded
+  every test of that run is defined in the service's test package;
+- no other run exists: the service's test package defines no test of a
+  group, or for an adapter, that the assignment does not give the service;
+  and
+- every library with a =/conformance= system that the service consumes has
+  at least one group assigned to the service, or the assignment records
+  that the service runs none of its groups.
+
+The rule is not "every test that a suite exports". Koseki, for example,
+consumes =konbini.lib.leases= and runs one of its two groups, and it does
+not run the deletion group, because it is not a participant (ADR 0018). =make check= runs =make lint=.
 
 * Make and developer entry points
 
@@ -883,8 +935,8 @@ following:
 - No service system depends on a sibling service system.
 - No shared library depends on an application or service system.
 - No =/conformance= system depends on a service system, on the application,
-  or on anything other than its own library, Parachute, and the project-local
-  property harness.
+  or on anything other than its own library, =konbini.lib.sqlite=, Parachute,
+  and the project-local property harness.
 - Only =/tests= systems depend on a =/conformance= system. The dependency
   closure of every build profile and of every =/standalone= system contains
   no =/conformance= system and no Parachute.
@@ -940,9 +992,16 @@ following:
   =:deletion-purge=, and =:deletion-subjects= through the deletion-only
   opening before that participant's service starts, and skips an absent file
   without creating it.
-- No descriptor operation is called for an absent database file or for one
+- No descriptor operation is called for an absent database file, for a file
+  that cannot be opened, or for one
   with a pending or invalid migration history; the application's port
   answers those cases itself.
+- Koseki's reconciliation port has exactly the five operations listed under
+  "Deletion participants", and =unknown-subjects= returns no subject that
+  has an account in any state or a tombstone.
+- =serve= takes the database lock for every compiled-in participant, enabled
+  or disabled, before it opens a database, and taking it for a disabled
+  participant opens and creates no database file.
 - A deletion operation whose snapshot names a capability that the running
   build does not contain records it =not-in-build= and still finalizes.
 - A database file created after an =acknowledged-no-data= answer, and the file
@@ -953,16 +1012,21 @@ following:
 ** Conformance checks
 
 - Every library that ADR 0018 gives a conformance suite defines a
-  =/conformance= system, and that system exports the names of the tests it
-  creates for an adapter.
-- For every service and every library that the service's primary or =/http=
-  system depends on, when the library defines a =/conformance= system, the
-  service's =/tests= system depends on it and defines every test the suite
-  exports. A consuming service whose test system does not run the suite fails
+  =/conformance= system, and that system exports the names of its groups and
+  of the tests each group creates for one run.
+- For every service, the runs that its =/tests= system creates are exactly
+  the runs that ADR 0018's table "Which service runs which group" assigns to
+  it: each assigned group once for each adapter the table names, and no
+  other group or adapter. A service that creates fewer or more fails
   =make lint=.
-- A negative rehearsal proves the lint fails: a fixture service that depends
-  on a library and leaves out its conformance suite is rejected, and so is
-  one that depends on the =/conformance= system and never passes an adapter.
+- The checked-in assignment that lint reads has the same rows as ADR 0018's
+  table.
+- A negative rehearsal proves the lint fails: a fixture service that leaves
+  out an assigned run is rejected; so is one that depends on the
+  =/conformance= system and never passes an adapter; so is one that runs a
+  group the assignment does not give it; and so is one that consumes a
+  library with a =/conformance= system for which the assignment has no entry
+  at all.
 
 ** Standalone checks
 

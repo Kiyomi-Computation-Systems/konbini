@@ -34,6 +34,10 @@ authority on deleted subjects and Shimbun is reconciled with them at start
 and before a legacy import, whose bootstrap subject must be =active=
 (ADR 0012, ADR 0017); otherwise the import's outcome is =subject-not-active=.
 
+Amended on 2026-12-20: the collection of a source with no subscription is
+batched. The source is first marked =collecting=, its rows are deleted at
+most 100 per tick, and the source row goes with the last batch (ADR 0017).
+
 * Decision
 
 Shimbun has one service-owned database under ADR 0005. It stores a deduplicated
@@ -127,6 +131,15 @@ retained archive form and stays visible to that subject; then the source, its
 fetch state and work, and its unstarred articles are deleted. A new
 subscription within the period cancels the collection and reuses the source.
 A private source with its only subscription removed follows the same path.
+
+The collection is not one transaction. Once the period has passed, the
+retention run marks the source =collecting=. A =collecting= source is
+invisible and accepts no subscription: a subscribe to its URL creates a new
+source. Its articles, markers, and fetch-work rows are then deleted in
+batches of at most 100 rows per scheduler tick, and the source row is
+deleted with the last batch. The state is one-way, and a collection that a
+crash interrupts resumes from it. ADR 0017 and the Shimbun state model
+(SRC-12, SRC-13, SRC-14) own the steps.
 
 ** Subject-facing reading and organization
 
@@ -405,7 +418,10 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] A source with no subscription for the orphan period is collected: its
   unstarred articles are gone, each starred article is retained and readable
   only by its starrers, and a resubscription inside the period keeps the
-  source.
+  source. The collection runs in batches of at most 100 rows per tick;
+  a subscribe to the URL of a =collecting= source creates a new source; and
+  a collection interrupted between two batches resumes and ends with the
+  source row deleted.
 - [ ] An unchanged reappearance of a retained entry leaves it retained; a
   changed one reactivates it under the same identifier; after expiry the
   marker prevents re-creation while the entry is still listed.

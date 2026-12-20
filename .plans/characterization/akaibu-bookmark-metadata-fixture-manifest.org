@@ -37,6 +37,9 @@ active-operation conflict, and terminal-history refresh behavior.
 Format version 3 added =policy=, the =attempts_before= and
 =process_recoveries_before= inputs, and the vectors for AKB-META-08 and
 AKB-META-17. A vector without =attempts_before= keeps its earlier meaning.
+=process_recoveries_before= and =process_recoveries= are the count kept on
+the operation's bookmark (state model, "Extended state"); the vectors are
+unchanged.
 
 The transition vectors are pure inputs and may describe a source state that is
 not persisted in the fixture snapshot. The persisted snapshot itself obeys the

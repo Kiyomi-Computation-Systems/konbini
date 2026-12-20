@@ -6,9 +6,17 @@
 * Status
 
 Index required by ADR 0018 ("Checklist for a new service"). It states no
-rule. Each line names one thing a new service provides and the record or
-library that owns the rule for it. Where a line and its record seem to
-differ, the record is right and this file is corrected.
+rule. Each line names one thing a new service provides or decides, and the
+record or library that owns the rule for it. A line says what to look up,
+not what the answer is. Where a line and its record seem to differ, the
+record is right and this file is corrected.
+
+Revised on 2026-12-20: lines that stated a rule now only name the subject;
+=/standalone= moved to "If used"; and lines were added for the participant
+identifier, the request limits, the administration namespace, the
+idempotency cleanup transition, reconciliation at startup, the database
+lock, the request stages inside the transaction, the conformance runs, and
+the adapters.
 
 * Decide first
 
@@ -20,11 +28,13 @@ differ, the record is right and this file is corrected.
 
 * Systems and build
 
-- [ ] Directory, =.asd= file, primary system, =/http=, =/standalone=, =/tests=.
-  ADR 0002 "Repository layout", "Naming grammar", "Initial system families".
+- [ ] Directory, =.asd= file, primary system, =/http=, =/tests=. ADR 0002
+  "Repository layout", "Naming grammar", "Initial system families".
 - [ ] Package names. ADR 0002 "Package names".
-- [ ] Loading the systems has no side effect. ADR 0002 "Service primary
+- [ ] Load-time behavior of the systems. ADR 0002 "Service primary
   system", "Service HTTP secondary system".
+- [ ] Dependencies of each system. ADR 0002 "Dependency rules"; ADR 0001
+  "Permitted dependencies".
 - [ ] Membership of a build profile, with required and default-enabled
   policy. ADR 0002 "Static closure", "Initial profile policy".
 - [ ] Runtime enablement. ADR 0002 "Activation rules", "Disabled-service
@@ -34,13 +44,16 @@ differ, the record is right and this file is corrected.
 
 - [ ] Service specification: identifier, constructor, route provider. ADR
   0002 "Static closure".
-- [ ] If the service holds subject data: =:deletion-participant=,
-  =:deletion-purge=, =:deletion-receipts=, =:deletion-subjects=. ADR 0002
-  "Static closure", "Deletion participants"; ADR 0012 "Participants",
-  "Participant purge, receipt, and fence".
-- [ ] The purge, fence, receipt table, and listings come from
-  =konbini.lib.deletion=; the service supplies its two functions. ADR 0018
-  "=konbini.lib.deletion=".
+- [ ] If the service holds subject data: its participant identifier. ADR
+  0012 "Participants"; ADR 0002 "Deletion participants".
+- [ ] If the service holds subject data: the deletion entries of the
+  descriptor. ADR 0002 "Static closure", "Deletion participants"; ADR 0012
+  "Participants", "Participant purge, receipt, and fence".
+- [ ] If the service holds subject data: what the service supplies to
+  =konbini.lib.deletion=. ADR 0018 "=konbini.lib.deletion=".
+- [ ] If the service holds subject data: its part in reconciliation at
+  startup. ADR 0007 "Deletion reconciliation at startup"; ADR 0012
+  "Tombstone authority and reconciliation".
 
 * Configuration
 
@@ -48,21 +61,22 @@ differ, the record is right and this file is corrected.
   "Ownership and applicability".
 - [ ] Cross-key rules. ADR 0009 "Cross-key validation".
 - [ ] Secret references. ADR 0009 "Secret handling and inspection".
-- [ ] The database path key, which stays required while a participant is
-  disabled. ADR 0009 "Ownership and applicability"; ADR 0002 "Deletion
-  participants".
+- [ ] The database path key, and when it is required. ADR 0009 "Ownership
+  and applicability"; ADR 0002 "Deletion participants".
+- [ ] Keys for the request limits of its own operations. ADR 0003 "Request
+  limits"; ADR 0009 "Ownership and applicability".
 
 * Database
 
-- [ ] One database at its configured path. ADR 0005 "Database location and
+- [ ] Database file and location. ADR 0005 "Database location and
   filesystem contract".
+- [ ] The database lock. ADR 0005 "Database lock", "Who takes the lock".
 - [ ] Connection factory, pragmas, pool, transactions. ADR 0005 "Connection
   and transaction contract".
 - [ ] Migration registry. ADR 0005 "Migration registry and boot lock".
-- [ ] The migration fragments of the libraries it uses: the deletion receipt
-  table and the idempotency record table, each included in one of the
-  service's own migrations. ADR 0005 "Library migration fragments"; ADR 0018
-  "=konbini.lib.deletion=", "=konbini.lib.idempotency=".
+- [ ] The migration fragments of the libraries it uses. ADR 0005 "Library
+  migration fragments"; ADR 0018 "The migration fragments and ADR 0001",
+  "=konbini.lib.idempotency=".
 - [ ] Verification, backup, restore. ADR 0005 "Verification, backup, and
   recovery", "Upgrade, rollback, and restore".
 - [ ] Subject ownership of rows, if the service holds subject data. ADR 0006
@@ -74,58 +88,65 @@ differ, the record is right and this file is corrected.
   "Service transitions".
 - [ ] Startup order and partial failure. ADR 0007 "Startup and
   partial-failure ordering", "Partial-failure ordering".
-- [ ] A declaration for each worker: readiness-critical or not, heartbeat,
-  stall threshold, cancellation points. ADR 0007 "Workers and supervision".
+- [ ] A declaration for each worker. ADR 0007 "Workers and supervision".
 - [ ] Health observation. ADR 0007 "Liveness, readiness, and degradation".
 - [ ] Drain and bounded stop. ADR 0007 "Request admission and bounded
   shutdown", "Drain and leased work".
 
 * HTTP
 
-- [ ] Relative routes under an application-owned mount. ADR 0003 "Public
-  surface ownership"; ADR 0002 "Internal identity versus public capability".
+- [ ] Routes and mount. ADR 0003 "Public surface ownership"; ADR 0002
+  "Internal identity versus public capability".
+- [ ] Administration routes, if it has any. ADR 0003 "Administration
+  namespace".
+- [ ] Request limits: body size per operation, the rate limit, the
+  in-flight limit. ADR 0003 "Request limits"; ADR 0007 "Request admission
+  and bounded shutdown".
 - [ ] URI, method, status, media type, and JSON conventions. ADR 0003 "URI
   conventions", "HTTP method and status semantics", "Media types and request
   parsing", "JSON representation conventions".
 - [ ] Pagination and preconditions. ADR 0003 "Cursor pagination", "Optimistic
   concurrency".
-- [ ] Every mutating request runs through the request-stage function. ADR
-  0018 "Request stages in =konbini.lib.http=".
-- [ ] Shared outcomes use the library's mapping; service-specific outcomes
-  have a catalog entry. ADR 0018 "Request stages in =konbini.lib.http=";
-  ADR 0003 "Error representation".
+- [ ] The request stages of each mutating operation, before and inside its
+  transaction. ADR 0018 "Request stages in =konbini.lib.http="; ADR 0001
+  "Transaction ownership".
+- [ ] Outcome names and their problems. ADR 0018 "Request stages in
+  =konbini.lib.http="; ADR 0003 "Error catalog ownership".
 - [ ] Which operations take an idempotency key and what is stored. ADR 0003
   "Idempotency and retries"; ADR 0018 "=konbini.lib.idempotency=".
+- [ ] The transition that removes expired idempotency records. ADR 0003
+  "Idempotency and retries".
 - [ ] OpenAPI fragment and route manifest. ADR 0008 "Source layout and
   fragment profile", "Naming, components, and references", "Route manifest
   and coverage gate".
 
 * Identity
 
-- [ ] Handlers and operations take the request context. ADR 0004 "Decision";
-  ADR 0001 "Request and identity context".
-- [ ] The permission each operation requires. ADR 0004 "Decision".
+- [ ] The request context. ADR 0004 "Decision"; ADR 0001 "Request and
+  identity context".
+- [ ] The permission and the kind of principal each operation requires.
+  ADR 0004 "Decision"; ADR 0018 "Request stages in =konbini.lib.http=".
 
 * If used
 
 - [ ] Tags. ADR 0010 "Tag kinds", "Canonical tag name", "Local resource
   identity, uniqueness, and mutation", "Public representations and
   filtering".
-- [ ] Leased work: decisions from =konbini.lib.leases=, the service's own
-  work table. ADR 0007 "Process generation", "Leased work", "Drain and
+- [ ] A =/standalone= system. ADR 0002 "Service standalone secondary
+  system".
+- [ ] Leased work. ADR 0007 "Process generation", "Leased work", "Drain and
   leased work"; ADR 0018 "=konbini.lib.leases=".
-- [ ] Fetching a URL that a user supplied: =konbini.lib.fetch=. ADR 0018
-  "=konbini.lib.fetch=".
+- [ ] Fetching a URL that a user supplied. ADR 0018 "=konbini.lib.fetch=".
 - [ ] An operator command that writes subject data. ADR 0012 "Operator
   commands that write subject data"; ADR 0005 "Operator command lock".
 
 * Verification
 
-- [ ] The conformance suite of every library the service consumes, run from
-  the service's =/tests= system with its own adapter. ADR 0018 "Conformance
-  suites"; ADR 0002 "Test systems and aggregation", "Conformance checks";
-  =.plans/state-machine-verification.org= "Layer C: library conformance
-  suites".
+- [ ] Its rows in the assignment of conformance groups. ADR 0018 "Which
+  service runs which group"; ADR 0002 "Test systems and aggregation",
+  "Conformance checks"; =.plans/state-machine-verification.org= "Layer C:
+  library conformance suites".
+- [ ] An adapter for each run. ADR 0018 "Adapter contracts".
 - [ ] A state model under =.plans/characterization/=, with a "Shared rules"
   section. =.plans/state-machine-verification.org= "Shared rules in the state
   models".

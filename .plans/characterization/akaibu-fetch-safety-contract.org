@@ -52,7 +52,7 @@ outcomes to operation state:
 | =deadline_exceeded= | The total or a per-step deadline passed | retryable |
 | =retryable_transport_failure= | A failure that may pass, such as a connection reset | retryable |
 | =terminal_transport_failure= | A failure that will not pass, such as a malformed HTTP response | terminal |
-| =interrupted= | A cancellation stopped the fetch: the drain, or the supervisor's cancellation of a stalled worker | neither: in a drain the operation is released without consuming an attempt (MR-09); after a stall cancellation nothing is released and the lease expires |
+| =interrupted= | A cancellation stopped the fetch: the one the worker's drain requests, or the supervisor's cancellation of a stalled worker | neither: when the worker's drain requested the cancellation the operation is released without consuming an attempt (MR-09); after a stall cancellation nothing is released and the lease expires |
 
 "Retryable" means retried while the attempt is below the attempt limit and
 terminal when it is at or above the limit. =akaibu-bookmark-state-model.org= ("Transport outcome classification")

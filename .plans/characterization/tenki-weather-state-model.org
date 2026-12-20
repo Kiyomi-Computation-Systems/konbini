@@ -17,6 +17,20 @@ Also on 2026-12-20: the rule for when a record is written cites ADR 0003
 (every keyed success stores one, a refusal none). =create-location= has no
 success that writes nothing, so no behavior changed.
 
+Revised again on 2026-12-20, together with ADR 0013. Added: the per-subject
+weather budget with its key =tenki.provider.max-calls-per-subject-per-minute=,
+the admission row ADM-07, the failure class
+=subject-weather-budget-exhausted=, and the outcome =weather-rate-limited=.
+Changed: an entry's last-used time is set on every read that returns its
+value, and CACHE-10 first drops expired entries and then evicts the least
+recently used entry, whether or not its failure hold is in force; the read
+rows of the cache table are exclusive by guard, and a non-waiting read
+(CACHE-12) never applies CACHE-13 and reports =held= during a failure hold;
+the table of stage parts follows the shared order, with the =428= check
+before request validation; the =304= answer is in the HTTP mapping; the
+lookup of the idempotency record inside the insert transaction cites ADR
+0003. No transition was removed or renumbered.
+
 ADR 0013 remains authoritative for location ownership, the public API, and the
 forecast representation. This document composes its rules into executable
 state machines. Where the two disagree, that is a defect: amend both in the
@@ -79,7 +93,7 @@ Tenki has no worker, no lease, and no durable operation resource. The worker
 and lease rules of ADR 0007 and ADR 0012 therefore do not apply to it.
 
 Provider call admission is not a sixth machine. It is a decision over the
-breaker and the two call budgets, and it has its own transition IDs (ADM-)
+breaker and the call budgets, and it has its own transition IDs (ADM-)
 so that tests can cite each outcome.
 
 * Configuration declarations
@@ -98,11 +112,12 @@ Tenki is enabled.
 | =tenki.provider.api-key-ref= | secret reference | required | =env:= or =file:= | Provider credential |
 | =tenki.provider.timeout-seconds= | integer | 10 | 1 through 60 | Whole-call deadline for one provider call, the probe included |
 | =tenki.provider.max-calls-per-minute= | integer | 60 | 1 through 6000 | Outbound call budget for the whole service instance |
-| =tenki.geocoding.max-calls-per-subject-per-minute= | integer | 10 | 1 through 600 | Geocoding calls one subject's requests may start per minute |
+| =tenki.provider.max-calls-per-subject-per-minute= | integer | 20 | 1 through 600 | Provider weather calls one subject's requests may start per minute (ADM-07) |
+| =tenki.geocoding.max-calls-per-subject-per-minute= | integer | 10 | 1 through 600 | Geocoding calls one subject's requests may start per minute (ADM-03) |
 | =tenki.cache.onecall-ttl-seconds= | integer | 600 | 60 through 86400 | How long an answer is =fresh= |
 | =tenki.cache.max-stale-seconds= | integer | 3600 | 0 through 86400 | How long after freshness ends an answer may be served as =stale=; 0 forbids stale answers |
 | =tenki.cache.failure-hold-seconds= | integer | 30 | 1 through 300 | After a failed call, how long the key is not fetched again |
-| =tenki.cache.max-entries= | integer | 2000 | 1 through 100000 | Most cache entries that are not in =refreshing=; the least recently used evictable entry is evicted first (CACHE-10) |
+| =tenki.cache.max-entries= | integer | 2000 | 1 through 100000 | Most cache entries that are not in =refreshing=; above it, expired entries are dropped and then the least recently used entry is evicted (CACHE-10) |
 | =tenki.circuit-breaker.failure-threshold= | integer | 5 | 1 through 100 | Failures inside the window that open the breaker |
 | =tenki.circuit-breaker.time-window-seconds= | integer | 60 | 1 through 3600 | Length of the failure window; a failure exactly this old no longer counts |
 | =tenki.circuit-breaker.initial-backoff-seconds= | integer | 10 | 1 through 3600 | First open duration |
@@ -129,13 +144,15 @@ adds.
 | =lease-handling= | ADR 0007 ("Leased work"); =konbini.lib.leases= | no | Tenki has no worker and no leased work |
 | =deletion-fence= | ADR 0012 ("Participant purge, receipt, and fence"); ADR 0018; =konbini.lib.deletion= | yes | "The fence rule": the fenced transitions (LOC-01 through LOC-03, LOC-05 through LOC-11, and PREF-03 through PREF-05), and the reads and no-ops that make the second check. "Location transition table" and "Preferences machine": the guards that name the two checks |
 | =participant-port= | ADR 0012 ("Participants", "Participant purge, receipt, and fence", "Tombstone authority and reconciliation"); ADR 0002 ("Deletion participants"); =konbini.lib.deletion= | yes | "Deletion participant": the participant =weather=, the rows TDEL-01 through TDEL-04 for its database, what the purge deletes, and the rows that =list-data-subjects= counts. "Reconciliation with Koseki". No in-memory state is purged |
-| =idempotency-cleanup= | ADR 0003 ("Idempotency and retries"); ADR 0018; =konbini.lib.idempotency= | yes | "Location transition table": only =POST /locations= takes a key (LOC-10); every success of the operation inserts a location, so the record is written in that transaction (LOC-01, LOC-03), and a refusal stores none; Tenki has no maintenance pass, so the cleanup runs inline in that transaction (LOC-11) |
-| =stage-order= | ADR 0018 ("Request stages in =konbini.lib.http="); =konbini.lib.http= | yes | "The fence rule": what Tenki supplies for each stage; a place-form write splits its handler into admit, resolve, and commit. "Domain outcomes and their HTTP mapping": the service-specific outcomes |
+| =idempotency-cleanup= | ADR 0003 ("Idempotency and retries"); ADR 0018; =konbini.lib.idempotency= | yes | "Location transition table": only =POST /locations= takes a key (LOC-10); every success of the operation inserts a location, so the record is written in that transaction (LOC-01, LOC-03), and a refusal stores none; a record found by the look inside that transaction is answered by LOC-10; Tenki has no maintenance pass, so the cleanup runs inline in that transaction (LOC-11) |
+| =stage-order= | ADR 0018 ("Request stages in =konbini.lib.http="); =konbini.lib.http= | yes | "The fence rule": what Tenki supplies for each stage, in the shared order; a place-form write splits its handler into admit, resolve, and commit. "Domain outcomes and their HTTP mapping": the service-specific outcomes |
 | =fetch-safety= | ADR 0018 ("=konbini.lib.fetch="); =konbini.lib.fetch= | no | Tenki calls only configured provider hosts, never a URL that a user supplied |
 
-The /entry fence check/ named in the transition tables is the deletion-fence
-stage of a mutating request (stage 2 of ADR 0018). The check "made again" is
-the second fence check (stage 6).
+The /entry fence check/ named in the transition tables is the entry check of
+the deletion fence, the first check ADR 0018 makes for an authenticated
+subject. The check "made again" is the fence's second check, the first step
+of every read or transaction the operation makes. The stages are named here,
+not numbered: their numbers belong to ADR 0018.
 
 * Coordinate rules
 
@@ -227,7 +244,7 @@ an integer revision that starts at 1 and backs the strong =ETag=.
 | LOC-07 | =replace-location=, place form: admit | =saved= | the entry fence check passed; valid request with =If-Match=; then, in one read, in this order: no deletion receipt (checked again); owner; expected revision matches | no durable change; the request goes on to resolve the place, as in LOC-02 |
 | LOC-08 | =replace-location=, place form: commit | =saved= | resolve returned a match from a =fresh= geocoding entry; then every LOC-05 guard is checked again, in the same order, in the write transaction against the resolved values | as LOC-05; when nothing differs, LOC-06 applies instead |
 | LOC-09 | =delete-location= | =saved= | the entry fence check passed; =If-Match= present; then, in one transaction, in this order: no deletion receipt (checked again); owner; expected revision matches | absent; delete the row |
-| LOC-10 | idempotent replay of =POST /locations= | any | the entry fence check passed; valid request; no deletion receipt, checked again before the record is read; an unexpired stored record exists for (subject, operation, key) | the replay gate's answer (see "Shared rules"): =replayed= with the stored original response, or =idempotency-key-reused=. No provider call and no write |
+| LOC-10 | idempotent replay of =POST /locations= | any | the entry fence check passed; valid request; no deletion receipt, checked again before the record is read; an unexpired stored record exists for (subject, operation, key), found at the idempotency gate or by the look inside the LOC-01 or LOC-03 insert transaction | the replay gate's answer (see "Shared rules"): =replayed= with the stored original response, or =idempotency-key-reused=. No provider call and no write |
 | LOC-11 | idempotency cleanup | any | runs inside the LOC-01 or LOC-03 insert transaction, before the new record is inserted | delete the expired record for the request's own (subject, operation, key), if there is one; then delete at most 100 other expired idempotency records, of any subject |
 
 Rules that apply to several rows:
@@ -243,6 +260,12 @@ Rules that apply to several rows:
   LOC-03). The operation has no success that writes nothing. Every other
   outcome is a refusal and stores nothing, so a retry with the same key is
   evaluated again.
+- The look for the record inside the insert transaction (LOC-01, LOC-03) is
+  ADR 0003's rule for two concurrent first uses of one key (see "Shared
+  rules"). The Tenki outcome: the request that finds the record there
+  writes nothing and is answered by LOC-10, with =replayed= for the same
+  request and =idempotency-key-reused= for a different one. Tenki defines
+  no already-active outcome.
 - An idempotency record is *expired* as ADR 0003 defines it (see "Shared
   rules"): its age, on the wall clock, is 24 hours or more. In LOC-10 and
   LOC-11, "(subject, operation, key)" stands for ADR 0003's full scope:
@@ -300,17 +323,19 @@ The *effective units* of a subject are the stored =units= when =set= and
 
 * Provider call admission
 
-A provider call is requested only by a cache read that finds its entry
-=absent=, or =stale= with the failure hold over (CACHE-02, CACHE-09). The
-failure hold is not an admission check. It is part of the entry's state, and
-a read that finds the hold in force is answered by CACHE-07 or CACHE-08
-before admission is asked.
+A provider call is requested only by a read, made for a request that can
+still wait, that finds its entry =absent=, or =stale= with the failure hold
+over (CACHE-02, CACHE-09). The failure hold is not an admission check. It is
+part of the entry's state, and a read that finds the hold in force is
+answered by CACHE-07 or CACHE-08 before admission is asked.
 
 Three things can then stop the call before it is made. They are checked in
 this order:
 
 1. the circuit breaker (see "Circuit breaker machine");
-2. for a geocoding call only, the per-subject geocoding budget; and
+2. the per-subject budget of the call's operation: the per-subject geocoding
+   budget for a geocoding call, the per-subject weather budget for a weather
+   call; and
 3. the outbound call budget.
 
 The read of the entry's state, the admission decision, and the recording of
@@ -320,51 +345,110 @@ lock.
 The *outbound call budget* counts provider calls of both operations (weather
 and geocoding) started by this service instance in the last 60 seconds. A call
 is admitted only while that count is below
-=tenki.provider.max-calls-per-minute=.
+=tenki.provider.max-calls-per-minute=. It is shared by every subject.
 
 The *per-subject geocoding budget* counts the geocoding calls that one
 subject's requests started in the last 60 seconds. A geocoding call is
 admitted only while that count is below
-=tenki.geocoding.max-calls-per-subject-per-minute=. It is checked before the
-outbound call budget, so one subject's place queries cannot use up the calls
-that everyone's forecasts need. Only a request that would start a call is
-counted: a =fresh= answer (CACHE-01) or a wait on another request's call
-(CACHE-03) costs the subject nothing. A weather call is never counted against
-a subject.
+=tenki.geocoding.max-calls-per-subject-per-minute=.
 
-Both budgets use the same window rule. A call started at time =t= is counted
-while the current time is before =t= + 60 seconds. A call exactly 60 seconds
-old is no longer counted.
+The *per-subject weather budget* counts the weather calls that one subject's
+requests started in the last 60 seconds. A weather call is admitted only
+while that count is below =tenki.provider.max-calls-per-subject-per-minute=.
+
+A call is /started by a subject's request/ when a read made for that request
+is admitted and becomes the fetcher (CACHE-02). That call, and only that
+call, is counted against the subject, in the budget of its operation. It
+counts from its start, whatever its result, and also when it is the
+breaker's probe. Nothing else costs the subject anything:
+
+- a =fresh= answer (CACHE-01);
+- a wait on a call that another request started, the same subject's
+  included (CACHE-03);
+- a stale answer or a class returned from the failure hold (CACHE-07,
+  CACHE-08);
+- a refused call (CACHE-09); and
+- a non-waiting read (CACHE-12).
+
+A geocoding call is never counted in the weather budget, and a weather call
+never in the geocoding budget.
+
+The per-subject budgets are checked before the outbound call budget, so a
+call that a subject's own budget refuses takes nothing from the shared one.
+
+All three budgets use the same window rule. A call started at time =t= is
+counted while the current time is before =t= + 60 seconds. A call exactly 60
+seconds old is no longer counted.
 
 ** Admission transition table
 
 Admission has no state of its own. Each row reads the breaker state and the
-two budgets. Exactly one row matches every request.
+budgets. "The breaker passes the call" means the breaker is =closed=, or
+=open= with the open period ended. "The subject's budget" is the per-subject
+budget of the call's operation.
 
 | ID | Event | Guard | Result and effects |
 |----+-------+-------+--------------------|
-| ADM-01 | call requested | the breaker is =closed=, or =open= with the open period ended; the per-subject geocoding budget has room, or the call is a weather call; and the outbound call budget has room | =admitted=; record the call's start time in the outbound call budget and, for a geocoding call, in the subject's budget. The breaker applies BRK-01, or BRK-06 and the call is the probe |
+| ADM-01 | call requested | the breaker passes the call; the subject's budget has room; and the outbound call budget has room | =admitted=; record the call's start time in the outbound call budget and in the subject's budget. The breaker applies BRK-01, or BRK-06 and the call is the probe |
 | ADM-02 | call requested | the breaker is =open= with the open period not ended (BRK-05), or =half-open= (BRK-07, or BRK-12 when the probe has timed out) | refused with =circuit-open=; no budget is read or changed |
-| ADM-03 | geocoding call requested | the breaker is =closed=, or =open= with the open period ended; and the per-subject geocoding budget is full | refused with =subject-call-budget-exhausted=; nothing is recorded in either budget. A =closed= breaker is unchanged; an =open= one stays =open= (BRK-13). A place-form request then has the outcome =geocoding-rate-limited= (=429=) |
-| ADM-04 | call requested | the breaker is =closed=, or =open= with the open period ended; the per-subject geocoding budget has room, or the call is a weather call; and the outbound call budget is full | refused with =call-budget-exhausted=; nothing is recorded in either budget. A =closed= breaker is unchanged; an =open= one stays =open= (BRK-13) |
+| ADM-03 | geocoding call requested | the breaker passes the call; and the per-subject geocoding budget is full | refused with =subject-call-budget-exhausted=; nothing is recorded in any budget. A =closed= breaker is unchanged; an =open= one stays =open= (BRK-13). A place-form request then has the outcome =geocoding-rate-limited= (=429=) |
+| ADM-04 | call requested | the breaker passes the call; the subject's budget has room; and the outbound call budget is full | refused with =call-budget-exhausted=; nothing is recorded in any budget. A =closed= breaker is unchanged; an =open= one stays =open= (BRK-13) |
+| ADM-07 | weather call requested | the breaker passes the call; and the per-subject weather budget is full | refused with =subject-weather-budget-exhausted=; nothing is recorded in any budget. A =closed= breaker is unchanged; an =open= one stays =open= (BRK-13). The read is answered by CACHE-09: with a usable stale value the forecast is =stale=; without one, a single forecast has the outcome =weather-rate-limited= (=429=) and a collection item is =unavailable= |
+
+ADM-05 and ADM-06 are not admission decisions; they are in "Using a
+geocoding answer to place a location" below. Exactly one of ADM-01, ADM-02,
+ADM-03, ADM-04, and ADM-07 matches every request for a call:
+
+| Breaker | Subject's budget | Outbound call budget | Geocoding call | Weather call |
+|---------+------------------+----------------------+----------------+--------------|
+| refuses | not read | not read | ADM-02 | ADM-02 |
+| passes | full | not read | ADM-03 | ADM-07 |
+| passes | has room | full | ADM-04 | ADM-04 |
+| passes | has room | has room | ADM-01 | ADM-01 |
 
 Rules:
 
-- A refused call consumes neither budget and is not a breaker failure.
+- A refused call consumes no budget and is not a breaker failure.
 - A call refused by the breaker is never counted, and the breaker does not
   move to =half-open= unless every budget that applies also admits the probe
   (BRK-06, BRK-13).
-- When both budgets are full for a geocoding call, the result is the
-  per-subject one (ADM-03), because it is checked first.
+- When the subject's budget and the outbound call budget are both full, the
+  result is the per-subject one (ADM-03 or ADM-07), because it is checked
+  first.
 - The lock is held only for the decision and for recording a result. It is
   never held during a network call.
 
-The per-subject budget is the only Tenki in-memory state keyed by
-=subject-id=. It holds the start times of counted calls and nothing else. A
+The two per-subject budgets are the only Tenki in-memory state keyed by
+=subject-id=. Each holds the start times of counted calls and nothing else. A
 subject's entry is removed when its last counted call leaves the window, so
-the table holds only subjects that geocoded in the last 60 seconds. It is lost
-on restart. The deletion participant does not touch it; a purged subject's
-entry leaves within 60 seconds.
+each table holds only subjects whose requests started a call of that
+operation in the last 60 seconds. Both are lost on restart. The deletion
+participant does not touch them; a purged subject's entries leave within 60
+seconds.
+
+** What a full budget means for other subjects
+
+This is the one place that says it.
+
+- /A subject at one of its own budgets./ Only that subject's calls of that
+  operation are refused (ADM-03 or ADM-07). Every other subject's calls are
+  admitted as before. The refused subject still gets every =fresh= answer,
+  and may wait on a call that another subject's request started for the
+  same key.
+- /The outbound call budget is full./ Every subject's request that needs a
+  provider call is refused with =call-budget-exhausted= (ADM-04), whoever
+  used the budget up. A forecast is =stale= when a value is still usable
+  and otherwise =503= with =Retry-After= at the time the oldest counted
+  call leaves the window; a collection item is =stale= or =unavailable=; a
+  place-form write is =503=. =fresh= answers are served as usual.
+- /What the per-subject budgets guarantee./ One subject's requests can
+  start at most =tenki.provider.max-calls-per-subject-per-minute= weather
+  calls plus =tenki.geocoding.max-calls-per-subject-per-minute= geocoding
+  calls of the shared budget in any 60 seconds: 30 of 60 with the defaults.
+  They reserve nothing. Several subjects at their limits can still fill the
+  outbound call budget (three, with the default weather budget), and then
+  the second case applies to everyone. A per-subject budget set at or above
+  =tenki.provider.max-calls-per-minute= limits nothing.
 
 ** Using a geocoding answer to place a location
 
@@ -393,8 +477,9 @@ cached the same way.
 ** Derived state
 
 An entry stores an optional value with its fetch time, an optional failure
-class with a =retry-at= time, an in-flight marker with its waiters, and a
-last-used time. Its state is a pure function of those and the current time:
+class with a =retry-at= time, an in-flight marker with its waiters, a
+last-used time, and an insert order. Its state is a pure function of the
+first three and the current time:
 
 | Condition, checked in order | State |
 |-----------------------------+-------|
@@ -413,6 +498,19 @@ of the fetch.
 So =fresh= becomes =stale=, =stale= becomes =failed-until= or =absent=, and
 =failed-until= becomes =absent= by the passage of time alone, with no event.
 
+The last-used time and the insert order do not enter the state. Only
+CACHE-10 reads them.
+
+- The /insert order/ is a counter of the cache, taken when CACHE-02 creates
+  an entry. No two entries share one, and an entry keeps its own until it is
+  dropped.
+- The /last-used time/ is set, on the monotonic clock, when the entry is
+  created (CACHE-02) and every time a row returns the entry's value to a
+  reader: a fresh value (CACHE-01, CACHE-04, CACHE-12), and a stale value
+  (CACHE-05, CACHE-08, CACHE-09, CACHE-12, and CACHE-13 through CACHE-05).
+  A row that returns a class alone does not set it (CACHE-06, CACHE-07, and
+  the cases of CACHE-09 and CACHE-12 that have no value to return).
+
 #+begin_example
 absent ---------- admitted read ----------> refreshing
 stale (hold over) -- admitted read -------> refreshing
@@ -429,23 +527,45 @@ any -- instance stop ----------------------> absent       (CACHE-11)
 
 A non-waiting read (CACHE-12) changes no state and is not drawn.
 
+Every read is one of two events. A /read/ is made for a request that can
+still wait for a provider call. A /non-waiting read/ is made for a request
+that has spent its provider-wait allowance (see "Forecast status
+derivation"). Only a forecast collection makes non-waiting reads.
+
 ** Cache transition table
 
 | ID | Event | Source | Guard | Target and effects |
 |----+-------+--------+-------+--------------------|
-| CACHE-01 | read | =fresh= | none | =fresh=; return the value as =available=; update last-used. No provider call |
-| CACHE-02 | read | =absent=, or =stale= with the hold over | admission grants the call (ADM-01) | =refreshing=; the reader becomes the fetcher and makes exactly one provider call under =tenki.provider.timeout-seconds=, outside any database transaction and holding no pool connection |
-| CACHE-03 | read | =refreshing= | the in-flight call started no more than =tenki.provider.timeout-seconds= ago (else CACHE-13 first); the request can still wait (else CACHE-12) | =refreshing=; the reader waits for the in-flight result and receives the same result as the fetcher. No second call |
-| CACHE-04 | fetch succeeds | =refreshing= | the entry still belongs to this instance generation, and its in-flight marker is this fetch's | =fresh=; store the value and fetch time; update last-used; clear the failure; report success to the breaker; wake waiters with =available=; then the CACHE-10 check |
-| CACHE-05 | fetch fails | =refreshing= | the in-flight marker is this fetch's; a value is present and still inside the max-stale window | =stale=; record the failure class; =retry-at= = now + =tenki.cache.failure-hold-seconds=; report the failure to the breaker; wake waiters with the stale value and the failure class; then the CACHE-10 check |
-| CACHE-06 | fetch fails | =refreshing= | the in-flight marker is this fetch's; no value, or the value is past the max-stale window | =failed-until=; drop any expired value; record the failure class and =retry-at= as in CACHE-05; report the failure to the breaker; wake waiters with the failure class; then the CACHE-10 check |
-| CACHE-07 | read | =failed-until= | none | =failed-until=; return the class =held= with the entry's =retry-at=, whatever class the recorded failure had. No provider call, and admission is not asked |
-| CACHE-08 | read | =stale= with the hold in force | none | =stale=; return the stale value with the class =held= and the entry's =retry-at=. No provider call, and admission is not asked |
-| CACHE-09 | read | =absent=, or =stale= with the hold over | admission refuses the call (ADM-02 =circuit-open=, ADM-03 =subject-call-budget-exhausted=, or ADM-04 =call-budget-exhausted=) | unchanged, and no entry is created; return the stale value with the refusal class when one is usable, otherwise the refusal class alone. No provider call, no hold, nothing reported to the breaker |
-| CACHE-10 | eviction | any state except =refreshing= | the count of entries not in =refreshing= is above =tenki.cache.max-entries=. The count is taken after every insert (CACHE-02) and after every completion that leaves =refreshing= (CACHE-04, CACHE-05, CACHE-06, also when CACHE-13 applies them), in the same locked step | entries not in =refreshing= become =absent=, one at a time, until that count is at most =tenki.cache.max-entries=. Each time the least recently used entry whose failure hold is not in force goes first. Only when every entry outside =refreshing= has its hold in force does the least recently used of those go |
+| CACHE-01 | read | =fresh= | the request can still wait (else CACHE-12) | =fresh=; return the value as =available=; set last-used. No provider call |
+| CACHE-02 | read | =absent=, or =stale= with the hold over | the request can still wait (else CACHE-12); admission grants the call (ADM-01) | =refreshing=; when no entry exists one is created, with the next insert order and last-used set to now; the reader becomes the fetcher and makes exactly one provider call under =tenki.provider.timeout-seconds=, outside any database transaction and holding no pool connection |
+| CACHE-03 | read | =refreshing= | the request can still wait (else CACHE-12); the in-flight call started no more than =tenki.provider.timeout-seconds= ago (else CACHE-13) | =refreshing=; the reader waits for the in-flight result and receives the same result as the fetcher. No second call |
+| CACHE-04 | fetch succeeds | =refreshing= | the entry still belongs to this instance generation, and its in-flight marker is this fetch's | =fresh=; store the value and fetch time; set last-used; clear the failure; report success to the breaker; wake waiters with =available=; then the CACHE-10 check |
+| CACHE-05 | fetch fails | =refreshing= | the in-flight marker is this fetch's; a value is present and still inside the max-stale window | =stale=; record the failure class; =retry-at= = now + =tenki.cache.failure-hold-seconds=; set last-used; report the failure to the breaker; wake waiters with the stale value and the failure class; then the CACHE-10 check |
+| CACHE-06 | fetch fails | =refreshing= | the in-flight marker is this fetch's; no value, or the value is past the max-stale window | =failed-until=; drop any expired value; record the failure class and =retry-at= as in CACHE-05; last-used is not changed; report the failure to the breaker; wake waiters with the failure class; then the CACHE-10 check |
+| CACHE-07 | read | =failed-until= | the request can still wait (else CACHE-12) | =failed-until=; return the class =held= with the entry's =retry-at=, whatever class the recorded failure had; last-used is not changed. No provider call, and admission is not asked |
+| CACHE-08 | read | =stale= with the hold in force | the request can still wait (else CACHE-12) | =stale=; return the stale value with the class =held= and the entry's =retry-at=; set last-used. No provider call, and admission is not asked |
+| CACHE-09 | read | =absent=, or =stale= with the hold over | the request can still wait (else CACHE-12); admission refuses the call (ADM-02 =circuit-open=, ADM-03 =subject-call-budget-exhausted=, ADM-04 =call-budget-exhausted=, or ADM-07 =subject-weather-budget-exhausted=) | unchanged, and no entry is created; return the stale value with the refusal class when one is usable, and set its last-used; otherwise the refusal class alone. No provider call, no hold, nothing reported to the breaker |
+| CACHE-10 | eviction | any state except =refreshing= | the count of entries not in =refreshing= is above =tenki.cache.max-entries=. The count is taken after every insert (CACHE-02) and after every completion that leaves =refreshing= (CACHE-04, CACHE-05, CACHE-06, also when CACHE-13 applies them), in the same locked step | two steps, in that locked step. First, every entry whose derived state is =absent= is dropped: nothing usable is left in it. Second, while the count is still above =tenki.cache.max-entries=, the least recently used entry that is not in =refreshing= becomes =absent=; among entries with the same last-used time, the one with the oldest insert order goes first. A failure hold does not protect an entry: when an entry goes, its hold goes with it |
 | CACHE-11 | instance stop | any | Tenki drains or stops under ADR 0007 | every entry becomes =absent=; an in-flight call is cancelled and its result discarded; waiters receive =shutting-down= |
-| CACHE-12 | non-waiting read | any | the request has spent its provider-wait allowance (see "Forecast status derivation") | unchanged, and no entry is created. A =fresh= value is returned as =available=. Any other value still inside the max-stale window is returned as stale with class =request-wait-exhausted=, whether or not a refresh is in flight. Otherwise the class =request-wait-exhausted= alone. No provider call, no wait, no hold, nothing reported to the breaker |
-| CACHE-13 | waiter's wait times out | =refreshing= | a waiter has waited =tenki.provider.timeout-seconds= and the entry's in-flight marker is still the one it waited on; or a read finds an in-flight call that started more than =tenki.provider.timeout-seconds= ago | the waiter applies the fetch failure to the entry with class =provider-unreachable=: CACHE-05 when a value is still inside the max-stale window, otherwise CACHE-06. The in-flight marker is cleared, the hold is set, the failure is reported to the breaker once (BRK-09 when the call is the probe the breaker still tracks; BRK-14 when BRK-12 already abandoned it), and every waiter is woken with that result |
+| CACHE-12 | non-waiting read | any | the request has spent its provider-wait allowance | no state change, and no entry is created. The answer is the first that fits. A =fresh= value is returned as =available=. When the entry's failure hold is in force (=stale= with the hold in force, or =failed-until=), the class is =held= with the entry's =retry-at=, with the stale value when one is usable. Otherwise (=absent=, =stale= with the hold over, or =refreshing=, however old the in-flight call) the class is =request-wait-exhausted=, with the stale value when one is still inside the max-stale window. A returned value sets last-used. No provider call, no wait, no hold, nothing reported to the breaker, and CACHE-13 is never applied |
+| CACHE-13 | the in-flight call is overdue | =refreshing= | one of two: a waiter has waited =tenki.provider.timeout-seconds= and the entry's in-flight marker is still the one it waited on; or a read, by a request that can still wait, finds an in-flight call that started more than =tenki.provider.timeout-seconds= ago | the fetch failure is applied to the entry with class =provider-unreachable=: CACHE-05 when a value is still inside the max-stale window, otherwise CACHE-06. The in-flight marker is cleared, the hold is set, the failure is reported to the breaker once (BRK-09 when the call is the probe the breaker still tracks; BRK-14 when BRK-12 already abandoned it), and every waiter is woken with that result. A read that applied this row is then answered from the entry's new state, by CACHE-08 or CACHE-07 |
+
+Every (state, event) pair has exactly one row. "Hold over" and "hold in
+force" split =stale=; a =refreshing= entry has no hold in force.
+
+| Event | =absent= | =fresh= | =refreshing= | =stale=, hold over | =stale=, hold in force | =failed-until= |
+|-------+----------+---------+--------------+--------------------+------------------------+----------------|
+| read (the request can still wait) | CACHE-02 (admitted) or CACHE-09 (refused) | CACHE-01 | CACHE-03 (call within the timeout) or CACHE-13 (call past it) | CACHE-02 (admitted) or CACHE-09 (refused) | CACHE-08 | CACHE-07 |
+| non-waiting read | CACHE-12 | CACHE-12 | CACHE-12 | CACHE-12 | CACHE-12 | CACHE-12 |
+| result of the fetch the entry tracks | cannot occur: no call is tracked | cannot occur | CACHE-04 (success); CACHE-05 or CACHE-06 (failure, by the value) | cannot occur | cannot occur | cannot occur |
+| a waiter's wait ends without a result | cannot occur: no one waits | cannot occur | CACHE-13 | cannot occur | cannot occur | cannot occur |
+| eviction check with the count above the maximum | CACHE-10, first step | CACHE-10, second step | not evictable | CACHE-10, second step | CACHE-10, second step | CACHE-10, second step |
+| instance stop | CACHE-11 | CACHE-11 | CACHE-11 | CACHE-11 | CACHE-11 | CACHE-11 |
+
+A result of a fetch that the entry no longer tracks is not an event of the
+entry: it is discarded (see the rules below). In the =absent= column,
+"CACHE-10, first step" applies to an entry that still exists but whose
+derived state is =absent=.
 
 Rules:
 
@@ -455,14 +575,23 @@ Rules:
   on an error: its own deadline started earlier. If it has not (its thread
   died or stalled), the first waiter to time out applies CACHE-13. An entry
   therefore never stays =refreshing= for longer than twice the provider
-  timeout while anyone reads it.
+  timeout while a request that can still wait reads it.
 - Each fetch has its own in-flight marker. A result that arrives when the
   marker is no longer its own (CACHE-13 or CACHE-11 ran first) is discarded:
   it changes no entry and reports nothing to the breaker.
 - A =refreshing= entry that no request waits on and whose fetcher never
-  returns is found by the next read of that key: a read that finds the
-  in-flight call older than the provider timeout applies CACHE-13 before it
-  proceeds.
+  returns is found by the next read of that key by a request that can still
+  wait: it finds the in-flight call older than the provider timeout, applies
+  CACHE-13, and is answered with the class =held=.
+- The four rows that answer a read without a call or a wait are exclusive.
+  CACHE-07 and CACHE-08 answer a request that can still wait, from the
+  hold. CACHE-12 answers every non-waiting read, in every state. CACHE-13
+  is applied only by a waiter or by a read of a request that can still
+  wait. A non-waiting read of an entry whose in-flight call is overdue
+  leaves the entry =refreshing= and reports =request-wait-exhausted=; the
+  entry is ended by the next waiter or waiting read. The class
+  =request-wait-exhausted= is therefore reported only where no =fresh=
+  value and no hold in force answers the read.
 - A =stale= value is returned only in two cases: a refresh has failed, is
   held back by the failure hold, or has been refused (CACHE-05, CACHE-08,
   CACHE-09, CACHE-13), or the read is a
@@ -478,19 +607,54 @@ Rules:
   =refreshing=; the cache as a whole may exceed the maximum only by the
   number of entries then in =refreshing=.
 - The CACHE-10 check runs when an entry leaves =refreshing=, not only on an
-  insert, because that is when the count of evictable entries grows. Example
-  with =tenki.cache.max-entries= 1 and three cold keys read at once: three
-  entries are =refreshing= and none is counted. The first completion leaves
-  one counted entry. The second leaves two, so the least recently used of
-  them is evicted; the third does the same. One entry remains.
-- The entry that has just completed may itself be the one evicted, for
-  example when it is the only entry without a hold. Its fetcher and waiters
-  already have the result; a later read starts from =absent=.
-- Eviction prefers entries whose failure hold is not in force, so a burst of
-  inserts cannot erase a hold and cause an early retry (CACHE-10). When every
-  evictable entry is held, the hold of the evicted one is lost; the breaker
-  and the budgets still bound the calls.
-- A read during the failure hold (CACHE-07, CACHE-08) returns the class
+  insert, because that is when the count of evictable entries grows.
+- Walk with =tenki.cache.max-entries= 1 and three cold keys A, B, and C
+  read at once, in that order. CACHE-02 creates three entries with insert
+  orders 1, 2, and 3; all are =refreshing= and none is counted. A's call
+  succeeds first (CACHE-04): A is =fresh=, its last-used is that moment,
+  the count is 1, and nothing is evicted. B's call succeeds next: B's
+  last-used is later than A's, the count is 2, no entry is =absent=, and
+  the second step evicts A. C's call succeeds last and evicts B in the same
+  way. One entry remains, C, and the count never passed 1 after a step. If
+  two completions carry the same clock reading, the entry inserted first
+  goes.
+- The same walk when B's call fails with no value (CACHE-06): B becomes
+  =failed-until= and its last-used is still the time it was created, before
+  A completed. The count is 2 and the second step evicts B itself. A stays.
+  B's fetcher and waiters already have the failure; B's hold is lost, and a
+  later read of B starts from =absent=.
+- So the entry that has just completed may itself be the one evicted. Its
+  fetcher and waiters already have the result.
+- Walk of a hot key during an outage, with =tenki.cache.max-entries= 1. H
+  holds a value and is read every few seconds. The provider goes down. H's
+  refresh fails (CACHE-05), and every later read of H returns the stale
+  value: from the hold (CACHE-08), after a refusal by the open breaker
+  (CACHE-09), or to a non-waiting read (CACHE-12). Each of them sets H's
+  last-used. When the open period ends, a read of a cold key K becomes the
+  probe (CACHE-02); K's last-used is the time it was created. H is read
+  again while the probe is in flight. The probe fails (CACHE-06): the count
+  is 2, K's last-used is older than H's, and K is evicted. H stays and
+  goes on being served stale until the max-stale window ends. The same
+  holds for every later probe of another cold key, and for a probe that
+  fails with any class. If H was not read between K's creation and the
+  probe's failure, K is the more recently used of the two and H goes: that
+  is least-recently-used order, and with a maximum above 1 a colder entry
+  goes instead of either.
+- When a probe for another key succeeds, plain least-recently-used order
+  decides: the new entry was used at its completion, so with a maximum of 1
+  it replaces H, and with a larger maximum H goes only if every other
+  entry was used after H's last read. The outage is over by then, and H's
+  next read refreshes it.
+- A failure hold does not protect an entry from eviction (CACHE-10). A key
+  whose entry is evicted during its hold may be fetched again before its
+  =retry-at=; the breaker and the budgets still bound the calls. In
+  exchange, a failed call for a cold key never evicts a value that is
+  being served.
+- An entry whose derived state is =absent= is dropped before anything
+  usable is evicted (CACHE-10, first step), so an expired entry never costs
+  a usable one its place.
+- A read during the failure hold (CACHE-07, CACHE-08, and CACHE-12 while
+  the hold is in force) returns the class
   =held=, not the class of the failure that set the hold. The recorded class
   was returned once, to the fetcher and the waiters of the failed call
   (CACHE-05, CACHE-06, CACHE-13). The entry keeps it only so the hold can be
@@ -515,16 +679,20 @@ by the Phase 5 contract.
 | =provider-invalid-response= | a success status whose body fails the expected schema, an out-of-range coordinate, or any other unexpected status | invalid | yes |
 | =circuit-open= | refused by the breaker | unavailable | no |
 | =call-budget-exhausted= | refused by the outbound call budget | unavailable | no |
-| =subject-call-budget-exhausted= | a geocoding call refused by the per-subject geocoding budget | subject-limited | no |
-| =held= | a read during the entry's failure hold (CACHE-07, CACHE-08); carries the entry's =retry-at= | unavailable | no |
-| =request-wait-exhausted= | the forecast collection's wait allowance is spent (see below) | unavailable | no |
+| =subject-call-budget-exhausted= | a geocoding call refused by the per-subject geocoding budget (ADM-03) | subject-limited | no |
+| =subject-weather-budget-exhausted= | a weather call refused by the per-subject weather budget (ADM-07) | subject-limited | no |
+| =held= | a read during the entry's failure hold (CACHE-07, CACHE-08, CACHE-12); carries the entry's =retry-at= | unavailable | no |
+| =request-wait-exhausted= | the forecast collection's wait allowance is spent, and neither a =fresh= value nor a hold in force answers the read (CACHE-12) | unavailable | no |
 | =shutting-down= | CACHE-11 | unavailable | no |
 
 =provider-unreachable= is also the class a timed-out waiter records
 (CACHE-13). =held= is always in the unavailable family, so a read during the
 hold is never a =502=, even when the failure that set the hold was
-=provider-invalid-response=. The subject-limited family has one class. It arises only for a
-place-form create or replace and never appears in a forecast.
+=provider-invalid-response=. The subject-limited family has two classes, one
+for each per-subject budget. =subject-call-budget-exhausted= arises only for
+a place-form create or replace and never appears in a forecast.
+=subject-weather-budget-exhausted= arises only for a forecast read and never
+for a location write.
 
 * Circuit breaker machine
 
@@ -564,7 +732,7 @@ monotonic clock.
 | BRK-10 | result of a call admitted while =closed= arrives | =open= or =half-open= | the call was never a probe | unchanged; the result still completes its cache entry but does not move the breaker |
 | BRK-11 | instance stop | any | none | state discarded |
 | BRK-12 | call requested | =half-open= | the probe in flight started more than =tenki.provider.timeout-seconds= ago | the probe counts as failed: apply BRK-09, so the breaker is =open= with the doubled duration, and stop tracking that probe. The request is then handled as in =open=: the new open period has only begun, so it is refused with =circuit-open= (BRK-05) |
-| BRK-13 | call requested | =open= | the open period has ended and a budget that applies to the call refuses it | =open=; the open period is not extended and no probe starts. The call is refused with that budget's class: =subject-call-budget-exhausted= (ADM-03) or =call-budget-exhausted= (ADM-04) |
+| BRK-13 | call requested | =open= | the open period has ended and a budget that applies to the call refuses it | =open=; the open period is not extended and no probe starts. The call is refused with that budget's class: =subject-call-budget-exhausted= (ADM-03), =subject-weather-budget-exhausted= (ADM-07), or =call-budget-exhausted= (ADM-04) |
 | BRK-14 | result of a probe that BRK-12 abandoned arrives, or CACHE-13 reports its failure | any | none | unchanged; the breaker ignores the result. A success still completes its cache entry when the entry's in-flight marker is still that fetch's |
 
 Every (state, event) pair has exactly one row:
@@ -610,23 +778,38 @@ the cache returns:
 | Cache result | =status= | =observed_at= | =reason= |
 |--------------+----------+---------------+----------|
 | a =fresh= value (CACHE-01, CACHE-04) | =available= | fetch time | =null= |
-| a =stale= value with a class (CACHE-05, CACHE-08, CACHE-09, CACHE-12, CACHE-13) | =stale= | fetch time | the class (=held= from CACHE-08) |
+| a =stale= value with a class (CACHE-05, CACHE-08, CACHE-09, CACHE-12, CACHE-13) | =stale= | fetch time | the class (=held= from CACHE-08, and from CACHE-12 during a hold) |
 | a class in the unavailable family, no value | =unavailable= | =null= | the class |
 | a class in the invalid family, no value | =unavailable= | =null= | the class |
+| a class in the subject-limited family, no value (CACHE-09 after ADM-07) | =unavailable= | =null= | the class |
 
 =GET /locations/{location_id}/forecast= returns =200= for =available= and
 =stale=. For =unavailable= it returns =503 service_unavailable= when the class
-is in the unavailable family and =502 upstream_failure= when it is in the
-invalid family.
+is in the unavailable family, =502 upstream_failure= when it is in the
+invalid family, and =429 rate_limited= when it is in the subject-limited
+family (the outcome =weather-rate-limited=).
 
 =GET /forecasts= returns =200= with one item per location on the page, each
 with its own status. It resolves the items one after another in page order. A
 request may spend at most =tenki.provider.timeout-seconds= in total waiting on
 provider calls. After that, each remaining item is answered by a non-waiting
-read (CACHE-12), without a call or a wait: a usable value is =stale=, anything
-else is =unavailable=, both with class =request-wait-exhausted=. (A value that
+read (CACHE-12), without a call or a wait: a usable value is =stale= and
+anything else is =unavailable=. The class is =held= when the key's failure
+hold is in force and =request-wait-exhausted= otherwise. (A value that
 is still =fresh= is =available= as usual.) This bounds one collection request
 to about twice the provider timeout.
+
+When the per-subject weather budget refuses the call for one item (ADM-07),
+only that item is affected. It is answered at once by CACHE-09: =stale= when
+a value is still usable, otherwise =unavailable=, in both cases with the
+reason =subject-weather-budget-exhausted=. The collection is still =200= and
+carries no =Retry-After=. The request goes on to the next item. A later item
+with a =fresh= answer, an answer from the hold, or a call of another request
+to wait on is served as usual; a later item that needs a call of its own is
+refused in the same way until one of the subject's counted calls leaves the
+window. A refusal spends none of the wait allowance. A refusal by the
+outbound call budget (ADM-04) or the breaker (ADM-02) is handled item by
+item in the same way, with its own class.
 
 A read during the failure hold with no usable value (CACHE-07) is therefore
 =503 service_unavailable=, whatever class the failure that set the hold had.
@@ -636,7 +819,8 @@ themselves: the fetcher and the waiters of that call (CACHE-06).
 =Retry-After= is sent on a =503= only when Tenki knows the delay: the end of
 the breaker's open period (=circuit-open=), the entry's =retry-at= (=held=,
 always sent), or the time the oldest counted call leaves the budget window
-(=call-budget-exhausted=).
+(=call-budget-exhausted=). A =429= always carries it: the time the subject's
+oldest counted call of that operation leaves the window.
 
 A forecast read does not check again that the location still exists after the
 provider call returns. A location deleted during the call still gets its
@@ -692,17 +876,27 @@ the port. For Tenki it means:
 ** The fence rule
 
 The fence, its place in the request, and its answer are ADR 0012's, and
-=konbini.lib.http= runs the stages in ADR 0018's order (see "Shared rules").
-Tenki supplies this for each stage:
+the order of the stages is ADR 0018's (see "Shared rules"). =konbini.lib.http=
+orders the stages before the transaction; the operation owns its transaction
+and follows the shared order inside it. The table lists the stages in that
+order, by name, with what Tenki supplies for each:
 
 | Stage | What Tenki supplies |
 |-------+---------------------|
-| authentication | the request context (ADR 0004) |
-| deletion fence | the /entry fence check/ |
-| validation | the adapter's request validation (=422=), the coordinate rules included |
-| precondition | the adapter's check that =If-Match= is present (=428=) |
+| in-flight limit and request framing | nothing; the application's |
+| authentication and request-only authorization | the request context (ADR 0004); an authenticated active subject needs no permission |
+| deletion fence, entry check | the /entry fence check/ |
+| rate limit | nothing; the application's limit (ADR 0003). The per-subject provider budgets are not this stage: they are admission checks made by a cache read (ADM-03, ADM-07) |
+| required validator present | the adapter's check that =If-Match= is present (=428=) on =PUT= and =DELETE= |
+| body parse and request validation | the adapter's request validation (=422=), the coordinate rules included |
 | idempotency gate | for =POST /locations= only (LOC-10); its read of the record begins with the same fence check, made again |
-| handler | a read or a transaction whose first step is the same fence check, made again; then the row lookup, the revision comparison (=412=), the other guards of the transition, and the write |
+| deletion fence, second check | the first step of every read and transaction below: the same fence check, made again |
+| lookup and visibility | the row lookup under the subject predicate (=location-not-found=). A create and a preferences write have no row that can be hidden |
+| stored-state authorization and revision comparison | the revision comparison (=412=). Tenki has no authorization that needs stored state |
+| idempotency re-check and handler | for =POST /locations=, the look for the record again (ADR 0003; answered by LOC-10); then the other guards of the transition and the write |
+
+A request without =If-Match= that also has an invalid body is therefore
+=428=, not =422=.
 
 ADR 0012 says which reads and transactions make the second check, and
 what a request gets when the purge commits between the two checks. In Tenki
@@ -723,8 +917,8 @@ subject's credentials, so only a request in flight during the purge can see
 this.
 
 The provider cache and the breaker are not touched. They hold no subject
-identifier. The per-subject geocoding budget is not touched either; its entry
-for the subject leaves within 60 seconds.
+identifier. The per-subject budgets are not touched either; their entries
+for the subject leave within 60 seconds.
 
 * Domain outcomes and their HTTP mapping
 
@@ -762,7 +956,7 @@ replace-preferences
 
 read-forecast
   -> forecast(available | stale) | location-not-found
-   | upstream-unavailable | upstream-invalid
+   | weather-rate-limited | upstream-unavailable | upstream-invalid
 
 list-forecasts
   -> page of forecast(available | stale | unavailable)
@@ -772,7 +966,7 @@ read-cache            (internal; waiting or non-waiting)
 
 admit-provider-call   (internal)
   -> admitted | circuit-open | subject-call-budget-exhausted
-   | call-budget-exhausted
+   | subject-weather-budget-exhausted | call-budget-exhausted
 
 purge-subject
   -> purged(receipt) | already-purged(receipt) | acknowledged-no-data
@@ -786,11 +980,12 @@ list-data-subjects
 #+end_example
 
 =held= is not an admission result. It is a failure class that =read-cache=
-returns from CACHE-07 and CACHE-08, and it appears nowhere else.
+returns from CACHE-07, CACHE-08, and CACHE-12, and it appears nowhere else.
 
 =upstream-unavailable= carries a class of the unavailable family,
 =upstream-invalid= a class of the invalid family, and =geocoding-rate-limited=
-the one class of the subject-limited family. A place-form request whose
+and =weather-rate-limited= each the one class of the subject-limited family
+that its operation can produce. A place-form request whose
 geocoding read returned a stale value with a class gets the outcome for that
 class; the stale value is not used (ADM-06).
 
@@ -806,14 +1001,16 @@ maps the others under ADR 0003 and ADR 0013:
 | =replayed= | the stored original response |
 | =updated=, =unchanged=, =location=, =preferences=, =page=, =forecast= | =200= |
 | =deleted= | =204= |
+| =location= (one location, LOC-04) or =preferences= while =set= (PREF-02), when the request's =If-None-Match= matches the current =ETag= | =304= with the =ETag= and no body (ADR 0003). The adapter compares the tags; there is no separate domain outcome. Never for =unset= preferences (PREF-01), a collection, or a forecast |
 | =place-not-found= | =422 place_not_found= |
 | =location-not-found= | =404 not_found= |
 | =duplicate-location= | =409 duplicate_location= |
 | =location-limit-reached= | =409 location_limit_reached= |
 | =geocoding-rate-limited= | =429 rate_limited= with =Retry-After=: the time the subject's oldest counted geocoding call leaves the window |
+| =weather-rate-limited= | =429 rate_limited= with =Retry-After=: the time the subject's oldest counted weather call leaves the window. Only =GET /locations/{location_id}/forecast= returns it; in =GET /forecasts= the item is =unavailable= |
 | =upstream-unavailable= | =503 service_unavailable=, with =Retry-After= when the delay is known (see "Forecast status derivation"). With the class =held= it always carries =Retry-After= at the entry's =retry-at=, the end of the failure hold |
 | =upstream-invalid= | =502 upstream_failure= |
-| =validation-failed=, =revision-precondition-failed=, =idempotency-key-reused=, =subject-deleted= | the shared mapping (see "Shared rules"). A missing =If-Match= has no domain outcome: it is =428 precondition_required= at the adapter, after the entry fence check |
+| =validation-failed=, =revision-precondition-failed=, =idempotency-key-reused=, =subject-deleted= | the shared mapping (see "Shared rules"). A missing =If-Match= has no domain outcome: it is =428 precondition_required= at the adapter, after the entry fence check and before request validation |
 
 * Transaction and shell boundaries
 
@@ -833,11 +1030,12 @@ idempotency record expiry rule and replay gate, the fence check, and the
 purge wrapper belong to the shared libraries (see "Shared rules").
 
 The repository shell owns the entry fence check, a single read made before
-validation, and the conditional writes: the fence check first again, then
+the =If-Match= presence check and before validation, and the conditional
+writes: the fence check first again, then
 the idempotency record, the limit count, uniqueness, and the revision
 comparison, each inside one transaction. The provider shell owns the HTTP client, the timeout,
-and resource cleanup. The service instance owns the cache, the breaker, both
-budgets, and their lock. None of them is a package-global.
+and resource cleanup. The service instance owns the cache, the breaker, the
+three budgets, and their lock. None of them is a package-global.
 
 * Cross-machine invariants
 
@@ -853,13 +1051,16 @@ budgets, and their lock. None of them is a package-global.
    =unset= preferences are revision 0.
 6. The revision-0 preferences =ETag= is the same for every value of
    =tenki.units=.
-7. At most one provider call is in flight for one cache key.
+7. An entry tracks at most one provider call for its cache key: it has at
+   most one in-flight marker. A call that CACHE-13 or CACHE-11 abandoned may
+   still be running beside a newer one; the entry does not track it, and
+   its result is discarded.
 8. A value is returned as =available= only while =fresh=. A value is
    returned as =stale= only inside the max-stale window, and only after a
    failed or refused refresh or on a non-waiting read (CACHE-12). A stale
    geocoding value is never used to place a location.
 9. A key whose call failed is not fetched again before its =retry-at=, unless
-   CACHE-10 had to evict it because every evictable entry was held.
+   CACHE-10 evicted its entry in the meantime.
 10. After every cache transition, the entries not in =refreshing= number at
     most =tenki.cache.max-entries=. The cache as a whole therefore never
     holds more than =tenki.cache.max-entries= entries plus those in
@@ -867,16 +1068,17 @@ budgets, and their lock. None of them is a package-global.
 11. The service instance starts no more than
     =tenki.provider.max-calls-per-minute= provider calls in any 60 seconds,
     and one subject's requests start no more than
-    =tenki.geocoding.max-calls-per-subject-per-minute= geocoding calls in any
-    60 seconds.
+    =tenki.geocoding.max-calls-per-subject-per-minute= geocoding calls and no
+    more than =tenki.provider.max-calls-per-subject-per-minute= weather calls
+    in any 60 seconds.
 12. While the breaker is =open= no provider call starts; while it is
     =half-open= it tracks exactly one probe and no other call starts. A probe
     that BRK-12 abandoned may still be in flight; it is past the provider
     timeout and its result does not move the breaker (BRK-14).
 13. No cache key, cache value, breaker field, log line, or outbound request
     contains a =subject-id=, location identifier, or display name. The
-    per-subject geocoding budget is the only in-memory state keyed by
-    =subject-id=, and it holds call times only.
+    two per-subject budgets are the only in-memory state keyed by
+    =subject-id=, and they hold call times only.
 14. No provider call is made inside a database transaction, and no provider
     failure makes a location or preference operation fail, except a place-form
     create or replace.
@@ -884,17 +1086,32 @@ budgets, and their lock. None of them is a package-global.
     every coordinates-form write make no provider call.
 16. The Tenki database contains no fetched weather and no place query.
 17. No Tenki transaction reads or writes another service's database.
-18. No entry stays =refreshing= past twice the provider timeout while it is
-    read: the fetcher or a timed-out waiter always ends it.
+18. No entry stays =refreshing= past twice the provider timeout while a
+    request that can still wait reads it: the fetcher, a timed-out waiter,
+    or that read always ends it.
 19. An idempotency record outside ADR 0003's retention window is never used
     by the replay gate (see "Shared rules").
-20. A read answered from the failure hold (CACHE-07, CACHE-08) carries the
+20. A read answered from the failure hold (CACHE-07, CACHE-08, or CACHE-12
+    while the hold is in force) carries the
     class =held=. Without a usable value it is a =503= with =Retry-After= at
     the end of the hold, never a =502=.
 21. A request for a provider call matches exactly one of ADM-01 through
-    ADM-04, and a refusal changes no budget and counts no breaker failure.
+    ADM-04 and ADM-07, and a refusal changes no budget and counts no breaker
+    failure.
 22. The breaker does not stay =half-open= past the provider timeout once
     another call is requested (BRK-12).
+23. Only a call that a subject's own request started is counted against
+    that subject. A =fresh= answer, a wait on another request's call, an
+    answer from the hold, a refused call, and a non-waiting read are never
+    counted.
+24. One subject at a per-subject budget never causes another subject's call
+    to be refused by that budget.
+25. CACHE-10 never evicts an entry while another entry that is not in
+    =refreshing= was used less recently, and never evicts a usable entry
+    while an entry whose derived state is =absent= remains.
+26. For every state of an entry, a read matches exactly one row, and so does
+    a non-waiting read (CACHE-12). A non-waiting read never applies
+    CACHE-13.
 
 * Race outcomes
 
@@ -902,7 +1119,7 @@ budgets, and their lock. None of them is a package-global.
 |------+-----------------|
 | Two creates by one subject at the same coordinates | One insert succeeds; the other is =duplicate-location=. |
 | Two creates by one subject with one slot left | One succeeds; the other is =location-limit-reached=. The count and insert share a transaction. |
-| Two creates with the same =Idempotency-Key= and request | One inserts the row and the record. The other finds the record, at the gate or again inside its own insert transaction, and returns =replayed=. It is never =duplicate-location=. A place-form pair shares one geocoding call (CACHE-03). |
+| Two creates with the same =Idempotency-Key= and request | ADR 0003's rule for two concurrent first uses of one key. One inserts the row and the record. The other finds the record, at the gate or again inside its own insert transaction, and returns =replayed= (LOC-10). It is never =duplicate-location=. A place-form pair shares one geocoding call (CACHE-03). |
 | Place-form create: another create fills the last slot during the resolve | LOC-03 returns =location-limit-reached=; the provider call was already made and is not undone. |
 | Place-form create or replace: another write takes the resolved coordinates during the resolve | The commit returns =duplicate-location=. |
 | Place-form replace: the location is replaced or deleted during the resolve | LOC-08 returns =revision-precondition-failed= or =location-not-found=. |
@@ -925,9 +1142,17 @@ budgets, and their lock. None of them is a package-global.
 | The fetcher's thread dies or stalls and never completes its entry | The first waiter to time out, or the next read to find the call older than the provider timeout, applies CACHE-13. The abandoned call's late result is discarded. |
 | A waiter's timeout and the fetch result arrive together | The lock orders them. If the result is first, the waiter reads it. If CACHE-13 is first, the result finds the marker changed and is discarded; the breaker counts one failure, not two. |
 | A non-waiting read while a refresh is in flight | CACHE-12 returns the value still inside the max-stale window as =stale= with =request-wait-exhausted=, or that class alone. The refresh is not disturbed. |
-| A burst of inserts while a key is in its failure hold | CACHE-10 evicts entries without a hold first, so the held key is not fetched early. |
-| Three cold keys are read at once with =tenki.cache.max-entries= 1 | Three calls run (CACHE-02); no entry is counted while =refreshing=. Each completion after the first evicts the least recently used completed entry (CACHE-10). One entry remains, and invariant 10 holds after every step. |
-| A fetch completes while every other entry is in its failure hold and the cache is full | The completed entry is the only one without a hold, so CACHE-10 evicts it. Its readers already have the result; the held keys are not fetched early. |
+| A non-waiting read finds an in-flight call older than the provider timeout | CACHE-12 answers as for any =refreshing= entry and does not apply CACHE-13. The entry stays =refreshing= until a waiter times out or a request that can still wait reads the key. |
+| A non-waiting read during a failure hold | CACHE-12 returns the class =held= with =retry-at=, with the stale value when one is usable, as CACHE-07 and CACHE-08 would for a request that can still wait. |
+| A burst of inserts while a key is in its failure hold | CACHE-10 evicts by last use alone. A held entry that is the least recently used is evicted and loses its hold; the breaker and the budgets bound any early call. |
+| Three cold keys are read at once with =tenki.cache.max-entries= 1 | Three calls run (CACHE-02); no entry is counted while =refreshing=. Each successful completion after the first evicts the entry that completed before it (CACHE-10); a completion that fails with no value evicts itself. One entry remains, and invariant 10 holds after every step. |
+| A hot key is served stale during an outage while probes for other keys fail, with the cache full | Every stale answer sets the hot key's last-used (CACHE-08, CACHE-09, CACHE-12). A failed probe's entry keeps the last-used of its creation, so CACHE-10 evicts that entry, and not the hot key, whenever the hot key was read after the probe began. |
+| Two entries have the same last-used time when CACHE-10 must evict one | The one with the older insert order goes. |
+| The cache is over its maximum and holds an entry whose value and hold have both expired | CACHE-10 drops that entry first; a usable entry is evicted only if the count is still above the maximum. |
+| One subject reads forecasts for many cold cells | After =tenki.provider.max-calls-per-subject-per-minute= weather calls in the window, the next call is refused (ADM-07) before the outbound call budget is consulted: =stale= if a value is usable, otherwise =429= for a single forecast and an =unavailable= item in a collection. Another subject's forecast call is still admitted. |
+| A subject at its weather budget reads a key that another subject's request is refreshing | The read waits on that call (CACHE-03) and gets its result. Nothing is counted against the waiting subject. |
+| Two reads by one subject with one slot left in its weather budget, for two cold keys | One is admitted (ADM-01); the other is =subject-weather-budget-exhausted= (ADM-07). The decision and the recording share the lock. |
+| A weather call is requested while the subject's weather budget and the outbound call budget are both full | ADM-07: the answer is the per-subject one, =429= or =stale=, not =503=. |
 | Preferences change during a forecast read | The read uses the units it took at its start. |
 | Two reads of one cold cache key | One CACHE-02 call; the other waits (CACHE-03) and receives the same result. |
 | Fetch completion and eviction | A =refreshing= entry is not evictable, so the result is always stored. |
@@ -937,7 +1162,7 @@ budgets, and their lock. None of them is a package-global.
 | The open period ends while the outbound call budget is full | BRK-13: the call is refused with =call-budget-exhausted=, the breaker stays =open=, and no probe starts. The first call the budgets admit becomes the probe (BRK-06). |
 | The probe's thread dies or stalls | The next call requested after the probe passes the provider timeout applies BRK-12: the breaker reopens with the doubled duration and that call is refused with =circuit-open=. The probe's late result is ignored by the breaker (BRK-14). |
 | BRK-12 and CACHE-13 both act on a timed-out probe | The lock orders them. Whichever is first applies BRK-09 once. If CACHE-13 is second, its report finds the probe no longer tracked (BRK-14). If the call request is second, it finds the breaker =open= (BRK-05). The open duration doubles once, not twice. |
-| A geocoding call is requested while both budgets are full | ADM-03: =subject-call-budget-exhausted=, so the request is =429=, not =503=. |
+| A geocoding call is requested while the subject's geocoding budget and the outbound call budget are both full | ADM-03: =subject-call-budget-exhausted=, so the request is =429=, not =503=. |
 | The threshold failure and results of calls admitted before it | BRK-04 opens the breaker; later results complete their cache entries and do not close or reopen it (BRK-10). |
 | A failed fetch and a new read of the same key | The read sees =stale= with the hold or =failed-until=, makes no call, and gets the class =held= (CACHE-07, CACHE-08). |
 | A fetch fails with an invalid response and another request reads the key during the hold | The fetcher and its waiters get =502= (CACHE-06). The later read gets =503= with =Retry-After= at the end of the hold (CACHE-07). |
@@ -955,19 +1180,21 @@ provider, and thread barriers. Serial calls do not prove race behavior.
 | LOC-02, LOC-03, LOC-07, LOC-08 | "Creating and replacing"; place-form criteria | Two-phase tests with a barrier between admit and commit; recheck of limit, uniqueness, revision, and fence |
 | LOC-10, LOC-11 | ADR 0003 idempotency; replay criteria | Replay without geocoding, concurrent same-key creates, reused key, bounded cleanup; a record just under 24 hours old replays and one exactly 24 hours old does not |
 | PREF-01 through PREF-05 | "Preferences" | Revision-0 =ETag= equal under both =tenki.units= values; first-write race; no =304= while =unset= |
-| CACHE-01 through CACHE-13 | "Provider cache and egress" | Pure state-derivation tests over time; single-flight, hold, stale-window, eviction (held entries last; after a completion as well as after an insert; three concurrent cold keys with a maximum of 1), stop, non-waiting read, and waiter-timeout tests with a fetcher that never returns; a read during the hold returns =held= and =retry-at= after a failure of each class |
+| CACHE-01 through CACHE-13 | "Provider cache and egress" | Pure state-derivation tests over time; a table-driven test over every state and both kinds of read: exactly one row matches; single-flight, hold, stale-window, eviction (expired entries first, then least recently used, a tie by insert order; after a completion as well as after an insert; three concurrent cold keys with a maximum of 1; a hot key served stale while probes for other keys fail is not evicted), last-used set by each row that returns a value and by no other, stop, non-waiting read (also during a hold, and with an overdue in-flight call, which it leaves alone), and waiter-timeout tests with a fetcher that never returns; a read during the hold returns =held= and =retry-at= after a failure of each class |
 | BRK-01 through BRK-11 | "Provider cache and egress" | Pure transition tests; single probe; doubling and cap; late-result tests; a failure exactly =time-window-seconds= old is not counted |
 | BRK-12, BRK-14 | "Provider cache and egress" (circuit breaker) | A probe that never returns: the next call after the provider timeout reopens the breaker with the doubled duration and is refused; a probe exactly at the timeout is still BRK-07; the late result moves nothing; BRK-12 and CACHE-13 together double the duration once |
 | BRK-13 | "Provider cache and egress" (circuit breaker) | Open period ended with each budget full in turn: the breaker stays =open=, no probe starts, the refusal carries the budget's class; the next admitted call is the probe |
-| ADM-01 | "Provider cache and egress" (budgets, circuit breaker) | An admitted call is recorded in the outbound budget and, for geocoding, the subject's budget; window property test for both budgets, including a call exactly 60 seconds old |
+| ADM-01 | "Provider cache and egress" (budgets, circuit breaker) | An admitted call is recorded in the outbound budget and in the subject's budget of its operation, and in no other; window property test for all three budgets, including a call exactly 60 seconds old |
 | ADM-02 | "Provider cache and egress" (circuit breaker) | Refusal by the breaker reads and changes no budget |
 | ADM-03 | "Provider cache and egress" (per-subject geocoding budget); =429= criterion | One subject at its geocoding limit is =geocoding-rate-limited= (=429= with =Retry-After=) while another subject's forecast call is admitted; with both budgets full the answer is still =429= |
 | ADM-04 | "Provider cache and egress" (outbound call budget) | Refusal consumes nothing and counts no breaker failure; =stale= or =503= |
+| ADM-07 | "Provider cache and egress" (per-subject weather budget); =429= criterion | One subject at its weather limit gets =429= with =Retry-After= for a cold single forecast, =stale= when a value is usable, and an =unavailable= item in a collection whose other items are still served; another subject's forecast call is admitted; a =fresh= answer, a wait on another request's call, an answer from the hold, a refusal, and a non-waiting read count nothing; with the outbound budget also full the answer is still the per-subject one; geocoding calls do not count |
 | ADM-05, ADM-06 | "Creating and replacing"; fresh-only criterion | A place-form write uses a fresh match; a fresh "no match" is =place-not-found=; a stale geocoding value with any class is never used and the response follows the class family |
-| Admission as a whole | "Provider cache and egress" | Table-driven test over every breaker state and budget condition: exactly one of ADM-01 through ADM-04 matches; order of checks |
-| Forecast status | "Forecast representation"; degraded and partial-failure criteria | Table-driven derivation tests; collection wait allowance; =502= versus =503=; a read during the hold after an invalid response is =503= with =Retry-After= |
+| Admission as a whole | "Provider cache and egress" | Table-driven test over every breaker state, both operations, and every budget condition: exactly one of ADM-01 through ADM-04 and ADM-07 matches; order of checks |
+| Forecast status | "Forecast representation"; degraded and partial-failure criteria | Table-driven derivation tests; collection wait allowance; =502= versus =503= versus =429=; a read during the hold after an invalid response is =503= with =Retry-After= |
 | TDEL-01 through TDEL-04 and the fence | "Subject deletion"; ADR 0012 | Separate disposable database; replay returns the stored receipt, also under a different operation identifier; absent file; pending migration; every mutating transition, no-ops and replays included, answers =subject-deleted= after purge, before any row lookup; disabled-service opening |
 | Fence order | "Subject deletion"; ADR 0012 | For a purged subject, each mutating route answers =401= to an invalid body, a missing =If-Match=, and a stale =If-Match=; a test double proves no validation and no row lookup ran before the entry fence check |
+| Stage order and conditional reads | "Public API"; ADR 0018; ADR 0003 | A =PUT= without =If-Match= and with an invalid body is =428=; =GET= of one location and of =set= preferences with a matching =If-None-Match= is =304= with no body; =unset= preferences, collections, and forecasts never answer =304= |
 | Reconciliation, =list-deletion-receipts=, and =list-data-subjects= | "Subject deletion"; ADR 0012; ADR 0007 | A database restored from before a purge is purged at start before any request; =list-deletion-receipts= returns every receipt; a failed reconciliation purge fails start; =list-data-subjects= returns each subject with a location, a preferences row, or an idempotency record, once, and no subject that has only a receipt; rows of a subject Koseki does not know survive start and are removed by TDEL-01 under =purge-unknown-subjects= |
 | Egress content | "Provider cache and egress"; egress criteria | Captured outbound requests contain only the allowed fields and two-decimal coordinates |
 
@@ -1000,8 +1227,8 @@ Before repository, cache, or provider implementation begins:
 
 Matching a happy-path state name is not conformance. The proof includes the
 negative guards, the fence and its order, the hold, the single probe, the
-probe timeout, the waiter timeout, eviction after a completion, every
-admission outcome, and the race rows.
+probe timeout, the waiter timeout, eviction after a completion, the
+eviction order, every admission outcome, and the race rows.
 
 * Deferred decisions
 
@@ -1010,8 +1237,10 @@ admission outcome, and the race rows.
 - Resolving the items of a forecast page in parallel.
 - A separate bound or TTL for geocoding entries. Today they share the weather
   cache's keys and limits, so many distinct place queries can evict weather
-  entries; the per-subject geocoding budget and the call budget bound the
-  cost.
+  entries that are used less recently; the per-subject geocoding budget and
+  the call budget bound the cost.
+- A share of the outbound call budget reserved for each subject. Today the
+  per-subject budgets cap one subject's use and reserve nothing.
 - A bound on the wait of a collection request's waiter shorter than the
   provider timeout.
 - A command that returns preferences to =unset=.

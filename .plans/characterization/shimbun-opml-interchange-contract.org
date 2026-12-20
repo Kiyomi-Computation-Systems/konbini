@@ -63,6 +63,13 @@ The import removes no category link: a subscription stays in every category
 it was in before. Importing the subject's own export therefore changes no
 subscription.
 
+An import leaves the organization tags of a matched subscription untouched.
+The TP1 tokens of an outline's =category= attribute are applied only to a
+subscription that the import creates. On a matched subscription the import
+adds no tag and removes none, whatever the outline carries, so no SUB-10
+revision advance comes from an import. The tokens are still validated, and
+an invalid one fails the whole import.
+
 An import that would take the subject past the subscription or category limit
 writes nothing and returns the matching limit outcome. An import for a subject
 whose deletion receipt exists returns =subject-deleted= and writes nothing.
@@ -95,6 +102,7 @@ XML/input cases. The feed addresses are reserved synthetic examples only.
 | SHB-OPML-04 | DTD/entity, foreign data, invalid TP1 values, and invalid feed outlines create no partial records. |
 | SHB-OPML-05 | A URL the subject holds both privately and shared matches the private subscription; a URL held only shared matches the shared one; neither creates a subscription. |
 | SHB-OPML-06 | A category outline matches by normalized name, picks the lowest position among duplicates, and creates a category only when none matches. |
+| SHB-OPML-07 | An outline that matches an existing subscription and carries organization tags the subscription lacks leaves that subscription's tags and revision unchanged; the same outline for a URL the subject does not hold creates a subscription with those tags. |
 
 Use target XML/parser seams and a fake source normalizer. No test fetches a feed
 or reads an actual OPML export from the predecessor.

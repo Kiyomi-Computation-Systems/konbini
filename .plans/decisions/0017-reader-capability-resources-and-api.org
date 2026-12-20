@@ -104,6 +104,42 @@ this note and the lists above differ, this note holds:
 - the deletion fence is checked directly after authentication, before
   validation and the =If-Match= precondition.
 
+Amended on 2026-12-20, later the same day, together with
+=shimbun-feed-state-model.org=. Where this note and the lists above differ,
+this note holds:
+
+- a retention run fixes its selection at its start time: an article whose
+  work failed is not selected again by the same run, and the run ends
+  (RR-03, RT-01, RR-04);
+- a finished fetch wakes the scheduler, which applies the result and claims
+  the next due source at once. =shimbun.scheduler.tick-seconds= is declared
+  here (default 60, range 1 through 60) and is only the longest idle wait.
+  "Operating values" states the resulting capacity;
+- =shimbun.fetch.lease-seconds= and =shimbun.retention.lease-seconds= must
+  each be greater than the tick plus their work bound, and the default of
+  =shimbun.fetch.lease-seconds= becomes 360 so that the defaults pass;
+- orphan collection is batched. The source first becomes =collecting=
+  (SRC-12) and its rows are deleted at most 100 per tick (SRC-13); the
+  source row goes with the last batch (SRC-14). A subscription to the URL
+  of a =collecting= source creates a new source. The cost "one large write
+  transaction" is withdrawn;
+- the retention budget of a tick is spent in a fixed order: the leased item
+  first, then other work, then expiry, and selection last;
+- =process-recoveries= is recorded on the source for fetch work and on the
+  article for retention work, a source or article with a count above 0 is
+  worked on alone (ADR 0007, "Isolation of recovered work"), and Shimbun's
+  supervisor is the second runner of lease recovery;
+- a stall that ends in a process exit is recovered by the next process as a
+  lease of an earlier generation, not always as a counted expiry;
+- a =PUT= that enables or disables a subscription refuses a foreign
+  category like any other =PUT=, and OPML import leaves the organization
+  tags of a matched subscription untouched;
+- at purge, a retained article's last-seen time is the later of the purge
+  time and the source's latest accepted batch time (ART-05);
+- the order of a request's checks is the stage order of ADR 0018, and
+  "Public API" says what the loser of two concurrent first uses of one
+  =Idempotency-Key= gets.
+
 * Decision
 
 Reader is implemented by Shimbun and mounted at =/api/v1/reader= by default
@@ -214,8 +250,11 @@ choice (ADR 0006). A subject that needs more chooses =private=.
 
 =PUT /subscriptions/{subscription_id}= replaces =display_name=, =enabled=,
 =category_ids=, and =tags= and nothing else; =feed_url= and =visibility= are
-not accepted members. It applies SUB-03 through SUB-06. A semantic no-op
-performs no write and returns the unchanged representation and =ETag=.
+not accepted members. It applies SUB-03 through SUB-06. A =category_ids=
+entry that is not the subject's is =404 not_found= on every =PUT=, also on
+one that only enables or disables the subscription, and nothing is written:
+the =enabled= member does not change either (SUB-05, SUB-06). A semantic
+no-op performs no write and returns the unchanged representation and =ETag=.
 Disabling does not delete state; re-enabling resumes the source's existing
 schedule and forces no fetch. Nothing is queued at re-enable: the scheduler's
 next due-source scan picks the source up when it is due (FW-01).
@@ -231,12 +270,18 @@ or not other subjects subscribe to the same source. Their operations and the
 shared fetch are unaffected.
 
 A source left with no subscription, enabled or disabled, is collected after
-=shimbun.source.orphan-retention-days= (SRC-10 through SRC-12, ADR 0006).
+=shimbun.source.orphan-retention-days= (SRC-10 through SRC-14, ADR 0006).
 Collection first moves every article that some subject has starred to retained
-form, then deletes the source, its fetch state and work, and its unstarred
-articles. Subscribing again within the period reuses the source; after
-collection it creates a new one. No response states which happened; the
-articles the subject then sees may differ, as described above.
+form. Then the source becomes =collecting= (SRC-12): it is invisible, is
+never fetched, and accepts no subscription. Its unstarred articles, its
+markers, and its fetch work are deleted in batches of at most 100 rows per
+scheduler tick (SRC-13), and the source row is deleted with the last batch
+(SRC-14). No single transaction deletes a whole large source, and a crash
+between two batches only postpones the rest. Subscribing again within the
+period reuses the source. Once collection has started, subscribing creates
+a new source, also while rows of the old one remain. No response states
+which happened; the articles the subject then sees may differ, as described
+above.
 
 A subject may hold at most =shimbun.subscriptions.max-per-subject=
 subscriptions, enabled or disabled. The limit bounds the fetch load one subject
@@ -583,6 +628,10 @@ document for the request subject (SH-10).
   categories and organization tags (ADR 0006). Import never creates or
   joins a shared source and performs no network I/O. Imported subscriptions
   are enabled.
+- A matched subscription keeps its organization tags. The import applies an
+  outline's =category= tokens only to a subscription it creates; on a
+  subscription that already exists it adds no tag and removes none. It may
+  add a category link (SUB-11), and it removes none.
 - A category outline matches the subject's category with the same normalized
   name (trimmed, NFC-normalized, case-folded). Category names need not be
   unique; when several share the normalized name, the one with the lowest
@@ -687,7 +736,7 @@ subscription is found first and its =enabled= member checked second, so
 Only the subject's own action cancels an operation. A service drain does not:
 the fetch is released or its lease expires, no failure is counted, and the
 operation keeps its status and finishes after restart (FW-07, FW-13). The
-one exception is a fetch whose work item has used up its free recoveries
+one exception is a fetch whose source has used up its free recoveries
 (see "Operating values"): its expired lease then counts as a failure.
 
 Several subjects' operations may share one source work item; each subject sees
@@ -768,7 +817,8 @@ inventory.
 
 Shared ADR 0003 outcomes apply to every route: =401=, =404=, =405=, =406=,
 =412=, =413=, =415=, =422 validation_error=, =422 invalid_cursor=, =428=,
-=409 idempotency_key_reused=, and =503 service_unavailable= when the request
+=409 idempotency_key_reused=, =429 rate_limited= from the application rate
+limit, and =503 service_unavailable= when the request
 pool is exhausted (SH-16). Reader adds these problem codes:
 
 | Status | Code | Meaning |
@@ -783,6 +833,34 @@ and these validation issue codes: =invalid_url=,
 =feed_url_credentials_forbidden=, =invalid_tag=, =tag_kind_unsupported=,
 =invalid_search_query=, =opml_invalid=, =opml_nesting_unsupported=, and
 =xml_external_entity_forbidden=.
+
+The checks of a mutating request run in the stage order of ADR 0018
+("Request stages in =konbini.lib.http="). For Reader that means: after
+authentication the deletion fence (=401=), then the rate limit of ADR 0003
+(=429=), then =428=, then validation (=422=), then the idempotency gate; and inside the write transaction the
+fence again, then every =404= (the resource itself and any identifier the
+request names, a =category_ids= entry included), then =412=, then the
+idempotency re-check, and last the operation's own refusals:
+=409 subscription_limit_reached=, =409 category_limit_reached=,
+=409 duplicate_tag=, =409 subscription_disabled=, =409 feed_deactivated=,
+and the =503= of closed admission. So a =PUT= that names a foreign category
+and also carries a stale =ETag= is =404=.
+
+Six Reader operations accept =Idempotency-Key=. When two requests use one
+key for the first time at the same moment, with the same request, one
+commits and the other replays the stored response (ADR 0003). The loser
+gets:
+
+| Operation | The loser's response |
+|-----------+----------------------|
+| =POST /subscriptions= | The winner's =201= with the same =Subscription=, not the =200= for an existing subscription. One subscription exists |
+| =POST /subscriptions/{subscription_id}/fetches= | The winner's =202= with the same =FetchOperation=. One operation exists |
+| =POST /retention-runs= | The winner's =202= with the same =RetentionRun=. One run exists |
+| =POST /categories= | The winner's =201= with the same =Category=. One category exists, although names need not be unique |
+| =POST /tags= | The winner's =201= with the same =Tag=, not =409 duplicate_tag= |
+| =POST /opml-imports= | The winner's =201= with the same =OpmlImport=. Nothing is created twice |
+
+If the two requests differ, the loser gets =409 idempotency_key_reused=.
 
 ** Administration API
 
@@ -801,12 +879,19 @@ retired (ADR 0006).
 A run is one retention pass and the work it creates (RR-01 through RR-06). The
 pass selects articles for archive-then-purge (RT-01), expires unreferenced
 archive payloads and stale markers (RT-14, RT-15), collects sources that have
-had no subscription for the orphan period (SRC-12), and removes old terminal
+had no subscription for the orphan period (SRC-12 through SRC-14), and removes old terminal
 fetch operations and work rows (MO-07, FW-10, RT-13). The scheduler starts one
 every 24 hours; a requested run is the same pass started early. The request
 only records the run: the scheduler performs it on its dedicated connection.
 The pass is spread over scheduler ticks in bounded batches (see "Operating
 values"), so a long pass never holds up fetching.
+A run works on a fixed selection: the articles that were eligible at the
+run's start time and have no work recorded for this run. An article is
+selected at most once per run. If its work uses all its attempts it is
+counted in =work_failed= and waits for a later run; the same run does not
+select it again. So every run ends: when its selection is exhausted, its
+work is finished, and no source is left =collecting= (RR-04). A run that
+takes longer than 24 hours is followed by the next one as soon as it ends.
 A request during drain is =503 service_unavailable=. Drain never cancels a
 run: an interrupted run keeps its status, its retention work is durable, and
 the scheduler resumes the run after restart (RR-06, RR-03). The pass also
@@ -847,10 +932,11 @@ Shimbun owns these ADR 0009 declarations. Names follow
 | =shimbun.opml.max-import-bytes= | Body limit of =POST /opml-imports= | 4194304 | 1048576 through 16777216 |
 | =shimbun.fetch-operations.retention-hours= | Hours a terminal fetch operation stays readable | 168 | 24 through 720 |
 | =shimbun.fetch.deactivated-probe-hours= | Hours between probes of a source deactivated by repeated failures | 24 | 1 through 168 |
-| =shimbun.fetch.lease-seconds= | Seconds a claimed fetch work item stays leased | 300 | 60 through 86400; the lease must be greater than six times =shimbun.http.timeout-seconds= plus 60 |
+| =shimbun.fetch.lease-seconds= | Seconds a claimed fetch work item stays leased | 360 | 60 through 86400; the lease must be greater than =shimbun.scheduler.tick-seconds= plus six times =shimbun.http.timeout-seconds= plus 60 |
 | =shimbun.source.orphan-retention-days= | Days a source with no subscription is kept before collection | 30 | 1 through 365 |
-| =shimbun.retention.lease-seconds= | Seconds a claimed retention work item stays leased | 300 | 60 through 3600; the lease must be greater than one retention step, which the minimum guarantees |
+| =shimbun.retention.lease-seconds= | Seconds a claimed retention work item stays leased | 300 | 60 through 3600; the lease must be greater than =shimbun.scheduler.tick-seconds= plus 60 |
 | =shimbun.retention.max-attempts= | Claims of one retention work item before it becomes =failed= | 5 | 1 through 20 |
+| =shimbun.scheduler.tick-seconds= | Longest idle wait of the scheduler: the time between two ticks when no fetch finishes, and between two batches of pass work | 60 | 1 through 60 |
 
 Each key is an integer.
 
@@ -865,6 +951,31 @@ Each key is an integer.
   buffered bodies. The scheduler stays the one readiness-critical worker (SH-11);
   this value bounds its in-flight transport, not the number of workers or
   connections. At most one fetch runs per source (FW-02).
+- *Scheduler wake and capacity.* A transport thread that finishes a fetch
+  wakes the scheduler. The scheduler applies the result and claims the next
+  due source in the same tick, so a fetch slot is not left idle for a tick
+  while work is due. Throughput is therefore
+  =shimbun.fetch.max-concurrent= divided by the mean time of one fetch. The
+  tick does not limit it. The figures below use the default keys and assume
+  a mean fetch time; they also assume that applying a result takes little
+  time beside the fetch.
+  - Mean fetch of 2 seconds: the 4 default slots finish 2 fetches a second,
+    7200 an hour. At the default 30-minute interval that keeps about 3600
+    sources on schedule.
+  - Every fetch at its worst case, six requests of 30 seconds: one fetch
+    takes 180 seconds and the 4 slots finish 80 an hour, which keeps 40
+    sources on schedule.
+  - With the maximum of 16 slots the two figures are 14400 and 160 sources.
+  When more sources are due than the slots can serve, none is dropped. Due
+  sources are fetched in due order, oldest first (SH-04), each later than
+  its interval. There is no share per subject, so one subject can starve
+  the others. A subject may hold 1000 subscriptions by default, all of them
+  to private sources. If each of those answers slowly but successfully, at
+  up to 180 seconds, one pass over them occupies the 4 slots for 1000 times
+  180 divided by 4, which is 45000 seconds or 12.5 hours, and every other
+  source is then refreshed about that often instead of every 30 minutes.
+  Feeds that fail or time out do not keep this up: they back off and are
+  deactivated (SH-04). A share per subject is a deferred decision.
 - *Retention.* 90 days is the predecessor default. Age is measured from the
   article's last activation: its ingestion or, after ART-06, its reactivation.
   Seven days is the floor so that content outlives the seven-day server
@@ -889,50 +1000,90 @@ Each key is an integer.
   it; a failed probe changes nothing but the next probe time. One hour is the
   floor so that probing never exceeds the normal fetch rate by much; 168 is a
   week.
-- *Fetch lease.* The lease must be greater than the longest possible fetch,
-  or a healthy worker's result would be thrown away. One fetch makes at most
-  six requests (SH-03), each bounded by =shimbun.http.timeout-seconds=, and
-  60 seconds covers applying the result. Validation fails boot when the lease
-  is not greater than that sum. Every step a lease holder takes out of a
-  leased state requires a token that is current and unexpired; anything else
-  is the outcome =stale-lease= and changes nothing, even when no recovery has
-  run yet. The 60 seconds are enough because a finished fetch never waits
-  behind unbounded work: see the next item.
-- *Scheduler tick.* On every tick the scheduler first applies every finished
-  fetch result. Only then does it recover expired leases, scan for due
-  sources, claim fetches, and do pass work. Pass work is bounded per tick:
-  retention does at most 100 rows, orphan collection at most one source
-  (SRC-12), and maintenance (removing old operations, work rows, and
-  idempotency records) at most 100 rows. The rest waits for the next tick.
-  The scheduler leases only work that starts at once: at most
+- *Fetch lease.* The lease must be greater than the longest possible time
+  from the claim to the applied result, or a healthy worker's result would
+  be thrown away. One fetch makes at most six requests (SH-03), each bounded
+  by =shimbun.http.timeout-seconds=. The finished fetch wakes the scheduler,
+  and its result is applied at the start of the next tick; 60 seconds are
+  the allowance for a tick that is in progress and for applying the result.
+  The tick itself is added so that the rule does not rest on the wake: a
+  result whose wake was missed is applied after one idle wait. Validation
+  fails boot when the lease is not greater than
+  =shimbun.scheduler.tick-seconds= plus the work bound of a fetch, which is
+  six times =shimbun.http.timeout-seconds= plus 60 (ADR 0009). With the
+  defaults that sum is 60 plus 180 plus 60, which is 300, and the default
+  lease is 360. Every step a
+  lease holder takes out of a leased state requires a token that is current
+  and unexpired; anything else is the outcome =stale-lease= and changes
+  nothing, even when no recovery has run yet.
+- *Scheduler tick.* A tick is one pass of the scheduler loop. It begins
+  when a fetch finishes (a wake), or when =shimbun.scheduler.tick-seconds=
+  have passed since the last tick that did pass work ended (the timer),
+  whichever comes first. So the key is the longest idle wait, and the time
+  between two batches of pass work, and not a polling interval for fetches; 60 is the predecessor
+  default and the ceiling, and one second is the floor. On every tick the
+  scheduler first applies every finished fetch result. Only then does it
+  recover expired leases, scan for due sources (at most 100 new work rows
+  per tick, in due order), and claim fetches. A tick that the timer began
+  then does pass work; a tick that a wake began does not, so pass work is
+  done once per =shimbun.scheduler.tick-seconds= however often a fetch
+  finishes. Pass work is bounded:
+  - retention does at most 100 rows, spent in this order: the item that
+    already holds the retention lease, then other due retention work, then
+    archive expiry and marker cleanup, and selection (RT-01) last;
+  - orphan collection does at most 100 rows, continuing a source that is
+    already =collecting= before it marks another (SRC-12 through SRC-14);
+  - maintenance (removing old operations, work rows, and idempotency
+    records) does at most 100 rows.
+  The rest waits for the next tick that does pass work. The scheduler
+  leases only work that starts at once: at most
   =shimbun.fetch.max-concurrent= fetches (FW-02) and one retention item
   (RT-02). Nothing is leased into a queue, so no lease runs out while its
-  work waits. Collecting a very large source is still one transaction (see
-  "Deferred decisions"); a fetch lease that expires behind it counts as one
-  failure.
+  work waits. One tick is thus a bounded number of short local
+  transactions. The 60 seconds in the two lease rules assume that one tick
+  finishes within 60 seconds. That is an assumption about the database, not
+  a proof, because each transaction can wait for the write lock up to the
+  ADR 0005 busy timeout. If a tick takes longer, a lease can expire, and
+  the expiry is counted as a failure or a spent attempt.
 - *Heartbeat and stall.* The scheduler and its transport threads record a
   heartbeat on every loop iteration, idle ones included. A worker whose last
   heartbeat is older than =shimbun.fetch.lease-seconds= is stalled (ADR
-  0007). No separate key is needed: the lease already exceeds the longest
-  fetch, and a scheduler iteration is one bounded batch.
+  0007). No separate key is needed. ADR 0007 requires the threshold to
+  exceed the worker's whole longest loop iteration. For the scheduler that
+  is one idle wait and one tick, at most =shimbun.scheduler.tick-seconds=
+  plus the 60 seconds above; for a transport thread it is one fetch. The
+  lease rule keeps the lease above both.
 - *Process generation.* Each lease records the process generation that took
   it (ADR 0007). When a lease expires and an earlier process took it, that
   process died or was stopped and the feed is not at fault: the work returns
   to its waiting state at once, no failure is counted, and no attempt is
-  spent (FW-13, RT-16). This free recovery is bounded. Each work item
-  records =process-recoveries=, the number of consecutive recoveries of its
-  lease from an earlier process, and only
+  spent (FW-13, RT-16). This free recovery is bounded. Each source records
+  =process-recoveries= for its fetch work, and each article records it for
+  its retention work: the number of consecutive recoveries from an earlier
+  process. The count is on the source and the article, not on the work
+  item (ADR 0007), because a failed fetch and a failed retention item are
+  later replaced by new work, which must not start with fresh free
+  recoveries. Only
   =application.worker.max-free-recoveries= of them are free (ADR 0007;
   default 2). At or above that number an earlier process's expired lease is
   treated exactly as one the running process took: the next item for a
   fetch, and the backoff with the attempt spent for retention (RT-08,
   RT-10). So a fetch or a retention step that kills the process every time
-  it runs cannot be retried free for ever. A completion reported by a live
-  worker resets the counter; a drain release does not change it.
+  it runs cannot be retried free for ever. A completion or a retention
+  checkpoint reported by a live worker resets the counter; a drain release
+  does not change it. While the counter of a source or an article is above
+  0, its work is suspect and is worked on alone (ADR 0007, "Isolation of
+  recovered work"); Shimbun's fetch leases and its retention lease count
+  together for that rule, because one scheduler claims both.
+  So work that ends the process ends it alone, and other sources and
+  articles are not charged for it.
 - *Expired fetch lease.* A lease can still expire when a worker hangs or
   fails inside a running process. That includes a worker the supervisor
-  cancelled because it stalled: outside drain a cancelled worker releases
-  nothing and its lease runs out. Each such expiry counts as one fetch
+  cancelled because it stalled: unless the service's drain requested the
+  cancellation, a cancelled worker releases nothing and its lease runs out.
+  If the process then exits, the next process recovers the lease as one of
+  an earlier process (see "Process generation" above). If the process keeps
+  running, each such expiry counts as one fetch
   failure of the source, with the
   private observation class =lease-expired=. Below
   =shimbun.fetch.max-consecutive-failures= the same work item returns to
@@ -941,7 +1092,12 @@ Each key is an integer.
   attached fetch operation with =feed_unreachable= (FW-12); the source is
   then probed like any other deactivated source. An expired probe lease only
   moves the next probe. So no work item is recovered without bound, and
-  Shimbun needs no key of its own for it.
+  Shimbun needs no key of its own for it. Recovery does not depend on the
+  scheduler: Shimbun's supervisor is the second runner that ADR 0007
+  requires. It runs the same recovery on its own tick,
+  on a dedicated connection of its own, so an expired lease is recovered
+  while the scheduler is stalled or waiting to be restarted (ADR 0007). The
+  two can never both recover one lease.
 - *Drain.* The scheduler's claim gate closes when ADR 0007 says ("Drain
   and leased work"), before any service drains: no source is scanned, no
   fetch or retention item is leased, and no retention run is created or
@@ -951,18 +1107,26 @@ Each key is an integer.
   itself does not wait; a holder that has not released when the process
   ends leaves a lease that the next process recovers as an earlier
   process's lease. Drain cancels no fetch operation and no retention run.
-  Only drain releases a lease.
+  Only drain releases a lease. A worker cancelled for a stall releases
+  nothing, also when the cancellation falls after shutdown has begun.
 - *Orphan retention.* 30 days lets a subject who unsubscribes by mistake, or
   the last subscriber of a shared feed, return without losing the corpus, and
-  bounds how long unreachable content is stored.
+  bounds how long unreachable content is stored. After the period the
+  source is collected in batches of at most 100 rows per tick (SRC-12
+  through SRC-14), so the storage is freed over several ticks for a large
+  source.
 - *Retention lease and attempts.* A retention step is one bounded local
-  transaction, so the 60-second minimum is already greater than its worst
-  case. One item is leased at a time, because the steps run on the
-  scheduler's one connection. Retries back off from 60 seconds, doubling, capped at 3600 seconds;
+  transaction. One item is leased at a time, because the steps run on the
+  scheduler's one connection. An item that the batch limit stops between
+  two steps is continued first in the next tick that does pass work, one
+  =shimbun.scheduler.tick-seconds= later. The work bound of a retention item is 60
+  seconds, the allowance for one tick. Validation therefore fails
+  boot when =shimbun.retention.lease-seconds= is not greater than
+  =shimbun.scheduler.tick-seconds= plus 60 (ADR 0009). Retries back off from 60 seconds, doubling, capped at 3600 seconds;
   this includes the recovery of a lease that expired in the running process
   (RT-08). After the last
   attempt the work is =failed=, the article stays active, and a later run may
-  select it again.
+  select it again. The run that created the work does not.
 - *Subscription and category limits.* They bound fetch load, the import
   transaction, and the reorder body.
 - *OPML limit.* See "Request limits".
@@ -970,9 +1134,10 @@ Each key is an integer.
   is the ADR 0003 minimum idempotency window.
 
 The provisional =shimbun.fetch.max-consecutive-failures= (10),
-=shimbun.http.timeout-seconds=, =shimbun.scheduler.tick-seconds=,
+=shimbun.http.timeout-seconds= (30),
 =shimbun.fetch.user-agent=, and the ADR 0005 =shimbun.database.*= keys are
-unchanged by this record. =shimbun.archive.directory= has no use: the archive
+unchanged by this record. =shimbun.scheduler.tick-seconds= is no longer
+provisional: the table above declares it. =shimbun.archive.directory= has no use: the archive
 is part of the one Shimbun database (ADR 0006).
 
 ** Request limits
@@ -997,12 +1162,15 @@ fetch operations, retention runs, OPML import results, ADR 0003 idempotency
 records, and subject-deletion receipts. Subscriptions, categories, the category order, and organization tags
 each carry an opaque revision that backs an =ETag=. =subject-id= is stored as
 an opaque value with no foreign key into Koseki. A source also stores the
-time of its latest accepted batch, and each fetch and retention work item
-stores the process generation of its lease and =process-recoveries=.
+time of its latest accepted batch and its state, which is its fetch health
+or =collecting=. Each fetch and retention work item stores the process
+generation of its lease, and each retention work item names its run.
+=process-recoveries= is stored on the source for fetch work and on the
+article for retention work, not on the work item (ADR 0007).
 
 An idempotency record is used for ADR 0003's 24-hour window. The gate ignores
-an older record and handles the request as new, and each retention run
-deletes the records that are older than the window (RT-17).
+an expired record, one 24 hours old or older, and handles the request as
+new, and each retention run deletes the expired records (RT-17).
 
 ** Subject deletion
 
@@ -1022,7 +1190,8 @@ one Shimbun transaction:
 - deletes the subject's private sources, with their articles, source tags,
   index entries, archive payloads, markers, and work items, because a private
   source is subject-owned data under ADR 0006 and its row is keyed by the
-  subject;
+  subject. This includes a private source whose collection has started,
+  with whatever rows it still has;
 - deletes retained articles that came from a private source of the subject
   and outlived that source's collection; and
 - records a durable receipt containing the deletion operation identifier and
@@ -1048,14 +1217,18 @@ owned by or attributed to a subject checks, in that same transaction, that no
 receipt exists for the subject. If one exists it writes nothing. A request
 gets the domain outcome =subject-deleted=, which is =401= with ADR 0003's
 =unauthorized= code. Every mutating request makes this check directly after
-authentication: before validation, before the precondition (=428= for a
+authentication: before the rate limit (=429=), before validation, before the
+precondition (=428= for a
 missing =If-Match=, =412= for a stale one), before the idempotency gate, and
-before it looks up any row (ADR 0012). The transaction that writes checks
+before it looks up any row (ADR 0012). The order is the stage order of ADR
+0018 ("Request stages in =konbini.lib.http="); the refusals that come before
+authentication there (=503= from the in-flight limit, =413=, =415=) are the
+same for every caller. The transaction that writes checks
 again as its first step. None is exempt: a replacement that would change
 nothing, a create that would return an existing subscription, a dry-run
 import, and an administrator's retention-run request are all refused. So a
-deleted subject always gets =401=, never =404=, =409=, =412=, =422=, or
-=428=. A worker discards its result. The fenced worker writes are those for
+deleted subject always gets =401=, never =404=, =409=, =412=, =422=, =428=,
+or =429=. A worker discards its result. The fenced worker writes are those for
 a private source and its articles; a fetch for a shared source only updates
 fetch operations that still exist, and the purge has deleted the subject's
 (=shimbun-feed-state-model.org=, "Subject deletion and the deletion fence"). A write that commits before
@@ -1198,7 +1371,19 @@ this for Weather; this record does it for Reader.
 - Membership written from either side advances revisions on both, so a client
   holding a stale =ETag= for the other side must re-read.
 - Deleting a subject with many private sources is one large write transaction.
-- Collecting a large orphaned source is also one large write transaction.
+- Collecting a large orphaned source takes many scheduler ticks, at most 100
+  rows each. Until the last batch its remaining rows still use storage, and
+  the retention run that collects it stays =running=.
+- An article whose retention work failed waits for the next retention run,
+  up to 24 hours later.
+- Fetch slots are shared in due order with no share per subject. One
+  subject with many slow feeds delays everyone's refresh (see "Operating
+  values", capacity).
+- A source whose fetch was in flight when the process died, and an article
+  whose retention step was, is next worked on alone (ADR 0007, "Isolation
+  of recovered work"): no other fetch or retention item is leased while it
+  runs, and none is claimed while it waits for its turn. That
+  costs up to one fetch time of throughput per such source.
 - Every subject-facing write pays one indexed receipt lookup.
 - An article that expired and is later republished with changed content gets
   a new identifier.
@@ -1212,7 +1397,9 @@ this for Weather; this record does it for Reader.
 - After a process is killed, its leased fetches wait for their leases to
   expire before they are fetched again, up to
   =shimbun.fetch.lease-seconds=. The same wait follows a stalled worker
-  that the supervisor cancelled, and that expiry counts as a failure.
+  that the supervisor cancelled. That expiry counts as a failure when the
+  process keeps running; when the stall ends in a process exit, the next
+  process recovers the lease as one of an earlier process.
 - A subscription =ETag= goes stale when its feed is deactivated,
   reactivated, or permanently redirected, and when a tag or category write
   changes the subscription. The client's next write is =412= and it must
@@ -1435,9 +1622,49 @@ already configured the interval and retention period.
 - [ ] A source deactivated by repeated failures is probed once per
   =shimbun.fetch.deactivated-probe-hours= and becomes =active= after a
   successful probe; a source deactivated by =410= is never fetched again.
-- [ ] =shimbun.fetch.lease-seconds= not greater than six times
-  =shimbun.http.timeout-seconds= plus 60 fails boot; a fetch or retention
-  step presenting a stale lease token writes nothing.
+- [ ] =shimbun.fetch.lease-seconds= not greater than
+  =shimbun.scheduler.tick-seconds= plus six times
+  =shimbun.http.timeout-seconds= plus 60 fails boot, and so does
+  =shimbun.retention.lease-seconds= not greater than
+  =shimbun.scheduler.tick-seconds= plus 60; the defaults pass; a
+  =shimbun.scheduler.tick-seconds= of 0 or 61 fails boot; a fetch or
+  retention step presenting a stale lease token writes nothing.
+- [ ] With =shimbun.scheduler.tick-seconds= at 60 and more sources due than
+  slots, a fetch that finishes is applied, and its slot is claimed for the
+  next due source, without waiting for the tick: ten fetches of one second
+  each on one slot finish in about ten seconds, not ten ticks.
+- [ ] A retention run in which one article's work uses all its attempts
+  does not select that article again: the run completes with =work_failed=
+  1, and the next run selects the article with new work. An article that
+  becomes eligible after a run started is not selected by that run.
+- [ ] Collecting an orphaned source with 250 unstarred articles takes at
+  least three ticks and no transaction deletes more than 100 rows; the
+  source row is deleted with the last batch; a stop between two batches
+  leaves the source =collecting= and the next start finishes the
+  collection; a subscription to the same URL made between two batches gets
+  a new source and sees none of the old articles.
+- [ ] Within one tick's 100 retention rows, the item that holds the lease
+  is continued first and selection runs last: with one leased item, 150
+  waiting items, and 500 eligible articles, the tick selects none.
+- [ ] A source whose fetch ended the process
+  =application.worker.max-free-recoveries= times has its next expired
+  lease counted even though each recovery made a new attempt and a later
+  fetch uses a new work item; the same holds for an article across the
+  work items of two retention runs.
+- [ ] With the scheduler stalled, an expired fetch lease is still recovered
+  by the supervisor's tick, and a recovery by both changes the row once.
+- [ ] A =PUT= that disables or enables a subscription and names another
+  subject's category is =404= and leaves =enabled= unchanged.
+- [ ] An OPML import whose outline matches an existing subscription and
+  carries other =category= tokens leaves that subscription's =tags=
+  unchanged.
+- [ ] Two concurrent first uses of one =Idempotency-Key= on each of the six
+  keyed operations create one resource, and both responses are the same
+  stored response.
+- [ ] A retained article purged at a time earlier than its source's latest
+  accepted batch time, after a clock step, gets that batch time as its
+  last-seen time, and its marker is not removed until a later accepted
+  batch omits the entry.
 - [ ] A fetch lease that expires adds one to the source's failure count and
   delays the next claim by the backoff; the expiry that reaches
   =shimbun.fetch.max-consecutive-failures= deactivates the source and fails
@@ -1453,7 +1680,8 @@ already configured the interval and retention period.
   omits the entry and the period has passed.
 - [ ] A source with no subscription for
   =shimbun.source.orphan-retention-days= is collected; each starred article
-  stays readable to its starrer with =status= =retained=.
+  stays readable to its starrer with =status= =retained=, before, during,
+  and after the collection.
 - [ ] =subscription_id= is =null= for a retained article and for an active
   starred article whose subscription is disabled or removed.
 - [ ] OPML import of a URL held both privately and shared matches the private
@@ -1479,13 +1707,17 @@ already configured the interval and retention period.
 - [ ] After the application enters =:draining=, no source is scanned, no
   fetch or retention item is leased, and no retention run is created or
   resumed.
-- [ ] A worker that the supervisor cancels for a stall outside drain
-  releases nothing: its work stays leased until the lease expires, and the
-  expiry is counted.
-- [ ] In one tick every finished fetch result is applied before any pass
-  work; the pass does at most 100 retention rows, one source collection,
-  and 100 maintenance rows per tick; at most one retention item is leased
-  at a time.
+- [ ] A worker that the supervisor cancels for a stall, when the service's
+  drain did not request it, releases nothing: its work stays leased until
+  the lease expires. The expiry is counted while the process keeps
+  running; after a process exit the next process recovers it as a lease of
+  an earlier process.
+- [ ] In one tick every finished fetch result is applied before any other
+  work; the scan creates at most 100 work rows; the pass does at most 100
+  retention rows, 100 collection rows, and 100 maintenance rows per tick,
+  and only in a tick that the timer began, once per
+  =shimbun.scheduler.tick-seconds=; at most one
+  retention item is leased at a time.
 - [ ] The scheduler is reported stalled when its last heartbeat is older
   than =shimbun.fetch.lease-seconds=, and an idle scheduler never is.
 - [ ] A lease holder's step with a current but expired token, before any
@@ -1494,7 +1726,7 @@ already configured the interval and retention period.
   in its =202= response.
 - [ ] A replay of =POST .../fetches= or =POST /retention-runs= returns the
   stored original response, whatever the operation's current status.
-- [ ] An idempotency record older than 24 hours does not affect a request,
+- [ ] An idempotency record 24 hours old or older does not affect a request,
   and the next retention run deletes it.
 - [ ] For a deleted subject, every mutating Reader request is
   =401 unauthorized= before any row lookup: a no-op =PUT=, a =POST= for an
@@ -1536,7 +1768,9 @@ already configured the interval and retention period.
   retention-run transitions (RR-01 through RR-06), the operation retention
   chosen here (MO-07), and the subject-deletion transitions (SD-01 through
   SD-05). As revised on 2026-12-20 it has the subscription revision
-  advances SUB-10 and SUB-11, the tick order, and the marker rule of ART-11.
+  advances SUB-10 and SUB-11, the tick order, the marker rule of ART-11,
+  the =collecting= source state with SRC-13 and SRC-14, and the fixed
+  selection of a retention run.
 - ADR 0006 says ADR 0007 defines the administration surface for retention; ADR
   0007 defines none. This record supplies it.
 - ADR 0003's "Request limits" section, as amended on 2026-12-19, sets the 1 MiB
@@ -1554,7 +1788,10 @@ already configured the interval and retention period.
 - A listing of source tag values and counts for building filters.
 - A feed-supplied title on the subscription.
 - An operator command to reactivate a source that answered =410 Gone=.
-- Batching the subject-deletion and source-collection transactions.
+- Batching the subject-deletion transaction. Source collection is batched
+  (SRC-12 through SRC-14).
+- A share of the fetch slots per subject, or any other fairness between
+  subjects in the fetch order (see "Operating values", capacity).
 - Shared visibility through OPML import and any administrator sharing manifest
   outside the legacy import command.
 - Changing a subscription's visibility, or copying a private source to shared.

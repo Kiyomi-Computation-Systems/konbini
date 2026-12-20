@@ -35,7 +35,7 @@ Amended on 2026-12-19 after the state-model review:
   generation spends no attempt (MR-12). A worker result that arrives after
   the subject purge is =discarded=.
 - Expired idempotency records are removed by the named transition IR-01, and
-  a replay ignores a record older than the window.
+  a replay ignores an expired record (ADR 0003: 24 hours old or older).
 - New failed outcome =unusable_content= for a fetched page with no valid
   candidate. Conditional requests need a published page and stored
   validators, which are private.
@@ -78,6 +78,23 @@ Amended on 2026-12-20:
   unchanged.
 - The moment after which the metadata worker claims nothing is given by
   reference to ADR 0007's claim-gate rule, not by a lifecycle state.
+- =process-recoveries= is kept on the bookmark, as its fifth private fact,
+  and not on the refresh. A refresh of a bookmark whose count is above 0 is
+  claimed alone (ADR 0007).
+- A fetch is released without using an attempt (MR-09) only when the
+  metadata worker's drain has requested cancellation. A worker cancelled
+  for a stall whose lease outlives the process is recovered by the next
+  process, without using an attempt while free recoveries remain.
+- The worker's stall threshold covers its whole loop iteration, and the
+  service's supervisor also runs lease recovery.
+- The operator commands take the database lock of ADR 0005, which =serve=
+  holds too. An archive backfill run is limited by =--max-candidates= and
+  =--deadline-minutes=, is resumable, and needs the application stopped.
+- A replay of =POST /imports= is always =201= with the import report.
+- "Persistence" says what the second of two concurrent first uses of one
+  =Idempotency-Key= gets.
+- The place of the fence among the stages of a request is given by
+  reference to ADR 0018.
 
 This record is the Archives capability contract: the public resource inventory,
 route table, representations, and subject-deletion acknowledgement that ADR
@@ -252,7 +269,9 @@ subject's bookmark.
 With =refresh_metadata= true, the same transaction creates the initial
 =MetadataRefresh= (MR-01). =POST /bookmarks= accepts =Idempotency-Key=; a
 replay returns the original response and creates neither a second bookmark nor
-a second refresh.
+a second refresh. Two concurrent first uses of one key create one bookmark;
+the second request gets the first one's =201=, not =409 duplicate_bookmark=
+("Persistence").
 
 ** Reading, updating, and deleting a bookmark
 
@@ -476,23 +495,39 @@ classification" sections are the contract. In short:
 - A lease left behind by an earlier process generation (the process died or
   was stopped) uses up no attempt, and the refresh is due again at once
   (MR-12). This is free only a bounded number of times in a row. Each
-  refresh records =process-recoveries=, the number of consecutive such
-  recoveries. Once it reaches =application.worker.max-free-recoveries=
+  bookmark records =process-recoveries=, the number of consecutive such
+  recoveries of a refresh lease for it. The count is kept on the bookmark
+  and not on the refresh (ADR 0007), so it carries over to the next refresh
+  of the same bookmark. Once it reaches =application.worker.max-free-recoveries=
   (ADR 0007 and ADR 0009; default 2, range 0 through 10), a lease left by an
   earlier generation is handled exactly like one that expired in the running
   process: the attempt is used up, the backoff applies, and the last allowed
   attempt ends =failed= with =lease_expired=. A result reported by a live
   worker sets the count back to 0. So a refresh that ends the process every
-  time it runs still ends as =failed=.
-- The worker claims no refresh after the claim gate closes (ADR 0007). A fetch stopped by an orderly shutdown uses up no attempt and
-  is due again immediately (MR-09). Shutdown never cancels a refresh: it
-  stays =pending= and finishes after the restart. It does not change
-  =process-recoveries=.
+  time it runs still ends as =failed=, and requesting a new refresh of that
+  bookmark does not buy new free recoveries.
+- A refresh of a bookmark whose =process-recoveries= is above 0 is claimed
+  alone, under ADR 0007's rule for the isolation of recovered work. So a
+  page that ends the process does not take other refreshes with it a second
+  time.
+- The worker claims no refresh after the claim gate closes (ADR 0007). A
+  fetch stopped because the worker's drain has requested cancellation uses
+  up no attempt and is due again immediately (MR-09). Shutdown never
+  cancels a refresh: it stays =pending= and finishes after the restart. It
+  does not change =process-recoveries=.
 - The worker records a heartbeat on every loop iteration, idle ones
   included. Its stall threshold is =akaibu.metadata.lease-seconds= (ADR
-  0007). A worker that the supervisor cancels because it stalled keeps its
-  lease and releases nothing. The lease expires and the attempt is used up
-  (MR-06, MR-08).
+  0007), and it covers a whole iteration, not only the fetch (below). A
+  worker that the supervisor cancels because it stalled keeps its lease and
+  releases nothing, also when the application is already shutting down and
+  the service has not yet drained. The lease expires. If the same process
+  recovers it, the attempt is used up (MR-06, MR-08). If the process exits
+  first, the next process recovers it as a lease of an earlier generation:
+  no attempt is used while free recoveries remain (MR-12).
+- Lease recovery runs in two places: in the worker, at the start of every
+  loop iteration, and on the tick of the service's supervisor. So an
+  expired lease is recovered while the worker is stalled or can no longer
+  be restarted (ADR 0007).
 - Every completion a worker reports requires its lease token to be current
   and unexpired. Otherwise it is =stale-lease= and changes nothing.
 - A conditional request (=If-None-Match=, =If-Modified-Since=) is sent only
@@ -509,7 +544,14 @@ classification" sections are the contract. In short:
 
 The lease must be greater than the work bound, which is the fetch deadline
 plus 30 seconds. Configuration validation rejects an
-=akaibu.metadata.lease-seconds= that is not. The fetch deadline is the total time one fetch
+=akaibu.metadata.lease-seconds= that is not. The 30 seconds are the
+allowance for every step of one worker iteration other than the fetch:
+lease recovery (at most 100 leases), one batch of the periodic pass (at
+most 100 rows of each kind), the claim, extraction, the completion
+transactions, and, in an idle iteration, a wait of at most 15 seconds. So
+one iteration takes at most the work bound, and the stall threshold, which
+is the lease, exceeds it. =akaibu-service-lifecycle-contract.org= ("Worker
+declaration") lists the steps and their bounds. The fetch deadline is the total time one fetch
 may take, all redirects included; the provisional key is
 =akaibu.fetcher.timeout-seconds= (default 10, range 1 through 600).
 =akaibu.metadata.max-attempts= replaces the provisional
@@ -525,7 +567,11 @@ an active refresh it is =409 metadata_refresh_already_active=, carrying the
 extension member =metadata_refresh_id=. The idempotency replay gate runs before
 that check, so a legitimate replay is not a conflict. A replay returns the stored original
 response (ADR 0003): =202= with the same refresh as it was when created, in
-state =pending=. The client reads the refresh for its current state.
+state =pending=. The client reads the refresh for its current state. Two
+concurrent first uses of one key create one refresh; the second request
+gets the same =202=, not =409= ("Persistence"). Two concurrent requests
+with different keys, or with none, are one =202= and one
+=409 metadata_refresh_already_active=.
 
 =GET /metadata-refreshes/{refresh_id}= reads one refresh. It is addressed
 outside the bookmark so the owner can still read a =cancelled= refresh after
@@ -637,10 +683,15 @@ A failure part-way returns the applicable problem. The committed batches stay,
 and the report stays =incomplete= with the counts so far and a =null=
 =completed_at=. Then:
 
-- Sending the request again with the same =Idempotency-Key= replays the
-  original response and processes no record. If the process stopped before a
-  response was stored, the replay is =201= with the stored =incomplete=
-  report.
+- Sending the request again with the same =Idempotency-Key= is always
+  answered =201= with the same =BookmarkImport= and =Location=, and
+  processes no record. The stored response for the key is this success
+  response. It is fixed when the report is created, and nothing that
+  happens in a later batch changes it: the replay is not the problem that
+  the first request returned, and it is the same whether the batches
+  completed, one failed, or the process stopped. The report's own =state=
+  and counts show how far the import got: =incomplete= with the counts of
+  the committed batches, or =completed=. No later request changes a report.
 - Sending the document with a new =Idempotency-Key= starts a new import with
   its own report. Mapped records are =matched=; the rest are evaluated. This
   is how an interrupted import is resumed.
@@ -816,13 +867,27 @@ and source-record maps, ADR 0003 idempotency records, and subject-deletion
 receipts. Akaibu stores =subject-id= as an opaque value with
 no foreign key into Koseki.
 
-Idempotency records are kept for 24 hours, ADR 0003's window. The metadata
+Idempotency records are used for ADR 0003's window: a record 24 hours old
+or older is expired. The metadata
 worker's periodic pass removes expired idempotency records (IR-01) and
 expired terminal refreshes (MR-11); Akaibu adds no second worker. A replay
-ignores a record older than the window even before IR-01 removes it, so a
+ignores an expired record even before IR-01 removes it, so a
 client never observes when the pass ran.
 
-Each bookmark has four private facts:
+The three operations that take a key look for the record again inside their
+transaction, before they write (ADR 0003, ADR 0018). Of two concurrent first
+uses of one key with the same request, one commits and the other gets the
+same response:
+
+| Operation | The second request gets |
+|-----------+-------------------------|
+| =POST /bookmarks= | The first one's =201= with the same =Bookmark=; not =409 duplicate_bookmark= |
+| =POST /imports= | =201= with the first one's =BookmarkImport=, in the state it then has; it processes no record |
+| =POST /bookmarks/{bookmark_id}/metadata-refreshes= | The first one's =202= with the same =MetadataRefresh=; not =409 metadata_refresh_already_active= |
+
+With a different request the second one is =409 idempotency_key_reused=.
+
+Each bookmark has five private facts:
 
 | Private fact | Meaning |
 |--------------+---------|
@@ -830,6 +895,7 @@ Each bookmark has four private facts:
 | Last refresh disposition | =none=, =published=, or =failed= with the failed outcome. The outcome of the most recent refresh only. |
 | Archive disposition | =none=, =recovered=, =no-snapshot=, or =unusable=. Written by the archive backfill. |
 | Fetch validators | The =ETag= and =Last-Modified= of the response behind the published =page=, with that response's URL. |
+| Process recoveries | ADR 0007's =process-recoveries= for the refresh work of this bookmark: how many times in a row a refresh lease for it was recovered free from an earlier process generation. |
 
 A bookmark whose page was published and whose next refresh failed still has
 its page, and it is not an archive backfill candidate. A candidate is a live
@@ -837,8 +903,9 @@ bookmark with no published page, a last refresh disposition of =failed= with
 an archive-eligible outcome, and archive disposition =none=
 (=akaibu-archive-backfill-contract.org=).
 
-A refresh lease stores the process generation that took it, and a refresh
-stores its =process-recoveries= count.
+A refresh lease stores the process generation that took it. The
+=process-recoveries= count is the bookmark's private fact above, not a
+field of the refresh.
 
 ** Subject deletion
 
@@ -893,12 +960,17 @@ to requests, the metadata worker, the archive backfill, and idempotency
 records. If a receipt exists the transaction writes nothing.
 
 - A request gets the domain outcome =subject-deleted=, mapped to
-  =401 unauthorized=. Every mutating request checks the receipt first:
-  directly after authentication, and before validation, the precondition
-  checks (a missing =If-Match=, =428=; the =If-Match= comparison, =412=),
-  the idempotency replay gate, and any row lookup. None is exempt: a no-op
+  =401 unauthorized=. Every mutating request checks the receipt at the
+  place ADR 0018's request stage order gives the fence's entry check:
+  directly after authentication, and before the rate limit, the
+  precondition checks (a missing =If-Match=, =428=; the =If-Match=
+  comparison, =412=), validation, the idempotency replay gate, and any row
+  lookup. Only the refusals that precede authentication for every request
+  (the in-flight limit, =503=; the body size and media type, =413= and
+  =415=) can come first. None is exempt: a no-op
   =PATCH= (BM-04) and a same-name tag rename are =401= too. A purged subject
-  always gets =401=, never =200=, =404=, =409=, =412=, =422=, or =428=. The
+  always gets =401=, never =200=, =404=, =409=, =412=, =422=, =428=, or
+  =429=. The
   transaction that writes checks the receipt again as its first step, so a
   purge that commits after the first check still stops the write.
 - A worker or backfill result is discarded. A worker that held a lease on a
@@ -936,9 +1008,12 @@ failure is a startup failure with the safe reason
 The operator Pinboard import and the archive backfill write subject data.
 Under ADR 0012 each of them, before its first write:
 
-- takes the exclusive lock that =restore= takes (ADR 0005) and does not run
-  beside =serve=; if the lock is held, the command fails at once with the
-  reason =operator_lock_held= (ADR 0005) and does not wait; and
+- takes the database lock of ADR 0005 on every database that the command
+  or reconciliation may write, before it reads or writes anything. =serve=
+  holds that lock on every participant database while it runs, so the
+  command does not run beside =serve=. If any of the locks is held, the
+  command fails at once with the reason =operator_lock_held= (ADR 0005) and
+  does not wait; and
 - runs the full reconciliation pass: every participant of the running build
   and both steps, never Akaibu's part alone.
 
@@ -947,6 +1022,35 @@ Koseki; otherwise it stops with the outcome =subject-not-active= and writes
 nothing (ADR 0012). The archive backfill does not stop: it skips, and
 counts, each bookmark whose subject is not =active=, sends no request for
 it, and goes on.
+
+An archive backfill run is bounded, because the application is stopped
+while it runs. A run has two limits, given as command options:
+
+| Option | Default | Meaning |
+|--------+---------+---------|
+| =--max-candidates= | 500 | The run gives a result to at most this many candidates |
+| =--deadline-minutes= | 30 | The run starts no candidate after this much time |
+
+The run stops at the limit it reaches first; a candidate that has started
+is finished. The options belong to one run and are not configuration keys.
+A run that stops at a limit leaves the operation incomplete, and a later
+run resumes it. The resumption rule: a resume takes the lock and runs the
+reconciliation pass like any run, has its own limits, works on the stored
+candidate snapshot, never repeats a candidate that has a final result
+(=recovered=, =no-snapshot=, =unusable=, or =skipped_changed=), and visits
+the candidates that were never reached before the ones that were deferred
+or skipped for their subject's state.
+
+The downtime is stated plainly: =serve= holds the database lock, so no
+capability of the process serves a request from the moment the operator
+stops the application until the run has ended and the application has
+started again. With the defaults that is at most 30 minutes for one run,
+plus the reconciliation pass and one candidate. A backlog larger than one
+run is worked off in several maintenance windows. The dry run takes no lock
+and reports the number of candidates while =serve= is up.
+=akaibu-archive-backfill-contract.org= ("Run limits and resumption") is the
+detailed statement. The Pinboard import has no such limit: it needs the
+application stopped for as long as its snapshot takes.
 
 Reconciliation has two limits (ADR 0012, ADR 0005):
 
@@ -1061,6 +1165,12 @@ default body limit.
   deleted.
 - Tombstones and change records grow until the account is deleted.
 - An administrator cannot inspect or repair one subject's failed refresh.
+- The archive backfill and the Pinboard import need the whole application
+  stopped, because =serve= holds the database lock. A backfill run is
+  limited to 30 minutes by default, and a large backlog takes several
+  runs.
+- While a refresh recovered from an earlier process is leased, the metadata
+  worker fetches nothing else.
 
 * Alternatives considered
 
@@ -1153,6 +1263,10 @@ Rejected by the project owner for the initial target.
 - [ ] A second refresh request while one is active is
   =409 metadata_refresh_already_active= naming the active refresh; a replay of
   the first request with its =Idempotency-Key= is =202= with the same refresh.
+- [ ] Two concurrent first uses of one =Idempotency-Key=, held at a barrier
+  after the replay gate, create one bookmark, one import report, or one
+  refresh. The second request gets the first one's response: not
+  =409 duplicate_bookmark= and not =409 metadata_refresh_already_active=.
 - [ ] After a bookmark is deleted, a refresh that was active at that moment
   reads as =cancelled= at =/metadata-refreshes/{refresh_id}=, a refresh that
   was already =completed= or =failed= reads unchanged, and the bookmark-scoped
@@ -1168,8 +1282,14 @@ Rejected by the project owner for the initial target.
   it becomes =failed= with =lease_expired=.
 - [ ] A refresh whose lease was taken by an earlier process generation is due
   at once after the restart and has used no attempt, also on its last allowed
-  attempt, while its =process-recoveries= is below
+  attempt, while its bookmark's =process-recoveries= is below
   =application.worker.max-free-recoveries=.
+- [ ] =process-recoveries= is kept on the bookmark: after a refresh ended
+  =failed= with =lease_expired=, a new refresh of the same bookmark whose
+  lease is lost to a restart uses up an attempt at once.
+- [ ] A refresh of a bookmark whose =process-recoveries= is above 0 is
+  leased only while the worker holds no other lease, and nothing else is
+  leased beside it.
 - [ ] A refresh that loses its lease to a process restart every time is free
   for =application.worker.max-free-recoveries= restarts, then uses up one
   attempt per restart with the backoff, and becomes =failed= with
@@ -1181,6 +1301,13 @@ Rejected by the project owner for the initial target.
 - [ ] A worker cancelled for a stall outside shutdown leaves its lease held;
   the refresh is retried after the lease expires and the backoff, with the
   attempt used up.
+- [ ] A worker cancelled for a stall after the claim gate has closed and
+  before the service drains releases nothing (no MR-09). The next process
+  recovers the lease without using an attempt while free recoveries remain.
+- [ ] With the worker stalled, the supervisor's tick recovers an expired
+  lease.
+- [ ] A worker iteration with a full recovery batch, a full periodic-pass
+  batch, and a fetch that runs to its deadline is not reported stalled.
 - [ ] A refresh that fails after an earlier one published a page leaves the
   =page= published, and the next fetch is still conditional.
 - [ ] A completion with an expired lease token changes nothing, also before
@@ -1194,7 +1321,7 @@ Rejected by the project owner for the initial target.
   no attempt, and its refresh is never =cancelled= by the shutdown.
 - [ ] Configuration with =akaibu.metadata.lease-seconds= not greater than the
   fetch deadline plus 30 seconds is rejected at startup.
-- [ ] An idempotency record older than 24 hours is removed by the periodic
+- [ ] An idempotency record 24 hours old or older is removed by the periodic
   pass, and a request that reuses its key before removal is handled as a new
   request.
 - [ ] A terminal refresh is removed after the retention period; an active one
@@ -1206,10 +1333,15 @@ Rejected by the project owner for the initial target.
   even when its last refresh failed.
 - [ ] Archive backfill skips and counts a bookmark whose subject is not
   =active=, sends no archive request for it, and processes the rest.
-- [ ] The Pinboard import and the archive backfill fail at once, writing
-  nothing, when the exclusive lock is held or =serve= is running, and each
-  runs the reconciliation pass over every participant before its first
-  write.
+- [ ] The Pinboard import and the archive backfill fail at once with
+  =operator_lock_held=, writing nothing, when the database lock of a
+  database they may write is held by =serve= or by another operator
+  command, and each runs the reconciliation pass over every participant
+  before its first write.
+- [ ] An archive backfill run stops after =--max-candidates= results or at
+  =--deadline-minutes=, whichever comes first, and leaves the operation
+  incomplete. A later run resumes it, repeats no final result, and reaches
+  the candidates not yet visited before it retries the deferred ones.
 - [ ] A =MetadataRefresh= never contains an attempt count, lease, destination,
   or raw failure.
 - [ ] A rename onto an existing tag returns the surviving tag, leaves one
@@ -1235,8 +1367,9 @@ Rejected by the project owner for the initial target.
   record is processed; a 2 MiB body is accepted by =POST /imports= and
   rejected with =413= by =POST /bookmarks=.
 - [ ] An import interrupted after one batch keeps that batch and leaves an
-  =incomplete= report. Re-sending with the same =Idempotency-Key= replays the
-  original response; re-sending with a new key creates no duplicate, reports
+  =incomplete= report. Re-sending with the same =Idempotency-Key= is =201=
+  with that =incomplete= report, not the problem the first request
+  returned, and processes no record; re-sending with a new key creates no duplicate, reports
   the kept records =matched=, and creates the rest.
 - [ ] An import requests no metadata refresh.
 - [ ] =GET /metadata-refresh-status= is =403= without =admin=, and its body
@@ -1254,6 +1387,9 @@ Rejected by the project owner for the initial target.
   same-name tag rename, and a replayed =Idempotency-Key= are each =401=.
 - [ ] After the purge, a =POST /bookmarks= with an invalid body and a
   =PATCH= with no =If-Match= are each =401=, not =422= or =428=.
+- [ ] A =PATCH= with no =If-Match= and an invalid body is =428=; one with a
+  stale =If-Match= and an invalid body is =422=; one with a stale
+  =If-Match= for an absent bookmark is =404=.
 - [ ] =list-data-subjects= returns every subject that holds an Akaibu row
   and no subject that holds only a receipt.
 - [ ] A worker completion or backfill result arriving after the purge writes

@@ -37,7 +37,7 @@ the source work it joins is already =leased=, the operation becomes =running=
 in the same transaction (MO-02), so its start time never depends on another
 subscriber's request. An identical idempotency replay within ADR 0003's
 24-hour window returns the stored original response: the operation as it was
-when created, not its current state. A record older than the window is
+when created, not its current state. An expired record (ADR 0003) is
 ignored, and the request is handled as new. A terminal operation is
 never reopened. A source work item may be shared, but the operation remains
 visible only to its subject and moves through =pending=, =running=, and one of
@@ -85,14 +85,18 @@ process ends returns to =pending=, due at once, with its attempt given back
 the lease belongs to an earlier process generation, and when it expires the
 work returns to =pending= the same way (FW-13). In both cases no source
 failure is counted, the operation keeps its state, and it finishes with the
-work after restart. The free recovery is bounded: once a work item has been
-recovered from an earlier process =application.worker.max-free-recoveries=
-times in a row (ADR 0007), its next such expiry is handled as the paragraph
-below describes.
+work after restart. The free recovery is bounded: once the fetch work of a
+source has been recovered from an earlier process
+=application.worker.max-free-recoveries= times in a row (ADR 0007), its next
+such expiry is handled as the paragraph below describes. The count is the
+source's, so it carries over from one work item to the next.
 
 Only drain releases a fetch. A worker that the supervisor cancels because it
-stalled, outside drain, releases nothing: the work stays =leased=, the
-operations stay =running=, and the lease expires inside the running process.
+stalled, when the service's drain did not request the cancellation, releases
+nothing: the work stays =leased= and the operations stay =running=. If the
+process keeps running, the lease expires inside it. If the stall ends in a
+process exit, the next process recovers the lease as one of an earlier
+process, as the paragraph above describes.
 
 A lease that expires inside a running process is different: it counts as one
 source failure. Below the failure threshold the work waits for the backoff
@@ -122,13 +126,13 @@ legacy GET probes. It includes opaque IDs and reason codes only.
 | Contract ID | Required assertion |
 |-------------+--------------------|
 | SHB-MFETCH-01 | Owned POST creates/joins one durable manual operation. |
-| SHB-MFETCH-02 | Same subject/key/fingerprint replays the stored original response; different fingerprint conflicts; a record older than the window is ignored. |
+| SHB-MFETCH-02 | Same subject/key/fingerprint replays the stored original response; different fingerprint conflicts; an expired record is ignored. |
 | SHB-MFETCH-03 | Foreign/absent POST is non-disclosing and cannot queue source work. |
 | SHB-MFETCH-04 | Every legacy GET/HEAD probe has zero mutation, queue, and idempotency effects. |
 | SHB-MFETCH-05 | Cooldown keeps an accepted operation pending without changing source schedule; deactivation refuses admission; the caller's own disabled subscription refuses admission with =subscription-disabled= and creates no operation, work, or idempotency record; terminal operations never reopen. |
 | SHB-MFETCH-06 | Subject-owned operations for one shared source may join one work item but never reveal or reuse another subject's operation. An operation that joins =leased= work is =running= at once. |
 | SHB-MFETCH-07 | A disabling or removing subject's nonterminal operations are cancelled with the matching reason while another subscriber's operation on the same work stays attached and later completes. |
-| SHB-MFETCH-08 | Drain with a released fetch returns the work to =pending= with its attempt given back (FW-07); without a release the lease is recovered after restart as an earlier process's lease (FW-13). Either way the operations stay =running=, no source failure is counted, and they complete after restart. No operation is cancelled by drain. An earlier process's lease whose work has no free recovery left is counted as a failure instead (FW-04, FW-12). |
+| SHB-MFETCH-08 | Drain with a released fetch returns the work to =pending= with its attempt given back (FW-07); without a release the lease is recovered after restart as an earlier process's lease (FW-13). Either way the operations stay =running=, no source failure is counted, and they complete after restart. No operation is cancelled by drain. An earlier process's lease whose source has no free recovery left is counted as a failure instead (FW-04, FW-12). |
 | SHB-MFETCH-09 | With the subject's deletion receipt present, the command returns =subject-deleted= before validation, the idempotency gate, and any lookup, for an owned, a disabled, a foreign, and a random subscription identifier. |
 
 Use an HTTP router spy plus fake scheduler work store and fixed clock. Do not

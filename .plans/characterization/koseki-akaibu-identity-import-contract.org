@@ -13,6 +13,9 @@ Revised on 2026-12-19: the =create= resolution action is removed. ADR 0014
 says an import never creates an account; a resolution can only match a subject
 that already exists.
 
+Revised on 2026-12-20: the lock an execution takes is named as the database
+lock of ADR 0005.
+
 * Inputs and boundaries
 
 The administrator supplies read-only Akaibu snapshot and resolution-manifest
@@ -67,10 +70,15 @@ map has reconciled every observed source user. A source identity quarantined in 
 previous complete run remains the same quarantine on replay unless a new,
 explicitly fingerprinted resolution batch supersedes it.
 
-Before its first write, an execution takes the exclusive lock that =restore=
-takes (ADR 0005; it does not run beside =serve=, and fails at once with the
-reason =operator_lock_held= if the lock is held), runs the full deletion reconciliation pass over every
-participant of the running build, and then
+Before it reads or writes anything, an execution takes the database lock
+of ADR 0005 ("Database lock", "Operator command lock") on Koseki's database
+and on every participant database of the running build, because
+reconciliation may write each of them. =serve= holds the same lock, so the
+import does not run beside =serve=. If any of the locks is held, by =serve=
+or by another operator command, the execution fails at once with the reason
+=operator_lock_held= and writes nothing; it does not wait. It then runs the
+full deletion reconciliation pass over every participant of the running
+build, and then
 requires every subject that the approved resolution maps to be =active= in
 Koseki (ADR 0012). A mapped subject that is unknown, disabled,
 deletion-pending, or deleted stops the run with the run failure

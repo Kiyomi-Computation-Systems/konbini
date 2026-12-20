@@ -9,6 +9,13 @@ Draft. This is the seventh lower-layer Workstream 3 contract. It defines AK-07's
 durable operation ownership and retry state; AK-08 separately defines safe transport,
 DNS, redirect, byte, and timeout behavior.
 
+Revised on 2026-12-20: =process-recoveries= is kept on the bookmark, and a
+bookmark whose count is above 0 is claimed alone; the supervisor's tick
+also runs recovery; a drain release needs the worker's drain to have
+requested cancellation; a stall that ends in a process exit is recovered by
+the next process; and the loser of two concurrent first uses of one
+idempotency key gets the winner's response.
+
 * Scope
 
 Akaibu owns one durable metadata refresh operation per requested fetch and
@@ -16,7 +23,9 @@ permits at most one active operation per bookmark. An operation is service data,
 not a package-global thread queue or Koseki record. It has an operation ID,
 bookmark ID, immutable opaque subject ownership, state, attempt count, next
 eligibility time, optional lease token and expiry with the process generation
-that took the lease, a =process-recoveries= count, and a safe outcome class. Its
+that took the lease, and a safe outcome class. The =process-recoveries=
+count of this work is kept on the bookmark, not on the operation (ADR 0007;
+state model, "Extended state"). Its
 worker fields are private; ordinary subject reads may expose only the published
 enrichment projection selected by
 =akaibu-bookmark-enrichment-projection-contract.org=.
@@ -53,14 +62,18 @@ transition outcomes"; the two documents use one vocabulary.
 
 - =accepted(operation)= is returned for a new operation and for an
   idempotency replay. A replay creates nothing and returns the stored
-  original response: the operation as it was when created.
+  original response: the operation as it was when created. Of two
+  concurrent first uses of one key, one creates the operation and the other
+  finds the record again inside its transaction and gets the same response,
+  not =metadata-refresh-already-active= (state model, "Idempotency
+  records").
 - =validation-failed= means the request itself is invalid, for example a
   malformed =Idempotency-Key=.
 - =subject-deleted= means a deletion receipt exists for the subject; the
   check runs first, before the replay gate and any row lookup, and nothing is
   written.
-- =released= means drain: a fetch stopped by drain went back to =retry=
-  (MR-09).
+- =released= means drain: the worker's drain requested cancellation, and the
+  fetch it stopped went back to =retry= (MR-09).
 - =cancelled= means the owner cancelled the work: the lease names an
   operation that is now =cancelled= because its bookmark was deleted.
 - =discarded= means the operation row is gone or its subject has a deletion
@@ -74,7 +87,9 @@ The only states are =pending=, =leased=, =retry=, =completed=,
 =terminal-failed=, and =cancelled=. =pending= and =retry= are due only when
 =next-at <= now=. An atomic claim changes one due live operation to =leased=, sets an
 unguessable lease token and expiry, records the current process generation
-(ADR 0007), and increments its attempt count. At most one
+(ADR 0007), and increments its attempt count. A refresh of a bookmark whose
+=process-recoveries= is above 0 is claimed only as ADR 0007's isolation
+rule allows ("Leased work"): alone. At most one
 worker receives a lease for a bookmark attempt. Claim order is deterministic by
 =(next-at, bookmark-id)= but exposes neither order nor token to clients.
 
@@ -104,8 +119,9 @@ of =unchanged= cannot occur.
 
 Recovery handles each expired =leased= operation. It first compares the
 lease's process generation with the running process, and reads the
-operation's =process-recoveries=: the number of consecutive recoveries of
-its lease from an earlier process generation.
+bookmark's =process-recoveries=: the number of consecutive recoveries, from
+an earlier process generation, of a refresh lease for that bookmark. The
+count is on the bookmark, so it carries from one operation to the next.
 
 - *Current generation*: this process took the work and did not finish in
   time. The expiry is charged. While the attempt is below the maximum the
@@ -129,29 +145,37 @@ So an operation that outlives its lease every time in one process is bounded
 by the attempt limit, and an operation that ends the whole process each time
 is bounded too: after =application.worker.max-free-recoveries= free
 recoveries each further loss spends an attempt, until MR-08 ends it. The fetcher
-runs recovery at service start and at each tick, before it claims. Network
+runs recovery at the start of every loop iteration, before it claims, and
+the service's supervisor runs the same recovery on its tick, so recovery
+does not depend on the fetcher that held the lease (ADR 0007). Network
 delivery is therefore at-least-once, but stale workers cannot commit two
 durable outcomes for one lease.
 
 Nothing is claimed after the claim gate closes (ADR 0007, "Drain and leased
 work"). Lease recovery still runs with the gate closed (ADR 0007, "Leased
 work"). A fetch
-stopped by the drain is released (MR-09): the operation returns to =retry=,
+stopped because the worker's drain requested cancellation is released (MR-09): the operation returns to =retry=,
 due immediately, and its attempt count is decremented so the stopped fetch
 consumes no attempt. Drain never cancels an operation; it stays nonterminal
 and finishes after the restart.
 
-A fetch stopped because the supervisor cancelled a stalled worker, outside a
-drain, is not released. The worker exits with the lease held and submits no
-completion. The lease expires and recovery charges it (MR-06 or MR-08). The
-worker heartbeats on every loop iteration, idle ones included, and is
+A fetch stopped because the supervisor cancelled a stalled worker is not
+released, also when the claim gate has already closed and the service has
+not yet drained. The worker exits with the lease held and submits no
+completion. The lease expires. Recovery in the same process charges it
+(MR-06 or MR-08). If the process exits first, the next process recovers it
+as a lease of an earlier generation (MR-12 while free recoveries remain).
+The worker heartbeats on every loop iteration, idle ones included, and is
 stalled when its last heartbeat is older than
-=akaibu.metadata.lease-seconds= (ADR 0007).
+=akaibu.metadata.lease-seconds= (ADR 0007). That threshold covers a whole
+iteration; =akaibu-service-lifecycle-contract.org= ("Worker declaration")
+lists the steps.
 
 The policy values are in the state model's "Lease and retry policy":
 =akaibu.metadata.max-attempts= (5), =akaibu.metadata.lease-seconds= (120), and
 the fixed backoff =min(60 * 2^(attempt - 1), 3600)= seconds. The lease must
-be greater than the work bound, the fetch deadline plus 30 seconds;
+be greater than the work bound, the fetch deadline plus a 30-second
+allowance for every other step of one loop iteration;
 configuration validation rejects one that is not. The minimum lease is 60
 seconds. The worker claims only operations it starts at once, and every
 transition out of =leased= checks the lease token. The state model's
@@ -231,10 +255,13 @@ metadata projection.
 | AKB-META-13 | Pure and repository | An expired lease of an earlier process generation with =process-recoveries= below =application.worker.max-free-recoveries= becomes =retry=, due at once, with its attempt decremented and the counter incremented, also at the maximum attempt (MR-12). | =lease_generation= vectors |
 | AKB-META-14 | Pure and repository | A fetched response with no valid candidate completes as =terminal-failed= with =unusable_content= in the completion call and leaves the published page unchanged. | =unusable-content= vector |
 | AKB-META-15 | Repository | No conditional request is planned without a published page and stored validators; a full successful fetch replaces the stored validators without advancing the revision. | Synthetic extension |
-| AKB-META-16 | Repository | The periodic pass removes idempotency records older than 24 hours and keeps newer ones; a replay of a record older than the window is handled as a new request. | Fake clock |
-| AKB-META-17 | Pure and repository | An expired lease of an earlier process generation with =process-recoveries= at or above the key is charged: =retry= with the backoff and the attempt kept, or =terminal-failed= with =lease_expired= at or above the maximum attempt. A live worker's completion resets the counter to 0; a drain release leaves it. With the key at 0 no recovery is free. | =process_recoveries= vectors |
+| AKB-META-16 | Repository | The periodic pass removes idempotency records 24 hours old or older and keeps newer ones; a replay of an expired record is handled as a new request. | Fake clock |
+| AKB-META-17 | Pure and repository | An expired lease of an earlier process generation with =process-recoveries= at or above the key is charged: =retry= with the backoff and the attempt kept, or =terminal-failed= with =lease_expired= at or above the maximum attempt. A live worker's completion resets the counter to 0; a drain release leaves it. With the key at 0 no recovery is free. The counter is the bookmark's: it survives the end of an operation, and a new operation of the same bookmark starts with it. | =process_recoveries= vectors; synthetic two-operation extension |
 | AKB-META-18 | Repository | A failed refresh of a bookmark with a published page sets the last refresh disposition =failed= and leaves the page, "page published", and the validators; the next fetch is conditional. | Synthetic extension |
-| AKB-META-19 | Repository | No claim succeeds once the claim gate is closed; a fetch interrupted by a stall cancellation outside a drain leaves its lease held and its attempt spent, and no release is applied. | Fake supervisor extension |
+| AKB-META-19 | Repository | No claim succeeds once the claim gate is closed; a fetch interrupted by a stall cancellation leaves its lease held and no release is applied, outside shutdown and also between the closing of the claim gate and the service's drain; recovered in the same process the attempt is spent, and recovered by the next process it takes MR-12 while free recoveries remain. | Fake supervisor extension |
+| AKB-META-20 | Repository | A refresh of a bookmark whose =process-recoveries= is above 0 is claimed only while no other refresh lease of the current process generation is held, and nothing else is claimed while it is leased. | Synthetic extension |
+| AKB-META-21 | Repository | Recovery run by the supervisor and recovery run by the fetcher on one expired lease apply once; recovery applies while the fetcher is stalled. | Fake supervisor extension |
+| AKB-META-22 | Repository and application | Two concurrent requests with one =Idempotency-Key=, held at a barrier after the replay gate, create one operation; the second returns the same operation and not =metadata-refresh-already-active=. | Barrier extension |
 
 * Watched failure requirement
 

@@ -13,7 +13,7 @@ below. The predecessor test suites have been run and recorded in
 =characterization/predecessor-baselines.org=; the database import rehearsals
 have not yet been run. A populated plan is not evidence that Phase 0 is complete.
 
-ADRs 0001 through 0017 are accepted and are working constraints. This plan was
+ADRs 0001 through 0018 are accepted and are working constraints. This plan was
 written while most of them were open, so a "Required decision" or "Design
 dependency" in the ledgers below records the question as it stood; where an
 accepted ADR has since answered it, the ADR governs.
@@ -62,6 +62,13 @@ The intended result is a reviewable evidence package, not a source-code merge.
 
 Phase 1 may begin only after the Phase 0 exit gate is approved.
 
+The build toolchain and the spikes of =spike-plan.org= (approved on
+2026-12-20) are neither Phase 1 nor application scaffolding. The toolchain
+holds no application code, and a spike is disposable evidence whose code is
+never copied into the product. They may be built before the exit gate. They
+check no exit box by existing; a spike result may be cited as evidence for a
+box where the box asks for the fact the spike established.
+
 * Working definitions
 
 ** Retain
@@ -103,6 +110,11 @@ the item becomes a blocking decision with an owner and due point.
 - ADR 0001 decides service ownership and modular-monolith boundaries.
 - ADR 0002 decides the ASDF layout and static runtime composition.
 - ADR 0003 decides versioned capability namespaces and wire conventions.
+- ADR 0018 decides the shared behavior libraries (=konbini.lib.leases=,
+  =konbini.lib.deletion=, =konbini.lib.idempotency=, the request stages in
+  =konbini.lib.http=, and =konbini.lib.fetch=) and their conformance
+  suites. Behavior in the ledgers below that falls under one of them is
+  characterized once, for the library, and not once per service.
 - =AGENTS.md= requires a functional core, an imperative shell, 12-factor
   operation, ocicl-only dependency management, and test-driven development.
 
@@ -1459,6 +1471,9 @@ Each of these is now decided:
 - Permanent extraction of a service into its own deployment.
 - Generic plugin discovery.
 - A generic job framework before two services need the same abstraction.
+  ADR 0018 has since decided the part that is shared: the lease decisions
+  are a library (=konbini.lib.leases=), and a job queue with shared storage
+  stays out.
 - Long-term archive body storage beyond lossless import of existing references.
 - AI overview provider choice. ADR 0013 leaves the generated overview out of
   the first Tenki API, so no provider is chosen until a later decision
@@ -1594,6 +1609,8 @@ Phase 0 is complete only when all boxes are checked.
 - [ ] Any Shimbun slice names its state-model transition IDs, guards, atomic
       effects, race tests, and watched failures.
 - [ ] No application scaffolding is created merely to claim Phase 0 progress.
+      The toolchain and spikes of =spike-plan.org= are not application
+      scaffolding.
 
 * Stop conditions
 

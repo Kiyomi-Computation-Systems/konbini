@@ -35,6 +35,23 @@ statements as a versioned, immutable fragment, and a service applies a
 fragment only inside one of its own numbered migrations. The migration
 registry, the digest rule, and =migrate SERVICE= are unchanged.
 
+Also amended on 2026-12-20: (1) new section "Database lock". Each service
+database has an operating-system advisory lock on a lock file beside it.
+=serve= takes the lock on Koseki's database and on the database of every
+compiled-in participant before it opens anything, and a second process that
+finds one held fails with =database_lock_held= (=serve=) or
+=operator_lock_held= (an operator command). The lock of =restore= step 3 and
+of "Operator command lock" is this lock. Every operator command that writes
+a database takes it, =migrate= and =create-admin= included; =backup= and
+=verify-db= only read and do not. (2) Two competing =migrate= runs are now
+told apart by this lock first; =migration-locked= remains for a writer that
+does not hold it. (3) "Library migration fragments" says that fragments are
+ordered deltas, that a consumer includes every published version in order,
+each in a migration of its own, and that a build-time test fails when a
+consumer's registry lacks a published version. (4) "Connection and
+transaction contract" names the recovery connection of a service supervisor
+(ADR 0007) beside the worker connection.
+
 * Decision
 
 Each enabled service owns exactly one SQLite database file, its connection
@@ -110,6 +127,78 @@ does not issue checkpoints in request paths; a later maintenance command may
 introduce an explicit observed checkpoint policy after ADR 0007 defines its
 lifecycle and disruption budget.
 
+** Database lock
+
+Each service database has one lock. It is an operating-system advisory lock
+on a lock file beside the database, named =<database path>.lock=. It is not
+a SQLite lock, and SQLite does not know it. It says that one process has the
+right to write that database.
+
+- The lock is exclusive and is never waited for. A process that finds it
+  held fails at once.
+- The operating system releases it when the process that holds it exits,
+  however the process exits: a normal exit, a crash, or a kill. No stale
+  lock survives a dead process, and no command removes one.
+- The lock file holds no data and is never read or written. It is created
+  when it is first locked and is left in place afterwards. It is not part of
+  the database: =backup= does not copy it, =restore= neither replaces nor
+  removes it, and the rename of =restore= step 5 does not disturb it.
+- The lock belongs to the process. Nothing in the lifecycle releases it, and
+  a second application runtime constructed in the same process (tests do
+  this) uses the lock that its process already holds.
+- It is implemented with SBCL's own POSIX support (=sb-posix=). It adds no
+  dependency.
+
+AGENTS.md lets the process keep no local state except each service's
+database and temporary backup destinations. An empty lock file does not
+break that rule: it carries no information from one run to the next, and
+deleting it while no process holds it changes nothing.
+
+*** Who takes the lock
+
+=serve= takes the lock on Koseki's database and on the database of every
+compiled-in deletion participant (ADR 0002), enabled or disabled. It does so
+as soon as its configuration is valid, before preflight or anything else
+opens a database (ADR 0007, "Startup and partial-failure ordering"), and it
+holds every lock until the process exits. If any of them is held, startup
+fails with the safe reason =database_lock_held=, the error names the service
+whose database is locked, and no database is opened. Two =serve= processes
+therefore never run against the same database, and no operator command that
+writes runs beside =serve=.
+
+A disabled participant is locked too, because =serve= can write its database
+through the deletion-only opening. Its database file may be absent; the lock
+file is still created beside the configured path. "Nothing is opened or
+created" for an absent file (ADR 0012) speaks of the database file. One case
+takes no lock: the parent directory of a disabled participant's database
+path does not exist or is not writable. No database can be created or
+written there either, so there is nothing to protect. For Koseki and for an
+enabled service the parent was already validated, and a lock file that
+still cannot be created or opened is an ordinary startup failure with a
+storage reason, not =database_lock_held=.
+
+Every operator command that writes a database takes the lock on each
+database it may write, before it reads or writes any of them:
+
+| Command | Locks |
+|---------+-------|
+| =migrate SERVICE= | The named service's database |
+| =restore SERVICE= | The named service's database, at its step 3 |
+| =create-admin= (ADR 0014) | Koseki's database |
+| A command that writes subject data ("Operator command lock") | Koseki's database and every participant database of the running build, because reconciliation may write each of them |
+
+Such a command fails with =operator_lock_held= when a lock is held
+("Operator command lock"). A command that only reads takes no lock:
+=backup= and =verify-db= run beside =serve=, as the online backup API and
+WAL allow. The backup that =migrate= and =restore= take first is a read made
+under the lock the command already holds.
+
+=migrate= takes the lock because this record never let it run beside
+=serve=: an upgrade stops =serve= first ("Upgrade, rollback, and restore").
+The lock turns that procedure into a check. A =migrate= started while
+=serve= runs, for an enabled or a disabled service, fails at once and
+changes nothing.
+
 ** Connection and transaction contract
 
 All connections are opened by the owner service's factory. Before a connection
@@ -142,7 +231,10 @@ connection; it never retains a connection, statement, result cursor, or row
 object beyond the lexical =with-connection= scope. The request pool contains
 only idle configured connections. A background worker has a separately created,
 configured connection for its entire worker lifetime and never borrows a request
-connection.
+connection. A service supervisor that runs lease recovery (ADR 0007, "Leased
+work") has one more connection of the same kind: the service's factory opens
+it, only the supervisor's tick uses it, and the service closes it when it
+stops.
 
 The pool has no package-global owner. Constructing it opens all configured
 connections before returning; a partial failure closes every connection already
@@ -198,13 +290,18 @@ out-of-order, duplicate, or checksum-mismatched entry signals
 edited, reordered, deleted, or renamed; correction is a new migration.
 
 =migrate SERVICE= is the only command that changes target schema. It constructs
-only the named service, opens a bootstrap connection, obtains the SQLite boot
+only the named service, takes the database lock ("Database lock"), opens a
+bootstrap connection, obtains the SQLite boot
 lock with =BEGIN IMMEDIATE=, validates the registry and database history, and
 applies each pending migration in its own =BEGIN IMMEDIATE= transaction. The
 migration's statements and its =schema_migrations= insert commit or roll back
-together. A contending migration that cannot acquire the lock inside the busy
-timeout signals =migration-locked= and performs no retry loop or partial
-repair.
+together. A second =migrate= of the same service, or one started beside
+=serve=, fails at the database lock with =operator_lock_held= before it opens
+the database. The SQLite boot lock stays as the second check: a migration
+that holds the database lock and still cannot acquire the boot lock inside
+the busy timeout, because a writer that does not take the database lock (a
+tool outside Konbini) holds the database, signals =migration-locked= and
+performs no retry loop or partial repair.
 
 =serve= never auto-migrates. Before binding the listener or constructing a
 request pool, it verifies every enabled service database has a valid history and
@@ -233,8 +330,23 @@ follows this policy like any other table there:
 - A library never runs a migration, and never creates or alters a table at
   run time. =migrate SERVICE= stays the only command that changes target
   schema.
+- Fragment versions are ordered deltas, numbered from 1. Version 1 creates
+  the table. Each later version holds only the statements that change the
+  table from the version before it; no version repeats or replaces an
+  earlier one.
 - A change to a library table is a new fragment version. Each consuming
   service applies it with a new migration of its own.
+- A consumer includes every published version of a fragment it consumes, in
+  version order, and each version in a migration of its own. It never skips
+  a version, never joins two versions in one migration, and never places a
+  later version in an earlier migration than the version before it. A
+  service that starts to consume a fragment late still includes version 1
+  first and then each later version.
+- A build-time test fails when a consumer's registry lacks a published
+  version of a fragment it consumes, or holds the versions out of order. So
+  a library cannot publish a table change that a consuming service has not
+  taken up: the build stays red until every consumer has added its
+  migration.
 - A published fragment edited in place changes the payload of every
   migration that includes it. The build-time test fails on the declared
   digest in every consumer, and a database that already applied the
@@ -297,8 +409,9 @@ database with a backup. It:
 2. runs the nonmutating verification procedure against =SOURCE= and refuses a
    backup that fails it, or whose history is not a valid prefix of this
    binary's registry;
-3. takes an exclusive lock on the current database and exits nonzero if the
-   owning service is running;
+3. takes the database lock ("Database lock") of the service's database, and
+   exits nonzero with =operator_lock_held= if it is held, which it is while
+   =serve= runs;
 4. backs up and verifies the current database at =DESTINATION=, unless no
    current database exists;
 5. copies =SOURCE= to a temporary file in the database directory, syncs it, and
@@ -312,18 +425,22 @@ database with pending migrations needs an explicit =migrate=. Without
 
 *** Operator command lock
 
-The exclusive lock of step 3 is also the lock of every operator command that
+The lock of step 3 is the database lock of "Database lock". It is also the
+lock of every operator command that
 writes subject data: the legacy imports, the Pinboard import, the Akaibu
 archive backfill, and =purge-unknown-subjects= (ADR 0012 lists them and owns
 their rules). Such a command takes the lock on every database that
 reconciliation or the command itself may write, before it reads or writes
-anything.
+anything. Reconciliation can write Koseki's database and every participant
+database, so the command locks all of them.
 
 The lock is never waited for. A command that finds any of its locks held, by
-a running service or by another operator command, releases the locks it
-already took, fails with the safe reason =operator_lock_held=, prints a
+=serve= or by another operator command, fails with the safe reason
+=operator_lock_held=, prints a
 clear error that names the service whose database is locked, and exits
-nonzero without writing. =restore= fails with the same reason at its step 3. So two operator commands never run
+nonzero without writing. Its exit releases the locks it already took.
+=restore=, =migrate=, and =create-admin= fail with the same reason. So two
+operator commands that write the same database never run
 side by side, and none runs beside =serve=: the second one fails at once.
 Because nothing waits, two commands cannot deadlock on each other's locks.
 
@@ -436,6 +553,9 @@ responses around the persistence conditions selected here.
   failure, and pool closure have distinct conditions for ADR 0003 error mapping
   and ADR 0007 readiness aggregation.
 - A sealed target image is protected from a known unsafe SQLite WAL runtime.
+- Two processes that write never share a database: a second =serve=, or an
+  operator command that writes, fails at once on the database lock, and a
+  killed process leaves no stale lock.
 
 ** Costs and constraints
 
@@ -449,6 +569,10 @@ responses around the persistence conditions selected here.
   for the main, WAL, SHM, temporary backup, and recovery files.
 - The target runtime image and development environment must carry an approved
   native SQLite build, even though Common Lisp dependencies are locked by OCICL.
+- =migrate= and =create-admin= need =serve= stopped, for a disabled service's
+  database as well. Each database directory gains one empty lock file.
+- The database lock is advisory. It stops Konbini's own commands, not a tool
+  outside Konbini that opens the file.
 
 * Rejected alternatives
 
@@ -514,7 +638,24 @@ Implementation is complete only after watched-failure demonstrations establish:
   the digest test in every consuming service, and a database that applied
   the earlier text is refused with =migration-history-mismatch=.
 - [ ] Two competing =migrate SERVICE= processes yield one successful runner and
-  one bounded =migration-locked= failure with no mixed history.
+  one that fails at once with =operator_lock_held=, with no mixed history. A
+  =migrate= that holds the database lock while a connection outside Konbini
+  holds a write transaction fails with a bounded =migration-locked=.
+- [ ] A second =serve= started against a database that a running =serve=
+  holds, for Koseki, for an enabled participant, and for a disabled
+  participant, fails with =database_lock_held=, names the service, and opens
+  no database. After the first process is killed, the next start takes the
+  lock without any cleanup.
+- [ ] =migrate=, =restore=, =create-admin=, and each command that writes
+  subject data fail with =operator_lock_held= while =serve= runs and write
+  nothing; =backup= and =verify-db= succeed beside =serve=.
+- [ ] The lock file is empty, is not copied by =backup=, and is neither
+  replaced nor removed by =restore=. =serve= with a disabled participant
+  whose database file is absent creates the lock file and no database file.
+- [ ] A fragment with two published versions is accepted only in a registry
+  that includes version 1 and then version 2, each in a migration of its
+  own; a registry that lacks version 2, joins both in one migration, or
+  orders them wrongly fails the build-time test.
 - [ ] =serve= refuses a fresh, pending, mismatched, corrupt, locked, unavailable,
   read-only, or unsupported-SQLite database before routing application traffic.
 - [ ] Each request, worker, migration, verifier, and backup connection reports
@@ -533,8 +674,9 @@ Implementation is complete only after watched-failure demonstrations establish:
   without =--backup=, and applies nothing when the backup or its verification
   fails.
 - [ ] =restore= refuses a backup of another service, a backup that fails
-  verification, a history unknown to the binary, and a database whose service
-  is running; in each case the current database is unchanged.
+  verification, a history unknown to the binary, and a database whose lock
+  is held (=serve= is running); in each case the current database is
+  unchanged.
 - [ ] After a participant database is restored from a backup taken before a
   subject's purge, the next start purges that subject and writes its receipt
   before the participant serves a request or runs a worker.
@@ -549,7 +691,7 @@ Implementation is complete only after watched-failure demonstrations establish:
   every participant database.
 - [ ] An operator command that writes subject data, started while =serve= or
   another such command holds a lock it needs, exits nonzero at once without
-  waiting and without writing, and holds no lock afterwards.
+  waiting and without writing, and no lock is held once it has exited.
 - [ ] A database restored from a pre-migration backup starts under the previous
   image, and the newer image's database is refused by the previous image.
 - [ ] =verify-db= detects an injected integrity or foreign-key failure without

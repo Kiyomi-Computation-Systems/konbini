@@ -73,22 +73,47 @@ returns to =retry= with its checkpoint, after the same backoff and with its
 attempt spent (RT-08). An expired lease that an earlier process took returns
 to =retry= with its checkpoint, due at once and with its attempt given back,
 because that process died or was stopped and the work is not yet suspected
-(RT-16). That free recovery is bounded: the work item counts its consecutive
-recoveries from an earlier process in =process-recoveries=, and once the
+(RT-16). That free recovery is bounded: the article counts the consecutive
+recoveries of its retention work from an earlier process in
+=process-recoveries=, and once the
 count has reached =application.worker.max-free-recoveries= (ADR 0007) such a
-lease is handled exactly as one the current process took (RT-08, RT-10). A
-step reported by a live worker resets the count. Drain releases held work to
+lease is handled exactly as one the current process took (RT-08, RT-10). The
+count is the article's, not the work item's, so new work that a later run
+creates for the article does not start at 0. A step reported by a live
+worker, a checkpoint included, resets the count. Drain releases held work to
 =retry=, due at once, without spending an attempt (RT-11), and does not
 cancel the retention run (RR-06). Only drain releases: a scheduler that the
-supervisor cancels for a stall keeps its lease, which then expires as a
-lease of the current process. One retention item is leased at a time
+supervisor cancels for a stall keeps its lease. If the process keeps
+running, the lease expires as a lease of the current process. If the stall
+ends in a process exit, the next process recovers it as a lease of an
+earlier process (RT-16 while a free recovery is left). Expired leases are
+recovered by the scheduler and also by the service's supervisor (ADR 0007). One retention item is leased at a time
 (RT-02), so no lease runs out while its work waits. After
 =shimbun.retention.max-attempts= claims the work
 becomes =failed= with a safe reason and the article stays active (RT-10); a
-later retention run may select it again. The lease lasts
-=shimbun.retention.lease-seconds=. The lease must be greater than the
-worst-case step; the 60-second minimum guarantees it, because a step is one
-bounded local transaction.
+later retention run may select it again. The run that created the work does
+not (see "Retention runs" below). The lease lasts
+=shimbun.retention.lease-seconds=, which validation requires to be greater
+than =shimbun.scheduler.tick-seconds= plus 60 seconds: a step is one bounded
+local transaction, and an item that a tick's batch limit stops between two
+steps is continued first in the next tick that does pass work.
+
+* Retention runs
+
+A retention run fixes its selection when it starts (RR-03). The selection is
+the articles that are retention-eligible as of the run's start time and have
+no retention work recorded for this run. RT-01 selects only those. No
+snapshot table holds the set: the run row holds the start time and each work
+row names its run. An article whose work ends in =failed=, =discarded=, or
+=completed= still has work recorded for the run, so the same run does not
+select it again, and housekeeping keeps the work row until the run is
+terminal (RT-13). An article that becomes eligible after the start time
+waits for the next run. The run completes when the selection is exhausted
+and the run's work is terminal (RR-04).
+
+Within the 100 retention rows of one tick the scheduler first continues the
+item that holds the lease, then claims and works other due items, then does
+archive expiry and marker cleanup, and selects new articles last.
 
 The retention run also removes ADR 0003 idempotency records that are older
 than the 24-hour window (RT-17).
@@ -102,7 +127,11 @@ article and rechecks the star condition there (ART-07, RT-14). Expiry deletes
 the archive payload, provenance, source tags, and every subject state row for
 the article.
 
-It leaves a minimal marker: source ID, source-entry key, content digest, and
+The purge that retained the article (ART-05) set its =last-seen-at= to the
+later of the purge time and the source's latest accepted batch time, so no
+batch accepted before the purge can count as one that omitted the entry.
+
+Expiry leaves a minimal marker: source ID, source-entry key, content digest, and
 =last-seen-at=. The marker holds no title, content, or subject data. While the
 feed still lists the entry unchanged, the marker stops it from being ingested
 again as a new article and its =last-seen-at= is refreshed (ART-10). If the
@@ -122,17 +151,32 @@ time alone never removes a marker: while the source is deactivated, has no
 enabled subscription, or answers only 304, the marker stays, however old it
 is. Otherwise the first fetch after a long pause would ingest every
 still-listed expired entry again as a new article. A marker of a source that
-is never fetched again is deleted with the source (SRC-12).
+is no longer fetched stays for as long as the source has a live
+subscription; it is deleted with the source when the source is collected
+(SRC-13, SRC-14). The number of markers is bounded by what the source
+ingested: a source that is not fetched gains none, and a fetched source
+keeps those of the entries its feed still lists, at most one batch, and
+those of entries omitted for less than the expiry period.
 
 * Orphaned sources
 
 A source with no live subscription for =shimbun.source.orphan-retention-days=
-is collected by the retention run (SRC-12). Any of its active articles that a
+is collected by the retention run (SRC-12 through SRC-14). Any of its active
+articles that a
 subject has starred become retention-eligible at once, whatever their age, and
 go through the same archive, verify, and purge steps. Only when every starred
-article is retained does one transaction delete the source, its fetch state
-and work, and its unstarred articles. The retained starred articles stay
-readable to their starrers and later follow archive expiry.
+article is retained does collection start: one short transaction marks the
+source =collecting= and deletes its unfinished fetch work (SRC-12). A
+=collecting= source is invisible, is never fetched, and accepts no
+subscription; a subscription to its URL creates a new source. Its unstarred
+articles, its markers, and its remaining fetch work are then deleted in
+batches, at most 100 rows per scheduler tick (SRC-13), and the source row is
+deleted with the last batch (SRC-14). A crash or a drain between two batches
+loses nothing: the source stays =collecting= and a later tick continues.
+The retained starred articles are detached, stay
+readable to their starrers throughout, and later follow archive expiry. An
+unstarred retained article of a =collecting= source that expires first is
+deleted without a marker.
 
 * Visibility and cleanup
 
@@ -172,8 +216,11 @@ It contains only safe short payloads and opaque IDs.
 | SHB-RET-06 | An unchanged reappearance of a retained entry leaves it retained with no revision or index write; only a changed payload reactivates it. |
 | SHB-RET-07 | An unstarred retained article expires after the expiry period, leaving only a marker; the marker blocks re-creation while the entry is still listed; it is removed only after a later accepted batch has omitted the entry and the period has passed since it was last seen; it is kept when the period has passed but no later accepted batch exists; a starred article never expires. |
 | SHB-RET-08 | A step with a stale or expired lease token writes nothing; a purge failure retries from the verified checkpoint; exhausted retries end in =failed= with active content intact. |
-| SHB-RET-09 | Collecting an orphaned source first retains its starred articles, then deletes the source and unstarred articles; the starrer still reads the retained article. |
+| SHB-RET-09 | Collecting an orphaned source first retains its starred articles, then marks the source =collecting= and deletes its unstarred articles in batches of at most 100 rows per tick, the source row with the last batch; a restart between two batches resumes the collection; the starrer reads the retained article before, during, and after it. |
 | SHB-RET-10 | An expired lease of the current process retries after the backoff with its attempt spent; an expired lease of an earlier process and a drain release retry at once with the attempt given back; each resumes from its checkpoint. An earlier process's lease whose work has used =application.worker.max-free-recoveries= free recoveries is handled as one of the current process. |
+| SHB-RET-11 | A run selects only articles eligible as of its start time that have no work recorded for the run: an article whose work failed is not selected again by that run, the run completes, and a later run selects it with new work; an article that becomes eligible after the start is not selected by that run. |
+| SHB-RET-12 | At purge, =last-seen-at= is the later of the purge time and the source's latest accepted batch time. |
+| SHB-RET-13 | New retention work for an article starts with the =process-recoveries= count that the article's earlier work left; a checkpoint by a live worker resets it. |
 
 Use fake archive storage, digest verifier, transaction failpoints, and fixed
 clock. The fixture is not a storage migration input.

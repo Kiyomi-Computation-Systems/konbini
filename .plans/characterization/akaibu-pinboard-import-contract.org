@@ -18,6 +18,9 @@ Revised on 2026-12-20: the command takes the exclusive lock, and its
 reconciliation is the full pass over every participant, including the
 "acknowledged without a receipt" case.
 
+Revised again on 2026-12-20: the lock is named as the database lock of ADR
+0005, which =serve= also holds, so the application is stopped for a run.
+
 * Inputs and identity
 
 The caller supplies a read-only JSON snapshot path, snapshot SHA-256, format
@@ -28,8 +31,11 @@ ordinal)=. The import ledger maps it to its target bookmark or quarantine result
 
 Before its first write, an effective run does three things (ADR 0012):
 
-1. It takes the exclusive lock that =restore= takes (ADR 0005). The command
-   does not run beside =serve=. If the lock is held, by =serve= or by
+1. It takes the database lock of ADR 0005, before it reads or writes
+   anything, on every database that the command or reconciliation may
+   write. =serve= holds that lock on every participant database for as long
+   as it runs, so the command cannot run beside =serve=: the application is
+   stopped for the run. If any of the locks is held, by =serve= or by
    another operator command, the run fails at once with the reason
    =operator_lock_held= (ADR 0005) and writes nothing; it does not wait.
 2. It runs the full deletion reconciliation pass, as application start does:
@@ -126,7 +132,7 @@ The fixture exercises the operator Pinboard import command; the public
 | AKB-IMP-05 | Repository | Failure after one record preserves an auditable checkpoint and resumes without double creation. |
 | AKB-IMP-06 | Repository | Each created record has revision 1, one =created= change, and one search document in its own transaction; search and the delta find it with no rebuild, also after an injected failure on the next record. |
 | AKB-IMP-07 | Repository and application | A run for a subject that is not =active=, or that has an Akaibu deletion receipt, writes nothing; a Koseki tombstone without a receipt, and a subject acknowledged without a receipt, are purged before the first record, in every participant database and not only Akaibu's. |
-| AKB-IMP-08 | Application | A run that finds the exclusive lock held, by =serve= or by another operator command, fails at once and writes nothing. |
+| AKB-IMP-08 | Application | A run that finds the database lock of any database it may write held, by =serve= or by another operator command, fails at once with =operator_lock_held= and writes nothing. |
 
 * Watched failure and acceptance
 

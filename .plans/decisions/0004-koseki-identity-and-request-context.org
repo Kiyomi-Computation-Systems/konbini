@@ -25,6 +25,12 @@ Amended on 2026-12-20: the two authentication budgets key an IPv6 client
 differently. The budget per login name and client uses the /64 prefix; the
 budget per client uses the /48 prefix (ADR 0014).
 
+Amended again on 2026-12-20: the authentication budgets count at admission,
+so attempts that run at the same time cannot pass a limit; the wait for a
+hash slot is bounded and ends in =503= (ADR 0014); and an API-token
+principal cannot grant =admin=, re-enable a subject, or change its own
+subject's login name, permissions, or state (ADR 0014).
+
 * Decision
 
 Koseki is the only target component that authenticates external credentials and
@@ -43,7 +49,10 @@ not authorization identifiers.
 Koseki denies access by default. A subject may operate only on state it owns
 unless the operation explicitly requires and checks a named permission. The
 initial permission vocabulary contains =admin=; new broadly scoped permissions
-require an ADR or an accepted amendment to this one. The application shell
+require an ADR or an accepted amendment to this one. Some operations
+require a session principal and refuse an API-token principal whatever its
+permissions; ADR 0014 lists them, and they include every grant of =admin=.
+That refusal is request-only authorization (ADR 0018). The application shell
 establishes the context before dispatching to a capability, and every unsafe
 capability operation is a non-safe HTTP method under ADR 0003.
 
@@ -61,8 +70,12 @@ salt and the baseline parameters =m=65536= KiB, =t=3=, =p=4=, and a 32-byte tag.
 Password verification is rate-limited by a Koseki-owned authentication budget
 (keyed by login name with client address, and by client address; an IPv6
 address counts by its /64 prefix in the first budget and by its /48 prefix in
-the second; the budget's memory is bounded; ADR 0014)
-and does not take a service database lease. A sign-in for an unknown login
+the second; the budget's memory is bounded; an attempt reserves its place
+in the budget when it is admitted, before any hash work, and gets it back
+only if it does not fail; ADR 0014)
+and does not take a service database lease. Argon2id work runs in a bounded
+number of slots, and an attempt that waits for a slot longer than
+=koseki.auth.hash-wait-ms= is answered =503= (ADR 0014). A sign-in for an unknown login
 name, or for an account with no password, still runs one Argon2id
 verification, against a dummy hash, so its timing does not reveal whether the
 login name exists (ADR 0012). On a successful login, Koseki
@@ -177,7 +190,9 @@ old credential shapes.
   their unit tests do not need headers, cookies, a Koseki database, or globals.
 - A compromised API token is scoped, expires if it was given an expiry, and
   can be revoked without ending a user's browser session; a revoked browser session does not invalidate other
-  API tokens.
+  API tokens. By itself it cannot issue a credential, lock its owner out,
+  make an administrator, or re-enable an account (ADR 0014 lists what it
+  still can do).
 - Password and bearer secrets have a single owner and do not enter logs, error
   reports, health endpoints, configuration inspection, or service persistence.
 - Imported predecessor material is confined to an intentional administrative
@@ -191,7 +206,9 @@ old credential shapes.
 - The HTTP shell needs protected-transport enforcement, cookie construction,
   origin validation, request authentication, and explicit context forwarding.
 - Password verification and setup-token redemption require a bounded
-  Koseki-owned budget. Session and token lookup have no Koseki budget; the
+  Koseki-owned budget that counts at admission, and a bounded wait for a
+  hash slot. Many unrelated addresses can still keep the hash slots busy
+  (ADR 0014). Session and token lookup have no Koseki budget; the
   per-subject limit of ADR 0003 applies after authentication. All of them
   need observability that reports outcomes without recording secrets.
 - A later separate-process topology needs a new trust contract, not an implicit

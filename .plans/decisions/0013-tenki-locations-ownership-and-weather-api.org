@@ -46,7 +46,19 @@ record is stated by reference to ADR 0003, which now gives the boundary (a
 record 24 hours old or older is expired). The rule for when a record is
 written is stated by ADR 0003's rule (every keyed success stores one, a
 refusal none); =POST /locations= has no success that writes nothing, so
-nothing changed.
+nothing changed. Also on 2026-12-20, with the state model: a per-subject
+weather budget is added, with the key
+=tenki.provider.max-calls-per-subject-per-minute= (default 20) and the
+answer =429 rate_limited= for a single forecast. The cache marks an entry as
+used on every read that returns its answer, and eviction first drops
+expired entries and then removes the least recently used entry; a failure
+hold no longer protects an entry from eviction, so that a failed call for
+one key cannot evict an answer that is being served. A non-waiting read
+during a failure hold reports the hold. The checks of a mutating request
+are listed in ADR 0018's order: a missing =If-Match= is =428= before the
+body is validated. The look for an idempotency record inside the insert
+transaction is stated by reference to ADR 0003. No ownership,
+authorization, or route decision changed.
 
 This record is the Tenki capability decision that ADR 0011 requires before
 Tenki city CRUD or persistence is implemented. It decides location ownership,
@@ -175,9 +187,10 @@ refused, the request fails with that failure's response from the table above.
 A replayed =POST= with the same =Idempotency-Key= returns the original response
 without geocoding again. Every success of =POST /locations= inserts a
 location, so Tenki writes the idempotency record in that transaction (ADR
-0003: every keyed success stores a record), and looks the record up again
-inside that transaction, so two concurrent requests with one key create one
-location and the second replays it. Every other outcome is a refusal and
+0003: every keyed success stores a record). It looks the record up again
+inside that transaction, as ADR 0003 requires of every keyed operation, so
+two concurrent requests with one key create one location and the second
+replays it; Tenki has no other outcome for the second request. Every other outcome is a refusal and
 stores nothing, and a retry with the same key is evaluated again. A record outside ADR 0003's 24-hour window is
 expired, as that record defines it: the replay check ignores it and the
 request is evaluated as new. Each insert transaction deletes the expired record for its own key, if
@@ -254,14 +267,25 @@ default under ADR 0003.
 | =GET /locations/{location_id}= | =200= with strong =ETag= | Honors =If-None-Match= |
 | =PUT /locations/{location_id}= | =200= with new =ETag= | Full replacement in either form; requires =If-Match=; =409 duplicate_location=, =422 place_not_found=, or, for the place form, =429 rate_limited= |
 | =DELETE /locations/{location_id}= | =204= | Requires =If-Match= |
-| =GET /locations/{location_id}/forecast= | =200= forecast | Weather for one location in the subject's units |
+| =GET /locations/{location_id}/forecast= | =200= forecast | Weather for one location in the subject's units; =429 rate_limited= when the subject's weather budget refuses the call and no stale answer is usable |
 | =GET /forecasts= | =200= collection | One item per location of the subject, in =GET /locations= default order, with the same cursor envelope |
-| =GET /preferences= | =200= with strong =ETag= | The subject's singleton |
+| =GET /preferences= | =200= with strong =ETag= | The subject's singleton; honors =If-None-Match= once it is set |
 | =PUT /preferences= | =200= with new =ETag= | Requires =If-Match= |
 
 The predecessor paths =/api/cities=, =/api/weather/all=, and
 =/api/weather/{city-id}= are not reproduced. The public noun is =locations=,
 because the resource is a point, not a municipality.
+
+A =GET= of one location, or of preferences that are set, with an
+=If-None-Match= that matches the current =ETag= is =304 Not Modified= with no
+body (ADR 0003). Collections and forecasts carry no =ETag= and never answer
+=304=.
+
+The checks of a mutating request run in ADR 0018's order. After
+authentication and the deletion fence, a missing =If-Match= is =428= before
+the body is validated, so a =PUT= with no =If-Match= and an invalid body is
+=428=, not =422=. The revision comparison (=412=) is made in the write
+transaction, after the location is found (=404=).
 
 A semantic no-op replacement performs no write and returns the unchanged
 representation and =ETag=. Replacing coordinates rechecks uniqueness inside the
@@ -296,8 +320,10 @@ request had no wait time left for a refresh (see =GET /forecasts= below);
 or =stale= when Tenki has usable data. When it has none, it returns
 =503 service_unavailable= if the provider is unreachable, rate-limited, or
 isolated by the circuit breaker, or if the call was refused by the outbound
-call budget or the failure hold, and =502 upstream_failure= if the provider
-answered this request's call with an invalid response. A request that reads
+call budget or the failure hold, =502 upstream_failure= if the provider
+answered this request's call with an invalid response, and =429
+rate_limited= with =Retry-After= if the subject's own weather budget
+refused the call. A request that reads
 the key during the failure hold that follows gets =503=, not =502=, whatever
 the failure was: only the requests that received the invalid response get
 =502=. =Retry-After= is sent only when Tenki has a real estimate: the end of
@@ -307,7 +333,10 @@ budget next has room. A =503= caused by the failure hold always carries it.
 =GET /forecasts= always returns =200= when the subject's locations can be read.
 Each item carries its own =status=, so one location's provider failure makes
 that item =unavailable= without failing the others. This is the deterministic
-partial-failure behavior KO-09 requires. Items are resolved one after another
+partial-failure behavior KO-09 requires. An item whose call the subject's
+weather budget refuses is =stale= if a stale answer is usable and otherwise
+=unavailable=, with that reason; the collection is still =200=, and the
+other items are resolved as usual. Items are resolved one after another
 in page order. One request may spend at most =tenki.provider.timeout-seconds=
 in total waiting on the provider; after that the remaining items are answered
 from the cache by a non-waiting read, without a call or a wait (=available=
@@ -327,7 +356,7 @@ no scheduled prefetch, and no persisted weather history.
 The provider cache is in-process service state owned by the Tenki service
 instance. It contains no =subject-id= and is not written to the Tenki
 database. It is lost on restart. The only in-process Tenki state keyed by
-=subject-id= is the per-subject geocoding budget below.
+=subject-id= is the two per-subject budgets below.
 
 *Cache key.* A weather key is the provider operation, the latitude and
 longitude rounded to two decimal places (centidegrees), and units. The
@@ -349,7 +378,9 @@ weather.
 | =stale= | An answer past its freshness but inside =tenki.cache.max-stale-seconds=; served as =stale= only when a refresh fails, is held back by the failure hold, or is refused, or to a non-waiting read |
 | =failed-until= | The last call failed and no usable answer remains; until the failure hold ends a read makes no provider call and is refused as unavailable (=503= with =Retry-After= at the end of the hold), whatever the failure was |
 
-There is at most one provider call per key at a time. After a failed call the
+An entry tracks at most one provider call for its key at a time. A call
+that was abandoned after the waiter timeout below may still be running
+beside a newer one; its result is discarded. After a failed call the
 key is not fetched again for =tenki.cache.failure-hold-seconds=, whether or
 not a stale answer remains. The first read after freshness ends, by a request
 that can still wait, always tries a refresh; Tenki has no background refresh.
@@ -361,15 +392,33 @@ discarded.
 The cache holds at most =tenki.cache.max-entries= entries that are not in
 =refreshing=. An entry in =refreshing= is not counted and is not evicted.
 After every insert and after every provider call that completes, by success
-or failure, Tenki evicts the least recently used entries that are not in
-=refreshing= until no more than the maximum remain. The bound therefore
+or failure, Tenki checks the count. When it is above the maximum, Tenki
+first drops every entry in which nothing usable is left, and then evicts the
+least recently used entries that are not in =refreshing= until no more than
+the maximum remain. Of two entries used at the same time, the one inserted
+earlier goes first. The bound therefore
 holds even when several calls for different keys complete one after another.
-An entry whose failure hold is in force is evicted only when every other
-evictable entry is also held.
+
+An entry is /used/ when it is created and every time a read returns its
+answer: a fresh answer, a stale answer after a failed or refused refresh, a
+stale answer during the failure hold, and an answer to a non-waiting read.
+A read that returns no answer does not count as a use. An answer that is
+being served stale during an outage therefore stays recently used, and the
+entry of a failed call for another key, which was used only when it was
+created, is evicted before it. A failure hold does not protect an entry
+from eviction. When a held entry is evicted its hold is lost, and the key
+may be fetched again before the hold would have ended; the breaker and the
+budgets still bound the calls.
 
 The failure hold belongs to the cache entry. A read that finds the hold in
 force is answered from the entry (a stale answer if one is usable, otherwise
-unavailable) before the breaker or any budget is consulted.
+unavailable) before the breaker or any budget is consulted. A non-waiting
+read during the hold gets the same answer.
+
+*Order of the checks.* Before a provider call is made, Tenki checks the
+circuit breaker, then the per-subject budget of the call's operation
+(geocoding or weather), then the outbound call budget. The first that
+refuses decides the answer, and a refused call is recorded in no budget.
 
 *Outbound call budget.* The service instance starts at most
 =tenki.provider.max-calls-per-minute= provider calls, weather and geocoding
@@ -377,7 +426,12 @@ together, in any 60 seconds. A call over the budget is not made: Tenki serves
 a stale answer if one is usable, and otherwise answers as for an unavailable
 provider (=503 service_unavailable=, or an =unavailable= collection item). A
 call started at time =t= is counted until =t= + 60 seconds; a call exactly 60
-seconds old is no longer counted.
+seconds old is no longer counted. The budget is shared: when it is full,
+every subject's request that needs a call gets this answer, whoever used
+the budget up, and fresh answers are still served. The per-subject budgets
+below cap what one subject can take from it (30 of 60 calls a minute with
+the defaults). They reserve nothing for a subject: several subjects at
+their limits can still fill it.
 
 *Per-subject geocoding budget.* One subject's requests start at most
 =tenki.geocoding.max-calls-per-subject-per-minute= geocoding calls in any 60
@@ -387,8 +441,24 @@ forecasts need. Only a request that would start a call is counted; a cached
 answer or a wait on another request's call is not. A request over this budget
 is =429 rate_limited= with =Retry-After=. The counter is in-process state
 keyed by =subject-id=. It holds call times only, drops a subject once its
-calls leave the window, and is lost on restart. Weather calls are never
-counted against a subject.
+calls leave the window, and is lost on restart. Weather calls are not
+counted in it.
+
+*Per-subject weather budget.* One subject's requests start at most
+=tenki.provider.max-calls-per-subject-per-minute= weather calls in any 60
+seconds, counted by the same window rule and held in the same kind of
+in-process state. It is checked before the outbound call budget. A call is
+counted against the subject whose request started it, from its start and
+whatever its result. A fresh cached answer, a wait on a call that another
+request started, a stale answer, an answer from the failure hold, and a
+refused call are not counted. A call over this budget is not made. Tenki
+serves a stale answer if one is usable. Otherwise
+=GET /locations/{location_id}/forecast= is =429 rate_limited= with
+=Retry-After= at the time the subject's oldest counted weather call leaves
+the window, and an item of =GET /forecasts= is =unavailable=. Other
+subjects are not affected, and the refused subject can still be served by a
+call that another subject's request starts for the same cell. Geocoding
+calls are not counted in it.
 
 *Circuit breaker.* One breaker guards every provider call of the service
 instance. It is =closed=, =open=, or =half-open=:
@@ -414,7 +484,7 @@ instance. It is =closed=, =open=, or =half-open=:
 
 A connection failure, timeout, HTTP 5xx, HTTP 429, rejected credential, or
 invalid response counts as a failure. A geocoding "no match" does not. A call
-refused by the breaker, either budget, or the hold is not a failure and
+refused by the breaker, any budget, or the hold is not a failure and
 consumes no budget.
 
 *Configuration.* Tenki owns these ADR 0009 declarations.
@@ -431,6 +501,7 @@ Tenki is enabled.
 | =tenki.provider.api-key-ref= | secret reference | required | =env:= or =file:= |
 | =tenki.provider.timeout-seconds= | integer | 10 | 1 through 60 |
 | =tenki.provider.max-calls-per-minute= | integer | 60 | 1 through 6000 |
+| =tenki.provider.max-calls-per-subject-per-minute= | integer | 20 | 1 through 600 |
 | =tenki.geocoding.max-calls-per-subject-per-minute= | integer | 10 | 1 through 600 |
 | =tenki.cache.onecall-ttl-seconds= | integer | 600 | 60 through 86400 |
 | =tenki.cache.max-stale-seconds= | integer | 3600 | 0 through 86400; 0 forbids stale answers |
@@ -625,8 +696,20 @@ weather preferences, provider integration, projections, and caches to Tenki.
 - A place-form request can spend a provider call and then fail the recheck of
   the limit, uniqueness, or revision.
 - While preferences are unset, =GET /preferences= never answers =304=.
-- A burst of distinct place queries can evict weather entries; the per-subject
-  geocoding budget and the call budget bound the cost.
+- A burst of distinct place queries can evict weather entries that were used
+  less recently; the per-subject geocoding budget and the call budget bound
+  the cost.
+- A subject that reads forecasts for more cold cells in a minute than its
+  weather budget allows gets =429=, or =unavailable= items in a collection,
+  for the rest until the window moves. With the defaults that takes more
+  than 20 locations in distinct cells that no one has read in the last ten
+  minutes.
+- The per-subject budgets cap one subject's share of the outbound call
+  budget and reserve none: a few subjects at their limits can still fill it
+  for everyone.
+- A failure hold is lost when its entry is evicted, so a failed key can be
+  called again early when the cache is full. The breaker and the budgets
+  bound those calls.
 - A subject that reaches its geocoding budget must wait up to a minute before
   another place-form request that needs a provider call.
 - A place-form request fails while the provider is down even when a stale
@@ -637,8 +720,8 @@ weather preferences, provider integration, projections, and caches to Tenki.
   =503= during the failure hold, not =502=.
 - When the breaker's open period ends while a call budget is full, the
   breaker stays open and reports =degraded= until the budget admits a probe.
-- A completed provider answer can be evicted at once when the cache is full
-  of entries in their failure hold.
+- The entry of a call that failed with no usable answer can be evicted at
+  once when the cache is full, because it was last used when it was created.
 - Dropping Tenki from the build abandons its database file.
 - Existing users must re-create their locations, as ADR 0011 already decided.
 
@@ -758,12 +841,30 @@ weather preferences to Tenki.
 - [ ] A waiter on a call that never completes records the failure after
   =tenki.provider.timeout-seconds=; the entry leaves =refreshing=, and the
   call's late result is discarded.
-- [ ] While any evictable entry has no failure hold in force, eviction never
-  removes an entry whose hold is in force.
+- [ ] Eviction removes expired entries first and then the least recently
+  used entry, and of two entries used at the same time the one inserted
+  earlier. A stale answer served during a failure hold, after a refused
+  refresh, or to a non-waiting read counts as a use.
+- [ ] With the cache full, a key that is served stale during an outage is
+  not evicted by a failed call for another key that began before its last
+  read.
+- [ ] A subject's weather calls stop at
+  =tenki.provider.max-calls-per-subject-per-minute= in any 60 seconds: a
+  single forecast with no usable answer is =429 rate_limited= with
+  =Retry-After=, a collection item is =unavailable= while the other items
+  are served, and another subject's forecast call is still admitted.
+- [ ] A fresh cached answer, a wait on another request's call, a stale
+  answer, and a refused call are not counted against a subject's weather
+  budget.
+- [ ] A non-waiting read never ends another request's provider call, and
+  during a failure hold it reports the hold with its =Retry-After= time.
+- [ ] A =GET= of one location or of set preferences with a matching
+  =If-None-Match= is =304= with no body.
+- [ ] A =PUT= with no =If-Match= and an invalid body is =428=, not =422=.
 - [ ] A subject's geocoding calls stop at
   =tenki.geocoding.max-calls-per-subject-per-minute= in any 60 seconds with
   =429 rate_limited=, while another subject's forecast call is still admitted.
-- [ ] A call exactly 60 seconds old is not counted by either budget.
+- [ ] A call exactly 60 seconds old is not counted by any budget.
 - [ ] An idempotency record 24 hours old or older is not replayed and does
   not cause =409 idempotency_key_reused=; the new create replaces it.
 - [ ] The cache never holds more than =tenki.cache.max-entries= entries that
@@ -843,6 +944,7 @@ weather preferences to Tenki.
 - Scheduled prefetch or any Tenki background worker.
 - Resolving the items of a forecast page in parallel, and a separate bound or
   lifetime for cached geocoding answers.
+- A share of the outbound call budget reserved for each subject.
 - Additional preferences beyond =units=, and the provider's =standard= unit
   system.
 - Any legacy city import; a proposal still needs a successor to ADR 0011 that

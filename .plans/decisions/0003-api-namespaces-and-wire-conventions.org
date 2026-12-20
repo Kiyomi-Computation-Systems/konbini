@@ -44,6 +44,22 @@ not it changed anything else, and a refused request stores none; an
 operation its contract declares read-only, such as a dry run, ignores the
 key and stores no record.
 
+Also on 2026-12-20: ADR 0018 ("Request stages in =konbini.lib.http=") owns
+the order of the stages of a request, and this record states no other
+order. "Request limits" gives the position of the three limits in that
+order. "Validators" no longer reads as if the validator were compared
+before the request is validated. In "Idempotency and retries", the
+authorization that runs before the gate is named as request-only
+authorization, and a new rule covers two concurrent first uses of one key:
+the operation looks for the record again inside its transaction.
+
+Also on 2026-12-20: the =429= row of the status catalog names Tenki's
+per-subject weather budget and Koseki's sign-in budgets beside the
+geocoding budget; "Request limits" says where an unauthenticated
+operation's budget is checked and names the one authorization rule that
+reads the body; and "Idempotency and retries" names the
+replay of =POST /imports= as an exception.
+
 * Decision
 
 Konbini will expose one application-owned HTTP API beneath the major-version
@@ -526,7 +542,7 @@ specific problem type with the same HTTP semantics:
 | =415= | =unsupported_media_type= | Request media type is unsupported |
 | =422= | =validation_error= | Well-formed input violates the operation schema or rules |
 | =428= | =precondition_required= | Required =If-Match= validator is absent |
-| =429= | =rate_limited= | Subject or client exceeded a documented limit: the application rate limit of "Request limits", or a per-subject limit that a capability owns and documents (for example ADR 0013's geocoding budget) |
+| =429= | =rate_limited= | Subject or client exceeded a documented limit: the application rate limit of "Request limits", or a per-subject limit that a capability owns and documents (ADR 0013's per-subject geocoding budget and per-subject weather budget; ADR 0014's sign-in budgets, which are keyed by client and login name) |
 | =500= | =internal_error= | Unexpected server failure |
 | =502= | =upstream_failure= | A required remote provider returned an invalid response |
 | =503= | =service_unavailable= | Required capacity or dependency is temporarily unavailable |
@@ -620,12 +636,18 @@ The application rejects a declared =Content-Length= over the limit before
 reading the body, and stops reading a body that exceeds it while streaming.
 Either case is =413 payload_too_large=.
 
-The rate limit applies after authentication and is keyed by =subject-id=. A
+The rate limit applies after authentication, after request-only
+authorization, and after the entry check of the deletion fence (ADR 0012),
+and before the request's validator, body, and idempotency key are looked
+at. It is keyed by =subject-id=. A request that authentication,
+authorization, or the fence refuses is not counted. A
 request over the limit is =429 rate_limited= with a =Retry-After= the limiter
 computes from its own state. The limiter is in-process application state; it is
 not persisted and resets on restart. =/health=, =/health/ready=, and
 =/openapi.json= are exempt. An unauthenticated operation is limited by the
-capability that owns it.
+capability that owns it. Its budget is keyed by what the body names, so it
+is checked after the body is parsed and before any other validation of the
+request (ADR 0014; ADR 0018).
 
 A third limit bounds load instead of one subject. ADR 0007 owns
 =application.request.max-in-flight=, the most =/api= requests admitted at one
@@ -634,6 +656,17 @@ read, and before any service runs. The answer is the =503 service_unavailable=
 Problem with =Retry-After: 1=. =/health=, =/health/ready=, and =/openapi.json=
 are exempt and are never counted. Every =/api= operation can therefore return
 this =503=, and ADR 0008 requires the composed OpenAPI document to say so.
+
+The order of these limits among the other stages of a request is ADR
+0018's ("Request stages in =konbini.lib.http="): the in-flight limit first;
+then the declared body size and the media type, from the headers; then
+authentication, request-only authorization, and the fence's entry check;
+then the rate limit. The body is read only after all of these, under the
+body limit, and a body that passes the limit while it is read is =413=
+then. One exception: a request-only authorization rule that depends
+on named members of the body reads the body in its own stage, looks only
+for those members, and answers =400 malformed_request= when the body cannot
+be parsed (ADR 0018; ADR 0014's session-only rules are the only case).
 
 Per-subject storage quotas are not part of the initial target.
 
@@ -826,12 +859,19 @@ any field governed by that representation changes.
 =GET= honors =If-None-Match= and may return =304=. =PUT=, =PATCH=, and =DELETE=
 require =If-Match= with a validator previously returned for that resource:
 
-- missing =If-Match= returns =428 precondition_required=;
-- a non-matching validator returns =412 precondition_failed=; and
-- a matching validator permits the operation to validate and proceed.
+- a missing =If-Match= returns =428 precondition_required=. This is decided
+  from the headers, before the body is parsed or validated;
+- a validator that does not match the stored revision returns =412
+  precondition_failed=. This is decided inside the transaction, after the
+  request has passed validation, so an invalid request with a stale
+  validator gets =422= and not =412=; and
+- a matching validator lets the transaction go on to the operation's own
+  guards.
 
 The existence and validator comparison occur within the service's transaction
 boundary so two successful updates cannot both consume the same revision.
+ADR 0018 ("Request stages in =konbini.lib.http=") gives the place of both
+halves among the other stages.
 
 Collections and immutable representations need not provide ETags. Action
 operations state whether they require the affected resource's validator or have
@@ -890,6 +930,15 @@ same in every service:
   record is written. ADR 0016's =POST /imports= is one: its record is
   written in the transaction that creates the import report, before the
   first batch of records.
+- The gate runs before the operation and outside its transaction, so two
+  requests with one new key can both pass it. The operation therefore looks
+  for the record again inside its transaction, before it writes. Of two
+  concurrent first uses of one key, one commits and stores the record. The
+  other finds that record and replays the stored response when its request
+  is the same, gets =409 idempotency_key_reused= when it differs, or gets
+  the service's own already-active outcome where the service's state model
+  defines one for the operation. Neither effect happens twice and one
+  record exists.
 - A request that runs as new because its record is expired stores a new
   record. The new record replaces the expired one with the same key, in the
   same transaction.
@@ -902,6 +951,12 @@ same in every service:
   stored original response (the original status and operation
   representation), not the operation's current state. The client reads the
   current state from the operation resource.
+- One operation is a stated exception to "replays the original
+  representation". A replay of ADR 0016's =POST /imports= is always =201=
+  with the import report as it stands at the time of the replay, whatever
+  happened in the batches after the report was created. It is never the
+  problem that the first request may have ended in, and it processes no
+  record. ADR 0016 owns the rule.
 
 The shared HTTP library may validate keys and define the contract but does
 not own cross-service idempotency state.
@@ -910,8 +965,14 @@ A client that omits the key accepts the documented risk of an ambiguous retry fo
 a non-idempotent =POST=. Authorization failures are not stored as successful
 idempotency results.
 
-Authentication and authorization run before the idempotency gate. The gate is
-consulted only for a request that is authenticated and authorized now. A retry
+Authentication and request-only authorization run before the idempotency
+gate. Request-only authorization is every authorization decision that needs
+only the principal and the request (ADR 0018). The gate is consulted only
+for a request that is authenticated and has passed that authorization now.
+An authorization decision that needs stored state runs later, inside the
+operation's transaction; a request it refuses stores no record, like any
+refused request, but a replay of an earlier success is returned without
+asking it again. A retry
 that carries a credential revoked since the first attempt is =401
 unauthorized=, even if the first attempt succeeded; the stored result is not
 replayed to it.
@@ -1220,6 +1281,12 @@ accepted delimiter and rejected character class.
 - Two concurrent writes using one ETag yield at most one success.
 - Reusing an idempotency key with the same request replays the result; changing
   the request produces =409=.
+- Two concurrent first uses of one idempotency key produce one effect and
+  one record; the second request replays or is refused.
+- A request over the rate limit that also lacks a required validator gets
+  =429=; a request of a purged subject over the rate limit gets =401=.
+- A request with an invalid body and a stale validator gets =422=; one with
+  an invalid body and no validator gets =428=.
 
 ** Contract coverage
 

@@ -18,8 +18,9 @@ subjects, and a literal hostile XML sample. It does not cause a network action.
 | SHB-OPML-04 | =dtd= and =invalid_tag= | Unsafe/malformed input leaves the target unchanged. |
 | SHB-OPML-05 | =match_order= | The private subscription is matched before the shared one; a shared-only URL matches the shared one; nothing is created. |
 | SHB-OPML-06 | =category_match= | Categories match by normalized name, lowest position first; an unmatched name creates one category at the end. |
+| SHB-OPML-07 | =matched_tags_untouched= | A matched subscription keeps its tags and revision; a created one gets the outline's tags. |
 
-Expected fixture checksum: =a0c41bf1353c3f39362b034847485cbd8d3a594599c0eb337e98f85e7e1e4757=.
+Expected fixture checksum: =28663673c0a82e15e2df2a8b20df115a772b26adfaafa4cf534c8199466da84f=.
 
 The future target test records XML parser configuration, target mutation counts,
 and watched source-isolation failure; no predecessor storage is opened.

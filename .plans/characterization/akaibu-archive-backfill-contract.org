@@ -13,14 +13,19 @@ Revised on 2026-12-20: candidacy requires that no page is published; an
 execution takes the exclusive lock and runs the full deletion reconciliation
 pass; a candidate whose subject is not =active= is skipped and counted.
 
+Revised again on 2026-12-20: a run has two limits, =--max-candidates= and
+=--deadline-minutes=, and "Run limits and resumption" states how a later run
+resumes and how long the application is down. The lock is named as the
+database lock of ADR 0005.
+
 * Operation boundary
 
 An authorized operator requests either a pure dry run or a durable execution:
 
 #+begin_example
 plan-archive-backfill(selection) -> archive-plan
-start-archive-backfill(idempotency-key, selection) -> archive-backfill-operation
-resume-archive-backfill(operation-id) -> archive-backfill-operation
+start-archive-backfill(idempotency-key, selection, run-limits) -> archive-backfill-operation
+resume-archive-backfill(operation-id, run-limits) -> archive-backfill-operation
 #+end_example
 
 A dry run selects the same ordered candidate snapshot that execution would
@@ -33,10 +38,13 @@ runs no reconciliation and no purge.
 An execution or a resume is an operator command that writes subject data
 (ADR 0012). Before its first write it:
 
-1. takes the exclusive lock that =restore= takes (ADR 0005). It does not run
-   beside =serve=. If the lock is held, by =serve= or by another operator
-   command, it fails at once with the reason =operator_lock_held= (ADR
-   0005); it does not wait; and
+1. takes the database lock of ADR 0005, before it reads or writes anything,
+   on every database that the command or reconciliation may write. =serve=
+   holds that lock on every participant database for as long as it runs, so
+   the command cannot run beside =serve=. If any of the locks is held, by
+   =serve= or by another operator command, the command fails at once with
+   the reason =operator_lock_held= (ADR 0005) and writes nothing; it does
+   not wait; and
 2. runs the full deletion reconciliation pass, as application start does:
    every participant of the running build and both steps, never Akaibu's
    part alone. The cases are ADR 0012's: a receipt whose subject Koseki does
@@ -52,6 +60,8 @@ for.
 Execution persists an operation with the selection, candidate snapshot boundary,
 opaque checkpoint, and per-candidate result. Reusing the same idempotency key and
 effective request returns the same operation; a different request is a conflict.
+The run limits are not part of the effective request: the same key and
+selection with other limits is the same operation.
 
 * Candidate processing and checkpoints
 
@@ -121,9 +131,9 @@ that subject's bookmarks (ADR 0016).
 
 A =no-snapshot= or =unusable= disposition is final for this contract. A later
 successful refresh does not clear it; it only makes the bookmark no longer a
-candidate. The next resume starts from the last durable checkpoint
-and may retry only deferred, skipped-for-subject-state, or unprocessed
-candidates.
+candidate. A resume works only on deferred, skipped-for-subject-state, or
+unprocessed candidates, in the order that "Run limits and resumption"
+states.
 
 Recovered data has explicit provenance: configured archive provider identity,
 snapshot locator, capture time, retrieval time, and the original bookmark ID.
@@ -132,6 +142,68 @@ or expose archive-provider internals in ordinary API errors. A recovered snapsho
 uses =akaibu-bookmark-enrichment-projection-contract.org='s publication
 transaction before its locator, capture time, title, or description becomes
 visible or searchable; private operation progress remains private.
+
+* Run limits and resumption
+
+One execution or one resume is a /run/. A run has two limits, given as
+command options:
+
+| Option | Default | Meaning |
+|--------+---------+---------|
+| =--max-candidates= | 500 | The run gives a result to at most this many candidates. Every result counts, =deferred= and both skips included. |
+| =--deadline-minutes= | 30 | The run starts no candidate once this much time has passed since it took the lock. The time is measured on the monotonic clock. |
+
+Each option takes a positive integer. They are options of one run, not
+configuration keys.
+
+A run stops at the limit it reaches first, or earlier when it has visited
+every candidate that it may work on. It checks both limits before it starts
+a candidate. A candidate that has started is finished: its lookup and
+download are bounded by the AK-08 transport deadline, and its write is one
+transaction. So a run lasts at most the reconciliation pass, the deadline,
+and one candidate. A run visits a candidate at most once.
+
+A run reports why it ended and records the reason on the operation:
+=finished= (it visited every candidate it may work on), =candidate_limit=,
+or =deadline=.
+
+*Results.* =recovered=, =no-snapshot=, =unusable=, and =skipped_changed= are
+/final/. =deferred= and =skipped_subject_not_active= are /resumable/. A
+candidate of the snapshot with no result is /unprocessed/. The operation is
+complete when every candidate of its snapshot has a final result. Until
+then it is incomplete, whatever the reason its last run ended with.
+
+*Resumption.* An incomplete operation is continued by
+=resume-archive-backfill=:
+
+1. A resume is a run like the first one. It takes the lock, runs the full
+   reconciliation pass, and has its own limits; it inherits nothing from
+   the earlier run's options.
+2. It works on the operation's stored candidate snapshot. It selects no new
+   candidate. A bookmark that became a candidate after the snapshot belongs
+   to a new operation.
+3. It never visits a candidate that has a final result.
+4. It visits the unprocessed candidates first, in bookmark ID order. Then
+   it visits the candidates with a resumable result, in bookmark ID order,
+   and evaluates each again. So candidates that stay =deferred= cannot use
+   up the limit of every run and keep the unprocessed ones from being
+   reached.
+5. A run that stops without recording a reason (the process was killed)
+   loses nothing that was recorded. The candidate that was in progress has
+   no result and is unprocessed.
+6. A resume of a complete operation visits nothing, writes nothing, and
+   reports that the operation is complete.
+
+*Downtime.* =serve= holds the database lock, so the application must be
+stopped before a run and stays stopped until the run ends. No capability of
+the process serves a request during that time, not only Archives, because
+the run locks every database that reconciliation may write. With the
+defaults one run keeps the application down for at most 30 minutes, plus
+the reconciliation pass and one candidate. The limits exist to bound this
+time. An operator who has more candidates than one run handles runs the
+command again in a later maintenance window. The dry run reports the
+number of candidates without taking the lock, so the runs can be planned
+while =serve= is up.
 
 * Fixture and test plan
 
@@ -146,7 +218,8 @@ candidates, reports that =inactive= would be skipped, and has zero side
 effects. An execution records one recovery, one confirmed absence, one
 resumable deferred result, and one candidate skipped because its subject is
 not active; its checkpoint is the last completed terminal candidate,
-=none=.
+=none=. The fixture has fewer candidates than any run limit, so it encodes
+no limit; AKB-ARCH-11 and AKB-ARCH-12 use a synthetic extension.
 
 | ID | Layer | Assertion | Fixture |
 |----+-------+-----------+---------|
@@ -159,7 +232,9 @@ not active; its checkpoint is the last completed terminal candidate,
 | AKB-ARCH-07 | Repository | A recovery (BM-10) advances the bookmark revision once, appends one =modified= change, and replaces the search document atomically; =no-snapshot= and =unusable= change none of them. | =recover=, =none= |
 | AKB-ARCH-08 | Repository | A bookmark with a published page whose last refresh failed with an archive-eligible class is not a candidate, in the dry run and in an execution; a page published between the snapshot and the write transaction gives =skipped_changed=. | =published-failed= plus race extension |
 | AKB-ARCH-09 | Repository and application | A candidate whose subject is not =active= is skipped and counted with no network request and no bookmark effect, and the run continues; a later resume processes it once the subject is =active=. | =inactive= |
-| AKB-ARCH-10 | Application | An execution runs the full reconciliation pass over every participant before its first write, purges a tombstoned subject that lacks a receipt, and fails at once without writing when the exclusive lock is held or =serve= is running. | Synthetic lock and tombstone extension |
+| AKB-ARCH-10 | Application | An execution runs the full reconciliation pass over every participant before its first write, purges a tombstoned subject that lacks a receipt, and fails at once with =operator_lock_held=, without writing, when the database lock of any database it may write is held, by =serve= or by another operator command. | Synthetic lock and tombstone extension |
+| AKB-ARCH-11 | Repository and application | A run with =--max-candidates= 2 gives exactly two results and ends with =candidate_limit=; a run whose fake monotonic clock passes =--deadline-minutes= before a candidate starts ends with =deadline=, and the candidate in progress when the time passes is finished. Both leave the operation incomplete. | Synthetic extension |
+| AKB-ARCH-12 | Repository | A resume visits no candidate with a final result, visits the unprocessed candidates before the =deferred= ones, and uses its own limits; with a limit smaller than the number of =deferred= candidates the unprocessed ones are still reached; a resume of a complete operation writes nothing. | Synthetic extension |
 
 * Watched failure and provenance
 
@@ -176,6 +251,6 @@ and implicit metadata/search update are deliberately redesigned.
 
 * Acceptance gate
 
-Add dry-run, replay, deferred-resume, crash-boundary, and concurrent-change
-tests; observe FL-AKB-ARCH-01; then satisfy the enrichment projection contract
+Add dry-run, replay, deferred-resume, run-limit, crash-boundary, and
+concurrent-change tests; observe FL-AKB-ARCH-01; then satisfy the enrichment projection contract
 before exposing recovered content in a bookmark representation.

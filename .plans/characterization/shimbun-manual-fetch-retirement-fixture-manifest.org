@@ -14,7 +14,7 @@ transport action.
 | Contract ID | Fixture evidence | Assertion |
 |-------------+------------------+-----------|
 | SHB-MFETCH-01 | =initial= and =a-cooldown-op= | One owned POST creates a subject operation and admits durable source work without bypassing cooldown. |
-| SHB-MFETCH-02 | =replay=, =mismatch=, and =replay_after_window= | Replay returns the stored original response; a changed fingerprint conflicts; a record older than the window is ignored. |
+| SHB-MFETCH-02 | =replay=, =mismatch=, and =replay_after_window= | Replay returns the stored original response; a changed fingerprint conflicts; an expired record is ignored. |
 | SHB-MFETCH-03 | =foreign= | Foreign source work is neither visible nor queued. |
 | SHB-MFETCH-04 | =legacy_get_probes= | GET/HEAD leave all fetch-related stores unchanged. |
 | SHB-MFETCH-05 | =cooldown= and =deactivated= sources, and the =disabled= command | Cooldown leaves work pending at the existing floor; deactivation creates neither operation nor work; the caller's own disabled subscription is =subscription_disabled= with no operation, work, or idempotency record. |

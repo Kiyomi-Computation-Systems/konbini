@@ -46,6 +46,20 @@ Also on 2026-12-20: lease recovery is stated, by reference to ADR 0007, as
 independent of the claim gate, and "Idempotency records" notes that no
 keyed Akaibu operation succeeds without a write. No behavior changed.
 
+Revised again on 2026-12-20. =process-recoveries= is recorded on the
+bookmark, not on the refresh operation, and MR-02 follows ADR 0007's
+isolation rule for a bookmark whose count is above 0. MR-09's guard is that
+the worker's drain has requested cancellation. A stalled worker's lease that
+outlives the process is recovered by the next process as a lease of an
+earlier generation. The supervisor's tick also runs lease recovery. The
+stall threshold covers a whole loop iteration, and "Transaction and shell
+boundaries" lists the iteration's steps. "Request stage parts" lists
+Akaibu's part of each request stage. "Idempotency records" says what the
+loser of two concurrent first uses of one key gets, and what a replay of
+=import-bookmarks= returns. The operator commands name the database lock of
+ADR 0005, and the archive backfill has run limits. No transition was added
+and no existing transition ID changed its number.
+
 Implementation may not begin until this model is reviewed with the Phase 4 TDD
 plan. A later implementation plan must cite the transition IDs below and name
 the first failing test for every transition in its slice.
@@ -77,11 +91,12 @@ This model composes the following accepted planning constraints:
   preconditions, and idempotency keys;
 - ADR 0004 for opaque Koseki subjects and non-disclosing ownership checks;
 - ADR 0005 for service-owned SQLite transactions, migration policy, and the
-  exclusive lock that =restore= and the operator commands take;
+  database lock that =serve=, =restore=, and the operator commands take;
 - ADR 0007 for instance-owned worker supervision and shutdown, the process
-  generation, the bound on free recoveries, the claim gate at drain start,
-  the heartbeat and stall rule, and the startup deletion reconciliation
-  step;
+  generation, the bound on free recoveries, where =process-recoveries= is
+  recorded, the isolation rule for a claim, recovery that does not depend
+  on the lease holder, the claim gate at drain start, the heartbeat and
+  stall rule, and the startup deletion reconciliation step;
 - ADR 0009 for the =application.worker.*= configuration keys;
 - ADR 0012 for the subject-deletion participant contract, the
   reconciliation rule and its limits, and the operator-command rule;
@@ -124,9 +139,9 @@ state. The complete transition decision also considers:
 - user title, user description, and exact TP1 organization-tag set;
 - published fetched and archive enrichment with provenance;
 - the derived search projection; and
-- four private facts, defined next.
+- five private facts, defined next.
 
-The four private facts are stored with the bookmark. They are never part of
+The five private facts are stored with the bookmark. They are never part of
 the bookmark representation, ETag, revision, delta, or search document.
 
 | Private fact | Values | Written by |
@@ -135,6 +150,7 @@ the bookmark representation, ETag, revision, delta, or search document.
 | Last refresh disposition | =none=, =published=, or =failed= with a safe outcome class | MR-03 sets =published=. MR-05 and MR-08 set =failed= with their class. |
 | Archive disposition | =none=, =recovered=, =no-snapshot=, or =unusable= | BM-10 sets =recovered=. The backfill contract records =no-snapshot= and =unusable=. |
 | Fetch validators | absent, or the =ETag= and =Last-Modified= values of one response together with the URL that response came from | MR-03 with a =fetched= result replaces them with that response's values, or clears them when the response had none. No other transition writes them. |
+| Process recoveries | a count; 0 when the bookmark is created | It is ADR 0007's =process-recoveries= for the refresh work of this bookmark: the number of consecutive free recoveries of a refresh lease from an earlier process generation. MR-12 raises it by one. MR-03, MR-04, and MR-05 set it to 0. No other transition changes it. Only BM-11 removes it. |
 
 *Page published* and *last refresh disposition* are two separate facts.
 "Page published" says whether the bookmark has a published =page= now. The
@@ -151,14 +167,19 @@ The *fetch validators* are private publication provenance: they describe the
 response behind the currently published =page=. "Conditional fetch" below
 says how they are used.
 
+*Process recoveries* is kept with the bookmark and not with the refresh
+operation, as ADR 0007 requires ("Shared rules"). An operation ends, and a
+later request creates a new one; the count must outlive both. A new
+operation (MR-01) starts with the count its bookmark holds. "Lease and
+retry policy" says how the count is used.
+
 The metadata refresh operation state is one of =pending=, =leased=, =retry=,
 =completed=, =terminal-failed=, or =cancelled=. Its transition decision also
 considers:
 
 - operation ID, bookmark ID, and immutable subject ownership;
 - attempt count and maximum-attempt policy;
-- =process-recoveries=: the number of consecutive recoveries of this
-  operation's lease from an earlier process generation (0 when created);
+- its bookmark's =process-recoveries= (the private fact above);
 - next eligibility time (=next-at=);
 - lease token, lease expiry, and the process generation that took the lease;
 - safe outcome class;
@@ -178,11 +199,11 @@ wins.
 
 | Rule | Owning record | Used | Service-specific part |
 |------+---------------+------+-----------------------|
-| =lease-handling= | ADR 0007 ("Process generation", "Leased work", "Drain and leased work", "Workers and supervision"); ADR 0018; =konbini.lib.leases= | yes | "Refresh transition table": the leased row is the metadata refresh operation (MR-02 through MR-06, MR-08, MR-09, MR-12). "Lease and retry policy": the keys, the fixed backoff, and the lease fields |
+| =lease-handling= | ADR 0007 ("Process generation", "Leased work", "Drain and leased work", "Workers and supervision"); ADR 0018; =konbini.lib.leases= | yes | "Refresh transition table": the leased row is the metadata refresh operation (MR-02 through MR-06, MR-08, MR-09, MR-12). "Lease and retry policy": the keys, the fixed backoff, and the lease fields. "Extended state": =process-recoveries= is a private fact of the bookmark. "Transaction and shell boundaries": the steps of one worker iteration, and the supervisor's tick as the second place recovery runs |
 | =deletion-fence= | ADR 0012 ("Participant purge, receipt, and fence"); ADR 0018; =konbini.lib.deletion= | yes | "Subject purge and the deletion fence": the fenced transitions and which worker completions are =discarded= |
 | =participant-port= | ADR 0012 ("Participants", "Participant purge, receipt, and fence", "Tombstone authority and reconciliation"); ADR 0002 ("Deletion participants"); ADR 0007 ("Deletion reconciliation at startup"); =konbini.lib.deletion= | yes | "Subject purge and the deletion fence": Akaibu is the =archives= participant, SP-01 through SP-04 are the rows for its database, and the section says what the purge deletes and which rows make a subject a data subject. "Deletion reconciliation": Akaibu's operator commands |
-| =idempotency-cleanup= | ADR 0003 ("Idempotency and retries"); ADR 0018; =konbini.lib.idempotency= | yes | "Idempotency records": the operations that take a key, where the import's record is written, and the cleanup transition IR-01. "Refresh transition table": the active-operation guard of MR-01 runs after the replay gate |
-| =stage-order= | ADR 0018 ("Request stages in =konbini.lib.http="); ADR 0003; =konbini.lib.http= | yes | "Bookmark transition table" and "Refresh transition table": the request transitions BM-01, BM-03, BM-04, BM-07, BM-08, BM-09, and MR-01. "Command and transition outcomes": Akaibu's own outcomes, whose mapping stays in ADR 0016 |
+| =idempotency-cleanup= | ADR 0003 ("Idempotency and retries"); ADR 0018; =konbini.lib.idempotency= | yes | "Idempotency records": the operations that take a key, where the import's record is written, what a replay of the import returns, what the loser of two concurrent first uses gets for each operation, and the cleanup transition IR-01. "Refresh transition table": the active-operation guard of MR-01 runs after the replay gate and the re-check |
+| =stage-order= | ADR 0018 ("Request stages in =konbini.lib.http="); ADR 0003; =konbini.lib.http= | yes | "Request stage parts": Akaibu's part of each stage, for the request transitions BM-01, BM-03, BM-04, BM-07, BM-08, BM-09, and MR-01. "Command and transition outcomes": Akaibu's own outcomes, whose mapping stays in ADR 0016 |
 | =fetch-safety= | ADR 0018 ("=konbini.lib.fetch="); =konbini.lib.fetch= | yes | "Transport outcome classification", "Conditional fetch", and the fetch deadline in "Lease and retry policy". =akaibu-fetch-safety-contract.org= remains the detailed statement until the library exists |
 
 * Bookmark aggregate machine
@@ -226,13 +247,33 @@ revision inside the write transaction; a stale one is
 =revision-precondition-failed=. The saved URL cannot be supplied as a
 replacement field.
 
-Every transition a request makes (BM-01, BM-03, BM-04, BM-07, BM-08, BM-09,
-and MR-01) runs through the request stage order ("Shared rules"). BM-04
-writes nothing and is still fenced.
-
 BM-05 and BM-06 apply the candidate to the current aggregate inside the
 completion transaction. They must not construct a search document from a stale
 bookmark snapshot obtained before network I/O.
+
+** Request stage parts
+
+Every transition a request makes (BM-01, BM-03, BM-04, BM-07, BM-08, BM-09,
+and MR-01) runs through the request stage order ("Shared rules"). ADR 0018
+owns the order and each stage's refusal. The table lists, in that order,
+only what Akaibu supplies to each stage.
+
+| Stage (ADR 0018) | Akaibu's part |
+|------------------+---------------|
+| In-flight limit | None of its own. |
+| Request framing | =import-bookmarks= has its own body limit, =akaibu.import.max-body-bytes= (ADR 0016). |
+| Authentication and request-only authorization | Any authenticated active subject may call every operation; Akaibu requires no named permission (ADR 0016). |
+| Deletion fence, entry check | The receipt of "Subject purge and the deletion fence". |
+| Rate limit | None of its own. |
+| Required validator present | =replace-bookmark=, =delete-bookmark=, =rename-organization-tag=, and =delete-organization-tag= require =If-Match=. |
+| Body parse and request validation | =validation-failed=, for each command that lists it in "Command and transition outcomes". |
+| Idempotency gate | =create-bookmark=, =import-bookmarks=, and =request-metadata-refresh= ("Idempotency records"). |
+| Deletion fence, second check | The first step of every transaction and read the operation makes. This includes each batch of an import, and BM-04 and a tag rename to the same name although they write nothing. |
+| Lookup and visibility | =bookmark-not-found= and =tag-not-found=. |
+| Stored-state authorization and revision comparison | Akaibu has no stored-state authorization. =revision-precondition-failed= for BM-03, BM-04, BM-07, and the tag commands. |
+| Idempotency re-check and handler | The re-check of "Idempotency records", then the transition's own guards: =live-bookmark-url-conflict= (BM-01), =metadata-refresh-already-active= (MR-01), and the no-op decision =unchanged= (BM-04, a rename to the same name). |
+
+BM-04 writes nothing and is still fenced.
 
 ** Publication equality
 
@@ -324,6 +365,11 @@ The backfill publishes only for a subject that is =active= in Koseki. It
 skips, and counts, each candidate whose subject is not =active=
 (=akaibu-archive-backfill-contract.org=); BM-10 does not run for it.
 
+A backfill run is bounded by its run limits and is resumed by a later run
+(the same contract, "Run limits and resumption"). A candidate that a run
+did not reach has no result and no BM-10 yet; nothing else about it
+changes.
+
 ** Import
 
 Akaibu has two imports. Both create bookmarks only through BM-01.
@@ -376,18 +422,18 @@ terminal one. =removed= is not a persisted state: the row is gone.
 
 | ID | Command or event | Source | Guard | Target and effects |
 |----+------------------+--------+-------+--------------------|
-| MR-01 | =request-metadata-refresh= | absent | no deletion receipt for the subject; bookmark is live and owned; no active operation; idempotency gate permits creation | create =pending= operation at attempt 0 with =next-at <= now= |
-| MR-02 | =claim-due-metadata-refreshes= | =pending= or =retry= | no deletion receipt for the subject; bookmark remains live; =next-at <= now=; conditional claim succeeds | =leased=; increment attempt once; set unguessable token, expiry =now + lease-seconds=, and the current process generation |
-| MR-03 | successful completion | =leased= | token is current and unexpired; bookmark live; operation still eligible | =completed= in the BM-05 or BM-06 publication transaction; record completion time and outcome =updated= or =unchanged=; set last refresh disposition =published= (BM-05 also sets "page published"; BM-06 leaves it as it is); after a =fetched= result, replace the fetch validators; set =process-recoveries= to 0 |
-| MR-04 | retryable completion | =leased= | token is current and unexpired; outcome is retryable; attempt is below the limit | =retry= with =next-at= from the backoff rule and the safe outcome class; clear the token; set =process-recoveries= to 0 |
-| MR-05 | terminal completion | =leased= | token is current and unexpired; outcome is terminal, or it is retryable and attempt is at or above the limit | =terminal-failed= with safe outcome class and completion time; clear the token; set last refresh disposition =failed= with that class; leave "page published", the published page, and the fetch validators as they are; set =process-recoveries= to 0 |
+| MR-01 | =request-metadata-refresh= | absent | no deletion receipt for the subject; bookmark is live and owned; no active operation; the idempotency gate and the re-check in this transaction find no record for the key | create =pending= operation at attempt 0 with =next-at <= now= |
+| MR-02 | =claim-due-metadata-refreshes= | =pending= or =retry= | no deletion receipt for the subject; bookmark remains live; =next-at <= now=; ADR 0007's isolation rule permits the claim ("Lease and retry policy", /Claim size/); conditional claim succeeds | =leased=; increment attempt once; set unguessable token, expiry =now + lease-seconds=, and the current process generation |
+| MR-03 | successful completion | =leased= | token is current and unexpired; bookmark live; operation still eligible | =completed= in the BM-05 or BM-06 publication transaction; record completion time and outcome =updated= or =unchanged=; set last refresh disposition =published= (BM-05 also sets "page published"; BM-06 leaves it as it is); after a =fetched= result, replace the fetch validators; set the bookmark's =process-recoveries= to 0 |
+| MR-04 | retryable completion | =leased= | token is current and unexpired; outcome is retryable; attempt is below the limit | =retry= with =next-at= from the backoff rule and the safe outcome class; clear the token; set the bookmark's =process-recoveries= to 0 |
+| MR-05 | terminal completion | =leased= | token is current and unexpired; outcome is terminal, or it is retryable and attempt is at or above the limit | =terminal-failed= with safe outcome class and completion time; clear the token; set last refresh disposition =failed= with that class; leave "page published", the published page, and the fetch validators as they are; set the bookmark's =process-recoveries= to 0 |
 | MR-06 | charged lease recovery | =leased= | lease expired; the expiry is charged (see below); the row still holds the expired token the recovery read; attempt is below the limit | =retry= with =next-at= from the backoff rule; attempt count unchanged; =process-recoveries= unchanged; clear the token, so the old token can no longer complete |
 | MR-07 | bookmark deletion | =pending=, =leased=, or =retry= | BM-07 wins the write transaction | =cancelled= with completion time; clear any token; never due again |
-| MR-08 | charged lease recovery at the limit | =leased= | lease expired; the expiry is charged (see below); the row still holds the expired token the recovery read; attempt is at or above the limit | =terminal-failed= with safe class =lease_expired= and completion time; clear the token; set last refresh disposition =failed= with class =lease_expired=; leave "page published", the published page, and the fetch validators as they are |
-| MR-09 | shutdown release | =leased= | token is current and unexpired; the fetch was stopped by the drain (the application is =:draining= or later, or the service is draining) | =retry= with =next-at = now=; decrement attempt once, so the stopped fetch consumes no attempt; =process-recoveries= unchanged; clear the token |
+| MR-08 | charged lease recovery at the limit | =leased= | lease expired; the expiry is charged (see below); the row still holds the expired token the recovery read; attempt is at or above the limit | =terminal-failed= with safe class =lease_expired= and completion time; clear the token; set last refresh disposition =failed= with class =lease_expired=; leave "page published", the published page, and the fetch validators as they are; =process-recoveries= unchanged |
+| MR-09 | shutdown release | =leased= | token is current and unexpired; the worker's drain has requested cancellation | =retry= with =next-at = now=; decrement attempt once, so the stopped fetch consumes no attempt; =process-recoveries= unchanged; clear the token |
 | MR-10 | subject purge | any state | BM-11 purges the owning subject in the same transaction | =removed=: the row is deleted, active or terminal |
 | MR-11 | retention removal | =completed=, =terminal-failed=, or =cancelled= | completion time is older than =akaibu.metadata-refreshes.retention-seconds= | =removed=: the row is deleted; no bookmark effect |
-| MR-12 | free lease recovery, earlier generation | =leased= | lease expired; the lease was taken by an earlier process generation; =process-recoveries= is below =application.worker.max-free-recoveries=; the row still holds the expired token the recovery read | =retry= with =next-at = now=; decrement attempt once, so the lost fetch consumes no attempt; increment =process-recoveries= once; clear the token. The attempt limit is not consulted |
+| MR-12 | free lease recovery, earlier generation | =leased= | lease expired; the lease was taken by an earlier process generation; the bookmark's =process-recoveries= is below =application.worker.max-free-recoveries=; the row still holds the expired token the recovery read | =retry= with =next-at = now=; decrement attempt once, so the lost fetch consumes no attempt; increment the bookmark's =process-recoveries= once; clear the token. The attempt limit is not consulted |
 
 Whether an expired lease is free or *charged* is decided by the leased-work
 rules ("Shared rules"). Every expired lease has exactly one row: MR-12 when
@@ -408,8 +454,9 @@ to =409 metadata_refresh_already_active= and names the active operation.
 =Idempotency-Key= under the shared idempotency rules ("Shared rules"). A
 replay of =request-metadata-refresh= creates nothing and returns the stored
 response: the same operation ID, in state =pending=. The active-operation
-guard is checked after the idempotency replay gate, so a legitimate replay
-is not reported as a conflict.
+guard is checked after the idempotency replay gate and after the re-check
+inside the transaction ("Idempotency records"), so a legitimate replay is
+not reported as a conflict, also when it races the first use of its key.
 
 ** Lease and retry policy
 
@@ -418,7 +465,7 @@ is not reported as a conflict.
 | Attempt limit | =akaibu.metadata.max-attempts= (ADR 0016) | 5; 1 through 100 |
 | Lease duration | =akaibu.metadata.lease-seconds= (ADR 0016) | 120; 60 through 3600 |
 | Free recoveries | =application.worker.max-free-recoveries= (ADR 0007, ADR 0009) | 2; 0 through 10 |
-| Worker stall threshold | =akaibu.metadata.lease-seconds= (ADR 0007) | the lease duration |
+| Worker stall threshold | =akaibu.metadata.lease-seconds= (ADR 0007) | the lease duration; it covers one whole loop iteration ("Transaction and shell boundaries") |
 | Backoff | fixed policy, not a key | =min(60 * 2^(attempt - 1), 3600)= seconds |
 | Fetch deadline | the fetch-safety policy's total elapsed-time bound for one fetch, all redirect hops included | provisional key =akaibu.fetcher.timeout-seconds=: 10; 1 through 600 |
 
@@ -431,19 +478,33 @@ is not reported as a conflict.
   took the lease. MR-09 and MR-12 do not back off: the operation is due at
   once.
 - *Lease length*: the lease must be greater than the work bound. The work
-  bound is the fetch deadline plus a fixed 30-second allowance for extraction
-  and the completion transaction. Configuration validation rejects a lease
-  that is not greater than it. The minimum lease is 60 seconds.
+  bound is the fetch deadline plus a fixed 30-second allowance for every
+  other step of one loop iteration: lease recovery, one batch of the
+  periodic pass, the claim, extraction, and the completion transactions
+  ("Transaction and shell boundaries"). Configuration validation rejects a
+  lease that is not greater than it. The minimum lease is 60 seconds.
 - *Process generation and free recoveries*: ADR 0007 owns the rule ("Shared
-  rules"). MR-02 records the generation in the lease. A free recovery is
-  MR-12, which increments =process-recoveries=. A charged expiry is MR-06
-  or MR-08. MR-03, MR-04, and MR-05 set =process-recoveries= back to 0;
-  MR-09 does not change it. So an operation whose work ends the whole
-  process each time ends =terminal-failed= with =lease_expired= (MR-08)
-  after at most =max-free-recoveries= plus the attempt limit lost leases.
+  rules"). MR-02 records the generation in the lease.
+  =process-recoveries= is the bookmark's private fact ("Extended state"),
+  so it outlives the operation. A free recovery is MR-12, which increments
+  it. A charged expiry is MR-06 or MR-08, which leaves it. MR-03, MR-04,
+  and MR-05 are a live worker's completions and set it back to 0; MR-07 and
+  MR-09 do not change it. So an operation whose work ends the whole process
+  each time ends =terminal-failed= with =lease_expired= (MR-08) after at
+  most =max-free-recoveries= plus the attempt limit lost leases. A later
+  refresh of the same bookmark starts with the count where MR-08 left it:
+  it gets no free recovery until a live worker completes a refresh of that
+  bookmark.
 - *Claim size*: the worker claims only operations it starts fetching at once.
   A claimed operation never waits behind another fetch, so the lease clock
-  covers only its own work.
+  covers only its own work. A refresh of a bookmark whose
+  =process-recoveries= is above 0 is claimed under ADR 0007's isolation
+  rule ("Shared rules"), which MR-02's guard cites.
+- *Who runs recovery*: the metadata worker, at the start of every loop
+  iteration, and the service's supervisor, on its tick. ADR 0007 requires
+  the second caller, so that recovery does not depend on the worker that
+  held the lease. Both run =recover-expired-metadata-leases=
+  ("Transaction and shell boundaries").
 - *Who makes each transition* (ADR 0007, "Leased work"): the lease holder's
   steps are MR-03, MR-04, MR-05, and MR-09. The recovery transitions are
   MR-06, MR-08, and MR-12. MR-07 and MR-10 are made by the owner's
@@ -452,11 +513,18 @@ is not reported as a conflict.
 - *Claim gate*: MR-02 is the claim (ADR 0007, "Drain and leased work").
 - *Heartbeat and stall*: ADR 0007's rule ("Workers and supervision"). The
   worker's stall threshold is =akaibu.metadata.lease-seconds=. It exceeds
-  the worker's longest uninterruptible step, because the lease must be
-  greater than the work bound.
+  the worker's whole longest loop iteration, not only the fetch, because
+  an iteration takes at most the work bound and the lease must be greater
+  than the work bound ("Transaction and shell boundaries").
 - *Stall cancellation*: ADR 0007's rule ("Drain and leased work"). The
-  worker applies no transition; MR-09 belongs to drain only. Each lease
-  then expires and is charged: MR-06, or MR-08 at the limit.
+  worker applies no transition. MR-09 needs the worker's drain to have
+  requested the cancellation, and a stall cancellation is not that, also
+  when it comes while the application is shutting down and before the
+  service drains. Each lease then expires. When the same process recovers
+  it, it is charged: MR-06, or MR-08 at the limit. When the process exits
+  first, the next process recovers it as a lease of an earlier generation:
+  MR-12 while the bookmark's free recoveries remain, and MR-06 or MR-08
+  after that.
 
 ** Transport outcome classification
 
@@ -476,14 +544,17 @@ below the limit and MR-05 when it is at or above the limit.
 | =deadline_exceeded= | retryable | MR-04, or MR-05 at or above the limit | =deadline_exceeded= |
 | =retryable_transport_failure= | retryable | MR-04, or MR-05 at or above the limit | =transport_failure= |
 | =terminal_transport_failure= | terminal | MR-05 | =transport_failure= |
-| =interrupted= | neither | MR-09 when a drain stopped the fetch; no transition when a stall cancellation stopped it | none |
+| =interrupted= | neither | MR-09 when the worker's drain requested the cancellation; no transition when a stall cancellation stopped the fetch | none |
 
-=interrupted= is returned only when a cancellation stops a fetch: the drain,
-or the supervisor's cancellation of a stalled worker. It is not a failure
-and is never public. In a drain the worker applies MR-09. Outside a drain
-there is no release transition: the worker submits no completion and exits
-with the lease held, and the lease expires (MR-06 or MR-08). =lease_expired= is not a transport outcome:
-only MR-08 produces it.
+=interrupted= is returned only when a cancellation stops a fetch: the
+cancellation that the worker's drain requests, or the supervisor's
+cancellation of a stalled worker. It is not a failure and is never public.
+When the worker's drain has requested cancellation, the worker applies
+MR-09. After a stall cancellation there is no release transition, whatever
+state the application is in: the worker submits no completion and exits
+with the lease held, and the lease expires ("Lease and retry policy",
+/Stall cancellation/). =lease_expired= is not a transport outcome: only
+MR-08 produces it.
 
 =unusable_content= is not a transport outcome either. The transport returned
 =fetched=, but the pure extraction step produced no valid candidate: the
@@ -505,6 +576,35 @@ its record is written in the transaction that creates the import report
 bookmark, an import report, or a refresh operation), so none succeeds
 without a write; ADR 0003's rule for a keyed success that changes nothing
 else has no case here.
+
+*Replay of =import-bookmarks=.* The response stored for a key is always the
+success response: the import report (ADR 0016: =201= with the
+=BookmarkImport=). It is fixed in the transaction that creates the report, and nothing that
+happens in a later batch changes it. A replay returns that report whether
+every batch committed, a batch failed and the first request ended in a
+problem, or the process stopped part-way. It never returns the problem and
+it processes no record. The report's own =state= (=incomplete= or
+=completed=) and counts show how far the import got. No later request
+changes a report: an interrupted import is resumed by a new import with a
+new key and its own report (ADR 0016).
+
+*Concurrent first uses of one key.* ADR 0003 states the rule ("Shared
+rules"): the operation looks for the record again inside its transaction,
+before it writes. One request commits. For each keyed Akaibu operation the
+other request, the loser, gets:
+
+| Operation | What the loser gets |
+|-----------+---------------------|
+| =create-bookmark= | The winner's stored response: =created= with the same bookmark. It is not =live-bookmark-url-conflict=: the re-check runs before the live-key guard of BM-01. |
+| =import-bookmarks= | The replay above: the winner's import report, in whatever state it then has. The re-check runs in the transaction that would create a report, so one report exists, and the loser processes no record. |
+| =request-metadata-refresh= | The winner's stored response: =accepted= with the same operation. It is not =metadata-refresh-already-active=: the re-check runs before the active-operation guard of MR-01. |
+
+A loser whose request differs from the winner's gets
+=idempotency-key-reused=. Two requests with different keys, or with no key,
+are not this case. They get the transition's own outcome: the second
+=create-bookmark= for one URL is =live-bookmark-url-conflict=, and the
+second =request-metadata-refresh= for one bookmark is
+=metadata-refresh-already-active= ("Refresh transition table").
 
 | ID | Command or event | Source | Guard | Target and effects |
 |----+------------------+--------+-------+--------------------|
@@ -551,37 +651,74 @@ value only in the same transaction that makes that labeled value visible.
 No DNS, connection, TLS, redirect, body read, extraction, or archive lookup may
 run while a database transaction or request-pool connection is held.
 
-The imperative shell performs a refresh as:
+One iteration of the metadata worker's loop is these steps, in order:
 
 1. run lease recovery (MR-06, MR-08, and MR-12) using the worker-owned
-   database connection;
-2. atomically claim MR-02 for as many operations as it will start at once;
-3. release the database transaction;
-4. perform bounded transport and pure extraction through the AK-08 ports;
-5. submit a typed outcome with the lease token; and
-6. atomically apply exactly one of MR-03, MR-04, MR-05, or MR-09, rechecking
-   the deletion receipt, the token, live bookmark state, and operation
-   eligibility.
+   database connection: one transaction that recovers at most 100 expired
+   leases; any others wait for the next iteration;
+2. run one batch of the periodic pass: at most 100 rows of MR-11 and at
+   most 100 rows of IR-01, each kind in one transaction;
+3. atomically claim MR-02 for as many operations as it will start at once,
+   as the isolation rule allows ("Lease and retry policy"); the provisional
+   key =akaibu.fetcher.batch-size= bounds the number;
+4. release the database transaction;
+5. perform bounded transport and pure extraction through the AK-08 ports,
+   starting every claimed fetch together;
+6. submit a typed outcome with each lease token; and
+7. atomically apply, for each, exactly one of MR-03, MR-04, MR-05, or
+   MR-09, rechecking the deletion receipt, the token, live bookmark state,
+   and operation eligibility.
 
-Step 2 runs only while the claim gate is open. Step 1 does not depend on
-the gate (ADR 0007, "Leased work"). The worker records its
-heartbeat once in every pass through these steps, and in every idle pass
-that finds nothing due.
+When step 3 claims nothing the iteration is idle. The worker then waits
+before the next iteration: the provisional poll interval
+(=akaibu.fetcher.poll-interval-seconds=) or 15 seconds, whichever is
+shorter. A longer poll interval is not honored, because the wait is part of
+the iteration.
+
+Step 3 runs only while the claim gate is open. Steps 1 and 2 do not depend
+on the gate (ADR 0007, "Leased work"). The worker records its heartbeat
+once at the start of every iteration, idle ones included.
+
+*Why an iteration stays under the stall threshold.* The stall threshold is
+=akaibu.metadata.lease-seconds=, and it must exceed a whole iteration (ADR
+0007). The fetches of step 5 start together, so together they take at most
+the fetch deadline. Every other step is a bounded number of short
+transactions, pure extraction, or the idle wait, and the fixed 30-second
+allowance of the work bound is the budget for all of them together: steps
+1 through 4, 6, and 7 of a working iteration, or steps 1 through 3 and the
+wait of at most 15 seconds of an idle one. So a healthy iteration takes at
+most the fetch deadline plus 30 seconds, which is the work bound, and
+configuration validation keeps the work bound below
+=akaibu.metadata.lease-seconds= ("Lease and retry policy"). An iteration
+that overruns the allowance, for example one whose write keeps waiting on a
+locked database, is a stall and is handled as one.
+
+*Recovery from the supervisor.* Step 1 is not the only place recovery
+runs. The service's supervisor also runs =recover-expired-metadata-leases=
+on its tick, with the same bound of 100 leases (ADR 0007: recovery must not
+depend on the worker that held the lease). So a stalled worker, or one
+waiting to be restarted, does not delay recovery. The supervisor uses a
+dedicated connection of its own, as ADR 0007 requires of a second recovery
+runner (=akaibu-service-lifecycle-contract.org=). The two callers cannot
+both recover one lease, because each write is conditional on the expired
+token.
 
 Drain follows ADR 0007 ("Shared rules"). Once the claim gate has closed,
-step 2 leases nothing more. When the service drains, the worker stops each
-running fetch, the transport returns =interrupted=, and the worker applies
-MR-09 before it exits. The operation stays nonterminal and reads as
-=pending=. If the process ends before MR-09 commits, the lease expires and
-the next start recovers it: MR-12 while free recoveries remain, and MR-06
-or MR-08 after that.
+step 3 leases nothing more. When the service drains, its drain requests the
+worker's cancellation. The worker stops each running fetch, the transport
+returns =interrupted=, and the worker applies MR-09 before it exits. The
+operation stays nonterminal and reads as =pending=. If the process ends
+before MR-09 commits, the lease expires and the next start recovers it:
+MR-12 while free recoveries remain, and MR-06 or MR-08 after that.
 
-A worker that the supervisor cancels because it stalled, outside a drain,
-does not apply MR-09. Its leases expire into MR-06 or MR-08 ("Lease and
-retry policy").
+A worker that the supervisor cancels because it stalled does not apply
+MR-09, because its drain has not requested the cancellation. This holds
+also between the start of shutdown and the service's drain. Its leases
+expire ("Lease and retry policy", /Stall cancellation/).
 
-The periodic pass of the same worker removes expired terminal operations
-(MR-11) and expired idempotency records (IR-01).
+Step 2, the periodic pass, removes expired terminal operations (MR-11) and
+expired idempotency records (IR-01). A backlog larger than one batch is
+worked off over the following iterations.
 
 The archive backfill follows the same rule: lookup and download run outside a
 transaction, and BM-10 runs in the later write transaction.
@@ -684,9 +821,13 @@ purge.
 
 *Operator commands.* The operator Pinboard import and the archive backfill
 write subject data, so each follows ADR 0012's rules for such commands
-("Operator commands that write subject data"): the full pass before the
-first write, the exclusive lock, not beside =serve=, and the failure
-=operator_lock_held= when the lock is held. After the pass:
+("Operator commands that write subject data"). Before it reads or writes
+anything, the command takes the database lock of ADR 0005 on every database
+that it or reconciliation may write, and it fails with =operator_lock_held=
+when one is held. Then it runs the full pass before its first write.
+=serve= holds the same lock on every participant database for as long as it
+runs (ADR 0005), so neither command can run beside =serve=: the
+application is stopped for the run. After the pass:
 
 - the Pinboard import requires its target subject to be =active= in Koseki
   and otherwise stops with =subject-not-active=; and
@@ -714,8 +855,9 @@ it, because the subject that could read the delta no longer exists.
    neither operation nor bookmark state. This holds for an expired lease that
    recovery has not yet processed.
 5. A refresh failure changes no bookmark revision, delta, enrichment, search
-   document, or fetch validator, and never clears "page published". It sets
-   only the private last refresh disposition.
+   document, or fetch validator, and never clears "page published". It
+   writes only two private facts: the last refresh disposition, and
+   =process-recoveries= back to 0 when a live worker reported the failure.
 6. A successful identical publication completes the operation without changing
    the bookmark revision, =page.fetched_at=, or the search document.
 7. A successful changed publication updates enrichment, search, revision, and
@@ -751,7 +893,7 @@ it, because the subject that could read the delta no longer exists.
     search document, whether it was created by a request, by the public
     import, or by the operator Pinboard import.
 18. The private facts (page published, last refresh disposition, archive
-    disposition, and fetch validators)
+    disposition, fetch validators, and process recoveries)
     never change a bookmark representation, ETag, revision, delta, or search
     document.
 19. Akaibu holds at most one deletion receipt for a subject (ADR 0012).
@@ -768,14 +910,26 @@ it, because the subject that could read the delta no longer exists.
     =page=. Only BM-05 sets it and only BM-11 removes it.
 25. A bookmark with a published page is never an archive candidate, and
     BM-10 never runs for it.
-26. MR-12 never raises =process-recoveries= above
-    =application.worker.max-free-recoveries=. No operation is recovered
-    without charge more than that many times in a row.
+26. MR-12 never raises a bookmark's =process-recoveries= above
+    =application.worker.max-free-recoveries=. The refresh work of one
+    bookmark is not recovered without charge more than that many times in a
+    row, however many operations that work spans.
 27. No refresh is leased after the claim gate closes (ADR 0007).
-28. A worker cancelled for a stall outside a drain changes no operation. Its
-    leases end only by expiry (MR-06, MR-08), by MR-07, or by MR-10.
+28. A worker cancelled for a stall changes no operation, whether or not the
+    application is shutting down. Its leases end only by expiry (MR-06 or
+    MR-08, or MR-12 in a later process), by MR-07, or by MR-10.
 29. The archive backfill publishes nothing for a subject that is not
     =active= in Koseki.
+30. While a refresh of a bookmark whose =process-recoveries= is above 0 is
+    leased, the worker holds no other lease (ADR 0007).
+31. An expired lease is recovered whether or not the worker that held it
+    still runs: the supervisor's tick recovers it too.
+32. Of two concurrent first uses of one idempotency key, one creates the
+    resource and the other gets the same stored response. One bookmark, one
+    import report, or one refresh operation exists for the key.
+33. A replay of =import-bookmarks= is the import report and never a
+    problem, and it processes no record.
+34. MR-09 applies only after the worker's drain has requested cancellation.
 
 * Race outcomes
 
@@ -787,12 +941,17 @@ it, because the subject that could read the delta no longer exists.
 | Delete before refresh completion | BM-07 commits cancellation; the stale completion publishes nothing. |
 | Changed publication before delete | BM-05 advances the revision; a delete carrying the prior ETag fails and may be retried with the current ETag. |
 | Two refresh requests | An idempotency replay returns its prior operation; otherwise one MR-01 succeeds and the other returns =metadata-refresh-already-active=. |
+| Two concurrent first uses of one =Idempotency-Key= with one request | One commits. The other finds the record, at the gate or at the re-check inside its transaction, and gets the same stored response: the same bookmark (=create-bookmark=), the same import report (=import-bookmarks=), or the same operation (=request-metadata-refresh=, not =metadata-refresh-already-active=). One resource exists. |
+| Replay of an import whose later batch failed | The replay is the import report, =incomplete= with the counts of the committed batches. It is not the problem the first request returned, and no record is processed. |
 | Two claims for one due operation | One MR-02 succeeds and receives the only valid lease token. |
 | Lease recovery and late worker completion | MR-06, MR-08, or MR-12 invalidates the old lease; the late completion returns =stale-lease= and has no effect. A completion that arrives after expiry but before recovery also returns =stale-lease=, so the two can never both apply. If the completion commits before expiry, recovery finds no expired lease and does nothing. |
 | Shutdown release and lease recovery | MR-09 needs the token unexpired; recovery needs it expired. At most one guard holds at any instant, and each write is conditional on the token still being in the row. One commits; the other finds its guard false and does nothing. |
-| Recovery after a restart | A lease left by the stopped process belongs to an earlier generation. While =process-recoveries= is below =application.worker.max-free-recoveries=, MR-12 returns it to =retry= with its attempt restored and counts the recovery. At or above that value the expiry is charged: MR-06, or MR-08 at or above the attempt limit. |
-| Work that ends the process every time it runs | Each restart recovers the lease. The first =application.worker.max-free-recoveries= recoveries are free (MR-12). Each later one spends the attempt (MR-06) until MR-08 ends the operation =terminal-failed= with =lease_expired=. |
-| Stall cancellation and the held lease | The cancelled worker exits without a completion. The lease stays in the row until it expires; then MR-06 or MR-08 applies. A completion the cancelled worker submits late is =stale-lease= once the lease has expired. |
+| Recovery after a restart | A lease left by the stopped process belongs to an earlier generation. While the bookmark's =process-recoveries= is below =application.worker.max-free-recoveries=, MR-12 returns it to =retry= with its attempt restored and counts the recovery. At or above that value the expiry is charged: MR-06, or MR-08 at or above the attempt limit. |
+| Work that ends the process every time it runs | Each restart recovers the lease. The first =application.worker.max-free-recoveries= recoveries are free (MR-12). Each later one spends the attempt (MR-06) until MR-08 ends the operation =terminal-failed= with =lease_expired=. From the first recovery on, the refresh is claimed alone (ADR 0007's isolation rule), so the other refreshes are not lost with it again: they complete, and their bookmarks' counts return to 0. A new refresh of the same bookmark gets no free recovery, because the count stays with the bookmark. |
+| Stall cancellation and the held lease | The cancelled worker exits without a completion. The lease stays in the row until it expires; then MR-06 or MR-08 applies in the same process. If the process exits first, the next process recovers the lease as one of an earlier generation: MR-12 while free recoveries remain. A completion the cancelled worker submits late is =stale-lease= once the lease has expired. |
+| Stall cancellation between the start of shutdown and the service's drain | The worker's drain has not requested the cancellation, so MR-09 does not apply and nothing is released. The lease stays held and the next process recovers it (MR-12 while free recoveries remain). |
+| Worker recovery and supervisor recovery of one expired lease | Each write is conditional on the expired token. One applies; the other finds the token gone and does nothing. |
+| Expired lease while the worker is stalled or waiting for a restart | The supervisor's tick recovers it (MR-06, MR-08, or MR-12). Recovery does not wait for the worker. |
 | Drain start and a claim | The claim gate closes when the application starts to shut down (ADR 0007, "Drain and leased work"). A claim that committed before that is released by MR-09 during the service drain; none commits after it. |
 | Lowered attempt limit and a stored attempt above it | A retryable failure takes MR-05 and a charged expiry takes MR-08, because both guard "at or above the limit". No completion or recovery is left without a row. |
 | Background publication and a user write (ETag advance) | BM-05 or BM-10 advances the revision. A =replace-bookmark= or =delete-bookmark= carrying the earlier ETag returns =revision-precondition-failed=. The client reads the bookmark again and retries. |
@@ -801,7 +960,7 @@ it, because the subject that could read the delta no longer exists.
 | Two tag commands with one tag revision | One succeeds; the other returns =revision-precondition-failed=, or =tag-not-found= when the tag was removed. |
 | Archive publication and delete, or a later successful refresh | BM-10 rechecks inside its write transaction. If the bookmark is deleted, or a page is now published, the backfill records =skipped_changed= and publishes nothing. |
 | Failed refresh of a bookmark that has a published page | MR-05 or MR-08 sets the last refresh disposition =failed= and leaves "page published". The bookmark is not an archive candidate, and its next fetch is still conditional. |
-| Two operator commands, or an operator command and =serve= | The second finds the exclusive lock held and fails at once without writing. It does not wait. |
+| Two operator commands, or an operator command and =serve= | The second finds the database lock held (ADR 0005) and fails at once without writing: an operator command with =operator_lock_held=, and =serve= with =database_lock_held=. Neither waits. |
 | Subject purge and a create, replace, delete, import batch, Pinboard import record, tag command, or refresh request | If the write commits first, the purge removes it. If the purge commits first, the request returns =subject-deleted= and writes nothing, a no-op write included. |
 | Subject purge and a worker or backfill completion | If the completion commits first, the purge removes its result. Otherwise the completion finds no operation or finds the receipt; the worker's completion returns =discarded=, and the backfill result is discarded. |
 | Two =purge-subject= calls for one subject | One commits SP-01. The other finds the receipt and returns it (SP-02). One receipt exists. |
@@ -907,8 +1066,8 @@ Outcomes that need a definition:
   its bookmark was deleted (MR-07). =discarded= means the operation row is
   gone (MR-10) or a deletion receipt exists for its subject; Akaibu has no
   third case. =stale-lease= is given only when the operation row exists and
-  is not cancelled. A fetch that a stall cancellation stopped outside a
-  drain has no outcome here: the worker submits no completion for it.
+  is not cancelled. A fetch that a stall cancellation stopped has no
+  outcome here: the worker submits no completion for it.
 - =restored-count=: the number of operations MR-12 returned to =retry=
   without charge. A recovery of an earlier-generation lease that was charged
   is counted in =retry-count= or =terminal-failed-count=.
@@ -936,14 +1095,16 @@ header syntax, public route strings, or Problem Details documents.
 | Page published and last refresh disposition | AKB-META, AKB-ARCH | A failed refresh after a publication leaves the page, "page published", and the validators, sets only the disposition, and the next fetch is conditional |
 | BM-11, MR-10, and SP-01 through SP-04; deletion fence | ADR 0012, ADR 0016 "Subject deletion" | Complete purge, replay returning the stored receipt, one receipt per subject, absent file, pending migration, the deletion-only opening, other subjects untouched, each fence race row with a barrier, and =subject-deleted= before any row lookup for every request transition, BM-04 included |
 | Deletion reconciliation | ADR 0012, ADR 0007 | A database restored from before a purge, a file created after =acknowledged-no-data=, and a subject acknowledged without a receipt are purged at start before any request or worker run; an injected failure fails startup, a failed =list-deletion-receipts= included |
-| Operator commands | ADR 0012, ADR 0005, AKB-IMP, AKB-ARCH | The Pinboard import and the archive backfill run the full pass over every participant first, hold the exclusive lock, and fail at once when it is held or =serve= is running |
+| Operator commands | ADR 0012, ADR 0005, AKB-IMP, AKB-ARCH | The Pinboard import and the archive backfill take the database lock on every database they may write, fail at once with =operator_lock_held= when one is held (=serve= holds them all), and run the full pass over every participant before the first write; a backfill run stops at its candidate limit or its deadline and a later run resumes it |
+| Concurrent first uses of one key; import replay | ADR 0003, ADR 0016 "Import" | With a barrier between the gate and the transaction, two requests with one key create one bookmark, one import report, or one refresh operation, and the loser gets the winner's response, never =live-bookmark-url-conflict= or =metadata-refresh-already-active=; a replay of an import whose second batch failed is the =incomplete= report and processes no record |
+| Request stage parts | ADR 0018, ADR 0003 | For each request transition, a request that fails several stages gets the refusal of the earliest stage: a missing =If-Match= before an invalid body, an invalid body before =bookmark-not-found=, and =bookmark-not-found= before a stale revision |
 | =list-data-subjects= and unknown subjects | ADR 0012, ADR 0002 | Returns every subject that holds a row and no subject that holds only a receipt; startup logs =unknown_subject_data= with a count and no ID; =purge-unknown-subjects= leaves a tombstone, a receipt, and no row |
 | IR-01 and the replay window | ADR 0003, ADR 0016 "Persistence" | A record past the window is removed by the periodic pass and is ignored by the replay gate before removal; a record inside the window is kept |
 | Conditional fetch and =unusable_content= | AKB-META, AKB-FETCH | No conditional request without a published page and stored validators; validators sent only to their own URL; an unsupported media type or unparseable body ends =terminal-failed= with =unusable_content= in the completion call |
 | MR-01 through MR-07 | AKB-META and AKB-FETCH | Pure transition/backoff tests, conditional claim tests, lease recovery, deletion race, and transport cleanup tests |
 | MR-08, MR-09, and MR-11 | AKB-META, AKB-FETCH, Akaibu lifecycle contract | Recovery at and above the attempt limit ends =terminal-failed=; a retryable failure above a lowered limit ends =terminal-failed= (MR-05); a drained fetch returns to =retry= with its attempt restored and =process-recoveries= unchanged; retention removes only terminal rows |
-| MR-12 | AKB-META, ADR 0007 | An expired lease of an earlier process generation with =process-recoveries= below =application.worker.max-free-recoveries= returns to =retry=, due at once, with its attempt restored and the counter incremented, at any attempt count; at or above the key it takes MR-06 or MR-08; a live worker's completion resets the counter; with the key at 0 no recovery is free; an expired lease of the current generation takes MR-06 or MR-08 |
-| Claim gate, heartbeat, and stall | ADR 0007, Akaibu lifecycle contract | No claim commits after the claim gate closes; a heartbeat is recorded on an idle iteration; a worker cancelled for a stall outside a drain leaves its lease held, applies no MR-09, and the lease expires into MR-06 or MR-08 |
+| MR-12 | AKB-META, ADR 0007 | An expired lease of an earlier process generation whose bookmark's =process-recoveries= is below =application.worker.max-free-recoveries= returns to =retry=, due at once, with its attempt restored and the bookmark's counter incremented, at any attempt count; at or above the key it takes MR-06 or MR-08; a live worker's completion resets the counter; the counter survives MR-08 and a new operation of the same bookmark starts with it; a refresh of a bookmark whose counter is above 0 is claimed alone; with the key at 0 no recovery is free; an expired lease of the current generation takes MR-06 or MR-08 |
+| Claim gate, heartbeat, and stall | ADR 0007, Akaibu lifecycle contract | No claim commits after the claim gate closes; a heartbeat is recorded on an idle iteration; an iteration with a full recovery batch, a full periodic-pass batch, and a fetch that runs to its deadline is not reported stalled; a worker cancelled for a stall, outside shutdown or between the start of shutdown and the service's drain, leaves its lease held and applies no MR-09; the lease expires into MR-06 or MR-08 in the same process, and into MR-12 in the next process while free recoveries remain; the supervisor's tick recovers an expired lease while the worker is stalled |
 | Lease and retry policy | ADR 0009, ADR 0016 | Configuration rejects a lease that is not greater than the fetch deadline plus 30 seconds; exact backoff values; an expired, unrecovered token is =stale-lease= |
 | Public refresh operation | ADR 0003, ADR 0016, and AKB-PROJ | Route/OpenAPI parity, ownership, idempotency replay, active conflict, safe representation, and no bookmark-state leakage |
 | Process ownership | ADR 0007 and Akaibu lifecycle contract | Start, readiness, bounded stop, expired-lease recovery, and reconstruction tests |

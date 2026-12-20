@@ -24,7 +24,12 @@ fetch only when it has at least one enabled subscription and either its health
 is =active= and =next-eligible-at= is absent or not later than the scheduler's
 clock, or it was deactivated by the failure threshold and =next-probe-at= is
 not later than the clock. The scheduler finds due sources by scanning at each
-tick (FW-01); nothing depends on work created in advance.
+tick (FW-01), at most 100 new work rows per tick in the due order below;
+nothing depends on work created in advance. A tick begins when a fetch
+finishes or after an idle wait of =shimbun.scheduler.tick-seconds=, so a
+freed fetch slot is claimed for the next due source at once. A source that
+is being collected (=collecting=, SRC-12) has no fetch health and is never
+due.
 
 The functional core computes a plan from a source snapshot, a SH-03 observation,
 validated scheduling configuration, and =now=. The imperative shell persists it
@@ -64,9 +69,11 @@ The failure count, health, eligibility, and probe time are unchanged. The
 process generation is the identifier the application chooses at each start
 (ADR 0007); each lease records it.
 
-The second of these is free only a bounded number of times. Each work item
-counts its consecutive recoveries from an earlier process generation in
-=process-recoveries=. Once that count has reached
+The second of these is free only a bounded number of times. Each source
+counts the consecutive recoveries of its fetch work from an earlier process
+generation in =process-recoveries=. The count is the source's, not the work
+item's, so a later work item for the same source does not start at 0; a
+completion that a live worker reports resets it. Once that count has reached
 =application.worker.max-free-recoveries= (ADR 0007; default 2), an expired
 lease of an earlier process is planned exactly as the =lease-expired= row
 above (FW-04 or FW-12). A fetch that drain releases never changes the count.

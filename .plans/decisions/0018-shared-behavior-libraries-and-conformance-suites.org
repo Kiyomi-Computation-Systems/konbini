@@ -26,6 +26,23 @@ fragments"; the alternative of service-defined tables is listed as
 rejected; a keyed request that succeeds without changing anything stores a
 record, and the idempotency suite asserts its replay (ADR 0003).
 
+Also on 2026-12-20: the request-stage table now gives the whole order of a
+request, from the in-flight limit to the handler, and says which part the
+library's function orders and which part each service operation orders
+inside its own transaction (ADR 0001). The conformance suites export named
+groups of tests, and one table assigns the groups to the services. Each
+suite has an adapter contract: what the service supplies, what the suite
+derives, and what the suite cannot prove. The lease groups are assigned per
+work table. Migration fragments are ordered deltas with a build-time test.
+Koseki's finalization step no longer has a free retry of its own (ADR
+0012). The interface of a library is fixed against its first full consumer.
+
+Also on 2026-12-20: stage 1 may read named members of the body for a
+session-only rule of Koseki, and an unparseable body is then =400=; the
+budgets of the unauthenticated operations are checked after the body is
+parsed and before any other validation; and the lint reads a checked-in
+copy of the assignment table (ADR 0002), not this record.
+
 * Decision
 
 Five behaviors that several services must perform identically move into shared
@@ -39,7 +56,7 @@ against its own adapter.
 | =konbini.lib.leases= | Leased-work decisions | Akaibu, Shimbun; Koseki in part |
 | =konbini.lib.deletion= | Deletion participant: receipt, fence, purge wrapper, listings | Akaibu, Shimbun, Tenki |
 | =konbini.lib.idempotency= | Idempotency record store, replay gate, cleanup | All four |
-| =konbini.lib.http= (existing candidate) | Request stage order and the shared outcome-to-problem mapping | All four |
+| =konbini.lib.http= (existing candidate) | The order of the request stages before the transaction, the rule for the order inside it, and the shared outcome-to-problem mapping | All four |
 | =konbini.lib.fetch= | Outbound fetch safety for untrusted URLs | Akaibu, Shimbun |
 
 No generic job queue, no cache or circuit-breaker library, no service generator,
@@ -82,30 +99,50 @@ process generation, process recoveries, next-due time) and a policy value
 (lease seconds, attempt limit, backoff base and cap, free-recovery limit). It
 exports one decision function for each event in ADR 0007's lease rules:
 
-- claim: is the item due, and what lease does a successful claim produce;
+- claim: is the item due, may it be claimed beside the leases the worker
+  already holds (the isolation rule of ADR 0007 for an item whose
+  =process-recoveries= is above 0), and what lease does a successful claim
+  produce;
 - completion: is the presented token current and unexpired, else =stale-lease=;
 - retryable failure: =retry= with the next-due time, or terminal at or above
   the limit;
 - expiry recovery: free recovery, charged retry, or terminal, from the lease's
-  generation, the current generation and the process-recovery count;
+  generation, the current generation and the =process-recoveries= count;
 - drain release: the released lease, with no attempt spent.
 
 Each function takes the lease, the policy and the current time, and returns the
 outcome and the new lease value with =values=. The caller reads and writes its
 own row inside its own transaction.
 
-The functions are separable. Token validity, expiry classification (free or
-counted) and drain release do not depend on how a consumer counts failures.
-Attempt counting, the limit and backoff are a second group.
+=process-recoveries= is part of the lease value, but ADR 0007 ("Leased
+work") stores it on the durable thing the work is about, not on a work item
+that is replaced. The caller reads it from there and writes it back there.
 
-A service keeps its own work tables. Shimbun's fetch work, where a manual
-operation joins leased work on a shared source, stays Shimbun's; only the lease
-arithmetic is shared.
+The functions form two groups. The conformance suite has one group of tests
+for each (see "Conformance suites").
 
-Koseki's deletion operation uses the first group only. It counts failures per
-participant, not per lease, and its final step is retried without a charge
-(ADR 0012). Those rules stay in Koseki. Akaibu and Shimbun use both groups, so
-the library has two full consumers.
+- /Token, expiry and drain./ Claim, the valid-token check of a completion,
+  the classification of an expired lease as free or charged, and drain
+  release. None of these depends on how a consumer counts failures.
+- /Attempts and backoff./ The retryable failure, the attempt limit, the
+  backoff, and what a charged expiry does to the attempt count.
+
+A service keeps its own work tables, and each work table is a consumer of
+its own:
+
+| Work table | Groups it uses | Failure counting that stays in the service |
+|------------+----------------+--------------------------------------------|
+| Akaibu metadata refresh | Both | None |
+| Shimbun retention work | Both | None |
+| Shimbun fetch work | Token, expiry and drain | A failure charges the source, and the retry is a new work item that the scheduler makes (the variant ADR 0007 names) |
+| Koseki deletion operation | Token, expiry and drain | Failures are counted per participant and for finalization (ADR 0012) |
+
+Shimbun's fetch work, where a manual operation joins leased work on a shared
+source, stays Shimbun's; only the lease arithmetic is shared. Koseki's
+counting rules stay in Koseki. An expired lease is classified by the same
+rule at every step of a deletion operation, finalization included: the
+final step has no free retry of its own (ADR 0012). Akaibu's metadata refresh and Shimbun's
+retention work use both groups, so the library has two full consumers.
 
 ** =konbini.lib.deletion=
 
@@ -123,6 +160,9 @@ The participant side of ADR 0012.
 
 The service supplies two functions: delete one subject's rows, and list the
 subjects that hold rows. Nothing else about deletion is written per service.
+The delete function also removes the subject's idempotency records, by
+calling the per-subject delete that =konbini.lib.idempotency= exports. The
+deletion suite asserts that no such record is left.
 
 Koseki's deletion worker and the startup reconciliation stay in Koseki and the
 application. They call participants through the descriptor, as now.
@@ -131,7 +171,8 @@ Koseki is not a deletion participant and does not consume this library. It
 is the caller of the participant port (ADR 0012). It holds no receipt table
 and supplies no fence stage of its own: a deleted subject has no effective
 credential, so its request fails authentication in stage 1 of the request
-stages below, before any fence could be asked.
+stages below, before any fence could be asked. Koseki has no stages 2 and
+7.
 
 *** The migration fragments and ADR 0001
 
@@ -147,12 +188,24 @@ fragment under ADR 0005 "Library migration fragments".
 - The two tables are defined by the libraries. Each library reads and
   writes its own table and knows its columns.
 - Each table lives in the caller's database. The service includes the
-  fragment's statements in one of its own numbered migrations, so its
-  declared digest covers them (ADR 0005), and the table is part of that
-  service instance's database for backup, restore, and verification.
-  Neither library runs a migration.
-- A change to either table is a new fragment version, applied by a new
-  migration in each consuming service (ADR 0005).
+  fragment's statements in its own numbered migrations, so its declared
+  digests cover them (ADR 0005), and the table is part of that service
+  instance's database for backup, restore, and verification. Neither
+  library runs a migration.
+- A fragment is a series of ordered versions. Version 1 creates the table.
+  Each later version is a delta: it changes the table that the versions
+  before it left. No version restates the whole table, and a published
+  version is never edited (ADR 0005).
+- A consumer includes every published version of a fragment it consumes, in
+  order, each in a numbered migration of its own: two versions are never
+  joined in one migration. A service that starts to consume a library late
+  includes all the versions, one migration after another; it does not
+  begin at the newest.
+- A build-time test fails when a consumer's migration registry lacks a
+  published version of a fragment it consumes, holds the versions out of
+  order, or joins two versions in one migration (ADR 0005, "Library
+  migration fragments"). The test belongs to the library's conformance
+  suite, so every consumer runs it.
 - Neither library knows any table of the service itself. The purge wrapper
   deletes nothing by itself: it calls the service's delete function. The
   subject listing is the service's function. The fence check reads the
@@ -166,59 +219,143 @@ listed under "Negative" below: a change to a fragment is a coordinated
 migration in every consumer.
 
 The other three libraries need no such note. =konbini.lib.leases= has no
-storage. The request-stage function receives the service's stage functions
-and, in the conformance suite, its route manifest; it knows no route by
-itself. =konbini.lib.fetch= has no storage.
+storage. The request-stage function receives the application's and the
+service's stage functions and, in the conformance suite, the service's
+route manifest; it knows no route by itself and opens no transaction. =konbini.lib.fetch= has no storage.
 
 ** =konbini.lib.idempotency=
 
 The record table as a migration fragment, the replay gate (first use, replay of
-the stored response, =idempotency-key-reused=), and the 24-hour cleanup step
-(ADR 0003). The service decides which operations take a key and what the stored
-response is. The library stores a record for every keyed success, a no-op
+the stored response, =idempotency-key-reused=), the same lookup for use
+inside a transaction, the cleanup of expired records, and a delete of all
+records of one subject (ADR 0003 owns the rule, the window included). The
+service decides which operations take a key and what the stored response is.
+The gate runs before the operation (stage 6 below). The operation calls the
+lookup again inside its transaction before it writes (stage 10), so two
+concurrent first uses of one key cannot both store a record. A service's
+purge calls the per-subject delete. The library stores a record for every keyed success, a no-op
 success and a success that returns an existing resource included, and none
 for a refusal. An operation declared read-only, such as a dry run, does not
 pass through the gate at all (ADR 0003).
 
 ** Request stages in =konbini.lib.http=
 
-One function runs a mutating request through fixed stages. A service supplies a
-function for each stage it uses and cannot reorder them.
+A request passes fixed stages in a fixed order. The table gives the whole
+order. Two different things keep it:
 
-| Stage | Where | Refusal |
-|-------+-------+---------|
-| 1. Authentication and authorization (ADR 0004) | Before any service call; see the note on stored state below | =401=, =403= |
-| 2. Deletion fence, entry check (ADR 0012) | Before any other check | =subject-deleted= |
-| 3. Required validator present (ADR 0003) | Request headers only | =428 precondition_required= |
-| 4. Request validation | Request only, no stored state | =validation-failed= |
-| 5. Idempotency gate (ADR 0003) | Before the handler | =idempotency-key-reused=, or the stored response |
-| 6. Deletion fence, second check (ADR 0012) | First step of the transaction of stages 7 and 8, also when the request turns out to write nothing | =subject-deleted= |
-| 7. Revision comparison (ADR 0003) | In the write transaction | =revision-precondition-failed= |
-| 8. Handler | In the write transaction | Service outcomes |
+- /Before the transaction: one function./ =konbini.lib.http= exports one
+  function that runs a request through stages A to 6. The application
+  supplies the functions for stage A, stage B, authentication and stage 3,
+  the same for every service. A service supplies a function or a
+  declaration for each of the other stages it uses. Neither can reorder
+  them. The function ends by calling the service operation.
+- /Inside the transaction: a rule./ The service operation owns its
+  transaction (ADR 0001, "Transaction ownership"). The library opens no
+  transaction and does not wrap the operation's. Stages 7 to 10 are
+  therefore not ordered by the function. They are a rule that every service
+  operation follows, and the request-stages conformance suite checks it by
+  behaviour: it sends requests that two stages would both refuse and
+  asserts which refusal comes back.
 
-Stages 3 and 7 are the two halves of an =If-Match= precondition: its presence
-is checked before validation, and its value is compared with the stored
-revision only inside the transaction that writes.
+| # | Stage | Where | Refusal |
+|---+-------+-------+---------|
+| A | In-flight limit (ADR 0007, ADR 0003) | Application, before authentication | =503 service_unavailable= |
+| B | Request framing: declared size and media type (ADR 0003) | Before the body is read | =413=, =415= |
+| 1 | Authentication and request-only authorization (ADR 0004) | Before any service call | =401=, =403= |
+| 2 | Deletion fence, entry check (ADR 0012) | The first check for an authenticated subject | =subject-deleted= |
+| 3 | Rate limit (ADR 0003) | Keyed by subject | =429 rate_limited= |
+| 4 | Required validator present (ADR 0003) | Request headers only | =428 precondition_required= |
+| 5 | Body parse and request validation | Request only, no stored state | =400 malformed_request=, =validation-failed= |
+| 6 | Idempotency gate (ADR 0003) | Before the operation | The stored response, or =idempotency-key-reused= |
+| 7 | Deletion fence, second check (ADR 0012) | The first step of every read or transaction the operation makes | =subject-deleted= |
+| 8 | Lookup and visibility | In the transaction | =404 not_found= |
+| 9 | Stored-state authorization, then revision comparison (ADR 0003) | In the transaction | =403 forbidden=, =revision-precondition-failed= |
+| 10 | Idempotency re-check, then the handler | In the transaction | The stored response; service outcomes |
 
-/Authorization and stored state./ Stage 1 makes every authorization decision
-that needs only the request context and the request: the permission the
-operation requires, and the kind of principal it requires. An authorization
-decision that needs stored state cannot run in stage 1. It runs in the
-transaction of stages 6 through 8, directly after stage 6, and it answers
-=403 forbidden= before stage 7 and before every guard of the handler. It is
-still authorization, so it belongs to stage 1's refusals and not to the
-handler's outcomes. Koseki's own-subject rule is the one
-case today. An API-token principal that disables its own subject gets
-=forbidden= before the revision is read and before the last-administrator
-guard (KAC-05). One that changes its own login name or removes its own
-=admin= membership gets =forbidden= before the last-administrator guard
-(KAC-03). So such a request never gets =last-admin=, and for KAC-05 never
-learns whether its validator was current.
+The stages apply to a request that matched a route. ADR 0003 ("Method
+errors and unknown paths") owns the answer for one that did not.
 
-/The second fence check./ Stage 6 is the first step of each read or
-transaction that the handler makes, whether or not it writes: a no-op and a
-read inside an operation of several steps check the fence too (ADR 0012). A
-service that has no fence (Koseki) supplies no function for stages 2 and 6.
+/Stage B and the body./ Stage B reads headers only: a declared
+=Content-Length= over the operation's limit is =413=, and a missing or
+wrong media type is =415=. The body itself is read in stage 5, under the
+same limit, and a body that grows past the limit while it is read is =413=
+there (ADR 0003, "Request limits"). So no body is read for a request that
+stages A to 4 refuse, with the one exception named next.
+
+/Request-only authorization./ Stage 1 makes every authorization decision
+that needs only the principal and the request: the permission the operation
+requires, the kind of principal it requires, and any rule about the subject
+the request names. It answers before =428=, =422= and =412=. Every
+session-only refusal of Koseki is of this kind, for KAC-03 and KAC-05
+alike. A request from an API-token principal that would change the
+principal's own state or permissions at all is refused with =403
+forbidden=; so is one that grants =admin= to any subject or re-enables a
+disabled subject (ADR 0014 owns the list). Such a request never learns
+whether its validator was current and never gets =last-admin=.
+
+Some of those refusals are decided by members of the body: whether a
+=permissions= member contains =admin=, or whether a state body names
+=active= (ADR 0014). For an operation that has such a rule, and only for a
+principal the rule can refuse, stage 1 reads the body under the limit of
+stage B and looks for the named members and for nothing else. A body that
+cannot be parsed is =400 malformed_request= at that point. Every other
+defect of the body is left to stage 5, so the =403= still comes before
+=428= and =422=.
+
+/Stored-state authorization./ An authorization decision that needs stored
+state cannot run in stage 1. It runs in stage 9, after the lookup and
+before the revision comparison of the same stage, and answers =403
+forbidden=. It is still authorization and not a handler outcome.
+
+/The rate limit./ Stage 3 runs after the entry fence check. A request that
+stage 1 or stage 2 refuses does not reach the limiter and is not counted,
+and a purged subject gets =401=, never =429= (ADR 0003, "Request limits").
+
+/The two halves of a precondition./ Stages 4 and 9 are the two halves of an
+=If-Match= precondition. Its presence is checked from the headers, before
+the body is parsed. Its value is compared with the stored revision only
+inside the transaction that writes. So =428= comes before =422=, and =422=
+before =412=.
+
+/The second fence check./ Stage 7 is the first step of each read or
+transaction that the operation makes, whether or not it writes: a no-op and
+a read inside an operation of several steps check the fence too (ADR 0012).
+A service that has no fence (Koseki) has no stages 2 and 7.
+
+/The idempotency re-check./ In stage 10 the operation looks for the
+idempotency record again, inside the transaction, before it writes. Of two
+concurrent first uses of one key, one commits; the other finds the record
+and replays the stored response, or gets the service's own already-active
+outcome where the service's model defines one. ADR 0003 ("Idempotency and
+retries") states this rule. Stage 9 runs first: an operation that takes
+both a key and a validator can answer the second request with
+=revision-precondition-failed=, and that client's retry is then replayed
+at stage 6.
+
+/An operation of several transactions./ The order inside the transaction
+holds in each transaction and in each separate read, taken alone. Each one
+starts with stage 7 and then makes the checks of stages 8 to 10 that apply
+to it, in that order. Work between the transactions, such as a provider
+call, runs outside all of them. Stage 10's re-check runs in the transaction
+that writes the idempotency record (ADR 0003 says which one that is).
+
+- Tenki's place-form create is a read, a provider call, and a write. The
+  read and the write each start with the fence check. The write transaction
+  then repeats the checks it depends on (the location limit, the duplicate)
+  and makes the idempotency re-check before it inserts (ADR 0013).
+- Akaibu's import commits the import report first and then one transaction
+  for each batch. The first transaction makes the idempotency re-check and
+  writes the record with the report. Every batch transaction starts with
+  the fence check (ADR 0016).
+
+/Unauthenticated mutating operations./ Sign-in and setup-token redemption
+have no stages 1 to 3 and no stage 7. Stages A and B apply. Their budgets
+are the service's own (ADR 0014). A budget is keyed by what the body names,
+so it is checked inside stage 5: after the body is parsed and before any
+other validation of the request. A body that cannot be parsed, or that
+names no login name or token, is =400 malformed_request= and is not
+counted. They take no idempotency key (ADR 0003), so they have no stage 6
+and no re-check.
 
 The library also owns the mapping of the shared outcome names to the status
 and problem code that their owning records give. The names are:
@@ -245,37 +382,211 @@ configured provider hosts and does not.
 * Conformance suites
 
 Each library defines a secondary system =<library>/conformance=. It exports
-Parachute test definitions that take a service-supplied adapter, not a service
-name. A consuming service's test system must run the suite; a consumer that
-does not is a lint failure.
+named /groups/ of Parachute tests. A group is one exported test definition
+that takes an adapter supplied by the service, not a service name. A
+service's test system creates a group's tests by naming the group and
+passing an adapter, so the groups a service runs, and the adapter of each
+run, can be listed without running a test.
 
-| Suite | Asserts |
-|-------+---------|
-| Leases | Every lease event on the service's real table follows the library's decision, including a lowered limit and an earlier-generation lease |
-| Deletion | No write succeeds for a subject with a receipt; purge is idempotent; a purged subject's request gets =401=; listings are complete |
-| Idempotency | Replay returns the stored response; a keyed no-op success replays its stored response; a reused key with a different request is refused; expired records are removed |
-| Request stages | The fence answers before validation and before precondition checks on every mutating route |
-| Fetch | Every forbidden address class is refused on the first request and after a redirect |
-
+A conformance system may depend on =konbini.lib.sqlite=: the suites create
+a disposable database from the service's migration registry for each test.
 The suites use the project-local property harness where the input space is
-large. They add no dependency.
+large. They add no other dependency.
 
-Which service runs which suite:
+** Groups
 
-| Suite | Koseki | Akaibu | Shimbun | Tenki |
-|-------+--------+--------+---------+-------|
-| Leases | in part | yes | yes | no |
-| Deletion | no | yes | yes | yes |
-| Idempotency | yes | yes | yes | yes |
-| Request stages | yes | yes | yes | yes |
-| Fetch | no | yes | yes | no |
+| Library | Group | Asserts |
+|---------+-------+---------|
+| =konbini.lib.leases= | =lease-token-expiry-drain= | Claim, the isolation rule for an item with =process-recoveries= above 0, completion with a current, a stale, and an expired token, the classification of an expired lease as free or charged, where =process-recoveries= is stored and when it is reset, and drain release, each on the service's real table |
+| =konbini.lib.leases= | =lease-attempts-backoff= | The retryable failure below the limit, at it, and with a stored count above a lowered limit; the backoff; the attempt a charged expiry spends |
+| =konbini.lib.deletion= | =deletion-participant= | The purge removes every row of the subject from every subject-owned table and removes its idempotency records; a replay returns the stored receipt; both listings are complete; after the receipt no write path writes; the receipt fragment's versions are all present and in order |
+| =konbini.lib.idempotency= | =idempotency-gate= | Replay of the stored response; a keyed no-op success replays; a reused key with a different request is refused; a refused request stores nothing; the window boundary; removal of expired records; two concurrent first uses of one key store one record; the record fragment's versions are all present and in order |
+| =konbini.lib.http= | =request-stage-order= | For each adjacent pair of stages that an operation has, the fence stages left out, a request that both would refuse gets the earlier stage's refusal; the shared outcomes map to the library's status and code |
+| =konbini.lib.http= | =request-stage-fence= | The same for the pairs that include stage 2 or stage 7; a receipt that appears between stage 2 and the transaction is found by stage 7 |
+| =konbini.lib.fetch= | =fetch-targets= | Every forbidden address class is refused as the first target, as a redirect target, and as the address actually connected to; the redirect, size, and time limits hold |
 
-Koseki runs the leases suite in part: the first group of decisions only
-(token validity, the classification of an expiry as free or charged, and
-drain release), because it counts failures per participant. Koseki does not
-run the deletion suite, because it is not a participant; its request-stages
-run asserts the order of the stages it supplies, with no fence stage. Tenki
+** Which service runs which group
+
+This table is the assignment. A service's test system runs exactly the
+groups of its rows, each once for every adapter the row names: no row may
+be left out, and no group may be run that the table does not give the
+service. The lint does not parse this record. It reads a checked-in copy
+of the assignment, one entry for each service, group, and adapter (ADR
+0002, "Conformance checks"), and compares it with the runs the service's
+test system creates. The copy must have the same rows as this table; a
+change here is made in both places. The verification plan's rule
+=shared-rule-citation= reads the same copy.
+
+| Service | Group | One run for each of |
+|---------+-------+---------------------|
+| Koseki | =lease-token-expiry-drain= | deletion operation |
+| Koseki | =idempotency-gate= | service |
+| Koseki | =request-stage-order= | service |
+| Akaibu | =lease-token-expiry-drain= | metadata refresh |
+| Akaibu | =lease-attempts-backoff= | metadata refresh |
+| Akaibu | =deletion-participant= | service |
+| Akaibu | =idempotency-gate= | service |
+| Akaibu | =request-stage-order= | service |
+| Akaibu | =request-stage-fence= | service |
+| Akaibu | =fetch-targets= | page fetch |
+| Shimbun | =lease-token-expiry-drain= | fetch work; retention work |
+| Shimbun | =lease-attempts-backoff= | retention work |
+| Shimbun | =deletion-participant= | service |
+| Shimbun | =idempotency-gate= | service |
+| Shimbun | =request-stage-order= | service |
+| Shimbun | =request-stage-fence= | service |
+| Shimbun | =fetch-targets= | feed fetch |
+| Tenki | =deletion-participant= | service |
+| Tenki | =idempotency-gate= | service |
+| Tenki | =request-stage-order= | service |
+| Tenki | =request-stage-fence= | service |
+
+Koseki runs the lease group for token, expiry and drain on its deletion
+operation, and not the group for attempts and backoff, because it counts
+failures per participant and for finalization. It runs the request-stage
+group without the fence stages and the idempotency group. It does not run
+the deletion group: it is not a participant. Shimbun's fetch work runs the
+first lease group only, because a fetch failure charges the source. Tenki
 has no leased work and fetches no URL that a user supplied.
+
+** Adapter contracts
+
+An adapter is the service code a group is run against. Each contract below
+says what the service supplies, what the suite works out for itself, and
+what the suite cannot prove. The suite trusts nothing it can derive: where
+it can read the schema or the route manifest, it does, and a thing the
+service left out is then a failure and not a gap.
+
+*** Leases (one adapter for each work table)
+
+The service supplies:
+
+- its migration registry;
+- a function that creates one due work item and returns its identifier;
+- its own function for each lease event of the groups it runs: claim,
+  complete, fail with a retryable failure, recover expired leases, and
+  drain-release. Each takes a connection, the current time, and the process
+  generation;
+- a function that reads an item's stored lease as the library's lease
+  value, =process-recoveries= included; and
+- the policy value it uses.
+
+The suite derives the events, the times, the process generations, the
+tokens it presents, and the expected outcome and lease, which it computes
+with the library's decision functions.
+
+It cannot prove that every code path that touches the work table goes
+through the supplied functions, that the read function reports the stored
+lease truthfully in a column the suite does not know, or anything about
+what else a transition writes. It forces no race between two workers.
+
+*** Deletion participant
+
+The service supplies:
+
+- its migration registry;
+- its two functions: delete one subject's rows, and list the subjects that
+  hold rows;
+- the name of its subject column;
+- for every table that has no subject column, a declaration: the table
+  holds no subject data, or it is a child of a named subject-owned table;
+- its route manifest (ADR 0008), and for each mutating operation a function
+  that builds a valid request for a given subject; and
+- a list of its worker write functions, each callable for a given subject's
+  work.
+
+The suite derives the subject-owned tables from the schema: every table
+that has the subject column. It fails when a table has neither the column
+nor a declaration. It derives the mutating operations from the route
+manifest and fails when one has no request builder. It then fills every
+subject-owned table for two subjects through those operations and worker
+functions, and fails when one stays empty, because it could not then test
+that table's purge. After the purge of one subject it reads every table
+itself: no row of that subject, no child row without its parent, no
+idempotency record of the subject, the other subject's rows unchanged, the
+subject absent from the data-subject listing and present in the receipt
+listing. With a receipt in place it calls every mutating operation and
+every listed worker write function for the subject and compares a digest
+of every table before and after.
+
+It cannot prove that the list of worker write functions is complete: a
+write path that is neither a route nor on the list is not tested. It cannot
+find subject data in a table that was declared to hold none, or data kept
+outside the database. It sends one valid request per operation, not every
+variant of it.
+
+*** Idempotency
+
+The service supplies:
+
+- its migration registry;
+- its route manifest, and for each operation that declares the
+  =Idempotency-Key= header a function that builds two different valid
+  requests for a given subject; and
+- the function of its named cleanup transition.
+
+The suite derives the keyed operations from the route manifest and fails
+when one has no builder. It controls the clock and both sides of the window
+boundary. For the concurrent case it uses a test-only probe that the
+library's function offers after stage 6: there it runs a second request
+with the same key to completion and then lets the first continue, with no
+thread. The first must replay, or give the already-active outcome that the
+adapter declares for the operation, and one record must exist.
+
+It cannot prove that an operation which should take a key declares one, or
+that the stored response of an operation of several transactions is the
+right one to store. A service whose operation skips the re-check fails the
+concurrent case; an operation that makes the re-check outside its
+transaction can still pass it.
+
+*** Request stages
+
+The service supplies:
+
+- its route manifest;
+- for each mutating operation, a function that builds a valid request for a
+  given subject, and the same request with one named defect: no validator,
+  an invalid body, a target that does not exist, a stale validator, a
+  principal that request-only authorization refuses, and, where the model
+  has one, a state in which the handler refuses; and
+- the service's stage functions, as it passes them to the library.
+
+The suite derives the mutating operations from the route manifest, and from
+each operation's declaration which stages it has: a required =If-Match=, a
+body, an =Idempotency-Key=, an authenticated subject. It fails when a
+builder lacks a defect that the declaration calls for. It replaces the
+application's functions for stage A, stage B, authentication and stage 3
+with its own, so it can make each of them refuse. For the pairs that need
+a receipt or a record to appear between two stages it uses the library's
+probes after stage 2 and after stage 6. The verification plan lists the
+case for each adjacent pair.
+
+One pair cannot be told apart in any state the system reaches. A purge
+removes the subject's idempotency records with the receipt, so a stored
+response and a receipt never exist together, and stages 6 and 7 then give
+the same answer in either order. The suite plants a receipt by hand to pin
+their order and says so.
+
+It cannot prove the order of the application's real functions for stage A,
+stage B, authentication and stage 3; the application's own tests do that
+once. It cannot prove the order of two checks inside the transaction for
+an operation where no request fails both. It tests one request per defect,
+not every invalid request.
+
+*** Fetch
+
+The service supplies its fetch entry point: the function its worker calls
+to fetch one URL, with the name resolver and the transport as arguments.
+
+The suite derives the forbidden address classes from the library's own
+table and presents each one as the first target, as a redirect target, and
+as an address that the resolver returns for a permitted name. It supplies
+the resolver and the transport, so no test touches the network.
+
+It cannot prove that every outbound request of the service goes through
+that entry point, or anything about a real network.
+
+** Descriptor check
 
 The service descriptor (ADR 0002) fails at construction when a deletion
 participant lacks one of its required operations. That check already follows
@@ -310,25 +621,40 @@ record or library that owns the rule. The checklist states no rule itself.
   specific to the service: which rows hold leases, what the purge deletes,
   which operations take a key. The references are one table in a "Shared
   rules" section, in the form the verification plan fixes.
-- The verification plan's layer 0 lint rejects a model that restates one of
-  the listed shared rules instead of citing it, and the plan adds the
-  conformance suites as a layer.
+- The verification plan's layer 0 lint checks that a model cites the owning
+  record of each listed shared rule it uses, in that table. It does not
+  detect a restatement: a model can cite a rule and still repeat it, and
+  only a reader removes the repeated text. The plan adds the conformance
+  suites as a layer.
 - ADR 0002 is amended to permit =<library>/conformance= and to add the new
-  library directories to the layout.
+  library directories to the layout. Its conformance lint requires of each
+  service exactly the runs that "Which service runs which group" assigns.
 
 * Order of work
 
-A library is written with its first consumer and its interface is fixed before
-that consumer is written. The second consumer must use it unchanged; if it
-cannot, the interface is revised in this record before any service-specific
-copy is written.
+The interface of a library is fixed against its first /full/ consumer: the
+first service that uses everything the library exports. The library is
+written with that consumer, and the interface is fixed before the consumer
+is written. The next consumer must use it unchanged; if it cannot, the
+interface is revised in this record before any service-specific copy is
+written.
+
+A consumer in part can be built before the full one. Koseki's deletion
+operation uses one group of =konbini.lib.leases= and is built before
+Akaibu, and Koseki runs the request stages without a fence. Such a consumer
+uses the functions as they then stand and is changed with the library if
+the first full consumer needs a different interface. The first full
+consumers are: Akaibu for =konbini.lib.leases=, =konbini.lib.deletion=,
+=konbini.lib.fetch= and the request stages; Koseki for
+=konbini.lib.idempotency=.
 
 * Consequences
 
 ** Positive
 
 - A shared rule changes in one file and every service follows.
-- A service that departs from a shared rule fails a test.
+- A service that departs from a shared rule fails a test, within the limits
+  each adapter contract states.
 - The models become shorter and can no longer disagree on shared rules.
 
 ** Negative
@@ -340,6 +666,13 @@ copy is written.
   a new fragment version and a new migration in every consuming service,
   made together (ADR 0005 "Library migration fragments").
 - The stage-order function constrains how a service's HTTP facet is written.
+- The order inside the transaction is kept by each operation and not by a
+  function. The suite checks it only where a request can fail two stages.
+- Each service writes and maintains adapters: a request builder for every
+  mutating operation, and the list of its worker write functions. A suite
+  proves nothing about a write path its adapter does not name.
+- A fragment change costs one more migration in every consumer for ever: a
+  new consumer applies every version, not only the newest.
 
 ** Neutral trade-offs
 
@@ -383,8 +716,22 @@ admissible.
    and applied only by the consuming service's own migration (ADR 0005
    "Library migration fragments").
 3. ADR 0002 is amended for =/conformance= and the layout.
-4. The four state models cite shared rules and no longer restate them.
-5. The verification plan lists the conformance suites and the lint rule.
+4. Each of the four state models passes the lint rule
+   =shared-rule-citation= of the verification plan: it has the "Shared
+   rules" table, and every rule it uses names its owning record there. The
+   lint does not check that a model no longer restates a rule.
+5. The verification plan lists the conformance groups, the service each is
+   assigned to, and the lint rule.
+6. The stage table gives one position to every refusal that ADR 0003, ADR
+   0004, ADR 0007 and ADR 0012 define for a request, and ADR 0003 states no
+   other order.
+7. The table "Which service runs which group" names every run, and ADR
+   0002's lint fails a service that creates fewer or more.
+8. Every group has an adapter contract that says what the suite cannot
+   prove.
+9. A consumer whose registry lacks a published fragment version, holds the
+   versions out of order, or joins two versions in one migration fails a
+   build-time test.
 
 * Deferred decisions
 

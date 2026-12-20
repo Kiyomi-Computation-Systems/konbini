@@ -10,8 +10,11 @@
 - It describes the target architecture and the phased migration strategy. It is
   not an implementation plan; each phase will receive a separate plan after its
   governing decisions are recorded in =.plans/decisions/=.
-- ADRs 0001 through 0017 are accepted and govern. This document was revised on
-  2026-12-19 to match them, and revised again the same day after the critical
+- ADRs 0001 through 0018 are accepted and govern. On 2026-12-20 this
+  document was revised for ADR 0018: the shared behavior libraries and their
+  conformance suites are named under "Repository and ASDF shape", "Shared
+  libraries", "Testing strategy", and the phases that build them. This
+  document was revised on 2026-12-19 to match ADRs 0001 through 0017, and revised again the same day after the critical
   review amended the ADRs and the four state models (lifecycle order and
   tables, worker failures, the in-flight request limit, the deletion fence and
   participants, session expiry, sign-in throttling, and the Tenki, Reader, and
@@ -287,6 +290,10 @@ libraries/
   uuidv7/
   tags/
   openapi/
+  leases/
+  deletion/
+  idempotency/
+  fetch/
 
 scripts/
   sbcl-sealed.sh
@@ -294,7 +301,9 @@ scripts/
 ops/
 #+end_example
 
-Every library directory follows the complete =config/= shape. The root
+Every library directory follows the complete =config/= shape. =leases=,
+=deletion=, =idempotency=, =http=, and =fetch= also hold a =conformance/=
+directory for their conformance suite (ADRs 0002 and 0018). The root
 =konbini.product.asd= defines product convenience systems and contains no
 application or domain source.
 
@@ -670,12 +679,24 @@ Shared libraries should remain small and policy-light.
 | =config= | Declaration model, environment adapter, secret references, typed validation (ADR 0009) |
 | =identity= | Request-context values, subject IDs, permission predicates |
 | =json= | Jzon-based encoding/decoding, null/false conventions, pagination envelope |
-| =http= | Clack/Ningle on Hunchentoot: response mechanics, routing helpers, body limits, CORS and request IDs (ADR 0015) |
+| =http= | Clack/Ningle on Hunchentoot: response mechanics, routing helpers, body limits, CORS and request IDs (ADR 0015); the order of the request stages and the shared outcome mapping (ADR 0018) |
 | =logging= | Structured JSON events, context propagation, redaction |
 | =sqlite= | =cl-sqlite= adapter, connection factory, pragmas, pool, transaction wrapper, migration runner, backup adapter (ADR 0005) |
 | =lifecycle= | Lifecycle protocol, state gates, deadlines, reports, coordination primitives (ADR 0007) |
 | =tags= | Pure tag value parsing, normalization, and serialization (ADR 0010) |
 | =openapi= | Fragment parsing, composition, and validation (ADR 0008) |
+| =leases= | Pure leased-work decisions (ADRs 0007 and 0018) |
+| =deletion= | Deletion participant: receipt table fragment, fence check, purge wrapper, listings (ADRs 0012 and 0018) |
+| =idempotency= | Idempotency record table fragment, replay gate, cleanup (ADRs 0003 and 0018) |
+| =fetch= | Outbound fetch safety for a URL that a user supplied (ADR 0018) |
+
+The last four, and the request stages in =http=, are the shared behavior
+libraries of ADR 0018. Each holds one rule that several services must
+follow identically, and each ships a conformance suite that every consuming
+service runs against its own adapter. They share decisions, not storage:
+each service keeps its own tables and its own transactions. ADR 0018 also
+says what stays out: no generic job queue, no cache or circuit-breaker
+library, and no service generator.
 
 The HTTP library does not own Koseki's session records or authorization policy.
 The SQLite library does not own service schemas. The lifecycle library owns no
@@ -740,8 +761,8 @@ share one state vocabulary. The normal path is =:new=, =:constructed=,
 =:preflighting=, =:starting=, =:running=, =:draining=, =:stopping=, and
 =:stopped=; =:failed= is entered when startup fails. The order is always
 construct first, with no side effects, then preflight. ADR 0007 holds one
-complete transition table for the application (APP-01 through APP-16) and one
-for a service (SVC-01 through SVC-17). Stop is valid in every state (for a
+complete transition table for the application (APP-01 through APP-19) and one
+for a service (SVC-01 through SVC-19). Stop is valid in every state (for a
 service, every state after =:new=), and a failure during drain or stop is
 recorded without ending teardown early.
 
@@ -850,6 +871,9 @@ project-local harness described in =state-machine-verification.org=, which also
 defines how all four state models (Koseki, Akaibu, Shimbun, and Tenki), the
 ADR 0007 lifecycle tables, and the deletion fence are verified. That plan is
 still proposed. Its TLA+ layer is an optional aid run by hand, not a CI gate.
+The plan's Layer C is the conformance suites of ADR 0018: each service runs
+the groups that ADR 0018 assigns to it, and =make lint= fails a service
+that runs fewer or more.
 
 ** Characterization
 
@@ -872,6 +896,8 @@ captures behavior we intentionally retain:
 - Migration tests for fresh, current, stale, interrupted, and edited registries.
 - Lifecycle failure-injection tests at each startup and teardown boundary.
 - Service contract tests run against both local and remote adapters.
+- Conformance groups of the shared behavior libraries, run by each
+  consuming service (ADR 0018).
 - Route/OpenAPI bidirectional coverage checks.
 - Full process tests for authentication, routing, databases, workers, and health.
 - Container gates for minimal runtime contents, permissions, readiness, graceful
@@ -881,6 +907,21 @@ captures behavior we intentionally retain:
 
 Each phase gets a detailed plan, tests, and explicit exit criteria before the
 next phase begins.
+
+The shared behavior libraries of ADR 0018 are built in the phase of their
+first consumer, and the interface of each is fixed against its first full
+consumer (ADR 0018, "Order of work"):
+
+| Library | First built in | Interface fixed against |
+|---------+----------------+-------------------------|
+| Request stages in =konbini.lib.http= | Phase 2, with the front door; Koseki uses them in Phase 3 without a fence | Akaibu, Phase 4 |
+| =konbini.lib.idempotency= | Phase 3 | Koseki, Phase 3 |
+| =konbini.lib.leases= | Phase 3, for the deletion operation, which uses one of its two groups | Akaibu, Phase 4 |
+| =konbini.lib.deletion= | Phase 3, so the deletion worker has a real participant to call in tests | Akaibu, Phase 4 |
+| =konbini.lib.fetch= | Phase 4 | Akaibu, Phase 4 |
+
+Tenki (Phase 5) and Shimbun (Phase 6) use the libraries unchanged. If one
+cannot, ADR 0018 is revised before any service-specific copy is written.
 
 ** Phase 0: characterization and decision inventory
 
@@ -920,6 +961,8 @@ business logic.
 Purpose: establish the new API boundary.
 
 - Implement the common middleware and request context.
+- Implement the request-stage function of =konbini.lib.http= and the shared
+  outcome mapping (ADR 0018).
 - Enforce the transport rules of ADR 0014 (trusted proxy addresses, HTTPS
   required below =/api/v1=) and the request limits of ADR 0003.
 - Define and validate the application-owned bindings from stable public mounts
@@ -953,6 +996,10 @@ Purpose: establish the identity boundary needed by every tenant-aware service.
   of this phase.
 - Implement =create-admin=, administrator-created accounts, and password setup
   tokens (ADR 0014).
+- Build =konbini.lib.idempotency= with Koseki as its first full consumer,
+  and the first versions of =konbini.lib.leases= and =konbini.lib.deletion=
+  that the deletion operation and its tests need. Koseki runs the
+  conformance groups ADR 0018 assigns to it.
 - Provision the administrator-named bootstrap subject that legacy imports
   target. No import creates a default, fallback, or inferred account (ADRs 0004
   and 0006).
@@ -973,6 +1020,10 @@ Purpose: migrate the service already closest to the target shape.
 - Replace Akaibu-owned accounts and tokens with Koseki subject IDs. Legacy
   password hashes and API tokens are not imported.
 - Adopt the shared SQLite and lifecycle libraries.
+- Fix the interfaces of =konbini.lib.leases=, =konbini.lib.deletion=,
+  =konbini.lib.fetch=, and the request stages against Akaibu, their first
+  full consumer, and run every conformance group ADR 0018 assigns to
+  Akaibu.
 - Preserve fetcher, pool, migration, archive, search, and shutdown invariants.
 - Import legacy Akaibu data into a fresh database and reconcile every owner.
 - Switch the Akaibu port from remote to local; keep the remote contract tests.
@@ -990,6 +1041,10 @@ Purpose: separate weather behavior from the application shell.
   implementation contract: each slice names its transition IDs and proves its
   guards, effects, and race outcomes.
 - Persist no fetched weather data; the provider cache is in-process (ADR 0013).
+- Use =konbini.lib.deletion=, =konbini.lib.idempotency=, and the request
+  stages unchanged, and run the conformance groups ADR 0018 assigns to
+  Tenki. The cache and the circuit breaker stay in Tenki: they have one
+  consumer.
 - Do not import legacy city data; report every legacy city as skipped
   (ADR 0011).
 - Remove weather stores and clients from the Konbini application system.
@@ -1005,6 +1060,9 @@ Purpose: introduce multi-user subscriptions without duplicating fetched content.
   guards, atomic effects, terminal states, and race outcomes before repository,
   fetch-worker, or retention-worker code is accepted.
 - Implement ADR 0017, the Reader capability contract.
+- Use the five shared behavior libraries unchanged, and run the conformance
+  groups ADR 0018 assigns to Shimbun, with one lease adapter for fetch work
+  and one for retention work.
 - Separate shared and private sources from subject-owned subscriptions.
 - Separate shared articles from per-subject read/starred state.
 - Make organization tags and categories explicitly subject-owned, and keep
@@ -1059,6 +1117,7 @@ The accepted decision records are:
 15. =0015-ci-release-and-sbcl-runtime.org=
 16. =0016-archives-capability-resources-and-api.org=
 17. =0017-reader-capability-resources-and-api.org=
+18. =0018-shared-behavior-libraries-and-conformance-suites.org=
 
 Implementation plans should reference these records rather than silently making
 the same architectural choices again.

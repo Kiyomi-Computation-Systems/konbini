@@ -4,7 +4,8 @@ These are the original project notes. The decisions they led to are recorded in
 =.plans/decisions/=; where these notes and an accepted ADR disagree, the ADR
 wins. Revised on 2026-12-19 to match ADRs 0001 through 0017; each open question
 below now carries its answer. Revised again the same day for the amendments
-that followed the critical review of the state models.
+that followed the critical review of the state models. Revised on 2026-12-20
+for ADR 0018 (the shared behavior libraries under "Libraries").
 
 ** Goals
 - Move to Kiyomi Computation Systems repo and copyright.
@@ -143,6 +144,13 @@ ADR 0002 has the full layout and naming rules.
   - Answered: log4cl, only behind a project-owned logging interface.
 - tags: a shared, pure tag value contract (ADR 0010).
 - openapi: fragment composition and validation (ADR 0008).
+- Shared behavior libraries (ADR 0018). Each holds one rule that several services must follow identically, and each has a conformance suite that every consuming service runs:
+  - leases: pure decisions for leased work (claim, completion, retry, expiry recovery, drain release). Akaibu, Shimbun, and in part Koseki.
+  - deletion: the participant side of account deletion (receipt table, fence check, purge wrapper, listings). Akaibu, Shimbun, Tenki.
+  - idempotency: the idempotency record table, the replay gate, and cleanup. All four services.
+  - http also holds the order of the request stages and the shared outcome mapping. All four services.
+  - fetch: safety rules for fetching a URL a user supplied. Akaibu and Shimbun.
+  - Not shared: a generic job queue, a cache or circuit breaker, a service generator.
 - Question: Shimbun and Akaibu have their own DB request-path SQLite connection pool. Can we standardize this on a common library? (ex: https://github.com/DarrenN/akaibu/blob/main/src/store.lisp, https://github.com/DarrenN/shimbun/blob/main/src/pool.lisp)
   - Also, DB connections should be consistent so we can enforce uniform pragmas across services.
   - Answered: yes. One shared SQLite library on =cl-sqlite= (not DBI or Mito), with fixed pragmas on every connection (ADR 0005).
