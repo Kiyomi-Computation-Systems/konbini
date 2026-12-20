@@ -1,0 +1,42 @@
+#+title: Spike 1: platform facts
+
+* Question
+
+Do SBCL, Hunchentoot, SQLite and =libargon2= behave as ADR 0005, ADR 0007 and
+ADR 0015 assume?
+
+This is spike 1 of =.plans/spike-plan.org=. Its time box is 3 days.
+
+* Plan text that depends on the answer
+
+| Item | Plan text |
+|------+-----------|
+| Hunchentoot limits, persistent connections, timeouts | ADR 0015, "HTTP server" |
+| Shutdown on SIGTERM | ADR 0007, shutdown and drain; ADR 0015, "Shutdown" |
+| A thread blocked in SQLite or Argon2 | ADR 0007, "Cancellation is cooperative"; ADR 0005, readiness probe |
+| SQLite through =cl-sqlite= | ADR 0005, "Connection and transaction contract" and the SQLite release floor |
+| Advisory file lock | ADR 0005, "Database lock" |
+| Standalone binary in the final image | ADR 0015, "Image rules" and "Heap size" |
+| Jzon decimals | ADR 0013, coordinates |
+| Argon2id cost | ADR 0004 parameters; ADR 0012 and ADR 0014 sign-in load |
+| Tail calls | AGENTS.md, "Compiler policy" and "Recursion and iteration" |
+
+* Done when
+
+Each item is marked confirmed, refuted or not determined, with the command
+and output, on amd64 and arm64.
+
+* How it is run
+
+#+begin_example
+scripts/guix-env make spike NAME=platform-facts      # eight probes, in the Guix container
+sh spikes/platform-facts/image/run.sh                # the image, on a host with Docker
+#+end_example
+
+Each probe runs in its own sealed SBCL process and writes
+=out/<probe>.<machine>.txt=. A line that begins =VERDICT= states one fact and
+whether the run confirmed or refuted it. =PROBE=<name>= runs one probe.
+
+The image part cannot run in the Guix container, which has no Docker. It
+builds SBCL in a Debian build stage with =ci/install-sbcl.sh=, the script CI
+uses.

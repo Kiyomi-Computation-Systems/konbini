@@ -8,10 +8,20 @@
 name: CI
 
 # A push to a branch with an open pull request would otherwise run twice.
+# CI is not free here: a change to documents or to a spike's recorded output
+# alone does not start it. Nothing `make check` runs reads those files.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.org'
+      - '**/*.md'
+      - 'spikes/*/out/**'
   pull_request:
+    paths-ignore:
+      - '**/*.org'
+      - '**/*.md'
+      - 'spikes/*/out/**'
 
 permissions:
   contents: read

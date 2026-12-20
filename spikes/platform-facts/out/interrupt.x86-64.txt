@@ -1,0 +1,49 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/interrupt.lisp
+WARNING:
+   bare references to struct types are deprecated. Please use (:POINTER
+                                                               (:STRUCT
+                                                                SQLITE3)) or (:STRUCT
+                                                                              SQLITE3) instead.
+WARNING:
+   bare references to struct types are deprecated. Please use (:POINTER
+                                                               (:STRUCT
+                                                                SQLITE3-STMT)) or (:STRUCT
+                                                                                   SQLITE3-STMT) instead.
+
+== Interrupting blocked foreign calls (SBCL 2.6.4, X86-64)
+
+== SQLite: a 4-second busy wait, uninterrupted
+   no interruption: (:VALUE :BUSY :SECONDS 4.0)
+
+== SQLite: the same wait, with an interruption that only records the time
+   flag at 1.0 s: (:INTERRUPTED-AT 1.0 :INTERRUPTION-RAN-AT 1.0 :THREAD-ENDED
+                   (:RETURNED 4.0) :VALUE :BUSY)
+VERDICT sbcl: an interruption sent to a thread in a SQLite busy wait runs only when the call returns | refuted | the interruption ran 1.0 s in; the wait still lasted 4.0 s and returned :BUSY
+
+== SQLite: the same wait, with the thread terminated
+   terminate-thread at 1.0 s: (:INTERRUPTED-AT 1.0 :INTERRUPTION-RAN-AT NIL
+                               :THREAD-ENDED (:UNWOUND 1.0) :VALUE :NO-VALUE)
+VERDICT sbcl: a thread in a SQLite busy wait cannot be made to exit before the call returns | refuted | the thread unwound 1.0 s in
+   the terminated thread's connection, used from another thread (3 s allowed): :HUNG
+   a write on that connection: :HUNG
+   closing that connection: :HUNG
+   a fresh connection afterwards: 1
+VERDICT sbcl: a connection is still usable after its thread was terminated inside a SQLite call | refuted | read :HUNG, write :HUNG, close :HUNG; one run, in a busy wait only: not evidence that it is safe in general
+
+== Argon2: a long hash, uninterrupted
+   seconds: 2.2
+
+== Argon2: the same hash, with an interruption that only records the time
+   flag at 0.5 s: (:INTERRUPTED-AT 0.5 :INTERRUPTION-RAN-AT 0.5 :THREAD-ENDED
+                   (:RETURNED 2.2) :VALUE :A-PHC-STRING)
+VERDICT sbcl: an interruption sent to a thread in an Argon2 hash runs only when the hash returns | refuted | the interruption ran 0.5 s in; the hash still ended 2.2 s in
+
+== Argon2: the same hash, with the thread terminated
+   terminate-thread at 0.5 s: (:INTERRUPTED-AT 0.5 :INTERRUPTION-RAN-AT NIL
+                               :THREAD-ENDED (:UNWOUND 0.5) :VALUE :NO-VALUE)
+   resident memory growth once everything is quiet, MiB: 63
+   OS threads left over: 0
+VERDICT sbcl: a thread in an Argon2 hash cannot be made to exit before the hash returns | refuted | the thread unwound 0.5 s in
+VERDICT sbcl: terminating a thread inside an Argon2 hash frees the hash's memory | refuted | 63 MiB still resident afterwards
+   a hash afterwards: :OK
+[exit status 0]

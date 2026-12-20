@@ -1,0 +1,81 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/jzon.lisp
+
+== Jzon decimals (SBCL 2.6.4, X86-64)
+
+== What PARSE returns for a coordinate
+   40.712776: (40.712776d0 DOUBLE-FLOAT)
+   -74.005974: (-74.005974d0 DOUBLE-FLOAT)
+   0.1: (0.1d0 DOUBLE-FLOAT)
+   40.7127760: (40.712776d0 DOUBLE-FLOAT)
+   1e2: (100.0d0 DOUBLE-FLOAT)
+   40: (40 (INTEGER 0 4611686018427387903))
+   179.999999: (179.999999d0 DOUBLE-FLOAT)
+   0.30000000000000004: (0.30000000000000004d0 DOUBLE-FLOAT)
+   40.7127761234567890123: (40.71277612345679d0 DOUBLE-FLOAT)
+
+== Does the parsed double keep six fractional digits?
+   microdegree values tried: 200002
+   values that did not survive text -> double -> round: 0
+
+== What the double cannot tell us
+   40.7127760 and 40.712776 parse equal: T
+   4.0712776e1 and 40.712776 parse equal: T
+   40.7127764 (seven digits) parses without complaint: 40.7127764d0
+
+== Can the parser hand over the number's text?
+   exported symbols that mention number, float, decimal or raw: (COM.INUOE.JZON:CLOSE-PARSER
+                                                                 COM.INUOE.JZON:JSON-PARSE-ERROR
+                                                                 COM.INUOE.JZON:JSON-PARSE-LIMIT-ERROR
+                                                                 COM.INUOE.JZON:MAKE-PARSER
+                                                                 COM.INUOE.JZON:PARSE
+                                                                 COM.INUOE.JZON:PARSE-NEXT
+                                                                 COM.INUOE.JZON:PARSE-NEXT-ELEMENT
+                                                                 COM.INUOE.JZON:PARSER
+                                                                 COM.INUOE.JZON:WITH-PARSER)
+   PARSE lambda list: (COM.INUOE.JZON::IN &KEY (COM.INUOE.JZON::MAX-DEPTH 128)
+                       (COM.INUOE.JZON::ALLOW-COMMENTS NIL)
+                       (COM.INUOE.JZON::ALLOW-TRAILING-COMMA NIL)
+                       (COM.INUOE.JZON::ALLOW-MULTIPLE-CONTENT NIL)
+                       (COM.INUOE.JZON::MAX-STRING-LENGTH
+                        (MIN 1048576 (1- ARRAY-DIMENSION-LIMIT)))
+                       (COM.INUOE.JZON::KEY-FN T))
+   PARSE-NEXT events for {"latitude": 40.7127760}: ((:BEGIN-OBJECT NIL)
+                                                    (:OBJECT-KEY "latitude")
+                                                    (:VALUE 40.712776d0)
+                                                    (:END-OBJECT NIL))
+
+== Writing a decimal exactly
+   STRINGIFY of the double 40.712776d0: "40.712776"
+   STRINGIFY of the double 40.5d0: "40.5"
+   STRINGIFY of the double 1d-7: "1.0e-7"
+   STRINGIFY of the rational 40712776/1000000: "40.712776"
+   STRINGIFY of the integer 40712776: "40712776"
+   exported writer symbols: (COM.INUOE.JZON:*WRITER*
+                             COM.INUOE.JZON:CLOSE-WRITER
+                             COM.INUOE.JZON:JSON-RECURSIVE-WRITE-ERROR
+                             COM.INUOE.JZON:JSON-WRITE-ERROR
+                             COM.INUOE.JZON:JSON-WRITE-LIMIT-ERROR
+                             COM.INUOE.JZON:MAKE-WRITER
+                             COM.INUOE.JZON:WITH-WRITER
+                             COM.INUOE.JZON:WITH-WRITER*
+                             COM.INUOE.JZON:WRITE-ARRAY
+                             COM.INUOE.JZON:WRITE-ARRAY*
+                             COM.INUOE.JZON:WRITE-KEY COM.INUOE.JZON:WRITE-KEY*
+                             COM.INUOE.JZON:WRITE-OBJECT
+                             COM.INUOE.JZON:WRITE-OBJECT*
+                             COM.INUOE.JZON:WRITE-PROPERTIES
+                             COM.INUOE.JZON:WRITE-PROPERTIES*
+                             COM.INUOE.JZON:WRITE-PROPERTY*
+                             COM.INUOE.JZON:WRITE-VALUE
+                             COM.INUOE.JZON:WRITE-VALUE*
+                             COM.INUOE.JZON:WRITE-VALUES
+                             COM.INUOE.JZON:WRITE-VALUES* COM.INUOE.JZON:WRITER)
+   our own text for 40500000 microdegrees: "40.500000"
+   our own text for -5 microdegrees: "-0.000005"
+   STRINGIFY of the rational 81/2 (40.500000 degrees): "40.5"
+
+== Verdicts
+VERDICT jzon: a parsed coordinate keeps its value to six fractional digits | confirmed | every sampled microdegree value survives text -> double -> round
+VERDICT jzon: Tenki can read the digits of the number's text (ADR 0013) | refuted | PARSE and PARSE-NEXT return a double; trailing zeros, an exponent form and a seventh digit are not visible afterwards
+VERDICT jzon: a coordinate can be written with exactly six fractional digits (ADR 0013) | refuted | numbers are written in shortest form; the writer has no exported way to emit number text
+[exit status 0]

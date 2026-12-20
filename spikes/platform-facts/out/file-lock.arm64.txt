@@ -1,0 +1,48 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/file-lock.lisp
+
+== Advisory file lock (SBCL 2.6.4, ARM64)
+   filesystem of the scratch directory: "/dev/root      ext4  75085112 40562936  34505792  55% /"
+
+== lockf: two processes
+   holder: "lock: lockf :LOCKED after 0 ms, pid 6529"
+   a second process while the holder lives (line, exit status): ("lock: lockf (:REFUSED 11) after 0 ms, pid 6533"
+                                                                 7)
+   holder's exit status after SIGKILL: 137
+   a process after the holder was killed: ("lock: lockf :LOCKED after 0 ms, pid 6537"
+                                           0)
+   lock file size in bytes: 0
+
+== lockf: a second use inside the holding process
+   this process takes the lock: :LOCKED
+   the same process, a second descriptor, tries again: :LOCKED
+   another process meanwhile: ("lock: lockf (:REFUSED 11) after 0 ms, pid 6541"
+                               7)
+   another process after the second descriptor was closed (the first is still open): ("lock: lockf :LOCKED after 0 ms, pid 6545"
+                                                                                      0)
+
+== flock: two processes
+   holder: "lock: flock :LOCKED after 0 ms, pid 6549"
+   a second process while the holder lives (line, exit status): ("lock: flock (:REFUSED 11) after 0 ms, pid 6553"
+                                                                 7)
+   holder's exit status after SIGKILL: 137
+   a process after the holder was killed: ("lock: flock :LOCKED after 0 ms, pid 6557"
+                                           0)
+   lock file size in bytes: 0
+
+== flock: a second use inside the holding process
+   this process takes the lock: :LOCKED
+   the same process, a second descriptor, tries again: (:REFUSED 11)
+   another process meanwhile: ("lock: flock (:REFUSED 11) after 0 ms, pid 6561"
+                               7)
+   another process after the second descriptor was closed (the first is still open): ("lock: flock (:REFUSED 11) after 1 ms, pid 6565"
+                                                                                      7)
+
+== Verdicts
+VERDICT file lock (lockf): refused to a second process at once | confirmed | lock: lockf (:REFUSED 11) after 0 ms, pid 6533
+VERDICT file lock (lockf): released when the holder is killed with SIGKILL | confirmed | 
+VERDICT file lock (lockf): the holding process keeps it whatever else it does with the file | refuted | a second attempt inside the process gave :LOCKED; after closing that second descriptor, another process took the lock
+VERDICT file lock (flock): refused to a second process at once | confirmed | lock: flock (:REFUSED 11) after 0 ms, pid 6553
+VERDICT file lock (flock): released when the holder is killed with SIGKILL | confirmed | 
+VERDICT file lock (flock): the holding process keeps it whatever else it does with the file | confirmed | a second attempt inside the process gave (:REFUSED 11); after closing that second descriptor, another process was still refused
+VERDICT adr 0005: the lock can be implemented with sb-posix alone | confirmed | sb-posix:lockf gives a POSIX record lock; sb-posix has no flock(2), which this probe reached through sb-alien
+[exit status 0]

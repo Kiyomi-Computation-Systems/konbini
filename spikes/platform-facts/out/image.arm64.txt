@@ -1,0 +1,132 @@
+== The image (aarch64, Docker 28.0.4)
+
+$ docker image inspect konbini-spike-platform-facts --format user {{.Config.User}}, size {{.Size}} bytes
+user 10001:10001, size 154248416 bytes
+[exit status 0]
+
+$ docker run --rm --entrypoint sh konbini-spike-platform-facts -c for tool in sbcl gcc cc make; do command -v $tool || echo "no $tool"; done; ls /app /app/bin; ls /src 2>&1
+no sbcl
+no gcc
+no cc
+no make
+/app:
+bin
+data
+
+/app/bin:
+probe
+ls: cannot access '/src': No such file or directory
+[exit status 2]
+
+== The binary as the non-root user, with the volume at /app/data
+
+$ docker run --rm -v konbini-spike-platform-facts-8428:/app/data konbini-spike-platform-facts facts /app/data
+lisp: SBCL 2.6.4, ARM64
+uid: 10001
+arguments: ("facts" "/app/data")
+dynamic space MiB: 3072
+LANG: C.UTF-8
+default external format: (UTF-8 REPLACEMENT �)
+foreign libraries: libargon2.so.1, libsqlite3.so.0
+sqlite version: 3.46.1
+journal_mode=WAL returns: wal
+rows written to a database on the volume: 1
+argon2id hash: $argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$77UfmnZYT23WpPeUKhovauWm5OxRQv9nTf1dJ+tF5EY
+argon2id milliseconds: 93
+argon2id verify: 0
+[exit status 0]
+
+$ docker run --rm --entrypoint sh konbini-spike-platform-facts -c ldd /app/bin/probe
+	linux-vdso.so.1 (0x0000fff1747ad000)
+	libzstd.so.1 => /lib/aarch64-linux-gnu/libzstd.so.1 (0x0000fff174690000)
+	libm.so.6 => /lib/aarch64-linux-gnu/libm.so.6 (0x0000fff1745e0000)
+	libc.so.6 => /lib/aarch64-linux-gnu/libc.so.6 (0x0000fff174420000)
+	/lib/ld-linux-aarch64.so.1 (0x0000fff174760000)
+[exit status 0]
+
+== Runtime options (ADR 0015, Heap size)
+
+$ docker run --rm -v konbini-spike-platform-facts-8428:/app/data konbini-spike-platform-facts --dynamic-space-size 512 facts /app/data
+lisp: SBCL 2.6.4, ARM64
+uid: 10001
+arguments: ("facts" "/app/data")
+dynamic space MiB: 512
+LANG: C.UTF-8
+default external format: (UTF-8 REPLACEMENT �)
+foreign libraries: libargon2.so.1, libsqlite3.so.0
+sqlite version: 3.46.1
+journal_mode=WAL returns: wal
+rows written to a database on the volume: 2
+argon2id hash: $argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$77UfmnZYT23WpPeUKhovauWm5OxRQv9nTf1dJ+tF5EY
+argon2id milliseconds: 90
+argon2id verify: 0
+[exit status 0]
+
+$ docker run --rm konbini-spike-platform-facts --help
+probe binary's own usage. arguments seen: ("--help")
+[exit status 2]
+
+$ docker run --rm konbini-spike-platform-facts --version
+probe binary's own usage. arguments seen: ("--version")
+[exit status 2]
+
+$ docker run --rm konbini-spike-platform-facts --core /nonexistent facts
+probe binary's own usage. arguments seen: ("--core" "/nonexistent" "facts")
+[exit status 2]
+
+$ docker run --rm konbini-spike-platform-facts --eval (print 1)
+probe binary's own usage. arguments seen: ("--eval" "(print 1)")
+[exit status 2]
+
+$ docker run --rm konbini-spike-platform-facts facts --no-such-directory
+lisp: SBCL 2.6.4, ARM64
+uid: 10001
+arguments: ("facts" "--no-such-directory")
+dynamic space MiB: 3072
+LANG: C.UTF-8
+default external format: (UTF-8 REPLACEMENT �)
+foreign libraries: libargon2.so.1, libsqlite3.so.0
+error: SQLITE-ERROR: Could not open sqlite3 database --no-such-directory/facts.db
+Code CANTOPEN: no message.
+[exit status 70]
+
+== Advisory lock (lockf) across two containers sharing a volume
+
+$ docker logs 5dd6e07b4f503f3dd4e7526609e6f02edc22fe0bdef08f05bd7a4574de309d83
+lock: lockf :LOCKED after 0 ms, pid 1
+[exit status 0]
+
+$ docker run --rm -v konbini-spike-platform-facts-8428:/app/data konbini-spike-platform-facts lock /app/data/probe.db.lockf.lock lockf 0
+lock: lockf (:REFUSED 11) after 0 ms, pid 1
+[exit status 7]
+
+$ docker kill (SIGKILL) the holder
+137
+
+$ docker run --rm -v konbini-spike-platform-facts-8428:/app/data konbini-spike-platform-facts lock /app/data/probe.db.lockf.lock lockf 0
+lock: lockf :LOCKED after 0 ms, pid 1
+[exit status 0]
+
+== Advisory lock (flock) across two containers sharing a volume
+
+$ docker logs 9abac70b7ecb000754dc0172455c0a91c5c65018b5ab3832d0cb388a592cbaec
+lock: flock :LOCKED after 0 ms, pid 1
+[exit status 0]
+
+$ docker run --rm -v konbini-spike-platform-facts-8428:/app/data konbini-spike-platform-facts lock /app/data/probe.db.flock.lock flock 0
+lock: flock (:REFUSED 11) after 0 ms, pid 1
+[exit status 7]
+
+$ docker kill (SIGKILL) the holder
+137
+
+$ docker run --rm -v konbini-spike-platform-facts-8428:/app/data konbini-spike-platform-facts lock /app/data/probe.db.flock.lock flock 0
+lock: flock :LOCKED after 0 ms, pid 1
+[exit status 0]
+
+$ docker run --rm -v konbini-spike-platform-facts-8428:/app/data --entrypoint sh konbini-spike-platform-facts -c ls -ln /app/data
+total 8
+-rw-r--r-- 1 10001 10001 8192 Dec 20 18:22 facts.db
+-rw------- 1 10001 10001    0 Dec 20 18:22 probe.db.flock.lock
+-rw------- 1 10001 10001    0 Dec 20 18:22 probe.db.lockf.lock
+[exit status 0]

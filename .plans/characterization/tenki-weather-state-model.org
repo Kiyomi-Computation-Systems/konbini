@@ -165,16 +165,21 @@ A coordinate is stored as an integer number of *microdegrees* (degrees times
 
 ** Parsing a client coordinate
 
-A client coordinate must be a JSON number written as a plain decimal: an
-optional minus sign, one or more digits, and optionally a point followed by one
-through six digits. The adapter reads the digits of the number's text exactly.
+A client coordinate must be a JSON number. The adapter takes the value the
+JSON library returns, an integer or a double-precision float, and accepts it
+only if that value is a decimal of at most six fractional digits: the
+microdegree integer nearest to the value, divided by 1,000,000 and converted
+to a double, must be the same number (ADR 0013). How the number is written
+does not matter.
 
 | Input | Result |
 |-------+--------|
 | =35.011564=, =35=, =-0.5= | accepted |
 | =-0= or =-0.000000= | accepted as 0 |
-| more than six digits after the point, even trailing zeros (=35.0115640=) | =validation-failed= |
-| exponent form (=3.5e1=) | =validation-failed= |
+| trailing zeros (=35.0115640=) | accepted as 35.011564 |
+| exponent form (=3.5e1=) | accepted as 35 |
+| a seventh significant fractional digit (=35.0115645=) | =validation-failed= |
+| digits beyond a double's precision (=35.01156400000000001=) | accepted as 35.011564 |
 | a JSON string, boolean, or =null= | =validation-failed= |
 | latitude outside -90 through 90, longitude outside -180 through 180 | =validation-failed= |
 
@@ -183,18 +188,20 @@ different stored values.
 
 ** Writing a coordinate
 
-A representation writes a coordinate from the stored integer as a plain decimal
-with exactly six digits after the point, for example =35.011564= and
-=135.000000=. It never uses an exponent or a float suffix. In JSON the
-coordinate is a number token with exactly those characters, not a string and
-not a float that the JSON library formats.
+A representation writes a coordinate from the stored integer as a JSON number
+in the JSON library's shortest form that reads back to the same value, for
+example =35.011564=, =35.5= and =135=. A value smaller than 0.001 in magnitude
+is written with an exponent (=5.0e-6=). It is never a string and never
+carries a Lisp float suffix.
 
 ** Rounding a provider coordinate
 
 A geocoding answer may carry more than six fractional digits, or an exponent.
-Tenki reads it as an exact decimal and rounds it to the nearest microdegree.
-A tie (a value exactly halfway between two microdegrees) rounds *away from
-zero*: 35.0115645 becomes 35.011565 and -35.0115645 becomes -35.011565. A
+Tenki reads it as the JSON library returns it, as a double, and rounds that
+value to the nearest microdegree. A value exactly halfway between two
+microdegrees rounds *away from zero*. A double is rarely exactly halfway: a
+number whose text is a decimal tie, such as 35.0115645, rounds by the double
+nearest to it and can go either way, a difference of one microdegree. A
 rounded value outside the valid range makes the answer an invalid provider
 response.
 
@@ -1175,7 +1182,7 @@ provider, and thread barriers. Serial calls do not prove race behavior.
 
 | Model concern | ADR 0013 section and acceptance criteria | Required implementation proof |
 |---------------+------------------------------------------+-------------------------------|
-| Coordinate rules | "Location resource"; six-digit and no-rounding criteria | Property tests: parse and write round-trip; tie rounding at positive and negative halves; no float in any path |
+| Coordinate rules | "Location resource"; six-digit and no-rounding criteria | Property tests: every microdegree value in range survives write then parse; the acceptance test on values with six and with seven fractional digits; rounding of a provider double at positive and negative values; no float is stored or compared |
 | LOC-01, LOC-04 through LOC-06, LOC-09 | "Creating and replacing", "Uniqueness and limits", "Authorization", "Public API" | Repository transaction, isolation, =ETag=, limit, duplicate, and race tests; a provider fake that fails the test if called |
 | LOC-02, LOC-03, LOC-07, LOC-08 | "Creating and replacing"; place-form criteria | Two-phase tests with a barrier between admit and commit; recheck of limit, uniqueness, revision, and fence |
 | LOC-10, LOC-11 | ADR 0003 idempotency; replay criteria | Replay without geocoding, concurrent same-key creates, reused key, bounded cleanup; a record just under 24 hours old replays and one exactly 24 hours old does not |
@@ -1216,12 +1223,10 @@ Before repository, cache, or provider implementation begins:
 3. The harness supplies a fake wall clock and monotonic clock, a deterministic
    UUIDv7 source, a scriptable fake provider that counts calls, conditional-
    write barriers, and thread barriers for the cache and breaker.
-4. The JSON adapter is shown to deliver a coordinate's exact decimal text on
-   reading, and to write a coordinate as a JSON number with exactly six
-   digits after the point (=135.000000=, never =135.0=, an exponent, or a
-   string). If the JSON library only reads or writes floats, the plan names
-   the project-owned number reader and writer that replace it for these
-   fields.
+4. The JSON adapter is shown to convert every microdegree value in range
+   to a JSON number and back without loss, and to reject a value with a
+   seventh significant fractional digit. Spike 1 observed both with Jzon
+   (=spikes/platform-facts/RESULT.org=).
 5. The review checks every transition's guards, effects, and forbidden effects
    against this document.
 

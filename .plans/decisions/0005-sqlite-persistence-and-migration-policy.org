@@ -29,6 +29,11 @@ and "Operator command lock" states that every operator command that writes
 subject data takes the lock =restore= takes, and that a second command fails
 at once, with the reason =operator_lock_held=.
 
+Amended on 2026-12-20, after spike 1 (=spikes/platform-facts/RESULT.org=): the
+database lock is taken with =flock(2)=, not with =sb-posix:lockf=; and a
+thread inside a SQLite call is described as never interrupted, not as
+unable to be.
+
 Amended on 2026-12-20 for ADR 0018: added "Library migration fragments". A
 library that defines a table (ADR 0001, admission rule 3) supplies its
 statements as a versioned, immutable fragment, and a service applies a
@@ -146,8 +151,17 @@ right to write that database.
 - The lock belongs to the process. Nothing in the lifecycle releases it, and
   a second application runtime constructed in the same process (tests do
   this) uses the lock that its process already holds.
-- It is implemented with SBCL's own POSIX support (=sb-posix=). It adds no
-  dependency.
+- It is taken with =flock(2)=, exclusive and non-blocking, called through
+  SBCL's own foreign-function support (=sb-alien=). It adds no dependency.
+  The lock then belongs to the open file, not to a byte range owned by the
+  process: the process opens the lock file once and keeps that descriptor
+  open until it exits. A second runtime in the same process uses the
+  descriptor already held and does not open the file again; a second open
+  would be refused the lock.
+- =sb-posix:lockf= is not used. Its lock is released when the process
+  closes any descriptor on the lock file, even one that never held the
+  lock, and a second attempt inside the process succeeds silently. Spike 1
+  observed both.
 
 AGENTS.md lets the process keep no local state except each service's
 database and temporary backup destinations. An empty lock file does not
@@ -213,7 +227,7 @@ the factory applies and verifies these settings outside a transaction:
 | =synchronous= | =FULL= | Preserve acknowledged commits across power loss |
 
 A readiness probe is the one caller that lowers =busy_timeout=. A thread inside
-a SQLite call cannot be interrupted (ADR 0007). The probe therefore bounds
+a SQLite call is never interrupted (ADR 0007). The probe therefore bounds
 itself before it starts: it sets the busy timeout of its own probe connection
 to the remaining readiness budget, capped by =database.readiness-timeout-ms=,
 and the wait ends by that timeout. Nothing cancels the call from outside. The

@@ -1,0 +1,38 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/argon2.lisp
+
+== Argon2id cost (SBCL 2.6.4, X86-64)
+   library file: #P"libargon2.so.1"
+   processors online: 18
+   cpu model: "Intel(R) Core(TM) Ultra 5 125H"
+
+== One hash
+   PHC string: "$argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$77UfmnZYT23WpPeUKhovauWm5OxRQv9nTf1dJ+tF5EY"
+   verify, right password (0 is a match): 0
+   verify, wrong password: (-35 "The password does not match the supplied hash")
+VERDICT argon2: libargon2 produces and verifies the PHC string at m=65536, t=3, p=4 | confirmed | 
+
+== Time per hash, one at a time, seven runs
+   hash milliseconds: (65 61 61 64 64 62 61)
+   median: 62
+   verify milliseconds: (63 62 61 68 63)
+
+== Several at once
+   1 at once: (:EACH (69) :WALL 70 :EXTRA-OS-THREADS 4)
+   2 at once: (:EACH (69 76) :WALL 76 :EXTRA-OS-THREADS 8)
+   4 at once: (:EACH (84 94 79 90) :WALL 95 :EXTRA-OS-THREADS 16)
+   8 at once: (:EACH (140 160 114 145 163 152 126 129) :WALL 164
+               :EXTRA-OS-THREADS 30)
+VERDICT argon2: p=4 starts four threads for each hash | confirmed | 4 extra OS threads for one hash, 8 for two
+
+== Memory
+   peak during 1 hash: (:RESET-WORKED T :RSS-BEFORE-KB 51952 :PEAK-KB 116596
+                        :GROWTH-MIB 63)
+   peak during 2 at once: (:RESET-WORKED T :RSS-BEFORE-KB 51268 :PEAK-KB 181580
+                           :GROWTH-MIB 127)
+   peak during 4 at once: (:RESET-WORKED T :RSS-BEFORE-KB 51364 :PEAK-KB 313072
+                           :GROWTH-MIB 256)
+   resident after all hashes, kB (is the memory returned?): 51352
+   Lisp dynamic space in use, MiB: 24
+VERDICT argon2: each hash in progress holds about 64 MiB outside the Lisp heap | confirmed | peak grew 63 MiB for one, 127 for two, 256 for four
+VERDICT argon2: cost of one hash at the ADR 0004 parameters | confirmed | median 62 ms alone; 76 ms each with two at once; 90 ms each with four; 145 ms each with eight (wall 164 ms)
+[exit status 0]

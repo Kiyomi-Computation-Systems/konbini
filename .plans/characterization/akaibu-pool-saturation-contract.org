@@ -128,7 +128,7 @@ follows:
    discard it through the persistence adapter; never check an uncertain
    connection into the request pool.
 
-A thread inside a SQLite call cannot be interrupted (ADR 0007). The store
+A thread inside a SQLite call is never interrupted (ADR 0007). The store
 adapter therefore enforces the probe deadline in advance, not by interruption:
 before the probe it sets the probe connection's busy timeout to the remaining
 readiness deadline, which is shorter than ADR 0005's five-second default, so a

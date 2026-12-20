@@ -1,0 +1,4 @@
+.git
+.guix-env
+.ci
+spikes/platform-facts/out
