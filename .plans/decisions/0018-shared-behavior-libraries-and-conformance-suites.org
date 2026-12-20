@@ -1,0 +1,249 @@
+#+title: ADR 0018: Shared Behavior Libraries and Conformance Suites
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-20
+#+startup: overview
+
+* Status
+
+Proposed on 2026-12-20. Not binding until accepted.
+
+If accepted, this record adds shared libraries under ADR 0001's admission rules
+and ADR 0002's layout. It requires one amendment to ADR 0002 (a =/conformance=
+secondary system for libraries) and changes how the service state models state
+shared rules. It changes no behavior decided by an accepted record.
+
+* Decision
+
+Five behaviors that several services must perform identically move into shared
+libraries. Each library holds the rule once, as pure functions where the rule is
+a decision and as a narrow helper where the rule is a database step. Each
+library also ships a conformance suite that every consuming service must pass
+against its own adapter.
+
+| Library | Holds | Consumers |
+|---------+-------+-----------|
+| =konbini.lib.leases= | Leased-work decisions | Koseki, Akaibu, Shimbun |
+| =konbini.lib.deletion= | Deletion participant: receipt, fence, purge wrapper, listings | Akaibu, Shimbun, Tenki; Koseki as caller |
+| =konbini.lib.idempotency= | Idempotency record store, replay gate, cleanup | All four |
+| =konbini.lib.http= (existing candidate) | Request stage order and the shared outcome-to-problem mapping | All four |
+| =konbini.lib.fetch= | Outbound fetch safety for untrusted URLs | Akaibu, Shimbun |
+
+No generic job queue, no cache or circuit-breaker library, no service generator,
+and no prose service guide are created. A one-page checklist for a new service
+is created; it contains links and no rules.
+
+* Context
+
+The four state models were reviewed three times. Most findings were not wrong
+rules. They were one rule written in four models, three capability records and
+several contracts, with small differences: a lease limit guarded by "equals"
+in one model and "at or above" in another, the deletion fence checked before
+validation in three services and after it in the fourth, drain releasing work
+in one service and cancelling it in another.
+
+Review finds this drift only after it exists. The same drift will appear in
+code unless the rule exists in one place that every service calls, and unless a
+test fails when a service does not follow it.
+
+ADR 0001 admits a shared library only for domain-neutral behavior with at least
+two concrete consumers, and rejects an application core. This record applies
+those rules to the behaviors the reviews showed to be shared.
+
+* Decision drivers
+
+- One statement of each shared rule, in the plans and in the code.
+- A failing check, not a document, when a service departs from a shared rule.
+- Functional core, imperative shell: share decisions, not storage.
+- Each service keeps its own database, tables and migrations (ADR 0005).
+- No library that has one consumer.
+
+* The libraries
+
+** =konbini.lib.leases=
+
+Pure functions only. No database access, no clock, no threads.
+
+The library defines an immutable lease value (state, attempt, token, expiry,
+process generation, process recoveries, next-due time) and a policy value
+(lease seconds, attempt limit, backoff base and cap, free-recovery limit). It
+exports one decision function for each event in ADR 0007's lease rules:
+
+- claim: is the item due, and what lease does a successful claim produce;
+- completion: is the presented token current and unexpired, else =stale-lease=;
+- retryable failure: =retry= with the next-due time, or terminal at or above
+  the limit;
+- expiry recovery: free recovery, charged retry, or terminal, from the lease's
+  generation, the current generation and the process-recovery count;
+- drain release: the released lease, with no attempt spent.
+
+Each function takes the lease, the policy and the current time, and returns the
+outcome and the new lease value with =values=. The caller reads and writes its
+own row inside its own transaction.
+
+A service keeps its own work tables. Shimbun's fetch work, where a manual
+operation joins leased work on a shared source, stays Shimbun's; only the lease
+arithmetic is shared.
+
+** =konbini.lib.deletion=
+
+The participant side of ADR 0012.
+
+- The receipt table definition, supplied as a migration fragment that each
+  participant includes in its own migration set. The table lives in the
+  participant's database and belongs to that service instance.
+- =subject-fenced?=: the fence check, taking the caller's open connection and a
+  subject ID.
+- A purge wrapper that runs the service's own delete function and writes the
+  receipt in one transaction, and returns =purged= or =already-purged=.
+- The receipt and data-subject listings in the form ADR 0002's descriptor
+  expects.
+
+The service supplies two functions: delete one subject's rows, and list the
+subjects that hold rows. Nothing else about deletion is written per service.
+
+Koseki's deletion worker and the startup reconciliation stay in Koseki and the
+application. They call participants through the descriptor, as now.
+
+** =konbini.lib.idempotency=
+
+The record table as a migration fragment, the replay gate (first use, replay of
+the stored response, =idempotency-key-reused=), and the 24-hour cleanup step
+(ADR 0003). The service decides which operations take a key and what the stored
+response is.
+
+** Request stages in =konbini.lib.http=
+
+One function runs a mutating request through fixed stages: authentication,
+deletion fence, validation, precondition, idempotency gate, handler. A service
+supplies a function for each stage it uses and cannot reorder them. The library
+also owns the mapping from the shared outcome names (=validation-failed=,
+=revision-precondition-failed=, =unchanged=, =idempotency-key-reused=,
+=subject-deleted=) to status and problem code. Service-specific outcomes stay in
+the service's HTTP facet.
+
+** =konbini.lib.fetch=
+
+Safety rules for fetching a URL a user supplied: scheme and port rules, address
+validation on every redirect hop and on the address actually connected to,
+redirect count, response size after decompression, and deadlines. The pure
+part decides whether a target is permitted; the shell part performs the
+request. Akaibu's page fetch and Shimbun's feed fetch use it. Tenki calls
+configured provider hosts and does not.
+
+* Conformance suites
+
+Each library defines a secondary system =<library>/conformance=. It exports
+Parachute test definitions that take a service-supplied adapter, not a service
+name. A consuming service's test system must run the suite; a consumer that
+does not is a lint failure.
+
+| Suite | Asserts |
+|-------+---------|
+| Leases | Every lease event on the service's real table follows the library's decision, including a lowered limit and an earlier-generation lease |
+| Deletion | No write succeeds for a subject with a receipt; purge is idempotent; a purged subject's request gets =401=; listings are complete |
+| Idempotency | Replay returns the stored response; a reused key with a different request is refused; old records are removed |
+| Request stages | The fence answers before validation and before precondition checks on every mutating route |
+| Fetch | Every forbidden address class is refused on the first request and after a redirect |
+
+The suites use the project-local property harness where the input space is
+large. They add no dependency.
+
+The service descriptor (ADR 0002) fails at construction when a deletion
+participant lacks one of its required operations. That check already follows
+from ADR 0002; this record requires a test for it.
+
+* What stays out
+
+- *A generic job queue with storage.* It would put shared tables and migrations
+  in every database and would not fit Shimbun's shared-source work.
+- *Cache and circuit breaker.* Tenki is the only consumer. A second consumer
+  must exist before a library is considered.
+- *Worker supervision.* ADR 0007 already gives it to the application.
+- *Retention, login throttling, and every domain state machine.* These are the
+  services.
+- *A service generator.* Four services exist and no fifth is planned. Generated
+  code drifts without anyone seeing it.
+- *A prose guide for new services.* It would restate the decision records and
+  drift as the models did.
+
+* Checklist for a new service
+
+=.plans/new-service-checklist.org= lists what a new service must provide: the
+descriptor entries, the libraries it must call, the conformance suites it must
+run, and the configuration and OpenAPI declarations. Every line links to the
+record or library that owns the rule. The checklist states no rule itself.
+
+* Changes to the plans
+
+- Each state model replaces its restatement of a shared rule (lease handling,
+  fence, participant port, idempotency cleanup, stage order) with a reference
+  to the owning record, and keeps only what is specific to the service: which
+  rows hold leases, what the purge deletes, which operations take a key.
+- The verification plan's layer 0 lint rejects a model that restates one of
+  the listed shared rules instead of citing it, and the plan adds the
+  conformance suites as a layer.
+- ADR 0002 is amended to permit =<library>/conformance= and to add the new
+  library directories to the layout.
+
+* Order of work
+
+A library is written with its first consumer and its interface is fixed before
+that consumer is written. The second consumer must use it unchanged; if it
+cannot, the interface is revised in this record before any service-specific
+copy is written.
+
+* Consequences
+
+** Positive
+
+- A shared rule changes in one file and every service follows.
+- A service that departs from a shared rule fails a test.
+- The models become shorter and can no longer disagree on shared rules.
+
+** Negative
+
+- Five more systems to build, seal and test.
+- A library change now touches every consumer at once.
+- The migration fragments couple each participant's schema to a library
+  version.
+- The stage-order function constrains how a service's HTTP facet is written.
+
+** Neutral trade-offs
+
+- Sharing decisions and not storage leaves each service some repeated
+  transaction code. That is accepted in exchange for services owning their
+  tables.
+
+* Alternatives considered
+
+** Keep the rules in the models and review for drift
+
+Three reviews show that drift returns after each round of edits.
+
+** One shared core system
+
+ADR 0001 rejects an application core.
+
+** Share storage as well as decisions
+
+See "What stays out".
+
+** Conformance suites without libraries
+
+Each service would still write the rule four times. The suites would catch
+differences in outcome, but not the cost of four implementations.
+
+* Acceptance criteria for this decision
+
+1. Each library has at least two named consumers in accepted records.
+2. Each library satisfies every ADR 0001 admission rule; the migration
+   fragments are owned by the caller's service instance.
+3. ADR 0002 is amended for =/conformance= and the layout.
+4. The four state models cite shared rules and no longer restate them.
+5. The verification plan lists the conformance suites and the lint rule.
+
+* Deferred decisions
+
+- Whether the fetch library also serves the archive provider calls in Akaibu.
+- Whether =konbini.lib.leases= should later offer a storage helper, once three
+  consumers exist and their tables can be compared.
