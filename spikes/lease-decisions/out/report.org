@@ -1,0 +1,226 @@
+#+title: Lease decisions: report
+
+Written by =make spike NAME=lease-decisions=. Do not edit.
+
+* Caller akaibu-refresh
+
+| Row | Example | Result |
+|-
+| MR-02 | claim increments the attempt and stores the lease | pass |
+| MR-03 | success completes and resets process-recoveries | pass |
+| MR-04 | retryable failure below the limit backs off | pass |
+| MR-03 | a completion with a stale or an expired token is stale-lease and writes nothing | pass |
+| MR-04 | one attempt below the limit still retries | pass |
+| MR-05 | retryable failure at the limit, and above it, is terminal and resets process-recoveries | pass |
+| MR-05 | a terminal outcome is terminal at any attempt and resets process-recoveries | pass |
+| MR-06 | charged expiry below the limit backs off, attempt and recoveries unchanged | pass |
+| MR-07 | after the owner's cancellation the holder's step is cancelled | pass |
+| MR-08 | charged expiry at the limit is terminal with lease_expired | pass |
+| MR-09 | drain release gives the attempt back and is due at once | pass |
+| MR-12 | free recovery gives the attempt back and raises process-recoveries | pass |
+
+Smoke: all good -> (:SUCCEEDED :SUCCEEDED :SUCCEEDED); all failing -> (:FAILED
+                                                                       :FAILED
+                                                                       :FAILED)
+
+* Caller shimbun-fetch
+
+| Row | Example | Result |
+|-
+| FW-02 | claim increments the attempt, stores the lease, waits for the source's backoff | pass |
+| FW-03 | applied failure completes the item, charges the source, backs off | pass |
+| FW-03 | applied failure at the threshold deactivates the source | pass |
+| FW-03 | applied success completes the item, resets failures and process-recoveries | pass |
+| FW-04 | counted expiry below the threshold: pending again, one failure, backoff on the source | pass |
+| FW-05 | losing the final subscription cancels pending work and invalidates leased work | pass |
+| FW-06 | the holder's acknowledgement discards invalidated work and resets process-recoveries | pass |
+| FW-07 | drain release gives the attempt back, keeps eligible-at, schedule and process-recoveries | pass |
+| FW-09 | an expired lease that cannot be recovered is discarded, before free or charged | pass |
+| FW-12 | counted expiry at the threshold completes the item and deactivates the source | pass |
+| FW-13 | free recovery: pending, attempt given back, process-recoveries up, no failure | pass |
+| FW-01 | the scan makes pending work for a due source with none | pass |
+| FW-04 | a lease that charges failures and has no count is an error, never the attempt | pass |
+
+Smoke: all good -> (:SUCCEEDED :SUCCEEDED :SUCCEEDED); all failing -> (:FAILED
+                                                                       :FAILED
+                                                                       :FAILED)
+
+* Caller shimbun-retention
+
+| Row | Example | Result |
+|-
+| RT-02 | claim leases at the checkpoint and counts the attempt | pass |
+| RT-03 | the first checkpoint keeps the lease and resets process-recoveries | pass |
+| RT-04 | the second checkpoint keeps the lease and resets process-recoveries | pass |
+| RT-05 | the purge completes, clears the token and resets process-recoveries | pass |
+| RT-06 | a write or verification failure below the limit backs off with checkpoint none | pass |
+| RT-07 | a stale or ineligible article is discarded by the holder's next step | pass |
+| RT-08 | a counted expiry below the limit backs off and keeps checkpoint and count | pass |
+| RT-09 | a purge failure below the limit backs off and keeps checkpoint verified | pass |
+| RT-10 | after RT-06 at the limit: failed, process-recoveries reset | pass |
+| RT-10 | after RT-09 at the limit: failed, verified archive kept, process-recoveries reset | pass |
+| RT-10 | after a counted expired lease at the limit: failed, process-recoveries unchanged | pass |
+| RT-11 | drain release gives the attempt back, keeps checkpoint and count, due at once | pass |
+| RT-16 | a free expiry of an earlier process is due at once at any attempt count | pass |
+
+Smoke: all good -> (:SUCCEEDED :SUCCEEDED :SUCCEEDED); all failing -> (:FAILED
+                                                                       :FAILED
+                                                                       :FAILED)
+
+* Caller koseki-deletion
+
+| Row | Example | Result |
+|-
+| DEL-02 | claim increments the attempt, stores the lease, leaves process-recoveries | pass |
+| DEL-02 | the worker holds at most one lease | pass |
+| DEL-03 | acknowledgement settles one participant, renews the lease and zeroes process-recoveries | pass |
+| DEL-04 | a participant's failure below the limit backs off on its count | pass |
+| DEL-04 | a failed finalization is charged to the finalization count | pass |
+| DEL-05 | not-in-build is recorded, the lease and process-recoveries stay | pass |
+| DEL-07 | free recovery: earlier generation, below the free limit | pass |
+| DEL-07 | charged recovery below the limit: the first unsettled participant is charged | pass |
+| DEL-07 | charged recovery at the limit blocks with lease-expired | pass |
+| DEL-07 | expiry with only finalization left is charged to the finalization count | pass |
+| DEL-08 | finalization completes and zeroes process-recoveries | pass |
+| DEL-09 | drain release: retry at once, no failure, process-recoveries unchanged | pass |
+| DEL-10 | a participant's failure at the limit blocks | pass |
+| DEL-10 | a failed finalization at the limit blocks | pass |
+| DEL-06 | resume zeroes the failure counts and keeps the rest | pass |
+| DEL-03 | a stale or expired token cannot acknowledge | pass |
+| DEL-04 | a stale or expired token cannot report a failure | pass |
+| DEL-05 | a stale or expired token cannot record not-in-build, and a settled operation answers after the token check | pass |
+| DEL-09 | a stale or expired token cannot release | pass |
+| DEL-04 | the charged participant's count decides, not the sum or the maximum | pass |
+| DEL-10 | counts (2 2 0): the next failure of the charged participant blocks | pass |
+| DEL-05 | not-in-build moves the next acknowledgement and the charge to the later participants | pass |
+| DEL-02 | an expired lease or one of an earlier generation does not block the claim | pass |
+
+Smoke: all good -> (:SUCCEEDED :SUCCEEDED :SUCCEEDED); all failing -> (:FAILED
+                                                                       :FAILED
+                                                                       :FAILED)
+
+* Misfits
+
+| Caller | Row | Class | Misfit |
+|-
+| akaibu-refresh | MR-02 | adr-0018-text | ADR 0018 says 'Each function takes the lease, the policy and the current time'. No function can: the claim needs the new token and the current process generation; every holder's step needs the presented token; recovery needs the current generation. ADR 0018's own bullets name these inputs. The claim also needs the leases of every other item on the worker's tables, not only 'the leases the worker already holds': step 1 of ADR 0007's claim order ('While a suspect item is due, the worker claims no ordinary item') reads the waiting ones. |
+| akaibu-refresh | MR-02 | decided-outside-library | Step 2 of ADR 0007's claim order ('the one that has been due longest, ties broken by ID') is not decided by the claim function: it admits any due suspect item when nothing is held, and the order in which items are tried is the caller's query. A lease value has no ID, so the tie-break cannot be in the library as ADR 0018 describes it. |
+| akaibu-refresh | MR-07 | decided-outside-library | The owner's cancellation ends a lease without a token, so the caller clears the token itself. The holder's later step must answer 'cancelled', not 'stale-lease': the caller tests its own state before it asks the library, and ADR 0018's completion function knows only 'stale-lease'. |
+| shimbun-fetch | FW-02 | adr-0018-text | The same as akaibu-refresh MR-02: the claim needs inputs beyond the lease, the policy and the time (token, generation, the other leases). |
+| shimbun-fetch | FW-02 | decided-outside-library | FW-02 requires 'eligible-at <= now' and fetch-permitted, whose source part is 'next-eligible-at is absent or <= now'. The library's claim knows one due time, so the adapter computes the item's due time as the later of eligible-at and the source's next-eligible-at. The claim's own guards (enabled subscription, health active, work pending) are the service's. |
+| shimbun-fetch | FW-03, FW-04, FW-12 | adr-0018-text | These rows are written with fail and recover, functions of the 'attempts and backoff' group, which ADR 0018's table does not give fetch work ('Shimbun fetch work | Token, expiry and drain'). They work on the source's failure count, which the adapter puts in a FAILURES slot that ADR 0018's lease value does not have ('state, attempt, token, expiry, generation, process recoveries and next-due time'). |
+| shimbun-fetch | FW-03 | decided-outside-library | FW-03 with SRC-02: 'reset failures'. complete carries the lease's FAILURES through unchanged, because it cannot tell a success (reset) from FW-06 (SRC-05, unchanged). The caller writes 0 itself. After a completion the slot is the service's, not the library's. |
+| shimbun-fetch | FW-12 | model-text | Probes of a deactivated source are left out of this caller, and they would not fit fail or recover: SRC-09 says 'leave the failure count unchanged' where the library counts one, and FW-12 applies to a probe whatever the count where the library compares it with the threshold. Fetch is written on the functions for active sources only. |
+| shimbun-fetch | FW-03 | library-part-unused | fail answers 'retry' with the lease waiting until the next-due time. FW-03 with SRC-03 ends the item ('completed') and retries the source: ADR 0007, 'What differs is only the retry'. The caller takes the counted failure, the guard and the next-due from the returned lease and discards its waiting state. A suite that compares the stored item with the returned lease would see 'completed' against 'waiting'. |
+| shimbun-fetch | FW-03, FW-04 | decided-outside-library | SH-04's delay, 'the local delay is =min(backoff-cap, refresh-interval * 2^n)=', is the library's backoff only when the policy's base is set to twice the refresh interval. That mapping is the adapter's. The Retry-After floor of SH-04 is left out of this caller; with it the service would raise the library's due time, which no function here allows for. |
+| shimbun-fetch | FW-05 | decided-outside-library | FW-05 'leased becomes leased-invalidated, keeping its token and expiry so the holder can acknowledge.' The library knows no such state: the adapter maps it to :leased so that token-valid?, expired? and isolation (a held lease) keep working, and the library would complete or recover it like any leased item. The file tests its own state first (like MR-07) and routes to FW-06 or FW-09. |
+| shimbun-fetch | FW-06 | decided-outside-library | FW-06's guard 'either the state is leased-invalidated, or the FW-03 source-version or enabled-subscription guard fails' is the service's. The token check is the library's complete; its :completed result is turned into 'discarded', and the caller routes before asking, since complete cannot tell a discard from a completion. |
+| shimbun-fetch | FW-07 | library-part-unused | FW-07: 'The work attempt is given back'. release decrements the attempt and sets next-due to now. The item keeps its attempt only as history (FW-04 says 'attempt history kept') and nothing in the model reads it; it is stored and checked only so the example can see it. The returned next-due is discarded: the item stays due by its unchanged eligible-at and the source's unchanged schedule. |
+| shimbun-fetch | FW-07 | model-text | The model has FW-07 on 'leased' only and never says what the holder does at drain with leased-invalidated work. ADR 0007 says drain releases work 'back to its waiting state', which a one-way leased-invalidated state cannot do. This file applies FW-06 (discarded, outcome :discarded) with a valid token, because ADR 0007 puts 'work that was invalidated while it was leased' under discarded. |
+| shimbun-fetch | FW-09 | model-text | FW-09 discards an expired lease of an earlier generation without the free recovery ADR 0007 lines 347-348 prescribe ('Recovery from an earlier generation with process-recoveries below the key: the free recovery above, and process-recoveries rises by one'), and leaves process-recoveries unchanged. expiry-class says :free for it, so the caller must test FW-09 before it asks. |
+| shimbun-fetch | FW-09 | decided-outside-library | FW-09: '=discarded=; invalidate the token'. The library has a function for ending a lease with a valid token (complete) and for recovery (free-recovery), but none for ending an expired lease without recovering it. The file clears the token and expiry itself and leaves process-recoveries unchanged (a live holder did not report). |
+| shimbun-fetch | FW-13 | library-part-unused | FW-13: 'pending, due at once, with eligible-at unchanged'. free-recovery returns next-due = now, which the item cannot store: its due time is eligible-at against the source's schedule. So the claim order's 'due longest' reads the item's old eligible-at, and a freely recovered fetch item sorts before a retention item recovered at the same instant. |
+| shimbun-retention | RT-02 | adr-0018-text | ADR 0018 says 'Each function takes the lease, the policy and the current time'. RT-02 also needs the new token, the current process generation and the leases of every other item on the worker's tables, as in Akaibu's MR-02. |
+| shimbun-retention | RT-02 | library-part-unused | RT-02's own guard "no retention work item is in a lease-held state" is tested after the library's claim said :claimed, and the leased lease it made is then thrown away. The claim function cannot be asked whether it would lease without producing the lease. |
+| shimbun-retention | RT-03 | adr-0018-text | lib/leases.lisp has the CHECKPOINT function the row needs (with no renewal: the expiry is not extended), so the code fits. What must change is ADR 0018's list, which promises "one decision function for each event in ADR 0007's lease rules" and has none for the checkpoint that ADR 0007 names among the holder's steps. |
+| shimbun-retention | RT-04 | adr-0018-text | Same as RT-03: ADR 0018's list has no checkpoint function, and RT-04 is the second checkpoint of one lease. |
+| shimbun-retention | RT-07 | library-part-unused | "in pending or retry the claim (RT-02) makes it instead of leasing". CLAIM returns a leased lease with the attempt incremented and a new token. The caller discards it and writes a discarded item with the attempt of the stored item. The claim function cannot be asked 'would you lease this', so it is called and its result is undone. |
+| shimbun-retention | RT-07 | decided-outside-library | The discarded item at claim time has no token holder, so the caller builds its ended lease itself (state :ended, token and expiry cleared) with REVISE-LEASE, and tests the article's eligibility itself. A holder's discard uses COMPLETE for the token check and the ended lease, although nothing was completed. |
+| shimbun-retention | RT-07 | model-text | In a lease-held state RT-07's guard ("the article no longer matches the pinned revision/digest, or retention-eligible no longer holds") overlaps RT-03, RT-04 and RT-06, whose guards have no eligibility clause ("lease token valid; canonical payload obtained for pinned revision"), and in pending or retry it overlaps RT-02. Only RT-07's prose ("the holder of the valid token makes the transition at its next step"; "the claim (RT-02) makes it instead of leasing") gives it precedence, and the lease outcomes differ. This caller tests RT-07 first. |
+| shimbun-retention | RT-07 | model-text | The row does not say whether a claim-time RT-07 waits for RT-02's guards (due, isolation, no other retention lease). This caller makes it wait, so an ineligible suspect item is discarded only when it could have been leased. It leaves process-recoveries unchanged at a claim-time RT-07 (no live holder) and sets it to 0 at a holder's RT-07, the only reading that fits both the rule text ("the terminal RT-05, RT-07, and RT-10 after RT-06 or RT-09" set it to 0 for a live holder's durable step) and ADR 0007 ("Any durable step that a live lease holder makes on the work sets process-recoveries to 0"). |
+| shimbun-retention | RT-06 | model-text | "attempt count below shimbun.retention.max-attempts" (RT-06, RT-08, RT-09) does not say that the count is read after the claim's increment; the Akaibu model does ("Attempt is the count after MR-02 incremented it"). Two texts fix it: ADR 0017's "shimbun.retention.max-attempts | Claims of one retention work item before it becomes failed | 5", and the backoff rule "60 seconds after the first attempt", which is BACKOFF of attempt 1, the count after the first claim. A holder's step reads the stored count, so this equals the library's AT-LIMIT? (attempt >= limit). |
+| koseki-deletion | DEL-02 | adr-0018-text | ADR 0018 says 'Each function takes the lease, the policy and the current time'. The claim also needs the new token, the process generation and the leases of the other items, as in akaibu-refresh MR-02. |
+| koseki-deletion | DEL-02 | library-part-unused | The one-lease guard is tested after the library's claim said :claimed, and the leased lease is thrown away. DEL-02's guard has no such clause; the model states it as a fact about the worker: 'The worker holds at most one lease at a time'. |
+| koseki-deletion | DEL-03 | adr-0018-text | lib/leases.lisp has the checkpoint that the rule needs; ADR 0018's list has none, although it promises 'one decision function for each event in ADR 0007's lease rules' and ADR 0007 names the checkpoint among the holder's steps. |
+| koseki-deletion | DEL-03 | model-text | The renewal ('renew the lease expiry to =now= plus the lease duration') is a lease rule that ADR 0007 does not have; it comes from ADR 0012 ('each acknowledgement renews the lease'). ADR 0007's argument that a lease 'expires after at most one lease duration' does not hold for a renewed lease: a live holder can keep one for up to (participants + 1) lease durations. |
+| koseki-deletion | DEL-05 | model-text | ADR 0007 lines 353-356: 'Any durable step that a live lease holder makes on the work sets =process-recoveries= to 0'. The model: 'DEL-05, DEL-06, and the drain release (DEL-09) leave it unchanged'. DEL-05 is a durable step of a live holder. This caller follows the model. |
+| koseki-deletion | DEL-05 | adr-0018-text | ADR 0018's list has no bare token check for a holder's step that leaves the lease as it is; lib/leases.lisp has token-valid?. |
+| koseki-deletion | DEL-03, DEL-05 | library-part-unused | checkpoint and the DEL-05 step carry the lease's FAILURES through unchanged, but acknowledging or skipping a participant moves the charge target to the next one, with its own count. The caller ignores the returned FAILURES and reads the new target's count at the next event. DEL-02's reset of not-in-build participants and DEL-06's reset do the same. After these events the slot is the service's, not the library's; a suite that compares it there would fail a correct service. |
+| koseki-deletion | DEL-04, DEL-07, DEL-10 | adr-0018-text | These rows are written with fail and recover, functions of the 'attempts and backoff' group. ADR 0018's table gives Koseki 'Token, expiry and drain' only and says 'Koseki's counting rules stay in Koseki'. The adapter puts the count the next failure goes to (the first unsettled participant's, or finalization's) in a FAILURES slot that ADR 0018's lease value does not have. Which count that is, and DEL-06's reset, stay in Koseki; the increment, the guard and the backoff are the library's. |
+| koseki-deletion | DEL-07 | model-text | A free recovery gives the total attempt count back in the library (free-recovery decrements it). The model never says. DEL-02: 'The total attempt count is information only; no guard reads it.' DEL-07's free case: 'Count no failure, and add one to =process-recoveries=.' ADR 0007: 'A service that charges the attempt count decrements it once, undoing the claim's increment. A service that charges failures counts none.' Koseki charges failures, which reads as no give-back, but nothing says so for the information-only count. The example takes the library's give-back. |
+| koseki-deletion | DEL-09 | model-text | The rule lists no change to the total attempt count; ADR 0018 line 111 says 'drain release: the released lease, with no attempt spent', so the library gives it back and the conformance suite will expect that. The example takes the library's give-back. |
+| koseki-deletion | DEL-06 | decided-outside-library | Resumption writes a waiting lease over an ended one by hand; ADR 0007 has no event that reopens ended work. |
+
+Caller failures: 0
+
+* Properties (300 cases each)
+
+| Property | Result | Counterexample |
+|-
+| 0a a holder's step and a recovery never both apply (5000 cases) | pass | |
+| 0b every expired lease has exactly one recovery (5000 cases) | pass | |
+| 1 bounded retries: akaibu-refresh | pass | |
+| 2 lowered limits: akaibu-refresh | pass | |
+| 3 clean shutdown is free: akaibu-refresh | pass | |
+| (property 3, akaibu-refresh: 754 drain releases applied over the cases) | | |
+| 4 killer ends in free + limit deaths: akaibu-refresh | pass | |
+| 5 innocents succeed, free limit 1 to 3: akaibu-refresh | pass | |
+| 6 suspect work is leased alone and goes first: akaibu-refresh | pass | |
+| 1 bounded retries: shimbun-fetch | pass | |
+| 2 lowered limits: shimbun-fetch | pass | |
+| 3 clean shutdown is free: shimbun-fetch | pass | |
+| (property 3, shimbun-fetch: 754 drain releases applied over the cases) | | |
+| 4 killer ends in free + limit deaths: shimbun-fetch | pass | |
+| 5 innocents succeed, free limit 1 to 3: shimbun-fetch | pass | |
+| 6 suspect work is leased alone and goes first: shimbun-fetch | pass | |
+| 1 bounded retries: shimbun-retention | pass | |
+| 2 lowered limits: shimbun-retention | pass | |
+| 3 clean shutdown is free: shimbun-retention | pass | |
+| (property 3, shimbun-retention: 746 drain releases applied over the cases) | | |
+| 4 killer ends in free + limit deaths: shimbun-retention | pass | |
+| 5 innocents succeed, free limit 1 to 3: shimbun-retention | pass | |
+| 6 suspect work is leased alone and goes first: shimbun-retention | pass | |
+| 1 bounded retries: koseki-deletion | pass | |
+| 2 lowered limits: koseki-deletion | pass | |
+| 3 clean shutdown is free: koseki-deletion | pass | |
+| (property 3, koseki-deletion: 751 drain releases applied over the cases) | | |
+| 4 killer ends in free + limit deaths: koseki-deletion | pass | |
+| 5 innocents succeed, free limit 1 to 3: koseki-deletion | pass | |
+| 6 suspect work is leased alone and goes first: koseki-deletion | pass | |
+| 1 bounded retries: shimbun-fetch + shimbun-retention | pass | |
+| 2 lowered limits: shimbun-fetch + shimbun-retention | pass | |
+| 3 clean shutdown is free: shimbun-fetch + shimbun-retention | pass | |
+| (property 3, shimbun-fetch + shimbun-retention: 835 drain releases applied over the cases) | | |
+| 5 innocents succeed, free limit 1 to 3: shimbun-fetch + shimbun-retention | pass | |
+| 6 suspect work is leased alone and goes first: shimbun-fetch + shimbun-retention | pass | |
+
+Property failures: 0
+
+* Probes (a counterexample is expected)
+
+| Probe | Result | Counterexample |
+|-
+| 5 with free limit 0: akaibu-refresh | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 0 0 0 NIL)= |
+| 5 with a killer that outlives its lease, free limit 1 to 3: akaibu-refresh | COUNTEREXAMPLE | seed 1, case 10, shrunk input =(0 0 0 0 0 NIL)= |
+| 5 with a killer that outlives its lease, free limit 2 to 4: akaibu-refresh | pass | |
+| 3 with every release after the lease expired, recovered by the next process: akaibu-refresh | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(2 0 2 0 0 NIL NIL)= |
+| 3 with the lease expired and recovered before the drain, free limit 1 to 4: akaibu-refresh | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(2 0 2 0 0 NIL NIL)= |
+| 5 with free limit 0: shimbun-fetch | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 0 0 0 NIL)= |
+| 5 with a killer that outlives its lease, free limit 1 to 3: shimbun-fetch | COUNTEREXAMPLE | seed 1, case 10, shrunk input =(0 0 0 0 0 NIL)= |
+| 5 with a killer that outlives its lease, free limit 2 to 4: shimbun-fetch | pass | |
+| 3 with every release after the lease expired, recovered by the next process: shimbun-fetch | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(2 0 2 0 0 NIL NIL)= |
+| 3 with the lease expired and recovered before the drain, free limit 1 to 4: shimbun-fetch | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(2 0 2 0 0 NIL NIL)= |
+| 5 with free limit 0: shimbun-retention | pass | |
+| 5 with a killer that outlives its lease, free limit 1 to 3: shimbun-retention | pass | |
+| 5 with a killer that outlives its lease, free limit 2 to 4: shimbun-retention | pass | |
+| 3 with every release after the lease expired, recovered by the next process: shimbun-retention | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 2 0 0 NIL NIL)= |
+| 3 with the lease expired and recovered before the drain, free limit 1 to 4: shimbun-retention | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 2 0 0 NIL NIL)= |
+| 5 with free limit 0: koseki-deletion | pass | |
+| 5 with a killer that outlives its lease, free limit 1 to 3: koseki-deletion | pass | |
+| 5 with a killer that outlives its lease, free limit 2 to 4: koseki-deletion | pass | |
+| 3 with every release after the lease expired, recovered by the next process: koseki-deletion | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 2 0 0 NIL NIL)= |
+| 3 with the lease expired and recovered before the drain, free limit 1 to 4: koseki-deletion | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 2 0 0 NIL NIL)= |
+| 5 with free limit 0: shimbun-fetch + shimbun-retention | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 0 0 0 NIL)= |
+| 5 with a killer that outlives its lease, free limit 1 to 3: shimbun-fetch + shimbun-retention | COUNTEREXAMPLE | seed 1, case 10, shrunk input =(0 0 0 0 0 NIL)= |
+| 5 with a killer that outlives its lease, free limit 2 to 4: shimbun-fetch + shimbun-retention | pass | |
+| 3 with every release after the lease expired, recovered by the next process: shimbun-fetch + shimbun-retention | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 2 0 1 NIL NIL)= |
+| 3 with the lease expired and recovered before the drain, free limit 1 to 4: shimbun-fetch + shimbun-retention | COUNTEREXAMPLE | seed 1, case 1, shrunk input =(0 0 2 0 1 NIL NIL)= |
+
+* Rows the simulations applied
+
+| Caller | Applied | Never applied by a simulation |
+|-
+| akaibu-refresh | MR-02, MR-03, MR-04, MR-05, MR-06, MR-08, MR-09, MR-12 | MR-07 |
+| shimbun-fetch | FW-02, FW-03, FW-04, FW-07, FW-12, FW-13 | FW-09, FW-06, FW-05 |
+| shimbun-retention | RT-02, RT-03, RT-04, RT-05, RT-06, RT-08, RT-09, RT-10, RT-11, RT-16 | RT-07 |
+| koseki-deletion | DEL-02, DEL-03, DEL-04, DEL-07, DEL-08, DEL-09, DEL-10 | DEL-05 |

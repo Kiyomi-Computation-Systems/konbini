@@ -198,6 +198,10 @@ values.
 Done when: a table of capacity and lease margin against the keys is filed,
 with the key ranges under which a healthy fetch is ever charged a failure.
 
+Also report, for spike 3's held finding (MD-LIF-08 in the failure ledger):
+under which key ranges, and how often, work is still running when its lease
+expires. The decision on what counts as a held lease waits for that number.
+
 Time box: 3 days.
 
 ** 6. Request stages

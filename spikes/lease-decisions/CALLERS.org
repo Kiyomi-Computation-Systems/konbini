@@ -1,0 +1,97 @@
+#+title: Writing a caller
+
+A caller writes one consumer's transition table as code that calls the
+candidate lease functions in =lib/leases.lisp=. The question it answers: can
+this consumer be written on those functions as they are? A caller that
+cannot is the finding, so a caller never changes =lib/=; it records a
+/misfit/ and goes on.
+
+=callers/akaibu-refresh.lisp= is the worked example. Read it first.
+
+* What a caller file holds
+
+One file, =callers/<name>.lisp=, in package =lease-decisions=. Prefix every
+name the file defines with the consumer's own word (=fetch-=, =retention-=,
+=deletion-=), because all callers share the package.
+
+1. *The thing.* One =defstruct= with read-only slots for the durable thing
+   the work is about, with its current work item inside it: the source and
+   its fetch work, the article and its retention work, the deletion
+   operation. The states are the model's own state names. It holds
+   =process-recoveries= where ADR 0007 puts it.
+2. *The adapter.* =thing-lease= turns the stored row into the library's
+   =lease= value, and one function of your own writes a lease back into the
+   thing. Model states map to =:waiting=, =:leased= or =:ended=.
+3. *The events.* Methods on =claim-thing=, =step-thing=, =recover-thing=,
+   =release-thing=, and =tend-thing= where the service makes new work
+   itself. =lib/consumer.lisp= documents each. Every method returns three
+   values: the new thing, an outcome keyword, and the ID of the row it
+   applied (a string such as ="FW-04"=), or =NIL= when no row applies and
+   nothing is written.
+4. *The small facts.* =new-thing=, =thing-kind=, =thing-id=,
+   =thing-outcome=, =thing-charged=, =checkpoints=, =lease-rows=.
+5. *One example for each row* in =lease-rows=, with =define-example=: build
+   the row's source state, apply the event, and =expect= each effect the
+   table states for that row (state, counts, token, due time,
+   =process-recoveries=). An example that only checks the outcome keyword
+   is not enough.
+6. *The misfits*, with =define-misfit=.
+
+* The rule on lease decisions
+
+Every decision about a lease comes from a library function: whether a claim
+is allowed, whether a token is valid, whether an expiry is free or charged,
+what the lease is afterwards. The caller adds what is the service's own: its
+state names, its guards on other data, its failure counts when ADR 0018 says
+they stay in the service, and what else a transition writes.
+
+When a row cannot be written that way, do not bend it and do not change
+=lib/=. Write the row as the model states it, with the missing arithmetic
+done in your file, and record a misfit with its class:
+
+| Class | Use it when |
+|-------+-------------|
+| =:function-must-change= | The row cannot be written unless a function in =lib/leases.lisp= changes. Say which, and what change |
+| =:adr-0018-text= | =lib/leases.lisp= fits the row, but only with something that ADR 0018's description of the library does not have or states differently (for example the checkpoint function) |
+| =:decided-outside-library= | Your file computes a lease field or makes a lease decision that ADR 0018 gives to the library |
+| =:library-part-unused= | The library returns something the row must discard or undo |
+| =:model-text= | The row and ADR 0007 disagree, or the row cannot be read one way. Quote both |
+
+A misfit is a result, not a failure. A caller with none is suspicious: say
+in your report why each row fits.
+
+* What the simulator does with a caller
+
+=lib/sim.lisp= is a worker that claims from every thing in its world. It
+calls only the generic functions. It passes =claim-thing= the other things
+as =:others=; map them through =thing-lease= for the library's =claim=, and
+use them for a guard of the service's own (for example "no other retention
+work is in a lease-held state").
+
+=step-thing= gets =:ok= or =:retryable= from the simulator. =:ok= is the next
+checkpoint when one is left (outcome =:checkpointed=, the lease stays held)
+and the completion otherwise. =thing-lease= is =NIL= for a thing with no
+work item; such a thing says through =thing-next-due= when its service will
+make one, so that the simulator's clock can move there. Add result keywords of your own for rows the
+simulator does not reach, and cover them with examples.
+
+=thing-outcome= is =NIL= while work can still be worked on, =:succeeded=,
+=:failed= when exhausted attempts or failures ended it (also a state an
+administrator could resume), or =:dropped=.
+
+* Running
+
+#+begin_example
+scripts/guix-env sh -c 'CALLER=<name> make spike NAME=lease-decisions'
+#+end_example
+
+It prints the caller's examples, a smoke run (three good things all succeed;
+three always-failing things all fail), and the misfits, and exits 0 only
+when nothing failed.
+
+* Limits
+
+- The simulator has one worker. Two workers of one service, or two
+  services, are not simulated.
+- A caller models only what bears on leases. Publication, parsing, fences,
+  idempotency and audit are left out; say what you left out.
