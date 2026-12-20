@@ -3,7 +3,8 @@
 These are the original project notes. The decisions they led to are recorded in
 =.plans/decisions/=; where these notes and an accepted ADR disagree, the ADR
 wins. Revised on 2026-12-19 to match ADRs 0001 through 0013; each open question
-below now carries its answer.
+below now carries its answer. ADRs 0014 through 0017 were accepted afterward
+and also govern.
 
 ** Goals
 - Move to Kiyomi Computation Systems repo and copyright.

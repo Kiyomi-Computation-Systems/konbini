@@ -17,7 +17,7 @@ fixture with opaque key labels; it does not include a real cursor token.
 | SHB-OFF-03 | =live_insert= | Keyset continuation excludes the already-delivered key. |
 | SHB-OFF-04 | response serializer spy | Offset metadata cannot leak into target page body. |
 
-Expected fixture checksum: =33753d882922352d37c61c074efa1b9dd88de8e29de375a54a11c25210307507=.
+Expected fixture checksum: =ef7c4071f64b0160bc176e8270f5ad5b32260b3c16f085e1cac5490307c31335=.
 
 The target harness must compare route/OpenAPI/query declarations, not merely
 grep one handler; a compatibility alias can exist outside the primary router.

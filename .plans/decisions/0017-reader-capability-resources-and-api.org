@@ -5,7 +5,7 @@
 
 * Status
 
-Proposed on 2026-12-19.
+Accepted on 2026-12-19.
 
 This record is the Reader capability contract. ADR 0006 remains authoritative
 for reader ownership, tenancy, visibility, and retention invariants, and ADR
@@ -959,10 +959,8 @@ already configured the interval and retention period.
   =shimbun-offset-pagination-retirement-contract.org= supply the domain
   operations mapped here.
 - =configuration-inventory.tsv= records the provisional =shimbun.*= keys.
-- The =shimbun-offset-pagination-retirement-v1= fixture lists
-  =limit, cursor, read, starred, tag= as the article parameters and
-  =limit, cursor= for subscriptions. It must be regenerated from the filter
-  table in this record before Phase 6.
+- The =shimbun-offset-pagination-retirement-v1= fixture lists the article and
+  subscription parameters of this record as of 2026-12-19.
 - =shimbun-feed-state-model.org= needs transitions for retention runs and must
   record the operation retention chosen here.
 - ADR 0006 says ADR 0007 defines the administration surface for retention; ADR

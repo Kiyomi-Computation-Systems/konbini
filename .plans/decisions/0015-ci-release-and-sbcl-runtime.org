@@ -5,7 +5,7 @@
 
 * Status
 
-Proposed on 2026-12-19.
+Accepted on 2026-12-19.
 
 This record decides how Konbini is checked, built, and released, on which CPU
 architectures, and how the SBCL runtime is sized and made to fail safely in a

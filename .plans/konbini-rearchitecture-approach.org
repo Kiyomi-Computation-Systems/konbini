@@ -10,7 +10,7 @@
 - It describes the target architecture and the phased migration strategy. It is
   not an implementation plan; each phase will receive a separate plan after its
   governing decisions are recorded in =.plans/decisions/=.
-- ADRs 0001 through 0013 are accepted and govern. This document was revised on
+- ADRs 0001 through 0017 are accepted and govern. This document was revised on
   2026-12-19 to match them. Where it and an accepted ADR disagree, the ADR
   wins.
 

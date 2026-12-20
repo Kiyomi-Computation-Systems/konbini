@@ -5,7 +5,7 @@
 
 * Status
 
-Proposed on 2026-12-19.
+Accepted on 2026-12-19.
 
 This record is the Archives capability contract: the public resource inventory,
 route table, representations, and subject-deletion acknowledgement that ADR

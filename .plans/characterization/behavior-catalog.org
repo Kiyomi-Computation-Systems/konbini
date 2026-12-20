@@ -10,7 +10,7 @@ disposition and a focused proof. There are no =Open= dispositions. A later
 review that discovers a material ownership or product ambiguity adds a
 decision-record question; it does not leave the behavior unclassified.
 
-ADRs 0001 through 0013 are accepted. A later amendment revises the affected row
+ADRs 0001 through 0017 are accepted. A later amendment revises the affected row
 and proof; it does not restore an =Open= disposition.
 
 Amended on 2026-12-19: KO-08 now records that the predecessor creates and
@@ -45,7 +45,7 @@ separates those implementation details from the actual user or operator outcome.
 | =K1= | Phase 00 “Front door, authentication, and CORS” and “Remote seams” |
 | =K2= | Phase 00 “Tenki extraction” and “Retired identity and wire leakage” |
 | =K3= | Phase 00 “Process and image behavior”; operational inventory |
-| =X1= | Phase 00 cross-cutting matrix; ADRs 0001 through 0013 |
+| =X1= | Phase 00 cross-cutting matrix; ADRs 0001 through 0017 |
 
 =A proof= is a watched target contract, migration rehearsal, or absence check. It
 must be made executable in the phase that implements the behavior before the
@@ -306,7 +306,7 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
   configuration, schema, and operational claims in this catalog.
 - =.plans/phase-00-characterization.org= supplies the detailed behavior ledger,
   required failure classes, fixture rules, and source-preservation requirements.
-- ADRs 0001 through 0013 supply the ownership, persistence, identity, lifecycle,
+- ADRs 0001 through 0017 supply the ownership, persistence, identity, lifecycle,
   OpenAPI, configuration, tag, and Tenki constraints applied to each row.
 - Each implementation phase turns the focused proofs of its behaviors into
   deliberately failing then passing contracts. Workstream 3 records fixture, source-test provenance, and watched

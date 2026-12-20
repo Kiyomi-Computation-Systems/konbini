@@ -5,7 +5,7 @@
 
 * Status
 
-Proposed on 2026-12-19.
+Accepted on 2026-12-19.
 
 This record is the Accounts capability contract that ADR 0012 requires before
 Phase 3 implementation. ADR 0004 remains authoritative for credential forms,

@@ -13,7 +13,7 @@ below. The predecessor test suites have been run and recorded in
 =characterization/predecessor-baselines.org=; the database import rehearsals
 have not yet been run. A populated plan is not evidence that Phase 0 is complete.
 
-ADRs 0001 through 0013 are accepted and are working constraints. This plan was
+ADRs 0001 through 0017 are accepted and are working constraints. This plan was
 written while most of them were open, so a "Required decision" or "Design
 dependency" in the ledgers below records the question as it stood; where an
 accepted ADR has since answered it, the ADR governs.
