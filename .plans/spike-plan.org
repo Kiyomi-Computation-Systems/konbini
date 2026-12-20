@@ -11,6 +11,9 @@ amended the same day to permit the toolchain and spikes.
 The freeze below takes effect once the plan changes in progress on the
 approval date are committed.
 
+Amended on 2026-12-20: spike 1 also records tail-call merging, after the
+toolchain work found that a declared return type can cost a tail call.
+
 * Purpose
 
 Four reviews of the plans each found blockers, and each round of fixes added
@@ -106,6 +109,15 @@ Observe and record, in the container, on amd64 and arm64:
 - Jzon: reading and writing decimals exactly, as ADR 0013's coordinates need.
 - Argon2id cost at the ADR 0012 parameters, as time and memory per hash, with
   two at once. This sets the real bound on sign-in load.
+- Tail calls: SBCL merges a call in tail position between separate
+  functions under the development and the production policy, and stops
+  above =debug 2= (AGENTS.md, "Compiler policy"). Also the cases that lose
+  the tail call under every policy: a return type declared on one function
+  of a group but not on the function it calls last, and a call wrapped in
+  =the= (AGENTS.md, "Recursion and iteration"). The toolchain's tests
+  observed all of these with SBCL 2.6.4 under the development policy, on
+  amd64 and, in CI, on arm64. The production policy was observed on amd64
+  only, in a one-off run.
 
 Done when: each item is marked confirmed, refuted or not determined, with the
 command and output.

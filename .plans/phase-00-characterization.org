@@ -1575,27 +1575,27 @@ Phase 0 is complete only when all boxes are checked.
 
 - [ ] Every inventoried behavior is Retain, Redesign, or Retire.
 - [ ] Every Retain row has an executable or rehearsed preservation proof.
-- [ ] Every Redesign row has a target acceptance contract and owner.
+- [X] Every Redesign row has a target acceptance contract and owner.
 - [ ] Every material Retire row has an absence, deletion, or no-import proof.
 - [ ] Selected characterization checks have watched-failure evidence.
-- [ ] Product semantics are separated from legacy HTTP and package mechanisms.
+- [X] Product semantics are separated from legacy HTTP and package mechanisms.
 
 ** Data evidence
 
-- [ ] Every source table and derived index has a target disposition.
-- [ ] Account/subject ownership is decided for all imported rows.
-- [ ] Source-to-target identifier rules are documented.
+- [X] Every source table and derived index has a target disposition.
+- [X] Account/subject ownership is decided for all imported rows.
+- [X] Source-to-target identifier rules are documented.
 - [ ] Synthetic or reviewed sanitized fixtures cover critical data shapes.
 - [ ] Fixture manifests and secret/privacy scans pass.
 - [ ] Dry-run, execution, replay, failure, and rollback rehearsals reconcile.
-- [ ] Active and archive databases are both accounted for.
+- [X] Active and archive databases are both accounted for.
 
 ** Architecture and operations
 
 - [X] ADRs 0001 through 0003 are accepted or amended.
 - [X] Configuration/secret ownership and tenancy/data ownership ADRs are ready.
-- [ ] Local and remote seam behavior is distinguished.
-- [ ] Worker, pool, health, readiness, and shutdown invariants are explicit.
+- [X] Local and remote seam behavior is distinguished.
+- [X] Worker, pool, health, readiness, and shutdown invariants are explicit.
 - [ ] Runtime image, writable path, backup, and migration assumptions are recorded.
 - [ ] Source provenance and license-notice requirements are approved.
 

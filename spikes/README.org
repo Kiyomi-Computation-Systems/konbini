@@ -1,0 +1,55 @@
+#+title: Spikes
+
+A spike is a small, disposable program that answers one written question
+with evidence. =.plans/spike-plan.org= says which questions, in what order,
+and under what rules. This file says only how a spike is laid out and run.
+
+* Layout
+
+Each spike is one directory:
+
+#+begin_example
+spikes/<name>/
+  QUESTION.org   the question, and the plan text that depends on the answer
+  run.lisp       what `make spike NAME=<name>` loads
+  RESULT.org     the question, what was run, what was observed, and which
+                 plan text is confirmed or must change
+#+end_example
+
+=<name>= is lower-case letters, digits and hyphens.
+
+* Running one
+
+#+begin_example
+scripts/guix-env make spike NAME=<name>
+#+end_example
+
+This loads =spikes/<name>/run.lisp= in the sealed SBCL
+(=scripts/sbcl-sealed.sh=) under the development compiler policy. Never
+start =sbcl= directly.
+
+=spikes/= is not in the source registry, so no system outside it can depend
+on a spike. A spike that has its own system definition loads it by path from
+=run.lisp=:
+
+#+begin_src lisp
+(asdf:load-asd (merge-pathnames "my-spike.asd" (uiop:pathname-directory-pathname *load-truename*)))
+(asdf:load-system "my-spike")
+#+end_src
+
+A spike's system name does not begin =konbini.=: those names belong to the
+product.
+
+* Rules
+
+From =AGENTS.md= and the spike plan:
+
+- Spike code is exempt from the test-first rule and from nothing else.
+  =make lint= covers =spikes/=.
+- A spike uses only the libraries in =ocicl.csv=.
+- Spike code is never copied into the product, and nothing outside
+  =spikes/= depends on it.
+- A spike has a time box. When it ends, =RESULT.org= is written with what is
+  known, even if the answer is "not determined".
+- A result that contradicts an accepted decision record is reported and
+  stops the spike. The record is amended by decision, not by the spike.

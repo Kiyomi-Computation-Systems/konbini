@@ -1,0 +1,130 @@
+# Konbini
+#
+# On a Guix host, run targets through the container:
+#   scripts/guix-env make <target>
+# Batch them, since each entry takes seconds:
+#   scripts/guix-env sh -c 'make lint && make test'
+#
+# Every target that starts SBCL goes through scripts/sbcl-sealed.sh
+# (ADR 0002). Nothing here calls sbcl directly.
+
+SBCL ?= sbcl
+export SBCL
+
+# The one SBCL version the project supports (ADR 0015). channels.scm is what
+# pins it in the container; `make doctor` fails if the two disagree.
+SBCL_VERSION := 2.6.4
+
+# The container's ocicl, pinned by tag AND commit. `make ocicl` refuses a tag
+# that has moved. Outside Guix, use your own ocicl of this version: nothing
+# else in this Makefile names .guix-env/.
+OCICL_TAG    := v2.9.0
+OCICL_COMMIT := f5faca8070c5ef04c6eac9b324c060519c5379d0
+OCICL_URL    := https://github.com/ocicl/ocicl
+STATE_DIR    := .guix-env
+OCICL_SRC    := $(STATE_DIR)/src/ocicl-$(OCICL_TAG)
+
+# A sealed, non-interactive SBCL. The wrapper sets the development compiler
+# policy as well as the seal.
+SEALED := scripts/sbcl-sealed.sh
+LISP   := $(SEALED) --non-interactive
+
+# `make test-system SYSTEM=...` and `make spike NAME=...` never paste their
+# value into a recipe: Make would expand it before the shell parsed the
+# line, and a quote in it would end the quoting. The recipes read it from
+# the environment instead, and scripts/checked-name.sh refuses anything
+# that is not a plain name before it is used. It reaches Lisp as a
+# command-line argument, never inside a Lisp form.
+SYSTEM ?=
+NAME   ?=
+export SYSTEM NAME
+
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system lint verify-sealed check-scripts check-test-fails check check-guix check-guix-inside spike
+
+# The name column is as wide as the longest target's name.
+help: ## Show this help message
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_.-]+:.*?## / \
+	  { n++; name[n] = $$1; text[n] = $$2; if (length($$1) > width) width = length($$1) } \
+	  END { format = "  \033[36m%-" width "s\033[0m %s\n"; \
+	        for (i = 1; i <= n; i++) printf format, name[i], text[i]; \
+	        print ""; \
+	        print "  Variables: SYSTEM (test-system), NAME (spike), SBCL (the binary to run)" }' $(MAKEFILE_LIST)
+
+check-help: ## Fail if a .PHONY target has no help text, or a target with help text is not in .PHONY
+	@missing=0; \
+	targets=$$(awk '/^\.PHONY:/ { $$1 = ""; print }' Makefile); \
+	for t in $$targets; do \
+	  grep -qE "^$$t:.*## " Makefile || { \
+	    echo "check-help: target '$$t' has no '## ' description on its own line" >&2; \
+	    missing=1; \
+	  }; \
+	done; \
+	documented=$$(grep -oE '^[a-zA-Z0-9_.-]+:.*## ' Makefile | sed -E 's/:.*//'); \
+	for t in $$documented; do \
+	  case " $$targets " in \
+	    *" $$t "*) ;; \
+	    *) echo "check-help: target '$$t' has a '## ' description but is not in .PHONY" >&2; \
+	       missing=1 ;; \
+	  esac; \
+	done; \
+	exit $$missing
+
+doctor: ## Verify the local tools: SBCL, ocicl, the native libraries and the restored dependencies
+	@SBCL_VERSION=$(SBCL_VERSION) OCICL_TAG=$(OCICL_TAG) sh scripts/doctor.sh
+
+ocicl: ## Build the pinned ocicl from source into .guix-env/bin
+	@set -eu; \
+	if [ ! -d "$(OCICL_SRC)/.git" ]; then \
+	  git clone --quiet --depth 1 --branch $(OCICL_TAG) $(OCICL_URL) "$(OCICL_SRC)"; \
+	fi; \
+	got=$$(git -C "$(OCICL_SRC)" rev-parse HEAD); \
+	if [ "$$got" != "$(OCICL_COMMIT)" ]; then \
+	  echo "ocicl: $(OCICL_TAG) is $$got, pinned $(OCICL_COMMIT). Refusing to build." >&2; \
+	  exit 1; \
+	fi; \
+	cd "$(OCICL_SRC)" && "$(CURDIR)/$(SEALED)" --non-interactive --load setup.lisp </dev/null
+
+deps: ## Restore the Lisp libraries pinned in ocicl.csv into ocicl/
+	@command -v ocicl >/dev/null || { echo "deps: no ocicl on PATH (in the container: make ocicl)" >&2; exit 1; }
+	@ocicl install </dev/null
+
+test: ## Run the product test suite with a concise report
+	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options concise konbini.product </dev/null
+
+test-verbose: ## Run the product test suite with a line for every assertion
+	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options verbose konbini.product </dev/null
+
+test-system: ## Run one system's tests (make test-system SYSTEM=konbini.lib.test-support)
+	@sh scripts/checked-name.sh system "$$SYSTEM"
+	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options concise "$$SYSTEM" </dev/null
+
+lint: check-help ## Fail on any keyword loop in the project's Lisp, and on a Makefile target without help
+	@$(LISP) --load scripts/lint.lisp </dev/null
+
+verify-sealed: ## Prove SBCL starts sealed and every dependency resolves inside the allowed roots
+	@sh scripts/tests/sbcl-sealed-test.sh
+	@$(LISP) --load scripts/verify-sealed.lisp </dev/null
+
+check-scripts: ## Run the tests of the shell scripts that need no SBCL
+	@sh scripts/tests/guix-env-launcher.sh
+	@sh scripts/tests/doctor-test.sh
+	@sh scripts/tests/checked-name-test.sh
+
+check-test-fails: ## Prove the test commands can fail: a failing fixture must fail them, by name
+	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
+
+check: lint check-scripts test check-test-fails verify-sealed ## Run every gate required before a commit
+	@echo "check: ALL GATES PASSED"
+
+check-guix: ## Test scripts/guix-env on the host, then run the checks inside the container
+	@sh scripts/tests/guix-env-launcher.sh
+	@scripts/guix-env make check-guix-inside
+
+check-guix-inside: ## (inside the container) Assert the pinned toolchain and isolation
+	@SBCL_VERSION=$(SBCL_VERSION) OCICL_TAG=$(OCICL_TAG) sh scripts/guix-env-selftest
+
+spike: ## Run one spike (make spike NAME=platform-facts): loads spikes/NAME/run.lisp
+	@sh scripts/checked-name.sh spike "$$NAME"
+	@[ -f "spikes/$$NAME/run.lisp" ] || { \
+	  printf 'spike: no spikes/%s/run.lisp\n' "$$NAME" >&2; exit 2; }
+	@$(LISP) --load "spikes/$$NAME/run.lisp" </dev/null

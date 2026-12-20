@@ -1,0 +1,8 @@
+# Guix container state: ocicl binary, XDG dirs, fasl cache
+/.guix-env/
+# Systems ocicl installs; ocicl.csv is the committed lockfile
+/ocicl/
+*.fasl
+/build/
+# The SBCL that ci/install-sbcl.sh builds on a CI runner
+/.ci/
