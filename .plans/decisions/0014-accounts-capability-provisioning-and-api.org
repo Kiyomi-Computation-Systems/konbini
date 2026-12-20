@@ -169,6 +169,12 @@ A login name or client address that reaches its limit inside the window gets
 would have succeeded. The response does not say which limit was reached. A
 successful login does not clear the per-client count.
 
+Argon2id at ADR 0004's parameters, computed by =libargon2= (ADR 0015), uses
+64 MiB of memory outside the Lisp heap and four threads for each verification. Koseki therefore runs at most
+=koseki.auth.max-concurrent-hashes= hashing operations at once, default 2, range
+1 through 16. A request that cannot start hashing within its request deadline
+is =503 service_unavailable=.
+
 The budget is in-process state of the Koseki service instance. It is not
 persisted and resets on restart. It never locks an account: no failure count
 changes account or credential state. The client address comes from the proxy

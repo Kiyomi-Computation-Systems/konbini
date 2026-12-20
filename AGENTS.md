@@ -121,6 +121,11 @@ into the repository by `make ocicl`, and Lisp libraries come only from
   - cl-transducers: single-pass collection pipelines
   - Jzon: JSON encoding and decoding
   - Clack and Ningle: HTTP server interface and routing
+  - Hunchentoot: the HTTP server behind Clack, built with
+    `:hunchentoot-no-ssl` (the reverse proxy terminates TLS)
+  - Ironclad: HMAC-SHA-256 and `constant-time-equal` only. Do not use
+    its random generator or its Argon2
+  - CFFI: bindings to pinned native libraries (SQLite, `libargon2`)
   - log4cl: logging backend, used only behind the project-owned
     logging interface
   - Parachute: tests only

@@ -1,0 +1,987 @@
+#+title: ADR 0017: Reader Capability, Resources, and API
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-19
+#+startup: overview
+
+* Status
+
+Proposed on 2026-12-19.
+
+This record is the Reader capability contract. ADR 0006 remains authoritative
+for reader ownership, tenancy, visibility, and retention invariants, and ADR
+0010 for tag values and the =tag= query form. The Shimbun characterization
+contracts and =shimbun-feed-state-model.org= remain authoritative for their
+domain operations and transitions. This record decides what they left open: the
+public resource inventory, routes, representations, status and problem codes,
+the article filters, search, the administration surface, the operating values,
+and Shimbun's part in account deletion.
+
+It adds Shimbun-owned configuration declarations under ADR 0009. It does not
+change an accepted record.
+
+* Decision
+
+Reader is implemented by Shimbun and mounted at =/api/v1/reader= by default
+under ADR 0003. Its public CRUD resource is the *subscription*: one subject's
+relationship to one feed source. A source, its validators, schedule, failure
+counters, work leases, and archive internals are never public resources
+(=shimbun-feed-state-model.org=, handoff gate 4).
+
+Every operation is rooted in the request subject. A resource that is absent,
+removed, or owned by another subject is =404 not_found=, never =403=. The same
+holds for an identifier referenced in a query parameter or request body.
+
+** Resource inventory
+
+| Resource | Identity | Mutable by the subject | Notes |
+|----------+----------+------------------------+-------|
+| =Subscription= | UUIDv7 | Yes, with =ETag= | The feed CRUD resource (SH-01) |
+| =Article= | UUIDv7 | No | Source content plus the caller's =read= and =starred= booleans (SH-06) |
+| =ArticleState= | The article | Through actions | Result of a read or star action (SH-07) |
+| =ArticleCounts= | Singleton per query | No | Exact at query time (SH-06) |
+| =Category= | UUIDv7 | Yes, with =ETag= | Subject-ordered grouping (SH-08) |
+| =CategoryOrder= | Singleton per subject | Yes, with =ETag= | The full ordered identifier sequence (SH-08) |
+| =Tag= | UUIDv7 | Yes, with =ETag= | Organization tag resource; ADR 0010 =TagValue= plus local fields (SH-09) |
+| OPML document | None | No | =application/xml= export (SH-10) |
+| =OpmlImport= | UUIDv7 | No | Result of one applied import (SH-10) |
+| =FetchOperation= | UUIDv7 | No | One subject's manual fetch command (SH-13a) |
+
+** Subscription
+
+#+begin_example
+{
+  "id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7",
+  "feed_url": "https://example.test/feed.xml",
+  "visibility": "private",
+  "display_name": "Example Feed",
+  "enabled": true,
+  "fetch_status": "active",
+  "category_ids": [],
+  "tags": [
+    { "kind": "organization", "name": "common-lisp" }
+  ],
+  "created_at": "2026-12-19T09:30:00.000Z",
+  "updated_at": "2026-12-19T09:30:00.000Z"
+}
+#+end_example
+
+| Field | Rule |
+|-------+------|
+| =id= | Canonical lowercase UUIDv7 of the subscription; never reused. Resubscribing after removal yields a new identifier (SUB-07) |
+| =feed_url= | The source's normalized anonymous HTTP(S) URL. Set at creation; immutable through this API |
+| =visibility= | =private= or =shared=; default =private=; immutable (ADR 0006) |
+| =display_name= | 1 through 200 characters after trimming; no control characters. When omitted at creation it is the normalized feed URL |
+| =enabled= | Boolean; default =true= |
+| =fetch_status= | Read-only: =active= or =deactivated= (the source health of SH-04) |
+| =category_ids= | Set of the subject's category identifiers |
+| =tags= | Set of ADR 0010 =TagValue= entries, all of kind =organization=; at most 50 |
+| =created_at=, =updated_at= | RFC 3339 UTC timestamps under ADR 0003 |
+
+=feed_url= and =fetch_status= are source-owned. No other source state is
+exposed: no source identifier, validator, schedule, failure count, last-fetch
+time, subscriber count, or source tag list. The strong =ETag= is derived from
+the subscription revision together with those two members, so it changes when
+either does.
+
+=POST /subscriptions= accepts =feed_url= (required), =visibility=,
+=display_name=, =enabled=, =category_ids=, and =tags=. It applies SUB-01 in one
+Shimbun transaction and performs no network I/O; the first fetch is scheduled
+work.
+
+| Outcome | Response |
+|---------+----------|
+| New subscription | =201= with =Subscription=, =Location=, and =ETag= |
+| The subject already subscribes to the source selected by this URL and visibility | =200= with the existing =Subscription=, unchanged; no other request member is applied |
+| Malformed or non-HTTP(S) URL | =422 validation_error=, issue code =invalid_url= |
+| URL with userinfo or another credential | =422 validation_error=, issue code =feed_url_credentials_forbidden= |
+| A =category_ids= entry that is not the subject's | =404 not_found= |
+| Invalid tag, or a kind other than =organization= | =422 validation_error=, issue code =invalid_tag= or =tag_kind_unsupported= |
+| The subject is at its subscription limit | =409 subscription_limit_reached= |
+
+The =200= and =201= branches stay distinguishable, as ADR 0003 requires for
+create-or-return. A subject may hold one private and one shared subscription
+to the same URL; they are different sources under ADR 0006. No response says
+whether a shared source already existed or whether another subject holds the
+URL.
+
+=PUT /subscriptions/{subscription_id}= replaces =display_name=, =enabled=,
+=category_ids=, and =tags= and nothing else; =feed_url= and =visibility= are
+not accepted members. It applies SUB-03 through SUB-06. A semantic no-op
+performs no write and returns the unchanged representation and =ETag=.
+Disabling does not delete state; re-enabling resumes the source's existing
+schedule and forces no fetch.
+
+=DELETE /subscriptions/{subscription_id}= applies SUB-07. It removes the
+subscription's category and tag links and never deletes a source, an article,
+another subject's subscription, or the subject's stars.
+
+A subject may hold at most =shimbun.subscriptions.max-per-subject=
+subscriptions, enabled or disabled. The limit bounds the fetch load one subject
+can create and the size of one OPML import transaction.
+
+=GET /subscriptions= filters by =enabled= (=true= or =false=), repeated
+=category_id= (OR), and repeated =tag=organization/name= (AND, ADR 0010). The
+default sort is =created_at= with the identifier as tie-breaker; =sort=display_name=
+and the descending forms are allowlisted.
+
+** Article
+
+#+begin_example
+{
+  "id": "01993d51-0000-7000-8000-000000000001",
+  "status": "active",
+  "subscription_id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7",
+  "title": "Example entry",
+  "author": null,
+  "url": "https://example.test/entry",
+  "excerpt": "First words of the entry",
+  "content_html": "<p>First words of the entry.</p>",
+  "published_at": "2026-12-18T07:00:00.000Z",
+  "updated_at": null,
+  "ingested_at": "2026-12-18T07:30:00.000Z",
+  "tags": [
+    { "kind": "source", "name": "programming" }
+  ],
+  "read": false,
+  "starred": false
+}
+#+end_example
+
+| Field | Rule |
+|-------+------|
+| =id= | Stable article UUIDv7; unchanged by update, retention, purge, and reactivation |
+| =status= | =active= or =retained= |
+| =subscription_id= | The caller's subscription when =active=; =null= when =retained= |
+| =title=, =author=, =url= | Parsed metadata (SH-02); each =null= when the publisher supplied none. =url= is the canonical entry URL |
+| =excerpt= | SH-05 excerpt; =null= for empty content |
+| =content_html= | SH-05 canonical sanitized HTML. Present in the detail representation only; list items omit it |
+| =published_at=, =updated_at= | Publisher timestamps; =null= when absent, never a substituted time |
+| =ingested_at= | Immutable Shimbun ingestion time |
+| =tags= | =TagValue= entries, all of kind =source=. Organization tags are never attached to an article (SH-09) |
+| =read=, =starred= | The caller's state only |
+
+An article exposes no source identifier, source visibility, raw content,
+validator, other subscriber, or other subject's state. An article is immutable
+to clients and carries no =ETag=.
+
+Visibility is the SH-06 relation, unchanged:
+
+- /active-visible/: the article is active content of a source to which the
+  subject has an enabled subscription;
+- /retained-star-visible/: the article has a verified retained payload and the
+  subject has starred it.
+
+=GET /articles/{article_id}= returns the article when either holds. Every other
+case, including the subject's own disabled subscription and an archived article
+the subject has not starred, is the same =404=.
+
+** Article list filters
+
+=GET /articles= has two views. =view=active= (the default) lists active-visible
+articles. =view=starred_history= lists every article the subject has starred
+that is active-visible or retained-star-visible.
+
+Both views order by descending =(effective_published_at, id)=, where
+=effective_published_at= is =published_at= or, when that is absent,
+=ingested_at= (SH-06). There is no =sort= parameter and no offset (SH-14). The
+collection is the ADR 0003 cursor envelope and is live, not a snapshot.
+
+This is the complete filter set. An unlisted parameter is
+=422 validation_error= under ADR 0003.
+
+| Parameter | Values | Semantics | Source |
+|-----------+--------+-----------+--------|
+| =view= | =active=, =starred_history= | Selects the visibility relation above | SH-06 |
+| =subscription_id= | Repeated UUIDv7 | Articles of any listed subscription (OR). Each must be the subject's enabled subscription, else =404= | SH-06 |
+| =category_id= | Repeated UUIDv7 | Articles whose subscription is a member of any listed category (OR). Each must be the subject's category, else =404= | This record |
+| =tag= | Repeated =kind/name= | Every listed typed value must match (AND); values are deduplicated after TP1 parsing. Kinds =organization= and =source=; =system= is rejected | ADR 0010, SH-09 |
+| =read= | =true=, =false= | The caller's read state | SH-06 |
+| =starred= | =true=, =false= | The caller's star state | SH-06 |
+| =published_after= | RFC 3339 timestamp | =effective_published_at= at or after the value | SH-06 |
+| =published_before= | RFC 3339 timestamp | =effective_published_at= at or before the value | SH-06 |
+| =q= | Search string | Full-text search; see "Search" | This record |
+| =limit=, =cursor= | ADR 0003 | Default 50, maximum 100 | ADR 0003 |
+
+Different parameters combine with AND. An owned filter that matches nothing
+returns an empty page, not =404=.
+
+A =tag=organization/name= value matches an article when its subscription
+carries that tag, or is a member of a category that carries it. A
+=tag=source/name= value matches when the article's parsed tags include it.
+A bare name, an unknown kind, and an invalid TP1 name are validation errors
+before any repository query (ADR 0010).
+
+=view=starred_history= accepts only =tag= values of kind =source=,
+=published_after=, =published_before=, =limit=, and =cursor=. Any other filter
+with that view is =422 validation_error=: a retained article has no
+subscription to filter by and is not in the search index.
+
+The cursor is bound to the subject, the view, the canonical filters including
+=q=, and the ordering (SH-06, SH-14). A mismatch is =422 invalid_cursor=.
+
+** Counts
+
+=GET /article-counts= returns:
+
+#+begin_example
+{
+  "active": 120,
+  "unread": 37,
+  "starred": 9
+}
+#+end_example
+
+=active= and =unread= count active-visible articles and accept the
+=subscription_id=, =category_id=, =tag=, =published_after=, and
+=published_before= filters with the semantics above. =starred= is the size of
+the subject's starred history and ignores the filters (SH-06). With
+=by_subscription=true= the response adds a =by_subscription= array of
+={subscription_id, active, unread}=, one entry per enabled subscription that
+the filters select. Counts and the equivalent list are built from one query
+specification, so they agree at the same instant. Pages never carry a total.
+
+** Search
+
+=GET /articles= with =q= searches the title and content of active-visible
+articles. It uses SQLite FTS5 over each active article's title and the plain
+text of its canonical sanitized content.
+
+- The match is restricted, in the same statement, to the sources of the
+  subject's enabled subscriptions. A candidate from any other source can never
+  become a result, so a stale or foreign index row can cause at most an
+  omission.
+- Search composes with every =view=active= filter in the table above; each
+  further narrows the result.
+- Results order by relevance, then descending =effective_published_at=, then
+  identifier. The cursor captures that position. Scores and backend syntax
+  never cross the wire.
+- The index is derived state. It holds no =subject-id=, is updated in the
+  ingestion transaction (ART-01, ART-02, ART-06), and loses an article's entry
+  in the purge transaction (ART-05). Retained articles are not searchable.
+
+The query language is terms and double-quoted phrases only:
+
+| Input | Meaning |
+|-------+---------|
+| =common lisp= | Both terms must occur (AND) |
+| ="common lisp"= | The words must occur adjacent and in order |
+| =sbcl "tail call"= | The term and the phrase must both occur |
+
+Shimbun parses =q= itself: it NFC-normalizes and case-folds the input, splits
+it into terms and phrases, and serializes each as an escaped literal. Raw input
+is never embedded in a =MATCH= expression. =AND=, =OR=, =NOT=, =NEAR=, =*=,
+=^=, column selectors, and parentheses have no operator meaning; they are
+ordinary text or separators. A query with no term, an unbalanced quote, more
+than 256 characters, or more than 16 terms and phrases is
+=422 validation_error= with issue code =invalid_search_query=.
+
+** Read and star state
+
+State changes are ADR 0003 action operations. Each sets a desired state, is
+idempotent, needs no =If-Match= and no =Idempotency-Key=, and returns =200=
+with:
+
+#+begin_example
+{
+  "article_id": "01993d51-0000-7000-8000-000000000001",
+  "read": true,
+  "starred": false
+}
+#+end_example
+
+| Action | Requires | Effect (SH-07) |
+|--------+----------+----------------|
+| =mark-read= | Active-visible article | Sets =read-at= if null |
+| =mark-unread= | Active-visible article | Clears =read-at= |
+| =star= | Active-visible article | Sets =starred-at= if null |
+| =unstar= | The subject has starred the article | Clears =starred-at= |
+
+Marking read, marking unread, and starring require an enabled subscription.
+Removing a star requires only that the subject owns the star (ADR 0006): it
+succeeds for a retained article and for an article whose subscription the
+subject has since disabled or removed. Every other reference is =404= and
+writes nothing. Clients cannot supply a timestamp, and repeating an action does
+not advance one.
+
+=POST /articles/actions/mark-read= is the bulk form (=mark-visible-read=). Its
+body may carry =subscription_ids= and =published_before=. An absent
+=subscription_ids= selects all of the subject's active-visible articles; an
+empty array selects none. It runs in one Shimbun transaction, never touches
+=starred-at=, and returns =200= with ={"changed_count": n}=, counting only
+articles newly marked. A listed identifier that is not the subject's enabled
+subscription is =404= and nothing is marked.
+
+A star does not exempt an article from retention. After purge the article stays
+readable to its owner through =view=starred_history= and by identifier, with
+=status= =retained=.
+
+** Categories
+
+#+begin_example
+{
+  "id": "01993d52-0000-7000-8000-000000000001",
+  "name": "Reading",
+  "description": null,
+  "position": 0,
+  "subscription_ids": [],
+  "tags": [],
+  "created_at": "2026-12-19T09:30:00.000Z",
+  "updated_at": "2026-12-19T09:30:00.000Z"
+}
+#+end_example
+
+=name= is 1 through 100 characters after trimming and need not be unique.
+=description= is at most 500 characters or =null=. =subscription_ids= is a set
+of the subject's subscriptions, enabled or disabled. =tags= is a set of
+=organization= values, at most 50. =position= is read-only here.
+
+=POST /categories= appends after the subject's last position. =PUT= replaces
+=name=, =description=, =subscription_ids=, and =tags=. =DELETE= removes the
+category and its own association rows only. A subscription identifier that is
+not the subject's is =404=; a =source= or =system= tag is
+=422 validation_error= with issue code =tag_kind_unsupported=.
+
+Membership is one association set with two views: =Subscription.category_ids=
+and =Category.subscription_ids=. A write through either advances, in the same
+transaction, the revision of every subscription and category whose
+representation changed.
+
+Order is a separate singleton, =GET /category-order=:
+
+#+begin_example
+{
+  "category_ids": [
+    "01993d52-0000-7000-8000-000000000002",
+    "01993d52-0000-7000-8000-000000000001"
+  ]
+}
+#+end_example
+
+=PUT /category-order= requires =If-Match= and the complete sequence. A
+duplicate or omitted identifier is =422 validation_error=; an identifier that
+is not the subject's is =404=. All positions change in one transaction and
+become consecutive integers from zero (SH-08). Creating or deleting a category
+changes the order's =ETag=. This singleton replaces the predecessor's
+=PUT /categories/reorder= and is the "collection ETag" of
+=shimbun-categories-ordering-contract.org=.
+
+=GET /categories= uses the cursor envelope ordered by =(position, id)=. A
+subject may hold at most =shimbun.categories.max-per-subject= categories, which
+bounds the reorder body.
+
+** Organization tags
+
+#+begin_example
+{
+  "id": "01993d53-0000-7000-8000-000000000001",
+  "kind": "organization",
+  "name": "common-lisp",
+  "subscription_count": 3,
+  "category_count": 1,
+  "created_at": "2026-12-19T09:30:00.000Z",
+  "updated_at": "2026-12-19T09:30:00.000Z"
+}
+#+end_example
+
+A tag resource exists per =(subject, organization, canonical name)=. It is
+created by =POST /tags=, or implicitly the first time a subscription or
+category write attaches its value. It remains after its last association is
+removed, until deleted.
+
+=PUT /tags/{tag_id}= renames under ADR 0010. The same canonical name is a
+no-op. An unused target name keeps the identifier. A target that already exists
+merges: associations move and deduplicate in one transaction, the renamed
+resource is removed, and the response is the surviving tag, whose identifier
+differs from the one in the path. =DELETE= removes the resource and detaches it
+from every subscription and category of the subject. Rename and delete advance
+the revision of each subscription and category whose =tags= changed.
+
+=GET /tags= lists the subject's organization tags only, ordered by =name=.
+Source tags are read-only ingestion metadata: they appear on articles, can be
+used as =tag=source/name= filters, and have no resource, route, or write
+operation. The reader surface has no =system= tags.
+
+** OPML
+
+=GET /opml= returns =200= with =application/xml=: a deterministic OPML 2.0
+document for the request subject (SH-10).
+
+- One top-level outline per category, in category order, containing its
+  subscriptions ordered by display name and identifier. Subscriptions in no
+  category follow at the top level. A subscription in several categories
+  appears under each.
+- Each feed outline carries the display name and feed URL. Its organization
+  tags are written in the outline's standard =category= attribute as
+  comma-separated =organization/name= tokens, the ADR 0010 typed form.
+- The head declares the TP1 profile.
+- Disabled subscriptions are exported like enabled ones; OPML has no standard
+  way to mark them.
+- The document contains no identifier, visibility marker, read or star state,
+  source tag, validator, or fetch state.
+
+=POST /opml-imports= takes an =application/xml= body and accepts
+=Idempotency-Key=.
+
+- The parser rejects a DTD, any entity declaration, external references, and
+  input beyond its size and depth bounds before any write
+  (=xml_external_entity_forbidden=, =opml_invalid=).
+- Every outline is validated before anything is written: feed URL by the SH-01
+  source policy, tags by TP1, and category placement. One level of category
+  nesting is accepted; deeper nesting is =opml_nesting_unsupported=.
+- If any outline is invalid the response is =422 validation_error= and nothing
+  is written. Each issue has =location= =body=, a stable =code=, and a
+  =pointer= of the form =/outlines/N=, the zero-based position of the feed
+  outline in document order.
+- Otherwise one Shimbun transaction creates or matches the subject's *private*
+  subscriptions, categories, and organization tags. Import never creates or
+  joins a shared source and performs no network I/O. Imported subscriptions
+  are enabled.
+- An import that would exceed the subscription or category limit is =409= with
+  the corresponding limit code, and nothing is written.
+- In a document that declares the TP1 profile, every =category= token must be
+  =organization/name=. In a document that does not, =category= attributes are
+  not read as tags, and the result reports how many outlines had one.
+
+A successful import returns =201= with =Location= and:
+
+#+begin_example
+{
+  "id": "01993d54-0000-7000-8000-000000000001",
+  "dry_run": false,
+  "outlines": [
+    { "outcome": "created", "subscription_id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7" },
+    { "outcome": "matched", "subscription_id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c8" },
+    { "outcome": "duplicate", "subscription_id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7" }
+  ],
+  "subscriptions_created": 1,
+  "subscriptions_matched": 1,
+  "categories_created": 0,
+  "tags_created": 1,
+  "untyped_categories_ignored": 0,
+  "created_at": "2026-12-19T09:30:00.000Z"
+}
+#+end_example
+
+=matched= means the subject already held a private subscription to that URL;
+=duplicate= means an earlier outline in the same document selected the same
+subscription. No outcome depends on, or reveals, another subject's data.
+
+=dry_run=true= runs the same parsing, validation, and normalization and writes
+nothing. It returns =200= with the same shape, =id= =null=, and
+=subscription_id= =null= for outlines that would be created. A dry run stores
+no idempotency record.
+
+** Manual fetch operations
+
+=POST /subscriptions/{subscription_id}/fetches= applies MO-01. It never fetches
+in the request thread, never bypasses backoff, and never reactivates a source.
+
+| Outcome (=shimbun-feed-state-model.org=) | Response |
+|------------------------------------------+----------|
+| =accepted= | =202= with =FetchOperation= and =Location= |
+| =subscription-not-found=, including a disabled subscription | =404 not_found= |
+| =source-deactivated= | =409 feed_deactivated=; no operation is created |
+| =admission-closed= | =503 service_unavailable=; no operation or idempotency record is created |
+| =idempotency-key-reused= | =409 idempotency_key_reused= |
+
+#+begin_example
+{
+  "id": "01993d55-0000-7000-8000-000000000001",
+  "subscription_id": "01993d50-c5e7-7fd0-8eb1-5cf5ce52e6c7",
+  "status": "pending",
+  "outcome": null,
+  "reason": null,
+  "created_at": "2026-12-19T09:30:00.000Z",
+  "started_at": null,
+  "completed_at": null
+}
+#+end_example
+
+=status= is =pending=, =running=, =completed=, =failed=, or =cancelled=
+(MO-01 through MO-05). =outcome= is =updated= or =not_modified= when
+=completed=. =reason= is a safe code when =failed= or =cancelled=: one of
+=feed_unreachable=, =feed_content_invalid=, =feed_gone=,
+=subscription_removed=, or =shutdown=. An operation never carries a URL, an
+upstream status, a validator, or another subscriber.
+
+Several subjects' operations may share one source work item; each subject sees
+only its own. A terminal operation is never reopened. Shimbun removes terminal
+operations after =shimbun.fetch-operations.retention-hours=, which is never
+shorter than the ADR 0003 idempotency window.
+
+No =GET= or =HEAD= request causes a fetch, a queue insertion, or an idempotency
+record (SH-13b).
+
+** Authorization
+
+A request context from ADR 0004 is mandatory for every Reader operation. An
+authenticated active subject may operate on its own subscriptions, article
+state, categories, tags, OPML, and fetch operations. No named permission is
+required.
+
+The =admin= permission grants no access to another subject's subscriptions,
+articles, state, categories, tags, OPML, or fetch operations. The
+administration operations below run in an explicit service scope (ADR 0006) and
+return aggregate counts only.
+
+** Public API
+
+All paths are relative to the Reader mount, =/api/v1/reader= by default.
+
+| Method and path | Result | Notes |
+|-----------------+--------+-------|
+| =GET /subscriptions= | =200= collection | Cursor envelope; filters =enabled=, =category_id=, =tag= |
+| =POST /subscriptions= | =201= or =200= with =Subscription= | Accepts =Idempotency-Key=; =409 subscription_limit_reached= |
+| =GET /subscriptions/{subscription_id}= | =200= with strong =ETag= | Honors =If-None-Match= |
+| =PUT /subscriptions/{subscription_id}= | =200= with new =ETag= | Requires =If-Match= |
+| =DELETE /subscriptions/{subscription_id}= | =204= | Requires =If-Match= |
+| =POST /subscriptions/{subscription_id}/fetches= | =202= with =FetchOperation= | Accepts =Idempotency-Key=; =409 feed_deactivated= |
+| =GET /fetch-operations= | =200= collection | The subject's operations, newest first; filter =subscription_id= |
+| =GET /fetch-operations/{operation_id}= | =200= with =FetchOperation= | |
+| =GET /articles= | =200= collection | Filters and search as above; items omit =content_html= |
+| =GET /articles/{article_id}= | =200= with =Article= | Active or retained-starred |
+| =GET /article-counts= | =200= with =ArticleCounts= | |
+| =POST /articles/actions/mark-read= | =200= with =changed_count= | Bulk |
+| =POST /articles/{article_id}/actions/mark-read= | =200= with =ArticleState= | |
+| =POST /articles/{article_id}/actions/mark-unread= | =200= with =ArticleState= | |
+| =POST /articles/{article_id}/actions/star= | =200= with =ArticleState= | |
+| =POST /articles/{article_id}/actions/unstar= | =200= with =ArticleState= | |
+| =GET /categories= | =200= collection | Cursor envelope in subject order |
+| =POST /categories= | =201= with =Category= | Accepts =Idempotency-Key=; =409 category_limit_reached= |
+| =GET /categories/{category_id}= | =200= with strong =ETag= | Honors =If-None-Match= |
+| =PUT /categories/{category_id}= | =200= with new =ETag= | Requires =If-Match= |
+| =DELETE /categories/{category_id}= | =204= | Requires =If-Match= |
+| =GET /category-order= | =200= with strong =ETag= | |
+| =PUT /category-order= | =200= with new =ETag= | Requires =If-Match= |
+| =GET /tags= | =200= collection | Organization tags; cursor envelope |
+| =POST /tags= | =201= with =Tag= | Accepts =Idempotency-Key=; =409 duplicate_tag= |
+| =GET /tags/{tag_id}= | =200= with strong =ETag= | |
+| =PUT /tags/{tag_id}= | =200= with the surviving =Tag= | Rename or merge; requires =If-Match= |
+| =DELETE /tags/{tag_id}= | =204= | Requires =If-Match= |
+| =GET /opml= | =200= =application/xml= | Export |
+| =POST /opml-imports= | =201= with =OpmlImport=, or =200= for a dry run | =application/xml= body; accepts =Idempotency-Key=; =dry_run= |
+| =GET /opml-imports/{import_id}= | =200= with =OpmlImport= | The recorded result of an applied import |
+
+No template places a literal segment beside a parameter segment for the same
+method, so dispatch never depends on registration order (ADR 0003).
+
+The predecessor paths =/feeds=, =/feeds/{id}/fetch=, =/articles/counts=,
+=/articles/read=, =/articles/{id}/read=, =/articles/{id}/star=,
+=/categories/reorder=, =/export/opml=, =/import/opml=, and =/retention/run= are
+not reproduced. ADR 0003's =/reader/feeds= and =/reader/feed-categories=
+examples illustrate composition; ADR 0003 leaves the endpoint set to this
+inventory.
+
+Shared ADR 0003 outcomes apply to every route: =401=, =404=, =405=, =406=,
+=412=, =413=, =415=, =422 validation_error=, =422 invalid_cursor=, =428=,
+=409 idempotency_key_reused=, and =503 service_unavailable= when the request
+pool is exhausted (SH-16). Reader adds these problem codes:
+
+| Status | Code | Meaning |
+|--------+------+---------|
+| =409= | =subscription_limit_reached= | The subject is at =shimbun.subscriptions.max-per-subject= |
+| =409= | =category_limit_reached= | The subject is at =shimbun.categories.max-per-subject= |
+| =409= | =duplicate_tag= | =POST /tags= named an organization tag the subject already has |
+| =409= | =feed_deactivated= | Manual fetch refused: the source is deactivated |
+
+and these validation issue codes: =invalid_url=,
+=feed_url_credentials_forbidden=, =invalid_tag=, =tag_kind_unsupported=,
+=invalid_search_query=, =opml_invalid=, =opml_nesting_unsupported=, and
+=xml_external_entity_forbidden=.
+
+** Administration API
+
+Paths are relative to =/api/v1/admin/reader= under ADR 0003's administration
+namespace. Every operation requires the =admin= permission. These are the only
+Reader administration operations; they exist because the retention worker is
+retained and the predecessor's globally callable =POST /retention/run= is
+retired (ADR 0006).
+
+| Method and path | Result | Notes |
+|-----------------+--------+-------|
+| =POST /retention-runs= | =202= with =RetentionRun= and =Location= | Accepts =Idempotency-Key=. If a run is already pending or running, returns that run |
+| =GET /retention-runs/{run_id}= | =200= with =RetentionRun= | |
+| =GET /retention-status= | =200= with =RetentionStatus= | |
+
+A run is one retention selection pass (RT-01) and the work it creates. The
+scheduler starts one every 24 hours; a requested run is the same pass started
+early. The request only records the run: the scheduler performs it on its
+dedicated connection, with RT-01 through RT-08 unchanged. A request during
+drain is =503 service_unavailable=.
+
+=RetentionRun= has =id=, =trigger= (=scheduled= or =requested=), =status=
+(=pending=, =running=, =completed=, =failed=, =cancelled=), =created_at=,
+=started_at=, =completed_at=, a safe =reason=, and the counts =selected=,
+=archived=, =purged=, =retried=, and =discarded=. =RetentionStatus= has
+=retention_days=, =active_run_id=, =last_completed_run=, and
+=pending_work=. Neither contains an article, source, or subject identifier, a
+URL, a title, or content.
+
+Administrators have no operation that lists, reads, or changes any subject's
+subscriptions, state, categories, tags, or fetch operations, none that fetches
+a source, and none that reactivates one.
+
+** Operating values
+
+Shimbun owns these ADR 0009 declarations. Names follow
+=configuration-inventory.tsv= where a provisional key exists.
+
+| Key | Meaning | Default | Range |
+|-----+---------+---------+-------|
+| =shimbun.fetch.interval-minutes= | Refresh interval after a successful fetch (SH-04) | 30 | 5 through 1440 |
+| =shimbun.fetch.max-concurrent= | Source fetches in network I/O at once | 4 | 1 through 16 |
+| =shimbun.retention.days= | Days an article stays active before it is eligible for archive-then-purge | 90 | 7 through 3650 |
+| =shimbun.subscriptions.max-per-subject= | Subscriptions one subject may hold | 1000 | 1 through 10000 |
+| =shimbun.categories.max-per-subject= | Categories one subject may hold | 200 | 1 through 1000 |
+| =shimbun.opml.max-import-bytes= | Body limit of =POST /opml-imports= | 4194304 | 1048576 through 16777216 |
+| =shimbun.fetch-operations.retention-hours= | Hours a terminal fetch operation stays readable | 168 | 24 through 720 |
+
+- *Fetch interval.* 30 minutes is the predecessor default and the SH-04
+  policy value. Five minutes is the floor because SH-04 backoff is a multiple
+  of the interval and a shorter one hammers publishers. 1440 is the ceiling
+  because the interval must not exceed the 24-hour backoff cap.
+- *Concurrent fetches.* A fetch holds no database connection during network
+  I/O, and each result is applied in a short transaction on the scheduler's
+  one dedicated connection, so SQLite's single writer is the real limit. Four
+  keeps a slow publisher from stalling the others; 16 bounds sockets and
+  buffered bodies. The scheduler stays the one readiness-critical worker (SH-11);
+  this value bounds its in-flight transport, not the number of workers or
+  connections. At most one fetch runs per source (FW-01).
+- *Retention.* 90 days is the predecessor default. Age is measured from the
+  article's last activation: its ingestion or, after ART-06, its reactivation.
+  Seven days is the floor so that content outlives the seven-day server
+  deferral cap of SH-04. A star never changes eligibility (ADR 0006).
+- *Subscription and category limits.* They bound fetch load, the import
+  transaction, and the reorder body.
+- *OPML limit.* See "Request limits".
+- *Operation retention.* Seven days covers a client that polls late; 24 hours
+  is the ADR 0003 minimum idempotency window.
+
+The provisional =shimbun.fetch.max-consecutive-failures= (10),
+=shimbun.http.timeout-seconds=, =shimbun.scheduler.tick-seconds=,
+=shimbun.fetch.user-agent=, and the ADR 0005 =shimbun.database.*= keys are
+unchanged by this record. =shimbun.archive.directory= has no use: the archive
+is part of the one Shimbun database (ADR 0006).
+
+** Request limits
+
+Every Reader JSON operation uses the application default body limit of 1 MiB
+(ADR 0003).
+=POST /opml-imports= declares its own limit, =shimbun.opml.max-import-bytes=,
+enforced while reading. A larger body is =413 payload_too_large=.
+
+Feed outlines exported by other readers run from about 300 bytes to over a
+kilobyte each. The 4 MiB default gives 1000 subscriptions, the default limit,
+about 4 KiB each. The 16 MiB ceiling covers the 10000-subscription maximum.
+The floor is the application default, so OPML is never stricter than JSON.
+
+** Persistence
+
+Shimbun has one service-owned database under ADR 0005. For this contract it
+holds sources, subscriptions, articles and their FTS5 index, subject article
+state, categories, organization tags and associations, source tags, the
+retention archive, fetch and retention work, manual fetch operations, retention
+runs, OPML import results, ADR 0003 idempotency records, and subject-deletion
+receipts. Subscriptions, categories, the category order, and organization tags
+each carry an opaque revision that backs an =ETag=. =subject-id= is stored as
+an opaque value with no foreign key into Koseki.
+
+** Subject deletion
+
+Shimbun is a required data-owning participant in account deletion under ADR
+0012, with the stable capability identifier =reader=. Its participant
+operation, for a given =(deletion-operation-id, subject-id, capability-id)=, in
+one Shimbun transaction:
+
+- deletes every subscription of the subject, applying FW-05 where it was a
+  source's final enabled subscription;
+- deletes the subject's read and star state;
+- deletes the subject's categories, category order, organization tags, and all
+  their associations;
+- deletes the subject's manual fetch operations and OPML import results;
+- deletes the subject's idempotency records;
+- deletes the subject's private sources, with their articles, source tags,
+  index entries, archive payloads, and work items, because a private source is
+  subject-owned data under ADR 0006 and its row is keyed by the subject; and
+- records a durable receipt containing the deletion operation identifier and
+  subject identifier, with no reader data.
+
+Shared sources and their articles are left alone. They are Shimbun-owned
+corpus: a shared source that loses its last subscription becomes ineligible for
+fetching and follows the retention policy, and an archive payload that only the
+deleted subject's star referenced becomes unreferenced. A replay returns the
+same success from the receipt. This section states Shimbun's cleanup
+semantics; the coordinator contract is ADR 0012's.
+
+* Context
+
+ADR 0006 decided who owns reader data and what a subject may see, and required
+that the target reader operations, visibility rules, tag classes, and archive
+views be published. ADR 0003 left each capability's resource inventory to a
+later record. The Shimbun characterization contracts (SH-01 through SH-16) and
+=shimbun-feed-state-model.org= fixed the domain operations and transitions but
+each says it does not choose final HTTP routes, verbs, or representations.
+Article search was named in ADR 0001 and the rearchitecture approach and
+specified nowhere.
+
+The predecessor exposes 25 reader operations under an arbitrary prefix: global
+feeds, articles, counts, read and star, categories, a global tag list, OPML,
+an unauthenticated retention trigger, and a fetch performed by =GET=. It uses
+offset pagination, camelCase, numeric identifiers, and several error shapes.
+None of that is a compatibility constraint.
+
+ADR 0012 requires each data-owning capability to define its subject-deletion
+acknowledgement before the deletion coordinator can be accepted. ADR 0013 did
+this for Weather; this record does it for Reader.
+
+* Decision drivers
+
+- Give the Shimbun OpenAPI fragment a complete, reviewable inventory before any
+  route is written.
+- Keep every route rooted in the request subject, with one non-disclosing
+  outcome for anything the subject does not own.
+- Expose the subscription, not the source, so no source internals leak and a
+  shared source stays undiscoverable.
+- Make filters one explicit list that the list, the counts, and search share.
+- Keep the search language small enough that no client input reaches the FTS
+  engine as syntax.
+- Keep fetch and retention work asynchronous, observable, and impossible to
+  trigger with a safe method.
+- Give administrators what the retained workers need and nothing that reaches
+  into a subject's data.
+- Make every operating value a declared, bounded configuration key.
+
+* Consequences
+
+** Positive
+
+- The reader surface has one noun per concept and no predecessor path.
+- A subject cannot list, search, count, export, or infer another subject's
+  subscriptions, private sources, state, or tags through any route here.
+- One filter table governs listing, counts, and search, so they cannot drift.
+- Search input cannot inject FTS operators.
+- Manual fetch and retention are operation resources with safe status, and
+  neither can run in a request thread.
+- Subject deletion in Shimbun is one transaction with a durable receipt.
+
+** Costs
+
+- Clients translate from =feeds= to =subscriptions= and from offset pages to
+  cursors.
+- Search has no operators, prefix matching, or field selection, and does not
+  cover retained articles.
+- A starred article whose subscription was disabled or removed is not listed
+  again until retention archives it, because ADR 0006 grants visibility only
+  through an enabled subscription or a star on a retained entry. Its star can
+  still be removed by identifier.
+- OPML import always creates private subscriptions. A subject who exports a
+  shared subscription and imports the file gains a second, private
+  subscription to the same URL.
+- The subject's own disabled subscription is =404= as an article filter and as
+  a manual-fetch target, as SH-06 and SH-13a specify.
+- Relevance ranks can shift between pages as articles are ingested; search
+  pagination is live, not a snapshot.
+- Membership written from either side advances revisions on both, so a client
+  holding a stale =ETag= for the other side must re-read.
+- Deleting a subject with many private sources is one large write transaction.
+
+* Alternatives considered
+
+** Keep =feeds= as the public noun
+
+Rejected. The resource whose identifier, revision, and lifecycle the client
+handles is the subscription: removing and re-adding the same feed yields a new
+identifier. Calling it a feed invites clients to treat a source as theirs.
+
+** Expose sources as a second resource
+
+Rejected. ADR 0006 forbids a source catalogue, and the state model keeps
+validators, schedules, and work private. Two read-only members on the
+subscription carry all a reader needs.
+
+** A separate search route
+
+Rejected. Search would need a second copy of the filter list and cursor
+binding. One route with =q= makes composition with the filters automatic and
+keeps one allowed-query declaration (SH-14).
+
+** Pass the query to FTS5
+
+Rejected. The FTS5 grammar includes column filters, =NEAR=, and prefix
+queries; exposing it couples the public contract to one engine and makes
+malformed input an engine error. The Akaibu search contract rejects it for the
+same reason.
+
+** Bounded, non-paginated search
+
+Rejected for Reader. The article corpus is far larger than a bookmark set, and
+ADR 0003 permits ranked search with a cursor that captures rank position.
+
+** =PUT= and =DELETE= on =/articles/{article_id}/read= and =/star=
+
+Rejected. ADR 0003 requires =If-Match= on =PUT= and =DELETE=, which is wrong
+for an idempotent desired-state toggle on a resource the client cannot
+otherwise edit. ADR 0003 action routes state their own idempotency rule.
+
+** Report an existing subscription as =409=
+
+Rejected. SH-01 defines an equivalent create as an idempotent result, and ADR
+0003 allows a distinguishable =200= branch.
+
+** Synchronous manual fetch
+
+Rejected by SH-13a: a request thread must not perform transport, and a fetch
+must not bypass source backoff.
+
+** Administrator access to subject reader data
+
+Rejected. No accepted decision supplies a support or moderation authority, and
+ADR 0006 gives administration operations a service scope that cannot act as a
+subject.
+
+** Leave private sources to retention on account deletion
+
+Rejected. A private source row is keyed by its owner's =subject-id= and its
+URL can be sensitive. Leaving it would keep subject data after the receipt
+says cleanup is complete.
+
+** Fixed operating values
+
+Rejected. ADR 0009 makes every such value a declaration, and the predecessor
+already configured the interval and retention period.
+
+* Acceptance criteria
+
+- [ ] Two subjects subscribing shared to one URL receive distinct subscription
+  identifiers and neither can read, replace, delete, or fetch the other's; each
+  attempt is =404=.
+- [ ] An equivalent =POST /subscriptions= returns =200= with the existing
+  subscription and creates nothing; a URL with userinfo is
+  =422 validation_error= and creates nothing.
+- [ ] No Reader response contains a source identifier, validator, schedule,
+  failure count, or subscriber count.
+- [ ] =PUT= and =DELETE= on subscriptions, categories, tags, and the category
+  order are =428= without =If-Match= and =412= with a stale validator.
+- [ ] Creating a subscription or category beyond its limit is the matching
+  =409=, including through OPML import, and nothing is written.
+- [ ] Each filter in the table narrows =GET /articles= as stated, alone and in
+  combination; an unlisted parameter, =offset=, a bare tag name, and a
+  =system/= tag are each =422= before any repository query.
+- [ ] =subscription_id= or =category_id= naming another subject's resource is
+  =404= and indistinguishable from a random identifier.
+- [ ] =GET /article-counts= agrees with the equivalent list for =active= and
+  =unread= under every filter combination in the fixture.
+- [ ] Search returns only articles of the subject's enabled subscriptions; a
+  matching article in another subject's private source is never returned or
+  counted.
+- [ ] Search with =subscription_id=, =category_id=, =tag=, =read=, =starred=,
+  and a date range returns the intersection.
+- [ ] A query containing =OR=, =NEAR=, =*=, a column prefix, or parentheses is
+  treated as literal text; an unbalanced quote or an empty query is =422=; no
+  input produces an engine syntax error.
+- [ ] =q= with =view=starred_history= is =422=, and a purged article is absent
+  from search.
+- [ ] A cursor reused with a different subject, view, filter, or =q= is
+  =422 invalid_cursor=.
+- [ ] =mark-read=, =mark-unread=, and =star= on an article of a disabled or
+  removed subscription are =404= and write nothing; =unstar= on an article the
+  subject starred succeeds there and on a retained article.
+- [ ] Repeating a state action returns the same state and does not advance a
+  timestamp; one subject's action never changes another's state.
+- [ ] Bulk mark-read with an absent selection marks all active-visible
+  articles, with an empty array marks none, and reports only newly marked
+  articles.
+- [ ] A retained starred article is returned by =view=starred_history= and by
+  identifier with =status= =retained=, and by no other list, count, or search.
+- [ ] =PUT /category-order= with a duplicate or omitted identifier is =422=,
+  with another subject's identifier is =404=, and never changes a second
+  subject's order.
+- [ ] A tag rename onto an existing name merges associations atomically and
+  returns the surviving tag; a =source= tag cannot be attached, renamed, or
+  deleted through any route.
+- [ ] OPML export contains only the subject's subscriptions, categories, and
+  organization tags, and none of the excluded fields.
+- [ ] An OPML import with one invalid outline writes nothing and reports that
+  outline's position; a DTD or entity declaration is rejected before any
+  write.
+- [ ] OPML import creates only private subscriptions, never joins another
+  subject's source, and a replay with the same =Idempotency-Key= creates
+  nothing further.
+- [ ] A dry run returns the same outcomes as the applied import and leaves the
+  database unchanged.
+- [ ] An OPML body above =shimbun.opml.max-import-bytes= is =413= before the
+  body is buffered; a JSON body above 1 MiB is =413=.
+- [ ] =POST .../fetches= returns =202= with a pending operation, makes no
+  network call in the request thread, and does not change the source's next
+  eligibility; on a deactivated source it is =409 feed_deactivated= and
+  creates no operation.
+- [ ] Two subjects' operations on one shared source join one work item and
+  neither can read the other's operation.
+- [ ] No =GET= or =HEAD= on any Reader path creates work, an operation, or an
+  idempotency record.
+- [ ] Without =admin=, every =/api/v1/admin/reader= operation is =403=; with
+  it, no operation returns a subject, article, or source identifier.
+- [ ] =POST /retention-runs= while a run is active returns that run and starts
+  no second pass.
+- [ ] Out-of-range values for each declared key fail boot under ADR 0009.
+- [ ] At most =shimbun.fetch.max-concurrent= fetches are in network I/O at
+  once, and never two for one source.
+- [ ] An article younger than =shimbun.retention.days= since its last
+  activation is never selected by a retention run, starred or not.
+- [ ] The deletion participant removes every subscription, state row, category,
+  organization tag, association, fetch operation, import result, idempotency
+  record, and private source of the subject, leaves shared sources and other
+  subjects' rows unchanged, and returns the same success on replay.
+- [ ] The Reader OpenAPI fragment under ADR 0008 contains exactly the
+  operations in this record and no predecessor path.
+
+* Evidence and follow-up
+
+- =route-inventory.tsv= records the 25 predecessor Shimbun operations this
+  inventory replaces.
+- =behavior-catalog.org= rows SH-01 through SH-16 give the dispositions this
+  record implements.
+- =shimbun-article-listing-contract.org=, =shimbun-reading-state-contract.org=,
+  =shimbun-typed-tags-contract.org=, =shimbun-categories-ordering-contract.org=,
+  =shimbun-opml-interchange-contract.org=,
+  =shimbun-manual-fetch-retirement-contract.org=, and
+  =shimbun-offset-pagination-retirement-contract.org= supply the domain
+  operations mapped here.
+- =configuration-inventory.tsv= records the provisional =shimbun.*= keys.
+- The =shimbun-offset-pagination-retirement-v1= fixture lists
+  =limit, cursor, read, starred, tag= as the article parameters and
+  =limit, cursor= for subscriptions. It must be regenerated from the filter
+  table in this record before Phase 6.
+- =shimbun-reading-state-contract.org= permits =unstar= only when the article
+  is retained-star-visible. ADR 0006 permits it whenever the subject owns the
+  star, and this record follows ADR 0006; the contract needs that correction.
+- =shimbun-feed-state-model.org= needs transitions for retention runs and must
+  record the operation retention chosen here.
+- ADR 0006 says ADR 0007 defines the administration surface for retention; ADR
+  0007 defines none. This record supplies it.
+- ADR 0003's "Request limits" section, as amended on 2026-12-19, sets the 1 MiB
+  default (=application.request.max-body-bytes=) and permits the larger
+  operation limit declared here.
+- Phase 6 must fix the FTS5 tokenizer and prove, with shared test vectors, that
+  the query parser and the tokenizer agree.
+- Phase 6 must fix the exact OPML head element that declares the TP1 profile
+  and commit an export fixture.
+
+* Deferred decisions
+
+- Search operators, prefix matching, field selection, snippets, and search over
+  starred history.
+- A listing of source tag values and counts for building filters.
+- A feed-supplied title on the subscription.
+- Source reactivation after deactivation, and source and corpus garbage
+  collection after the last subscription (=shimbun-feed-state-model.org=).
+- The archive-expiry period for archive payloads no star references. ADR 0006
+  requires a configured policy; until one is accepted, unreferenced payloads
+  are kept.
+- Shared visibility through OPML import and any administrator sharing manifest
+  outside the legacy import command.
+- Changing a subscription's visibility, or copying a private source to shared.
+- Authenticated feeds.
+- Rate limits on manual fetch and import (ADR 0003 defers quotas).
+- Administrator support access to subject reader data.
+- A configurable retention schedule.

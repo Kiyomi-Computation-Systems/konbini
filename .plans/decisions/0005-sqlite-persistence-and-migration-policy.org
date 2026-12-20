@@ -10,6 +10,9 @@ Accepted on 2026-09-20.
 This record governs the driver, runtime SQLite version floor, service-database,
 transaction, migration, and recovery policies below.
 
+Amended on 2026-12-19: added "Upgrade, rollback, and restore", which makes a
+backup mandatory before a migration and defines the =restore= command.
+
 * Decision
 
 Each enabled service owns exactly one SQLite database file, its connection
@@ -196,6 +199,46 @@ owner service, an explicit affirmative command flag, a verified pre-operation
 backup, and a separate runbook; none is a side effect of serving, importing, or
 ordinary verification.
 
+** Upgrade, rollback, and restore
+
+Migrations are forward-only. There is no down migration, and no command reverts
+a schema change.
+
+An upgrade is: stop =serve=, run =migrate SERVICE --backup DESTINATION= with
+the new image for each service, then start the new image. When the database has
+an existing history and at least one migration is pending, =migrate= first takes
+and verifies a backup at =DESTINATION= exactly as =backup= does, and applies
+nothing if that fails. =--backup= is then required; without it =migrate= exits
+nonzero before taking the boot lock. A fresh database with no history, and a
+run with nothing pending, need no backup and create none.
+
+A rollback is: stop =serve=, restore the pre-migration backup, and start the
+previous image. Data written after the backup is lost; that is the stated cost
+of forward-only migrations. An older image never runs against a newer schema:
+its history check already refuses a database with an identifier it does not
+know (=migration-history-mismatch=).
+
+=restore SERVICE SOURCE --backup DESTINATION --confirm= replaces one service's
+database with a backup. It:
+
+1. reads the backup's sidecar manifest and refuses a backup of a different
+   service;
+2. runs the nonmutating verification procedure against =SOURCE= and refuses a
+   backup that fails it, or whose history is not a valid prefix of this
+   binary's registry;
+3. takes an exclusive lock on the current database and exits nonzero if the
+   owning service is running;
+4. backs up and verifies the current database at =DESTINATION=, unless no
+   current database exists;
+5. copies =SOURCE= to a temporary file in the database directory, syncs it, and
+   renames it over the database path, removing stale =-wal= and =-shm= files;
+   and
+6. verifies the restored database and reports the result.
+
+A failure before step 5 changes nothing. =restore= never migrates: a restored
+database with pending migrations needs an explicit =migrate=. Without
+=--confirm= the command prints what it would do and changes nothing.
+
 * Context
 
 The pinned predecessors all use SQLite but differ materially. Akaibu and
@@ -342,6 +385,14 @@ Implementation is complete only after watched-failure demonstrations establish:
   readiness becomes false within its shorter bound.
 - [ ] Concurrent operations never use one connection at the same time, and all
   statement/cursor resources are closed before a connection returns to its pool.
+- [ ] =migrate= with a pending migration on an existing history exits nonzero
+  without =--backup=, and applies nothing when the backup or its verification
+  fails.
+- [ ] =restore= refuses a backup of another service, a backup that fails
+  verification, a history unknown to the binary, and a database whose service
+  is running; in each case the current database is unchanged.
+- [ ] A database restored from a pre-migration backup starts under the previous
+  image, and the newer image's database is refused by the previous image.
 - [ ] =verify-db= detects an injected integrity or foreign-key failure without
   modifying the database, and its normal result includes a clean history.
 - [ ] An online backup taken while WAL has committed work restores to a verified

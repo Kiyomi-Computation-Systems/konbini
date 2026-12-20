@@ -11,6 +11,8 @@ This record governs the default capability mounts, URI rules, success and error
 shapes, pagination, and HTTP semantics below. It builds on the application/service boundary in
 ADR 0001 and the static-provider model in ADR 0002.
 
+Amended on 2026-12-19: added "Request limits".
+
 * Decision
 
 Konbini will expose one application-owned HTTP API beneath the major-version
@@ -532,8 +534,8 @@ A request with a body must supply the media type required by the operation.
 Missing or incorrect media type receives =415=. A client whose =Accept= header
 excludes every documented success representation receives =406=.
 
-All request bodies have an application-level maximum and may have a smaller
-operation-specific maximum. The server enforces limits while reading rather than
+All request bodies have an application-level default maximum. An operation may
+declare its own smaller or larger maximum (see "Request limits"). The server enforces limits while reading rather than
 after allocating an unbounded body.
 
 ** Merge Patch
@@ -561,6 +563,31 @@ normal content negotiation and body limits.
 
 Errors remain =application/problem+json=. A provider never relabels arbitrary
 upstream text, HTML, or malformed JSON as a successful documented media type.
+
+** Request limits
+
+The application enforces two limits before a capability handler runs. Both are
+application-owned ADR 0009 declarations.
+
+| Key | Meaning | Default | Range |
+|-----+---------+---------+-------|
+| =application.request.max-body-bytes= | Largest request body for an operation that declares no limit of its own | 1048576 (1 MiB) | 1024 through 16777216 |
+| =application.rate-limit.requests-per-minute= | Requests one subject may make per minute across all capabilities | 600 | 60 through 60000 |
+
+An operation that needs a larger body, such as an import, declares its own
+limit in its route manifest, backed by a configuration key its service owns.
+The application rejects a declared =Content-Length= over the limit before
+reading the body, and stops reading a body that exceeds it while streaming.
+Either case is =413 payload_too_large=.
+
+The rate limit applies after authentication and is keyed by =subject-id=. A
+request over the limit is =429 rate_limited= with a =Retry-After= the limiter
+computes from its own state. The limiter is in-process application state; it is
+not persisted and resets on restart. =/health=, =/health/ready=, and
+=/openapi.json= are exempt. An unauthenticated operation is limited by the
+capability that owns it.
+
+Per-subject storage quotas are not part of the initial target.
 
 * JSON representation conventions
 

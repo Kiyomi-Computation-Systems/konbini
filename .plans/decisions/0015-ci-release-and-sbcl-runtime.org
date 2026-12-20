@@ -1,0 +1,353 @@
+#+title: ADR 0015: Continuous Integration, Release, and SBCL Runtime Settings
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-19
+#+startup: overview
+
+* Status
+
+Proposed on 2026-12-19.
+
+This record decides how Konbini is checked, built, and released, on which CPU
+architectures, and how the SBCL runtime is sized and made to fail safely in a
+container. ADR 0002 remains authoritative for the build profile, the sealed
+source registry, and the =Makefile= targets. ADR 0007 remains authoritative for
+lifecycle, health, and shutdown.
+
+* Decision
+
+** Continuous integration
+
+CI runs on GitHub Actions, on Linux runners only. Every push and pull request
+runs the same two commands a developer runs:
+
+1. =make check= (lint, tests, sealed-build verification); and
+2. =make docker-smoke= (build the image, start it, wait for =/health/ready=).
+
+Both run on two native runners:
+
+| Architecture | Runner label |
+|--------------+--------------|
+| x86-64 | =ubuntu-24.04= |
+| arm64 | =ubuntu-24.04-arm= |
+
+A change merges only when both architectures pass. No job uses QEMU emulation:
+an emulated SBCL build is slow and does not exercise the real code generator.
+No macOS or Windows runner is used.
+
+CI installs nothing from the network except what =ocicl.csv= pins and the
+pinned base images. The SBCL version is pinned once and is the same in the Guix
+development container, in CI, and in the image build stage. Third-party actions
+are pinned to a commit SHA, and the workflow token is read-only except in the
+release job.
+
+** Supported architectures
+
+Konbini supports =linux/amd64= and =linux/arm64=. SBCL has native threads and
+the generational collector on both. Every native library the binary loads
+(SQLite under ADR 0005, and =libargon2= for Koseki) must be available
+for both, at the same pinned version.
+
+An SBCL core is architecture-specific. Each architecture's binary is compiled
+on a runner of that architecture; nothing is cross-compiled.
+
+** Release
+
+A release is a =vX.Y.Z= git tag on =main=. The release workflow:
+
+1. fails unless =CHANGELOG.md= has a section for that version;
+2. runs the full CI on both architectures;
+3. builds one image per architecture on its native runner and pushes each by
+   digest to the GitHub container registry;
+4. publishes one multi-architecture manifest list tagged =X.Y.Z= and =X.Y=; and
+5. records the manifest digest and both image digests in the GitHub release.
+
+There is no =latest= tag. A deployment pins =X.Y.Z= or a digest. The image
+carries the standard OCI labels for source revision, version, and creation
+time, and the binary reports the same revision at startup and in
+=schema_migrations.application_revision= (ADR 0005).
+
+One image is built per release, for the =full= profile of ADR 0002. This
+replaces the predecessor's one-image-per-service builds.
+
+** Image rules
+
+- Multi-stage build; the final stage holds the binary, its native libraries,
+  and the launcher, and no compiler, source, or vendor tree.
+- Base images are pinned by explicit tag and digest; no =latest=.
+- The process runs as a non-root user with a fixed numeric UID.
+- All runtime paths are under =/app=; service databases are under a declared
+  volume.
+- =LANG= is =C.UTF-8=.
+- A =HEALTHCHECK= probes =GET /health=.
+
+** Heap size
+
+The binary is saved with =:save-runtime-options :accept-runtime-options=. That
+bakes a default heap size into the executable and still lets the runtime accept
+=--dynamic-space-size= and =--control-stack-size=. Every other argument reaches
+Konbini's own command parser, so =konbini --help= is Konbini's help and no
+caller can pass =--core= or =--eval=.
+
+The baked default heap is 1024 MiB. The application declares one key:
+
+| Key | Meaning | Default | Range |
+|-----+---------+---------+-------|
+| =application.runtime.heap-mb= | Size of the SBCL dynamic space in MiB | 1024 | 256 through 16384 |
+
+The heap size must be known before the Lisp image starts, so the container
+launcher at =/app/bin/konbini= reads =KONBINI_APPLICATION_RUNTIME_HEAP_MB= and
+passes it as =--dynamic-space-size=. This is the only environment variable
+read outside the Lisp configuration loader, and the launcher reads nothing
+else. At startup the application compares the configured value with
+=(sb-ext:dynamic-space-size)= and exits nonzero on a mismatch, so a bypassed
+launcher cannot run with a silently different heap.
+
+The dynamic space is reserved address space, not committed memory, but the
+process can grow to fill it. The container memory limit must therefore exceed
+the heap size plus memory used outside the heap: Argon2id hashing (64 MiB per
+concurrent hash, bounded by ADR 0014), SQLite page caches, and thread stacks.
+The documented rule is: memory limit at least heap size plus 512 MiB.
+
+** Garbage collection
+
+Konbini uses SBCL's default generational collector with its default settings.
+No generation parameter and no =bytes-consed-between-gcs= value is changed in
+the initial target, and no code calls =(sb-ext:gc :full t)= on a request path.
+
+Collections stop every thread. To make tuning a measured decision, the
+application records, through =sb-ext:*after-gc-hooks*=, one structured log
+event per collection that exceeds a threshold, with the pause duration and the
+heap bytes in use afterward, and exposes cumulative GC time and current heap
+use in its internal observations. A GC setting is changed only by amending
+this record with the measurement that justified it.
+
+** Failing safely
+
+A server has nobody to answer a debugger or a low-level monitor prompt, so the
+process must exit instead of waiting:
+
+- The entry point calls =(sb-ext:disable-debugger)= before anything else. This
+  turns off both the Lisp debugger and the low-level =ldb= monitor. An unhandled
+  serious condition in any thread then prints a backtrace to standard error and
+  exits nonzero, and a fatal runtime error exits instead of prompting.
+- Heap exhaustion is fatal by design. No handler catches =storage-condition=
+  (AGENTS.md forbids handling =serious-condition=). The process exits, the
+  orchestrator restarts it, and SQLite's WAL protects committed data.
+- A request-scoped error is still an ordinary typed condition, mapped to a
+  Problem response by the HTTP shell under ADR 0003.
+
+The control stack stays at SBCL's 2 MiB default for every thread. Recursion
+over client input is bounded by the input limits of ADR 0003 (body size and
+JSON nesting depth), not by a larger stack.
+
+** HTTP server
+
+The HTTP server is Hunchentoot, run through Clack. Hunchentoot gives each
+connection its own thread, which fits the blocking request model of ADRs 0005
+and 0007: a handler may wait on a pool checkout, a SQLite query, or a password
+hash without stalling any other connection. Woo was rejected because its
+handlers run on a shared event loop, where one blocking call stalls every
+connection on that worker, and because it needs the native =libev= library.
+
+The build pushes =:hunchentoot-no-ssl= before loading Hunchentoot, so the
+binary has no OpenSSL dependency; the reverse proxy terminates TLS (ADR 0014).
+
+| Key | Meaning | Default | Range |
+|-----+---------+---------+-------|
+| =application.listener.address= | Address the listener binds | =0.0.0.0= | an IP address |
+| =application.listener.max-threads= | Most request threads at once | 64 | 4 through 512 |
+
+The application always passes Hunchentoot an explicit thread limit and an
+accept limit of the thread limit plus 32. Hunchentoot's own defaults (100 and
+120) and Clack's default bind address (=127.0.0.1=) are never relied on. A
+connection beyond the accept limit gets Hunchentoot's bare =503=, which is not
+an ADR 0003 Problem body; the limit is sized so the admission gate of ADR 0007
+answers first in normal operation.
+
+Three Hunchentoot and Clack behaviors are handled by the application, not left
+to the library:
+
+- *Shutdown.* Clack's handler stops Hunchentoot without its =:soft= option, so
+  the library does not wait for requests in flight. ADR 0007's coordinator
+  already counts admitted requests and waits for them before it stops the
+  listener; that count, not the library, is what bounds shutdown.
+- *Body size.* Hunchentoot has no request-body limit. Clack hands the handler
+  the body as a stream with the declared length. The application enforces ADR
+  0003's limits itself: it rejects an over-limit =Content-Length= before
+  reading and counts bytes while reading a body sent without one.
+- *Errors.* Clack turns an escaped error into a plain-text =500=. The
+  application's outermost middleware maps every typed condition to a Problem
+  response first, so that fallback is reached only by a defect.
+
+** Password hashing and message authentication
+
+Koseki hashes passwords with =libargon2=, the Argon2 reference C library,
+through a small CFFI binding the project owns. The binding wraps two
+functions: =argon2id_hash_encoded= and =argon2id_verify=. The library produces
+and parses the PHC string itself and supports ADR 0004's parameters as
+written, including =p=4=, for which it starts four threads per hash. Its
+memory is outside the Lisp heap. A nonzero result other than a verification
+mismatch, such as an allocation failure, is a typed error, never a failed
+login.
+
+Ironclad's Argon2 is not used. It implements only the variants without
+parallelism, so it cannot meet =p=4=; it would allocate 64 MiB inside the Lisp
+heap for each hash; and Ironclad states that it is not safe against side
+channels in general.
+
+Ironclad is used for exactly two things: HMAC-SHA-256 for the session, token,
+and setup-token verifiers, and =constant-time-equal= for comparing them. Both
+take simple octet vectors. An HMAC object is created for each computation and
+never shared, because Ironclad's MAC objects are not thread safe.
+
+** Randomness and encoding
+
+A saved core restarts with the =*random-state*= it was saved with, so
+=cl:random= is predictable across restarts. Every security-relevant value
+(session and token secrets, setup tokens, salts, CSRF material, and the random
+bits of a UUIDv7) comes from the operating system's random source, read by a
+small project-owned function that opens =/dev/urandom= after the process
+starts. =cl:random= is never used for them, and neither is Ironclad's
+generator: it keeps its =/dev/urandom= stream in a global that would be saved
+into the core if anything used it at build time, and it gives each thread its
+own generator only for threads created through bordeaux-threads. The entry point also reseeds =*random-state*= for
+non-security uses such as retry jitter.
+
+The entry point sets the default external format to UTF-8 explicitly, and
+standard output and standard error are UTF-8, so log lines do not depend on the
+container's locale.
+
+** Compiler policy and core options
+
+The production binary is compiled under the policy in AGENTS.md:
+=(speed 3) (safety 1) (debug 0)=, set once in the build entry point. The core
+is not compressed: compression lengthens every start and adds a native
+dependency for a saving that does not matter for one image.
+
+** Documentation
+
+=README.org= documents: what Konbini is, building with and without Guix, the
+operator commands (=serve=, =migrate=, =verify-db=, =backup=, =restore=,
+=create-admin=), every =KONBINI_*= variable generated from the ADR 0009
+registry, a reverse-proxy example, the memory-limit rule above, and the upgrade
+and rollback procedure of ADR 0005. =CHANGELOG.md= has one section per release.
+
+* Context
+
+The plans described the build profile and the sealed registry but not CI, the
+release process, the target architectures, or any SBCL runtime setting. The
+user-level project standards require Linux-only CI, a multi-stage non-root
+image with a health check, and a =docker-smoke= target.
+
+Three SBCL behaviors matter in a container and are easy to miss. The default
+heap size is fixed when SBCL itself is built and differs between
+distributions, so an unpinned value changes with the base image. A fatal error
+normally drops into an interactive debugger or monitor, which hangs a
+container forever. A saved core keeps its random state.
+
+* Decision drivers
+
+- One command sequence for a developer, CI, and a release.
+- Run on both common server architectures without emulation.
+- The same image in every environment, sized by configuration.
+- A process that exits on a fatal error so the orchestrator can restart it.
+- No tuning without a measurement.
+
+* Consequences
+
+** Positive
+
+- arm64 and x86-64 are both tested on every change, so an architecture-specific
+  failure is found before release.
+- Heap size is explicit, validated, and independent of the base image.
+- A hung debugger prompt cannot occur in production.
+- A deployment can verify exactly which image it runs by digest.
+
+** Costs
+
+- Every CI run and release runs twice, once per architecture. arm64 runner
+  minutes are billed in a private repository.
+- Every native dependency must exist for both architectures.
+- The launcher is a second place that reads the environment, limited to one
+  variable.
+- Heap exhaustion drops in-flight requests; the answer is a larger heap or a
+  bounded workload, not a handler.
+
+* Alternatives considered
+
+** x86-64 only
+
+Rejected. arm64 servers and development machines are common, and an untested
+architecture fails at deployment time.
+
+** Build arm64 under QEMU on an x86-64 runner
+
+Rejected. It is several times slower and tests an emulator, not the target.
+
+** Bake the heap size only, with no runtime override
+
+Rejected. Different environments have different memory, and the same image
+must run in all of them.
+
+** Let the runtime process all of its options
+
+Rejected. =--help=, =--version=, =--core=, and the toplevel options would be
+interpreted by SBCL instead of Konbini.
+
+** Catch heap exhaustion and keep serving
+
+Rejected. After exhaustion the image may not be able to allocate enough to
+recover cleanly, and the project forbids handling =serious-condition=.
+
+** Tune the collector up front
+
+Rejected. There is no workload to measure yet.
+
+** Publish a =latest= tag
+
+Rejected. A deployment should name the version it runs.
+
+* Acceptance criteria
+
+- [ ] CI runs =make check= and =make docker-smoke= on =ubuntu-24.04= and
+  =ubuntu-24.04-arm=, and a failure on either blocks the merge.
+- [ ] No workflow uses a macOS or Windows runner or QEMU.
+- [ ] A release tag without a matching =CHANGELOG.md= section fails the
+  release workflow before any image is pushed.
+- [ ] The published manifest list contains exactly =linux/amd64= and
+  =linux/arm64=, and no =latest= tag exists.
+- [ ] The final image contains no compiler, source, or vendor tree and runs as
+  a non-root user.
+- [ ] =konbini --help= prints Konbini's help; =--core= and =--eval= are
+  rejected as unknown Konbini arguments.
+- [ ] Starting with a configured heap size different from the running heap size
+  exits nonzero before the listener binds.
+- [ ] An unhandled error in a worker thread and a forced heap exhaustion each
+  end the process with a nonzero status and no prompt.
+- [ ] Two starts of the same binary produce different session secrets and
+  different UUIDv7 random bits.
+- [ ] A log line containing non-ASCII text is valid UTF-8 with =LANG= unset.
+- [ ] A collection longer than the threshold produces one structured log event.
+
+* Evidence and follow-up
+
+- SBCL's =save-lisp-and-die= documentation describes
+  =:save-runtime-options :accept-runtime-options=.
+- AGENTS.md fixes the compiler policy and the Linux-only CI rule.
+- The single SBCL version pin, and where it is recorded, is fixed by the Phase
+  1 plan.
+- Checked on 2026-12-19 against the libraries' sources: Hunchentoot 1.3.1
+  (=taskmaster.lisp=, =acceptor.lisp=, =hunchentoot.asd=), Clack's Hunchentoot
+  handler, Ironclad (=hmac.lisp=, =util.lisp=, =os-prng.lisp=, README), and
+  =argon2.h=.
+- =libargon2= is packaged for both architectures in Debian bookworm
+  (=0~20171227=) and trixie (=0~20190702=). The image pins one version.
+- Phase 1 must prove with a test that a request in flight completes during
+  shutdown and that a body over the limit is refused while streaming.
+
+* Deferred decisions
+
+- Collector tuning, a different collector, and core compression.
+- Image signing and a software bill of materials.
+- Any architecture other than =linux/amd64= and =linux/arm64=.
+- Metrics export beyond structured logs.
