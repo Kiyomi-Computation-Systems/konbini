@@ -91,11 +91,11 @@ governs both:
   watched it fail.
 - Prefer a check to a comment.
 - Use Parachute.
-- Property tests use the project-local harness (seeded random source,
-  generators, shrinker, `check-property`), modelled on
-  `tests/property.lisp` in the sibling project `techo.tui`. Assert on it
-  from a Parachute test: `(true (check-property name generator
-  predicate))`. Do not add a property-testing library.
+- Property tests use the project-local harness in
+  `konbini.lib.test-support` (seeded random source, generators,
+  shrinker, `check-property`). Assert on it from a Parachute test:
+  `(true (check-property name generator predicate))`. Do not add a
+  property-testing library.
 - Property seeds are fixed by default; `KONBINI_PROPERTY_SEED` overrides
   them. It is read only by test code and is not an application
   configuration key. A failure must print its seed, case number and
@@ -288,7 +288,8 @@ Pick the first row that fits:
 
 We run this when we’re done and ready to merge the PR.
 
-**Important**: ALWAYS ask before running this.
+Ask before running this: it merges the PR and deletes branches, and
+neither can be undone from here.
 
 1.  Squash merge the PR.
 2.  Catch up local `main`.
