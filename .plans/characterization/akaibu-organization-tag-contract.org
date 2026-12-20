@@ -112,6 +112,22 @@ tombstoned associated bookmark may retain historical links, but it produces no
 new modification event. The target resource's local ID survives a collision;
 the source local ID is removed and is never repurposed.
 
+* Deletion
+
+#+begin_example
+delete-organization-tag(subject-id, local-id, expected-revision)
+  -> deleted
+   | tag-not-found
+   | revision-mismatch
+#+end_example
+
+Deletion selects the resource by local ID and subject. In one transaction it
+removes the resource and its associations, and every affected live bookmark
+gets exactly one =modified= change. A stale =expected-revision= returns
+=revision-mismatch= and changes nothing; the adapter maps it to the ADR 0003
+=If-Match= precondition failure (ADR 0010). The local ID is never repurposed.
+A tombstoned bookmark produces no modification event.
+
 * Filtering and ordering
 
 The lower layer accepts a deduplicated set of canonical TP1 =organization=

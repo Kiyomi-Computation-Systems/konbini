@@ -28,7 +28,7 @@ and counts verifiable without any predecessor wire envelope.
 * Checksum and review
 
 Expected fixture checksum:
-=3031d7b3b6c8b6604d0ad2894888111199b96839c4ee2d4868c8e4f86bd24c67=.
+=e13086576fd048ef1bf5cfe45b32217d07bae67e0cce3d21817d0ef4819d2deb=.
 
 Content review and watched-failure observation remain pending until target
 migrations, repository queries, and cursor seam exist.

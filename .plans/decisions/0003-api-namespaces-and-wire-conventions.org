@@ -11,7 +11,8 @@ This record governs the default capability mounts, URI rules, success and error
 shapes, pagination, and HTTP semantics below. It builds on the application/service boundary in
 ADR 0001 and the static-provider model in ADR 0002.
 
-Amended on 2026-12-19: added "Request limits".
+Amended on 2026-12-19: added "Request limits", and replaced the rule that
+rejected a parameter route beside a literal one with literal precedence.
 
 * Decision
 
@@ -287,16 +288,20 @@ table before it starts the listener. It rejects:
 
 - duplicate method/template pairs;
 - templates that are structurally ambiguous after parameter names are ignored;
-- a parameter template that can shadow a literal route for the same method;
 - duplicate public operation identifiers;
 - explicit =HEAD= operations inconsistent with their =GET= operation;
 - provider-defined =OPTIONS= handlers;
 - routes outside the provider's assigned mount; and
 - normal capability routes beneath the administration mount.
 
-The router is constructed from the validated table. Literal-versus-parameter
-behavior must not depend on whether =/bookmarks/delta= was registered before
-=/bookmarks/{bookmark_id}=.
+A literal segment and a parameter may occupy the same position for the same
+method, as in =/sessions/current= beside =/sessions/{session_id}=. The literal
+always wins: a request whose segment equals the literal is routed to the
+literal route and never to the parameter route. Two templates that differ only
+in parameter names remain ambiguous and are rejected.
+
+The router is constructed from the validated table. Literal precedence must not
+depend on registration order.
 
 The composed table is immutable for the process lifetime. Enabling, disabling,
 or remounting a capability requires restart, as established by ADR 0002.

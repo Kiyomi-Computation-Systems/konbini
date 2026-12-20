@@ -382,7 +382,7 @@ unsubscribe-source
    | subscription-revision-precondition-failed
 
 request-manual-fetch
-  -> accepted(operation) | subscription-not-found
+  -> accepted(operation) | subscription-not-found | subscription-disabled
    | source-deactivated | admission-closed | idempotency-key-reused
 
 read-manual-fetch-operation

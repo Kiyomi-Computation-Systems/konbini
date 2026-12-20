@@ -20,7 +20,11 @@ canonicalization, lifecycle, revisions, tags, search, enrichment, metadata
 refresh, fetch safety, and pool behavior. This record cites them and maps their
 typed outcomes onto the ADR 0003 wire contract.
 
-It adds two Akaibu-owned configuration declarations under ADR 0009.
+It adds two Akaibu-owned configuration declarations under ADR 0009. It retires
+the predecessor's =AKAIBU_FETCHER_ENABLED= switch: the provisional
+=akaibu.fetcher.enabled= key is not declared, because ADR 0007 makes the
+metadata fetcher readiness-critical and a client can already skip the fetch for
+one bookmark with =refresh_metadata=.
 
 * Decision
 
@@ -56,6 +60,13 @@ The public resources are:
     "description": "A curated list.",
     "resolved_url": "https://www.example.test/reading/common-lisp",
     "canonical_url": null,
+    "image": {
+      "url": "https://www.example.test/images/reading-list.png",
+      "width": 1200,
+      "height": 630,
+      "alt": "A stack of Lisp books",
+      "mime_type": "image/png"
+    },
     "fetched_at": "2026-12-19T09:31:02.118Z"
   },
   "archive": null,
@@ -79,9 +90,27 @@ A blank =title= or =description= in a request is stored and returned as
 =null=. Under =akaibu-bookmark-enrichment-projection-contract.org=, =null= means
 "automatic fallback allowed": enrichment never writes a user field.
 
-=page= has =title=, =description=, =resolved_url=, =canonical_url=, and
-=fetched_at=. =resolved_url= is the final destination of the fetch.
+=page= has =title=, =description=, =resolved_url=, =canonical_url=, =image=,
+and =fetched_at=. =resolved_url= is the final destination of the fetch.
 =canonical_url= is the publisher's claim and is never an open target.
+=image= is the page's primary image, as the page's own metadata declares it,
+or =null= when it declares none. It has:
+
+| Member | Rule |
+|--------+------|
+| =url= | Absolute =http= or =https= URL, at most 2,048 characters. Required when =image= is not =null= |
+| =width=, =height= | Pixels as the page declares them, 1 through 65535, or =null= |
+| =alt= | Alternative text, at most 500 characters after trimming, or =null= |
+| =mime_type= | A lowercase =image/*= media type as the page declares it, or =null= |
+
+Akaibu stores the URL and what the page says about it. It never downloads,
+measures, validates, resizes, or serves the image, so the dimensions and type
+are the publisher's claim. A client that displays the image fetches it from the
+publisher directly. Only the primary image is kept; the predecessor's ordered
+list of every image is not reproduced. A change to any =image= member is a
+published enrichment change and advances the bookmark revision once. Image
+text is not indexed for search (enrichment projection contract).
+
 =archive= has =title=, =description=, =snapshot_url=, and =captured_at=. Any
 member except =fetched_at= and =captured_at= may be =null=.
 
@@ -798,12 +827,14 @@ Rejected by the project owner for the initial target.
   status.
 - =configuration-inventory.tsv= records the provisional =akaibu.*= keys. Phase
   4 must confirm them under ADR 0009 and add the two declared here.
-- =akaibu-organization-tag-contract.org= defines replacement and rename but no
-  delete operation. Phase 4 must add tag deletion to that contract, with a
-  watched failure, before implementing =DELETE /tags/{tag_id}=.
-- =akaibu-bookmark-mutation-and-revision-contract.org= names enrichment as the
-  only revision-advancing extension. Phase 4 must add tag deletion beside tag
-  rename there.
+- =akaibu-organization-tag-contract.org= defines tag deletion as of
+  2026-12-19. Phase 4 must add its fixture and watched failure before
+  implementing =DELETE /tags/{tag_id}=.
+- Phase 4 must add the primary =image= to
+  =akaibu-bookmark-metadata-fetch-contract.org= (extraction and the URL scheme
+  check) and =akaibu-bookmark-enrichment-projection-contract.org= (publication
+  and revision), with fixtures. The predecessor's =bookmark_images= table in
+  =schema-inventory.tsv= records the retained attributes.
 - Phase 4 must write an import contract and fixture for =POST /imports=,
   reusing the Pinboard contract's dispositions and source-record map.
 - Phase 4 must amend =akaibu-bookmark-state-model.org= "Decision boundary" to
@@ -817,8 +848,7 @@ Rejected by the project owner for the initial target.
 * Deferred decisions
 
 - Cross-subject sharing and public bookmarks.
-- Bookmark images. ADR 0001 assigns them to Akaibu; no accepted contract
-  publishes one.
+- Storing or proxying image content, and more than one image per bookmark.
 - Retargeting a bookmark's URL or adopting its resolved destination.
 - Created-time range filters and alternative sort orders on the collection.
 - Paginated, ranked search.

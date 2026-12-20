@@ -17,15 +17,17 @@ Manual refresh is a subject-authorized command, conceptually:
 
 #+begin_example
 request-manual-fetch(subject, subscription-id, idempotency-key, now)
-  -> accepted-operation | subscription-not-found | source-deactivated
+  -> accepted-operation | subscription-not-found | subscription-disabled
+   | source-deactivated
    | admission-closed | idempotency-key-reused
 #+end_example
 
 The target router exposes it only as an ADR 0003 =POST= operation below the
 reader capability mount; its final external path is owned by the composed route
 artifact. The command resolves the subscription through the caller's owned
-subscription relation. Foreign, disabled-as-invisible, deleted, and random
-identifiers return the same non-disclosing absence result. A valid command
+subscription relation. Foreign, deleted, and random
+identifiers return the same non-disclosing absence result. The caller's own
+disabled subscription returns =subscription-disabled= and creates no operation. A valid command
 records a subject-bound operation with safe state/reason/progress timestamps;
 it does not return raw feed bytes, credentials, validator headers, or another
 subscriber's identity.

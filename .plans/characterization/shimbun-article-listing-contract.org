@@ -21,15 +21,16 @@ active-visible(subject, article) :=
   article is active content
   AND article.source has one enabled subscription owned by subject
 
-retained-star-visible(subject, article) :=
-  article has verified retained payload
-  AND subject's article state has non-null starred-at
+star-visible(subject, article) :=
+  subject's article state has non-null starred-at
+  AND article is active content OR has verified retained payload
 #+end_example
 
-An active article is listed, counted, and detailed only through
-=active-visible=. A retained article is excluded from ordinary lists, counts,
-and search; it is visible only in an explicit starred-history view through
-=retained-star-visible=. A source with two subscribers still yields one article
+The ordinary active list, counts, and search use only =active-visible=. The
+explicit starred-history view and article detail also use =star-visible=, so a
+starred article stays readable to its owner after its subscription is disabled
+or removed, before and after retention archives it (ADR 0006). A retained
+article is excluded from ordinary lists, counts, and search. A source with two subscribers still yields one article
 per subject, through that subject's sole subscription. A private source/article
 cannot become visible, countable, or inferable to another subject merely because
 the entry URL or source-entry key matches.
@@ -54,12 +55,13 @@ article-counts(subject, filters) -> counts
 #+end_example
 
 =view= is =active= by default or =starred-history=. Active filters may select
-one or more caller-owned subscription IDs, =read= (=read= or =unread=),
+one or more caller-owned subscription IDs, =read= (=true= or =false=),
 =starred= (=true= or =false=), and inclusive published-before/after timestamps.
 Starred history implicitly selects =starred=true= and may include verified
 retained payload. A supplied subscription ID is resolved through the caller's
-subscription predicate; foreign, absent, disabled-as-invisible, and deleted IDs
-all produce the same ADR 0003 =404=. An owned filter with no matching articles
+subscription predicate; foreign, absent, and deleted IDs all produce the same
+ADR 0003 =404=. The caller's own disabled subscription is accepted and
+contributes no articles. An owned filter with no matching articles
 returns an empty page. Typed organization and parsed-content tag filters await
 SH-09 rather than accepting an untyped =tags= parameter.
 
@@ -81,7 +83,7 @@ article ID is the same non-disclosing =404= result.
 =article-counts= is a separate exact-at-query-time operation; pages do not carry
 a total. Its initial fields are =active= (active-visible articles), =unread=
 (active-visible where =read-at= is absent), and =starred= (the caller's active
-visible or retained-star-visible non-null =starred-at= state). Optional active
+visible or star-visible non-null =starred-at= state). Optional active
 filters apply to both
 =active= and =unread=; =starred= retains its personal-history meaning. An
 optional =by_subscription= map includes only requested/caller-owned active

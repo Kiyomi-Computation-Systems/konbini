@@ -15,7 +15,11 @@ IDs are fixed by =shimbun-feed-state-model.org=.
 * Scheduler ownership and work protocol
 
 The Shimbun service owns one scheduler worker instance per running service
-generation. It has an explicit generation ID, cancellation cell, dedicated
+generation. That one worker claims work and applies every result on its
+dedicated connection. It may hand network fetches to at most
+=shimbun.fetch.max-concurrent= transport threads (ADR 0017); those threads do
+network I/O only, hold no database connection, and belong to the same
+generation and cancellation cell. It has an explicit generation ID, cancellation cell, dedicated
 database connection, bounded wake deadline, last-progress observation, safe
 reason code, and durable work lease. It never borrows a request-pool connection
 and is never a package-global thread. Construction performs no I/O. Start opens

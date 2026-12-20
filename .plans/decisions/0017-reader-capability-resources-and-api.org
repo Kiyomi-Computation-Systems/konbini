@@ -164,12 +164,13 @@ An article exposes no source identifier, source visibility, raw content,
 validator, other subscriber, or other subject's state. An article is immutable
 to clients and carries no =ETag=.
 
-Visibility is the SH-06 relation, unchanged:
+Visibility is the SH-06 relation:
 
 - /active-visible/: the article is active content of a source to which the
   subject has an enabled subscription;
-- /retained-star-visible/: the article has a verified retained payload and the
-  subject has starred it.
+- /star-visible/: the subject has starred the article, and its content is
+  either still active or a verified retained payload. No subscription is
+  needed (ADR 0006).
 
 =GET /articles/{article_id}= returns the article when either holds. Every other
 case, including the subject's own disabled subscription and an archived article
@@ -179,7 +180,7 @@ the subject has not starred, is the same =404=.
 
 =GET /articles= has two views. =view=active= (the default) lists active-visible
 articles. =view=starred_history= lists every article the subject has starred
-that is active-visible or retained-star-visible.
+that is star-visible.
 
 Both views order by descending =(effective_published_at, id)=, where
 =effective_published_at= is =published_at= or, when that is absent,
@@ -192,7 +193,7 @@ This is the complete filter set. An unlisted parameter is
 | Parameter | Values | Semantics | Source |
 |-----------+--------+-----------+--------|
 | =view= | =active=, =starred_history= | Selects the visibility relation above | SH-06 |
-| =subscription_id= | Repeated UUIDv7 | Articles of any listed subscription (OR). Each must be the subject's enabled subscription, else =404= | SH-06 |
+| =subscription_id= | Repeated UUIDv7 | Articles of any listed subscription (OR). Each must be the subject's subscription, else =404=. A disabled one is accepted and contributes no articles | SH-06 |
 | =category_id= | Repeated UUIDv7 | Articles whose subscription is a member of any listed category (OR). Each must be the subject's category, else =404= | This record |
 | =tag= | Repeated =kind/name= | Every listed typed value must match (AND); values are deduplicated after TP1 parsing. Kinds =organization= and =source=; =system= is rejected | ADR 0010, SH-09 |
 | =read= | =true=, =false= | The caller's read state | SH-06 |
@@ -432,8 +433,10 @@ document for the request subject (SH-10).
   is written. Each issue has =location= =body=, a stable =code=, and a
   =pointer= of the form =/outlines/N=, the zero-based position of the feed
   outline in document order.
-- Otherwise one Shimbun transaction creates or matches the subject's *private*
-  subscriptions, categories, and organization tags. Import never creates or
+- Otherwise one Shimbun transaction matches each feed against the subject's
+  own existing subscriptions, shared or private, by normalized URL, creates a
+  *private* subscription where the subject has none, and creates or matches
+  categories and organization tags (ADR 0006). Import never creates or
   joins a shared source and performs no network I/O. Imported subscriptions
   are enabled.
 - An import that would exceed the subscription or category limit is =409= with
@@ -462,7 +465,8 @@ A successful import returns =201= with =Location= and:
 }
 #+end_example
 
-=matched= means the subject already held a private subscription to that URL;
+=matched= means the subject already held a subscription to that URL, shared or
+private;
 =duplicate= means an earlier outline in the same document selected the same
 subscription. No outcome depends on, or reveals, another subject's data.
 
@@ -479,7 +483,8 @@ in the request thread, never bypasses backoff, and never reactivates a source.
 | Outcome (=shimbun-feed-state-model.org=) | Response |
 |------------------------------------------+----------|
 | =accepted= | =202= with =FetchOperation= and =Location= |
-| =subscription-not-found=, including a disabled subscription | =404 not_found= |
+| =subscription-not-found= | =404 not_found= |
+| =subscription-disabled=: the subject's own disabled subscription | =409 subscription_disabled=; no operation is created |
 | =source-deactivated= | =409 feed_deactivated=; no operation is created |
 | =admission-closed= | =503 service_unavailable=; no operation or idempotency record is created |
 | =idempotency-key-reused= | =409 idempotency_key_reused= |
@@ -631,6 +636,7 @@ Shimbun owns these ADR 0009 declarations. Names follow
 | =shimbun.fetch.interval-minutes= | Refresh interval after a successful fetch (SH-04) | 30 | 5 through 1440 |
 | =shimbun.fetch.max-concurrent= | Source fetches in network I/O at once | 4 | 1 through 16 |
 | =shimbun.retention.days= | Days an article stays active before it is eligible for archive-then-purge | 90 | 7 through 3650 |
+| =shimbun.archive.expiry-days= | Days an archive payload is kept after no star references it | 30 | 1 through 3650 |
 | =shimbun.subscriptions.max-per-subject= | Subscriptions one subject may hold | 1000 | 1 through 10000 |
 | =shimbun.categories.max-per-subject= | Categories one subject may hold | 200 | 1 through 1000 |
 | =shimbun.opml.max-import-bytes= | Body limit of =POST /opml-imports= | 4194304 | 1048576 through 16777216 |
@@ -651,6 +657,9 @@ Shimbun owns these ADR 0009 declarations. Names follow
   article's last activation: its ingestion or, after ART-06, its reactivation.
   Seven days is the floor so that content outlives the seven-day server
   deferral cap of SH-04. A star never changes eligibility (ADR 0006).
+- *Archive expiry.* An article nobody starred is therefore removed 90 plus 30
+  days after activation by default. The clock restarts if a star is added and
+  later removed. The retention pass performs the removal.
 - *Subscription and category limits.* They bound fetch load, the import
   transaction, and the reorder body.
 - *OPML limit.* See "Request limits".
@@ -770,15 +779,13 @@ this for Weather; this record does it for Reader.
   cursors.
 - Search has no operators, prefix matching, or field selection, and does not
   cover retained articles.
-- A starred article whose subscription was disabled or removed is not listed
-  again until retention archives it, because ADR 0006 grants visibility only
-  through an enabled subscription or a star on a retained entry. Its star can
-  still be removed by identifier.
-- OPML import always creates private subscriptions. A subject who exports a
-  shared subscription and imports the file gains a second, private
-  subscription to the same URL.
-- The subject's own disabled subscription is =404= as an article filter and as
-  a manual-fetch target, as SH-06 and SH-13a specify.
+- A starred article whose subscription was disabled or removed stays in
+  starred history but leaves the active list, counts, and search.
+- A subscription that OPML import creates is always private. Importing a file
+  into another account therefore never joins a shared source.
+- Articles of the subject's own disabled subscription stay invisible: filtering
+  by it returns an empty page, and a manual fetch of it is refused with
+  =409 subscription_disabled=.
 - Relevance ranks can shift between pages as articles are ingested; search
   pagination is live, not a snapshot.
 - Membership written from either side advances revisions on both, so a client
@@ -893,6 +900,9 @@ already configured the interval and retention period.
   articles.
 - [ ] A retained starred article is returned by =view=starred_history= and by
   identifier with =status= =retained=, and by no other list, count, or search.
+- [ ] An active starred article whose subscription was removed is returned by
+  =view=starred_history= and by identifier, can be unstarred, and is absent
+  from the active list, counts, and search.
 - [ ] =PUT /category-order= with a duplicate or omitted identifier is =422=,
   with another subject's identifier is =404=, and never changes a second
   subject's order.
@@ -904,8 +914,9 @@ already configured the interval and retention period.
 - [ ] An OPML import with one invalid outline writes nothing and reports that
   outline's position; a DTD or entity declaration is rejected before any
   write.
-- [ ] OPML import creates only private subscriptions, never joins another
-  subject's source, and a replay with the same =Idempotency-Key= creates
+- [ ] OPML import matches the subject's own shared and private subscriptions,
+  creates only private ones, so importing the subject's own export creates
+  nothing, never joins another subject's source, and a replay with the same =Idempotency-Key= creates
   nothing further.
 - [ ] A dry run returns the same outcomes as the applied import and leaves the
   database unchanged.
@@ -952,9 +963,6 @@ already configured the interval and retention period.
   =limit, cursor, read, starred, tag= as the article parameters and
   =limit, cursor= for subscriptions. It must be regenerated from the filter
   table in this record before Phase 6.
-- =shimbun-reading-state-contract.org= permits =unstar= only when the article
-  is retained-star-visible. ADR 0006 permits it whenever the subject owns the
-  star, and this record follows ADR 0006; the contract needs that correction.
 - =shimbun-feed-state-model.org= needs transitions for retention runs and must
   record the operation retention chosen here.
 - ADR 0006 says ADR 0007 defines the administration surface for retention; ADR
@@ -975,9 +983,6 @@ already configured the interval and retention period.
 - A feed-supplied title on the subscription.
 - Source reactivation after deactivation, and source and corpus garbage
   collection after the last subscription (=shimbun-feed-state-model.org=).
-- The archive-expiry period for archive payloads no star references. ADR 0006
-  requires a configured policy; until one is accepted, unreferenced payloads
-  are kept.
 - Shared visibility through OPML import and any administrator sharing manifest
   outside the legacy import command.
 - Changing a subscription's visibility, or copying a private source to shared.

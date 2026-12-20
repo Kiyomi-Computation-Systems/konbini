@@ -46,8 +46,9 @@ uses ADR 0010's repeated typed query:
 #+end_example
 
 Repeated tags deduplicate after TP1 parsing and have AND semantics. The article
-query supports =organization= by joining only the caller's subscription/category
-organization associations, and =source= by joining only article/source parsed
+query supports =organization= by joining only the caller's organization
+associations: a value matches when the article's subscription carries the tag
+directly or is a member of a category that carries it (ADR 0017), and =source= by joining only article/source parsed
 metadata. An unknown kind, bare name, invalid TP1 name, or a kind not supported
 by the operation is a validation error. The query is still rooted in the
 subject's visible article relation from SH-06, so source tags on a private

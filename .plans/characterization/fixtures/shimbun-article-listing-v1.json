@@ -205,7 +205,7 @@
         "subject": "a",
         "view": "active",
         "filters": {
-          "read": "unread"
+          "read": false
         }
       },
       {

@@ -10,6 +10,12 @@ Accepted on 2026-09-20.
 This record governs Shimbun's shared-source, private-source, subject-state,
 organization, retention, and legacy-import policies.
 
+Amended on 2026-12-19: a starred article is always visible to its owner in
+starred history; unstarring needs only star ownership; archive retention
+is checkpointed with an atomic purge; OPML import matches shared and private
+subscriptions; archive expiry and the retention administration surface point
+to ADR 0017.
+
 * Decision
 
 Shimbun has one service-owned database under ADR 0005. It stores a deduplicated
@@ -88,8 +94,10 @@ subscription removed follows the same retention path.
 ** Subject-facing reading and organization
 
 An article is visible to a subject only when it belongs to an enabled subscription
-of that subject, or when the subject has a surviving star pointing to its retained
-archive entry. Marking read or unread, or adding a star, requires an enabled
+of that subject, or when the subject has starred it. A starred article stays
+visible to its owner through starred history from the moment it is starred,
+whether its content is still active or has been retained in the archive, and
+whether or not the subscription still exists. Marking read or unread, or adding a star, requires an enabled
 subscription. Removing a star requires only that the request subject owns it, so
 a star that outlived its subscription can still be cleared. Listing, counts, filters, article detail, full-text search,
 categories, and OPML all start from the subject's subscriptions or personal
@@ -112,9 +120,11 @@ than returning an untyped mixture called =tags=.
 OPML export contains only the request subject's subscriptions, subject display
 names, and organization tags. It excludes article content, read/star state,
 private-source indicators, source validators, and credentials. OPML import is
-an idempotent request-subject operation: it validates every input, creates or
-matches only that subject's private subscriptions and organization tags, and
-returns per-input safe reason codes. Its result never reports whether another
+an idempotent request-subject operation: it validates every input, matches each
+feed against the subject's own existing subscriptions, shared or private, by
+normalized URL, creates a private subscription only where the subject has none,
+creates or matches that subject's organization tags, and returns per-input safe
+reason codes. Its result never reports whether another
 subject already has the URL, source, article, tag, or category.
 
 ** Retention and archive ownership
@@ -136,13 +146,15 @@ article remains addressable to its owner through the retained archive; the norma
 reader list and full-text search exclude archived payloads unless an operation
 explicitly offers a subject-scoped archive or starred view. An archive row remains
 while a subject star references it. Removing the final such star makes it eligible
-for the configured archive-expiry policy.
+for the configured archive-expiry policy: Shimbun removes an archive payload
+once no star has referenced it for =shimbun.archive.expiry-days= (ADR 0017).
 
 Retention never changes a subject identifier, transfers a private source, or
 creates a cross-service link. It preserves source-to-article and article-to-state
 provenance and has an idempotent archive identity keyed by the stable article ID.
 The predecessor's globally callable retention route is retired; ADR 0007 defines
-the supervised schedule and administration surface for the retained operation.
+the worker supervision and ADR 0017 the schedule and administration surface for
+the retained operation.
 
 ** Legacy Shimbun import
 

@@ -54,6 +54,7 @@ read-live-bookmark(subject-id, bookmark-id)
 
 replace-bookmark(subject-id, bookmark-id, expected-revision, bookmark-replacement)
   -> updated(bookmark)
+   | unchanged(bookmark)
    | bookmark-not-found
    | bookmark-revision-precondition-failed
 
@@ -100,8 +101,10 @@ The tag contract already requires tag replacement and tag rename to advance
 each affected live bookmark at most once. This contract makes that shared
 revision rule explicit: a mutation combining scalar edits with exact tag
 replacement still advances the bookmark once and writes one =modified= record,
-not one record per field or association. The enrichment projection contract is
-the sole extension selected so far: a published public enrichment change advances
+not one record per field or association. Two extensions are selected so far. An organization-tag rename, merge, or
+deletion advances each affected live bookmark once
+(=akaibu-organization-tag-contract.org=). Under the enrichment projection
+contract, a published public enrichment change advances
 this revision once and appends one =modified= record atomically with its search
 replacement. Private worker state, an identical re-publication, and a completion
 for a deleted bookmark do not alter this revision or produce a later live

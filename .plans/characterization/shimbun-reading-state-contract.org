@@ -18,10 +18,9 @@ authoritative; a select-then-insert sequence is insufficient under concurrent
 requests. The row has no source-owner, subscription-owner, or global meaning.
 
 An active article may be read, unread, or starred only when SH-06
-=active-visible(subject, article)= is true. A retained article may be unstarred
-only when =retained-star-visible(subject, article)= is true, so its owner can
-remove the archive-retention reference after a subscription or active payload is
-gone. All other foreign, absent, deleted, disabled, archived-without-star, or
+=active-visible(subject, article)= is true. An article may be unstarred
+whenever =star-visible(subject, article)= is true, so its owner can remove a
+star after a subscription or active payload is gone. All other foreign, absent, deleted, disabled, archived-without-star, or
 random article references return the same ADR 0003 =404= result and mutate
 nothing. An operation never asks whether a different subject has state for the
 article.
