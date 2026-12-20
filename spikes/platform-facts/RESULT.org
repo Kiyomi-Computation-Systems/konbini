@@ -59,9 +59,14 @@ What it costs is the reason to keep the rule:
   read, a write and a close from another thread each hung. A fresh
   connection worked.
 - On amd64 the terminated hash's 63 MiB stayed resident.
-- On arm64 the same step ended the process, in both runs: "fatal error
-  encountered in SBCL ... Can't handle sig11 in non-lisp thread". A
+- On arm64 the same step ended the process, in all three runs: "fatal
+  error encountered in SBCL ... Can't handle sig11 in non-lisp thread". A
   =libargon2= worker thread faulted after its caller was unwound.
+- On the amd64 CI runner, one run of four hung in this probe and was
+  cancelled after 17 minutes. Which step hung is not known: the runner then
+  kept a probe's output only when it ended. The other three runs, and every
+  run in the Guix container, ended as on amd64 above. Each probe now has a
+  180-second limit and writes its output as it goes.
 
 The rule (bound the call, never interrupt it) stands. Its stated reason
 should read "must not be", not "cannot be". A consequence worth a sentence:
