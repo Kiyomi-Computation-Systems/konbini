@@ -6,21 +6,17 @@
 # Delete this workflow when the spike's result is accepted.
 name: Spike platform-facts
 
-# CI is not free here. This runs only when the spike's code changes: not for
-# its documents, not for the evidence in out/, and not for this file.
+# CI is not free here, so this never starts by itself. A path filter on
+# pull_request is compared with the whole pull request, not with the last
+# push, so it would run on every push while the spike's code is in the pull
+# request. Start it by hand, once this file is on main:
+#
+#   gh workflow run "Spike platform-facts" --ref <branch>
 on:
-  pull_request:
-    paths:
-      - spikes/platform-facts/**
-      - '!spikes/platform-facts/**/*.org'
-      - '!spikes/platform-facts/out/**'
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: spike-platform-facts-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   observe:
