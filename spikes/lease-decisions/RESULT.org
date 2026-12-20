@@ -345,7 +345,9 @@ These are proposals. None is made.
    rewrite the two callers on them. The outcome is under "The count as a
    lease" above. Approved for the amendment batch.
 6. *Parameter or slot.* Test the slot. The outcome is in the same section.
-   Which of the two goes into the amendment is not decided.
+   Decided: the slot goes into the amendment.
+7. *Where the charging mode lives.* In the policy, not in the lease value
+   as the spike has it. Settled when the amendment is drafted.
 5. The text of the records changes in the one amendment batch after the six
    spikes, as decided for spike 2.
 
