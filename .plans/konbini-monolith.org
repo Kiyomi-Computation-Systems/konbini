@@ -2,9 +2,8 @@
 
 These are the original project notes. The decisions they led to are recorded in
 =.plans/decisions/=; where these notes and an accepted ADR disagree, the ADR
-wins. Revised on 2026-12-19 to match ADRs 0001 through 0013; each open question
-below now carries its answer. ADRs 0014 through 0017 were accepted afterward
-and also govern.
+wins. Revised on 2026-12-19 to match ADRs 0001 through 0017; each open question
+below now carries its answer.
 
 ** Goals
 - Move to Kiyomi Computation Systems repo and copyright.
@@ -15,7 +14,7 @@ and also govern.
 The main goal is to eventually open source this under KCS. We'll keep a BSD 3-Clause license and transfer copyright to KCS.
 
 *** Why a monolith?
-While I learned a lot from the microservices approach, it adds a ton of complexity. Also spends a lot of time building GHCR images for use in Docker for each component. That doesn't mean we can't be modular though. We will assemble this in a single repo as a collection of ASDF systems. Configuration will determine which systems are registered and built into a production binary. This allows flexibility in the future.
+While I learned a lot from the microservices approach, it adds a ton of complexity. Also spends a lot of time building GHCR images for use in Docker for each component. That doesn't mean we can't be modular though. (Answered: one image per release, built for x86-64 and arm64; ADR 0015.) We will assemble this in a single repo as a collection of ASDF systems. Configuration will determine which systems are registered and built into a production binary. This allows flexibility in the future.
 
 *** Why updates?
 The existing services (Konbini, Shimbun, Akaibu) have some rough edges in their APIs that we have an opportunity to address. We can improve consistency.
@@ -95,6 +94,7 @@ ADR 0002 has the full layout and naming rules.
 - User account management is moved to a new service: Koseki.
 - Remains a JSON API, however will need some public and private endpoints.
 - Is always the front door. Even if other services (ex: Akaibu, Shimbun) break out into their own standalone containers Konbini remains the front-line API on the web. Downstream services are not exposed to the net.
+  - Konbini itself sits behind a reverse proxy such as Caddy or nginx, which terminates TLS (ADR 0014).
   - In the monolith, identity reaches a service as an explicit request context, not a header. Sending identity to a separately deployed service needs a new ADR; a hashed account ID is not proof of authorization (ADR 0004).
 
 *** Akaibu (bookmarks)
@@ -106,6 +106,7 @@ ADR 0002 has the full layout and naming rules.
 - Users create API tokens: opaque random bearer values, stored only as a keyed verifier. They are not hashes of account fields (ADR 0004).
 - Permissions: access is owner-only by default; the initial permission vocabulary is just =admin= (ADR 0004).
 - Accounts are active, disabled, deletion-pending, or deleted (ADR 0012).
+- There is no self-registration. An administrator creates accounts and issues one-time password setup tokens; the first administrator comes from the =create-admin= command (ADR 0014).
 - Question: We want to use sessions and proper-session handling in request/responses. Is that a shared library?
   - Answered: no. Koseki owns sessions, the session cookie, and CSRF tokens (ADR 0004).
 - Question: Is Koseki a service or shared library (or both?)
@@ -116,6 +117,7 @@ ADR 0002 has the full layout and naming rules.
   - if we keep one DB file can we dedupe feeds / articles?
   - Answered: one DB file. Only sources a subject explicitly marks shared are deduplicated; private is the default and private sources are never deduplicated (ADR 0006).
 - Add search for news items.
+  - Answered: full-text search over title and content, as the =q= filter of the article list, combined with the tag, category, and state filters (ADR 0017).
 
 *** Tenki (weather)
 - Move weather information into its own DB.
@@ -126,7 +128,9 @@ ADR 0002 has the full layout and naming rules.
 - config: standardize https://github.com/DarrenN/shimbun/blob/main/src/config.lisp and https://github.com/DarrenN/akaibu/blob/main/src/config.lisp into a common shared lib for consistency.
 - json: standardize on jzon, extract https://github.com/DarrenN/akaibu/blob/main/src/json.lisp and https://github.com/DarrenN/shimbun/blob/main/src/json.lisp into a common set of utilities.
 - http: ningle/clack basics, plus CORS middleware
+  - Answered: Clack and Ningle on Hunchentoot (ADR 0015).
 - Logging: We should have a common logger and format library in place. Logs should always be structured (JSON). log4cl?
+  - Answered: log4cl, only behind a project-owned logging interface.
 - tags: a shared, pure tag value contract (ADR 0010).
 - openapi: fragment composition and validation (ADR 0008).
 - Question: Shimbun and Akaibu have their own DB request-path SQLite connection pool. Can we standardize this on a common library? (ex: https://github.com/DarrenN/akaibu/blob/main/src/store.lisp, https://github.com/DarrenN/shimbun/blob/main/src/pool.lisp)

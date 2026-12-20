@@ -169,7 +169,11 @@ Koseki finalizes the deletion (ADR 0012).
 Client
   |
   v
-Konbini HTTP shell
+Reverse proxy (terminates TLS; ADR 0014)
+  |
+  v
+Konbini HTTP shell (Hunchentoot through Clack; plain HTTP; ADR 0015)
+  |- transport check and trusted forwarding headers
   |- request id / logging / error mapping / CORS
   |- Koseki-backed authentication and authorization
   |- request-context construction
@@ -350,7 +354,15 @@ ADR 0003 decides the wire conventions once for every service:
 - public identifiers are canonical lowercase UUIDv7 values;
 - creation returns =201= with =Location=, accepted asynchronous work returns
   =202=, and deletion returns =204=; unsafe work never occurs through =GET=; and
-- mutable resources use strong ETags and =If-Match= preconditions.
+- mutable resources use strong ETags and =If-Match= preconditions;
+- a literal path segment always wins over a parameter in the same position;
+  and
+- request bodies are limited to 1 MiB unless an operation declares its own
+  limit, and each subject is rate-limited.
+
+The resource inventory and route table of each capability is its own decision
+record: ADR 0014 for Accounts, ADR 0016 for Archives, ADR 0017 for Reader, and
+ADR 0013 for Weather.
 
 ** Route ownership
 
@@ -420,7 +432,24 @@ Koseki is a service, not a general-purpose shared library. It owns:
 
 Koseki is the only component that authenticates an external credential and
 constructs a request context (ADR 0004). ADR 0012 defines the account,
-credential, and deletion lifecycles.
+credential, and deletion lifecycles. ADR 0014 defines provisioning and the
+Accounts and administration APIs.
+
+** Provisioning
+
+ADR 0014 decides:
+
+- There is no self-registration and no email. An administrator creates each
+  account through the administration API.
+- The first administrator is created by the operator command
+  =konbini create-admin=, which reads the password from a secret reference. It
+  is also the recovery path for a locked-out deployment.
+- Enrollment and reset use one mechanism: an administrator issues a single-use
+  password setup token, and the account holder redeems it with a new password.
+  An administrator never sets or sees a password.
+- The last active administrator cannot be disabled, deleted, or demoted.
+- Failed sign-ins are throttled per login name and per client address; no
+  failure count ever locks an account.
 
 A small identity library owns only transport-neutral values and predicates, such
 as =subject-id=, =request-context=, permission names, and policy combinators.
@@ -431,6 +460,8 @@ ADR 0004 decides:
 
 - Passwords are stored as Argon2id PHC strings with a unique salt, checked
   against a blocklist, with no composition rules or forced periodic change.
+  They are 15 through 256 characters (ADR 0014) and are hashed by =libargon2=
+  through a project-owned binding (ADR 0015).
 - API tokens are opaque 256-bit random bearer values, not deterministic hashes
   of account fields. The value is returned once; only a keyed HMAC verifier and
   a public token identifier are stored. Callers send =Authorization: Bearer=.
@@ -438,6 +469,12 @@ ADR 0004 decides:
   only as a keyed HMAC verifier. The cookie is =__Host-konbini_session= with
   =Secure=, =HttpOnly=, and =SameSite=Lax=. A session-authenticated unsafe
   request carries =X-CSRF-Token=, and the edge validates =Origin=.
+- A session lasts at most 30 days and at most 7 days idle by default. An API
+  token does not expire unless created with an expiry. A request authenticated
+  by an API token cannot create credentials, change the password, or request
+  deletion (ADR 0014).
+- Verifiers use HMAC-SHA-256 from Ironclad; random values come from the
+  operating system, never from =cl:random= or Ironclad's generator (ADR 0015).
 - The predecessor =AUTH_TOKEN= and Akaibu =X-Auth-Token= are not accepted.
 - Secrets are never logged or returned after their one-time issuance boundary.
 
@@ -464,7 +501,9 @@ operation and do not rely on a dynamically bound current-user global.
 The first target has no remote identity assertion: in-process explicit context
 passing is the only internal identity trust mechanism. A separately deployed
 Koseki, a reverse-proxy assertion, or a signed service-to-service claim requires
-a new accepted ADR (ADR 0004). A hashed account ID is only an identifier and is
+a new accepted ADR (ADR 0004). The reverse proxy in front of Konbini supplies
+only transport metadata, the client address and scheme, and only from a
+configured trusted address (ADR 0014). A hashed account ID is only an identifier and is
 never sufficient proof of authorization.
 
 * Service data ownership
@@ -481,8 +520,11 @@ is a separate retryable workflow that each capability acknowledges.
 
 ** Akaibu
 
-Akaibu retains bookmark, tag, metadata, archive, search, and fetch-queue
-ownership. Account and credential ownership moves to Koseki, but existing
+ADR 0016 is the Archives capability contract. Akaibu retains bookmark, tag,
+metadata, archive, search, and fetch-queue ownership. A bookmark carries one
+primary image as a URL with its declared dimensions, alternative text, and
+media type; Akaibu never downloads or serves image content. A subject can
+export its bookmarks as JSON and import that format back. Account and credential ownership moves to Koseki, but existing
 Akaibu password hashes and API tokens are not imported: each user enrolls a
 Koseki password and creates new tokens (ADR 0004). Akaibu records =owner-id= as
 the Koseki subject ID and receives it through the request context.
@@ -494,6 +536,7 @@ the Akaibu service core.
 ** Shimbun
 
 Shimbun uses one service-owned SQLite database, not one database file per user.
+ADR 0017 is the Reader capability contract; its public noun is =subscriptions=.
 ADR 0006 separates source content from subject-owned state:
 
 #+begin_example
@@ -526,11 +569,15 @@ later decision. Organization tags and parsed content tags are never mixed into
 one untyped =tags= list (ADR 0010 defines the shared tag value contract).
 
 The retention archive is part of the same service database, not a separate
-file. A starred article stays addressable to its owner through the archive
-after active content is cleaned up.
+file. Active content is archived after 90 days by default, and an archive
+entry no star references is removed 30 days later. A starred article stays
+visible to its owner in starred history from the moment it is starred, with or
+without a subscription, before and after archiving (ADRs 0006 and 0017).
 
-Search should use shared article content, normally through FTS5, joined against
-the caller's visible subscriptions. Tenant-isolation tests must prove that
+Search uses FTS5 over article title and content, restricted to the caller's
+enabled subscriptions. It is the =q= parameter of the article list and composes
+with the subscription, category, typed-tag, read, starred, and date filters.
+Only plain terms and quoted phrases are accepted (ADR 0017). Tenant-isolation tests must prove that
 search, counts, tags, categories, read state, and starred state cannot cross
 account boundaries.
 
@@ -557,7 +604,7 @@ Shared libraries should remain small and policy-light.
 | =config= | Declaration model, environment adapter, secret references, typed validation (ADR 0009) |
 | =identity= | Request-context values, subject IDs, permission predicates |
 | =json= | Jzon-based encoding/decoding, null/false conventions, pagination envelope |
-| =http= | Clack/Ningle response mechanics, routing helpers, CORS and request IDs |
+| =http= | Clack/Ningle on Hunchentoot: response mechanics, routing helpers, body limits, CORS and request IDs (ADR 0015) |
 | =logging= | Structured JSON events, context propagation, redaction |
 | =sqlite= | =cl-sqlite= adapter, connection factory, pragmas, pool, transaction wrapper, migration runner, backup adapter (ADR 0005) |
 | =lifecycle= | Lifecycle protocol, state gates, deadlines, reports, coordination primitives (ADR 0007) |
@@ -604,6 +651,11 @@ has a pending migration or an invalid history. A database is migrated only by
 the explicit =migrate SERVICE= command. =verify-db SERVICE= reports integrity
 without changing anything, and =backup SERVICE DESTINATION= uses the SQLite
 online backup API.
+
+Migrations are forward-only. =migrate= requires =--backup= and takes a verified
+backup first whenever it has something to apply to an existing database.
+Rollback means restoring that backup with =restore SERVICE SOURCE= and running
+the previous image; an older image refuses a newer schema.
 
 Because every service has its own database, each uses a local
 =schema_migrations= table without cross-service collision.
@@ -659,6 +711,24 @@ Health probes should not overwhelm ordinary access logs.
 
 Metrics and tracing may be added later through the same context and event
 boundaries without changing domain operations.
+
+* Build, release, and runtime
+
+ADR 0015 governs.
+
+- CI runs =make check= and =make docker-smoke= on native Linux runners for
+  x86-64 and arm64. Nothing is emulated or cross-compiled.
+- A release is a version tag. It publishes one multi-architecture image, with
+  no =latest= tag, and requires a =CHANGELOG.md= entry.
+- The SBCL heap size is explicit: 1024 MiB by default, set through
+  =KONBINI_APPLICATION_RUNTIME_HEAP_MB= by the container launcher and checked at
+  startup. The container memory limit is the heap size plus 512 MiB.
+- Garbage-collector settings stay at their defaults until a measurement
+  justifies a change; long collections are logged.
+- The debugger and the low-level monitor are disabled, so an unhandled error or
+  heap exhaustion ends the process instead of waiting at a prompt.
+- The HTTP server is Hunchentoot, built without its TLS support, with an
+  explicit thread limit.
 
 * Testing strategy
 
@@ -721,6 +791,10 @@ Purpose: prove the modular-monolith mechanics before migrating domain code.
   API conventions, SQLite, migrations, lifecycle, and OpenAPI composition.
 - Establish ocicl, the sealed source registry, Makefile help, test runners,
   formatting/check gates, and the standalone build.
+- Establish CI on both architectures, the container image, =docker-smoke=, and
+  the runtime settings of ADR 0015.
+- Provide the =migrate=, =verify-db=, =backup=, and =restore= commands (ADR
+  0005).
 - Build two minimal service systems that can be loaded independently, composed
   into one app, started, health-checked, and stopped.
 - Prove local and remote adapters can satisfy one contract.
@@ -733,6 +807,8 @@ business logic.
 Purpose: establish the new API boundary.
 
 - Implement the common middleware and request context.
+- Enforce the transport rules of ADR 0014 (trusted proxy addresses, HTTPS
+  required below =/api/v1=) and the request limits of ADR 0003.
 - Define and validate the application-owned bindings from stable public mounts
   to route providers.
 - Register relative service routes beneath those mounts without deriving a path
@@ -748,9 +824,9 @@ Exit: the new Konbini shell is deployable and its API conventions are fixed.
 
 Purpose: establish the identity boundary needed by every tenant-aware service.
 
-- Treat ADR 0012 and
+- Treat ADRs 0012 and 0014 and
   =.plans/characterization/koseki-account-state-model.org= as the lifecycle
-  contract. Each slice names its account, password, session, token, key, and
+  and API contract. Each slice names its account, password, session, token, key, and
   deletion transition IDs as applicable.
 - Implement users, password authentication, API tokens, sessions, permissions,
   revocation, and audit records.
@@ -760,6 +836,8 @@ Purpose: establish the identity boundary needed by every tenant-aware service.
   old credentials.
 - Coordinate subject deletion through explicit capability ports and durable,
   idempotent participant acknowledgements; do not span service databases.
+- Implement =create-admin=, administrator-created accounts, and password setup
+  tokens (ADR 0014).
 - Provision the administrator-named bootstrap subject that legacy imports
   target. No import creates a default, fallback, or inferred account (ADRs 0004
   and 0006).
@@ -771,6 +849,7 @@ are consumable without importing the Koseki implementation into other services.
 
 Purpose: migrate the service already closest to the target shape.
 
+- Implement ADR 0016, the Archives capability contract.
 - Move pure bookmark behavior with characterization coverage.
 - Treat =.plans/characterization/akaibu-bookmark-state-model.org= as the
   implementation contract: each slice names its transition IDs and proves its
@@ -807,6 +886,7 @@ Purpose: introduce multi-user subscriptions without duplicating fetched content.
   implementation contract: each slice names its transition IDs and proves its
   guards, atomic effects, terminal states, and race outcomes before repository,
   fetch-worker, or retention-worker code is accepted.
+- Implement ADR 0017, the Reader capability contract.
 - Separate shared and private sources from subject-owned subscriptions.
 - Separate shared articles from per-subject read/starred state.
 - Make organization tags and categories explicitly subject-owned, and keep
@@ -820,14 +900,15 @@ Purpose: introduce multi-user subscriptions without duplicating fetched content.
   tags, categories, and state.
 - Switch the Shimbun port from remote to local; keep remote contract tests.
 
-Exit: namespaced feed operations run locally with proven tenant isolation and
+Exit: namespaced reader operations run locally with proven tenant isolation and
 deduplicated fetching.
 
 ** Phase 7: packaging, rehearsal, and rollout
 
 Purpose: demonstrate that the assembled system is operable and recoverable.
 
-- Build and verify the full standalone executable and minimal runtime image.
+- Build and verify the full standalone executable and minimal runtime image
+  for both architectures, and publish it through the ADR 0015 release process.
 - Rehearse all imports against production-like database copies.
 - Verify record counts, relationships, FTS content, ownership, and representative
   responses.
@@ -856,6 +937,10 @@ The accepted decision records are:
 11. =0011-tenki-starts-without-legacy-city-import.org=
 12. =0012-koseki-account-credential-and-deletion-lifecycle.org=
 13. =0013-tenki-locations-ownership-and-weather-api.org=
+14. =0014-accounts-capability-provisioning-and-api.org=
+15. =0015-ci-release-and-sbcl-runtime.org=
+16. =0016-archives-capability-resources-and-api.org=
+17. =0017-reader-capability-resources-and-api.org=
 
 Implementation plans should reference these records rather than silently making
 the same architectural choices again.
