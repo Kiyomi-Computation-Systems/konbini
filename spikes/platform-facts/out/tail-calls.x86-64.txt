@@ -1,0 +1,51 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/tail-calls.lisp
+
+== Tail calls (SBCL 2.6.4, X86-64)
+   development, plain, 1,000,000 calls deep: :MERGED
+   development, nlet, 1,000,000 calls deep: :MERGED
+   development, both-declared, 1,000,000 calls deep: :MERGED
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+   development, one-declared, 1,000,000 calls deep: :STACK-EXHAUSTED
+INFO: Control stack guard page reprotected
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+   development, the-wrapped, 1,000,000 calls deep: :STACK-EXHAUSTED
+   production, plain, 1,000,000 calls deep: :MERGED
+   production, nlet, 1,000,000 calls deep: :MERGED
+   production, both-declared, 1,000,000 calls deep: :MERGED
+INFO: Control stack guard page reprotected
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+   production, one-declared, 1,000,000 calls deep: :STACK-EXHAUSTED
+INFO: Control stack guard page reprotected
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+   production, the-wrapped, 1,000,000 calls deep: :STACK-EXHAUSTED
+INFO: Control stack guard page reprotected
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+   debug-3, plain, 1,000,000 calls deep: :STACK-EXHAUSTED
+   debug-3, nlet, 1,000,000 calls deep: :MERGED
+INFO: Control stack guard page reprotected
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+   debug-3, both-declared, 1,000,000 calls deep: :STACK-EXHAUSTED
+INFO: Control stack guard page reprotected
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+   debug-3, one-declared, 1,000,000 calls deep: :STACK-EXHAUSTED
+INFO: Control stack guard page reprotected
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+   debug-3, the-wrapped, 1,000,000 calls deep: :STACK-EXHAUSTED
+
+== Verdicts
+VERDICT tail calls: merged between separate functions under the development policy | confirmed | 
+VERDICT tail calls: merged between separate functions under the production policy | confirmed | 
+VERDICT tail calls: not merged above debug 2 | confirmed | 
+VERDICT tail calls: nlet self-call merged under development and production | confirmed | under debug 3 nlet is merged
+VERDICT tail calls: a return type declared on one function of a group loses the tail call under every policy | confirmed | 
+VERDICT tail calls: a return type declared on every function of the group keeps it | confirmed | 
+VERDICT tail calls: a tail call wrapped in THE is lost under every policy | confirmed | 
+[exit status 0]
