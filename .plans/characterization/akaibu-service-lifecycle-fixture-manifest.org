@@ -20,18 +20,20 @@ observable without any live operating-system resource.
 
 | Contract ID | Fixture evidence | Required assertion |
 |-------------+------------------+--------------------|
-| AKB-LIFE-01 | =construct= schedule | All runtime factory counters remain zero after four constructions. |
-| AKB-LIFE-02 | =preflight= schedule | Every temporary bootstrap connection closes before preflight returns, with no runtime allocation. |
-| AKB-LIFE-03 | =akaibu-a= and =akaibu-b= | Successfully running siblings receive no shared runtime handle or cancellation cell. |
-| AKB-LIFE-04 | =akaibu-failing= configured =worker_connection= failure | Its local cache then pool close in reverse order exactly once; neither sibling changes state. |
-| AKB-LIFE-05 | A and B =initial_report= events | A running result follows the initial report and uses a dedicated worker connection. |
-| AKB-LIFE-06 | Repeated =drain= and =stop= for A | A closes once while B remains running with zero cancellation, join, and close events. |
-| AKB-LIFE-07 | =akaibu-a-reconstructed= | The fresh service has distinct instance and generation handles; restarting stopped A is rejected. |
+| AKB-SVC-01 | =construct= schedule | All runtime factory counters remain zero after five constructions. |
+| AKB-SVC-02 | =preflight= schedule | Every temporary bootstrap connection closes before preflight returns, with no runtime allocation. |
+| AKB-SVC-03 | =akaibu-a= and =akaibu-b= | Successfully running siblings receive no shared runtime handle or cancellation cell. |
+| AKB-SVC-04 | =akaibu-failing= configured =worker_connection= failure | Its local cache then pool close in reverse order exactly once; neither sibling changes state. |
+| AKB-SVC-05 | A and B =initial_report= events with =initial_report_state= =running= and =idle= | A running result follows a healthy initial report and uses a dedicated worker connection. |
+| AKB-SVC-06 | Repeated =drain= and =stop= for A | A closes once while B remains running with zero cancellation, join, and close events. |
+| AKB-SVC-07 | =akaibu-a-reconstructed= | The fresh service has distinct instance and generation handles; restarting stopped A is rejected. |
+| AKB-SVC-08 | =akaibu-report-failing= with =initial_report_state= =failure= | The start ends =failed= and releases the worker, its connection, the cache, and the pool in reverse order, once. |
+| AKB-SVC-09 | =expected_states_after= and =expected_state= values | Each reported state is the ADR 0007 state: =constructed=, =preflighting=, =running=, =draining=, =stopped=, or =failed=. |
 
 * Checksum and review
 
 Expected fixture checksum:
-=14f77fed6f280789fbf661aa5e5b86446aeebd8f614df1be019df6656200b806=.
+=6b23cfd387cf4a1a07fe6b7245c3f6e9240656a9331a034603ccd5d84284f430=.
 
 The committed data contains invented identifiers, labels, and event names only.
 Content review and a fixture-specific privacy scan are pending until an

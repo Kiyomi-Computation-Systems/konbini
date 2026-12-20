@@ -36,10 +36,33 @@ and transport implementation names are not public problem detail.
 
 The domain result is =fetched=, =unchanged=, =blocked_destination=,
 =unsupported_destination=, =redirect_limit=, =response_too_large=,
-=deadline_exceeded=, =retryable_transport_failure=, or
-=terminal_transport_failure=. AK-07 maps these typed outcomes to retry or
-terminal job state. A blocked destination is never retried through another URL
-candidate. The fixture's public case is permitted; =private-ip= and the private
+=deadline_exceeded=, =retryable_transport_failure=,
+=terminal_transport_failure=, or =interrupted=. AK-07 maps these typed
+outcomes to operation state:
+
+| Outcome | Meaning | Class for AK-07 |
+|---------+---------+-----------------|
+| =fetched= | A response was read within every bound | success |
+| =unchanged= | The destination reports that the content has not changed since the published fetch; there is no candidate | success, publishes nothing |
+| =blocked_destination= | A hop resolved to a forbidden address | terminal |
+| =unsupported_destination= | Scheme, userinfo, or port is not allowed | terminal |
+| =redirect_limit= | More redirects than the policy allows | terminal |
+| =response_too_large= | The body exceeded the byte bound | terminal |
+| =deadline_exceeded= | The total or a per-step deadline passed | retryable |
+| =retryable_transport_failure= | A failure that may pass, such as a connection reset | retryable |
+| =terminal_transport_failure= | A failure that will not pass, such as an unusable response | terminal |
+| =interrupted= | The worker's drain stopped the fetch | neither: the operation is released without consuming an attempt |
+
+"Retryable" means retried while attempts remain and terminal at the attempt
+limit. =akaibu-bookmark-state-model.org= ("Transport outcome classification")
+names the transition for each row. A blocked destination is never retried
+through another URL candidate.
+
+The policy's total elapsed-time bound for one fetch, all redirect hops
+included, is the *fetch deadline*. The operation lease must be at least the
+fetch deadline plus 30 seconds (state model, "Lease and retry policy").
+
+The fixture's public case is permitted; =private-ip= and the private
 redirect are blocked; oversize and timeout return their named outcomes after
 cleanup.
 

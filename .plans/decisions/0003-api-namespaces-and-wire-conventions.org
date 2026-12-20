@@ -14,6 +14,10 @@ ADR 0001 and the static-provider model in ADR 0002.
 Amended on 2026-12-19: added "Request limits", and replaced the rule that
 rejected a parameter route beside a literal one with literal precedence.
 
+Amended on 2026-12-19: in "Idempotency and retries", authentication and
+authorization run before the idempotency gate, and unauthenticated operations
+and operations that revoke their own credential take no =Idempotency-Key=.
+
 * Decision
 
 Konbini will expose one application-owned HTTP API beneath the major-version
@@ -810,8 +814,8 @@ service owns atomic revision comparison.
 =DELETE= may later receive =404= because the resource is gone; the intended
 durable effect remains the same.
 
-Every =POST= that creates a durable resource or enqueues work accepts an
-=Idempotency-Key= header. A key:
+Every authenticated =POST= that creates a durable resource or enqueues work
+accepts an =Idempotency-Key= header, except the operations named below. A key:
 
 - is 1 to 128 visible ASCII characters;
 - is scoped to the authenticated subject, method, canonical path, and operation;
@@ -828,6 +832,25 @@ contract but does not own cross-service idempotency state.
 A client that omits the key accepts the documented risk of an ambiguous retry for
 a non-idempotent =POST=. Authorization failures are not stored as successful
 idempotency results.
+
+Authentication and authorization run before the idempotency gate. The gate is
+consulted only for a request that is authenticated and authorized now. A retry
+that carries a credential revoked since the first attempt is =401
+unauthorized=, even if the first attempt succeeded; the stored result is not
+replayed to it.
+
+Two kinds of operation take no =Idempotency-Key=. If the header is sent it is
+ignored, and no idempotency record or request digest is stored:
+
+- an unauthenticated operation, which has no subject to scope a key to and
+  whose body may hold a secret (ADR 0014: sign-in and password-setup
+  redemption); and
+- an operation whose success revokes the credential that authenticated it, or
+  whose body holds a password (ADR 0014: session rotation and self-service
+  account deletion). Its replay could never be reached.
+
+The owning ADR lists these operations and says what a retry returns. A digest
+of a request body that holds a password or other secret is never stored.
 
 * Error representation
 
@@ -1304,7 +1327,9 @@ The following statements record this decision's acceptance conditions:
 10. Errors use RFC 9457 Problem Details with stable =code= and =request_id=
     extensions.
 11. =PATCH= uses JSON Merge Patch, and mutable writes use ETag preconditions.
-12. Create/enqueue =POST= operations support the stated idempotency-key contract.
+12. Create/enqueue =POST= operations support the stated idempotency-key contract;
+    authentication precedes the gate, and the listed exceptions store no
+    idempotency record.
 13. Process health remains outside the versioned business API.
 14. Provider names and upstream payloads do not leak into the ordinary public
     contract.

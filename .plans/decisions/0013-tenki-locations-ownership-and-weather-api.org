@@ -7,6 +7,17 @@
 
 Accepted on 2026-12-19.
 
+Amended on 2026-12-19: the record now agrees with the Tenki state model
+(=characterization/tenki-weather-state-model.org=). The amendment adds the
+coordinate parsing and tie-rounding rules; rounds the weather cache key and
+the weather request to two decimal places; declares every =tenki.*= key,
+including the maximum-stale window, the failure hold, the cache size bound,
+the provider timeout, and the outbound call budget; defines the cache-entry
+and circuit-breaker states; gives unset preferences revision 0; rechecks the
+location limit inside the insert transaction; and adds the deletion fence and
+the disabled-service rule for the =weather= participant. No ownership,
+authorization, or route decision changed.
+
 This record is the Tenki capability decision that ADR 0011 requires before
 Tenki city CRUD or persistence is implemented. It decides location ownership,
 authorization, uniqueness, and the public API contract. It does not select a
@@ -19,8 +30,8 @@ Koseki subject. The initial target has no shared-public location catalog, no
 operator-curated list, and no location visible to more than one subject.
 
 Fetched weather is different: it is provider data, not subject data. Tenki may
-cache a provider response and reuse it for any subject whose location has the
-same coordinates and units. The cache never records a subject and is never
+cache a provider response and reuse it for any subject whose location rounds
+to the same two-decimal coordinates and has the same units. The cache never records a subject and is never
 exposed as a resource.
 
 ** Location resource
@@ -50,10 +61,17 @@ it. Its public representation is:
 | =created_at=, =updated_at= | RFC 3339 UTC timestamps under ADR 0003 |
 
 Tenki stores each coordinate as an integer number of microdegrees (degrees
-multiplied by 1,000,000). Equality, uniqueness, and cache keys use those
-integers, so no rule depends on a binary floating-point round trip. A
-client-supplied coordinate with more than six fractional digits is a
-=422 validation_error=; Tenki does not round or truncate client input silently.
+multiplied by 1,000,000). Equality and uniqueness use those integers, and the
+cache key is computed from them, so no rule depends on a binary floating-point
+round trip.
+
+A client coordinate must be a JSON number written as a plain decimal: an
+optional minus sign, digits, and optionally a point followed by one through
+six digits. Tenki reads the digits of the number's text exactly. More than six
+digits after the point (trailing zeros included), an exponent form, a
+non-number, or an out-of-range value is a =422 validation_error=. Tenki does
+not round or truncate client input. A representation writes a coordinate from
+the stored integer with exactly six digits after the point.
 
 The predecessor's free-form =metadata= column has no target field. A postal
 code is accepted as a geocoding input but is not stored: once resolved, a
@@ -94,21 +112,37 @@ geocoding operation, as the predecessor did:
 =place.city_name= or =place.postal_code=. =name= is optional; when omitted, the
 location takes the provider's canonical place name.
 
-Tenki uses the provider's first match. It rounds the returned coordinates to
-the nearest microdegree; the no-rounding rule above applies to client input
-only. The stored location then has the same shape as one created from
+Tenki uses the provider's first match. It reads the returned coordinates as
+exact decimals and rounds them to the nearest microdegree; a tie rounds away
+from zero. The no-rounding rule above applies to client input only. A rounded
+value outside the valid range is an invalid provider response. The stored location then has the same shape as one created from
 coordinates, and the place query itself is not retained.
 
 | Outcome | Response |
 |---------+----------|
 | Provider returns no match | =422= with code =place_not_found= |
-| Provider unreachable, rate-limited, or isolated by the circuit breaker | =503 service_unavailable= |
+| Provider unreachable, rate-limited, or isolated by the circuit breaker; or the call refused by the outbound call budget or the failure hold | =503 service_unavailable= |
 | Provider answers with an invalid response | =502 upstream_failure= |
 | Resolved coordinates equal a location the subject already holds | =409 duplicate_location= |
+| The subject was purged by account deletion while the request ran | =401 unauthorized= |
 
-Tenki checks the per-subject limit before calling the provider, and makes the
-provider call outside any database transaction. A replayed =POST= with the same
-=Idempotency-Key= returns the original response without geocoding again.
+A place-form request runs in two phases. First Tenki checks, in one short
+read, the deletion fence and either the per-subject limit (create) or the
+=If-Match= revision (replace), so a request that cannot succeed causes no
+provider call. Then it makes the provider call outside any database
+transaction and holding no pool connection. Last, in one write transaction, it
+checks the fence, the limit or revision, and uniqueness again, and writes.
+Nothing durable exists between the phases, so a failed or cancelled request
+leaves nothing behind.
+
+A replayed =POST= with the same =Idempotency-Key= returns the original response
+without geocoding again. Tenki writes an idempotency record only in the
+transaction that inserts a location, and looks the record up again inside that
+transaction, so two concurrent requests with one key create one location and
+the second replays it. Any other outcome stores nothing, and a retry with the
+same key is evaluated again. Each insert transaction also deletes at most 100
+idempotency records older than ADR 0003's 24-hour window; Tenki has no worker
+to do it.
 
 A replacement geocodes only when it uses the place form. To rename a location
 or correct its country code, a client sends the coordinates form with the
@@ -131,8 +165,11 @@ whether another subject holds the same coordinates.
 A subject may hold at most =tenki.locations.max-per-subject= locations, an
 ADR 0009 declaration with a default of 25 and a permitted range of 1 through
 100. Creating a location beyond the limit is =409= with code
-=location_limit_reached=. The limit bounds the provider calls one request can
-cause.
+=location_limit_reached=. The count and the insert share one transaction, so
+concurrent creates cannot exceed the limit. The limit bounds the provider
+calls one request can cause. Lowering the limit below a subject's current
+count deletes nothing: creates are refused until the subject is under it, and
+reads, replacements, and deletes still work.
 
 ** Authorization
 
@@ -157,6 +194,15 @@ preference reads the application default from the =tenki.units= declaration.
 Preferences are subject-owned data; they are never inferred from a location or
 another subject.
 
+A singleton that was never set is /unset/: it has no row and revision 0. Its
+=ETag= is the tag for revision 0, computed from the revision alone, so it is
+the same whatever =tenki.units= is. =GET /preferences= on an unset singleton
+always returns =200= and ignores =If-None-Match=, because its body depends on
+configuration the tag leaves out. The first =PUT= must carry that =ETag= in
+=If-Match=; it stores the row at revision 1 even when =units= equals the
+default, which pins the subject's choice. After that, a =PUT= with identical
+=units= is a no-op. No operation returns a singleton to unset.
+
 ** Public API
 
 All paths are relative to the Weather capability mount, =/api/v1/weather= by
@@ -167,7 +213,7 @@ default under ADR 0003.
 | =GET /locations= | =200= collection | ADR 0003 cursor envelope; default sort =created_at= with the identifier as tie-breaker; =sort=name= and descending forms are allowlisted |
 | =POST /locations= | =201= with =Location= | Coordinates form or place form; accepts =Idempotency-Key=; =409 duplicate_location=, =409 location_limit_reached=, or =422 place_not_found= |
 | =GET /locations/{location_id}= | =200= with strong =ETag= | Honors =If-None-Match= |
-| =PUT /locations/{location_id}= | =200= with new =ETag= | Full replacement in either form; requires =If-Match= |
+| =PUT /locations/{location_id}= | =200= with new =ETag= | Full replacement in either form; requires =If-Match=; =409 duplicate_location= or =422 place_not_found= |
 | =DELETE /locations/{location_id}= | =204= | Requires =If-Match= |
 | =GET /locations/{location_id}/forecast= | =200= forecast | Weather for one location in the subject's units |
 | =GET /forecasts= | =200= collection | One item per location of the subject, in =GET /locations= default order, with the same cursor envelope |
@@ -201,17 +247,32 @@ A provider field that is missing projects to a declared =null=, never to a
 fabricated zero. A forecast contains no provider key, provider URL, cache key,
 or other subject's data.
 
+=status= is derived from the provider cache alone: =available= for a fresh
+answer; =stale= for an answer past its freshness but inside the maximum-stale
+window, returned only because a refresh failed or was refused; =unavailable=
+otherwise.
+
 =GET /locations/{location_id}/forecast= returns =200= with =status= =available=
 or =stale= when Tenki has usable data. When it has none, it returns
 =503 service_unavailable= if the provider is unreachable, rate-limited, or
-isolated by the circuit breaker, and =502 upstream_failure= if the provider
+isolated by the circuit breaker, or if the call was refused by the outbound
+call budget or the failure hold, and =502 upstream_failure= if the provider
 answered with an invalid response. =Retry-After= is sent only when Tenki has a
-real estimate.
+real estimate: the end of the breaker's open period, the end of the failure
+hold, or the time the call budget next has room.
 
 =GET /forecasts= always returns =200= when the subject's locations can be read.
 Each item carries its own =status=, so one location's provider failure makes
 that item =unavailable= without failing the others. This is the deterministic
-partial-failure behavior KO-09 requires.
+partial-failure behavior KO-09 requires. Items are resolved one after another
+in page order. One request may spend at most =tenki.provider.timeout-seconds=
+in total waiting on the provider; after that the remaining items are answered
+from the cache without a call (=available= if fresh, =stale= if usable,
+otherwise =unavailable=).
+
+The weather cache key rounds coordinates to two decimal places (see below), so
+a forecast is for the 0.01-degree cell that contains the location, about one
+kilometre across.
 
 ** Provider cache and egress
 
@@ -219,24 +280,97 @@ Tenki fetches on demand. The initial target has no background weather worker,
 no scheduled prefetch, and no persisted weather history.
 
 The provider cache is in-process service state owned by the Tenki service
-instance. Its key is the provider operation, latitude and longitude in
-microdegrees, and units. It contains no =subject-id= and is not written to the
-Tenki database. A fresh entry is served for =tenki.cache.onecall-ttl-seconds=.
-After that, an entry may be served as =stale= only when a refresh fails and only
-within a bounded maximum-stale window declared by Tenki under ADR 0009.
+instance. It contains no =subject-id= and is not written to the Tenki
+database. It is lost on restart.
 
-An outbound weather request carries coordinates, units, and the Tenki-owned
-provider credential from ADR 0009. An outbound geocoding request carries the
-place query (country code and city name or postal code) and that credential.
-Neither carries a =subject-id=, location identifier, display name, request
-identifier, or user agent that identifies a subject. Tenki may cache geocoding
-results in-process under the same rules as weather: keyed by the normalized
-place query, with no subject. Decimal coordinates in a provider URL are formatted from the stored
-microdegree integers, with no exponent marker or float suffix.
+*Cache key.* A weather key is the provider operation, the latitude and
+longitude rounded to two decimal places (centidegrees), and units. The
+rounding is computed from the stored microdegree integers; a tie rounds away
+from zero. The stored location keeps its six-digit precision. A geocoding key
+is the provider operation and the normalized place query: the uppercase
+country code plus either the city name (trimmed, inner whitespace collapsed,
+case-folded) or the postal code (trimmed, uppercased). Tenki caches geocoding
+answers, a "no match" answer included, under the same rules and keys as
+weather.
+
+*Entry states.* A cache entry is in one of five states:
+
+| State | Meaning |
+|-------+---------|
+| =absent= | No entry, or nothing usable is left |
+| =fresh= | An answer younger than =tenki.cache.onecall-ttl-seconds=; served as =available= with no provider call |
+| =refreshing= | One provider call for this key is in flight; later readers wait for it and share its result |
+| =stale= | An answer past its freshness but inside =tenki.cache.max-stale-seconds=; served as =stale= only when a refresh fails or is refused |
+| =failed-until= | The last call failed and no usable answer remains; the failure is returned, with no provider call, until the failure hold ends |
+
+There is at most one provider call per key at a time. After a failed call the
+key is not fetched again for =tenki.cache.failure-hold-seconds=, whether or
+not a stale answer remains. The first read after freshness ends always tries a
+refresh; Tenki does not serve stale data while refreshing in the background.
+The cache holds at most =tenki.cache.max-entries= entries and evicts the least
+recently used first; an entry in =refreshing= is not evicted.
+
+*Outbound call budget.* The service instance starts at most
+=tenki.provider.max-calls-per-minute= provider calls, weather and geocoding
+together, in any 60 seconds. A call over the budget is not made: Tenki serves
+a stale answer if one is usable, and otherwise answers as for an unavailable
+provider (=503 service_unavailable=, or an =unavailable= collection item).
+
+*Circuit breaker.* One breaker guards every provider call of the service
+instance. It is =closed=, =open=, or =half-open=:
+
+- =closed=: calls are allowed. When failures inside the last
+  =tenki.circuit-breaker.time-window-seconds= reach
+  =tenki.circuit-breaker.failure-threshold=, it opens.
+- =open=: no call is made. The first open period lasts
+  =tenki.circuit-breaker.initial-backoff-seconds=.
+- =half-open=: when the open period ends, the next call is admitted as the
+  single probe; every other call is still refused. A successful probe closes
+  the breaker. A failed probe reopens it for twice the previous period, capped
+  at =tenki.circuit-breaker.max-backoff-seconds=.
+
+A connection failure, timeout, HTTP 5xx, HTTP 429, rejected credential, or
+invalid response counts as a failure. A geocoding "no match" does not. A call
+refused by the breaker, the budget, or the hold is not a failure and consumes
+no budget.
+
+*Configuration.* Tenki owns these ADR 0009 declarations. All apply only when
+Tenki is enabled.
+
+| Key | Type | Default | Range |
+|-----+------+---------+-------|
+| =tenki.units= | enum | =metric= | =metric=, =imperial= |
+| =tenki.locations.max-per-subject= | integer | 25 | 1 through 100 |
+| =tenki.provider.api-key-ref= | secret reference | required | =env:= or =file:= |
+| =tenki.provider.timeout-seconds= | integer | 10 | 1 through 60 |
+| =tenki.provider.max-calls-per-minute= | integer | 60 | 1 through 6000 |
+| =tenki.cache.onecall-ttl-seconds= | integer | 600 | 60 through 86400 |
+| =tenki.cache.max-stale-seconds= | integer | 3600 | 0 through 86400; 0 forbids stale answers |
+| =tenki.cache.failure-hold-seconds= | integer | 30 | 1 through 300 |
+| =tenki.cache.max-entries= | integer | 2000 | 1 through 100000 |
+| =tenki.circuit-breaker.failure-threshold= | integer | 5 | 1 through 100 |
+| =tenki.circuit-breaker.time-window-seconds= | integer | 60 | 1 through 3600 |
+| =tenki.circuit-breaker.initial-backoff-seconds= | integer | 10 | 1 through 3600 |
+| =tenki.circuit-breaker.max-backoff-seconds= | integer | 300 | initial backoff through 3600 |
+
+=tenki.provider.timeout-seconds= is the whole-call deadline of every provider
+call, the probe included. The provisional keys
+=tenki.cache.overview-ttl-seconds= and
+=tenki.circuit-breaker.probe-timeout-seconds= are not declared.
+
+*Egress.* An outbound weather request carries the two-decimal coordinates of
+the cache key, units, and the Tenki-owned provider credential from ADR 0009.
+An outbound geocoding request carries the place query (country code and city
+name or postal code) and that credential. Neither carries a =subject-id=,
+location identifier, display name, request identifier, or user agent that
+identifies a subject. Decimal coordinates in a provider URL are formatted from
+the centidegree integers with exactly two digits after the point, with no
+exponent marker or float suffix.
 
 Provider failure isolation, including the circuit breaker, is Tenki-owned state
 scoped to the service instance. Under ADR 0007, provider failure makes Tenki
-*degraded*, not unready: locations and preferences remain fully usable. Tenki's
+*degraded*, not unready: Tenki reports =degraded= while the breaker is =open=
+or =half-open=, and locations and preferences remain fully usable. Tenki's
 readiness depends only on its database, pool, and migration history.
 
 ** Generated overview
@@ -252,6 +386,8 @@ Tenki has one service-owned database under ADR 0005. It holds locations,
 preferences, ADR 0003 idempotency records, and subject-deletion receipts. Each
 location and preferences row carries an opaque revision that backs its =ETag=.
 Tenki stores =subject-id= as an opaque value with no foreign key into Koseki.
+A deleted location's row is removed; no tombstone is kept. Deletion receipts
+are kept permanently.
 
 ** Subject deletion
 
@@ -269,6 +405,29 @@ transaction:
 A replay returns the same success from the receipt. The provider cache is left
 alone: it holds no subject data. This section states Tenki's cleanup
 semantics; the coordinator contract is ADR 0012's.
+
+The receipt is also the *deletion fence*. Every transaction that writes a
+location, a preferences row, or an idempotency record first checks, in that
+same transaction, that no receipt exists for the subject. If one exists the
+transaction writes nothing and the request is =401 unauthorized=. A write that
+commits before the purge is removed by it; a write after it is refused; so no
+ordering leaves a deleted subject's row behind. Receipts are never deleted, and
+subject identifiers are never reused.
+
+Tenki is a participant in every build profile that compiles it in, whether or
+not it is enabled at run time. The purge runs on a dedicated connection
+supplied through the participant port, never a request-pool connection. For a
+disabled Tenki the application opens only that connection: no service
+instance, pool, route, or health contribution. The Tenki database path must
+therefore be valid configuration even when Tenki is disabled.
+
+| Condition | Participant result |
+|-----------+--------------------|
+| Database file absent | Success; nothing to delete; no file and no receipt are created |
+| Pending migration, invalid history, or database unavailable | Retryable failure with a safe reason; the operator runs =migrate= |
+
+A build profile that drops Tenki also drops the participant. Its database file
+is then abandoned, and the operator removes it.
 
 * Context
 
@@ -310,7 +469,10 @@ weather preferences, provider integration, projections, and caches to Tenki.
   reveals what another subject has saved.
 - Subject deletion in Tenki is a simple, complete, idempotent delete.
 - Coordinate equality, uniqueness, cache keys, and provider URLs all derive from
-  the same integers.
+  the same stored integers by exact integer arithmetic.
+- The cache size and the outbound call rate are bounded, and a failing key or a
+  failing provider is not called repeatedly.
+- No ordering of requests and account deletion leaves a purged subject's row.
 - Subjects in the same place share provider calls through the cache.
 - Locations and preferences stay usable while the provider is down.
 
@@ -325,6 +487,14 @@ weather preferences, provider integration, projections, and caches to Tenki.
 - Six fractional digits is a fixed precision; a finer input is rejected rather
   than rounded.
 - An in-process cache is lost on restart and is not shared between processes.
+- A forecast is for the 0.01-degree cell around a location, not its exact
+  point.
+- A place-form request can spend a provider call and then fail the recheck of
+  the limit, uniqueness, or revision.
+- While preferences are unset, =GET /preferences= never answers =304=.
+- A burst of distinct place queries can evict weather entries; the per-subject
+  rate limit and the call budget bound the cost.
+- Dropping Tenki from the build abandons its database file.
 - Existing users must re-create their locations, as ADR 0011 already decided.
 
 * Alternatives considered
@@ -417,6 +587,42 @@ weather preferences to Tenki.
   returns the same success on replay.
 - [ ] The Tenki OpenAPI fragment under ADR 0008 has no overview operation and
   no predecessor path.
+- [ ] A coordinate written with an exponent, as a string, or with seven
+  fractional digits (trailing zeros included) is =422 validation_error=.
+- [ ] A provider coordinate exactly halfway between two microdegrees rounds
+  away from zero, for positive and negative values; the same holds for the
+  two-decimal cache key.
+- [ ] Two locations in one 0.01-degree cell with the same units cause one
+  weather call, and that call carries two-decimal coordinates.
+- [ ] Two concurrent creates with one slot left yield one =201= and one
+  =409 location_limit_reached=; a place-form create that loses the slot during
+  geocoding is also =409=.
+- [ ] Two concurrent creates with the same =Idempotency-Key= create one
+  location; the second replays the first response.
+- [ ] Unset preferences return the same =ETag= under =tenki.units= =metric= and
+  =imperial=, never answer =304=, and accept a first =PUT= only with that
+  =ETag=; two concurrent first writes yield one =200= and one =412=.
+- [ ] Two concurrent reads of one cold cache key make one provider call.
+- [ ] After a failed call, the same key causes no provider call for
+  =tenki.cache.failure-hold-seconds=, with or without a stale answer.
+- [ ] A stale answer is never served past =tenki.cache.max-stale-seconds=, and
+  never while a refresh succeeds.
+- [ ] The cache never exceeds =tenki.cache.max-entries= plus entries being
+  refreshed, and evicts the least recently used.
+- [ ] No more than =tenki.provider.max-calls-per-minute= calls start in any 60
+  seconds; a call over the budget yields =stale= or =503=, and is not counted
+  as a breaker failure.
+- [ ] The breaker opens at the threshold, admits exactly one probe after the
+  open period, closes on its success, and doubles the open period up to the
+  maximum on its failure.
+- [ ] A =GET /forecasts= request stops starting provider calls once it has
+  waited =tenki.provider.timeout-seconds= in total.
+- [ ] After the purge receipt exists, every location, preferences, and
+  idempotency write for that subject is =401 unauthorized= and writes nothing,
+  including a place-form create whose geocoding began before the purge.
+- [ ] With Tenki compiled in but disabled, the participant purges through the
+  deletion-only opening; with the database file absent it reports success and
+  creates no file; with a pending migration it reports a retryable failure.
 
 * Evidence and follow-up
 
@@ -433,9 +639,12 @@ weather preferences to Tenki.
   record implements or defers.
 - Phase 5 must characterize KO-09 and fix the forecast member list, units
   table, and reason codes before the fragment is accepted.
-- Phase 5 must declare the maximum-stale window and confirm the remaining
-  =tenki.*= declarations under ADR 0009. =tenki.cache.overview-ttl-seconds= has
-  no use under this record.
+- The =tenki.*= declarations, including the maximum-stale window, are fixed in
+  "Provider cache and egress". =tenki.cache.overview-ttl-seconds= and
+  =tenki.circuit-breaker.probe-timeout-seconds= have no use under this record.
+- =characterization/tenki-weather-state-model.org= gives the transition
+  tables, invariants, and race outcomes for this record. A change to either
+  document must update the other in the same review.
 
 * Deferred decisions
 
@@ -445,6 +654,8 @@ weather preferences to Tenki.
 - The generated weather overview (KO-10).
 - Persisted or historical weather.
 - Scheduled prefetch or any Tenki background worker.
+- Resolving the items of a forecast page in parallel, and a separate bound or
+  lifetime for cached geocoding answers.
 - Additional preferences beyond =units=, and the provider's =standard= unit
   system.
 - Any legacy city import; a proposal still needs a successor to ADR 0011 that

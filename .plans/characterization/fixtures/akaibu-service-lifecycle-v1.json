@@ -18,7 +18,8 @@
         "worker_generation": "fetcher-a-generation-1",
         "supervisor": "supervisor-a"
       },
-      "initial_report": "fetcher-a-ready"
+      "initial_report": "fetcher-a-ready",
+      "initial_report_state": "running"
     },
     {
       "handle": "akaibu-b",
@@ -33,7 +34,8 @@
         "worker_generation": "fetcher-b-generation-1",
         "supervisor": "supervisor-b"
       },
-      "initial_report": "fetcher-b-empty-queue"
+      "initial_report": "fetcher-b-empty-queue",
+      "initial_report_state": "idle"
     },
     {
       "handle": "akaibu-failing",
@@ -46,6 +48,22 @@
         "cancellation": "cancel-failing-generation-1",
         "worker_generation": "fetcher-failing-generation-1"
       }
+    },
+    {
+      "handle": "akaibu-report-failing",
+      "instance_id": "service-report-failing",
+      "start_outcome": "fails-at-initial-report",
+      "preflight_resource": "bootstrap-report-failing",
+      "resources": {
+        "pool": "pool-report-failing",
+        "cache": "cache-report-failing",
+        "cancellation": "cancel-report-failing-generation-1",
+        "worker_connection": "worker-connection-report-failing-generation-1",
+        "worker_generation": "fetcher-report-failing-generation-1",
+        "supervisor": "supervisor-report-failing"
+      },
+      "initial_report": "fetcher-report-failing-initialization-failed",
+      "initial_report_state": "failure"
     },
     {
       "handle": "akaibu-preflight-failing",
@@ -66,7 +84,8 @@
         "worker_generation": "fetcher-a-generation-2",
         "supervisor": "supervisor-a-reconstructed"
       },
-      "initial_report": "fetcher-a-reconstructed-ready"
+      "initial_report": "fetcher-a-reconstructed-ready",
+      "initial_report_state": "running"
     }
   ],
   "schedule": [
@@ -77,8 +96,16 @@
         "akaibu-a",
         "akaibu-b",
         "akaibu-failing",
+        "akaibu-report-failing",
         "akaibu-preflight-failing"
       ],
+      "expected_states_after": {
+        "akaibu-a": "constructed",
+        "akaibu-b": "constructed",
+        "akaibu-failing": "constructed",
+        "akaibu-report-failing": "constructed",
+        "akaibu-preflight-failing": "constructed"
+      },
       "expected_factory_calls": 0
     },
     {
@@ -88,13 +115,22 @@
         "akaibu-a",
         "akaibu-b",
         "akaibu-failing",
+        "akaibu-report-failing",
         "akaibu-preflight-failing"
       ],
       "expected_states_after": {
-        "akaibu-a": "constructed",
-        "akaibu-b": "constructed",
-        "akaibu-failing": "constructed",
+        "akaibu-a": "preflighting",
+        "akaibu-b": "preflighting",
+        "akaibu-failing": "preflighting",
+        "akaibu-report-failing": "preflighting",
         "akaibu-preflight-failing": "failed"
+      },
+      "expected_preflight_passed": {
+        "akaibu-a": true,
+        "akaibu-b": true,
+        "akaibu-failing": true,
+        "akaibu-report-failing": true,
+        "akaibu-preflight-failing": false
       },
       "expected_event_order": [
         "bootstrap-a:opened",
@@ -103,6 +139,8 @@
         "bootstrap-b:closed",
         "bootstrap-failing:opened",
         "bootstrap-failing:closed",
+        "bootstrap-report-failing:opened",
+        "bootstrap-report-failing:closed",
         "bootstrap-preflight-failing:opened",
         "bootstrap-preflight-failing:availability-check-failed",
         "bootstrap-preflight-failing:closed"
@@ -155,6 +193,27 @@
     },
     {
       "step": 6,
+      "operation": "start",
+      "instance": "akaibu-report-failing",
+      "expected_state": "failed",
+      "expected_event_order": [
+        "pool-report-failing:acquired",
+        "cache-report-failing:acquired",
+        "cancel-report-failing-generation-1:allocated",
+        "worker-connection-report-failing-generation-1:opened",
+        "fetcher-report-failing-generation-1:started",
+        "supervisor-report-failing:started",
+        "fetcher-report-failing-initialization-failed:received",
+        "cancel-report-failing-generation-1:requested",
+        "supervisor-report-failing:stopped",
+        "fetcher-report-failing-generation-1:joined",
+        "worker-connection-report-failing-generation-1:closed",
+        "cache-report-failing:closed",
+        "pool-report-failing:closed"
+      ]
+    },
+    {
+      "step": 7,
       "operation": "drain",
       "instance": "akaibu-a",
       "expected_state": "draining",
@@ -172,7 +231,7 @@
       }
     },
     {
-      "step": 7,
+      "step": 8,
       "operation": "stop",
       "instance": "akaibu-a",
       "repeat": 2,
@@ -194,7 +253,7 @@
       }
     },
     {
-      "step": 8,
+      "step": 9,
       "operation": "construct-preflight-and-start",
       "instance": "akaibu-a-reconstructed",
       "expected_state": "running",
@@ -208,6 +267,11 @@
         {
           "operation": "start",
           "instance": "akaibu-failing",
+          "reason": "single-use-lifecycle-instance"
+        },
+        {
+          "operation": "start",
+          "instance": "akaibu-report-failing",
           "reason": "single-use-lifecycle-instance"
         },
         {

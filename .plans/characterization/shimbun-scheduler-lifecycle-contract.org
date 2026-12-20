@@ -22,19 +22,27 @@ network I/O only, hold no database connection, and belong to the same
 generation and cancellation cell. It has an explicit generation ID, cancellation cell, dedicated
 database connection, bounded wake deadline, last-progress observation, safe
 reason code, and durable work lease. It never borrows a request-pool connection
-and is never a package-global thread. Construction performs no I/O. Start opens
+and is never a package-global thread. Construction performs no I/O. Preflight
+follows construction and allocates no pool or worker. Start opens
 the verified request pool, then the dedicated worker connection, acquires or
 recovers leases, and returns only after the scheduler reports an initial
-healthy idle or running state.
+healthy idle or running state. This is ADR 0007's initial-report rule: a safe
+failure observation as the initial report, or no report by the deadline, fails
+the start. The states and transitions are ADR 0007's service table (SVC-01
+through SVC-17), as =shimbun-service-lifecycle-contract.org= applies it.
 
 Each tick selects only due source work using a conditional durable claim.
 Fetching, retry planning, and retention are independently transactional and
 idempotent. A stop/crash between claim and commit leaves a lease that expires
 or is safely reclaimed by a later generation; it cannot acknowledge a mutation
 twice or lose a due source. A manual fetch command joins the same source work
-discipline (SH-13), not a second unsupervised fetch thread. The worker catches
-conditions at its top boundary, records a safe class, and lets supervision
-replace/recover it according to the explicit policy.
+discipline (SH-13), not a second unsupervised fetch thread. The worker's top
+boundary handles =error= only, never =serious-condition= or =t= (ADR 0007). On
+an =error= it records a safe class, releases its connection, and exits; the
+supervisor restarts it as a new generation under the restart budget. A
+non-error serious condition, such as heap exhaustion, is not handled and ends
+the process; the durable lease then expires and a later process reclaims the
+work.
 
 A source has at most one active fetch work item in =pending= or =leased=.
 Claiming follows FW-02; expiry follows FW-04; an applied failure completes that
@@ -45,18 +53,23 @@ mechanics, but it may not collapse the two domain machines or their outcomes.
 
 * Readiness, drain, stop, and reconstruction
 
-The scheduler is readiness-critical while Shimbun is enabled. An initial start
-failure, unhandled worker failure, expired progress/stall threshold, unavailable
-dedicated connection, or unrecoverable durable lease state makes Shimbun
-unready. It never calls a remote feed merely to determine readiness. Health
+The scheduler is readiness-critical while Shimbun is enabled. A worker =error=,
+expired progress/stall threshold, unavailable dedicated connection, or
+unrecoverable durable lease state makes Shimbun unready while the supervisor
+restarts the worker. An initial start failure fails the service start. When the
+scheduler exhausts its restart budget, the application starts coordinated
+shutdown and exits nonzero (ADR 0007, APP-10). It never calls a remote feed merely to determine readiness. Health
 reports are bounded and safe: generation, state, progress age, attempt count,
 and reason code—not URL, content, subject, or raw condition.
 
 Drain first closes work admission, requests cancellation, and stops new claims.
+A thread inside a SQLite call cannot observe cancellation until the call
+returns; a lock wait is bounded by the ADR 0005 busy timeout.
 Stop joins no longer than the remaining application deadline, releases the
 dedicated connection only after the worker ends, then releases idle pool
 connections. It does not kill a thread or close an in-use connection beneath a
-worker. A stopped or failed service generation is single-use: a later start
+worker. If the worker is still alive at the deadline, the stop is reported
+incomplete and the process exits nonzero. A stopped or failed service generation is single-use: a later start
 constructs a new service and new worker/cancellation cell rather than restarting
 the old scheduler.
 
@@ -73,6 +86,7 @@ no URL, content, provider, thread, or database.
 | SHB-SCH-03 | Scheduler failure/stall makes readiness false with a safe reason. |
 | SHB-SCH-04 | Drain/stop are bounded; a new service generation never reuses old cancellation or connection state. |
 | SHB-SCH-05 | Source fetch work and retention work obey their separate transition tables, one-active constraints, terminal identity, and checkpoint-specific recovery. |
+| SHB-SCH-06 | A worker =error= restarts the scheduler as a new generation; exhausting the restart budget starts coordinated shutdown with a nonzero exit; an initial failure report fails the start. |
 
 Tests use fake worker, clock, lease store, and connection-close spy. The defect
 must be witnessed before this contract can be accepted.

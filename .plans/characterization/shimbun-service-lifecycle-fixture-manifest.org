@@ -16,8 +16,9 @@ labels and deterministic close expectations.
 | SHB-LIFE-02 | =partial_start_failure= | A failure cleans only A-owned allocations. |
 | SHB-LIFE-03 | =stop_a_twice= | Idempotent A close does not touch B. |
 | SHB-LIFE-04 | =reconstruct= | A2 uses no old resource/cancellation identity. |
+| SHB-LIFE-05 | =lifecycle_states= | Each reported state is the ADR 0007 state for that step. |
 
-Expected fixture checksum: =0bc82fe8abca78309bd38b10a5200def3001cd9b2f3cc88f6f2373a73f399525=.
+Expected fixture checksum: =f4d03853965e92b812666a795cc657693056f8ba19183c6f370e5fca5ecf4c14=.
 
 The target test must keep a per-instance event log. A single global close
 counter cannot show which service was harmed.

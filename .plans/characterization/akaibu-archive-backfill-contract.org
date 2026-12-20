@@ -28,19 +28,49 @@ effective request returns the same operation; a different request is a conflict.
 
 * Candidate processing and checkpoints
 
-Candidates are owned live bookmarks whose metadata state is eligible for archive
-recovery and has no terminal archive disposition. They are ordered by immutable
+Candidacy rests on two durable private facts stored with each bookmark
+(=akaibu-bookmark-state-model.org=, "Extended state"), not on metadata refresh
+operation rows. Retention removes refresh rows, so they cannot be the record.
+
+- *Fetch disposition*: =none=, =published=, or =failed= with a safe outcome
+  class. The metadata worker writes it when a refresh ends (MR-03, MR-05,
+  MR-08).
+- *Archive disposition*: =none=, =recovered=, =no-snapshot=, or =unusable=.
+  This operation writes it.
+
+A candidate is a live bookmark whose fetch disposition is =failed= with one of
+the classes =transport_failure=, =deadline_exceeded=, =redirect_limit=,
+=response_too_large=, or =lease_expired=, and whose archive disposition is
+=none=. A bookmark that failed as =blocked_destination= or
+=unsupported_destination= is never a candidate: its URL is not sent to an
+archive provider. Neither fact appears in a bookmark representation, ETag,
+revision, delta, or search document.
+
+Candidates are ordered by immutable
 bookmark ID under a fixed operation snapshot. Each candidate has one durable
 result: =recovered=, =no-snapshot=, =unusable=, =deferred=, or =skipped_changed=.
 The operation checkpoint advances only after its result is durably recorded.
 
 Network lookup and snapshot download run outside a database transaction through
 the AK-08 safe transport. The subsequent write transaction rechecks that the
-bookmark is still live and still eligible, stores source provenance for a
-recovery, or records a terminal absence/unusable reason. If concurrent work made
-the row ineligible, it records =skipped_changed= without overwriting newer data.
-A deferred transport/provider failure records no terminal disposition and leaves
-the candidate resumable. The next resume starts from the last durable checkpoint
+bookmark is still live and still a candidate, and that its subject has no
+deletion receipt. Then, in that one transaction:
+
+| Result | Effect |
+|--------+--------|
+| =recovered= | State-model transition BM-10: publish the archive enrichment and provenance, set archive disposition =recovered=, replace the search document, advance the bookmark revision once, append one =modified= change, and record the candidate result. |
+| =no-snapshot= | Set archive disposition =no-snapshot= and record the candidate result. No bookmark revision, change, or search effect. |
+| =unusable= | Set archive disposition =unusable= and record the candidate result. No bookmark revision, change, or search effect. |
+| =skipped_changed= | The recheck failed: the bookmark was deleted, a later refresh set fetch disposition =published=, or the archive disposition is no longer =none=. Record the candidate result only; overwrite nothing. |
+| =deferred= | A transport or provider failure. Record no archive disposition; the candidate stays resumable. |
+
+If the subject has a deletion receipt, the result is discarded and nothing is
+written. Subject deletion also deletes the candidate results recorded for that
+subject's bookmarks (ADR 0016).
+
+A =no-snapshot= or =unusable= disposition is final for this contract. A later
+successful refresh does not clear it; it only makes the bookmark no longer a
+candidate. The next resume starts from the last durable checkpoint
 and may retry only deferred or unprocessed candidates.
 
 Recovered data has explicit provenance: configured archive provider identity,
@@ -53,7 +83,9 @@ visible or searchable; private operation progress remains private.
 
 * Fixture and test plan
 
-The fixture has three live candidates and one deleted exclusion. Its dry run
+The fixture has three live candidates and one deleted exclusion. Its
+=fetch_state= value =terminal-failed= stands for fetch disposition =failed=
+with an archive-eligible class and archive disposition =none=. Its dry run
 reports exactly =recover=, =none=, and =deferred= with zero side effects. An
 execution records one recovery, one confirmed absence, and one resumable deferred
 result; its checkpoint is the last completed terminal candidate, =none=.
@@ -65,6 +97,8 @@ result; its checkpoint is the last completed terminal candidate, =none=.
 | AKB-ARCH-03 | Repository | Deferred failure preserves resumability; resume neither duplicates terminal work nor skips it. | =deferred= |
 | AKB-ARCH-04 | Repository | Candidate snapshot and commit recheck exclude deleted or concurrently changed bookmarks. | =deleted= plus race extension |
 | AKB-ARCH-05 | Application later | Same idempotency key replays one operation; a changed request conflicts. | Synthetic keys |
+| AKB-ARCH-06 | Repository | A bookmark with fetch disposition =failed= is still a candidate after its refresh operation row is removed; a blocked or unsupported destination is not a candidate. | Synthetic retention extension |
+| AKB-ARCH-07 | Repository | A recovery (BM-10) advances the bookmark revision once, appends one =modified= change, and replaces the search document atomically; =no-snapshot= and =unusable= change none of them. | =recover=, =none= |
 
 * Watched failure and provenance
 

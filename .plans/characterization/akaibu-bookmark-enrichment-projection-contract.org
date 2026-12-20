@@ -82,12 +82,41 @@ A successful publication transaction:
 5. if any ordinary bookmark representation changes, advances its revision once
    and appends exactly one =modified= logical change.
 
+Steps 3 through 5 run only when the candidate differs from what is published.
+The state model names the transitions: BM-05 for a changed fetched
+publication, BM-06 for an identical one, and BM-10 for an archive publication.
+
 The enrichment, search-document replacement, revision, and logical change are
 one transaction. If any part fails, none becomes visible. A completion for a
-deleted bookmark, an expired/superseded lease, or an ineligible archive candidate
-writes no enrichment, search document, revision, or logical change. Publishing
-the same effective public projection again is a successful no-op: it writes no
-revision, delta record, or search change.
+deleted bookmark, an expired/superseded lease, an ineligible archive candidate,
+or a subject that has a deletion receipt writes no enrichment, search document,
+revision, or logical change.
+
+** Publication equality
+
+"Differs" compares *published content* only: the fetched title, description,
+resolved destination, publisher canonical URL, and every primary-image member.
+It does not compare the fetch time or any other retrieval timestamp. Two
+fetches of an unchanged page at different times are therefore equal.
+
+Publishing equal content again is a successful no-op (BM-06). It writes no
+enrichment, revision, delta record, or search change, and it does not change
+the published fetch time. The published fetch time (=page.fetched_at= in ADR
+0016) is the time the currently published content was first published. The
+time of the latest check belongs to the refresh operation, whose outcome is
+=unchanged=. A transport result of =unchanged= takes the same no-op path.
+
+An archive publication (BM-10) always changes the representation, because a
+bookmark is an archive candidate only while it has no archive enrichment. The
+archive capture time is published content. The archive retrieval time is
+provenance and is not compared.
+
+** Revision and ETag effect
+
+A changed publication advances the bookmark revision, so it changes the
+bookmark's strong =ETag= even though no client wrote the bookmark. ADR 0016
+accepts this. A client whose write then fails its precondition reads the
+bookmark again and retries.
 
 A recovered archive snapshot becomes visible only when its locator, capture time,
 and any accepted archive text commit through this publication boundary. A
@@ -135,6 +164,8 @@ cross-host saved-link/destination pair requires explicit destination presentatio
 | AKB-PROJ-04 | Repository and adapter later | Refresh operation status never enters an ordinary bookmark representation, ETag, delta, or search document; private worker details enter neither public representation. |
 | AKB-PROJ-05 | Repository | Deleted, stale-lease, and ineligible completions publish nothing and leave no revision, change, or search row. |
 | AKB-PROJ-06 | Repository and adapter later | Every fetched/archive/destination search match comes from a currently visible labeled source in the corresponding result. |
+| AKB-PROJ-07 | Pure and repository | Publication equality ignores the fetch time: an identical later fetch changes no revision, published fetch time, change record, or search document, and completes the refresh as =unchanged=. |
+| AKB-PROJ-08 | Repository | A changed publication makes a user write that carries the earlier revision fail its precondition; the write succeeds after a fresh read. |
 
 * Watched failure and acceptance
 

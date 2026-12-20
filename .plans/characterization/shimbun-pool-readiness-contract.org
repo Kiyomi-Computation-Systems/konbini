@@ -24,7 +24,11 @@ If all request connections are leased, ordinary work waits only to its request
 checkout deadline and then signals =database-pool-exhausted=, which maps to the
 ADR 0003 =503= Problem Details code =service_unavailable=; the response exposes
 no internal condition name. It does not grow
-the pool, spin, leak waiters, or repurpose a worker connection. A connection
+the pool, spin, leak waiters, or repurpose a worker connection. This pool
+response carries no =Retry-After=. It is separate from ADR 0007's in-flight
+limit, where the application's admission gate refuses an =/api= request over
+=application.request.max-in-flight= before it reaches Shimbun, with the same
+code and a =Retry-After= header. A connection
 condition/invariant failure evicts that lease, records a safe pool reason, and
 cannot re-enter the idle pool. Startup failure after a partial pool open closes
 the partial pool through the owning service lifecycle.
@@ -37,7 +41,9 @@ connection. =GET /health/ready= is bounded by a dedicated short readiness
 budget and reports success only when the service is running, migration state is
 valid, pool capacity is usable, and the readiness-critical scheduler is healthy.
 It may use a bounded non-waiting/reserved maintenance probe and trivial local
-query, but it must never join the ordinary request checkout queue, borrow an
+query. A thread inside a SQLite call cannot be interrupted (ADR 0007), so the
+probe bounds itself in advance by setting its connection's busy timeout to the
+remaining readiness budget. It must never join the ordinary request checkout queue, borrow an
 in-flight request lease, call a remote feed, or wait beyond its readiness
 budget. At saturation it fails immediately with safe internal
 =pool_saturated= and public ={"status":"not_ready"}=; it has zero effect on

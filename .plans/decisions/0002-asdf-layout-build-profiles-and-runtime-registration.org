@@ -7,6 +7,11 @@
 
 Accepted on 2026-09-20.
 
+Amended on 2026-12-19: a service specification now declares whether the service
+is an account-deletion participant, the participant set is fixed by the build
+profile, and a compiled-in but disabled participant gets one exception to the
+disabled-service rules: a deletion-only database opening.
+
 This record governs the system-naming rules, source-registry seal, profile model,
 and runtime enablement rules below. It refines the provisional layout in
 =.plans/konbini-rearchitecture-approach.org= and implements the dependency
@@ -128,7 +133,8 @@ mean that the service is enabled or started.
 
 An enabled service is a compiled-in service selected by validated runtime
 configuration. Only enabled services are constructed, migrated, started, added
-to the runtime registry, or given routes.
+to the runtime registry, or given routes. The one thing a disabled service
+still takes part in is account deletion; see "Deletion participants".
 
 ** Runtime registry
 
@@ -491,9 +497,16 @@ A conceptual definition is:
                             :required? nil
                             :default-enabled? t
                             :constructor #'make-akaibu-service
-                            :route-provider #'make-akaibu-routes)
+                            :route-provider #'make-akaibu-routes
+                            :deletion-participant "archives"
+                            :deletion-purge #'purge-akaibu-subject!)
          ...)))
 #+end_src
+
+=:deletion-participant= is present exactly when the service owns subject data.
+Its value is the participant identifier, and =:deletion-purge= names the
+service's subject-purge operation. Koseki has neither: it coordinates deletion
+and is not a participant in it.
 
 This form is illustrative. ADR 0007 chooses the precise lifecycle protocol,
 and ADR 0003 decides how capability mounts bind to route providers. The
@@ -572,7 +585,8 @@ runtime source discovery are outside the architecture.
 A disabled service is not partially alive. The application does not:
 
 - construct its runtime instance;
-- open or migrate its database;
+- open or migrate its database, with the single exception of the deletion-only
+  opening described under "Deletion participants";
 - create its clients or connection pools;
 - start its workers;
 - register its relative routes or public mounts; or
@@ -581,6 +595,45 @@ A disabled service is not partially alive. The application does not:
 Administrative diagnostics may report that a compiled-in service is disabled,
 but ordinary public routes for it do not exist. ADR 0003 decides the wire
 response when a disabled capability has no route: =404=.
+
+** Deletion participants
+
+A deletion participant is a service that must purge a subject's data when that
+subject's account is deleted (ADR 0012). The participant set is fixed by the
+build, not by runtime enablement: every service compiled into the build profile
+whose specification declares =:deletion-participant= is a required participant.
+
+| Service | Participant identifier |
+|---------+------------------------|
+| Akaibu | =archives= |
+| Shimbun | =reader= |
+| Tenki | =weather= |
+
+This list, read from the profile's service specifications, is the
+data-ownership registry that ADR 0012 refers to. The application gives it to
+Koseki's deletion worker as a set of ports (ADR 0001); Koseki never names a
+sibling service.
+
+- *Enabled participant.* The port calls the running service's purge operation.
+  The purge uses its own dedicated connection, never a request-pool
+  connection.
+- *Compiled-in but disabled participant.* The service still participates. The
+  application runs its purge through a deletion-only database opening: one
+  dedicated connection to the service's configured database path, with the
+  standard ADR 0005 pragmas, opened for the purge and closed after it. Nothing
+  else about the service exists: no service instance is started, and there is
+  no pool, worker, route, or health contribution. This is the single exception
+  to the "does not open its database" rule above. It never migrates.
+- *Database file absent.* The participant acknowledges success: there is
+  nothing to delete. The opening never creates the file.
+- *Pending migration or invalid migration history.* The participant reports a
+  retryable failure with a safe reason. The operator runs =migrate=; the
+  deletion worker retries under ADR 0012.
+- *Not compiled in.* A capability that is not in the build profile is not a
+  participant, and deletion does not wait for it.
+
+ADR 0009 keeps the database path key of a compiled-in participant valid and
+required while the service is disabled, so the path is always known.
 
 ** Instance-local registration
 
@@ -712,7 +765,15 @@ following:
 - Disabling a required service fails boot.
 - Enabling a service absent from the profile fails boot.
 - A disabled optional service opens no database, starts no worker, and registers
-  no route.
+  no route, except that an account deletion opens its database through the
+  deletion-only opening and closes it again.
+- The participant set equals the compiled-in services that declare
+  =:deletion-participant=, whatever the activation plan.
+- A deletion-only opening starts no service instance, pool, or worker, adds no
+  route or health observation, and never creates or migrates a database file.
+- A deletion for a disabled participant whose database file is absent
+  succeeds; one whose migration history is pending or invalid fails as
+  retryable.
 - Artifact diagnostics report the profile actually built.
 
 ** Standalone checks
@@ -772,6 +833,11 @@ legacy checkout at runtime.
 - Runtime enablement cannot shrink the executable; disabled compiled code remains
   present.
 - Adding or replacing a compiled provider requires a rebuild and redeployment.
+- A disabled service is no longer wholly inert: an account deletion briefly
+  opens its database, and its database path must stay configured.
+- Dropping a capability from the build profile abandons its data file. A build
+  without the capability is not a deletion participant for it, so later account
+  deletions leave that file untouched. The operator removes the file.
 
 ** Neutral trade-offs
 
@@ -845,7 +911,8 @@ repository lock.
 ** Runtime enablement by constructing everything and hiding routes
 
 Rejected. Hidden routes do not disable database migrations, pools, clients, or
-workers. Disabled means the component is not constructed or started.
+workers. Disabled means the component is not constructed or started. The
+deletion-only opening keeps to this: it constructs and starts nothing.
 
 * Acceptance criteria for this decision
 
@@ -868,7 +935,8 @@ The following statements record this decision's acceptance conditions:
 10. Runtime registration is explicit, instance-local, and free of load-time
     self-registration.
 11. Disabled services are not constructed, migrated, started, routed, or required
-    for readiness.
+    for readiness. A disabled deletion participant's database is opened only by
+    the deletion-only opening.
 12. Internal service and system names do not determine public capability mounts.
 13. The enforcement checks are included in the Phase 1 implementation plan.
 

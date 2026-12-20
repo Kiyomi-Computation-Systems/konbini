@@ -10,6 +10,11 @@ Accepted on 2026-09-20.
 This record governs Koseki's credential, authorization, browser-session,
 API-token, legacy-import, and initial internal-trust policies.
 
+Amended on 2026-12-19: a session stores its issue and last-used times and no
+expiry (its expiry is derived, ADR 0014); an API token's expiry is optional;
+the password budget is keyed as ADR 0014 states; verifier keys also cover
+password setup tokens.
+
 * Decision
 
 Koseki is the only target component that authenticates external credentials and
@@ -44,6 +49,7 @@ a blocklist, does not impose composition rules, and does not require arbitrary
 periodic changes. It stores an Argon2id PHC string using a unique 16-byte-or-more
 salt and the baseline parameters =m=65536= KiB, =t=3=, =p=4=, and a 32-byte tag.
 Password verification is rate-limited by a Koseki-owned authentication budget
+(keyed by login name with client address, and by client address; ADR 0014)
 and does not take a service database lease. On a successful login, Koseki
 rehashes a password whose recorded profile no longer meets the accepted profile.
 
@@ -52,7 +58,9 @@ at least 256 bits of entropy. The only session cookie is named
 =__Host-konbini_session= and has =Secure=, =HttpOnly=, =Path=/=, and
 =SameSite=Lax= attributes with no =Domain= attribute. Koseki persists a keyed
 HMAC verifier of the session value, never the raw value, together with its
-subject, issued, expiry, last-used, and revocation fields. The raw value appears
+subject, issued, last-used, and revocation fields. It stores no expiry: whether
+a session has expired is computed at each authentication from the issued and
+last-used times and the configured lifetimes (ADR 0014). The raw value appears
 only in the response that creates or rotates it.
 
 A session-authenticated unsafe request carries a Koseki synchronizer token in
@@ -63,8 +71,9 @@ to CSRF checks, but retain ordinary authorization, audit, and rate-limit checks.
 
 Koseki API tokens are opaque 256-bit random bearer values with a public token
 identifier. The token value is returned exactly once when created. Koseki stores
-only a keyed HMAC verifier, subject, permission set, issue time, expiry,
-last-used time, optional label, and revocation state. API callers send the token
+only a keyed HMAC verifier, subject, permission set, issue time, optional
+expiry, last-used time, optional label, and revocation state. A token without
+an expiry does not expire (ADR 0014). API callers send the token
 using the standard =Authorization: Bearer= header. Rotation creates a new token
 and revokes the replaced token in one transaction; revocation takes effect for
 the next request.
@@ -82,7 +91,9 @@ Under ADR 0009, Koseki owns these required secret-reference declarations:
 The verifier keys are distinct secret handles. A rotation plan must accept the
 current and immediately preceding key only for already-issued verifiers, create
 new verifiers under the current key, and remove the preceding key after every
-artifact using it has expired or been revoked. A Koseki start fails before the
+artifact using it has expired or been revoked. Password setup tokens (ADR
+0014) are artifacts of the token key. An API token without an expiry keeps its
+key generation in use until it is rotated or revoked (ADR 0012). A Koseki start fails before the
 listener binds when required identity declarations cannot be resolved.
 
 There is no inbound remote identity assertion in the first target. A separately
@@ -147,8 +158,8 @@ old credential shapes.
 
 - Capability operations receive an explicit, immutable authorization context;
   their unit tests do not need headers, cookies, a Koseki database, or globals.
-- A compromised API token is scoped, expires, and can be revoked without ending
-  a user's browser session; a revoked browser session does not invalidate other
+- A compromised API token is scoped, expires if it was given an expiry, and
+  can be revoked without ending a user's browser session; a revoked browser session does not invalidate other
   API tokens.
 - Password and bearer secrets have a single owner and do not enter logs, error
   reports, health endpoints, configuration inspection, or service persistence.
@@ -244,6 +255,8 @@ Implementation is complete only after watched-failure demonstrations establish:
 - Accepted ADR 0008 composes the public authentication schemes and error
   responses into OpenAPI output; the Accounts fragment must describe them.
 - Accepted ADR 0012 decides the account, credential, and deletion lifecycle.
+- Accepted ADR 0014 decides provisioning, lifetimes, limits, and the Accounts
+  operations.
 
 * References
 

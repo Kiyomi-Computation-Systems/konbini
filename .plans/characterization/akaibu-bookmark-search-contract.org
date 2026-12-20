@@ -70,13 +70,22 @@ back to an owned, live bookmark before it can become a result. Thus a stale,
 duplicate, deleted, or foreign index row can at worst cause an omission until
 rebuild; it cannot disclose a bookmark.
 
-Create, mutable bookmark replacement, TP1 tag replacement or rename, and
-deletion update the derived document in their owning transaction. The derived
-write neither advances a bookmark revision nor creates a second logical change.
-If it cannot be updated, the authoritative mutation rolls back. An explicit
-rebuild is required after an import or repair: it constructs documents only from
-current authoritative live state, removes obsolete rows, and completes before
-the operation reports success.
+Every state-model transition that changes what a bookmark's document is built
+from updates the derived document in its owning transaction: create (BM-01,
+including each record created by the public import of ADR 0016), mutable
+replacement (BM-03), changed fetched publication (BM-05), bookmark deletion
+(BM-07, which removes the document), tag rename or merge (BM-08), tag deletion
+(BM-09), and archive publication (BM-10). Subject deletion (BM-11) removes the
+subject's documents. The derived write neither advances a bookmark revision
+nor creates a second logical change. If it cannot be updated, the
+authoritative mutation rolls back.
+
+The public import therefore needs no rebuild: each imported bookmark is
+searchable when its batch commits. An explicit rebuild is required only after
+a repair, or after an operator import whose own contract ends with a rebuild:
+the Pinboard import (=akaibu-pinboard-import-contract.org=). A rebuild constructs documents only
+from current authoritative live state, removes obsolete rows, and completes
+before the operation reports success.
 
 Published enrichment is included only through the enrichment projection contract.
 That contract supplies user/fetched/archive precedence, atomic reindex behavior,
@@ -107,7 +116,7 @@ the five declared live rows.
 | AKB-SEARCH-02 | Repository | Title, description, display URL, and TP1 organization values each contribute a subject-A match. | Declared four field vectors |
 | AKB-SEARCH-03 | Repository | Authoritative subject and live predicates exclude stale tombstone and foreign index documents. | =a-tombstone= and =b-foreign= |
 | AKB-SEARCH-04 | Repository | Search terms and canonical organization filters each use AND semantics. | =lantern research= and =research= |
-| AKB-SEARCH-05 | Repository | Create, mutable replacement, tag change, and deletion replace or remove the derived document without changing bookmark revision twice. | Deterministic mutation extension |
+| AKB-SEARCH-05 | Repository | Create, public-import create, mutable replacement, tag replacement, tag rename, merge and deletion, and bookmark deletion replace or remove the derived document without changing bookmark revision twice. | Deterministic mutation extension |
 | AKB-SEARCH-06 | Repository | A rebuild leaves exactly one document for every live authoritative bookmark and none for tombstones or missing rows. | =expected_rebuild= plus injected stale/duplicate rows |
 
 Tests seed only opaque fixture subjects. They assert both sides of isolation:

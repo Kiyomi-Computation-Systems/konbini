@@ -7,6 +7,12 @@
 
 Accepted on 2026-12-19.
 
+Amended on 2026-12-19: "Failing safely" now separates an =error= in a worker
+(handled at the worker boundary of ADR 0007, which does not end the process)
+from a non-error serious condition (never handled, ends the process); the
+acceptance item was corrected to match; and the listener section names ADR
+0007's in-flight limit =application.request.max-in-flight=.
+
 This record decides how Konbini is checked, built, and released, on which CPU
 architectures, and how the SBCL runtime is sized and made to fail safely in a
 container. ADR 0002 remains authoritative for the build profile, the sealed
@@ -130,11 +136,18 @@ process must exit instead of waiting:
   turns off both the Lisp debugger and the low-level =ldb= monitor. An unhandled
   serious condition in any thread then prints a backtrace to standard error and
   exits nonzero, and a fatal runtime error exits instead of prompting.
-- Heap exhaustion is fatal by design. No handler catches =storage-condition=
-  (AGENTS.md forbids handling =serious-condition=). The process exits, the
-  orchestrator restarts it, and SQLite's WAL protects committed data.
-- A request-scoped error is still an ordinary typed condition, mapped to a
-  Problem response by the HTTP shell under ADR 0003.
+- Heap and control-stack exhaustion are fatal by design. No handler anywhere
+  catches =storage-condition=, =serious-condition=, or =t= (AGENTS.md forbids
+  it). The process exits, the orchestrator restarts it, and SQLite's WAL
+  protects committed data.
+- An =error= is handled, at exactly two kinds of boundary, and neither ends the
+  process. A request-scoped error is an ordinary typed condition, mapped to a
+  Problem response by the HTTP shell under ADR 0003. An =error= that reaches a
+  worker's top-level boundary is recorded, and the supervisor restarts the
+  worker under its restart budget (ADR 0007).
+- A worker =error= ends the process only indirectly: when a readiness-critical
+  worker exhausts its restart budget, ADR 0007 runs coordinated shutdown and
+  the process exits nonzero.
 
 The control stack stays at SBCL's 2 MiB default for every thread. Recursion
 over client input is bounded by the input limits of ADR 0003 (body size and
@@ -163,6 +176,15 @@ accept limit of the thread limit plus 32. Hunchentoot's own defaults (100 and
 connection beyond the accept limit gets Hunchentoot's bare =503=, which is not
 an ADR 0003 Problem body; the limit is sized so the admission gate of ADR 0007
 answers first in normal operation.
+
+ADR 0007 owns =application.request.max-in-flight=, the most =/api= requests
+admitted at once. Its default is =application.listener.max-threads= minus 8
+(at least 1), and it must be below =application.listener.max-threads=. The
+threads above that limit are a reserve: no =/api= handler can hold them, so
+=/health=, =/health/ready=, and =/openapi.json= are still answered when every
+admitted request is blocked on a pool checkout, a query, or a password hash.
+The reserve does not protect against slow connections; the reverse proxy
+buffers those.
 
 Three Hunchentoot and Clack behaviors are handled by the application, not left
 to the library:
@@ -272,6 +294,8 @@ container forever. A saved core keeps its random state.
   variable.
 - Heap exhaustion drops in-flight requests; the answer is a larger heap or a
   bounded workload, not a handler.
+- The thread reserve lowers the number of =/api= requests served at once to
+  below the listener's thread limit.
 
 * Alternatives considered
 
@@ -322,8 +346,14 @@ Rejected. A deployment should name the version it runs.
   rejected as unknown Konbini arguments.
 - [ ] Starting with a configured heap size different from the running heap size
   exits nonzero before the listener binds.
-- [ ] An unhandled error in a worker thread and a forced heap exhaustion each
-  end the process with a nonzero status and no prompt.
+- [ ] A forced heap exhaustion, in a request thread and in a worker thread,
+  ends the process with a nonzero status and no prompt.
+- [ ] An =error= signalled in a worker thread does not end the process: the
+  worker exits and is restarted under ADR 0007. Exhausting a readiness-critical
+  worker's restart budget ends the process with a nonzero status after
+  coordinated shutdown.
+- [ ] With every admitted =/api= request blocked, =GET /health= is still
+  answered (the in-flight limit of ADR 0007 keeps threads in reserve).
 - [ ] Two starts of the same binary produce different session secrets and
   different UUIDv7 random bits.
 - [ ] A log line containing non-ASCII text is valid UTF-8 with =LANG= unset.

@@ -21,19 +21,45 @@ the explicit service/runtime through the application registry; no handler,
 repository, health function, signal callback, or worker obtains the current
 service from a package special or mutable singleton.
 
-The lifecycle is:
+The service uses ADR 0007's service transition table, SVC-01 through SVC-17,
+without change: the same states (=:new=, =:constructed=, =:preflighting=,
+=:starting=, =:running=, =:draining=, =:stopping=, =:failed=, =:stopped=), the
+same events, the same guards, and the same targets. The order is construct,
+then preflight, then start. An event in a state the table does not list signals
+=invalid-lifecycle-transition= and changes nothing.
 
-#+begin_example
-constructed -> starting -> running -> draining -> stopped
-                    \-> failed
-#+end_example
+The table below adds only what each ADR 0007 row means for Shimbun. It adds no
+row and changes no target.
 
-=start-service= allocates resources in dependency order and records enough
-state to clean up a partial start. =drain-service= is idempotent and prevents
-new request/work admission. =stop-service= is idempotent, joins workers under
-the caller's deadline, and releases only resources owned by that instance.
-Failure cleanup follows the same reverse ownership order. A stopped/failed
-instance is single-use; reconstruction allocates a new service value.
+| ADR 0007 row | Source | Target | Shimbun effect |
+|--------------+--------+--------+----------------|
+| SVC-01 =make-service= | =:new= | =:constructed= | Hold configuration and ports. No I/O. |
+| SVC-02 =preflight-service= | =:constructed= | =:preflighting= | Open a temporary bootstrap connection, check store availability and migration history, close it. |
+| SVC-03 preflight passes | =:preflighting= | =:preflighting= | Record =preflight passed=. |
+| SVC-04 =start-service= | =:preflighting= (passed) | =:starting= | Open and verify the request pool, then the scheduler's dedicated connection, then the scheduler and its supervisor, recording each handle. |
+| SVC-05 start completes | =:starting= | =:running= | The scheduler reported healthy idle or healthy running. |
+| SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check or acquisition failed, or the scheduler's initial report is a safe failure observation. Release recorded handles in reverse order. |
+| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= or =startup_aborted=. |
+| SVC-08 failure | =:running= | =:running= | Scheduler crash, stall, or exhausted restart budget, or a failed pool or store check, changes only the health observation. |
+| SVC-09 =drain-service= | =:running= | =:draining= | Close request and work admission, stop new claims, request cancellation, inhibit replacement. |
+| SVC-10 =drain-service= | any other state with a service value | unchanged | No effect. |
+| SVC-11 =stop-service= | =:running=, =:draining= | =:stopping= | Stop the supervisor, join the scheduler and its transport threads to the deadline, then release in reverse order. |
+| SVC-12 =stop-service= | =:constructed=, =:preflighting=, =:failed= | =:stopping= | Release any handle still recorded. |
+| SVC-13 =stop-service= | =:starting= | =:stopping= | The start aborts first (SVC-07); then as SVC-12. |
+| SVC-14 failure | =:draining=, =:stopping= | unchanged | Record a safe reason; attempt every remaining release. |
+| SVC-15 all released | =:stopping= | =:stopped= | Complete stop report. |
+| SVC-16 stop deadline | =:stopping= | =:stopped= | Incomplete stop report; a live worker's connection stays open. |
+| SVC-17 =stop-service= | =:stopping=, =:stopped= | unchanged | No effect. |
+
+ADR 0007's initial-report rule applies as written: =start-service= returns only
+after the readiness-critical scheduler reports healthy idle or healthy running.
+A safe failure observation as the initial report fails the start, and so does
+no report by the deadline.
+
+=drain-service= and =stop-service= are idempotent and release only resources
+owned by that instance. Failure cleanup follows the same reverse ownership
+order. A stopped or failed instance is single-use; reconstruction allocates a
+new service value.
 
 * Isolation and operational consequences
 
@@ -63,6 +89,7 @@ A start failure, and reconstructs A2. All handles are opaque test labels.
 | SHB-LIFE-02 | Partial start cleanup is complete and cannot close a foreign instance. |
 | SHB-LIFE-03 | Stop/drain A twice is harmless and leaves B running with zero touched handles. |
 | SHB-LIFE-04 | Reconstruction gets fresh pool/worker/cancellation/health state. |
+| SHB-LIFE-05 | Each step reports the ADR 0007 state: =:constructed= after construction, =:preflighting= after a passed preflight, =:running= after start, =:draining=, =:stopped=, and =:failed= after a failed preflight or start; start is rejected unless preflight passed. |
 
 Use injected pool/worker/listener factories and per-instance close spies. The
 watched defect must fail before target acceptance.

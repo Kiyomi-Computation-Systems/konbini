@@ -12,12 +12,14 @@ an executable worker configuration.
 
 | Contract ID | Fixture evidence | Assertion |
 |-------------+------------------+-----------|
-| SHB-SCH-01 | =construct= through =initial_health= | Start remains unready until an initial scheduler report. |
+| SHB-SCH-01 | =construct=, =preflight=, through =initial_health= | Construction precedes preflight; start remains unready until a healthy initial scheduler report. |
 | SHB-SCH-02 | =claim= through =reclaim_expired= | Work has durable claim/recovery semantics. |
 | SHB-SCH-03 | =failure_cases= | Failure and stall are readiness-critical with safe observations. |
 | SHB-SCH-04 | =drain= through =reconstruct= | Shutdown is ordered/bounded and generation state is fresh. |
+| SHB-SCH-05 | =claim= through =reclaim_expired= | Fetch work keeps one active claim and recovers by lease; the retention tables are exercised by the retention fixtures. |
+| SHB-SCH-06 | =initial_worker_failure=, =worker_error=, =restart_budget_exhausted= | An initial failure fails the start; an =error= restarts; an exhausted budget shuts the application down nonzero. |
 
-Expected fixture checksum: =092a264bd1dadc1f18220c670104695478da64f10a61d7262b251ef2a9120ecd=.
+Expected fixture checksum: =3002ec031ec36ec7839b86fb0fdd0f1e061103bde215ebe8ef7ce5765be02ba0=.
 
 The eventual test substitutes a worker and connection spy; it must not depend
 on scheduler timing or a real feed.

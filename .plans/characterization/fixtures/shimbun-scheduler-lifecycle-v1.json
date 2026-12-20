@@ -3,7 +3,8 @@
   "clock": "2031-02-03T04:05:06Z",
   "service": {"id": "shimbun-a", "generation": "g1", "stall_seconds": 90},
   "events": [
-    {"at": 0, "event": "construct", "expected_io": 0},
+    {"at": 0, "event": "construct", "expected_io": 0, "expected_state": "constructed"},
+    {"at": 0, "event": "preflight", "expected_runtime_resources": 0, "expected_state": "preflighting"},
     {"at": 1, "event": "start_pool_then_worker_connection"},
     {"at": 2, "event": "initial_health", "state": "idle", "expected_ready": true},
     {"at": 3, "event": "claim", "work_id": "due-source-1", "lease": "lease-1"},
@@ -14,7 +15,9 @@
     {"at": 71, "event": "reconstruct", "generation": "g2", "expected_new_cancellation": true}
   ],
   "failure_cases": {
-    "initial_worker_failure": {"reason": "scheduler_initialization_failed", "expected_ready": false},
-    "stalled_worker": {"progress_age_seconds": 91, "expected_ready": false}
+    "initial_worker_failure": {"reason": "scheduler_initialization_failed", "expected_start": "failed", "expected_state": "failed", "expected_ready": false},
+    "stalled_worker": {"progress_age_seconds": 91, "expected_ready": false},
+    "worker_error": {"expected_new_generation": true, "expected_process_exit": false},
+    "restart_budget_exhausted": {"expected_application": "coordinated_shutdown", "expected_exit": "nonzero"}
   }
 }

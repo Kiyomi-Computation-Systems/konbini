@@ -7,6 +7,15 @@
 
 Accepted on 2026-09-20.
 
+Amended on 2026-12-19: (1) one startup order everywhere, construct then
+preflight, with one complete transition table for the application and one for a
+service; (2) a worker's top-level boundary handles =error= only, and an
+exhausted restart budget for a readiness-critical worker now starts coordinated
+shutdown; (3) new keys =application.request.max-in-flight= and
+=application.startup.deadline-ms=; (4) a signal before =:running= aborts
+startup; (5) the limits of cancelling a thread blocked in SQLite or Argon2 are
+stated; (6) the Koseki deletion worker is declared readiness-noncritical.
+
 This record governs the lifecycle, supervision, health, and bounded-shutdown
 policies below.
 
@@ -39,8 +48,8 @@ protocol nor receive its mutable runtime handles.
 | Operation | Required meaning |
 |-----------+------------------|
 | =make-service= | Allocate a service value from validated configuration and explicit dependencies. It performs no I/O, migration, listener binding, pool checkout, or worker start. |
-| =preflight-service= | Perform bounded, non-mutating boot checks: target database availability and current migration history under ADR 0005, required local dependencies, and service-owned configuration invariants. It closes any bootstrap resource before returning. |
-| =start-service= | Acquire the service's runtime resources and start readiness-critical workers. It returns only after the service is running or signals after recording enough state for cleanup. |
+| =preflight-service= | Perform bounded, non-mutating boot checks on a constructed service: target database availability and current migration history under ADR 0005, required local dependencies, and service-owned configuration invariants. It closes any bootstrap resource before returning. |
+| =start-service= | Acquire the service's runtime resources and start its workers. It returns only after every readiness-critical worker has reported a healthy idle or running state (the initial-report rule below); otherwise it signals after releasing what it acquired. |
 | =service-health= | Return a structured, safe observation. Its readiness path may use bounded local checks; it does not call an external provider. |
 | =drain-service= | Prevent new service work, cancel or quiesce owned workers, and make the service unavailable for new application work. |
 | =stop-service= | Release owned resources by the supplied deadline. It is idempotent and safe after a partial start. |
@@ -49,31 +58,119 @@ An application and a service both use the same state vocabulary:
 
 | State | Meaning |
 |-------+---------|
-| =:new= | No validated runtime or owned resource exists. |
-| =:preflighting= | The application is validating the activation plan and bounded boot checks. No public listener exists. |
-| =:constructed= | Configuration and explicit dependencies are held, but no pool, worker, client, or listener is active. |
+| =:new= | No validated runtime or owned resource exists. For a service, no service value exists yet. |
+| =:constructed= | Configuration and explicit dependencies are held. Construction had no side effects: no pool, worker, client, bootstrap resource, or listener exists. |
+| =:preflighting= | Bounded, non-mutating boot checks are running or have passed. A check may hold a temporary bootstrap resource, which it closes before it returns. No pool, worker, client, or listener exists. |
 | =:starting= | Owned runtime resources are being acquired. The component is not ready and accepts no public work. |
 | =:running= | The component may accept its declared work and can produce a current health observation. |
 | =:draining= | New work is refused while admitted work and cooperative cancellation are resolved. Readiness is false. |
 | =:stopping= | Teardown is in progress. No new work is admitted. |
-| =:failed= | Preflight or startup failed, or a running component has reached a terminal lifecycle failure. Cleanup remains required. |
+| =:failed= | Construction, preflight, or startup failed, or the startup deadline passed. The component never reached =:running=. Stop remains required. |
 | =:stopped= | No further application lifecycle action can run. The final report records either complete release or the resource kinds that could not be safely released before process exit. |
 
-The normal application path is =:new=, =:preflighting=, =:constructed=,
-=:starting=, =:running=, =:draining=, =:stopping=, and =:stopped=. A failure
-may enter =:failed= from preflight, construction, start, or running; cleanup then
-transitions through =:stopping= to =:stopped= while preserving the failure in the
-final report. Calling =stop-service= or application stop in =:constructed=,
-=:starting=, =:failed=, =:draining=, =:stopping=, or =:stopped= is valid and
-does not repeat a completed close. Calling =start-service= after =:stopped= or
-=:failed= is invalid; construct a new instance instead.
+The normal path for both is =:new=, =:constructed=, =:preflighting=,
+=:starting=, =:running=, =:draining=, =:stopping=, and =:stopped=. The order is
+always construct first (no side effects), then preflight. The two tables below
+are complete: an event in a state not listed for it is a programming error and
+signals the typed condition =invalid-lifecycle-transition= without changing
+state. A stopped or failed component is never started again; construct a new
+instance instead.
 
-Worker state is reported separately from service lifecycle state. While its
-supervisor can still observe and stop it, a service remains =:running= when one
-worker crashes or stalls; the worker changes that service's readiness or
-degradation observation. A worker failure alone does not move the application to
-=:failed= or conceal the remaining healthy capabilities. A service or application
-enters =:failed= only for a terminal failure of its own lifecycle coordinator.
+Four rules hold in both tables:
+
+- Stop is valid in every state and never repeats a completed release.
+- A failure before =:running= enters =:failed=; stop then runs through
+  =:stopping= to =:stopped= and the final report keeps the failure.
+- A failure during =:draining= or =:stopping= is recorded and does not change
+  the path: the remaining steps still run and the component still reaches
+  =:stopped=.
+- "Failure" means an =error= reported by a lifecycle step. A non-error serious
+  condition is never handled and ends the process (see "Workers and
+  supervision").
+
+*** Application transitions
+
+"Signal" is the first =SIGTERM= or =SIGINT=. "Stop" is an explicit application
+stop call, which tests use; it has the same effect as a signal. The startup
+deadline is set from =application.startup.deadline-ms= when =serve= begins. The
+shutdown deadline is set once, from =application.shutdown.grace-ms=, by the
+first transition that enters =:draining= or =:stopping=. The coordinator checks
+the shutdown request and the startup deadline between startup steps, and every
+startup step that waits takes the startup deadline and observes the shutdown
+request.
+
+| ID | Event | Source state | Guard | Target | Effects |
+|----+-------+--------------+-------+--------+---------|
+| APP-01 | =serve= starts | =:new= | Configuration is valid, the activation plan is selected, and the dependency graph and mounts are valid (startup steps 1 and 2) | =:constructed= | Hold the =application-runtime= and construct each enabled service in order (step 3). No side effects. |
+| APP-02 | Construction completes | =:constructed= | Every enabled service is =:constructed= | =:preflighting= | Preflight each service in order. |
+| APP-03 | Preflight completes | =:preflighting= | Every preflight passed | =:starting= | Start each service in order, then collect the initial readiness report. |
+| APP-04 | Startup completes | =:starting= | Every readiness-critical component is ready and the listener bound | =:running= | Install the admission gate and publish =:running=. |
+| APP-05 | Failure | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:failed= | Record a safe reason. The listener was never bound, or is closed before it accepts work. APP-07 follows at once. |
+| APP-06 | Startup deadline passes | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:failed= | As APP-05, with reason =startup_deadline_exceeded=. |
+| APP-07 | Cleanup begins | =:failed= | none | =:stopping= | Set the shutdown deadline. Drain and stop every constructed service in reverse order. |
+| APP-08 | Signal or stop | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:stopping= | Abort startup: the step in progress ends with reason =startup_aborted= and no later step begins. Close the listener if it was bound. Set the shutdown deadline. Drain and stop every constructed service in reverse order. No failure is recorded. |
+| APP-09 | Signal or stop | =:running= | none | =:draining= | Set the shutdown deadline, make readiness false, and close the admission gate. |
+| APP-10 | Terminal failure | =:running= | The lifecycle coordinator reported an =error=, or a readiness-critical worker exhausted its restart budget | =:draining= | As APP-09, and record the failure, so the exit status is nonzero. |
+| APP-11 | Admitted requests finish, or the request-drain budget passes | =:draining= | none | =:stopping= | Stop accepting connections, cancel remaining request work, then drain and stop services in reverse order. |
+| APP-12 | Failure | =:draining=, =:stopping= | none | unchanged | Record a safe reason and continue with the remaining steps. |
+| APP-13 | Signal or stop | =:failed=, =:draining=, =:stopping= | none | unchanged | Record the request. Teardown is not reentered and the deadline is not reset. |
+| APP-14 | Every resource is released | =:stopping= | none | =:stopped= | Write the complete final report. |
+| APP-15 | Shutdown deadline passes | =:draining=, =:stopping= | none | =:stopped= | Write an incomplete final report with safe resource kinds. Nothing is force-closed and no thread is destroyed. |
+| APP-16 | Signal or stop | =:stopped= | none | =:stopped= | No effect. |
+
+The startup deadline no longer applies once the application has left
+=:starting=. A failure cannot occur in =:failed= or =:stopped=, because no
+lifecycle step runs there.
+
+=serve= exits zero only when the final report is complete and records no
+failure. So a clean signal shutdown and a signal that aborts startup both exit
+zero when cleanup finishes in time. APP-05, APP-06, APP-10, APP-12, and APP-15
+each make the exit status nonzero.
+
+*** Service transitions
+
+A service never receives a signal. A signal reaches it as the application's
+=drain-service= and =stop-service= calls. Each waiting operation receives an
+absolute deadline from the application, and =start-service= also observes the
+application's shutdown request.
+
+| ID | Event | Source state | Guard | Target | Effects |
+|----+-------+--------------+-------+--------+---------|
+| SVC-01 | =make-service= | =:new= | Validated configuration and explicit dependencies | =:constructed= | Hold configuration and dependencies. No I/O. |
+| SVC-02 | =preflight-service= | =:constructed= | none | =:preflighting= | Open a temporary bootstrap resource, run the bounded checks, and close the resource. |
+| SVC-03 | Preflight passes | =:preflighting= | Every check passed and the bootstrap resource is closed | =:preflighting= | Record =preflight passed=. |
+| SVC-04 | =start-service= | =:preflighting= | =preflight passed= is recorded | =:starting= | Acquire the request pool, then clients and caches, then workers, recording each handle before the next. |
+| SVC-05 | Start completes | =:starting= | Every readiness-critical worker reported healthy idle or running | =:running= | Open the service's work admission. |
+| SVC-06 | Failure | =:preflighting=, =:starting= | A check or acquisition reported an =error=, or a readiness-critical worker's initial report is a safe failure observation | =:failed= | Record a safe reason, admit no work, and release every recorded handle in reverse order. |
+| SVC-07 | Deadline passes, or the shutdown request is observed | =:preflighting=, =:starting= | none | =:failed= | As SVC-06, with reason =deadline_exceeded= or =startup_aborted=. |
+| SVC-08 | Failure | =:running= | A worker crashed, stalled, or exhausted its restart budget, or a local readiness check failed | =:running= | Only the health observation changes: unready for a readiness-critical cause, degraded otherwise. The application decides what follows (APP-10). |
+| SVC-09 | =drain-service= | =:running= | none | =:draining= | Close work admission and work-claim gates, request cancellation, and inhibit worker replacement. |
+| SVC-10 | =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | none | unchanged | No effect. |
+| SVC-11 | =stop-service= | =:running=, =:draining= | none | =:stopping= | From =:running=, apply the SVC-09 effects first. Stop the supervisor, wait to the deadline for workers, then release resources in reverse start order. |
+| SVC-12 | =stop-service= | =:constructed=, =:preflighting=, =:failed= | none | =:stopping= | Release any handle still recorded. A running preflight check closes its own bootstrap resource. |
+| SVC-13 | =stop-service= | =:starting= | none | =:stopping= | The start in progress is told to abort and ends first as SVC-07; stop then proceeds as SVC-12. |
+| SVC-14 | Failure | =:draining=, =:stopping= | A drain or release step reported an =error= | unchanged | Record a safe reason. Every remaining release is still attempted. |
+| SVC-15 | Every owned resource is released | =:stopping= | none | =:stopped= | Write the complete stop report. |
+| SVC-16 | Stop deadline passes | =:stopping= | none | =:stopped= | Write an incomplete stop report with safe resource kinds. No in-use connection is closed and no thread is destroyed. |
+| SVC-17 | =stop-service= | =:stopping=, =:stopped= | none | unchanged | No effect. No release is repeated. |
+
+A drain deadline needs no row: =drain-service= only closes gates and requests
+cancellation, so it does not wait. =drain-service= is never called in
+=:starting=, because the coordinator that would call it is the caller of
+=start-service=; an abort arrives through SVC-07 or SVC-13.
+
+*Initial-report rule.* =start-service= returns successfully only after each
+readiness-critical worker of the service has reported a healthy idle or healthy
+running state. A safe failure observation as the initial report, or no report
+by the deadline, fails the start (SVC-06 or SVC-07). A noncritical worker's
+initial report is recorded but does not gate the start.
+
+Worker state is reported separately from service lifecycle state. A service
+remains =:running= when one worker crashes or stalls (SVC-08); the worker
+changes that service's readiness or degradation observation. A worker failure
+never moves a service or the application to =:failed=. The one worker event
+that changes application state is an exhausted restart budget for a
+readiness-critical worker, which starts coordinated shutdown (APP-10).
 
 ** Startup and partial-failure ordering
 
@@ -81,7 +178,8 @@ enters =:failed= only for a terminal failure of its own lifecycle coordinator.
 
 1. ADR 0009 parses and validates configuration, resolves applicable secret
    references, and selects the ADR 0002 activation plan before a service,
-   database pool, worker, or listener is constructed.
+   database pool, worker, or listener is constructed. The startup deadline
+   starts here.
 2. The application creates an =application-runtime=, validates the enabled
    service lifecycle-dependency graph, and validates ADR 0003 mounts and route
    ownership. The graph is acyclic and has a stable profile-order tie breaker.
@@ -89,14 +187,13 @@ enters =:failed= only for a terminal failure of its own lifecycle coordinator.
    dependency on another service's implementation nor permits shared data.
 3. The application constructs each enabled service in topological order. Service
    construction remains side-effect free.
-4. It preflights every constructed service in the same order. In particular,
-   ADR 0005 migration history must be current before a request pool is created;
-   =serve= never migrates a database.
+4. Only after every enabled service is constructed, it preflights each one in
+   the same order. In particular, ADR 0005 migration history must be current
+   before a request pool is created; =serve= never migrates a database.
 5. It starts each service in topological order. A service opens and verifies its
    request pool, then its service-owned clients and caches, then its workers.
    A worker always has its own configured connection and never borrows a request
-   connection. A readiness-critical worker must report its initial state before
-   its service reports a successful start.
+   connection. The initial-report rule above decides when the start succeeds.
 6. The application collects an initial readiness report. Only when every
    readiness-critical enabled component is ready does it bind the listener,
    install the request-admission gate, and atomically publish =:running=.
@@ -107,6 +204,19 @@ admitted. Other ordering edges are declared by the profile or owning service and
 are visible in the runtime registry. A service implementation never discovers,
 constructs, or starts a sibling service itself.
 
+Steps 1 through 3 make up APP-01. Step 4 runs in =:preflighting= (APP-02).
+Step 5 runs in =:starting= (APP-03), and step 6 ends with APP-04. The whole
+sequence is bounded by this application-owned declaration:
+
+| Key | Validation | Default |
+|-----+------------+---------|
+| =application.startup.deadline-ms= | integer 1000 through 600000 | 60000 |
+
+If the application is not =:running= when the deadline passes, startup fails
+with reason =startup_deadline_exceeded= (APP-06). A =SIGTERM= or =SIGINT=
+before =:running= aborts startup (APP-08): the step in progress ends, no later
+step begins, and cleanup runs under the shutdown deadline.
+
 If any construction, preflight, start, route assembly, initial readiness, or
 listener-bind step fails, the listener either was never bound or is immediately
 closed before it accepts application work. The application then calls the
@@ -114,7 +224,8 @@ idempotent drain and stop operations for every constructed service in reverse
 topological order, including the component that reported failure. It does not
 attempt a compensating cross-service transaction, continue with a partial route
 set, or silently disable a configured enabled service. The command writes a safe
-startup report and exits nonzero.
+startup report and exits nonzero. A failed =start-service= has already released
+what it acquired (SVC-06), so the later stop call for it is harmless.
 
 ** Workers and supervision
 
@@ -125,10 +236,19 @@ work lease. Starting a replacement never changes the cancellation cell observed
 by an older generation; an old or stuck worker can only exit and cannot resume
 after a later start.
 
-A worker establishes a top-level =serious-condition= boundary before opening a
-connection or taking work. It records a safe terminal reason, releases its
-dedicated connection and other owned resources with =unwind-protect=, and exits.
-It must not enter an unattended debugger in a saved executable. Worker code
+A worker establishes a top-level boundary that handles =error= only, before
+opening a connection or taking work. The boundary never handles
+=serious-condition= or =t= (AGENTS.md forbids both). When an =error= reaches
+it, the worker records a safe reason, releases its dedicated connection and
+other owned resources with =unwind-protect=, and exits. The supervisor then
+restarts it as a new generation under the restart budget.
+
+A serious condition that is not an =error= is never handled. In practice this
+is =storage-condition=: heap or control-stack exhaustion. It ends the process,
+as ADR 0015 decides: the debugger is disabled, so the process prints a
+backtrace and exits nonzero, and the orchestrator restarts it. No worker enters
+an unattended debugger. Durable leases and transactions, not a handler, protect
+the work that was in progress. Worker code
 cooperates with cancellation between work units and at bounded I/O boundaries.
 It records progress after a durable, meaningful unit of work, not merely after a
 loop tick or thread creation.
@@ -138,15 +258,22 @@ both worker termination and lack of progress; a live thread past its configured
 stall threshold is =:stalled=, not healthy. It uses the service's declared,
 bounded restart budget and exponential backoff with jitter. A restart creates a
 new worker generation only after the previous generation has stopped. Once the
-budget is exhausted, the supervisor stops retrying until a fresh application
-runtime starts and records the terminal condition.
+budget is exhausted, the supervisor stops retrying and records the terminal
+condition. No later restart happens in this process.
 
-A worker declaration states whether it is readiness-critical. Failure, stall,
-or exhausted restart budget for a readiness-critical worker makes its enabled
-service unready. A noncritical worker failure makes the service degraded but
-does not by itself make the process unready. The initial retained Akaibu metadata
+A worker declaration states whether it is readiness-critical. Failure or stall
+of a readiness-critical worker makes its enabled service unready while the
+supervisor restarts it. When a readiness-critical worker exhausts its restart
+budget, the application starts coordinated shutdown (APP-10) and exits nonzero,
+so the orchestrator restarts the process instead of leaving it unready forever.
+A noncritical worker failure makes the service degraded but does not make the
+process unready; when a noncritical worker exhausts its budget the service
+stays degraded and nothing exits. The initial retained Akaibu metadata
 fetcher and Shimbun feed scheduler are readiness-critical unless their owners
-later amend this record with a capability-specific operational case. A service
+later amend this record with a capability-specific operational case. The
+account-deletion worker of ADR 0012 is a Koseki-owned, readiness-noncritical
+worker: it reads Koseki's durable deletion operations and calls each
+participant through an application-supplied port. A service
 may add a noncritical worker only with an explicit declaration, progress metric,
 and failure policy; it must not conceal domain work behind a best-effort thread.
 
@@ -203,18 +330,34 @@ ADR 0009 supplies these application-owned non-secret declarations:
 |-----+------------+---------|
 | =application.shutdown.grace-ms= | integer 1000 through 120000 | 30000 |
 | =application.shutdown.request-drain-ms= | integer 0 through =application.shutdown.grace-ms= | 20000 |
+| =application.request.max-in-flight= | integer 1 through =application.listener.max-threads= minus 1 | =application.listener.max-threads= minus 8, and at least 1 |
+
+*In-flight limit.* The admission gate counts admitted =/api= requests. A
+request is counted from admission until its response or unwind completes. When
+the count already equals =application.request.max-in-flight=, the gate refuses
+the request before reading its body or touching a service: it answers the ADR
+0003 =503= Problem with code =service_unavailable= and =Retry-After: 1=.
+=GET /health=, =GET /health/ready=, and =GET /openapi.json= are exempt from the
+gate and are never counted. Because the limit is below the listener's thread
+limit (ADR 0015), the difference is a reserve of request threads that no slow
+=/api= handler can hold, so the exempt routes are always served. A refused
+request uses a thread only for the time it takes to write the fixed =503=.
+Configuration validation rejects a limit that is not below
+=application.listener.max-threads=.
 
 On the first =SIGTERM= or =SIGINT=, the host-specific signal adapter records one
-shutdown request and wakes the application lifecycle coordinator. The raw signal
+shutdown request and wakes the application lifecycle coordinator. What follows
+depends on the application state: APP-08 before =:running=, APP-09 in
+=:running=, APP-13 or APP-16 later. The raw signal
 path does not close a listener, acquire application or service locks, disconnect
 a database, join a worker, run arbitrary cleanup, or call process exit. The
 normal coordinator thread performs those actions. A repeated signal is recorded
 but does not reenter teardown or reset its deadline; the host or orchestrator's
 hard-kill policy remains the final escalation.
 
-The coordinator sets a single absolute monotonic deadline from
+In =:running= the coordinator sets a single absolute monotonic deadline from
 =application.shutdown.grace-ms= and atomically changes the application to
-=:draining=. This immediately makes =/health/ready= return =503= and closes the
+=:draining= (APP-09). This immediately makes =/health/ready= return =503= and closes the
 business-request admission gate. An admitted request holds a lexical lease until
 its response or unwind completes; a request arriving after the gate closes gets
 the ADR 0003 temporary-unavailability response. The application-owned
@@ -224,7 +367,8 @@ orchestrator can observe the unready drain state and a client can still fetch
 the static document.
 
 The coordinator waits no longer than the lesser of the request-drain budget and
-the remaining global deadline for admitted requests to finish. It then stops the
+the remaining global deadline for admitted requests to finish. It then enters
+=:stopping= (APP-11): it stops the
 listener from accepting connections, cooperatively cancels any remaining request
 work, and waits only to the global deadline. It subsequently drains and stops
 services in reverse topological order. Within each service, =drain-service=
@@ -235,8 +379,21 @@ have stopped. A worker's dedicated connection is never forcibly closed beneath
 an alive worker, and an in-flight request's pool connection is never forcibly
 closed beneath that request.
 
-When every resource has stopped before the deadline, the runtime records a
-completed shutdown and =serve= exits zero. If an active request, worker, listener
+Cancellation is cooperative, and two kinds of blocked thread cannot observe it.
+A thread inside a SQLite call, and a thread inside an Argon2 hash, cannot be
+interrupted. Each is bounded instead: a SQLite lock wait ends at the ADR 0005
+busy timeout, and a hash ends after its hash duration (ADR 0014 bounds how many
+run at once). Such a thread sees the cancellation request only when its call
+returns. If it is still blocked when the shutdown deadline passes, nothing
+interrupts it: the runtime records an incomplete shutdown (APP-15) and the
+process exits nonzero.
+
+A failure reported by a drain or stop step is recorded and the remaining steps
+still run (APP-12, SVC-14). It makes the exit status nonzero but never stops
+teardown early.
+
+When every resource has stopped before the deadline and no failure was
+recorded, the runtime records a completed shutdown and =serve= exits zero. If an active request, worker, listener
 operation, or other owned resource cannot stop by the deadline, the runtime
 records an incomplete shutdown with safe resource kinds and reason codes, avoids
 unsafe thread destruction or concurrent connection close, and exits nonzero.
@@ -299,8 +456,11 @@ construction and prohibits runtime configuration reload.
   package globals.
 - A listener starts only after all enabled components pass an initial readiness
   check, and every startup failure has a reverse-order cleanup path.
-- A required worker's freshness, restart state, and terminal failure influence
-  readiness rather than being hidden by a still-alive thread object.
+- A required worker's freshness and restart state influence readiness rather
+  than being hidden by a still-alive thread object, and a required worker that
+  cannot be restarted ends the process instead of leaving it unready.
+- Liveness and readiness probes are still answered when every permitted =/api=
+  request is in flight.
 - Liveness remains cheap under pool saturation, while readiness truthfully
   reflects the enabled application's ability to fulfill its local contracts.
 - Shutdown makes routing unavailable before resource teardown and does not claim
@@ -322,6 +482,11 @@ construction and prohibits runtime configuration reload.
   perform final termination rather than attempting unsafe in-process recovery.
 - Readiness is deliberately local and bounded; external upstream reachability is
   observed as capability degradation, not as a blocking process probe.
+- A thread blocked in SQLite or Argon2 cannot be cancelled. Shutdown waits for
+  it only to the deadline and then exits nonzero.
+- A worker =error= that repeats until the restart budget is spent costs one
+  process restart. Heap or stack exhaustion in any thread ends the process at
+  once.
 
 * Rejected alternatives
 
@@ -396,9 +561,38 @@ Implementation is complete only after watched-failure demonstrations establish:
   reconstructed application can then start in the same image.
 - [ ] An enabled service cannot report initial readiness until its required
   database/pool checks and readiness-critical workers have succeeded.
-- [ ] A crashing worker releases its dedicated connection, records a safe reason,
-  and restarts as a fresh generation only after the old one stops; a restart
-  budget exhaustion makes a required worker unready without a hot loop.
+- [ ] A worker that signals an =error= releases its dedicated connection,
+  records a safe reason, and restarts as a fresh generation only after the old
+  one stops, without a hot loop.
+- [ ] When a readiness-critical worker exhausts its restart budget, the
+  application drains, stops, and exits nonzero. When a noncritical worker does,
+  the service reports degraded and the process keeps running.
+- [ ] No worker boundary handles =serious-condition= or =t=; a forced
+  =storage-condition= in a worker thread ends the process with a nonzero status.
+- [ ] A test drives every row of the application and service transition tables
+  (APP-01 through APP-16, SVC-01 through SVC-17), and an event in a state the
+  tables do not list signals =invalid-lifecycle-transition= without a state
+  change.
+- [ ] Construction of every enabled service completes before the first
+  preflight begins.
+- [ ] A start whose readiness-critical worker first reports a safe failure
+  observation fails; a start does not return before that worker reports healthy
+  idle or running.
+- [ ] A startup that is not =:running= within
+  =application.startup.deadline-ms= fails, cleans up in reverse order, and
+  exits nonzero.
+- [ ] A =SIGTERM= during preflight or start aborts startup, never binds or at
+  once closes the listener, stops every constructed service, and exits zero
+  when cleanup completes in time.
+- [ ] With =application.request.max-in-flight= requests blocked in handlers, a
+  further =/api= request gets =503 service_unavailable= with =Retry-After=,
+  while =GET /health=, =GET /health/ready=, and =GET /openapi.json= are still
+  answered promptly.
+- [ ] A failure injected into one service's drain or stop is recorded, the
+  remaining services are still stopped, and the exit status is nonzero.
+- [ ] A thread held in a fake blocking SQLite or hash call past the shutdown
+  deadline is not interrupted; the process reports an incomplete shutdown and
+  exits nonzero.
 - [ ] A live but non-progressing worker becomes stalled after its declared
   threshold; the same failure on a noncritical worker is reported as degraded
   while an otherwise ready application remains ready.

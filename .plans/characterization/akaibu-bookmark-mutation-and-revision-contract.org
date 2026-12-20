@@ -47,6 +47,7 @@ immutable after creation.
 create-bookmark(subject-id, bookmark-draft)
   -> created(bookmark)
    | live-bookmark-url-conflict
+   | subject-deleted
 
 read-live-bookmark(subject-id, bookmark-id)
   -> bookmark
@@ -57,12 +58,19 @@ replace-bookmark(subject-id, bookmark-id, expected-revision, bookmark-replacemen
    | unchanged(bookmark)
    | bookmark-not-found
    | bookmark-revision-precondition-failed
+   | subject-deleted
 
 delete-bookmark(subject-id, bookmark-id, expected-revision)
   -> deleted
    | bookmark-not-found
    | bookmark-revision-precondition-failed
+   | subject-deleted
 #+end_example
+
+=subject-deleted= is the deletion fence of =akaibu-bookmark-state-model.org=.
+Each write transaction checks that Akaibu holds no deletion receipt for the
+subject. If it holds one, the transaction writes nothing and returns
+=subject-deleted=, which ADR 0016 maps to =401 unauthorized=.
 
 The application compares =expected-revision= only inside its write transaction.
 It is a private typed value, not an HTTP header, public JSON field, timestamp,
@@ -101,14 +109,24 @@ The tag contract already requires tag replacement and tag rename to advance
 each affected live bookmark at most once. This contract makes that shared
 revision rule explicit: a mutation combining scalar edits with exact tag
 replacement still advances the bookmark once and writes one =modified= record,
-not one record per field or association. Two extensions are selected so far. An organization-tag rename, merge, or
-deletion advances each affected live bookmark once
-(=akaibu-organization-tag-contract.org=). Under the enrichment projection
-contract, a published public enrichment change advances
-this revision once and appends one =modified= record atomically with its search
-replacement. Private worker state, an identical re-publication, and a completion
-for a deleted bookmark do not alter this revision or produce a later live
-modification.
+not one record per field or association. Three extensions are selected, each
+with a transition in =akaibu-bookmark-state-model.org=:
+
+- An organization-tag rename or merge (BM-08) or deletion (BM-09) advances
+  each affected live bookmark exactly once
+  (=akaibu-organization-tag-contract.org=).
+- A changed fetched publication (BM-05) advances this revision once and
+  appends one =modified= record atomically with its search replacement
+  (enrichment projection contract).
+- An archive publication (BM-10) does the same
+  (=akaibu-archive-backfill-contract.org=).
+
+None of the three is guarded by a client's expected revision, so each can make
+a client's validator stale. A write carrying the stale validator returns
+=bookmark-revision-precondition-failed=; the client reads the bookmark again
+and retries (ADR 0016). Private worker state, an identical re-publication
+(BM-06), and a completion for a deleted bookmark do not alter this revision or
+produce a later live modification.
 
 * Atomic operations
 
@@ -120,11 +138,15 @@ TP1 tags before it begins the write. In one transaction, Akaibu:
 1. claims the subject-scoped live =(subject-id, dedup-key)= pair;
 2. allocates a new bookmark UUIDv7 and sets its revision to =1=;
 3. persists the live bookmark and exact subject-local organization associations;
-   and
-4. appends one =created= logical change record with the same resulting revision.
+4. writes the bookmark's search document
+   (=akaibu-bookmark-search-contract.org=); and
+5. appends one =created= logical change record with the same resulting revision.
 
 Any uniqueness conflict, invalid already-rejected input, or persistence failure
-leaves no bookmark, tag association, revision, or change record behind. The
+leaves no bookmark, tag association, search document, revision, or change
+record behind. The public import of ADR 0016 applies this same create once per
+created record, with the record's creation time and its source-record map row
+in the same transaction. The
 database mechanism may differ from the predecessor, but concurrent claims for
 one subject and key must still yield one creation and one typed conflict.
 
@@ -161,8 +183,9 @@ according to ADR 0003 before invoking the operation.
 
 Deletion finds the owned live bookmark and compares the expected revision in
 the same write transaction. A match marks the bookmark deleted, advances its
-revision once, releases its live URL key, and appends exactly one =deleted=
-logical change. Associations may remain as tombstone history but cannot be
+revision once, releases its live URL key, removes its search document, cancels
+every active metadata refresh of the bookmark (state-model BM-07 and MR-07),
+and appends exactly one =deleted= logical change. Associations may remain as tombstone history but cannot be
 enumerated, edited, or produce a later =modified= event. A repeated, foreign,
 or already deleted request has =bookmark-not-found=; it does not create a second
 deletion record or reveal a historical revision.

@@ -41,14 +41,23 @@ The only retained state transition is:
 create -> live -> deleted
 #+end_example
 
-=deleted= is a terminal tombstone state. It has a deletion time and no operation
-restores it. A successful later create of the same owner and deduplication key
+=deleted= is a tombstone state. It has a deletion time, and no operation
+restores or changes it. It is terminal for every API command. The one thing
+that removes a tombstone is account deletion: the subject purge of
+=akaibu-bookmark-state-model.org= (BM-11) deletes all of the subject's
+bookmarks, tombstones, and change records together and appends no change.
+After it, a write for that subject returns =subject-deleted= and creates
+nothing. A successful later create of the same owner and deduplication key
 produces a distinct UUIDv7, as defined by the URL/live-key contract. Thus the
 fixture's =a-tombstone= and =a-recreated= rows are distinct resources even
 though they share a key.
 
 All live mutations that affect a bookmark's synchronized representation advance
-its immutable logical revision. Deletion advances the revision exactly once and
+its immutable logical revision. These are the state-model transitions BM-03
+(user replacement), BM-05 (changed fetched publication), BM-08 (tag rename or
+merge), BM-09 (tag deletion), and BM-10 (archive publication). A bookmark
+created by the public import is an ordinary BM-01 create with a =created=
+change at revision 1. Deletion advances the revision exactly once and
 records a deletion change. No metadata worker, import, or maintenance operation
 may advance a deleted bookmark's synchronized revision or emit a later
 =modified= event for it. A target may retain private maintenance history, but it

@@ -78,6 +78,14 @@ wait time, database path, service implementation name, or internal condition.
 =Retry-After= is absent unless a future operation-specific policy can provide a
 real delay; the pool does not invent one.
 
+This is a different refusal from ADR 0007's in-flight limit. The application's
+admission gate refuses an =/api= request over
+=application.request.max-in-flight= before it reaches Akaibu or its pool, with
+the same =503 service_unavailable= code and a =Retry-After= header. A request
+that was admitted and then cannot get a pool connection gets the pool response
+above, without =Retry-After=. The gate does not make the pool bound
+unnecessary: the in-flight limit is normally larger than the pool size.
+
 The service records only bounded safe observations:
 
 - configured capacity, idle count, leased count, and whether the pool is closed;
@@ -117,14 +125,17 @@ follows:
    its statement and restores the connection's configured state before checkin.
 5. Return the connection only after the probe finishes. If a probe deadline,
    cancellation, or persistence error leaves its connection's safety uncertain,
-   interrupt or discard it through the persistence adapter; never check an
-   uncertain connection into the request pool.
+   discard it through the persistence adapter; never check an uncertain
+   connection into the request pool.
 
-The store adapter must enforce the probe deadline even though ordinary SQLite
-connections use ADR 0005's five-second busy timeout. It may temporarily lower
-the probe connection's busy limit and must restore the configured limit before a
-healthy checkin; an adapter that permits a readiness probe to run beyond its
-deadline fails this contract. A deliberately slow or unavailable probe therefore
+A thread inside a SQLite call cannot be interrupted (ADR 0007). The store
+adapter therefore enforces the probe deadline in advance, not by interruption:
+before the probe it sets the probe connection's busy timeout to the remaining
+readiness deadline, which is shorter than ADR 0005's five-second default, so a
+lock wait ends by that deadline. It restores the configured limit before a
+healthy checkin. The probe is one fixed schema-presence query, so a lock wait
+is its only unbounded part. An adapter that permits a readiness probe to run
+beyond its deadline fails this contract. A deliberately slow or unavailable probe therefore
 returns =database_readiness_timeout= or =database_unavailable= by the earlier
 deadline and makes Akaibu unready.
 
@@ -149,7 +160,7 @@ listener, URL, credential, predecessor row, thread, or wall-clock sleep.
 | AKB-POOL-03 | Application health | With the pool full, liveness returns =200= live and performs zero pool checkout, wait, database query, cache access, and worker-lock acquisition. |
 | AKB-POOL-04 | Service and application health | With no idle connection, readiness returns =pool_saturated= without creating a pool waiter or query; application readiness returns its fixed =503= body within the shared deadline. |
 | AKB-POOL-05 | Service health | When an idle connection exists, readiness atomically reserves it, runs the bounded schema-presence probe, restores its connection state, and returns it once. |
-| AKB-POOL-06 | Service health | A probe that exceeds the smaller service/application deadline returns =database_readiness_timeout=; its connection is interrupted or discarded and never reused uncertainly. |
+| AKB-POOL-06 | Service health | A probe whose lock wait reaches the smaller service/application deadline returns =database_readiness_timeout= at that deadline, because its busy timeout was set to it; its connection is discarded and never reused uncertainly. |
 | AKB-POOL-07 | Pool and lifecycle integration | Closing the pool wakes a waiting request with =database-pool-closed=, and a request that returns after close disconnects rather than reinserts its connection. |
 
 The tests use barriers and the fake monotonic clock. They assert the exact

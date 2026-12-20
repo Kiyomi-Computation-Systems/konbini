@@ -7,6 +7,25 @@
 
 Accepted on 2026-12-19.
 
+Amended on 2026-12-19 after the state-model review:
+
+- =page.fetched_at= is the time the published page content was first
+  published; an identical later fetch does not change it (BM-06).
+- Background enrichment and tag changes advance the bookmark =ETag=; this is
+  accepted, with the client rule "on =412=, read again and retry".
+- Tag rename, merge, and deletion cite BM-08 and BM-09; archive publication is
+  BM-10; retention removal is MR-11.
+- The refresh lease and retry policy is stated, with two new keys,
+  =akaibu.metadata.max-attempts= and =akaibu.metadata.lease-seconds=, and the
+  new failed outcome =lease_expired=.
+- Import: each created record is a BM-01 application; only created records
+  enter the source-record map; a failed import leaves an =incomplete= report.
+- Subject deletion: the receipt is also a deletion fence, with the outcome
+  =401 unauthorized= for a request of a purged subject; the participant set is
+  fixed by the build.
+- The acceptance criterion "its refresh reads as =cancelled=" is limited to a
+  refresh that was active at deletion.
+
 This record is the Archives capability contract: the public resource inventory,
 route table, representations, and subject-deletion acknowledgement that ADR
 0003 and ADR 0012 require before the Akaibu OpenAPI fragment and Phase 4
@@ -20,7 +39,9 @@ canonicalization, lifecycle, revisions, tags, search, enrichment, metadata
 refresh, fetch safety, and pool behavior. This record cites them and maps their
 typed outcomes onto the ADR 0003 wire contract.
 
-It adds two Akaibu-owned configuration declarations under ADR 0009. It retires
+It adds four Akaibu-owned configuration declarations under ADR 0009:
+=akaibu.metadata-refreshes.retention-seconds=, =akaibu.import.max-body-bytes=,
+=akaibu.metadata.max-attempts=, and =akaibu.metadata.lease-seconds=. It retires
 the predecessor's =AKAIBU_FETCHER_ENABLED= switch: the provisional
 =akaibu.fetcher.enabled= key is not declared, because ADR 0007 makes the
 metadata fetcher readiness-critical and a client can already skip the fetch for
@@ -92,6 +113,15 @@ A blank =title= or =description= in a request is stored and returned as
 
 =page= has =title=, =description=, =resolved_url=, =canonical_url=, =image=,
 and =fetched_at=. =resolved_url= is the final destination of the fetch.
+
+=fetched_at= is the time the currently published page content was first
+published. Akaibu decides whether a refresh changed the page by comparing the
+other =page= members, never =fetched_at= or any other retrieval timestamp. A
+changed page is BM-05: it replaces =page=, sets =fetched_at=, and advances the
+revision. An equal page is BM-06: =page=, =fetched_at=, =updated_at=, and the
+=ETag= all stay as they were. The time of the latest check is the
+=MetadataRefresh= =completed_at=, with outcome =unchanged=.
+
 =canonical_url= is the publisher's claim and is never an open target.
 =image= is the page's primary image, as the page's own metadata declares it,
 or =null= when it declares none. It has:
@@ -121,8 +151,19 @@ effective title.
 
 A bookmark representation never contains the deduplication key, the logical
 revision, refresh state, worker detail, or a failure. The strong =ETag= is an
-opaque projection of the logical revision. It changes on every BM-03, BM-05,
-tag rename, tag merge, and tag deletion that alters this representation.
+opaque projection of the logical revision. It changes on every transition that
+alters this representation: a user update (BM-03), a changed page publication
+(BM-05), a tag rename or merge (BM-08), a tag deletion (BM-09), and an archive
+publication (BM-10). =updated_at= changes with it.
+
+Three of these are not caused by a request on the bookmark itself. BM-05 and
+BM-10 are background work, and BM-08 and BM-09 come from a tag request. So a
+client's stored =ETag= can become stale without that client having written the
+bookmark. This is accepted: a strong =ETag= must cover everything the
+representation shows. The client rule is: on =412 precondition_failed=, read
+the bookmark again and retry with the new =ETag=. A refresh that is requested,
+leased, retried, or fails, or that finds the page unchanged (BM-06), does not
+change the =ETag=.
 
 ** Creating a bookmark
 
@@ -270,7 +311,8 @@ representation".
 
 A cursor or checkpoint that is tampered with, belongs to another subject or
 operation, or cannot be used is =422 invalid_cursor=. Checkpoints do not
-expire, because the initial target never purges tombstones or change records.
+expire, because the initial target never purges tombstones or change records
+except together with the whole account (see "Subject deletion").
 
 ** Tags
 
@@ -311,13 +353,16 @@ representation a strong =ETag= governs.
 | New name fails TP1 | =422 validation_error=, issue code =invalid_tag= |
 
 Merging is implicit, as ADR 0010 requires. Rename and merge are one
-transaction; each affected live bookmark advances its revision once and records
-one =modified= change.
+transaction. An *affected* bookmark is a live bookmark that carried the tag
+named by the path. Each affected bookmark takes BM-08: it advances its revision
+once, records one =modified= change, and has its search document replaced. A
+bookmark that carried only the surviving tag of a merge does not change.
 
 =DELETE /tags/{tag_id}= requires =If-Match= and returns =204=. In one
 transaction it removes the tag and its associations, and each live bookmark
-that carried it advances its revision once, records one =modified= change, and
-has its search document replaced. Tombstones record nothing. Bookmarks are
+that carried it takes BM-09: it advances its revision once, records one
+=modified= change, and has its search document replaced. Tombstones record
+nothing. Bookmarks are
 never deleted by a tag deletion.
 
 ** Metadata refreshes
@@ -341,11 +386,47 @@ A =MetadataRefresh= is the durable operation of
 | =pending= | =pending= or =retry= | =null= |
 | =running= | =leased= | =null= |
 | =completed= | =completed= | =updated= (BM-05) or =unchanged= (BM-06) |
-| =failed= | =terminal-failed= | =blocked_destination=, =unsupported_destination=, =redirect_limit=, =response_too_large=, =deadline_exceeded=, or =transport_failure= |
+| =failed= | =terminal-failed= | =blocked_destination=, =unsupported_destination=, =redirect_limit=, =response_too_large=, =deadline_exceeded=, =transport_failure=, or =lease_expired= |
 | =cancelled= | =cancelled= | =bookmark_deleted= |
 
 =outcome= is an open enum. Attempt count, next eligibility, lease, worker
-identity, redirect chain, and raw failure are never public.
+identity, redirect chain, and raw failure are never public. =completed_at= is
+=null= until the refresh is =completed=, =failed=, or =cancelled=.
+
+Only a refresh that was active (=pending= or =running=) when its bookmark was
+deleted becomes =cancelled=. A refresh that was already =completed= or
+=failed= keeps its state and outcome.
+
+*** Lease and retry policy
+
+The state model's "Lease and retry policy" and "Transport outcome
+classification" sections are the contract. In short:
+
+- =deadline_exceeded= and a retryable transport failure are retried. Every
+  other failure is terminal at once.
+- The wait before retry number /n/ is =min(60 * 2^(n - 1), 3600)= seconds:
+  60, 120, 240, 480, and so on. This is fixed policy, not a key.
+- A retryable failure on the last allowed attempt is =failed= with that
+  failure's outcome.
+- A worker that stops without reporting (a crash, or a lost lease) uses up
+  the attempt. The refresh is retried after the lease expires, or is =failed=
+  with =lease_expired= when it was the last allowed attempt (MR-06, MR-08).
+- A fetch stopped by an orderly shutdown uses up no attempt and is due again
+  immediately (MR-09).
+
+| Key | Type | Default | Range |
+|-----+------+---------+-------|
+| =akaibu.metadata.max-attempts= | integer | 5 | 1 through 100 |
+| =akaibu.metadata.lease-seconds= | integer, seconds | 120 | 60 through 3600 |
+
+Configuration validation rejects =akaibu.metadata.lease-seconds= below the
+fetch deadline plus 30 seconds. The fetch deadline is the total time one fetch
+may take, all redirects included; the provisional key is
+=akaibu.fetcher.timeout-seconds= (default 10, range 1 through 600).
+=akaibu.metadata.max-attempts= replaces the provisional
+=akaibu.fetcher.max-attempts=.
+
+*** Requesting and reading
 
 =POST /bookmarks/{bookmark_id}/metadata-refreshes= applies MR-01 and returns
 =202= with the =MetadataRefresh= and a =Location= of
@@ -353,7 +434,9 @@ identity, redirect chain, and raw failure are never public.
 =Idempotency-Key=, and does not take =If-Match=. When the bookmark already has
 an active refresh it is =409 metadata_refresh_already_active=, carrying the
 extension member =metadata_refresh_id=. The idempotency replay gate runs first,
-so a legitimate replay is not a conflict.
+so a legitimate replay is not a conflict. A replay returns the stored original
+response (ADR 0003): =202= with the same refresh as it was when created, in
+state =pending=. The client reads the refresh for its current state.
 
 =GET /metadata-refreshes/{refresh_id}= reads one refresh. It is addressed
 outside the bookmark so the owner can still read a =cancelled= refresh after
@@ -363,10 +446,11 @@ envelope; this is how a client finds the refresh that =POST /bookmarks=
 created.
 
 Akaibu removes a terminal refresh
-=akaibu.metadata-refreshes.retention-seconds= after it completes: default
-604800 (7 days), range 86400 through 7776000. The lower bound is ADR 0003's
-24-hour idempotency window, which the state model requires retention to cover.
-An active refresh is never removed. A removed refresh is =404=.
+=akaibu.metadata-refreshes.retention-seconds= after its =completed_at=
+(MR-11): default 604800 (7 days), range 86400 through 7776000. The lower bound
+is ADR 0003's 24-hour idempotency window, which the state model requires
+retention to cover. Retention never removes an active refresh; only subject
+deletion does. A removed refresh is =404=.
 
 ** Export
 
@@ -411,7 +495,7 @@ of the Pinboard and reconciliation contracts:
 | Disposition | When | Reason code |
 |-------------+------+-------------|
 | =created= | New live bookmark, =created_at= preserved | none |
-| =matched= | The same subject already imported this record of this document | none |
+| =matched= | An earlier import by the same subject created a bookmark from this record of this document | none |
 | =quarantined= | URL fails canonicalization | =bookmark_url_invalid= |
 | =quarantined= | A tag fails TP1 | =invalid_tag= |
 | =quarantined= | A tag has a kind other than =organization= | =tag_kind_unsupported= |
@@ -420,15 +504,40 @@ of the Pinboard and reconciliation contracts:
 | =quarantined= | The subject has a live bookmark with the same deduplication key that this record did not create | =live_bookmark_url_conflict= |
 | =rejected= | The record is not an object or lacks a string =url= | =malformed_record= |
 
+Each =created= record is one application of BM-01. In the same transaction
+it writes the bookmark at revision 1, its tags, its search document, and one
+=created= change, so the bookmark appears in the collection, search, and the
+next delta like any other. An import never requests a metadata refresh.
+
 A record's identity is =(subject, SHA-256 of the request body, ordinal)=.
-Akaibu keeps that map, so sending the same document again creates nothing: its
-records are =matched=, including one whose bookmark the subject has since
-deleted. A conflict is never merged or overwritten.
+Akaibu keeps a *source-record map* from that identity to the bookmark the
+record created. The map row is written in the BM-01 transaction.
+
+- A record that has a map row is =matched=. Nothing is created for it again,
+  even when the subject has since deleted that bookmark.
+- A =quarantined= or =rejected= record has no map row. When the same document
+  is sent again, that record is evaluated again. It may then be =created=, for
+  example after the conflicting bookmark was deleted.
+
+So sending the same document again never creates a second bookmark for a
+record that already produced one. A conflict is never merged or overwritten.
 
 Records are committed in transactions of at most 100, each with its map rows,
-so no transaction spans the document (ADR 0005). An import never requests a
-metadata refresh. A failure part-way returns the applicable problem; the
-committed records stay, and sending the document again resumes from them.
+so no transaction spans the document (ADR 0005). The =BookmarkImport= report
+is created with =state= =incomplete= before the first batch, each batch
+updates its counts, and the last batch sets =completed=.
+
+A failure part-way returns the applicable problem. The committed batches stay,
+and the report stays =incomplete= with the counts so far and a =null=
+=completed_at=. Then:
+
+- Sending the request again with the same =Idempotency-Key= replays the
+  original response and processes no record. If the process stopped before a
+  response was stored, the replay is =201= with the stored =incomplete=
+  report.
+- Sending the document with a new =Idempotency-Key= starts a new import with
+  its own report. Mapped records are =matched=; the rest are evaluated. This
+  is how an interrupted import is resumed.
 
 The response is =201= with a =BookmarkImport= and =Location=:
 
@@ -532,6 +641,10 @@ with a different request is =409 idempotency_key_reused=. A request that
 cannot get a database connection in time is =503 service_unavailable= with no
 =Retry-After=, as =akaibu-pool-saturation-contract.org= fixes.
 
+=401 unauthorized= is also the response when the request's subject has been
+purged from Akaibu by account deletion (domain outcome =subject-deleted=; see
+"Subject deletion"). It uses ADR 0003's existing code; Archives adds none.
+
 Archives defines two problem codes of its own:
 
 | Status | Code | Extension member |
@@ -590,36 +703,75 @@ not routes.
 
 Akaibu has one service-owned database under ADR 0005. It holds bookmarks and
 tombstones, logical change records, organization tags and associations,
-published enrichment, the derived search projection, metadata refreshes,
-import reports and source-record maps, ADR 0003 idempotency records, and
-subject-deletion receipts. Akaibu stores =subject-id= as an opaque value with
+published enrichment, each bookmark's private fetch and archive dispositions
+(state model, "Extended state"), the derived search projection, metadata
+refreshes, archive-backfill operations and candidate results, import reports
+and source-record maps, ADR 0003 idempotency records, and subject-deletion
+receipts. Akaibu stores =subject-id= as an opaque value with
 no foreign key into Koseki.
 
 Idempotency records are kept for 24 hours, ADR 0003's minimum. Expired
-idempotency records and expired terminal refreshes are removed by the metadata
-worker's periodic pass; Akaibu adds no second worker.
+idempotency records and expired terminal refreshes (MR-11) are removed by the
+metadata worker's periodic pass; Akaibu adds no second worker.
 
 ** Subject deletion
 
 Akaibu is a required data-owning participant in account deletion under ADR
 0012, with the stable capability identifier =archives=. Its participant
 operation, for a given =(deletion-operation-id, subject-id, capability-id)=,
-in one Akaibu transaction:
+in one Akaibu transaction (state model BM-11 and MR-10):
 
 - deletes every bookmark of the subject, live and tombstoned, with its
-  enrichment, search documents, and change records;
+  enrichment, private dispositions, search documents, and change records;
 - deletes every organization tag and tag association of the subject;
 - deletes every metadata refresh of the subject, active or terminal;
 - deletes every import report, issue, and source-record map row of the
   subject;
+- deletes every archive-backfill candidate result for the subject's
+  bookmarks;
 - deletes the subject's idempotency records; and
 - records a durable receipt containing the deletion operation identifier and
   subject identifier, with no bookmark data.
 
-A replay returns the same success from the receipt. A worker that held a lease
-on a deleted refresh finds no operation when it completes and publishes
-nothing. This section states Akaibu's cleanup semantics; the coordinator
-contract is ADR 0012's.
+A replay returns the same success from the receipt and writes nothing. This is
+the one case in which an active refresh and a tombstone are removed.
+
+*** Deletion fence
+
+The receipt also stops the subject's data from coming back. Every Akaibu
+transaction that writes a row owned by or attributed to a subject checks, in
+that same transaction, that no receipt exists for that subject. This applies
+to requests, the metadata worker, the archive backfill, and idempotency
+records. If a receipt exists the transaction writes nothing.
+
+- A request gets the domain outcome =subject-deleted=, mapped to
+  =401 unauthorized=.
+- A worker or backfill result is discarded. A worker that held a lease on a
+  deleted refresh finds no operation when it completes and publishes nothing.
+
+A write that commits before the purge is removed by the purge. A write after
+it is refused. So no ordering leaves an orphan row. Receipts are kept
+permanently, and subject identifiers are never reused.
+
+*** Participation when Akaibu is disabled
+
+The participant set is fixed by the build, not by runtime enablement. When
+Akaibu is compiled into the build profile, =archives= is a required
+participant; Akaibu's service descriptor (ADR 0002) declares it.
+
+- If Akaibu is compiled in but disabled at run time, the application still
+  runs this purge, through the deletion-only database opening of ADR 0002: one
+  dedicated connection, and no service instance, pool, worker, or route.
+- If the Akaibu database file does not exist, the participant reports success:
+  there is nothing to delete.
+- If the database has a pending migration or an invalid migration history,
+  the participant reports a retryable failure with a safe reason, and the
+  operator runs =migrate=.
+- If Akaibu is not compiled in, =archives= is not a participant. Dropping
+  Akaibu from a build abandons its database file; the operator removes it.
+
+This section states Akaibu's cleanup semantics; the coordinator contract is
+ADR 0012's.
 
 * Context
 
@@ -680,6 +832,14 @@ default body limit.
   deleting a tag; the collection carries none.
 - Renaming, merging, or deleting a widely used tag changes many bookmarks in
   one transaction and advances each one's =ETag=.
+- Background enrichment and tag changes can make a client's stored bookmark
+  =ETag= stale. The client must handle =412= by reading again and retrying.
+- A page whose content never changes keeps its first =fetched_at=; the time of
+  the latest check is only on the refresh.
+- A quarantined import record is evaluated again each time the document is
+  sent, so its disposition can differ between imports.
+- Dropping Akaibu from a build leaves its database file, with subject data,
+  for the operator to remove.
 - A tag merge returns a resource whose =id= differs from the request path.
 - Import is synchronous and holds a request connection for its duration.
 - Export is unpaginated; a very large collection produces a large response and
@@ -782,8 +942,28 @@ Rejected by the project owner for the initial target.
 - [ ] A second refresh request while one is active is
   =409 metadata_refresh_already_active= naming the active refresh; a replay of
   the first request with its =Idempotency-Key= is =202= with the same refresh.
-- [ ] After a bookmark is deleted its refresh reads as =cancelled= at
-  =/metadata-refreshes/{refresh_id}=, and the bookmark-scoped list is =404=.
+- [ ] After a bookmark is deleted, a refresh that was active at that moment
+  reads as =cancelled= at =/metadata-refreshes/{refresh_id}=, a refresh that
+  was already =completed= or =failed= reads unchanged, and the bookmark-scoped
+  list is =404=.
+- [ ] A refresh that fetches a page equal to the published one completes as
+  =unchanged= and leaves =page.fetched_at=, =updated_at=, and the =ETag=
+  unchanged.
+- [ ] A changed publication, a tag rename, and a tag deletion each make a
+  =PATCH= with the earlier =ETag= fail with =412=; after a fresh read the
+  =PATCH= succeeds.
+- [ ] A refresh whose lease expires is retried after the backoff with its
+  attempt count kept; on the last allowed attempt it becomes =failed= with
+  =lease_expired=.
+- [ ] A fetch stopped by shutdown is due immediately after restart and has
+  used no attempt.
+- [ ] Configuration with =akaibu.metadata.lease-seconds= below the fetch
+  deadline plus 30 seconds is rejected at startup.
+- [ ] A terminal refresh is removed after the retention period; an active one
+  never is.
+- [ ] Archive backfill still selects a bookmark whose failed refresh row has
+  been removed by retention, and publishing a snapshot advances the bookmark
+  revision once (BM-10).
 - [ ] A =MetadataRefresh= never contains an attempt count, lease, destination,
   or raw failure.
 - [ ] A rename onto an existing tag returns the surviving tag, leaves one
@@ -796,22 +976,36 @@ Rejected by the project owner for the initial target.
   and no tombstone, identifier of another kind, or other subject's data.
 - [ ] Importing an export into an empty account creates every record;
   importing the same bytes again creates none and reports them =matched=.
+- [ ] Each imported bookmark appears in search and as =added= in the next
+  delta without a search rebuild.
+- [ ] A record quarantined as =live_bookmark_url_conflict= is =created= when
+  the same document is sent again after the conflicting bookmark is deleted.
 - [ ] An import's counts satisfy the stated arithmetic, and its issues contain
   ordinals and reason codes only.
 - [ ] An import body over =akaibu.import.max-body-bytes= is =413= before any
   record is processed; a 2 MiB body is accepted by =POST /imports= and
   rejected with =413= by =POST /bookmarks=.
-- [ ] An import interrupted after one batch keeps that batch, and re-sending
-  the document creates no duplicate.
+- [ ] An import interrupted after one batch keeps that batch and leaves an
+  =incomplete= report. Re-sending with the same =Idempotency-Key= replays the
+  original response; re-sending with a new key creates no duplicate, reports
+  the kept records =matched=, and creates the rest.
 - [ ] An import requests no metadata refresh.
 - [ ] =GET /metadata-refresh-status= is =403= without =admin=, and its body
   contains no subject, bookmark, or refresh identifier and no URL.
 - [ ] A principal with =admin= receives =404= for another subject's bookmark
   and tag.
 - [ ] The deletion participant removes every bookmark, tombstone, change
-  record, tag, association, refresh, import record, and idempotency record of
-  the subject, leaves other subjects' rows unchanged, and returns the same
-  success on replay.
+  record, tag, association, refresh (active or terminal), import record,
+  backfill candidate result, and idempotency record of the subject, leaves
+  other subjects' rows unchanged, and returns the same success on replay.
+- [ ] After the purge, a create, import, or refresh request for that subject
+  is =401 unauthorized= and writes no row. A create racing the purge leaves no
+  row whichever commits first.
+- [ ] A worker completion or backfill result arriving after the purge writes
+  nothing.
+- [ ] With Akaibu compiled in but disabled, the purge still runs and no
+  service instance, pool, worker, or route starts. With no database file it
+  succeeds; with a pending migration it reports a retryable failure.
 - [ ] The Akaibu OpenAPI fragment under ADR 0008 has exactly the routes in the
   two tables above, no predecessor path, and no occurrence of =akaibu=.
 
@@ -826,7 +1020,7 @@ Rejected by the project owner for the initial target.
   subject-scoped queue depth, redesigned here as an aggregate administration
   status.
 - =configuration-inventory.tsv= records the provisional =akaibu.*= keys. Phase
-  4 must confirm them under ADR 0009 and add the two declared here.
+  4 must confirm them under ADR 0009 and add the four declared here.
 - =akaibu-organization-tag-contract.org= defines tag deletion as of
   2026-12-19. Phase 4 must add its fixture and watched failure before
   implementing =DELETE /tags/{tag_id}=.
@@ -836,14 +1030,20 @@ Rejected by the project owner for the initial target.
   and revision), with fixtures. The predecessor's =bookmark_images= table in
   =schema-inventory.tsv= records the retained attributes.
 - Phase 4 must write an import contract and fixture for =POST /imports=,
-  reusing the Pinboard contract's dispositions and source-record map.
-- Phase 4 must amend =akaibu-bookmark-state-model.org= "Decision boundary" to
-  cite this record for the five items it left open.
+  reusing the Pinboard contract's dispositions and source-record map, with
+  the rules of "Import" above: each created record is a BM-01 application, and
+  only created records get a map row.
+- =akaibu-bookmark-state-model.org= "Decision boundary" cites this record for
+  the five items it left open (done on 2026-12-19).
+- Phase 4 must confirm the provisional =akaibu.fetcher.*= keys under ADR 0009.
+  The lease rule depends on the fetch deadline, and
+  =akaibu.metadata.max-attempts= replaces =akaibu.fetcher.max-attempts=.
 - The application's default and absolute body limits need ADR 0009
   declarations in the API platform phase; no accepted record declares them
   yet.
-- The data-ownership registry of ADR 0012 must list =archives= as a required
-  participant.
+- Akaibu's service descriptor (ADR 0002) must declare =archives= as a required
+  deletion participant. The set of such declarations in a build is the
+  data-ownership registry of ADR 0012.
 
 * Deferred decisions
 
@@ -853,8 +1053,8 @@ Rejected by the project owner for the initial target.
 - Created-time range filters and alternative sort orders on the collection.
 - Paginated, ranked search.
 - Suppressing an available page summary.
-- Purging tombstones, change records, and import reports, and the checkpoint
-  expiry that purging would introduce.
+- Purging tombstones, change records, and import reports other than through
+  account deletion, and the checkpoint expiry that purging would introduce.
 - Per-subject bookmark, tag, and import quotas, and rate limits.
 - A public or administration surface for archive backfill, Pinboard import,
   search rebuild, or retrying failed refreshes in bulk.

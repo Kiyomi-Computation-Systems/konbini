@@ -104,12 +104,14 @@
       "step": 8,
       "operation": "readiness",
       "input_remaining_budget_ms": 50,
-      "probe_duration_ms": "never-completes",
+      "probe_duration_ms": "lock-wait-until-busy-timeout",
+      "expected_probe_busy_timeout_ms": 25,
       "expected_deadline_ms": 25,
       "expected_event_order": [
         "connection-1:readiness-reserved",
+        "connection-1:busy-timeout-set-to-deadline",
         "probe-a:deadline-reached",
-        "connection-1:interrupted-or-discarded"
+        "connection-1:discarded"
       ],
       "expected_service_reason": "database_readiness_timeout",
       "expected_public_status": 503,

@@ -39,17 +39,43 @@ typed report or signals a stable lifecycle condition.
 | Operation | Akaibu requirement |
 |-----------+--------------------|
 | =make-akaibu-service= | Holds validated configuration and explicit dependencies, enters =:constructed=, and performs no I/O, pool checkout, worker creation, migration, or thread start. |
-| =preflight-akaibu-service= | Uses a temporary bootstrap connection only for bounded, non-mutating store availability, migration-history, and local-configuration checks; it closes that connection before returning. |
-| =start-akaibu-service= | Acquires Akaibu runtime resources in the stated order and returns =:running= only after the metadata fetcher reports its initial state. |
+| =preflight-akaibu-service= | Runs on a constructed service and enters =:preflighting=. Uses a temporary bootstrap connection only for bounded, non-mutating store availability, migration-history, and local-configuration checks; it closes that connection before returning. |
+| =start-akaibu-service= | Valid only after a passed preflight. Acquires Akaibu runtime resources in the stated order and returns =:running= only after the metadata fetcher reports healthy idle or healthy running. |
 | =akaibu-service-health= | Returns an instance-local safe observation from current state and bounded local checks; it neither starts work nor calls an external provider. |
 | =drain-akaibu-service= | Refuses new service work, prevents a new metadata claim, and requests cooperative cancellation from every owned worker. |
 | =stop-akaibu-service= | Stops and releases the instance's resources by the remaining deadline. It is idempotent and valid after a partial start. |
 
-The service follows ADR 0007's =:constructed=, =:starting=, =:running=,
-=:draining=, =:stopping=, =:failed=, and =:stopped= states. Start is valid
-only from =:constructed=. A failed or stopped instance is never restarted:
-reconstruction means a new call to =make-akaibu-service= with fresh
-dependencies and a fresh generation namespace.
+The service uses ADR 0007's service transition table, SVC-01 through SVC-17,
+without change: the same states (=:new=, =:constructed=, =:preflighting=,
+=:starting=, =:running=, =:draining=, =:stopping=, =:failed=, =:stopped=), the
+same events, the same guards, and the same targets. The order is construct,
+then preflight, then start. An event in a state the table does not list signals
+=invalid-lifecycle-transition= and changes nothing. A failed or stopped
+instance is never restarted: reconstruction means a new call to
+=make-akaibu-service= with fresh dependencies and a fresh generation namespace.
+
+The table below adds only what each ADR 0007 row means for Akaibu. It adds no
+row and changes no target.
+
+| ADR 0007 row | Source | Target | Akaibu effect |
+|--------------+--------+--------+---------------|
+| SVC-01 =make-service= | =:new= | =:constructed= | Hold configuration and factories. No factory is called. |
+| SVC-02 =preflight-service= | =:constructed= | =:preflighting= | Open the bootstrap connection, run the checks, close it. |
+| SVC-03 preflight passes | =:preflighting= | =:preflighting= | Record =preflight passed=. |
+| SVC-04 =start-service= | =:preflighting= (passed) | =:starting= | Acquire the six resources of "Ownership and startup ordering" in order. |
+| SVC-05 start completes | =:starting= | =:running= | The metadata fetcher reported healthy idle (empty queue) or healthy running. |
+| SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check or acquisition failed, or the fetcher's initial report is a safe failure observation. Release recorded handles in reverse order. |
+| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= or =startup_aborted=. |
+| SVC-08 failure | =:running= | =:running= | Fetcher crash, stall, or exhausted restart budget, or a failed pool or store check, changes only the health observation. |
+| SVC-09 =drain-service= | =:running= | =:draining= | Close the work-admission and metadata-claim gates, request cancellation, inhibit replacement. |
+| SVC-10 =drain-service= | any other state with a service value | unchanged | No effect. |
+| SVC-11 =stop-service= | =:running=, =:draining= | =:stopping= | Stop the supervisor, join the fetcher to the deadline, then release in reverse order. |
+| SVC-12 =stop-service= | =:constructed=, =:preflighting=, =:failed= | =:stopping= | Release any handle still recorded. |
+| SVC-13 =stop-service= | =:starting= | =:stopping= | The start aborts first (SVC-07); then as SVC-12. |
+| SVC-14 failure | =:draining=, =:stopping= | unchanged | Record a safe reason; attempt every remaining release. |
+| SVC-15 all released | =:stopping= | =:stopped= | Complete stop report. |
+| SVC-16 stop deadline | =:stopping= | =:stopped= | Incomplete stop report; the live fetcher's connection stays open. |
+| SVC-17 =stop-service= | =:stopping=, =:stopped= | unchanged | No effect. |
 
 * Ownership and startup ordering
 
@@ -59,8 +85,10 @@ socket, cache entry, or worker cancellation cell.
 
 =preflight-akaibu-service= opens at most its temporary bootstrap resource. It
 must close that resource on success, failure, deadline, and unwinding. A
-preflight failure leaves the value failed and eligible only for drain/stop; it
-must not have allocated a request pool or metadata worker.
+passed preflight leaves the value in =:preflighting= with =preflight passed=
+recorded (SVC-03). A preflight failure leaves the value =:failed= and eligible
+only for drain/stop (SVC-06); it must not have allocated a request pool or
+metadata worker.
 
 After a successful preflight, start acquires resources in this exact order:
 
@@ -69,16 +97,22 @@ After a successful preflight, start acquires resources in this exact order:
 3. allocate a fresh metadata-fetcher generation with its own cancellation cell;
 4. open that generation's dedicated worker connection;
 5. start the worker and its service-owned supervisor; and
-6. receive the fetcher's initial safe state report.
+6. receive the fetcher's initial report.
 
 The worker's connection is never checked out from the request pool. The
-metadata fetcher is readiness-critical: a returned successful start proves
-that its first report was received and neither a worker crash nor a stalled
-initialization was silently accepted. The report may be a ready, empty-queue,
-or safe failure/degradation observation as selected by the worker contract, but
-it must be current and let ADR 0007 determine application readiness. An
-application does not bind its listener until the service has completed this
-start protocol.
+metadata fetcher is readiness-critical, so ADR 0007's initial-report rule
+applies as written: start returns =:running= only after the fetcher reports a
+healthy idle state (an empty queue is healthy idle) or a healthy running state.
+A safe failure observation as the initial report fails the start (SVC-06), and
+so does no report by the deadline (SVC-07). A returned successful start
+therefore proves that neither a worker crash nor a stalled initialization was
+silently accepted. An application does not bind its listener until the service
+has completed this start protocol.
+
+The fetcher's top-level boundary handles =error= only, as ADR 0007 requires. An
+=error= makes the fetcher record a safe reason, release its connection, and
+exit, and the supervisor restarts it as a new generation. A non-error serious
+condition is not handled and ends the process.
 
 Every runtime handle carries its owning service-instance identifier and, for
 workers, its generation identifier. A supervisor observes only workers it
@@ -127,20 +161,22 @@ otherwise affect instance B.
 * Fixture and characterization tests
 
 =akaibu-service-lifecycle-v1= is a synthetic lifecycle schedule with two
-successfully running instances, one deliberate partial-start failure, a repeated
-stop, and reconstruction. It uses fake resource factories and opaque IDs only;
+successfully running instances, one deliberate partial-start failure, one
+failed initial report, a repeated stop, and reconstruction. It uses fake resource factories and opaque IDs only;
 it has no predecessor database, URL, credential, HTTP response, thread, or
 socket.
 
 | Contract ID | Layer | Required assertion |
 |-------------+-------+--------------------|
-| AKB-LIFE-01 | Construction | Constructing service values invokes no pool, bootstrap, client/cache, connection, worker, or supervisor factory. |
-| AKB-LIFE-02 | Lifecycle integration | Preflight closes its temporary bootstrap connection on success and failure, without allocating a request pool or worker. |
-| AKB-LIFE-03 | Lifecycle integration | Two running instances own distinct pool, client/cache, cancellation, worker-generation, supervisor, and dedicated-connection handles. |
-| AKB-LIFE-04 | Lifecycle integration | A configured start failure after local clients/caches exist and before worker connection success releases only its own recorded resources in reverse order, once. |
-| AKB-LIFE-05 | Lifecycle integration | A successful start waits for the readiness-critical fetcher's initial report and assigns that worker a dedicated, non-pool connection. |
-| AKB-LIFE-06 | Lifecycle integration | Draining then stopping A twice closes A's handles at most once while B remains running and its handles remain untouched. |
-| AKB-LIFE-07 | Lifecycle integration | A reconstructed service is a fresh value with a new instance ID, pool, cancellation cell, worker generation, supervisor, and worker connection; stopped or failed values cannot restart. |
+| AKB-SVC-01 | Construction | Constructing service values invokes no pool, bootstrap, client/cache, connection, worker, or supervisor factory. |
+| AKB-SVC-02 | Lifecycle integration | Preflight closes its temporary bootstrap connection on success and failure, without allocating a request pool or worker. |
+| AKB-SVC-03 | Lifecycle integration | Two running instances own distinct pool, client/cache, cancellation, worker-generation, supervisor, and dedicated-connection handles. |
+| AKB-SVC-04 | Lifecycle integration | A configured start failure after local clients/caches exist and before worker connection success releases only its own recorded resources in reverse order, once. |
+| AKB-SVC-05 | Lifecycle integration | A successful start waits for the readiness-critical fetcher's initial report and assigns that worker a dedicated, non-pool connection. |
+| AKB-SVC-06 | Lifecycle integration | Draining then stopping A twice closes A's handles at most once while B remains running and its handles remain untouched. |
+| AKB-SVC-07 | Lifecycle integration | A reconstructed service is a fresh value with a new instance ID, pool, cancellation cell, worker generation, supervisor, and worker connection; stopped or failed values cannot restart. |
+| AKB-SVC-08 | Lifecycle integration | A start whose fetcher first reports a safe failure observation ends =:failed=: cancellation, supervisor stop, worker join, dedicated-connection close, then cache and pool close, each once. |
+| AKB-SVC-09 | Lifecycle state | Every state reported by the fixture is the ADR 0007 state for that step: =:constructed= after construction, =:preflighting= after a passed preflight, =:failed= after a failed preflight or start, and start is rejected unless preflight passed. |
 
 The target harness uses deterministic fake factories that record acquisition,
 close, cancellation, join, and initial-report events. It must assert both sides
@@ -152,12 +188,13 @@ only counts all closes could pass while closing the wrong service's resource.
 
 The first intentional defect retains one package-global fetcher/supervisor slot.
 Start A, then B, so B overwrites that slot; stopping A now cancels or closes B
-while A leaks or remains running. AKB-LIFE-03 and AKB-LIFE-06 must fail under
+while A leaks or remains running. AKB-SVC-03 and AKB-SVC-06 must fail under
 that defect. =FL-AKB-LIFE-01= records the required observed command and
 restored passing command once a target test harness exists.
 
 Acceptance requires tests for side-effect-free construction, preflight cleanup,
-partial-start reverse cleanup, readiness-critical initial reporting, dedicated
+partial-start reverse cleanup, readiness-critical initial reporting (healthy
+and failed), the ADR 0007 state at each step, dedicated
 worker connections, sibling isolation, repeated stop, and reconstruction. The
 tests must be observed failing under the recorded global-owner defect before the
 contract is considered complete.

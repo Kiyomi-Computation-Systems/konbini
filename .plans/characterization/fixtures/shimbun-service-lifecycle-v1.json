@@ -9,6 +9,19 @@
     "two_instances": {"start": ["a", "b"], "expected_distinct_handles": true},
     "stop_a_twice": {"target": "a", "expected_a_closes_once": true, "expected_b_events": []},
     "partial_start_failure": {"target": "a", "fail_after": "pool-open", "expected_cleanup": ["a-pool"], "expected_b_events": []},
-    "reconstruct": {"after": "a-stopped", "new_instance": "a2", "expected_shared_handles": false}
+    "reconstruct": {"after": "a-stopped", "new_instance": "a2", "expected_shared_handles": false},
+    "lifecycle_states": {
+      "target": "b",
+      "expected_state_after": {
+        "construct": "constructed",
+        "preflight": "preflighting",
+        "start": "running",
+        "drain": "draining",
+        "stop": "stopped"
+      },
+      "expected_state_after_failed_preflight": "failed",
+      "expected_state_after_failed_start": "failed",
+      "start_without_passed_preflight": "rejected"
+    }
   }
 }

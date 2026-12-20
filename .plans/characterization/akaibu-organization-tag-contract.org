@@ -54,7 +54,12 @@ replace-bookmark-organization-tags(subject-id, bookmark-id, tag-inputs)
   -> effective-canonical-tag-set
    | invalid-tag
    | bookmark-not-found
+   | subject-deleted
 #+end_example
+
+Every tag operation that writes checks the deletion fence of
+=akaibu-bookmark-state-model.org= in its transaction. If the subject has a
+deletion receipt it writes nothing and returns =subject-deleted=.
 
 It first parses every input through TP1, rejects the whole operation if any
 value is invalid, then deduplicates canonical values. It selects the bookmark by
@@ -87,6 +92,7 @@ rename-organization-tag(subject-id, source-local-id, expected-revision, target-i
    | tag-not-found
    | revision-mismatch
    | invalid-tag
+   | subject-deleted
 #+end_example
 
 Each organization-tag resource has a revision that advances when it is renamed
@@ -96,21 +102,35 @@ source resource's current revision returns =revision-mismatch= and changes
 nothing; the adapter maps this to the ADR 0003 =If-Match= precondition failure.
 
 It parses =target-input= through TP1 and selects the source resource by local ID
-and subject. Its effects are one atomic transaction:
+and subject. Its effects are one atomic transaction.
 
-| Situation | Required effect |
-|-----------+-----------------|
-| Target canonical name equals the source name | No-op; retain the source ID and create no bookmark changes. |
-| Target name is unused in this subject | Retain the source ID and change its canonical name. Every affected live bookmark gets one =modified= change. |
-| Target resource exists in this subject | Move the source associations into the target, deduplicate pairs already attached to both, remove the source resource, and report the target ID. Every affected live bookmark gets at most one =modified= change. |
-| Target name exists only for another subject | Treat it as unused in this subject. |
+An *affected bookmark* is a live bookmark of the subject that is associated
+with the source resource when the transaction starts. Its tag set changes in
+every effective rename, because the source name leaves it. A bookmark
+associated only with the target of a merge is not affected.
 
-The union, association deduplication, source removal, and resulting bookmark
-revisions/change records occur in the same transaction. A failed transaction
-leaves both tag resources, associations, and bookmark revisions unchanged. A
-tombstoned associated bookmark may retain historical links, but it produces no
-new modification event. The target resource's local ID survives a collision;
-the source local ID is removed and is never repurposed.
+| Situation | Outcome | Tag-resource effect | Bookmark effect |
+|-----------+---------+---------------------+-----------------|
+| Target canonical name equals the source name | =no-op= | None; the tag revision does not advance. | None. |
+| Target name is unused in this subject | =renamed= | Keep the source ID, change its canonical name, and advance its revision once. | Every affected bookmark takes BM-08. |
+| Target resource exists in this subject | =merged= | Move the source associations to the target, keep one association where a bookmark had both, remove the source resource, advance the target's revision once, and report the target ID. | Every affected bookmark takes BM-08, including one that already had the target. |
+| Target name exists only for another subject | =renamed= | Treat the name as unused in this subject. | Every affected bookmark takes BM-08. |
+
+BM-08 is the state-model transition: the bookmark advances its revision
+exactly once, appends exactly one =modified= change, and has its search
+document replaced from its new tag set. All of this happens in the rename
+transaction. The rename is guarded by the tag's =expected-revision=, not by
+any bookmark revision, so it also advances the strong ETag of each affected
+bookmark (ADR 0016).
+
+The union, association deduplication, source removal, tag revision, bookmark
+revisions, change records, and search-document replacements occur in the same
+transaction. A failed transaction, including a failed search-document write,
+leaves both tag resources, associations, bookmark revisions, and search
+documents unchanged. A tombstoned bookmark takes no transition: its historical
+links to the source are moved or dropped with the source, and it gets no
+revision, change, or search document. The target resource's local ID survives
+a collision; the source local ID is removed and is never repurposed.
 
 * Deletion
 
@@ -119,11 +139,14 @@ delete-organization-tag(subject-id, local-id, expected-revision)
   -> deleted
    | tag-not-found
    | revision-mismatch
+   | subject-deleted
 #+end_example
 
 Deletion selects the resource by local ID and subject. In one transaction it
-removes the resource and its associations, and every affected live bookmark
-gets exactly one =modified= change. A stale =expected-revision= returns
+removes the resource and its associations, and every affected bookmark (a live
+bookmark associated with the resource when the transaction starts) takes
+state-model transition BM-09: it advances its revision exactly once, appends
+exactly one =modified= change, and has its search document replaced. A stale =expected-revision= returns
 =revision-mismatch= and changes nothing; the adapter maps it to the ADR 0003
 =If-Match= precondition failure (ADR 0010). The local ID is never repurposed.
 A tombstoned bookmark produces no modification event.
@@ -159,9 +182,12 @@ and =common-lisp=, =a-page= has only =to-read=, and =a-recreated= has only
 | =a-recreated= | Remains associated with =organization/common-lisp=. |
 | Subject-B =common-lisp= resource and =b-equivalent= | Unchanged. |
 
-The affected live subject-A bookmarks receive at most one modification event
-each. This is deliberately checked alongside the delta contract: a collision
-merge cannot create duplicate associations or duplicate delta events.
+The affected bookmarks are =a-existing= and =a-page=, which carried =to-read=.
+Each receives exactly one modification event, one revision advance, and one
+search-document replacement. =a-recreated= carried only =common-lisp=, so it is
+not affected and receives none. This is deliberately checked alongside the
+delta contract: a collision merge cannot create duplicate associations or
+duplicate delta events.
 
 * Test contract plan
 
@@ -171,8 +197,10 @@ merge cannot create duplicate associations or duplicate delta events.
 | AKB-TAG-02 | Repository | Replacement is exact, canonical-value deduplicated, and scoped to a live bookmark of the request subject. | =a-existing= and both subjects |
 | AKB-TAG-03 | Repository | Subject-A and subject-B each retain a distinct local =common-lisp= resource. | =a-common-lisp= and =b-common-lisp= |
 | AKB-TAG-04 | Repository | Collision rename preserves the target ID, moves =a-page=, and leaves one =a-existing= association. | =to-read= -> =common-lisp= scenario |
-| AKB-TAG-05 | Repository | Each affected live bookmark gets at most one modification change; tombstones receive none. | Rename scenario plus =a-tombstone= |
+| AKB-TAG-05 | Repository | Each affected live bookmark gets exactly one modification change, revision advance, and search-document replacement (BM-08); a target-only bookmark and a tombstone receive none. | Rename scenario plus =a-tombstone= |
 | AKB-TAG-06 | Repository | An organization filter has AND semantics, excludes deleted bookmarks, and never returns a foreign subject's bookmark. | Subject-A tags and =b-equivalent= |
+| AKB-TAG-07 | Repository | Deleting a tag removes it from each affected live bookmark with exactly one modification change, revision advance, and search-document replacement (BM-09); a stale tag revision changes nothing. | Delete =to-read= on a fresh fixture copy |
+| AKB-TAG-08 | Repository | A forced search-document failure during a rename or delete rolls back tag resources, associations, bookmark revisions, and change records. | Deterministic repository fault |
 
 The target test system must use TP1's sealed vectors rather than SBCL's Unicode
 functions as the oracle. It must assert the positive association state and the

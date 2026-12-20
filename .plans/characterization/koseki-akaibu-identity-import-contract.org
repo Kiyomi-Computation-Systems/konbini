@@ -9,13 +9,20 @@ Draft. This is the Workstream 4 contract for AK-11. It implements ADR 0004's
 identity boundary: Koseki owns target subjects and credentials; Akaibu retains
 only opaque subject ownership values and has no foreign key into Koseki.
 
+Revised on 2026-12-19: the =create= resolution action is removed. ADR 0014
+says an import never creates an account; a resolution can only match a subject
+that already exists.
+
 * Inputs and boundaries
 
 The administrator supplies read-only Akaibu snapshot and resolution-manifest
 paths, their SHA-256 fingerprints, and format versions. A resolution names one
-legacy =users.id= and exactly one approved Koseki subject action: =create= or
-=match=. A create is an explicit Koseki provisioning action; importing a legacy
-row never creates a subject implicitly. A match names an existing UUIDv7 subject.
+legacy =users.id= and the one approved Koseki subject action, =match=, with an
+existing UUIDv7 subject. The import never creates a subject (ADR 0014). An
+administrator first provisions each target account through =POST /subjects= or
+=create-admin= (KAC-01), then names its subject ID in the resolution. A
+resolution with any other action, or one that names a subject that does not
+exist or is not =active=, is quarantined.
 
 The source key is =(akaibu-users, snapshot-sha256, legacy-user-id)=. Koseki's
 durable, administrator-only reconciliation ledger maps that key to one opaque
@@ -49,7 +56,8 @@ observed = accepted + merged + skipped + quarantined + rejected
 accepted = created + matched
 #+end_example
 
-For source users, =created= and =matched= mean an approved target subject map.
+For source users, =matched= means an approved target subject map and =created=
+is always zero, because the import creates no subject.
 For legacy password and API-token artifacts, every observed artifact is
 =skipped= with =credential_reissue_required=; it has no target credential value.
 For every Akaibu-owned row with an owner reference, the account-map lookup yields
@@ -65,13 +73,14 @@ with source values, or network request. Execution commits each source-user map
 and its credential disposition atomically, checkpoints only after that commit,
 and passes the finalized map to the Akaibu importer as a controlled migration
 input. It never starts a credential enrollment flow, decrypts a token hash, or
-issues a browser session or API token. A crash resumes from the first uncommitted
-source identity; replay creates no extra subject, map, bookmark ownership, or
-credential artifact.
+issues a browser session or API token, and it never provisions a subject. A
+crash resumes from the first uncommitted source identity; replay creates no
+subject, extra map, bookmark ownership, or credential artifact.
 
 * Fixture and test plan
 
-The fixture accepts only User 001. User 002 has no approved resolution; User 003
+The fixture accepts only User 001, by a =match= to a subject provisioned before
+the import. User 002 has no approved resolution; User 003
 attempts to reuse User 001's target subject. Both are quarantined. The fixture
 counts five legacy credential artifacts but carries none of their values. Of the
 three dependent bookmark-owner records, exactly one resolves to a subject.
@@ -79,11 +88,11 @@ three dependent bookmark-owner records, exactly one resolves to a subject.
 | ID | Layer | Assertion |
 |----+-------+-----------|
 | KOS-ID-01 | Repository | Dry-run and execution counts satisfy the arithmetic; dry run changes neither database fingerprint. |
-| KOS-ID-02 | Repository | An approved create or match yields one UUIDv7 subject mapping and persists no cross-database foreign key. |
-| KOS-ID-03 | Pure and repository | Missing resolution, malformed subject, and duplicate target subject quarantine rather than match by login name. |
+| KOS-ID-02 | Repository | An approved match yields one UUIDv7 subject mapping, creates no Koseki subject, and persists no cross-database foreign key. |
+| KOS-ID-03 | Pure and repository | Missing resolution, malformed subject, unknown or non-active subject, a =create= action, and duplicate target subject quarantine rather than match by login name. |
 | KOS-ID-04 | Repository | Password/token counts are skipped for reissue; canary credential material is absent from persistence, report, condition, metric, and log capture. |
 | KOS-ID-05 | Repository | Every dependent Akaibu owner resolves through the finalized map or quarantines before any bookmark association is written. |
-| KOS-ID-06 | Repository | Replay and injected post-user failure resume without duplicate subject, map, bookmark owner assignment, or credential artifact. |
+| KOS-ID-06 | Repository | Replay and injected post-user failure resume without any new subject, duplicate map, bookmark owner assignment, or credential artifact. |
 
 * Watched failure and acceptance
 

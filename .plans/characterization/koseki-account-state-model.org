@@ -5,16 +5,23 @@
 
 * Status
 
-Draft implementation-handoff contract. ADR 0012, on which it depends, was
-accepted on 2026-12-19.
+Draft implementation-handoff contract. ADR 0012 and ADR 0014, on which it
+depends, were accepted on 2026-12-19.
+
+Revised on 2026-12-19 after a critical review: added the last-administrator
+guard, the pure session-effectiveness rule, self-service password change,
+password-confirmed deletion, the API-token limit, the audit transitions, the
+deletion fence and the Koseki-owned deletion worker; withdrew SES-08.
 
 ADR 0004 remains authoritative for credential forms, password policy, sessions,
 API tokens, CSRF, permissions, and request-context content. ADR 0012 selects the
-account, credential, verifier-key, and deletion lifecycles composed here.
+account, credential, verifier-key, and deletion lifecycles composed here. ADR
+0014 selects provisioning, lifetimes, limits, and the operations that apply
+these transitions.
 
-ADR 0012 is accepted. Implementation may not begin until this model is accepted
-with the Phase 3 TDD plan. A later implementation slice must cite the transition IDs below
-and name the first failing test for every transition it introduces.
+Implementation may not begin until this model is accepted with the Phase 3 TDD
+plan. A later implementation slice must cite the transition IDs below and name
+the first failing test for every transition it introduces.
 
 * Purpose
 
@@ -23,32 +30,35 @@ Koseki has related but independent state:
 1. an account owns stable subject identity, profile, permission membership, and
    access state;
 2. a password credential may be installed, verified, rehashed, or replaced;
-3. each browser session has independent issue, use, rotation, revocation, and
+3. a password setup token lets an account holder set a password once;
+4. each browser session has independent issue, use, rotation, revocation, and
    expiry behavior;
-4. each API token has an independent fixed grant and lifecycle;
-5. verifier-key generations change which stored verifiers can authenticate; and
-6. one account-deletion operation coordinates irreversible cleanup across
-   service-owned databases.
+5. each API token has an independent fixed grant and lifecycle;
+6. verifier-key generations change which stored verifiers can authenticate;
+7. one account-deletion operation coordinates irreversible cleanup across
+   service-owned databases; and
+8. audit events are appended by the transitions above and removed by retention.
 
 Combining these as states such as =disabled-with-expired-token-deleting= would
 create a Cartesian product and obscure atomic boundaries. The target implements
 cooperating extended state machines with explicit guards and typed outcomes.
 
-The model does not prescribe CLOS classes, SQL table names, exact public routes,
-account-registration UX, reset delivery, multi-factor authentication, or a
-generic cross-service workflow framework.
+The model does not prescribe CLOS classes, SQL table names, multi-factor
+authentication, or a generic cross-service workflow framework. Routes are named
+only to show which ADR 0014 operation applies which transition.
 
 * Normative inputs and precedence
 
 This model composes:
 
-- ADR 0001 for service boundaries, application coordination, and explicit ports;
+- ADR 0001 for service boundaries, application-supplied ports, and coordination;
 - ADR 0003 for UUIDv7 resources, ETags, operations, and idempotency;
 - ADR 0004 for Koseki identity and credential protocols;
 - ADR 0005 for Koseki-owned SQLite transactions and migrations;
-- ADR 0007 for Koseki request-edge lifecycle criticality;
+- ADR 0007 for Koseki request-edge lifecycle criticality and worker ownership;
 - ADR 0009 for restart-only secret-reference configuration;
-- ADR 0012 for account, credential, and deletion lifecycle; and
+- ADR 0012 for account, credential, and deletion lifecycle;
+- ADR 0014 for provisioning, lifetimes, limits, and the Accounts operations; and
 - the Koseki/Akaibu identity-import contract for legacy credential exclusion.
 
 ADR 0012's one-time secret rule specifically narrows ADR 0003's exact response
@@ -56,17 +66,36 @@ replay. If an implementation plan, schema, or OpenAPI fragment conflicts with a
 transition or invariant here, it must amend this model and its governing ADR in
 the same review. Code shape alone cannot silently change the lifecycle.
 
+* Terms
+
+- *Session principal*: a request context that Koseki built from a browser
+  session. The other kind is an *API-token principal*.
+- *Session-only operation*: an operation whose guard requires a session
+  principal. An API-token principal gets =forbidden= (=403 forbidden=). The
+  session-only transitions are SES-03, SES-04 and TOK-04 by the owner, TOK-01,
+  TOK-03, PWD-07, KAC-07, KAC-09, and PST-01.
+- *Effective*: a session, API token, or setup token is effective when it is
+  active (not revoked, not consumed) and not expired at the controlled =now=.
+- *Last administrator*: the only account that is =active= and holds =admin=.
+- *Participant*: a capability whose service owns subject data and must purge it
+  before a deletion finalizes. Identifiers: =archives=, =reader=, =weather=.
+- *Receipt*: the durable row a participant writes in its purge transaction. It
+  holds the deletion operation ID and the subject ID and nothing else.
+- *Fence*: the rule that a participant writes no row for a subject that has a
+  receipt.
+
 * Machine overview
 
 | Machine | Identity | Durable state | Public visibility |
 |---------+----------+---------------+-------------------|
-| Account | UUIDv7 | active, disabled, deletion-pending, deleted | owned/admin view |
+| Account | UUIDv7 | active, disabled, deletion-pending, deleted | owned view; administrators see every state |
 | Password | subject UUIDv7 | absent or present, with credential version | never returns hash |
 | Password setup token | token UUIDv7 | active, consumed, or revoked; expiry is derived | issued once to an administrator |
 | Session | session UUIDv7 | active or revoked; expiry is derived | owned safe metadata |
 | API token | token UUIDv7 | active or revoked; expiry is derived | owned safe metadata |
 | Key acceptance | generation ID | current plus optional previous | privileged config only |
 | Deletion work | operation UUIDv7 | pending, leased, retry, blocked, completed | safe admin view |
+| Audit event | event UUIDv7 | present until retention removes it | admin read only |
 
 Absence is an input condition, not a persisted state. Removed credential rows
 and deleted-account tombstones never make an old resource identity reusable.
@@ -74,61 +103,83 @@ and deleted-account tombstones never make an old resource identity reusable.
 * Account aggregate machine
 
 #+begin_example
-absent -- provision --> active <------> disabled
-                         |                |
-                         +-------+--------+
-                                 v
-                         deletion-pending ----> deleted
-                              irreversible       terminal
+absent --KAC-01--> active <--KAC-05 / KAC-06--> disabled
+                     |                             |
+                     +--KAC-07 / KAC-09--+--KAC-07-+
+                                         v
+                                 deletion-pending --KAC-08--> deleted
+                                   irreversible               terminal
 #+end_example
 
 The account revision covers public profile, normalized login claim, permission
 membership, and lifecycle state. Authentication touches, password rehashes,
-credential issuance, and audit writes do not advance it.
+password changes, credential issuance, and audit writes do not advance it.
 
 ** Account transition inventory
 
 | ID | Command or event | Source | Target |
 |----+------------------+--------+--------|
 | KAC-01 | provision subject | absent | active |
-| KAC-02 | read subject | active or disabled | unchanged |
+| KAC-02 | read or list subjects | any | unchanged |
 | KAC-03 | effective account replacement | active or disabled | same state |
 | KAC-04 | semantic no-op replacement | active or disabled | unchanged |
 | KAC-05 | disable | active | disabled |
 | KAC-06 | re-enable | disabled | active |
-| KAC-07 | request deletion | active or disabled | deletion-pending |
+| KAC-07 | administrator requests deletion | active or disabled | deletion-pending |
 | KAC-08 | finalize deletion | deletion-pending | deleted |
+| KAC-09 | owner requests own deletion | active | deletion-pending |
+| KAC-10 | repeated deletion request | deletion-pending or deleted | unchanged |
+
+** Last-administrator guard
+
+KAC-03, KAC-05, KAC-07, and KAC-09 share one guard. The transition is refused
+with =last-admin= (=409 last_admin=) when, after it, no =active= account would
+hold =admin=. That is the case when the target is =active=, holds =admin=, is
+the only such account, and the transition disables it, deletes it, or removes
+=admin= from it. A disabled account never counts as an administrator.
+
+The count of active administrators is read inside the same write transaction
+that applies the transition. Koseki write transactions are serialized (ADR
+0005), so two transitions cannot both pass the guard against the same count.
 
 ** Account transition rules
 
 *** KAC-01: provision subject
 
-- Guard: authorized provisioning; canonical login claim is unowned; supplied
-  profile and permission membership are valid.
+- Guard: an administrator (=POST /subjects=) or the =create-admin= command;
+  canonical login claim is unowned; supplied profile and permission membership
+  are valid; the idempotency gate permits creation.
 - Effects: create a new UUIDv7 subject at revision 1, claim the login name, and
   append a sanitized provision audit event in one transaction.
-- Coupling: an optional initial password applies PWD-01 in the same transaction
-  after its PHC string has been computed outside the transaction.
+- Coupling: only =create-admin= supplies an initial password. It applies PWD-01
+  in the same transaction after its PHC string has been computed outside the
+  transaction. An account created through the API starts credentialless.
 
-*** KAC-02: read subject
+*** KAC-02: read or list subjects
 
-- Guard: the requester is the active owner, or an authorized administrator is
-  inspecting an active or disabled account.
-- Effects: no transition; return the safe representation and strong ETag.
-- Non-disclosure: absent, deleted, or unauthorized account identifiers receive
-  the contract's non-disclosing outcome.
-
-Deletion-pending account inspection is an administrative or deletion-operation
-concern, not the ordinary owned-account representation.
+- Guard: the requester is the active owner reading its own account, or holds
+  =admin=.
+- Effects: no transition.
+- Owner view: the safe =Account= representation and strong ETag.
+- Administrator view: accounts in every state. An active, disabled, or
+  deletion-pending account returns =Account= with its state and strong ETag. A
+  deleted account returns a tombstone that holds only =id=, =state=, and
+  =deleted_at=. A tombstone never holds a login name, display name, or
+  permission, has no ETag, and never matches a =login_name= filter.
+- Non-disclosure: an absent identifier, and any identifier a non-administrator
+  does not own, receive =account-not-found=.
 
 *** KAC-03: effective account replacement
 
 - Guard: expected account revision matches; authorization permits every changed
-  field; the replacement is semantically different; a new login claim succeeds.
+  field (an owner may change only =display_name=); the replacement is
+  semantically different; a new login claim succeeds; the last-administrator
+  guard passes when the change removes =admin=.
 - Effects: retain active/disabled state, replace governed fields atomically,
   release any old login claim, advance revision once, and append one audit event.
 - Permission rule: existing API-token grants are not expanded; effective token
   permissions are intersected with the new membership at authentication time.
+- A deletion-pending or deleted target returns =account-state-conflict=.
 
 *** KAC-04: semantic no-op replacement
 
@@ -136,48 +187,78 @@ concern, not the ordinary owned-account representation.
   representation is identical.
 - Effects: no write, revision advance, login-claim change, or audit mutation
   claiming an account change.
+- This also covers =PUT /subjects/{subject_id}/state= naming the state the
+  account already has.
 
 *** KAC-05: disable
 
-- Guard: authorized command and matching expected revision on an active account.
-- Effects: become disabled, advance revision once, apply SES-05 and TOK-05, and
-  append one disable audit event in the same transaction.
+- Guard: administrator; matching expected revision on an active account; the
+  last-administrator guard passes.
+- Effects: become disabled, advance revision once, apply SES-05, TOK-05, and
+  PST-04, and append one disable audit event in the same transaction.
 - Forbidden effects: retain password hash and login claim; create no deletion
   operation; change no sibling-service data.
 
 *** KAC-06: re-enable
 
-- Guard: authorized command and matching expected revision on a disabled account.
+- Guard: administrator and matching expected revision on a disabled account.
 - Effects: become active, advance revision once, and append one audit event.
-- Forbidden effects: do not un-revoke a session or API token, restore permission
-  membership removed by another operation, or issue a bearer.
+- Forbidden effects: do not un-revoke a session, API token, or setup token,
+  restore permission membership removed by another operation, or issue a bearer.
 
-*** KAC-07: request deletion
+*** KAC-07: administrator requests deletion
 
-- Guard: authorized command and matching expected revision; idempotency gate
-  permits creation; the application supplied a validated participant snapshot.
+- Guard: administrator with a session principal; target active or disabled;
+  the last-administrator guard passes; the idempotency gate permits creation;
+  the application port supplied a validated participant snapshot. No expected
+  revision is required: at most one deletion operation can exist per subject.
 - Effects: become deletion-pending, advance revision once, clear effective
-  permission membership, apply SES-05 and TOK-05, retain the login claim, create
-  DEL-01, and append one deletion-requested audit event atomically.
+  permission membership, apply SES-05, TOK-05, and PST-04, retain the login
+  claim, create DEL-01, and append one deletion-requested audit event
+  atomically.
 - Terminal direction: no command can return deletion-pending to active/disabled.
-
-An identical idempotency replay returns the existing deletion operation. A
-different request using the same key follows ADR 0003. A second independently
-keyed deletion request returns the existing-in-progress outcome and creates no
-second operation.
 
 *** KAC-08: finalize deletion
 
 - Guard: the current DEL-08 lease is valid and every snapshotted participant has
   a durable acknowledgement.
-- Effects: become deleted; remove login/profile/password/permission and all
-  credential rows; release the login claim; retain the minimal tombstone; mark
-  deletion work completed; append one safe completion audit event atomically.
+- Effects: become deleted; remove login, profile, and permission data; apply
+  PWD-06, PST-05, SES-09, and TOK-09; delete the subject's Koseki idempotency
+  records; release the login claim; retain the minimal tombstone (subject ID,
+  deletion operation ID, completion time); mark deletion work completed; append
+  one safe completion audit event, all in one transaction.
 - Forbidden effects: do not delete or mutate any participant database from the
-  Koseki transaction.
+  Koseki transaction. Audit events are not removed; they hold only the opaque
+  subject ID.
 
 Deleted is terminal. Provisioning a released login later applies KAC-01 with a
 new subject ID and revision 1.
+
+*** KAC-09: owner requests own deletion
+
+- Guard: session principal owned by the active target; the supplied current
+  password verifies (Argon2id outside the transaction, as for login); the final
+  transaction finds the account active, the password version unchanged, and the
+  authorizing session still active; the last-administrator guard passes; the
+  application port supplied a validated participant snapshot.
+- Effects: exactly those of KAC-07.
+- Failure: a wrong current password returns =current-password-rejected=, counts
+  against the authentication budget, and changes nothing else.
+- No replay: the request takes no =Idempotency-Key=, because its body holds a
+  password. A retry after success carries a revoked session and gets
+  =authentication-failed=.
+
+*** KAC-10: repeated deletion request
+
+- Guard: an administrator with a session principal requests deletion of an
+  account that is already deletion-pending or deleted.
+- Effects: no write. Return =existing-operation= with the identifier of the one
+  deletion operation of that subject (the tombstone keeps it after completion).
+
+An identical idempotency replay of KAC-07 returns the original response under
+ADR 0003. A different request using the same key follows ADR 0003. A
+differently keyed or unkeyed repeat applies KAC-10. No ordering creates a
+second operation.
 
 * Password credential machine
 
@@ -191,16 +272,18 @@ machine records only an accepted PHC string and an internal credential version.
 | PWD-01 | enroll password | absent | present |
 | PWD-02 | verify current profile | present | unchanged |
 | PWD-03 | verify and rehash obsolete profile | present | present |
-| PWD-04 | replace or reset password | absent or present | present |
+| PWD-04 | reset password by setup token | present | present |
 | PWD-05 | failed verification | absent or present | unchanged |
-| PWD-06 | finalize account deletion | present | absent |
+| PWD-06 | finalize account deletion | absent or present | absent |
+| PWD-07 | self-service password change | present | present |
 
 ** Password transition rules
 
 *** PWD-01: enroll password
 
-- Guard: account active; authorized enrollment; password policy passed; no
-  current password; account/credential version still matches the hash input.
+- Guard: account active; the authority is =create-admin= (with KAC-01) or a
+  redeemed setup token (PST-02); password policy passed; no current password;
+  account/credential version still matches the hash input.
 - Effects: store the accepted current-profile PHC string, advance credential
   version, and append a safe enrollment audit event.
 
@@ -213,20 +296,20 @@ machine records only an accepted PHC string and an internal credential version.
 
 *** PWD-03: verify and rehash obsolete profile
 
-- Guard: PWD-02 guards hold and the verified profile is accepted but obsolete.
+- Guard: PWD-02 guards hold, the command is a sign-in, and the verified profile
+  is accepted but obsolete.
 - Effects: replace the PHC string with the precomputed current-profile value,
   advance credential version once, and permit SES-01 atomically.
 - Forbidden effects: do not advance account revision, retain the old hash, or
   revoke unrelated artifacts.
 
-*** PWD-04: replace or reset password
+*** PWD-04: reset password by setup token
 
-- Guard: account active; reset/replacement authority is established; policy
+- Guard: PST-02 is committing; account active; a password is present; policy
   passed; expected account and credential versions still match.
 - Effects: install the precomputed PHC string, advance credential version,
   apply SES-05, and append one safe password-change audit event atomically.
-- Token rule: API tokens remain unchanged unless the authorized command
-  explicitly combines TOK-05 for a security response.
+- Token rule: API tokens remain unchanged.
 
 *** PWD-05: failed verification
 
@@ -234,41 +317,62 @@ machine records only an accepted PHC string and an internal credential version.
   non-active account.
 - Effects: change no account, password, session, token, or permission state;
   bounded rate-limit and sanitized audit state may change.
-- Outcome: use the generic authentication failure without identifying the guard.
+- Outcome: at sign-in, the generic =authentication-failed= without identifying
+  the guard. In PWD-07 and KAC-09, where the requester is already
+  authenticated, =current-password-rejected=.
 
 *** PWD-06: finalize account deletion
 
 - Guard: KAC-08 is committing.
-- Effects: remove the PHC string and password recovery material; retain no usable
-  password history in the account tombstone.
+- Effects: remove the PHC string, if any, and password recovery material;
+  retain no usable password history in the account tombstone.
+
+*** PWD-07: self-service password change
+
+- Guard: session principal owned by the active subject; the supplied current
+  password verifies (Argon2id outside the transaction); the new password passed
+  policy; the final transaction finds the account active, the credential
+  version unchanged, and the authorizing session still active.
+- Effects: install the precomputed PHC string, advance credential version,
+  apply SES-05 (which revokes the authorizing session too), and append one safe
+  password-change audit event atomically. Issue no session: the subject signs
+  in again.
+- Token rule: API tokens remain unchanged.
+- Failures: a wrong current password is PWD-05 with
+  =current-password-rejected=; a policy failure is =password-policy-rejected=;
+  neither changes credential state. A retry after success carries a revoked
+  session and gets =authentication-failed=.
 
 * Password setup token machine
 
-ADR 0014 makes this the only enrollment and reset authority. The persisted
-state is active, consumed, or revoked. An active record whose expiry is at or
-before controlled =now= is ineffective without requiring a write. Only a keyed
-verifier is stored.
+ADR 0014 makes this the only enrollment and reset authority apart from
+=create-admin=. The persisted state is active, consumed, or revoked. An active
+record whose expiry is at or before controlled =now= is ineffective without
+requiring a write. Only a keyed verifier is stored.
 
 ** Setup-token transition inventory
 
 | ID | Command or event | Source | Target |
 |----+------------------+--------+--------|
 | PST-01 | issue setup token | absent | active |
-| PST-02 | redeem | active | consumed |
+| PST-02 | redeem | active and effective | consumed |
 | PST-03 | reject ineffective token or password | any | unchanged |
 | PST-04 | supersede or account revocation | active | revoked |
-| PST-05 | retention cleanup or finalize deletion | consumed or revoked | absent |
+| PST-05 | retention cleanup or finalize deletion | consumed, revoked, or expired; any at finalization | absent |
+| PST-06 | replay secret issuance | existing issuance record | unchanged |
 
 ** Setup-token transition rules
 
 *** PST-01: issue setup token
 
-- Guard: authorized administrator with a session principal; target account
-  active.
+- Guard: administrator with a session principal; target account active; the
+  idempotency gate permits creation.
 - Effects: apply PST-04 to the subject's outstanding tokens, create one active
   token with its verifier, key generation, issue time, and expiry, and append a
   safe issuance audit event, atomically. Return the raw value once.
 - Forbidden effects: do not change the password, sessions, or API tokens.
+- A disabled, deletion-pending, or deleted target returns
+  =account-state-conflict=.
 
 *** PST-02: redeem
 
@@ -277,6 +381,9 @@ verifier is stored.
   computed outside the transaction for the versions still current.
 - Effects: mark the token consumed and apply PWD-01 when no password exists or
   PWD-04 when one does, in one transaction. PWD-04 applies SES-05.
+- The request is unauthenticated: it takes no =Idempotency-Key= and Koseki
+  stores no digest of it. A retry after success finds the token consumed and
+  gets the generic failure.
 
 *** PST-03: reject ineffective token or password
 
@@ -288,19 +395,48 @@ verifier is stored.
 
 *** PST-04: supersede or account revocation
 
-- Guard: a newer PST-01 for the same subject, KAC-05, or KAC-07.
+- Guard: a newer PST-01 for the same subject, KAC-05, KAC-07, or KAC-09.
 - Effects: revoke every active setup token of the subject in the same
   transaction as the triggering transition. Revocation is terminal.
 
 *** PST-05: retention cleanup or finalize deletion
 
-- Guard: audit and operational retention has passed, or KAC-08 finalizes.
+- Guard: the token is consumed, revoked, or expired (active with expiry at or
+  before =now=) and audit and operational retention has passed; or KAC-08
+  finalizes, which removes every setup token of the subject in any state.
 - Effects: remove the row. Cleanup never makes a token usable again.
+
+*** PST-06: replay secret issuance
+
+- Guard: an identical idempotency key already names a committed PST-01.
+- Effects: create no token, return no raw secret, and return safe metadata with
+  =credential-secret-not-replayable=. The administrator issues a new token,
+  which revokes the lost one through PST-04.
 
 * Browser-session machine
 
-The persisted state is active or revoked. An active record whose expiry is at or
-before controlled =now= is ineffective without requiring a write.
+The persisted state is active or revoked. A session row stores its issue time
+and its last-used time. It stores no expiry time.
+
+** Session effectiveness
+
+Effectiveness is a pure function of five inputs:
+
+#+begin_example
+effective?(issued-at, last-used-at, absolute-ttl, idle-ttl, now) =
+      now < issued-at + absolute-ttl
+  and now < last-used-at + idle-ttl
+#+end_example
+
+=absolute-ttl= and =idle-ttl= are the configured values of the running process
+(=koseki.session.absolute-ttl-seconds=, =koseki.session.idle-ttl-seconds=).
+Because no expiry is stored, a configuration change applies to every existing
+session at its next authentication: a shorter value ends old sessions sooner, a
+longer value extends them. No write and no scheduler is needed for a session to
+expire. "Expired" below means active and not effective.
+
+=last-used-at= starts equal to =issued-at=. The cookie's =Max-Age= is only a
+hint to the browser; the server-side rule above decides.
 
 ** Session transition inventory
 
@@ -313,44 +449,60 @@ before controlled =now= is ineffective without requiring a write.
 | SES-05 | bulk account revocation | active set | revoked set |
 | SES-06 | reject ineffective credential | absent, revoked, or expired | unchanged |
 | SES-07 | retention cleanup | revoked or expired | removed |
-| SES-08 | replay secret issuance | existing issuance record | unchanged |
+| SES-08 | withdrawn (was: replay secret issuance) | none | none |
+| SES-09 | finalize account deletion | any | removed |
 
 ** Session transition rules
 
 *** SES-01: issue after login
 
-- Guard: PWD-02 or PWD-03 succeeds; account is still active; issuance
-  idempotency key has no committed result.
+- Guard: PWD-02 or PWD-03 succeeds; account is still active.
 - Effects: create one session UUIDv7 with current key generation, verifier,
-  issue/expiry times, and safe metadata; persist a non-secret issuance result;
-  return the raw cookie value once after commit.
-- Failure cleanup: rollback persists neither verifier nor successful
-  idempotency record and exposes no raw value.
+  issue time, last-used time equal to the issue time, and safe metadata; return
+  the raw cookie value once after commit.
+- Failure cleanup: rollback persists no verifier and exposes no raw value.
+- No replay: sign-in is unauthenticated. It takes no =Idempotency-Key= and
+  Koseki stores no digest of the request, which would be a digest of a
+  password. A retried sign-in creates a second session; the unreceived one
+  stays valid until its idle expiry or until the owner revokes it.
 
 *** SES-02: authenticate
 
-- Guard: verifier matches the named accepted key; session active and unexpired;
-  account active; CSRF/origin policy passes when the request is unsafe.
+- Guard: verifier matches the named accepted key; session active and effective
+  under the rule above; account active; CSRF/origin policy passes when the
+  request is unsafe.
 - Effects: return an immutable request context with current effective
-  permissions; optionally advance last-used monotonically under the touch policy.
+  permissions.
+- Mandatory touch: when the stored last-used time is more than 60 seconds
+  before =now=, the same repository operation sets it to =now=. The touch is
+  not optional: if it cannot be written, authentication fails with the storage
+  failure and issues no context. When the stored value is 60 seconds old or
+  newer, no write happens. The value never moves backwards.
 - Revision rule: a touch changes neither session identity nor account revision.
 
 *** SES-03: rotate
 
-- Guard: session is current/effective and account active; idempotency gate
-  permits a new artifact.
+- Guard: session principal; the session is effective and the account active.
 - Effects: create one new current-generation session and revoke the old session
   in one transaction; return the new raw value once.
+- No replay: the request takes no =Idempotency-Key=. Authentication runs before
+  any idempotency gate, and a retry carries the old, now revoked, session, so
+  it gets =authentication-failed=. If the response was lost, the new session
+  was never received by anyone; it stays valid until its idle expiry or until
+  the owner signs in again and revokes it.
 
 *** SES-04: revoke one
 
-- Guard: authorized owner/admin operation selects an active owned session.
-- Effects: mark it revoked once and append a safe audit event. Repeated revocation
-  is a semantic no-op or not-found according to the later Accounts contract.
+- Guard: the owner, with a session principal, selects one of its own sessions;
+  or an administrator selects a session of the named subject.
+- Effects: mark it revoked once and append a safe audit event. Revoking the
+  current session is sign-out and also clears the cookie.
+- An owned session that is already revoked or expired returns =unchanged= with
+  no write. An absent or foreign identifier returns =not-found=.
 
 *** SES-05: bulk account revocation
 
-- Guard: KAC-05, KAC-07, PWD-04, or an explicit security command is committing.
+- Guard: KAC-05, KAC-07, KAC-09, PWD-04, or PWD-07 is committing.
 - Effects: mark every active session for the subject revoked in the owning
   transaction. Already revoked or expired rows never become active.
 
@@ -363,21 +515,35 @@ before controlled =now= is ineffective without requiring a write.
 
 *** SES-07: retention cleanup
 
-- Guard: revoked or expired and every audit/idempotency retention floor passed.
+- Guard: revoked or expired and every audit retention floor passed.
 - Effects: remove the verifier-bearing row without making the session ID reusable.
 
-*** SES-08: replay secret issuance
+*** SES-08: withdrawn
 
-- Guard: an identical idempotency key already names a committed session issue or
-  rotation.
-- Effects: create no session, return no raw secret, and return safe metadata with
-  =credential-secret-not-replayable=.
+SES-08 promised a safe replay of a retried sign-in or session rotation. Neither
+can be replayed: sign-in is unauthenticated and stores no request digest
+(SES-01), and a rotation retry fails authentication (SES-03). The ID is retired
+and is not reused.
+
+*** SES-09: finalize account deletion
+
+- Guard: KAC-08 is committing.
+- Effects: remove every session row of the subject, in any state.
 
 * API-token machine
 
-API tokens follow the same verifier and expiry rules as sessions but contain an
-immutable fixed permission grant. Their effective permissions are intersected
-with current account membership on each authentication.
+API tokens use the same verifier rule as sessions (a keyed HMAC verifier that
+names its key generation) and contain an immutable fixed permission grant.
+Their effective permissions are intersected with current account membership on
+each authentication.
+
+Expiry differs from sessions. A token expires only if it was created with
+=expires_at=; then it is effective while =now < expires_at=. A token created
+without =expires_at= never expires. No idle or absolute lifetime applies to a
+token.
+
+A token is *counted* toward =koseki.api-tokens.max-per-subject= when it is not
+revoked and not expired at =now=.
 
 ** Token transition inventory
 
@@ -391,40 +557,56 @@ with current account membership on each authentication.
 | TOK-06 | reject ineffective credential | absent, revoked, or expired | unchanged |
 | TOK-07 | retention cleanup | revoked or expired | removed |
 | TOK-08 | replay secret issuance | existing issuance record | unchanged |
+| TOK-09 | finalize account deletion | any | removed |
 
 ** Token transition rules
 
 *** TOK-01: issue token
 
-- Guard: account active; requested grant is a permitted subset of current
-  membership; idempotency gate permits creation; label and expiry are valid.
+- Guard: session principal; account active; requested grant is a subset of
+  current membership; label valid; =expires_at=, if supplied, is in the future;
+  the idempotency gate permits creation; and, read inside the insert
+  transaction, the subject's counted tokens number fewer than
+  =koseki.api-tokens.max-per-subject=.
 - Effects: create one UUIDv7 token with fixed grant, current key generation,
   verifier, and safe metadata; persist no raw secret; return it once after commit.
+- At the limit the outcome is =api-token-limit-reached= and nothing is written.
 
 *** TOK-02: authenticate
 
-- Guard: token active/unexpired; verifier/key accepted; account active; fixed
-  grant intersected with current membership permits the operation.
-- Effects: return an immutable API-token request context; optionally advance
-  last-used monotonically; expand no stored or effective permission.
+- Guard: token active and effective; verifier/key accepted; account active;
+  fixed grant intersected with current membership permits the operation.
+- Effects: return an immutable API-token request context; advance last-used
+  under the same 60-second throttle as SES-02 (for a token it is information
+  only and never affects effectiveness); expand no stored or effective
+  permission.
 
 *** TOK-03: rotate
 
-- Guard: owned token active/effective; account active; requested fixed grant is
-  no broader than policy permits; idempotency gate permits creation.
-- Effects: create one new token and revoke the old token atomically; return the
-  new raw secret once. The new fixed grant is explicit, never inferred upward.
+- Guard: session principal; owned token active and effective; account active;
+  the idempotency gate permits creation. The request supplies no grant, label,
+  or expiry.
+- Effects: create one new token under the current key generation and revoke
+  the old token atomically; return the new raw secret once. The new token
+  carries over the old token's label, fixed grant, and =expires_at= (so the
+  remaining lifetime is unchanged; a never-expiring token stays so).
+- Limit: rotation removes one counted token and adds one, so it needs no limit
+  check and succeeds at the limit.
+- A token that is revoked or expired returns =token-not-effective=.
 
 *** TOK-04: revoke one
 
-- Guard: authorized owner/admin operation selects an active owned token.
+- Guard: the owner, with a session principal, selects one of its own tokens;
+  or an administrator selects a token of the named subject.
 - Effects: mark it revoked once and append a safe audit event.
+- An owned token that is already revoked or expired returns =unchanged= with no
+  write. An absent or foreign identifier returns =not-found=.
 
 *** TOK-05: bulk account revocation
 
-- Guard: KAC-05, KAC-07, or explicit security response is committing.
+- Guard: KAC-05, KAC-07, or KAC-09 is committing.
 - Effects: mark every active token for the subject revoked atomically. PWD-04
-  alone does not apply TOK-05.
+  and PWD-07 do not apply TOK-05.
 
 *** TOK-06: reject ineffective credential
 
@@ -440,15 +622,28 @@ with current account membership on each authentication.
 
 *** TOK-08: replay secret issuance
 
-- Guard: an identical idempotency key already names a committed token issue or
-  rotation.
-- Effects: create no token, return no raw secret, and return safe metadata with
-  =credential-secret-not-replayable=.
+- Guard: the request authenticates (its session is still effective) and an
+  identical idempotency key already names a committed TOK-01 or TOK-03.
+- Effects: create no token, return no raw secret, and return safe metadata of
+  the token that was created with =credential-secret-not-replayable=.
+
+*** TOK-09: finalize account deletion
+
+- Guard: KAC-08 is committing.
+- Effects: remove every API-token row of the subject, in any state.
 
 * Verifier-key acceptance machine
 
 Key material remains behind ADR 0009 secret references. The model sees only
 generation IDs and dependency counts.
+
+An artifact *depends* on the generation named in its row. The dependency counts
+are taken at preflight, with the configuration and clock of the starting
+process:
+
+- session key: sessions that are active and effective;
+- token key: API tokens that are active and not expired, plus setup tokens that
+  are active and not expired (setup tokens use the token key, ADR 0014).
 
 ** Key transition inventory
 
@@ -470,48 +665,98 @@ distinct generation labels and must use distinct secret references.
 
 Make the old current generation previous and the supplied generation
 current. If another previous generation exists, the transition is allowed only
-when no unexpired, unrevoked artifact depends on the older generation. New
-artifacts always use the new current generation.
+when no artifact depends on the older generation. New artifacts always use the
+new current generation.
 
 *** KEY-03: retire previous at restart
 
-Remove the previous generation only when no unexpired, unrevoked artifact
-depends on it.
+Remove the previous generation only when no artifact depends on it.
 
 *** KEY-04: reject invalid generation change
 
 Reject missing, ambiguous, unknown, duplicate, or prematurely retired
 generations before Koseki starts and before the listener binds. Error reporting
-names safe configuration keys, never secret references.
+names safe configuration keys, the generation label, and the count of dependent
+artifacts by kind; never secret references.
 
 No key transition rewrites stored verifiers or requires access to raw session or
 token values.
 
+** Never-expiring tokens and setup tokens
+
+Sessions and setup tokens stop depending on a generation by themselves: a
+session within the absolute lifetime, a setup token within at most seven days.
+An API token without =expires_at= never does. It blocks KEY-02 and KEY-03 for
+its generation until it is rotated (TOK-03 creates the replacement under the
+current generation) or revoked (TOK-04, by its owner or an administrator). The
+safe metadata of a session or token includes its generation label, so the
+tokens that block a retirement can be found and revoked.
+
 * Account-deletion work machine
 
 One deletion-pending account has exactly one durable deletion operation. The
-operation snapshots stable capability participant IDs and tracks an
-acknowledgement for each. It has no cancel or terminal-failed transition.
+operation snapshots stable capability participant IDs and tracks, for each, an
+acknowledgement and a failure count. It has no cancel or terminal-failed
+transition.
+
+The diagram lists every edge of the inventory:
 
 #+begin_example
-absent -> pending -> leased -> completed
-             ^         |
-             |         +----> retry ----+
-             |         +----> blocked --+--> pending
-             +---------+---- lease/drain recovery
+absent  --DEL-01--------------------------> pending
+pending --DEL-02--------------------------> leased
+retry   --DEL-02--------------------------> leased
+leased  --DEL-03 (acknowledge, renew)-----> leased
+leased  --DEL-04 / DEL-07 / DEL-09--------> retry
+leased  --DEL-05 / DEL-07 (exhausted)-----> blocked
+blocked --DEL-06--------------------------> pending
+leased  --DEL-08--------------------------> completed   (terminal)
 #+end_example
+
+** Participants
+
+The participant set is fixed by the build, not by runtime enablement (ADR
+0012). Every capability compiled into the build profile whose service owns
+subject data is a required participant: =archives= (Akaibu), =reader=
+(Shimbun), =weather= (Tenki). A compiled-in but disabled service still
+participates. A capability that is not compiled in is not a participant.
+
+** Deletion worker and policy
+
+The deletion worker is a Koseki-owned, readiness-noncritical worker (ADR 0007).
+It reads Koseki's deletion operations and calls each participant through an
+application-supplied port (ADR 0001). The port supplies its own dedicated
+database connection, never a request-pool connection.
+
+| Key | Meaning | Default | Range |
+|-----+---------+---------+-------|
+| =koseki.deletion.lease-seconds= | Life of one deletion-work lease | 300 | 30 through 3600 |
+| =koseki.deletion.retry-base-seconds= | First retry delay; doubles per failure, capped at 3600 | 60 | 1 through 3600 |
+| =koseki.deletion.max-attempts= | Failed attempts allowed for one participant before the operation blocks | 10 | 1 through 100 |
+
+- The worker wakes on admission (DEL-01), on resumption (DEL-06), and at the
+  earliest next-eligible time or lease expiry. At each wake it first applies
+  DEL-07 to expired leases, then claims due work.
+- Under one lease the worker calls the unacknowledged participants one at a
+  time, in ascending participant-ID order.
+- Each participant call has a deadline of half the lease duration. DEL-03
+  renews the lease. The lease therefore always exceeds the leased work, and no
+  configuration can make it shorter.
+- The retry delay after the n-th failure of a participant is
+  =retry-base-seconds * 2^(n-1)=, capped at 3600 seconds.
+- A participant's failure count is the number of failures since the last
+  resumption. DEL-06 sets it to zero; the total attempt count is kept.
 
 ** Deletion transition inventory
 
 | ID | Command or event | Source | Target |
 |----+------------------+--------+--------|
 | DEL-01 | deletion admitted | absent | pending |
-| DEL-02 | coordinator claim | pending or retry | leased |
+| DEL-02 | worker claim | pending or retry | leased |
 | DEL-03 | participant acknowledged | leased | leased |
 | DEL-04 | retryable participant failure | leased | retry |
-| DEL-05 | operator-action failure | leased | blocked |
+| DEL-05 | operator-action failure or retries exhausted | leased | blocked |
 | DEL-06 | resume after intervention | blocked | pending |
-| DEL-07 | recover expired lease | leased | retry |
+| DEL-07 | recover expired lease | leased | retry, or blocked when exhausted |
 | DEL-08 | finalize all acknowledgements | leased | completed |
 | DEL-09 | bounded drain release | leased | retry |
 
@@ -519,65 +764,156 @@ absent -> pending -> leased -> completed
 
 *** DEL-01: deletion admitted
 
-- Guard: KAC-07 guards hold and no deletion operation exists for the subject.
-- Effects: create pending work with subject ID, participant snapshot, empty
-  acknowledgement set, attempt zero, safe timestamps, and no participant secret.
+- Guard: KAC-07 or KAC-09 guards hold and no deletion operation exists for the
+  subject.
+- Effects: create pending work, due immediately, with subject ID, participant
+  snapshot, empty acknowledgement set, zero counts, safe timestamps, and no
+  participant secret.
 
-*** DEL-02: coordinator claim
+*** DEL-02: worker claim
 
-- Guard: operation due; account deletion-pending; conditional claim succeeds.
-- Effects: become leased, increment attempt once, and set an unguessable lease
-  token and expiry. The database transaction ends before a participant call.
+- Guard: operation due (pending, or retry with next-eligible time at or before
+  =now=); account deletion-pending; conditional claim succeeds.
+- Effects: become leased, increment the total attempt count once, and set an
+  unguessable lease token and expiry =now= plus the lease duration. Add to the
+  snapshot any required participant of the running build that it lacks; a
+  snapshot gains participants and never loses one. The database transaction
+  ends before a participant call.
 
 *** DEL-03: participant acknowledged
 
-- Guard: lease token is current/unexpired; participant belongs to the snapshot;
-  the returned receipt binds the operation, subject, and participant.
-- Effects: record that participant once with safe completion metadata. Duplicate
+- Guard: lease token is current and unexpired; participant belongs to the
+  snapshot; the returned receipt binds the operation and subject.
+- Effects: record that participant once with safe completion metadata and
+  renew the lease expiry to =now= plus the lease duration. Duplicate
   acknowledgement is a no-op; it never advances another participant.
 
 *** DEL-04: retryable participant failure
 
-- Guard: current lease and safe retry classification.
-- Effects: become retry with bounded next eligibility and safe reason; preserve
-  all prior acknowledgements.
+- Guard: lease token is current and unexpired; safe retry classification
+  (including a call that passed its deadline, and a participant database with a
+  pending migration or invalid history); the participant's failure count after
+  this failure is below =koseki.deletion.max-attempts=.
+- Effects: increment that participant's failure count, become retry with the
+  backoff next-eligible time and safe reason, and invalidate the token;
+  preserve all prior acknowledgements.
 
-*** DEL-05: operator-action failure
+*** DEL-05: operator-action failure or retries exhausted
 
-- Guard: current lease and failure cannot safely progress without intervention.
-- Effects: become blocked with safe reason and preserve acknowledgements;
-  account remains deletion-pending and inaccessible.
+- Guard: lease token is current and unexpired; and either the failure cannot
+  safely progress without intervention (including a snapshotted participant
+  that the running build does not contain), or it is a retryable failure that
+  brings the participant's failure count to =koseki.deletion.max-attempts=.
+- Effects: become blocked with a safe reason, invalidate the token, and
+  preserve acknowledgements; the account remains deletion-pending and
+  inaccessible. The state and reason are visible in the administration
+  deletion-operations resource.
 
 *** DEL-06: resume after intervention
 
-- Guard: explicit authorized administration and the blocking cause is declared
-  resolved or safely retryable.
-- Effects: become pending with a new eligibility time; erase no attempt or
-  acknowledgement history.
+- Guard: an administrator requests resumption of a blocked operation.
+- Effects: become pending, due immediately; set every participant's failure
+  count to zero; erase no total attempt count or acknowledgement.
+- An operation that is not blocked returns =operation-not-blocked= with no
+  write.
 
 *** DEL-07: recover expired lease
 
-- Guard: lease expired while account remains deletion-pending.
-- Effects: become retry, invalidate the old token, and preserve checkpoints.
+- Guard: the stored lease expiry is at or before =now=; the conditional write
+  names the stored (expired) token; the account remains deletion-pending.
+- Effects: invalidate the token, preserve acknowledgements, and count one
+  failure against the first unacknowledged participant in ID order. Become
+  retry with the backoff next-eligible time; or, when that count reaches
+  =koseki.deletion.max-attempts=, become blocked with the safe reason
+  =lease-expired=.
 
 *** DEL-08: finalize all acknowledgements
 
-- Guard: current lease and exact participant-set equality between the snapshot
-  and durable acknowledgement set.
-- Effects: become completed atomically with KAC-08 and PWD-06; remove remaining
-  Koseki credential rows and append the completion audit event.
+- Guard: lease token is current and unexpired; exact participant-set equality
+  between the snapshot and durable acknowledgement set.
+- Effects: become completed atomically with KAC-08, which applies PWD-06,
+  PST-05, SES-09, and TOK-09, deletes the subject's Koseki idempotency records,
+  and appends the completion audit event.
 
 *** DEL-09: bounded drain release
 
-- Guard: Koseki/application shutdown owns the current worker and can checkpoint
-  safely before its deadline.
-- Effects: become retry and invalidate the token. If release cannot commit, the
-  lease expires for DEL-07 after restart. Deletion is never cancelled by drain.
+- Guard: lease token is current; Koseki shutdown owns the current worker and
+  can checkpoint safely before its deadline.
+- Effects: become retry, due immediately, and invalidate the token. No failure
+  is counted. If release cannot commit, the lease expires for DEL-07 after
+  restart. Deletion is never cancelled by drain.
 
-Completed is terminal. Late participant results or worker completions with an
-old token change no acknowledgement, account, or operation state.
+Completed is terminal. Every transition out of leased checks the lease token.
+Late participant results or worker completions with an old token return
+=stale-lease= and change no acknowledgement, account, or operation state.
+
+** Participant purge and the deletion fence
+
+Each participant purges in one transaction of its own database. That
+transaction removes the subject's data and writes the receipt. The receipt is
+also the fence:
+
+- Every participant transaction that writes a row owned by or attributed to a
+  subject, whether from a request or a worker, checks in that same transaction
+  that no receipt exists for the subject. If one exists it writes nothing.
+- For a request the outcome is =subject-deleted=, mapped to =401 unauthorized=.
+  A worker discards its result and mutates nothing.
+- A write that commits before the purge is removed by the purge. A write after
+  it is refused. No ordering leaves an orphan row.
+- Receipts are kept permanently. Subject IDs are never reused.
+- A repeated purge call finds the receipt and returns it without deleting
+  again.
+
+A disabled participant purges through a deletion-only database opening (ADR
+0012). A participant whose database file is absent acknowledges success. A
+pending migration or invalid history is a retryable failure (DEL-04) with a
+safe reason; the operator runs =migrate=.
+
+* Audit event machine
+
+Audit events are append-only for every API operation: none edits or deletes
+one. Only retention removes them.
+
+| ID | Command or event | Source | Target |
+|----+------------------+--------+--------|
+| AUD-01 | append event | absent | present |
+| AUD-02 | retention purge | present | absent |
+
+*** AUD-01: append event
+
+- Guard: a transition above that names an audit event is committing.
+- Effects: insert one event in that transaction with an opaque subject or
+  resource ID, stable kind, safe outcome, request ID, and timestamp. An event
+  never holds a login name, so deletion finalization does not need to edit it.
+
+*** AUD-02: retention purge
+
+- Guard: Koseki maintenance work runs; the event's timestamp is older than
+  =koseki.audit.retention-days= before =now=.
+- Effects: delete the event. No other state changes.
 
 * Imperative-shell boundaries
+
+** Authentication before idempotency
+
+For every authenticated operation the shell authenticates and authorizes
+first, then consults the idempotency gate. A retry that carries a credential
+revoked since the first attempt is =authentication-failed= (=401=), even when
+the first attempt succeeded. Operations whose success revokes their own
+credential (SES-03, PWD-07, KAC-09) therefore never replay.
+
+Unauthenticated operations (sign-in and setup-token redemption) and KAC-09 take
+no =Idempotency-Key=; if the header is sent it is ignored. Their request bodies
+hold a password or setup token, so Koseki stores no digest of them.
+
+** Authentication budget
+
+Failed password verifications are counted in two in-process budgets: one keyed
+by (login name, client address) and one keyed by client address. Failed
+setup-token redemptions are counted only in the per-client budget. A wrong
+current password in PWD-07 or KAC-09 counts as a failed password verification
+for the subject's login name. A budget at its limit returns =rate-limited=
+before any hashing. No budget changes account or credential state.
 
 ** Password verification and hashing
 
@@ -586,63 +922,80 @@ The shell executes login as:
 1. apply the authentication budget and read a bounded password candidate plus
    account/credential version;
 2. release the Koseki request connection;
-3. run Argon2id verification and any replacement hash outside a transaction;
+3. run Argon2id verification and any replacement hash outside a transaction,
+   under the concurrent-hash limit;
 4. begin a short transaction and recheck account state, PHC string, credential
-   version, idempotency, and key configuration;
+   version, and key configuration;
 5. apply PWD-02 or PWD-03 with SES-01, or PWD-05; and
 6. erase raw password/session buffers as supported by the implementation.
 
-No connection-pool lease or SQLite transaction spans Argon2id work. Password
-replacement similarly computes and validates its PHC string before its guarded
-write transaction.
+No connection-pool lease or SQLite transaction spans Argon2id work. PWD-07,
+KAC-09, and PST-02 follow the same shape: verify or hash outside, then one
+guarded write transaction that rechecks every version it relied on.
 
 ** Session and token verification
 
 HMAC calculation uses the configured generation selected by stored metadata.
-The final repository operation rechecks artifact state, expiry, account state,
-and current permissions before returning a context. No request context is
-stored globally or attached to later background work.
+The final repository operation rechecks artifact state, effectiveness, account
+state, and current permissions, and applies the mandatory session touch, before
+returning a context. No request context is stored globally or attached to later
+background work.
 
 ** Deletion coordination
 
-The application coordinator:
+The Koseki deletion worker:
 
-1. claims DEL-02 through the Koseki port;
+1. applies DEL-07 to expired leases, then claims DEL-02;
 2. releases the Koseki transaction and connection;
 3. invokes one participant deletion port with operation and subject identity;
 4. receives a typed, non-secret receipt or safe failure;
 5. records DEL-03, DEL-04, or DEL-05 in a short Koseki transaction; and
-6. repeats until DEL-08 can atomically finalize Koseki state.
+6. repeats from step 3 until DEL-08 can atomically finalize Koseki state.
 
-No transaction or database connection spans a sibling port call. Participant
-implementations never receive a Koseki repository object or raw credential.
+No transaction or database connection spans a participant port call.
+Participant implementations never receive a Koseki repository object or raw
+credential. Koseki never imports a participant's code: it sees only the port.
 
 * Cross-machine invariants
 
 1. Only an active account may create a session, token, or request context.
 2. Disabled, deletion-pending, and deleted accounts have no effective bearer.
-3. Re-enable never restores a revoked session or API token.
+3. Re-enable never restores a revoked session, API token, or setup token.
 4. Revoked and removed credential identities are never reused or reopened.
 5. Persisted state contains no raw password, session secret, API-token secret,
-   CSRF token, verifier key, or recoverable idempotency copy of a bearer.
+   setup-token value, CSRF token, or verifier key; no recoverable idempotency
+   copy of a bearer; and no digest of a request body that holds a password or
+   setup token.
 6. Session/token rotation creates the replacement and revokes the predecessor in
    one Koseki transaction.
-7. Password replacement revokes sessions; API tokens change only when the
-   command explicitly requests their independent revocation.
-8. Effective API-token permissions never exceed both its fixed grant and current
-   account membership.
-9. Authentication touches and transparent rehash do not change account revision.
+7. Password replacement revokes sessions and leaves API tokens unchanged.
+8. Effective API-token permissions never exceed either its fixed grant or the
+   current account membership.
+9. Authentication touches, password changes, and transparent rehash do not
+   change account revision.
 10. One deletion-pending account has exactly one nonterminal deletion operation.
 11. Account deletion never finalizes before all snapshotted participants have
     durable, operation-bound acknowledgements.
 12. A stale deletion lease changes no checkpoint or account state.
 13. Deletion failure or process drain never restores account access or cancels
     the operation.
-14. A deleted tombstone contains no usable credential or claimed login name.
+14. A deleted tombstone contains no usable credential, login name, or profile.
 15. Reuse of a released login name creates a new subject identity.
 16. At most current and previous verifier generations authenticate artifacts;
     neither may be removed while an effective artifact still depends on it.
 17. No Koseki transaction spans or writes another service database.
+18. After every committed transition at least one active account holds =admin=,
+    provided one did before it.
+19. Session effectiveness depends only on (issued-at, last-used-at, absolute
+    TTL, idle TTL, now). No stored expiry exists.
+20. A subject never has more counted API tokens than
+    =koseki.api-tokens.max-per-subject= as a result of TOK-01.
+21. An API-token principal never creates or rotates a token, rotates a
+    session, changes a password, requests a deletion, or issues a setup token.
+    It revokes a session or token only through an administration route.
+22. After a participant's purge commits, that participant holds no row owned
+    by or attributed to the subject, and never gains one.
+23. No API operation edits or deletes an audit event.
 
 * Race outcomes
 
@@ -656,52 +1009,175 @@ implementations never receive a Koseki repository object or raw credential.
 | Password replacement versus login | Final version check admits one coherent hash/session result. |
 | Token rotation versus revocation | No ordering leaves both artifacts unexpectedly active. |
 | Permission removal versus authentication | Transaction order decides the request context. |
+| Two administrators disable, delete, or demote each other | The first to commit succeeds. The second reads the count in its own transaction, finds its target is the last administrator, and gets =last-admin=. One active administrator remains. |
+| Two removals of =admin= from the last two administrators | Same as above: one succeeds, one gets =last-admin=. |
+| Two token creations at one below the limit | The count is read in each insert transaction; one inserts, the other gets =api-token-limit-reached=. |
+| Token creation versus rotation at the limit | Rotation is net zero and succeeds; creation gets =api-token-limit-reached= in either order. |
+| Two rotations of one token | One revokes the old token; the other finds it revoked and gets =token-not-effective=. |
+| Session touch versus revocation | Revocation wins in either order; a touch never makes a revoked session active. |
+| Session rotation retried after a lost response | The retry is =authentication-failed=; the unreceived session expires by idle time or is revoked. |
+| Password change versus another password change or reset | The final version check admits one; the other finds its session revoked or its version stale and fails. |
+| Two redemptions of one setup token | One PST-02 consumes it; the other gets the generic failure. |
+| Setup-token issue versus redemption of the older token | Redemption wins then the new token stays active, or issue wins and the old token is refused. |
+| Two deletion requests for one subject | One creates DEL-01; the other applies KAC-10 and returns the same operation. |
 | Two deletion claims | One DEL-02 owns the only committing lease. |
 | Participant commit versus crash | Replay returns its receipt; cleanup is not duplicated. |
 | Lease recovery versus late acknowledgement | DEL-07 makes late progress stale. |
 | Finalization versus missing acknowledgement | DEL-08 fails closed; deletion remains pending. |
 | Login create versus finalization | Name is claimed until KAC-08; reuse gets a new subject. |
+| In-flight request writes to a participant versus its purge | The write commits first and the purge removes it, or the purge commits first and the write is refused with =subject-deleted=. |
+| Participant worker result versus purge | The worker finds no row or finds the receipt and discards its result. |
+| Resume versus worker claim | DEL-06 commits before a DEL-02 can claim; a resume of a non-blocked operation is =operation-not-blocked=. |
+| Audit purge versus append | Independent rows; a new event is never removed by the purge that races it. |
 
 Race tests require conditional-write barriers at candidate selection, final
-version checks, issuance writes, bulk revocation, participant commit, Koseki
-acknowledgement, and finalization. Sequential stale-value tests are insufficient.
+version checks, issuance writes, the administrator count, the token count, bulk
+revocation, participant commit, Koseki acknowledgement, and finalization.
+Sequential stale-value tests are insufficient.
 
 * Domain outcomes
 
-The domain layer returns typed outcomes rather than HTTP responses. At minimum:
+The domain layer returns typed outcomes rather than HTTP responses. Every
+authenticated command can also end in =authentication-failed= before its own
+outcomes apply. At minimum:
 
 #+begin_example
 provision-subject
-  -> created | login-name-conflict | idempotency-key-reused
+  -> created | login-name-conflict | validation-failed | forbidden
+   | idempotency-key-reused
+
+read-subject
+  -> account | tombstone | account-not-found
 
 replace-subject
-  -> updated | unchanged | account-not-found
+  -> updated | unchanged | account-not-found | account-state-conflict
    | account-revision-precondition-failed | login-name-conflict
+   | last-admin | validation-failed | forbidden
 
 disable-subject
-  -> disabled | account-not-found | account-revision-precondition-failed
+  -> disabled | unchanged | account-not-found | account-state-conflict
+   | account-revision-precondition-failed | last-admin
 
 enable-subject
-  -> enabled | account-not-found | account-revision-precondition-failed
+  -> enabled | unchanged | account-not-found | account-state-conflict
+   | account-revision-precondition-failed
 
-request-account-deletion
-  -> accepted(operation) | existing-operation | account-not-found
-   | account-revision-precondition-failed | idempotency-key-reused
+request-account-deletion            (administrator)
+  -> accepted(operation) | existing-operation(operation) | account-not-found
+   | last-admin | forbidden | idempotency-key-reused
+
+request-own-deletion
+  -> accepted(operation) | current-password-rejected | last-admin
+   | forbidden | rate-limited | hash-capacity-unavailable
+
+sign-in
+  -> issued-once(session, secret) | authentication-failed | rate-limited
+   | hash-capacity-unavailable
 
 authenticate-session-or-token
   -> request-context | authentication-failed | rate-limited
 
-issue-or-rotate-credential
-  -> issued-once(resource, secret) | credential-secret-not-replayable
-   | account-not-active | forbidden | idempotency-key-reused
+rotate-session
+  -> issued-once(session, secret) | forbidden
+
+change-password
+  -> changed | current-password-rejected | password-policy-rejected
+   | forbidden | rate-limited | hash-capacity-unavailable
+
+issue-setup-token
+  -> issued-once(setup-token, secret) | credential-secret-not-replayable
+   | account-not-found | account-state-conflict | forbidden
+   | idempotency-key-reused
+
+redeem-setup-token
+  -> redeemed | authentication-failed | password-policy-rejected
+   | rate-limited | hash-capacity-unavailable
+
+issue-token
+  -> issued-once(token, secret) | credential-secret-not-replayable
+   | api-token-limit-reached | validation-failed | forbidden
+   | idempotency-key-reused
+
+rotate-token
+  -> issued-once(token, secret) | credential-secret-not-replayable
+   | token-not-effective | not-found | forbidden | idempotency-key-reused
+
+revoke-session-or-token
+  -> revoked | unchanged | not-found | forbidden
+
+resume-account-deletion
+  -> resumed | operation-not-blocked | operation-not-found
 
 advance-account-deletion
   -> checkpointed | retry-scheduled | blocked | completed | stale-lease
+
+purge-subject                       (participant port)
+  -> acknowledged(receipt) | retryable-failure(reason)
+   | operator-action-failure(reason)
+
+write-subject-data                  (any participant write)
+  -> ... | subject-deleted
+
+purge-audit-events
+  -> purged(count)
 #+end_example
 
-The adapter maps these under ADR 0003 and the future Accounts OpenAPI contract.
+The adapter maps these under ADR 0003 and ADR 0014:
+
+| Outcome | HTTP |
+|---------+------|
+| =authentication-failed=, =subject-deleted= | =401 unauthorized= |
+| =forbidden=, =current-password-rejected= | =403 forbidden= |
+| =account-not-found=, =not-found=, =operation-not-found= | =404 not_found= |
+| =last-admin= | =409 last_admin= |
+| =api-token-limit-reached= | =409 api_token_limit_reached= |
+| =credential-secret-not-replayable= | =409 credential_secret_not_replayable= |
+| =login-name-conflict=, =account-state-conflict=, =token-not-effective=, =operation-not-blocked= | =409 conflict= |
+| =idempotency-key-reused= | =409 idempotency_key_reused= |
+| =account-revision-precondition-failed= | =412 precondition_failed= |
+| =validation-failed=, =password-policy-rejected= | =422 validation_error= |
+| =rate-limited= | =429 rate_limited= |
+| =hash-capacity-unavailable= | =503 service_unavailable= |
+| =existing-operation= | =202= with the existing operation identifier |
+| =unchanged= on a revoke | =204= |
+
+A grant that names a permission the creator lacks is =validation-failed=.
 Domain conditions contain no raw credential, PHC string, cookie, header value,
 secret reference, participant error body, or foreign subject information.
+
+* ADR 0014 operation coverage
+
+Every operation of ADR 0014 authenticates through SES-02 or TOK-02 unless
+marked "none". "Session" in the guard column is the session-principal guard.
+
+| Operation | Guard | Transitions | Outcomes |
+|-----------+-------+-------------+----------|
+| =create-admin= command | operator | KAC-01 with PWD-01 | provision-subject |
+| =POST /sessions= | none; budget | PWD-02 or PWD-03 with SES-01; PWD-05 | sign-in |
+| =GET /sessions=, =GET /sessions/current= | owner (current: session) | none | list or item |
+| =POST /sessions/current/rotation= | session | SES-03 | rotate-session |
+| =DELETE /sessions/{session_id}= | session, owner | SES-04 | revoke-session-or-token |
+| =GET /me= | owner | KAC-02 | read-subject |
+| =PATCH /me= | owner, =If-Match= | KAC-03, KAC-04 | replace-subject |
+| =PUT /me/password= | session; budget | PWD-07; PWD-05 | change-password |
+| =POST /me/deletion= | session; budget | KAC-09 with DEL-01; PWD-05 | request-own-deletion |
+| =POST /password-setups/redemption= | none; budget | PST-02 with PWD-01 or PWD-04; PST-03 | redeem-setup-token |
+| =GET /api-tokens=, =GET /api-tokens/{token_id}= | owner | none | list or item |
+| =POST /api-tokens= | session | TOK-01, TOK-08 | issue-token |
+| =POST /api-tokens/{token_id}/rotation= | session, owner | TOK-03, TOK-08 | rotate-token |
+| =DELETE /api-tokens/{token_id}= | session, owner | TOK-04 | revoke-session-or-token |
+| =GET /subjects=, =GET /subjects/{subject_id}= | admin | KAC-02 | read-subject |
+| =POST /subjects= | admin | KAC-01 | provision-subject |
+| =PATCH /subjects/{subject_id}= | admin, =If-Match= | KAC-03, KAC-04 | replace-subject |
+| =PUT /subjects/{subject_id}/state= | admin, =If-Match= | KAC-05, KAC-06, KAC-04 | disable-subject, enable-subject |
+| =POST /subjects/{subject_id}/password-setups= | admin, session | PST-01, PST-06 | issue-setup-token |
+| =POST /subjects/{subject_id}/deletion= | admin, session | KAC-07 with DEL-01; KAC-10 | request-account-deletion |
+| =GET /subjects/{subject_id}/sessions=, =.../api-tokens= | admin | none | list |
+| =DELETE /subjects/{subject_id}/sessions/{session_id}= | admin | SES-04 | revoke-session-or-token |
+| =DELETE /subjects/{subject_id}/api-tokens/{token_id}= | admin | TOK-04 | revoke-session-or-token |
+| =GET /deletion-operations=, =GET /deletion-operations/{operation_id}= | admin | none | list or item |
+| =POST /deletion-operations/{operation_id}/resumption= | admin | DEL-06 | resume-account-deletion |
+| =GET /audit-events= | admin | none (reads AUD-01 rows) | list |
 
 * Functional core and imperative shell
 
@@ -709,17 +1185,20 @@ The functional core owns:
 
 - canonical login-name and semantic account equality decisions;
 - lifecycle transition legality and typed outcomes;
+- the last-administrator and token-limit decisions over supplied counts;
 - password-profile acceptance and rehash planning, not Argon2 execution;
 - effective permission intersection;
-- expiry, key-generation, retry, backoff, and deletion-completion decisions;
+- session effectiveness, token expiry, key-generation, retry, backoff, and
+  deletion-completion decisions;
 - safe audit-event plans; and
 - declared atomic and forbidden effects.
 
 The Koseki repository shell owns uniqueness, expected revisions, conditional
 claims, short transactions, durable audit/idempotency records, and atomic
 multi-record effects. The crypto shell owns random generation, HMAC, constant-
-time comparison, Argon2id, and buffer cleanup. The application shell owns
-participant registration and deletion-port coordination.
+time comparison, Argon2id, and buffer cleanup. The Koseki service shell owns
+the deletion worker and the authentication budget. The application shell owns
+participant registration and supplies the participant deletion ports.
 
 No package-global current user, service instance, credential cache, deletion
 queue, key material, or request context participates in the model.
@@ -728,13 +1207,15 @@ queue, key material, or request context participates in the model.
 
 | Model area | Governing contracts | Required implementation proof |
 |------------+---------------------+-------------------------------|
-| KAC-01--KAC-08 | ADRs 0003, 0004, 0012 | uniqueness, ETags, disable/enable, terminal deletion |
-| PWD-01--PWD-06 | ADRs 0004, 0012 | policy, stale hash/version, rehash, reset, leak checks |
-| PST-01--PST-05 | ADRs 0004, 0012, 0014 | one-time secret, single use, supersession, generic failure, no consumption on policy failure |
-| SES-01--SES-08 | ADRs 0003, 0004, 0012 | one-time secret, verifier, CSRF, rotate/revoke, expiry |
-| TOK-01--TOK-08 | ADRs 0003, 0004, 0012 | grants, intersection, rotation, no replay secret |
-| KEY-01--KEY-04 | ADRs 0004, 0009, 0012 | current/previous preflight and premature-retire refusal |
-| DEL-01--DEL-09 | ADRs 0001, 0005, 0007, 0012 | leases, replay, resume, finalize gate |
+| KAC-01--KAC-10 | ADRs 0003, 0004, 0012, 0014 | uniqueness, ETags, disable/enable, last administrator, password-confirmed deletion, repeat request, tombstone view, terminal deletion |
+| PWD-01--PWD-07 | ADRs 0004, 0012, 0014 | policy, stale hash/version, rehash, reset, self-service change, leak checks |
+| PST-01--PST-06 | ADRs 0004, 0012, 0014 | one-time secret, single use, supersession, generic failure, no consumption on policy failure, expired-row cleanup |
+| SES-01--SES-07, SES-09 | ADRs 0003, 0004, 0012, 0014 | one-time secret, verifier, CSRF, rotate/revoke, pure effectiveness, mandatory touch, configuration change, no replay |
+| TOK-01--TOK-09 | ADRs 0003, 0004, 0012, 0014 | grants, intersection, limit, carried-over rotation, session-only guard, no replay secret |
+| KEY-01--KEY-04 | ADRs 0004, 0009, 0012, 0014 | current/previous preflight, premature-retire refusal, never-expiring token and setup-token dependency |
+| DEL-01--DEL-09 | ADRs 0001, 0002, 0005, 0007, 0012, 0014 | leases, replay, backoff, blocking after max attempts, resume, finalize gate, fence, disabled participant |
+| AUD-01--AUD-02 | ADRs 0012, 0014 | append in the owning transaction, retention purge, no API edit or delete |
+| Authentication budget | ADR 0014 | (login, client) and per-client keys, no lockout by another address |
 
 The initial state-machine mutations are =FL-KOS-LIFE-01= for bearer
 resurrection, =FL-KOS-SECRET-01= for raw-secret replay storage, and
@@ -761,6 +1242,7 @@ Before Koseki account, credential, or deletion-worker implementation:
 3. Schema design proves login uniqueness, account/credential revisions,
    verifier generation, terminal revocation, safe idempotency, one deletion
    operation per deleting account, and participant acknowledgement identity.
+   The session table has no expiry column.
 4. The harness supplies fake clock, UUIDv7, entropy, HMAC, Argon2, key resolver,
    audit sink, rate budget, participant ports, barriers, and failpoints.
 5. Secret-capture tests inspect persistence, logs, conditions, audit, metrics,
@@ -777,14 +1259,16 @@ account/permission checks, and recovery after ambiguous participant completion.
 * Deferred decisions and safe defaults
 
 - Enrollment and reset use only the administrator-issued password setup token
-  of ADR 0014 (PST-01 through PST-05). Email, self-registration, and any other
-  delivery are absent.
+  of ADR 0014 (PST-01 through PST-06) and =create-admin=. Email,
+  self-registration, and any other delivery are absent.
 - Multi-factor, passkey, federated, and remote-assertion machines are absent.
-- Deletion is administratively inspectable; exact self-service operation access
-  is deferred without weakening immediate authentication denial.
+- A subject cannot read its own deletion operation (ADR 0014); only
+  administrators can.
 - A deletion operation has no automatic terminal failure or cancellation.
-- Credential count caps, device labels, cleanup durations, and audit retention
-  await the Accounts and operational contracts.
-- Each capability must define its own idempotent subject-deletion semantics
-  before it joins the required participant registry.
-- No generic production workflow engine is extracted from this one coordinator.
+- Device labels, a per-subject session limit, and the retention period of
+  ineffective session, token, and setup-token rows (SES-07, TOK-07, PST-05)
+  await an operational contract. Until then those rows are not removed before
+  finalization.
+- Each capability must define its own idempotent subject-purge semantics,
+  receipt, and fence in its accepted contract.
+- No generic production workflow engine is extracted from this one worker.
