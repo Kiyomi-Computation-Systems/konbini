@@ -20,9 +20,23 @@ Docker container.
   status is "Proposed" is not binding yet: do not implement it until it
   is accepted.
 
-**Status: planning phase.** The repository holds plans only. `Makefile`,
-`scripts/`, `ocicl.csv` and `CHANGELOG.md` are described below as they
-must be once the first implementation phase creates them.
+**Status: planning phase, with spikes.** The repository holds plans, the
+build toolchain, and spikes. `.plans/spike-plan.org` is approved and
+governs both:
+
+- The toolchain (`Makefile`, `scripts/`, `ocicl.csv`, the Guix files and
+  the test-support system) is product work. It follows every rule in this
+  file.
+- A spike lives in `spikes/<name>/`, answers one written question, and
+  ends in `spikes/<name>/RESULT.org`. Spike code is exempt from the
+  test-first rule and from nothing else. Never copy spike code into the
+  product, and never make anything outside `spikes/` depend on it.
+- No service, library or application code is written until its phase
+  begins. `CHANGELOG.md` is created with the first release.
+- The state models, the verification plan and the accepted decision
+  records are frozen against review-and-fix rounds. Record a defect in
+  `.plans/characterization/failure-ledger.org`; change the text only when
+  a spike result or a decision requires it.
 
 ## Project guidelines
 

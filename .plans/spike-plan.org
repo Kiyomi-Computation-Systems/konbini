@@ -1,0 +1,249 @@
+#+title: Spike Plan
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-20
+#+startup: overview
+
+* Status
+
+Approved on 2026-12-20. =AGENTS.md= and =phase-00-characterization.org= were
+amended the same day to permit the toolchain and spikes.
+
+The freeze below takes effect once the plan changes in progress on the
+approval date are committed.
+
+* Purpose
+
+Four reviews of the plans each found blockers, and each round of fixes added
+mechanism that the next review faulted. Review of prose has stopped
+converging. Several rules also rest on facts about SBCL and its libraries that
+were read from source and never run.
+
+A spike is a small, disposable program that answers one question with
+evidence. This plan says which questions to answer by running code, in what
+order, and under what rules, so the plans can be corrected from results
+instead of from argument.
+
+* What a spike is
+
+- It answers one written question. The question names the plan text that
+  depends on the answer.
+- It lives in =spikes/<name>/=. Nothing outside =spikes/= depends on it.
+- It has a time box. When the box ends, the result is written with what is
+  known, even if the answer is "not determined".
+- It ends in a result file, =spikes/<name>/RESULT.org=: the question, what
+  was run, what was observed, and which plan text is confirmed or must
+  change.
+- Its code is never copied into the product. The product is written
+  test-first under AGENTS.md when its phase begins. A spike may be read; it
+  is not reused.
+- It is not Phase 1 and does not count toward any Phase 0 exit box except
+  where this plan says so.
+- A spike's code is exempt from the test-first rule, because its purpose is
+  to learn, not to ship. It is not exempt from the rule on secrets, from the
+  dependency list in AGENTS.md, or from the rule against calling =sbcl=
+  directly.
+- A result that contradicts an accepted record is reported and stops that
+  spike. The record is amended by decision, not by the spike.
+
+* Freeze
+
+When this plan is approved, the state models, the verification plan and the
+accepted records are frozen against further review-and-fix rounds. A defect
+found after the freeze is added to =characterization/failure-ledger.org= with
+the spike or phase that will settle it. Text changes only when a spike result
+or a decision requires it.
+
+* Prerequisite: the toolchain
+
+Nothing in this repository can compile Lisp today. The toolchain comes first.
+It is the part of Phase 1 that has no application code.
+
+- =manifest.scm= and =channels.scm= pinning SBCL and the native libraries
+  (SQLite, =libargon2=), and =scripts/guix-env=, modelled on the sibling
+  project =techo.tui=.
+- =scripts/sbcl-sealed.sh= with the sealed source registry (ADR 0002).
+- =make ocicl=, =ocicl.csv= with the agreed libraries pinned by digest, and
+  =make deps=.
+- A =Makefile= with =help=, =doctor=, =deps=, =check-guix= and a target that
+  runs one spike: =make spike NAME=...=.
+- Parachute and the project-local property harness in a test-support system.
+
+Done when: on a clean checkout, =scripts/guix-env make doctor= passes and a
+one-line Parachute test runs through =scripts/sbcl-sealed.sh=.
+
+This work is kept. It is not a spike and is written to the product's
+standard.
+
+* Spikes
+
+In order. Each lists its question, why it matters, what done looks like, and
+its time box.
+
+** 1. Platform facts
+
+Question: do SBCL, Hunchentoot, SQLite and =libargon2= behave as ADR 0005,
+ADR 0007 and ADR 0015 assume?
+
+Why first: every other rule sits on these. One wrong fact costs more than any
+review finding so far.
+
+Observe and record, in the container, on amd64 and arm64:
+
+- Hunchentoot 1.3.1 built with =:hunchentoot-no-ssl=: the thread and accept
+  limits, persistent connections off, and whether unequal read and write
+  timeouts are refused (ADR 0015).
+- Shutdown on SIGTERM: what Clack's stop does to in-flight requests, and
+  whether the bounded drain of ADR 0007 can be built on it.
+- A thread blocked in a SQLite call and one blocked in Argon2: can either be
+  interrupted, and what happens if it is (ADR 0007 says neither can be).
+- SQLite through =cl-sqlite=: WAL, the pragmas of ADR 0005, =BEGIN IMMEDIATE=
+  under contention, the busy timeout, and one writer with several readers.
+- An advisory lock on a file through SBCL's POSIX support: taken, refused to
+  a second process, released when the holder is killed with =SIGKILL=, and
+  the same across two containers sharing a volume (ADR 0005).
+- A standalone binary with =libargon2= and SQLite through CFFI, started in
+  the final image as a non-root user.
+- Jzon: reading and writing decimals exactly, as ADR 0013's coordinates need.
+- Argon2id cost at the ADR 0012 parameters, as time and memory per hash, with
+  two at once. This sets the real bound on sign-in load.
+
+Done when: each item is marked confirmed, refuted or not determined, with the
+command and output.
+
+Time box: 3 days.
+
+** 2. Transition-table checker
+
+Question: are the transition tables complete and unambiguous, as the models
+claim?
+
+Why: about half of all review findings were a state and event with no row,
+or two rows that match. A program finds these exactly.
+
+Build: a reader for the org transition tables of the four models and ADR
+0007, and a check that every listed state and event pair matches exactly one
+row where guards are disjoint by construction, with a report of every pair it
+cannot decide. This is layer 0 of the verification plan, in a first form.
+
+Done when: the checker runs on all five sources and its report is filed.
+Every hole it finds goes to the failure ledger, not straight into the models.
+
+Time box: 3 days.
+
+Unlike the others, this spike is a candidate to be rebuilt as product
+tooling. The spike version is still not reused.
+
+** 3. Lease decisions
+
+Question: can the leased-work rule of ADR 0007 be written as pure functions
+that every listed consumer can use, as ADR 0018 claims?
+
+Why: this rule was revised in every review.
+
+Build: the decision functions (claim, completion, failure, expiry recovery,
+drain release, the isolation rule for an item that ended the process) over
+plain values, with property tests: no item is retried without bound; a
+lowered limit leaves no item stuck; a clean shutdown never spends an attempt;
+an item that ends the process every time becomes terminal within a computed
+number of restarts; an innocent item leased beside it does not.
+
+Then write each consumer's table as a caller: Akaibu refresh, Shimbun fetch,
+Shimbun retention, Koseki deletion. A consumer that cannot be written without
+changing the functions is the finding.
+
+Done when: the properties pass or a counterexample is filed, and the four
+callers exist or the misfit is described.
+
+Time box: 4 days.
+
+** 4. Deletion fence and reconciliation
+
+Question: does the fence, with receipts and startup reconciliation, keep
+deleted data deleted across crashes and restores?
+
+Build: Koseki's tombstone table and two toy participants, each with its own
+SQLite file. A driver that runs deletion, crashes at every step boundary,
+restores any one database from any earlier point, drops a participant from
+the "build", and then starts again. After every sequence it checks: no row
+of a tombstoned subject survives a completed start; no live account loses
+data; every operation reaches a final state.
+
+Done when: the driver has run every sequence up to a stated length, and each
+violation is filed with its sequence.
+
+Time box: 5 days.
+
+** 5. Scheduler simulation
+
+Question: with the keys of ADR 0017, how many feeds can the Shimbun scheduler
+keep current, and do leases stay valid under a healthy worker?
+
+Build: the tick, wake, claim, apply, retention and orphan-collection loop
+against a fake clock and simulated fetch times. No network, no database
+beyond what the loop needs. Vary subscriptions, fetch time, failures and key
+values.
+
+Done when: a table of capacity and lease margin against the keys is filed,
+with the key ranges under which a healthy fetch is ever charged a failure.
+
+Time box: 3 days.
+
+** 6. Request stages
+
+Question: can one function fix the order of the request stages for every
+operation, with the service owning its transaction (ADR 0018, ADR 0001)?
+
+Build: the stage function and three fake operations chosen to be awkward:
+one with a revision check, one with two transactions and an outside call
+between them, and one unauthenticated. For each adjacent pair of stages, one
+request that tells their order apart.
+
+Done when: the three operations are written against the function or the
+misfit is described.
+
+Time box: 2 days.
+
+* Not spiked
+
+- *Import rehearsals.* They are Phase 0 work and need the predecessor
+  databases, which only the owner can supply.
+- *The Tenki cache and breaker.* One consumer, already enumerated by hand,
+  and cheap to test when Tenki is built.
+- *Login throttling.* Its open question is the hash cost, which spike 1
+  measures.
+- *OpenAPI composition, CI and release.* No finding questions them.
+
+* In parallel
+
+- Audit the Phase 0 exit checklist against the 80 characterization files. Six
+  of 28 boxes are checked, and several unchecked boxes look answered by
+  accepted records. The audit marks each box done, open, or blocked on data.
+- Run the import rehearsals when the predecessor databases are available.
+
+* After the spikes
+
+Each result is read against the plans. A confirmed rule stays. A refuted rule
+is put to the owner with the result and a proposed amendment. When all six
+results are filed and the amendments decided, the Phase 0 exit gate is
+reviewed with the audit, and Phase 1 planning starts from the first failing
+contract, as the Phase 0 plan requires.
+
+* Changes made for this plan
+
+- =AGENTS.md= said the repository holds plans only. Its status now permits
+  the toolchain and =spikes/= under this plan and states the freeze.
+- =phase-00-characterization.org= said no application scaffolding is created
+  to claim Phase 0 progress and that Phase 1 may begin only after the exit
+  gate. It now says the toolchain and spikes are neither.
+
+* Risks
+
+- *A spike becomes the product.* The no-copy rule and the separate directory
+  are the guard. The toolchain is the one exception and is written to
+  standard.
+- *Spikes test what is easy.* Each question above names the plan text at
+  risk; a spike that drifts from its question is stopped at its time box.
+- *The freeze hides real defects.* They go to the failure ledger with an
+  owner, so they are deferred, not lost.
+- *Time boxes slip.* The total is 20 working days plus the toolchain. A spike
+  that needs more is reported at its box, not extended silently.
