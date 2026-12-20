@@ -19,7 +19,7 @@ WARNING: System definition file #P"/home/kishu/src/kcs-konbini/ocicl/cl-fad-0.7.
    clack:stop returned after (seconds): 0.500003d0
    handlers still running when it returned: 1
    a new connection after stop: :REFUSED
-   the request in flight (status, seconds): ("HTTP/1.1 200 OK" 3.1)
+   the request in flight (status, seconds): ("HTTP/1.1 200 OK" 3.0)
 VERDICT clack: stop does not wait for a request in flight | confirmed | stop returned first; the handler thread ran on and its reply arrived, because the process lived
 VERDICT clack: after stop the listener refuses new connections | confirmed | 
 
@@ -28,7 +28,7 @@ VERDICT clack: after stop the listener refuses new connections | confirmed |
    EXIT-STATUS: 0
    SECONDS-FROM-SIGNAL-TO-EXIT: 0.0
    CHILD: ("child: listening, mode default"
-           "Unhandled SB-THREAD:JOIN-THREAD-ERROR in thread #<error printing a SB-THREAD:THREAD: #<PRINT-NOT-READABLE {12028B8393}>>: Joining thread failed: thread #<THREAD tid=84 \"hunchentoot-listener-127.0.0.1:58849\" ABORTED {120163E743}> did not return normally."
+           "Unhandled SB-THREAD:JOIN-THREAD-ERROR in thread #<error printing a SB-THREAD:THREAD: #<PRINT-NOT-READABLE {12028A0FF3}>>: Joining thread failed: thread #<THREAD tid=88 \"hunchentoot-listener-127.0.0.1:60821\" ABORTED {1201612933}> did not return normally."
            "unhandled condition in --disable-debugger mode, quitting")
 VERDICT sbcl: without a handler of our own, SIGTERM lets a request in flight finish | refuted | the connection was closed without a reply; exit status 0 after 0.0 s
 
@@ -45,9 +45,9 @@ VERDICT drain: a request in flight completes after SIGTERM and the process exits
 VERDICT drain: the library refuses new requests while draining | refuted | the listener is up until clack:stop, so the application's own admission gate must refuse them (ADR 0007)
 
 == SIGTERM with a drain: 10-second request in flight, 2-second deadline
-   IN-FLIGHT: (:CLOSED-WITHOUT-REPLY 3.1)
+   IN-FLIGHT: (:CLOSED-WITHOUT-REPLY 3.0)
    EXIT-STATUS: 3
-   SECONDS-FROM-SIGNAL-TO-EXIT: 2.6
+   SECONDS-FROM-SIGNAL-TO-EXIT: 2.5
    CHILD: ("child: listening, mode drain"
            "child: SIGTERM handler ran in thread \"main thread\"; 1 handler in flight"
            "child: drain deadline passed after 2.01 s; 1 still in flight"

@@ -27,11 +27,11 @@ VERDICT hunchentoot: builds and serves without OpenSSL under :hunchentoot-no-ssl
    Clack's default address: (CLACK.HANDLER.HUNCHENTOOT::PORT 5000)
 
 == Thread limit 4, accept limit 6: ten requests of 2 seconds at once
-[2026-12-20 17:58:11 [WARNING]] Can't handle a new request, too many request threads already
-[2026-12-20 17:58:11 [WARNING]] Can't handle a new request, too many request threads already
-[2026-12-20 17:58:11 [WARNING]] Can't handle a new request, too many request threads already
-[2026-12-20 17:58:11 [WARNING]] Can't handle a new request, too many request threads already
-[2026-12-20 17:58:11 [WARNING]] Can't handle a new request, too many request threads already
+[2026-12-20 19:38:36 [WARNING]] Can't handle a new request, too many request threads already
+[2026-12-20 19:38:36 [WARNING]] Can't handle a new request, too many request threads already
+[2026-12-20 19:38:36 [WARNING]] Can't handle a new request, too many request threads already
+[2026-12-20 19:38:36 [WARNING]] Can't handle a new request, too many request threads already
+[2026-12-20 19:38:36 [WARNING]] Can't handle a new request, too many request threads already
    Hunchentoot worker threads alive half a second in: 5
    request 1 (status, tenths of a second): ("HTTP/1.1 200 OK" 20)
    request 2 (status, tenths of a second): ("HTTP/1.1 200 OK" 20)
@@ -53,7 +53,7 @@ VERDICT hunchentoot: builds and serves without OpenSSL under :hunchentoot-no-ssl
    a refused request's full reply: "HTTP/1.1 503 Service Unavailable
 Content-Length: 290
 
-<html><head><title>503 Service Unavailable</title></head><body><h1>Service Unavailable</h1>An error has occurred<p><hr><address><a href='http://weitz.de/hunchentoot/'>Hunchentoot 1.3.1</a> <a href='http://www.sbcl.org/'>(SBCL 2.6.4)</a> at 127.0.0.1 (port 39465)</address></p></body></html>"
+<html><head><title>503 Service Unavailable</title></head><body><h1>Service Unavailable</h1>An error has occurred<p><hr><address><a href='http://weitz.de/hunchentoot/'>Hunchentoot 1.3.1</a> <a href='http://www.sbcl.org/'>(SBCL 2.6.4)</a> at 127.0.0.1 (port 37919)</address></p></body></html>"
 VERDICT hunchentoot: no more than max-thread-count handlers run at once | confirmed | 
 VERDICT hunchentoot: a connection over the thread limit and under the accept limit waits and is served | confirmed | 5 of 10 answered 200, the last after two handler times
 VERDICT hunchentoot: an accept limit of N lets N connections be open at once | refuted | limit 6 admitted 5: the test is accept-count >= limit after counting the new connection, so N-1 are admitted and N-1-threads wait
@@ -71,21 +71,21 @@ VERDICT hunchentoot: a connection beyond the accept limit gets a bare 503, not a
 VERDICT hunchentoot: with :persistent-connections-p nil a second request on the connection is not served | confirmed | Clack passes the option through; with it on, both requests are served
 
 == Connection timeout
-   a connection that sends nothing is closed after (seconds), timeout set to 2: 2.011008d0
+   a connection that sends nothing is closed after (seconds), timeout set to 2: 2.010008d0
 VERDICT hunchentoot: a silent connection is closed at the connection timeout | confirmed | set through hunchentoot:*default-connection-timeout* before clackup; Clack has no argument
    a request sent in four pieces 1.5 s apart (status, seconds): ("HTTP/1.1 200 OK"
-                                                                 6.002021d0)
+                                                                 6.001024d0)
 VERDICT hunchentoot: the timeout bounds one wait for bytes, not the whole request | confirmed | 
 
 == Unequal read and write timeouts
    child listening: T
-   a request to it (status, seconds): (:CLOSED-WITHOUT-REPLY 0.008d0)
+   a request to it (status, seconds): (:CLOSED-WITHOUT-REPLY 0.007d0)
    child output, first 12 lines: ("WARNING: System definition file #P\"/home/kishu/src/kcs-konbini/ocicl/cl-fad-0.7.6/cl-fad.asd\" contains definition for system \"cl-fad-test\". Please only define \"cl-fad\" and secondary systems with a name starting with \"cl-fad/\" (e.g. \"cl-fad/test\") in that file."
-                                  "child: started #<EASY-ACCEPTOR (host 127.0.0.1, port 60303)> without an error"
-                                  "Unhandled HUNCHENTOOT:PARAMETER-ERROR in thread #<SB-THREAD:THREAD tid=68 \"hunchentoot-listener-127.0.0.1:60303\" RUNNING"
+                                  "child: started #<EASY-ACCEPTOR (host 127.0.0.1, port 33329)> without an error"
+                                  "Unhandled HUNCHENTOOT:PARAMETER-ERROR in thread #<SB-THREAD:THREAD tid=71 \"hunchentoot-listener-127.0.0.1:33329\" RUNNING"
                                   "                                                   {12057646D3}>:"
                                   "  Read and write timeouts for socket must be equal."
-                                  "Backtrace for: #<SB-THREAD:THREAD tid=68 \"hunchentoot-listener-127.0.0.1:60303\" RUNNING {12057646D3}>"
+                                  "Backtrace for: #<SB-THREAD:THREAD tid=71 \"hunchentoot-listener-127.0.0.1:33329\" RUNNING {12057646D3}>"
                                   "0: (SB-DEBUG::DEBUGGER-DISABLED-HOOK #<HUNCHENTOOT:PARAMETER-ERROR \"Read and write timeouts for socket must be equal.\" {1205A48083}> #<unused argument> :QUIT T)"
                                   "1: (SB-DEBUG::RUN-HOOK *INVOKE-DEBUGGER-HOOK* #<HUNCHENTOOT:PARAMETER-ERROR \"Read and write timeouts for socket must be equal.\" {1205A48083}>)"
                                   "2: (INVOKE-DEBUGGER #<HUNCHENTOOT:PARAMETER-ERROR \"Read and write timeouts for socket must be equal.\" {1205A48083}>)"

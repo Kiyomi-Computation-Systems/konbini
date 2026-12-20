@@ -35,8 +35,8 @@ VERDICT sbcl: a connection is still usable after its thread was terminated insid
 
 == Argon2: the same hash, with an interruption that only records the time
    flag at 0.5 s: (:INTERRUPTED-AT 0.5 :INTERRUPTION-RAN-AT 0.5 :THREAD-ENDED
-                   (:RETURNED 2.3) :VALUE :A-PHC-STRING)
-VERDICT sbcl: an interruption sent to a thread in an Argon2 hash runs only when the hash returns | refuted | the interruption ran 0.5 s in; the hash still ended 2.3 s in
+                   (:RETURNED 2.2) :VALUE :A-PHC-STRING)
+VERDICT sbcl: an interruption sent to a thread in an Argon2 hash runs only when the hash returns | refuted | the interruption ran 0.5 s in; the hash still ended 2.2 s in
 
 == Argon2: the same hash, with the thread terminated
    terminate-thread at 0.5 s: (:INTERRUPTED-AT 0.5 :INTERRUPTION-RAN-AT NIL
