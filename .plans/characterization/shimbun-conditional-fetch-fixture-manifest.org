@@ -23,14 +23,14 @@ parse result rather than duplicating parser content.
 | SHB-FETCH-02 | =conditional_304= | No parser/upsert activity; validators and article revision remain stable. |
 | SHB-FETCH-03 | =permanent_relative= and =temporary_chain= | Only an all-permanent chain rewrites the source URL after accepted content. |
 | SHB-FETCH-04 | =downgrade_refused= and =redirect_limit= | Unsafe or excessive redirects create no extra unsafe request or mutation. |
-| SHB-FETCH-05 | =permanent_target_conflict= | Target collision does not merge, rename, or apply response state. |
+| SHB-FETCH-05 | =permanent_target_conflict= | Target collision does not merge, rename, or apply response state. The moving source keeps its URL, validators, and articles and takes one ordinary failure: its failure count rises by one, the backoff applies, and its last-observation class is =redirect-refused= (SRC-07 with SRC-03). The target is unchanged. |
 | SHB-FETCH-06 | =eligibility_lost_during_fetch= | Response is discarded when the final enabled subscription disappears. |
 | SHB-FETCH-07 | =accepted_200= and =invalid_200= | Validator replacement follows accepted content only. |
 
 * Checksum and review
 
 Expected fixture checksum:
-=c94e6ddb5a8266508ddc05393811342d570f863f8e6233f480c082a02f48ca27=.
+=fbf4c992527c8dd59fbf807f364a930c73193d0eb5a3f93efad51a05038d5a91=.
 
 Content review and the watched-failure observation remain pending until an
 executable target transport and transaction harness exist.

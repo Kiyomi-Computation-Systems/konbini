@@ -20,9 +20,9 @@ objects is a package-global owner or is shared with another service instance.
 This contract governs construction, preflight, start, partial-start cleanup,
 worker initial readiness, drain, stop, and reconstruction. It does not select
 the request-pool checkout bound, public health response, metadata-job state
-machine, fetch transport policy, or restart budget. Those remain respectively
-AK-15, ADR 0007, the metadata-fetch work-state contract, the fetch-safety
-contract, and the service worker declaration.
+machine, or fetch transport policy. Those remain respectively AK-15, ADR
+0007, the metadata-fetch work-state contract, and the fetch-safety contract.
+The worker declaration is stated here, in "Worker declaration".
 
 The service receives validated configuration and explicit imperative
 dependencies: a pool factory, a bootstrap-connection factory, factories for
@@ -42,7 +42,7 @@ typed report or signals a stable lifecycle condition.
 | =preflight-akaibu-service= | Runs on a constructed service and enters =:preflighting=. Uses a temporary bootstrap connection only for bounded, non-mutating store availability, migration-history, and local-configuration checks; it closes that connection before returning. |
 | =start-akaibu-service= | Valid only after a passed preflight. Acquires Akaibu runtime resources in the stated order and returns =:running= only after the metadata fetcher reports healthy idle or healthy running. |
 | =akaibu-service-health= | Returns an instance-local safe observation from current state and bounded local checks; it neither starts work nor calls an external provider. |
-| =drain-akaibu-service= | Refuses new service work, prevents a new metadata claim, and requests cooperative cancellation from every owned worker. |
+| =drain-akaibu-service= | Refuses new service work, keeps the metadata-claim gate closed (it closed when the application entered =:draining=), and requests cooperative cancellation from every owned worker. |
 | =stop-akaibu-service= | Stops and releases the instance's resources by the remaining deadline. It is idempotent and valid after a partial start. |
 
 The service uses ADR 0007's service transition table, SVC-01 through SVC-17,
@@ -70,8 +70,8 @@ value exists there.
 | SVC-05 start completes | =:starting= | =:running= | The metadata fetcher reported healthy idle (empty queue) or healthy running. |
 | SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check or acquisition failed, or the fetcher's initial report is a safe failure observation. Release recorded handles in reverse order. |
 | SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
-| SVC-08 failure | =:running= | =:running= | Fetcher crash, stall, or exhausted restart budget, or a failed pool or store check, changes only the health observation. |
-| SVC-09 =drain-service= | =:running= | =:draining= | Close the work-admission and metadata-claim gates, request cancellation, inhibit replacement. |
+| SVC-08 failure | =:running= | =:running= | Fetcher crash, stall, or exhausted restart budget, or a failed pool or store check, changes only the health observation. A fetcher cancelled for a stall keeps its leases ("Worker declaration"). |
+| SVC-09 =drain-service= | =:running= | =:draining= | Close the work-admission gate, close the metadata-claim gate if it is still open, request cancellation, inhibit replacement. |
 | SVC-10 =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | unchanged | No effect. |
 | SVC-11 =stop-service= | =:running=, =:draining= | =:stopping= | Stop the supervisor, join the fetcher to the deadline, then release in reverse order. |
 | SVC-12 =stop-service= | =:constructed=, =:preflighting=, =:failed= | =:stopping= | Release any handle still recorded. |
@@ -126,9 +126,12 @@ process or an earlier worker generation is therefore recovered without a
 restart. Each lease records the process generation that took it (ADR 0007
 "Process generation"), which the service receives at construction. Recovering
 an expired lease taken by an earlier process generation spends no attempt and
-is due at once (MR-12); this is the recovery after a restart. Recovering one
-taken by the current process generation spends the attempt and backs off
-(MR-06, or MR-08 at the attempt limit). The state model owns both transitions.
+is due at once (MR-12) while the operation's =process-recoveries= is below
+=application.worker.max-free-recoveries= (ADR 0007); this is the usual
+recovery after a restart. At or above that value, and for a lease taken by
+the current process generation, recovery spends the attempt and backs off
+(MR-06, or MR-08 at or above the attempt limit). The state model owns these
+transitions.
 
 Deletion reconciliation (ADR 0007 "Deletion reconciliation at startup") runs
 before =start-akaibu-service= is called. The application runs it through the
@@ -144,6 +147,44 @@ replacement uses a new cancellation cell and cannot make an older generation
 resume. A service's health observation must identify component kinds and safe
 states without returning service names, URLs, database paths, subjects, raw
 conditions, or another service's observations.
+
+* Worker declaration
+
+The Akaibu service descriptor declares one worker, the metadata fetcher, to
+the supervisor (ADR 0007):
+
+| Item | Declared value |
+|------+----------------|
+| Readiness | Readiness-critical. |
+| Heartbeat | Recorded on every loop iteration, idle iterations included. An iteration that finds nothing due still records one. |
+| Stall threshold | =akaibu.metadata.lease-seconds= (ADR 0016; default 120). The fetcher is stalled when its last heartbeat is older than this. |
+| Restart budget | ADR 0007's one rule for every worker: at most =application.worker.restart-max= restarts (default 5, range 1 through 100) within =application.worker.restart-window-seconds= (default 600, range 60 through 86400). Akaibu declares no budget of its own. |
+| Cancellation wait | =application.worker.cancel-wait-ms= (ADR 0007). |
+| Durable work | Metadata refresh leases; recovery is MR-06, MR-08, and MR-12 of the state model. |
+
+The stall threshold must exceed the fetcher's longest uninterruptible step.
+It does: one iteration is bounded by the work bound, the fetch deadline plus
+30 seconds, and configuration validation rejects a lease that is not greater
+than the work bound (state model, "Lease and retry policy").
+
+*Claim gate.* The fetcher's claim gate closes at once when the application
+enters =:draining= (APP-09 in ADR 0007), in every service and before any
+service drains. No refresh is leased after that. =drain-akaibu-service=
+finds the gate closed; it closes the gate itself only when the service is
+drained on its own, as in a partial start or a test.
+
+*Stall cancellation.* When the supervisor finds the fetcher stalled outside
+a drain, it requests cancellation and waits (ADR 0007). The cancelled
+fetcher exits still holding its leases. It applies no shutdown release:
+MR-09 belongs to drain only. Each lease expires and recovery by the next
+fetcher generation charges it as an expiry of the current process generation
+(MR-06, or MR-08 at or above the attempt limit), so the attempt stays spent.
+
+*Budget exhausted outside =:running=.* The fetcher is readiness-critical, so
+ADR 0007's application rows apply: an exhausted restart budget while the
+application is =:starting= is a startup failure, and while it is =:draining=
+or =:stopping= it is recorded and makes the exit status nonzero without
+changing the state.
 
 * Partial start, drain, and stop
 
@@ -166,15 +207,17 @@ records
 complete release or only safe resource kinds and reason codes; it never
 pretends a live worker or connection was closed.
 
-Drain first closes the service's work-admission and metadata-claim gates, then
-requests cancellation and inhibits worker replacement. A fetch that drain
-cancels returns =interrupted=. Before it exits, the fetcher applies the
-shutdown release (MR-09) on its dedicated connection: the operation returns to
-=retry=, due at once, and the stopped fetch uses up no attempt. The fetcher
-exits only after that commit or its failure. If the process ends before MR-09
-commits, the lease expires and MR-12 recovers it at the next start,
-again without using up an attempt, because an earlier process generation took
-the lease. Drain never cancels the client-visible refresh operation itself: it
+The metadata-claim gate is already closed when the service drains: it closed
+when the application entered =:draining= ("Worker declaration"). Drain
+closes the service's work-admission gate, closes the claim gate if it is
+still open, then requests cancellation and inhibits worker replacement. A
+fetch that drain cancels returns =interrupted=. Before it exits, the fetcher
+applies the shutdown release (MR-09) on its dedicated connection: the
+operation returns to =retry=, due at once, and the stopped fetch uses up no
+attempt. The fetcher exits only after that commit or its failure. If the
+process ends before MR-09 commits, the lease expires and recovery handles it
+at the next start as a lease of an earlier process generation: MR-12, again
+without using up an attempt, while free recoveries remain. Drain never cancels the client-visible refresh operation itself: it
 stays nonterminal and finishes after the next start.
 Stop stops the supervisor,
 then waits only to the supplied remaining deadline for worker exit. It must not
@@ -209,6 +252,11 @@ socket.
 | AKB-SVC-07 | Lifecycle integration | A reconstructed service is a fresh value with a new instance ID, pool, cancellation cell, worker generation, supervisor, and worker connection; stopped or failed values cannot restart. |
 | AKB-SVC-08 | Lifecycle integration | A start whose fetcher first reports a safe failure observation ends =:failed=: cancellation, supervisor stop, worker join, dedicated-connection close, then cache and pool close, each once. |
 | AKB-SVC-09 | Lifecycle state | Every state reported by the fixture is the ADR 0007 state for that step: =:constructed= after construction, =:preflighting= after a passed preflight, =:failed= after a failed preflight or start, and start is rejected unless preflight passed. |
+| AKB-SVC-10 | Lifecycle integration | The fetcher records a heartbeat on an idle iteration and is reported stalled only when its last heartbeat is older than =akaibu.metadata.lease-seconds=. A fetcher cancelled for a stall outside a drain exits with its lease held and applies no release. |
+| AKB-SVC-11 | Lifecycle integration | Once the application has entered =:draining=, the fetcher claims nothing, also before =drain-akaibu-service= is called. |
+
+AKB-SVC-10 and AKB-SVC-11 use the harness's fake clock and fake supervisor;
+the fixture has no case for them.
 
 The target harness uses deterministic fake factories that record acquisition,
 close, cancellation, join, and initial-report events. It must assert both sides

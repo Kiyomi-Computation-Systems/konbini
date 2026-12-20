@@ -343,7 +343,7 @@ deletion-pending and refuses DEL-08.
 | Field | Value |
 |-------+-------|
 | Status | Pending: target test harness does not yet exist. |
-| Contract IDs | AKB-SVC-03, AKB-SVC-06 |
+| Contract IDs | AKB-SVC-03, AKB-SVC-06. These are rows of =akaibu-service-lifecycle-contract.org=, not ADR 0007's service transitions SVC-03 and SVC-06. |
 | Claimed invariant | Each Akaibu service owns independent fetcher/supervisor, cancellation, worker connection, and close path; stopping A cannot affect B. |
 | Intentional defect | Retain one package-global fetcher or supervisor slot that each successful start overwrites. |
 | Negative fixture | =akaibu-service-lifecycle-v1=: start =akaibu-a=, start =akaibu-b=, then drain and stop =akaibu-a= twice. |

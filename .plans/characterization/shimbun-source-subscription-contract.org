@@ -73,31 +73,44 @@ Names below are conceptual, not final generic-function or HTTP spellings.
 #+begin_example
 subscribe-source(subject, normalized-url, visibility, display-name, organization)
   -> created-subscription | existing-subscription | validation-failed
-   | subscription-limit-reached | idempotency-key-reused | subject-deleted
+   | category-not-found | subscription-limit-reached
+   | idempotency-key-reused | subject-deleted
 read-subscription(subject, subscription-id)
   -> subscription | absent
-update-subscription(subject, subscription-id, expected-revision,
+update-subscription(subject, subscription-id, expected-etag,
                     display-name?, enabled?, organization?)
   -> updated | unchanged | validation-failed | absent
-   | revision-precondition-failed | subject-deleted
-unsubscribe-source(subject, subscription-id, expected-revision)
+   | category-not-found | revision-precondition-failed | subject-deleted
+unsubscribe-source(subject, subscription-id, expected-etag)
   -> removed | absent | revision-precondition-failed
    | subject-deleted
 #+end_example
 
 =absent= is this contract's local name for the model's
 =subscription-not-found=. =validation-failed= covers a rejected source request
-and an invalid member. =idempotency-key-reused= is the ADR 0003 conflict of
-the public create adapter.
+and an invalid member. =category-not-found= is a category link that names a
+category the subject does not own; it is not distinguishable from one that
+does not exist, the adapter maps it to =404=, and nothing is written.
+=idempotency-key-reused= is the ADR 0003 conflict of the public create
+adapter.
 
-Every mutating operation, the three above, checks first, as the first step of
-its transaction and before it looks up any subscription or source row, that
-no deletion receipt exists for the subject (the deletion fence, SD-03 in the state model). If one exists the
-result is =subject-deleted= and nothing is written; the adapter maps it to
-=401 unauthorized=. No mutation is exempt: an update that would change
-nothing (SUB-04) and a create that would return an existing subscription
-(SUB-08) are refused too, and =subject-deleted= takes precedence over
-=absent= and over a revision mismatch.
+=expected-etag= is the subscription's strong ETag as the client last read
+it. ADR 0017 derives that ETag from three values: the subscription revision,
+and the source's =feed_url= and =fetch_status=. A command carries the whole
+ETag, never a bare revision, because two of the three values change without
+a revision advance.
+
+Every mutating operation, the three above, checks directly after
+authentication that no deletion receipt exists for the subject (the deletion
+fence, SD-03 in the state model). The check comes before validation, before
+the ETag precondition, before the idempotency gate, and before any
+subscription or source row is looked up, and the write transaction makes it
+again as its first step. If a receipt exists the result is =subject-deleted=
+and nothing is written; the adapter maps it to =401 unauthorized=. No
+mutation is exempt: an update that would change nothing (SUB-04) and a
+create that would return an existing subscription (SUB-08) are refused too,
+and =subject-deleted= takes precedence over =validation-failed=, =absent=, a
+missing or stale ETag, and =idempotency-key-reused=.
 
 =subscribe-source= chooses only the natural key selected by the requested
 visibility. It creates/selects the source and creates/selects the subject's
@@ -137,11 +150,26 @@ subject's own nonterminal manual fetch operations for it, with reason
 subscribe to the source. Their operations and the shared fetch work are not
 affected.
 
-Update compares the expected revision inside the write transaction. An
-effective replacement advances the subscription revision exactly once. A
-semantic no-op succeeds without a write or revision advance after its expected
-revision matches. Two writes presenting one expected revision have at most one
-effective success.
+Update compares the expected ETag inside the write transaction with the ETag
+of the current revision, =feed_url=, and =fetch_status=. An effective
+replacement advances the subscription revision exactly once. A semantic no-op
+succeeds without a write or revision advance after its expected ETag matches.
+Two writes presenting one expected ETag have at most one effective success.
+
+The ETag a client holds goes stale in three ways, and each makes its next
+write =revision-precondition-failed=:
+
+- a write to the subscription itself advances the revision (SUB-03, SUB-05,
+  SUB-06, SUB-07);
+- another write of the same subject changes the subscription's
+  representation and advances its revision: an organization tag rename,
+  merge, or delete that changes its tags (SUB-10), or a category create,
+  replacement, or deletion, or an OPML import, that changes its category
+  links (SUB-11);
+- the source changes =feed_url= (an accepted permanent move, SRC-06) or
+  =fetch_status= (deactivation or reactivation, SRC-04, SRC-08). The
+  revision does not advance, because the source never writes a subscription,
+  but the ETag changes.
 
 =unsubscribe-source= removes the caller's subscription and its organization and
 category links atomically. It also cancels the caller's own nonterminal manual
@@ -162,8 +190,8 @@ that some subject has starred, then deletes the source, its fetch state and
 work, and its unstarred articles. The starred articles stay readable to their
 starrers as retained history.
 
-Removal compares the expected revision in the same transaction, advances it
-once, and leaves a terminal non-visible tombstone for that subscription ID. A
+Removal compares the expected ETag in the same transaction, advances the
+revision once, and leaves a terminal non-visible tombstone for that subscription ID. A
 later subscription by the same subject to the retained source receives a new
 UUIDv7 and revision =1=; it does not resurrect the removed relation.
 
@@ -187,11 +215,14 @@ credential, article body, network response, scheduler, or source-derived tag.
 | SHB-SRC-04 | Repository | Updating A's subscription changes only A's display/organization/enabled values; source state and B's subscription remain byte-for-byte unchanged. |
 | SHB-SRC-05 | Repository | Removing A's shared subscription preserves B's subscription and source eligibility; removing B's last enabled subscription makes the source ineligible without a synchronous source/content purge. |
 | SHB-SRC-06 | Repository | Two concurrent shared subscriptions create/select one source and one subscription per subject; the same-subject replay has one subscription. |
-| SHB-SRC-07 | Repository | Matching-revision update/no-op/removal follow SUB-03 through SUB-07; two effective writes with one revision yield at most one success, and resubscription after removal gets a new ID. |
+| SHB-SRC-07 | Repository | Matching-ETag update/no-op/removal follow SUB-03 through SUB-07; two effective writes with one ETag yield at most one success, and resubscription after removal gets a new ID. |
 | SHB-SRC-08 | Repository | At the subscription limit a create returns =subscription-limit-reached= and writes nothing; two concurrent creates at one below the limit yield one success; an existing subscription is still returned at the limit. |
 | SHB-SRC-09 | Repository | When A disables or removes its subscription to a source B also subscribes to, A's nonterminal manual operations become =cancelled= with the matching reason, and B's operation and the shared work are unchanged. |
-| SHB-SRC-10 | Repository | After the subject's deletion receipt exists, create, update, and removal return =subject-deleted= and write nothing. This includes a no-op update, a create for an existing subscription, and a request that names a missing subscription or a stale revision: the receipt is checked before any row lookup. |
+| SHB-SRC-10 | Repository | After the subject's deletion receipt exists, create, update, and removal return =subject-deleted= and write nothing. This includes a no-op update, a create for an existing subscription, an invalid request, and a request that names a missing subscription or carries a stale or missing ETag: the receipt is checked before validation, the precondition, and any row lookup. |
 | SHB-SRC-11 | Repository | A source with no live subscription is marked orphaned; a resubscription clears the mark; collection after the orphan period keeps only starred articles, in retained form. |
+| SHB-SRC-12 | Repository | After the source's =feed_url= or =fetch_status= changes, a write that presents the ETag read before the change returns =revision-precondition-failed= although the subscription revision is unchanged; a write with the ETag read after it succeeds. |
+| SHB-SRC-13 | Repository | A tag rename or delete that changes the subscription's tags, and a category write that changes its category links, each advance its revision once (SUB-10, SUB-11); a subscription write with the earlier ETag then returns =revision-precondition-failed=. A tag or category write that does not touch the subscription leaves its revision unchanged. |
+| SHB-SRC-14 | Repository | A create or update that names a category of another subject returns =category-not-found=, the same result as for a random category identifier, and writes nothing. |
 
 The fixture test database uses target migrations and fake source-state values.
 It must not open, change, or derive a predecessor database. The foreign-result
@@ -210,8 +241,9 @@ restored passing commands once a target harness exists.
 Acceptance requires private same-URL isolation, explicit shared-source reuse,
 same-subject replay, concurrent shared creation, source/subscription update
 separation, foreign absence equivalence, last-enabled-unsubscribe eligibility,
-revision-guarded no-op/update/removal, terminal-ID resubscription, the
-subscription limit, per-subject operation cancellation, the deletion fence,
+ETag-guarded no-op/update/removal, the precondition after a source change
+and after a tag or category write, foreign-category refusal, terminal-ID
+resubscription, the subscription limit, per-subject operation cancellation, the deletion fence,
 orphan marking and collection, and credential-bearing URL rejection. The intentional subject-less private lookup
 must be observed failing before this contract is considered complete.
 

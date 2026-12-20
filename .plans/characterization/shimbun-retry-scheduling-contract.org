@@ -64,6 +64,13 @@ The failure count, health, eligibility, and probe time are unchanged. The
 process generation is the identifier the application chooses at each start
 (ADR 0007); each lease records it.
 
+The second of these is free only a bounded number of times. Each work item
+counts its consecutive recoveries from an earlier process generation in
+=process-recoveries=. Once that count has reached
+=application.worker.max-free-recoveries= (ADR 0007; default 2), an expired
+lease of an earlier process is planned exactly as the =lease-expired= row
+above (FW-04 or FW-12). A fetch that drain releases never changes the count.
+
 The table above is for an =active= source. For a source deactivated by the
 failure threshold, the fetch is a probe:
 
@@ -150,7 +157,7 @@ response, URL, account, credential, database, or real scheduler.
 | SHB-RETRY-07 | Pure | =redirect-target-conflict= is planned exactly as a transport failure: it increments the count once, backs off, and deactivates at the threshold; its last-observation class is =redirect-refused=. |
 | SHB-RETRY-08 | Pure and scheduler seam | A source deactivated by the threshold is probed once per probe interval; a successful probe reactivates it with zero failures; a failed probe only moves the next probe; a source deactivated by 410 is never selected. |
 | SHB-RETRY-09 | Pure and scheduler seam | An expired fetch lease that the current process generation took increments the failure count exactly once and schedules the same backoff as a transport failure; the expiry that reaches the threshold deactivates the source; an expired probe lease only moves the next probe. |
-| SHB-RETRY-10 | Scheduler seam | An expired lease that an earlier process generation took, and a drain release, change no failure count, health, eligibility, or probe time, and leave the work =pending= and due at once. |
+| SHB-RETRY-10 | Scheduler seam | An expired lease that an earlier process generation took, and a drain release, change no failure count, health, eligibility, or probe time, and leave the work =pending= and due at once. An earlier process's lease whose work has used =application.worker.max-free-recoveries= free recoveries is planned as =lease-expired= instead. |
 
 Use a fake clock and a pure header parser. The scheduler seam records selected
 source IDs and plans; it must not use wall time or a predecessor worker thread.

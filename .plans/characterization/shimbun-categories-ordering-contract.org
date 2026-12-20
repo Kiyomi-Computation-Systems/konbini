@@ -10,14 +10,17 @@ subject boundary in ADR 0006, optimistic mutation rules in ADR 0003, and TP1
 organization tags in ADR 0010. It does not define OPML interchange (SH-10) or
 article filtering (SH-09).
 
-Every mutating operation in this contract checks first, as the first step of
-its transaction and before it looks up any row, that no deletion receipt
-exists for the request subject (the
-deletion fence, SD-03 in =shimbun-feed-state-model.org=). If one exists the
-result is =subject-deleted=, mapped to =401 unauthorized=, and nothing is
-written. No mutation is exempt, including one that would change nothing, and
-=subject-deleted= takes precedence over an absent resource and a stale
-revision. A create that takes an =Idempotency-Key= also has the outcomes
+Every mutating operation in this contract checks first, directly after
+authentication, that no deletion receipt exists for the request subject (the
+deletion fence, SD-03 in =shimbun-feed-state-model.org=). The check comes
+before validation, the =If-Match= precondition, the idempotency gate, and
+any row lookup, and the write transaction repeats it as its first step. If a
+receipt exists the result is =subject-deleted=, mapped to =401
+unauthorized=, and nothing is written. No mutation is exempt, including one
+that would change nothing, and =subject-deleted= takes precedence over every
+other outcome. A category write that changes a subscription's category
+links advances that subscription's revision in the same transaction
+(SUB-11). A create that takes an =Idempotency-Key= also has the outcomes
 =validation-failed= and =idempotency-key-reused=; a stale =If-Match= is
 =revision-precondition-failed=; a write that changes nothing is =unchanged=.
 

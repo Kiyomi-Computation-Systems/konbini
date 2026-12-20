@@ -29,12 +29,13 @@ subject's own disabled or removed subscription (for read, unread, and star),
 and an archived article the subject has not starred. An operation never asks
 whether a different subject has state for the article.
 
-Each action checks first, as the first step of its transaction and before it
-looks up any article or state row, that no deletion receipt exists for the
-subject. If one exists the result is
+Each action checks first, directly after authentication, that no deletion
+receipt exists for the subject. The check comes before validation and before
+any article or state row is looked up, and the write transaction repeats it
+as its first step. If one exists the result is
 =subject-deleted=, mapped to =401 unauthorized=, and nothing is written. No
 action is exempt, including a repeat that would change nothing, and
-=subject-deleted= takes precedence over =absent=.
+=subject-deleted= takes precedence over =validation-failed= and =absent=.
 
 * Individual transitions and idempotence
 

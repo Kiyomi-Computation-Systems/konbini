@@ -21,6 +21,10 @@ runs one Argon2id verification, a dummy one when the login name is unknown or
 has no password (ADR 0012); session and API-token lookup have no Koseki
 budget; an expired session that is observed is revoked (ADR 0012).
 
+Amended on 2026-12-20: the two authentication budgets key an IPv6 client
+differently. The budget per login name and client uses the /64 prefix; the
+budget per client uses the /48 prefix (ADR 0014).
+
 * Decision
 
 Koseki is the only target component that authenticates external credentials and
@@ -56,7 +60,8 @@ periodic changes. It stores an Argon2id PHC string using a unique 16-byte-or-mor
 salt and the baseline parameters =m=65536= KiB, =t=3=, =p=4=, and a 32-byte tag.
 Password verification is rate-limited by a Koseki-owned authentication budget
 (keyed by login name with client address, and by client address; an IPv6
-address counts by its /64 prefix; the budget's memory is bounded; ADR 0014)
+address counts by its /64 prefix in the first budget and by its /48 prefix in
+the second; the budget's memory is bounded; ADR 0014)
 and does not take a service database lease. A sign-in for an unknown login
 name, or for an account with no password, still runs one Argon2id
 verification, against a dummy hash, so its timing does not reveal whether the

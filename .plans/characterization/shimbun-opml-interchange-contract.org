@@ -51,6 +51,18 @@ lowest position wins. When none matches, a category is created after the
 subject's last position. Two category outlines with the same normalized name
 in one document select the same category.
 
+An import can change the category links of a matched subscription (ADR 0017).
+When a matched subscription's outline sits under a category that the
+subscription is not yet in, the import adds that link in the import
+transaction. This is SUB-11 of =shimbun-feed-state-model.org=: the
+subscription keeps its state, its =category_ids= change, and its revision
+advances once, so its ETag changes and a writer that holds the older ETag
+gets =revision-precondition-failed=. A matched subscription that is already
+in the outline's category is not changed and its revision does not advance.
+The import removes no category link: a subscription stays in every category
+it was in before. Importing the subject's own export therefore changes no
+subscription.
+
 An import that would take the subject past the subscription or category limit
 writes nothing and returns the matching limit outcome. An import for a subject
 whose deletion receipt exists returns =subject-deleted= and writes nothing.

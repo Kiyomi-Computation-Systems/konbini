@@ -381,7 +381,16 @@
         "outcome": "redirect-target-conflict",
         "parser_invocations": 1,
         "upsert_count": 0,
-        "mover_state_unchanged": true,
+        "mover": {
+          "normalized_source_url": "https://private.example.test/old.xml",
+          "validator_unchanged": true,
+          "article_state_unchanged": true,
+          "plan_class": "failure",
+          "failure_count_delta": 1,
+          "backoff_applied": true,
+          "last_observation_class": "redirect-refused",
+          "source_version_after": 8
+        },
         "target_state_unchanged": true
       }
     },

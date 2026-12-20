@@ -24,6 +24,22 @@ prefix-keyed authentication budget, audit events on credential issuance and
 rotation, and the session-only rule for an API-token principal acting on its
 own subject. Receipts are unique per subject.
 
+Revised on 2026-12-20: a snapshotted participant that the running build does
+not contain is recorded =not-in-build= and no longer blocks a deletion
+(DEL-05 changed meaning; DEL-10 now holds the exhausted-retries case); free
+recoveries of a deletion lease from an earlier process generation are
+bounded, and the one case that still spends no attempt is stated as an
+exception (DEL-07); the deletion worker's claim gate closes and its lease is
+released when the application starts to drain, and a worker cancelled for a
+stall keeps its lease; both workers have a heartbeat and a stall threshold;
+an API-token principal cannot change the state of its own subject or remove
+its own =admin= permission; session rotation keeps the issue time; the
+per-client authentication budget keys an IPv6 client by its /48 prefix;
+"at least one active administrator" is no longer stated as a durable
+invariant; the deletion fence is checked directly after authentication; and
+reconciliation reports data of subjects Koseki does not know (REC-05), which
+the operator command =purge-unknown-subjects= removes.
+
 ADR 0004 remains authoritative for credential forms, password policy, sessions,
 API tokens, CSRF, permissions, and request-context content. ADR 0012 selects the
 account, credential, verifier-key, and deletion lifecycles composed here. ADR
@@ -89,15 +105,20 @@ the same review. Code shape alone cannot silently change the lifecycle.
 - *Session-only operation*: an operation whose guard requires a session
   principal. An API-token principal gets =forbidden= (=403 forbidden=). The
   session-only transitions are SES-03, SES-04 and TOK-04 by the owner, TOK-01,
-  TOK-03, PWD-07, KAC-07, KAC-09, and PST-01. Three more are session-only
+  TOK-03, PWD-07, KAC-07, KAC-09, and PST-01. Five more are session-only
   when the target is the principal's /own/ subject: a KAC-03 that changes the
-  login name, and SES-04 and TOK-04 through an administration route. A leaked
-  API token that holds =admin= therefore cannot lock its owner out.
+  login name, a KAC-03 that removes =admin=, KAC-05, and SES-04 and TOK-04
+  through an administration route. A leaked API token that holds =admin=
+  therefore cannot lock its owner out. It can still act on /other/ subjects:
+  it can change their profile and permissions, disable them, and revoke
+  their sessions and API tokens, within the last-administrator guard.
 - *Effective*: a session, API token, or setup token is effective when it is
   active (not revoked, not consumed) and not expired at the controlled =now=.
 - *Last administrator*: the only account that is =active= and holds =admin=.
 - *Participant*: a capability whose service owns subject data and must purge it
   before a deletion finalizes. Identifiers: =archives=, =reader=, =weather=.
+- *Settled*: a snapshotted participant of a deletion operation is settled
+  when it is acknowledged or recorded =not-in-build=.
 - *Receipt*: the durable row a participant writes in its purge transaction. It
   holds the subject ID and the ID of the deletion operation that purged it,
   and nothing else. A participant database holds at most one receipt per
@@ -174,6 +195,21 @@ the only such account, and the transition disables it, deletes it, or removes
 KAC-11 does not apply the guard. It records a deletion that already happened
 in a participant database, and refusing it would keep a purged subject alive.
 
+The guard is a rule about these four transitions. It is not a durable
+invariant of the database. A Koseki database can hold accounts and no active
+administrator: KAC-11 can re-admit the deletion of the last administrator, a
+restored database can hold only tombstones, and a database in which
+=create-admin= has not yet run holds no account at all. The recovery in every
+case is =create-admin= (ADR 0014), which works on any migrated Koseki
+database.
+
+Every application start checks for this. After reconciliation has finished,
+so that a KAC-11 of the same start is seen, the application asks Koseki
+whether it holds at least one account in any state, =deleted= included, and
+no =active= account that holds =admin=. If so it logs one warning event,
+=no_active_admin=, and continues to start. The event holds no subject ID. An
+empty database logs nothing.
+
 The count of active administrators is read inside the same write transaction
 that applies the transition. Koseki write transactions are serialized (ADR
 0005), so two transitions cannot both pass the guard against the same count.
@@ -211,8 +247,10 @@ that applies the transition. Koseki write transactions are serialized (ADR
   field (an owner may change only =display_name=); the replacement is
   semantically different; a new login claim succeeds; the last-administrator
   guard passes when the change removes =admin=. A change of the login name of
-  the principal's own subject requires a session principal; an API-token
-  principal gets =forbidden=.
+  the principal's own subject, and a change that removes =admin= from the
+  principal's own subject, each require a session principal; an API-token
+  principal gets =forbidden=. This check comes before the last-administrator
+  guard, so the API-token principal gets =forbidden= and never =last-admin=.
 - Effects: retain active/disabled state, replace governed fields atomically,
   release any old login claim, advance revision once, and append one audit event.
 - Permission rule: existing API-token grants are not expanded; effective token
@@ -231,7 +269,10 @@ that applies the transition. Koseki write transactions are serialized (ADR
 *** KAC-05: disable
 
 - Guard: administrator; matching expected revision on an active account; the
-  last-administrator guard passes.
+  last-administrator guard passes. When the target is the principal's own
+  subject the principal must be a session principal; an API-token principal
+  gets =forbidden=, before the revision and the last-administrator guard are
+  read.
 - Effects: become disabled, advance revision once, apply SES-05, TOK-05, and
   PST-04, and append one disable audit event in the same transaction.
 - Forbidden effects: retain password hash and login claim; create no deletion
@@ -240,6 +281,8 @@ that applies the transition. Koseki write transactions are serialized (ADR
 *** KAC-06: re-enable
 
 - Guard: administrator and matching expected revision on a disabled account.
+  The target is never the principal's own subject: a disabled account has no
+  effective bearer (invariant 2), so no own-subject rule is needed here.
 - Effects: become active, advance revision once, and append one audit event.
 - Forbidden effects: do not un-revoke a session, API token, or setup token,
   restore permission membership removed by another operation, or issue a bearer.
@@ -258,8 +301,9 @@ that applies the transition. Koseki write transactions are serialized (ADR
 
 *** KAC-08: finalize deletion
 
-- Guard: the current DEL-08 lease is valid and every snapshotted participant has
-  a durable acknowledgement.
+- Guard: the current DEL-08 lease is valid and every snapshotted participant
+  is settled: each one that the running build contains has a durable
+  acknowledgement, and each other one is recorded =not-in-build= (DEL-05).
 - Effects: become deleted; remove login, profile, and permission data; apply
   PWD-06, PST-05, SES-09, and TOK-09; delete the subject's Koseki idempotency
   records (whatever their age); release the login claim; retain the minimal tombstone (subject ID,
@@ -281,7 +325,8 @@ new subject ID and revision 1.
   application port supplied a validated participant snapshot.
 - Effects: exactly those of KAC-07.
 - Failure: a wrong current password returns =current-password-rejected=, counts
-  against the authentication budget, and changes nothing else.
+  one failure in both authentication budgets (PWD-05), and changes nothing
+  else.
 - No replay: the request takes no =Idempotency-Key=, because its body holds a
   password. A retry after success carries a revoked session and gets
   =authentication-failed=.
@@ -315,14 +360,18 @@ after the window, applies KAC-10. No ordering creates a second operation.
 
 *** KAC-12: record a tombstone for an unknown subject with a receipt
 
-- Guard: reconciliation (REC-02) found a receipt whose subject ID names no
-  account and no tombstone in Koseki.
-- Effects: insert a tombstone holding the subject ID, the receipt's deletion
-  operation ID, and =now= as completion time, and append one safe audit event,
-  in one transaction. No account row, login claim, credential, or deletion
-  operation is created.
-- Repeat: a second receipt for that subject finds the tombstone and does
-  nothing.
+- Guard: the subject ID names no account and no tombstone in Koseki; and
+  either reconciliation (REC-02) found a receipt for it, or the operator
+  command =purge-unknown-subjects= found that a participant database holds
+  data for it (see "Data of subjects Koseki does not know").
+- Effects: insert a tombstone holding the subject ID, a deletion operation
+  ID, and =now= as completion time, and append one safe audit event, in one
+  transaction. From REC-02 the operation ID is the receipt's. From
+  =purge-unknown-subjects= there is no receipt, so the command supplies a new
+  UUIDv7 that names no deletion-operation row. No account row, login claim,
+  credential, or deletion operation is created.
+- Repeat: a second receipt, or a second run of the command, finds the
+  tombstone and does nothing.
 
 * Password credential machine
 
@@ -380,8 +429,10 @@ machine records only an accepted PHC string and an internal credential version.
 
 - Guard: login name unknown, password absent, mismatch, policy rejection,
   stale candidate, or non-active account.
-- Effects: change no account, password, session, token, or permission state;
-  the authentication budget and sanitized audit state may change.
+- Effects: change no account, password, session, token, or permission state.
+  Count one failure in each of the two authentication budgets: the (login
+  name, client) budget and the per-client budget (see "Authentication
+  budget"). Sanitized audit state may change.
 - Timing: at sign-in, every one of these guards is reached only after one
   Argon2id verification. For an unknown login name or an absent password the
   verification runs against the dummy PHC string (see "Password verification
@@ -459,8 +510,9 @@ requiring a write. Only a keyed verifier is stored.
 - Guard: token absent, bad verifier, unaccepted key, expired, consumed, or
   revoked; account not active; or password rejected by policy.
 - Effects: no token, password, or account state changes. A policy rejection
-  leaves the token active. Only the per-client authentication budget and
-  audit state may change. Every token failure has the same external outcome.
+  leaves the token active. A token failure counts one failure in the
+  per-client authentication budget; a policy rejection counts none. Audit
+  state may change. Every token failure has the same external outcome.
 
 *** PST-04: supersede or account revocation
 
@@ -487,7 +539,9 @@ requiring a write. Only a keyed verifier is stored.
 * Browser-session machine
 
 The persisted state is active or revoked. A session row stores its issue time
-and its last-used time. It stores no expiry time.
+and its last-used time. It stores no expiry time. The issue time is the time
+of the sign-in that started the session: rotation (SES-03) copies it to the
+replacement, so it is not always the time the row was created.
 
 ** Session effectiveness
 
@@ -513,8 +567,13 @@ therefore extend only a session that expired, unobserved, after the last
 maintenance run before the restart that changed the value. That window is at
 most one maintenance interval (=koseki.maintenance.interval-hours=).
 
-=last-used-at= starts equal to =issued-at=. The cookie's =Max-Age= is only a
-hint to the browser; the server-side rule above decides.
+At sign-in (SES-01) =last-used-at= starts equal to =issued-at=. At rotation
+(SES-03) the new session takes the =issued-at= of the session it replaces
+and a =last-used-at= of =now=. Rotation therefore never renews the absolute
+lifetime: however often a session is rotated, the chain ends
+=absolute-ttl= after the sign-in. Only a new sign-in starts a new absolute
+lifetime. The cookie's =Max-Age= is only a hint to the browser; the
+server-side rule above decides.
 
 ** Session transition inventory
 
@@ -539,8 +598,9 @@ hint to the browser; the server-side rule above decides.
 - Effects: create one session UUIDv7 with current key generation, verifier,
   issue time, last-used time equal to the issue time, and safe metadata;
   append one safe session-issued audit event; return the raw cookie value once
-  after commit. A successful sign-in also clears the budget count of its
-  (login name, client address) key.
+  after commit. A successful sign-in also clears the count of its entry in
+  the (login name, client) budget. It does not change the per-client
+  budget.
 - Failure cleanup: rollback persists no verifier and exposes no raw value.
 - No replay: sign-in is unauthenticated. It takes no =Idempotency-Key= and
   Koseki stores no digest of the request, which would be a digest of a
@@ -566,7 +626,12 @@ hint to the browser; the server-side rule above decides.
 - Guard: session principal; the session is effective and the account active.
 - Effects: create one new current-generation session, revoke the old session,
   and append one safe session-rotated audit event, in one transaction; return
-  the new raw value once.
+  the new raw value once. The new session has a new UUIDv7 and a new
+  verifier. Its issue time is copied from the old session and its last-used
+  time is =now=.
+- Forbidden effects: do not set the issue time to =now=. The new session is
+  never effective later than the old one could have been under the absolute
+  lifetime.
 - No replay: the request takes no =Idempotency-Key=. Authentication runs before
   any idempotency gate, and a retry carries the old, now revoked, session, so
   it gets =authentication-failed=. If the response was lost, the new session
@@ -818,9 +883,10 @@ tokens that block a retirement can be found and revoked.
 * Account-deletion work machine
 
 One deletion-pending account has exactly one durable deletion operation. The
-operation snapshots stable capability participant IDs and tracks, for each, an
-acknowledgement and a failure count. It has no cancel or terminal-failed
-transition.
+operation snapshots stable capability participant IDs and tracks, for each, a
+status (unacknowledged, acknowledged, or =not-in-build=) and a failure count.
+It also holds one =process-recoveries= count (see DEL-07). It has no cancel
+or terminal-failed transition.
 
 The diagram lists every edge of the inventory:
 
@@ -829,8 +895,9 @@ absent  --DEL-01--------------------------> pending
 pending --DEL-02--------------------------> leased
 retry   --DEL-02--------------------------> leased
 leased  --DEL-03 (acknowledge, renew)-----> leased
+leased  --DEL-05 (record not-in-build)----> leased
 leased  --DEL-04 / DEL-07 / DEL-09--------> retry
-leased  --DEL-05 / DEL-07 (exhausted)-----> blocked
+leased  --DEL-10 / DEL-07 (exhausted)-----> blocked
 blocked --DEL-06--------------------------> pending
 leased  --DEL-08--------------------------> completed   (terminal)
 #+end_example
@@ -842,6 +909,16 @@ The participant set is fixed by the build, not by runtime enablement (ADR
 subject data is a required participant: =archives= (Akaibu), =reader=
 (Shimbun), =weather= (Tenki). A compiled-in but disabled service still
 participates. A capability that is not compiled in is not a participant.
+
+An operation that an earlier build admitted can still name such a capability
+in its snapshot. That participant does not block the deletion (ADR 0002, ADR
+0012). The worker records it =not-in-build= (DEL-05) and goes on, and the
+operation finalizes once every participant that the build does contain has
+acknowledged. If the capability is compiled in again while the operation is
+still pending, the next claim (DEL-02) sets the participant back to
+unacknowledged and the worker calls it. If it is compiled in again after the
+operation finalized, startup reconciliation purges the subject from its
+database (REC-03).
 
 ** Deletion worker and policy
 
@@ -858,9 +935,39 @@ database connection, never a request-pool connection.
 
 - The worker wakes on admission (DEL-01), on resumption (DEL-06), and at the
   earliest next-eligible time or lease expiry. At each wake it first applies
-  DEL-07 to expired leases, then claims due work.
-- Under one lease the worker calls the unacknowledged participants one at a
-  time, in ascending participant-ID order.
+  DEL-07 to expired leases, then claims due work. While its claim gate is
+  closed it does neither.
+- Claim gate: the gate opens when the application publishes =:running= (ADR
+  0007, APP-04) and closes when the application enters =:draining= (APP-09).
+  It closes at that moment, together with the claim gate of every other
+  worker in every service and before any service drains (ADR 0007). No
+  deletion work is leased after that.
+- Drain: at the same moment the worker makes no further participant call and
+  releases its lease (DEL-09), before any participant service drains. A call
+  already in flight cannot be interrupted; when it returns, the worker
+  records its result under the usual token check and then applies DEL-09.
+  The worker does not wait for anything else, and drain does not wait for the
+  worker (ADR 0007).
+- A participant port call made while the participant's service has started
+  to drain or has stopped is a programming error, not a retryable failure
+  (ADR 0007). The gate and the release above prevent it. The deletion-only
+  opening of a disabled participant is not such a call: that service is
+  never started.
+- Heartbeat and stall: the worker records a heartbeat on every loop
+  iteration, idle iterations included, and after every participant call. An
+  idle wait never lasts longer than the participant-call deadline, so an idle
+  worker stays inside its threshold. Its stall threshold, declared in the
+  Koseki service descriptor, is =koseki.deletion.lease-seconds=. That is
+  longer than the worker's longest step between two heartbeats, one
+  participant call, whose deadline is half the lease.
+- Stall cancel: a worker that the supervisor cancels because it stalled,
+  outside drain, exits still holding its lease (ADR 0007). It releases
+  nothing and DEL-09 does not apply. The lease expires and DEL-07 recovers it
+  as a lease of the current generation, which spends an attempt (case 3 or
+  4).
+- Under one lease the worker handles the unsettled participants one at a
+  time, in ascending participant-ID order. For each, the application's port
+  either reaches the participant or answers =not-in-build= (DEL-05).
 - Each participant call has a deadline of half the lease duration, and DEL-03
   renews the lease. The validation rule is: the lease must be greater than
   the participant-call deadline. It holds for every value in the range.
@@ -874,6 +981,19 @@ database connection, never a request-pool connection.
   =retry-base-seconds * 2^(n-1)=, capped at 3600 seconds.
 - A participant's failure count is the number of failures since the last
   resumption. DEL-06 sets it to zero; the total attempt count is kept.
+- =process-recoveries= is the number of consecutive recoveries of the
+  operation's lease from an earlier process generation. The application
+  declares its limit, =application.worker.max-free-recoveries= (integer,
+  default 2, range 0 through 10; ADR 0007, ADR 0009), which is the same for
+  every leased work item in every service. Every completion that the live
+  lease holder reports sets the count to zero: an acknowledgement (DEL-03),
+  a scheduled retry (DEL-04), a block (DEL-10), and finalization (DEL-08).
+  The drain release (DEL-09) leaves it unchanged: a clean shutdown is not a
+  recovery. DEL-05 and DEL-06 leave it unchanged too.
+- If the worker exhausts its restart budget (ADR 0007:
+  =application.worker.restart-max= restarts within
+  =application.worker.restart-window-seconds=), Koseki is =degraded= and
+  nothing exits. Pending deletions wait; account access stays denied.
 
 ** Deletion transition inventory
 
@@ -883,11 +1003,12 @@ database connection, never a request-pool connection.
 | DEL-02 | worker claim | pending or retry | leased |
 | DEL-03 | participant acknowledged | leased | leased |
 | DEL-04 | retryable participant failure | leased | retry |
-| DEL-05 | operator-action failure or retries exhausted | leased | blocked |
+| DEL-05 | participant not in the running build | leased | leased |
 | DEL-06 | resume after intervention | blocked | pending |
 | DEL-07 | recover expired lease | leased | retry, or blocked when exhausted |
 | DEL-08 | finalize all acknowledgements | leased | completed |
-| DEL-09 | bounded drain release | leased | retry |
+| DEL-09 | drain release | leased | retry |
+| DEL-10 | retries exhausted | leased | blocked |
 
 ** Deletion transition rules
 
@@ -896,12 +1017,12 @@ database connection, never a request-pool connection.
 - Guard: KAC-07, KAC-09, or KAC-11 guards hold and no deletion operation
   exists for the subject.
 - Effects: create pending work, due immediately, with subject ID, participant
-  snapshot, empty acknowledgement set, zero counts, safe timestamps, and no
-  participant secret.
+  snapshot, every participant unacknowledged, zero failure counts, zero
+  =process-recoveries=, safe timestamps, and no participant secret.
 
 *** DEL-02: worker claim
 
-- Guard: the worker's claim gate is open, which it is only once the
+- Guard: the worker's claim gate is open, which it is only while the
   application is =:running= (ADR 0007); operation due (pending, or retry with
   next-eligible time at or before =now=); account deletion-pending;
   conditional claim succeeds.
@@ -910,8 +1031,11 @@ database connection, never a request-pool connection.
   current process generation. The total attempt count is information only; no
   guard reads it. Add to the
   snapshot any required participant of the running build that it lacks; a
-  snapshot gains participants and never loses one. The database transaction
-  ends before a participant call.
+  snapshot gains participants and never loses one. Set back to
+  unacknowledged every participant that is recorded =not-in-build= and that
+  the running build contains. The claim does not change
+  =process-recoveries=. The database transaction ends before a participant
+  call.
 
 *** DEL-03: participant acknowledged
 
@@ -921,14 +1045,15 @@ database connection, never a request-pool connection.
   =acknowledged-no-data=: the participant's database file is absent, so there
   was nothing to delete and no receipt was written. Koseki accepts both. Any
   other success without a receipt is refused and handled as a retryable
-  failure (DEL-04).
+  failure (DEL-04, or DEL-10 when exhausted).
 - Receipt operation: the receipt names the operation that purged the subject.
   After =purged= that is this operation. After =already-purged= it may be an
   earlier one (a replay, or a re-admitted deletion, KAC-11). Koseki accepts
   either; it requires only that the subject ID matches.
-- Effects: record that participant once with safe completion metadata and
-  renew the lease expiry to =now= plus the lease duration. Duplicate
-  acknowledgement is a no-op; it never advances another participant.
+- Effects: record that participant once with safe completion metadata,
+  renew the lease expiry to =now= plus the lease duration, and set
+  =process-recoveries= to zero. Duplicate acknowledgement is a no-op; it
+  never advances another participant.
 
 *** DEL-04: retryable participant failure
 
@@ -937,26 +1062,51 @@ database connection, never a request-pool connection.
   pending migration, invalid history, or a storage error); the participant's failure count after
   this failure is below =koseki.deletion.max-attempts=.
 - Effects: increment that participant's failure count, become retry with the
-  backoff next-eligible time and safe reason, and invalidate the token;
-  preserve all prior acknowledgements.
+  backoff next-eligible time and safe reason, set =process-recoveries= to
+  zero, and invalidate the token; preserve every acknowledgement and
+  =not-in-build= record.
 
-*** DEL-05: operator-action failure or retries exhausted
+*** DEL-05: participant not in the running build
 
-- Guard: lease token is current and unexpired; and either the failure cannot
-  safely progress without intervention (including a snapshotted participant
-  that the running build does not contain), or it is a retryable failure that
-  brings the participant's failure count to =koseki.deletion.max-attempts=.
-- Effects: become blocked with a safe reason, invalidate the token, and
-  preserve acknowledgements; the account remains deletion-pending and
-  inaccessible. The state and reason are visible in the administration
-  deletion-operations resource.
+- Guard: lease token is current and unexpired; the participant belongs to
+  the snapshot and is unacknowledged; the application's port answers
+  =not-in-build= for it, because the running build does not contain that
+  capability.
+- Effects: record the participant as =not-in-build= once, with a safe time.
+  Stay leased with the same token. Count no failure and leave
+  =process-recoveries= unchanged. The worker goes on to the next unsettled participant,
+  or to DEL-08 when none is left. A repeat for a participant that is already
+  recorded is a no-op.
+- The record does not block and is not a failure. It is visible, per
+  participant, in the administration deletion-operations resource.
+- The record is not permanent while the operation is pending: DEL-02 removes
+  it when a later build contains the capability again.
+
+*** DEL-10: retries exhausted
+
+- Guard: lease token is current and unexpired; safe retry classification, as
+  for DEL-04; the participant's failure count after this failure is at or
+  above =koseki.deletion.max-attempts=.
+- Effects: increment that participant's failure count, become blocked with a
+  safe reason, set =process-recoveries= to zero, and invalidate the token;
+  preserve every acknowledgement and =not-in-build= record. The account
+  remains deletion-pending and inaccessible. The state and reason are
+  visible in the administration deletion-operations resource.
+
+DEL-04 and DEL-10 together cover every retryable failure under a current
+lease: DEL-04 when the count after the failure is below the limit, DEL-10
+when it is at or above it. That stays true when
+=koseki.deletion.max-attempts= is lowered between two runs. =blocked= is
+reached only by exhausted attempts, through DEL-10 or DEL-07. No port result
+blocks an operation by itself.
 
 *** DEL-06: resume after intervention
 
 - Guard: an administrator requests resumption of a blocked operation; the
   idempotency gate permits it. The request takes an =Idempotency-Key=.
 - Effects: become pending, due immediately; set every participant's failure
-  count to zero; erase no total attempt count or acknowledgement.
+  count to zero; erase no total attempt count, acknowledgement, or
+  =not-in-build= record; leave =process-recoveries= unchanged.
 - An operation that is not blocked returns =operation-not-blocked= with no
   write.
 - Replay: an identical request with the same key inside the idempotency
@@ -966,40 +1116,80 @@ database connection, never a request-pool connection.
 
 *** DEL-07: recover expired lease
 
-- Guard: the stored lease expiry is at or before =now=; the conditional write
-  names the stored (expired) token; the account remains deletion-pending.
-- Effects, always: invalidate the token and preserve acknowledgements. Then
-  the first case that applies decides the rest:
-  1. Every snapshotted participant is acknowledged, or the snapshot is empty.
-     Become retry, due at once. Count no failure. Only DEL-08 was left.
-  2. The lease was taken by an earlier process generation. Become retry, due
-     at once. Count no failure: the process died or was stopped, and the
-     participant is not at fault.
-  3. The lease was taken by the current process generation. Count one failure
-     against the first unacknowledged participant in ID order. Become retry
-     with the backoff next-eligible time; or, when that count reaches
-     =koseki.deletion.max-attempts=, become blocked with the safe reason
-     =lease-expired=.
+- Guard: the worker's claim gate is open; the stored lease expiry is at or
+  before =now=; the conditional write names the stored (expired) token; the
+  account remains deletion-pending.
+- Effects, always: invalidate the token and preserve every acknowledgement
+  and =not-in-build= record. Then the first case that applies decides the
+  rest:
+  1. /Only finalization was left./ No participant is both unacknowledged and
+     contained in the running build (this includes an empty snapshot).
+     Become retry, due at once. Count no failure and leave
+     =process-recoveries= unchanged.
+  2. /Free recovery./ The lease was taken by an earlier process generation,
+     and =process-recoveries= is below
+     =application.worker.max-free-recoveries=. Become retry, due at once.
+     Count no failure, and add one to =process-recoveries=. The process died
+     or was stopped, and nothing is known against a participant.
+  3. /Spent attempt, below the limit./ Every other expiry: the lease was
+     taken by the current process generation, or by an earlier one with
+     =process-recoveries= at or above
+     =application.worker.max-free-recoveries=. Count one failure against the
+     first participant in ID order that is unacknowledged and that the
+     running build contains, and that count is then below
+     =koseki.deletion.max-attempts=. Become retry with the backoff
+     next-eligible time. =process-recoveries= is unchanged.
+  4. /Spent attempt, at the limit./ As case 3, but that count is then at or
+     above =koseki.deletion.max-attempts=. Become blocked with the safe
+     reason =lease-expired=.
+- Cases 3 and 4 are the rule of ADR 0007: an expiry in the current process
+  generation spends an attempt, and so does a recovery from an earlier
+  generation once the free recoveries are used up. A deletion lease is
+  recovered under case 2 at most =application.worker.max-free-recoveries=
+  times in a row; after that every recovery spends an attempt until the
+  lease holder reports a completion, and =koseki.deletion.max-attempts=
+  spent attempts block the operation.
+- Case 1 is the one exception to that rule, and it is deliberate (ADR 0012).
+  It applies in every generation and spends nothing, for these reasons.
+  Failure counts belong to participants, and none is left to charge. The
+  only step left is DEL-08, one Koseki transaction that calls no
+  participant, so a repeat does no work outside Koseki. And blocking would
+  not help: an administrator's resumption could do nothing but run DEL-08
+  again. Case 1 can repeat, but only once per lease duration (at least 60
+  seconds), and each repeat ends in one DEL-08 attempt. A worker that
+  crashes or stalls in that step is bounded by the restart budget of ADR
+  0007, not by this count.
 
 *** DEL-08: finalize all acknowledgements
 
-- Guard: lease token is current and unexpired; exact participant-set equality
-  between the snapshot and durable acknowledgement set.
+- Guard: lease token is current and unexpired; every snapshotted participant
+  is settled. That is: the participants that the running build contains are
+  exactly the acknowledged ones, and every other snapshotted participant is
+  recorded =not-in-build=. A snapshot in which every participant is
+  =not-in-build=, or an empty one, passes.
 - Effects: become completed atomically with KAC-08, which applies PWD-06,
   PST-05, SES-09, and TOK-09, deletes the subject's Koseki idempotency records,
   and appends the completion audit event.
 
-*** DEL-09: bounded drain release
+*** DEL-09: drain release
 
-- Guard: lease token is current and unexpired; Koseki shutdown owns the
-  current worker and can checkpoint safely before its deadline.
+- Guard: lease token is current and unexpired; the application has entered
+  =:draining= (APP-09), which closed the claim gate; the worker is not inside
+  a participant call.
 - Effects: become retry, due immediately, and invalidate the token. No failure
-  is counted. The worker's completion is =released=. If release cannot commit,
-  the lease expires for DEL-07 after restart, which is then case 2 and counts
-  no failure either. Deletion is never cancelled by drain.
+  is counted and =process-recoveries= is unchanged. The worker's completion
+  is =released=. Deletion is never cancelled by drain.
+- Timing: the release is made when drain starts, before any participant
+  service drains. It does not wait for a deadline and nothing waits for it
+  (ADR 0007).
+- If the release cannot commit, the lease stays. After restart DEL-07 finds
+  a lease of an earlier process generation: case 2 while free recoveries
+  remain, otherwise case 3 or 4 (or case 1 when only DEL-08 was left).
+- DEL-09 applies only in drain. A worker cancelled for a stall while the
+  application is =:running= keeps its lease, and DEL-07 recovers it.
 
-Completed is terminal. Every transition the lease holder makes out of leased
-(DEL-03, DEL-04, DEL-05, DEL-08, DEL-09) requires the token to be current and
+Completed is terminal. Every transition the lease holder makes while leased
+(DEL-03, DEL-04, DEL-05, DEL-08, DEL-09, DEL-10) requires the token to be current and
 unexpired. Any failure of that check is =stale-lease=: a late participant
 result or a worker completion with an old token, or with a current token that
 has expired but is not yet recovered, changes no acknowledgement, account, or
@@ -1015,21 +1205,39 @@ cancelled.
 
 Each participant purges in one transaction of its own database. That
 transaction removes the subject's data and writes the receipt. A participant
-database holds at most one receipt per subject. The port has four results
+database holds at most one receipt per subject. The purge has four results
 (ADR 0012), and every participant model has one transition for each:
 
 | Port result | When | Koseki sees | Koseki transition |
 |-------------+------+-------------+-------------------|
 | =purged= | The purge transaction removed the data and wrote the receipt | =acknowledged(receipt)= | DEL-03 |
 | =already-purged= | A receipt for the subject exists; nothing is deleted again; the stored receipt is returned unchanged | =acknowledged(receipt)= | DEL-03 |
-| retryable failure | Pending migration, invalid history, or a storage error; nothing is written | =retryable-failure(reason)= | DEL-04, or DEL-05 when exhausted |
+| retryable failure | Pending migration, invalid history, or a storage error; nothing is written | =retryable-failure(reason)= | DEL-04, or DEL-10 when exhausted |
 | =acknowledged-no-data= | The database file is absent; nothing is opened or created; no receipt is written | =acknowledged-no-data= | DEL-03 |
+
+A fifth answer does not come from a participant. When the snapshot names a
+participant that the running build does not contain, the application's port
+has nothing to call and answers =not-in-build= (DEL-05). No port result is an
+"operator-action failure": no answer blocks an operation by itself.
+
+Besides the purge and the receipt listing, each participant port has a third
+operation, =list-data-subjects= (descriptor key =:deletion-subjects=, ADR
+0002, ADR 0012). It returns the subject IDs that hold any row in that
+participant's database other than a deletion receipt. It and the receipt
+listing only read, and each can fail with a retryable failure. REC-05 and
+=purge-unknown-subjects= use it.
 
 The receipt is also the fence:
 
-- Every subject-scoped mutating request checks the receipt first, before any
-  row lookup, in the transaction that would write. A request that would be a
-  no-op write is checked the same way. No mutating operation is exempt.
+- In every participant service the fence is checked directly after
+  authentication and before validation, the precondition (=If-Match=: =428=
+  and =412=), the idempotency gate, and any row lookup (ADR 0012). A request
+  of a purged subject therefore always gets =subject-deleted=, never a
+  validation, precondition, idempotency, or not-found answer.
+- For a mutating request the check holds in the transaction that would
+  write, so a purge that commits while the request is in flight is seen. A
+  request that would be a no-op write is checked the same way. No mutating
+  operation is exempt.
 - Every worker transaction that writes a row owned by or attributed to a
   subject checks in that same transaction that no receipt exists for the
   subject.
@@ -1052,10 +1260,10 @@ Koseki's tombstones are the authority on which subjects are deleted; a receipt
 is a participant database's local proof and fence (ADR 0012). Reconciliation
 makes the two agree. The application runs it at every start, after Koseki has
 started and before any participant service starts (ADR 0007), and at the
-start of every operator command that writes subject data into a participant
-database. It covers every participant of the running build whose database
-file exists. A participant whose file is absent is skipped and nothing is
-created.
+start of every operator command that writes subject data. It is always the
+full pass: every participant of the running build whose database file
+exists, and every step below. No command runs it for one service only. A
+participant whose file is absent is skipped and nothing is created.
 
 | ID | Finding | Action |
 |----+---------+--------|
@@ -1063,35 +1271,89 @@ created.
 | REC-02 | A receipt whose subject Koseki has no account and no tombstone for | Apply KAC-12: Koseki writes a tombstone |
 | REC-03 | A Koseki tombstone with no receipt in this participant database | Run this participant's purge with the tombstone's subject ID and operation ID |
 | REC-04 | A deletion-pending operation that records this participant as acknowledged, with no receipt for the subject in its database | Run this participant's purge with that operation's ID; the recorded acknowledgement stays |
+| REC-05 | Data rows in this participant database for a subject that Koseki has no account and no tombstone for | Count the subjects. Change nothing |
 
 - Order: REC-01 and REC-02 finish for every participant before REC-03 and
   REC-04 start. A tombstone written by REC-02 is therefore purged from the
-  other participants in the same pass.
+  other participants in the same pass. REC-05 runs last, so it counts only
+  subjects that no earlier step dealt with.
 - A receipt whose subject is =deletion-pending= or =deleted= in Koseki needs
   no action. A deletion-pending operation with an unacknowledged participant
   needs none either: the deletion worker calls that participant.
 - REC-03 and REC-04 change no Koseki state. Their purge results are =purged=
   or =already-purged=. A retryable failure is a reconciliation failure.
+- A participant that an operation records as =not-in-build= needs no action
+  while the build lacks it; reconciliation covers only the running build. If
+  a later build contains it, DEL-02 handles a pending operation and REC-03 a
+  finalized one.
 - Every step is idempotent. A second pass over an unchanged set finds
-  nothing.
+  nothing to change. REC-05 reports the same counts again.
 - Failure: if any step cannot finish, the outcome is
   =reconciliation-failed(reason)=. At application start that is a startup
   failure with the safe reason =deletion_reconciliation_failed= (ADR 0007,
   APP-05), and no participant service starts. An operator
   command fails and writes no subject data.
-- Operator commands: after reconciliation, a command that writes subject data
-  asks Koseki whether its target subject is =active=. For any other state, or
-  an unknown subject, the outcome is =subject-not-active= and the command
-  writes nothing. =create-admin= writes no participant data and runs no
-  reconciliation. =restore= is covered by the reconciliation of the next
-  start (ADR 0005).
+- Operator commands (ADR 0012): the commands that write subject data are the
+  legacy imports, the Pinboard import, the Akaibu archive backfill, and
+  =purge-unknown-subjects=. Each takes the exclusive lock that =restore=
+  takes and does not run beside =serve=. A command that finds the lock held
+  fails at once with the reason =operator_lock_held= (ADR 0005); it does not
+  wait. Each runs the full
+  reconciliation pass before it writes.
+- After reconciliation an import asks Koseki whether its target subject is
+  =active=. For any other state, or an unknown subject, the outcome is
+  =subject-not-active= and the command writes nothing. The archive backfill
+  has no single target: it asks the same question for the subject of each
+  bookmark, and skips and counts each bookmark whose subject is not
+  =active=.
+- =create-admin= writes no participant data and runs no reconciliation.
+  =restore= is covered by the reconciliation of the next start (ADR 0005).
 
 The cases this closes: a participant database restored from a backup taken
 before a purge (REC-03, REC-04); a participant database file created after an
 =acknowledged-no-data= answer (REC-04 while the deletion is pending, REC-03
 after it finalized); a capability dropped from the build and added again
 (REC-03); and a Koseki database restored from a backup taken before a
-deletion (REC-01, REC-02).
+deletion, when a participant database still holds a receipt for the subject
+(REC-01, REC-02).
+
+*** Limits after restoring Koseki
+
+Reconciliation learns of a deletion that Koseki has lost only from a receipt.
+Two cases are outside it (ADR 0012, ADR 0005):
+
+- /No receipt is left./ If Koseki is restored from a backup taken before a
+  deletion, and no participant database of the running build holds a receipt
+  for that subject, the account comes back as the backup had it. That
+  happens when every participant answered =acknowledged-no-data=, was
+  recorded =not-in-build=, or was itself restored from before the purge.
+  This is a known limit. The operator procedure is: after restoring Koseki,
+  repeat the deletions made since the backup was taken.
+- /Koseki does not know the subject at all./ See the next section.
+
+*** Data of subjects Koseki does not know
+
+If Koseki is restored from a backup taken before an account was created, a
+participant database can hold rows for a subject that Koseki has neither an
+account nor a tombstone for, and no receipt. Reconciliation does not purge
+such data by itself: nothing proves that a deletion was asked for.
+
+- REC-05 finds it. For each participant the application calls
+  =list-data-subjects= and Koseki answers which of those subject IDs it does
+  not know. At application start the application logs one warning event,
+  =unknown_subject_data=, with the count of such subjects per participant
+  and no subject ID, and continues to start. A pass that finds none logs
+  nothing.
+- The operator command =purge-unknown-subjects= removes it. The command
+  takes the exclusive lock, does not run beside =serve=, and runs the full
+  reconciliation pass first. Then, for each unknown subject, it applies
+  KAC-12 with a new operation ID, and runs the purge of every participant of
+  the running build with that subject ID and operation ID, as REC-03 does.
+  Each purge writes a receipt.
+- The command is idempotent. If it stops part-way, the tombstones it wrote
+  stay, and the next reconciliation pass (REC-03) finishes their purges.
+- A subject that is known to Koseki in any state is never touched by the
+  command.
 
 * Audit event machine
 
@@ -1178,13 +1440,26 @@ connection and never borrows a request-pool connection.
 - Each run is bounded. It works in short transactions, each deleting a fixed
   bounded batch of rows, and it ends when nothing more is due or when drain is
   requested. It never holds the write lock across batches.
+- Heartbeat and stall: the worker records a heartbeat after every bounded
+  batch, and on every iteration of its wait between two runs. Its stall
+  threshold, declared in the Koseki service descriptor, is 300 seconds (ADR
+  0007). One batch is the longest step between two heartbeats and must stay
+  well inside the threshold.
+- Drain: the worker holds no lease, so drain has nothing to release. Its
+  gate closes when the application enters =:draining= (ADR 0007, APP-09): it
+  starts no further batch. Drain does not wait for the batch in progress.
+- A worker cancelled for a stall exits after the batch in progress, if that
+  batch ever returns. Committed batches stay; the replacement starts a new
+  run.
 - Cleanup removes only rows that can no longer authenticate, and SES-10 and
   TOK-10 revoke only rows that are already expired. A run changes no account
   state, makes no credential effective, and makes no identifier reusable.
 - An =error= in a run is recorded with a safe reason and the supervisor
-  restarts the worker under the restart budget. If the budget is exhausted,
-  Koseki stays =degraded= and nothing exits (ADR 0007). Rows then stay until
-  an operator restarts the process; nothing becomes usable again meanwhile.
+  restarts the worker under the restart budget of ADR 0007
+  (=application.worker.restart-max= restarts within
+  =application.worker.restart-window-seconds=). If the budget is exhausted,
+  Koseki stays =degraded= and nothing exits. Rows then stay until an operator
+  restarts the process; nothing becomes usable again meanwhile.
 
 * Imperative-shell boundaries
 
@@ -1202,8 +1477,10 @@ hold a password or setup token, so Koseki stores no digest of them.
 
 ** Authentication budget
 
-Failed password verifications are counted in two in-process budgets: one keyed
-by (login name, client key) and one keyed by client key. Failed setup-token
+Failed password verifications are counted in two in-process budgets. The
+/(login name, client) budget/ counts failures for one login name from one
+client. The /per-client budget/ counts failures from one client, whatever
+login name was sent; it is independent of the login name. Failed setup-token
 redemptions are counted only in the per-client budget. A wrong current
 password in PWD-07 or KAC-09 counts as a failed password verification for the
 subject's login name. A sign-in for an unknown login name counts like any
@@ -1211,19 +1488,46 @@ other failure, under the normalized name that was sent. No budget changes
 account or credential state. Session and API-token authentication have no
 Koseki budget.
 
-- Client key: an IPv4 client address is its own key. An IPv6 client address
-  is keyed by its /64 prefix, because one client usually controls a whole
-  /64. An IPv4-mapped IPv6 address is keyed as the IPv4 address. The client
-  address comes from the proxy rules of ADR 0014; a request for which those
-  rules yield no client address is refused before it reaches Koseki.
+| Key | Counts failures per | Client key for IPv6 | Default | Range |
+|-----+---------------------+---------------------+---------+-------|
+| =koseki.auth.max-failures-per-login-and-client= | pair of normalized login name and client | /64 prefix | 10 | 3 through 100 |
+| =koseki.auth.max-failures-per-client= | client | /48 prefix | 100 | 10 through 10000 |
+| =koseki.auth.window-seconds= | (length of a window, both budgets) | | 900 | 60 through 86400 |
+| =koseki.auth.max-tracked-keys= | (most entries held, both budgets together) | | 100000 | 1000 through 10000000 |
+
+ADR 0014 owns these declarations.
+
+| Transition | (login name, client) budget | Per-client budget |
+|------------+-----------------------------+-------------------|
+| PWD-05 at sign-in | one failure | one failure |
+| PWD-05 in PWD-07 or KAC-09 (wrong current password) | one failure, under the subject's login name | one failure |
+| PST-03, token failure | none | one failure |
+| PST-03, policy rejection; PWD-07 policy rejection | none | none |
+| SES-01 | entry cleared | unchanged |
+| SES-06, TOK-06 | none | none |
+
+- Client key: in both budgets an IPv4 client address is its own key, and an
+  IPv4-mapped IPv6 address is keyed as the IPv4 address. The two budgets key
+  an IPv6 address differently. The (login name, client) budget uses its /64
+  prefix, because one client usually controls a whole /64. The per-client
+  budget uses its /48 prefix, the usual size of one site's allocation, so a
+  client that spreads its attempts over the /64 networks of one site still
+  meets one limit. The client address comes from the proxy rules of ADR
+  0014; a request for which those rules yield no client address is refused
+  before it reaches Koseki.
 - Window: a key's window starts at its first counted failure and lasts
   =koseki.auth.window-seconds=. When the window ends the count is discarded;
-  the next failure starts a new window.
-- Limit: a key whose count has reached its limit returns =rate-limited=
-  until its window ends, before any hashing, whether or not the attempt
-  would have succeeded.
+  the next failure starts a new window. Both budgets use the same window
+  length.
+- Limit: both budgets are checked first, before any hash work. A request
+  whose key in either budget has a count at or above its limit returns
+  =rate-limited= until that window ends, whether or not the attempt would
+  have succeeded. A refused attempt runs no Argon2id verification, takes no
+  hash slot, and counts no further failure. The response carries
+  =Retry-After= with the seconds until the window ends (the later end when
+  both budgets refuse) and does not say which budget refused.
 - Clear on success: a successful sign-in (SES-01) discards the count of its
-  (login name, client key) entry. It does not change the per-client count.
+  (login name, client) entry. It does not change the per-client count.
   Nothing else clears a count early.
 - Bound: the two budgets together track at most =koseki.auth.max-tracked-keys=
   entries (default 100000, range 1000 through 10000000). When a new entry is
@@ -1237,8 +1541,8 @@ Koseki budget.
 
 The shell executes login as:
 
-1. apply the authentication budget and read a bounded password candidate plus
-   account/credential version;
+1. apply both authentication budgets, and only if neither refuses, read a
+   bounded password candidate plus account/credential version;
 2. release the Koseki request connection;
 3. run exactly one Argon2id verification, and any replacement hash, outside a
    transaction, under the concurrent-hash limit. When the login name is
@@ -1275,15 +1579,23 @@ The Koseki deletion worker:
 
 0. waits for its claim gate. The gate stays closed until the application has
    published =:running= (ADR 0007, APP-04), so the worker never calls a
-   participant that has not started and never runs beside reconciliation;
+   participant that has not started and never runs beside reconciliation.
+   The gate closes again when the application enters =:draining= (APP-09),
+   before any service drains;
 1. applies DEL-07 to expired leases, then claims DEL-02;
 2. releases the Koseki transaction and connection;
 3. invokes one participant deletion port with operation and subject identity;
 4. receives =acknowledged(receipt)= with a typed, non-secret receipt (the
    participant answered =purged= or =already-purged=), =acknowledged-no-data=
-   for an absent participant database file, or a safe failure;
-5. records DEL-03, DEL-04, or DEL-05 in a short Koseki transaction; and
+   for an absent participant database file, =not-in-build= from the
+   application's port for a capability the build lacks, or a safe failure;
+5. records DEL-03, DEL-04, DEL-05, or DEL-10 in a short Koseki transaction;
+   and
 6. repeats from step 3 until DEL-08 can atomically finalize Koseki state.
+
+Before each step 3 the worker checks the gate. If it has closed, the worker
+makes no further participant call and applies DEL-09. It records a heartbeat
+on every iteration and after every participant call.
 
 No transaction or database connection spans a participant port call.
 Participant implementations never receive a Koseki repository object or raw
@@ -1291,13 +1603,17 @@ credential. Koseki never imports a participant's code: it sees only the port.
 
 ** Reconciliation
 
-The application shell runs reconciliation (REC-01 through REC-04). Koseki's
-part is three repository operations: list tombstones and deletion-pending
-operations with their acknowledgements; apply KAC-11; apply KAC-12. Each
-participant's part is the receipt listing (=:deletion-receipts=) and the
-purge (=:deletion-purge=) of its service descriptor (ADR 0002). Koseki also
-answers =check-operator-target-subject= for operator commands. No transaction spans two databases: each KAC-11, each KAC-12,
-and each purge is its own transaction in its own database.
+The application shell runs reconciliation (REC-01 through REC-05). Koseki's
+part is four repository operations: list tombstones and deletion-pending
+operations with their acknowledgements; apply KAC-11; apply KAC-12; and
+answer, for a supplied set of subject IDs, which ones it has no account and
+no tombstone for (REC-05). Each participant's part is the receipt listing
+(=:deletion-receipts=), the purge (=:deletion-purge=), and the listing of
+subjects that hold data (=:deletion-subjects=) of its service descriptor
+(ADR 0002). Koseki also answers =check-operator-target-subject= for operator
+commands, and whether it holds accounts but no active administrator for the
+=no_active_admin= warning. No transaction spans two databases: each KAC-11,
+each KAC-12, and each purge is its own transaction in its own database.
 
 * Cross-machine invariants
 
@@ -1317,8 +1633,10 @@ and each purge is its own transaction in its own database.
 9. Authentication touches, password changes, and transparent rehash do not
    change account revision.
 10. One deletion-pending account has exactly one nonterminal deletion operation.
-11. Account deletion never finalizes before all snapshotted participants have
-    durable acknowledgements recorded in that operation.
+11. Account deletion never finalizes before every snapshotted participant
+    that the running build contains has a durable acknowledgement recorded
+    in that operation. Every other snapshotted participant is recorded
+    =not-in-build=.
 12. A stale deletion lease changes no checkpoint or account state. A lease
     token that is current but expired is stale.
 13. Deletion failure or process drain never restores account access or cancels
@@ -1328,8 +1646,13 @@ and each purge is its own transaction in its own database.
 16. At most current and previous verifier generations authenticate artifacts;
     neither may be removed while an effective artifact still depends on it.
 17. No Koseki transaction spans or writes another service database.
-18. After every committed transition except KAC-11, at least one active
-    account holds =admin=, provided one did before it.
+18. No API operation removes the last active administrator: after a
+    committed KAC-03, KAC-05, KAC-07, or KAC-09, at least one active account
+    holds =admin=, provided one did before it. This is a guard on those
+    transitions and not a durable invariant. KAC-11 can remove the last
+    administrator, and a database can hold accounts, or only tombstones, and
+    no active administrator. =create-admin= is the recovery, and each start
+    in that condition logs =no_active_admin=.
 19. Session effectiveness depends only on (issued-at, last-used-at, absolute
     TTL, idle TTL, now). No stored expiry exists.
 20. A subject never has more counted API tokens than
@@ -1338,7 +1661,7 @@ and each purge is its own transaction in its own database.
     session, changes a password, requests a deletion, or issues a setup token.
     It revokes a session or token only through an administration route, and
     never one of its own subject. It never changes its own subject's login
-    name.
+    name or state, and never removes =admin= from its own subject.
 22. After a participant's purge commits, that participant holds no row owned
     by or attributed to the subject, and never gains one.
 23. No API operation edits or deletes an audit event.
@@ -1350,13 +1673,30 @@ and each purge is its own transaction in its own database.
 27. A session or API token that was revoked, including by SES-10 or TOK-10,
     is never effective again, whatever the configured lifetimes.
 28. An idempotency record stored 24 hours or more ago never replays.
-29. Recovering an expired deletion lease counts a failure only when the
-    current process generation took the lease and a participant is still
-    unacknowledged.
-30. Every sign-in attempt that passes the budget runs exactly one Argon2id
-    verification.
+29. Recovering an expired deletion lease while a participant of the running
+    build is still unacknowledged counts no failure only when an earlier
+    process generation took the lease and =process-recoveries= is below
+    =application.worker.max-free-recoveries=. Every other such recovery
+    counts exactly one failure. No operation is recovered that way more than
+    =application.worker.max-free-recoveries= times in a row. A recovery with
+    only DEL-08 left counts no failure in any generation.
+30. Every sign-in attempt that passes both budgets runs exactly one Argon2id
+    verification. An attempt that a budget refuses runs none.
 31. The authentication budget never tracks more than
     =koseki.auth.max-tracked-keys= entries.
+32. A session chain started by one sign-in is never effective at or after
+    that sign-in's time plus the absolute lifetime, however often it is
+    rotated: SES-03 copies the issue time.
+33. A participant that the running build does not contain never blocks a
+    deletion operation and never counts a failure.
+34. =blocked= is reached only when a failure count is at or above
+    =koseki.deletion.max-attempts=.
+35. The deletion worker leases no work and starts no participant call after
+    the application has entered =:draining=. A lease is released only by
+    DEL-09 in drain; a stall cancellation releases nothing.
+36. Reconciliation writes a tombstone only for a subject that has a receipt.
+    Data of a subject with neither account, tombstone, nor receipt is removed
+    only by =purge-unknown-subjects=.
 
 * Race outcomes
 
@@ -1377,6 +1717,9 @@ and each purge is its own transaction in its own database.
 | Two rotations of one token | One revokes the old token; the other finds it revoked and gets =token-not-effective=. |
 | Session touch versus revocation | Revocation wins in either order; a touch never makes a revoked session active. |
 | Session rotation retried after a lost response | The retry is =authentication-failed=; the unreceived session expires by idle time or is revoked. |
+| Session rotated repeatedly to outlive the absolute lifetime | Each replacement copies the issue time; the chain is refused once the absolute lifetime has passed since sign-in. |
+| API-token principal with =admin= disables or demotes its own subject | =forbidden= in every case, also when it is the last administrator. The same request for another subject proceeds under the last-administrator guard. |
+| One client fails sign-ins under many login names | Each (login name, client) entry stays low; the per-client budget reaches its limit and refuses before any hashing. |
 | Password change versus another password change or reset | The final version check admits one; the other finds its session revoked or its version stale and fails. |
 | Two redemptions of one setup token | One PST-02 consumes it; the other gets the generic failure. |
 | Setup-token issue versus redemption of the older token | Redemption wins then the new token stays active, or issue wins and the old token is refused. |
@@ -1385,22 +1728,36 @@ and each purge is its own transaction in its own database.
 | Participant commit versus crash | Replay answers =already-purged= with the stored receipt; cleanup is not duplicated. |
 | Lease recovery versus late acknowledgement | DEL-07 makes late progress stale. |
 | Late acknowledgement with an expired lease that DEL-07 has not yet recovered | =stale-lease=; nothing is recorded. DEL-07 then recovers and the next call answers =already-purged=. |
-| Process killed while holding a deletion lease | After restart DEL-07 finds an earlier generation: due at once, no failure counted. |
-| Lease expires in a running process with a participant unacknowledged | DEL-07 counts one failure and backs off. |
-| Lease expires after the last acknowledgement and before DEL-08 | DEL-07 counts no failure; the operation is due at once and DEL-08 finalizes. |
-| Drain versus lease expiry | DEL-09 commits with an unexpired token, or it is =stale-lease= and DEL-07 recovers after restart with no failure counted. |
+| Process killed while holding a deletion lease | After restart DEL-07 finds an earlier generation: due at once, no failure counted, =process-recoveries= plus one. |
+| Process killed again and again while holding the same deletion lease | The first =application.worker.max-free-recoveries= recoveries in a row are free. Each later one counts a failure and backs off, and the operation blocks at =koseki.deletion.max-attempts=. |
+| Lease expires in a running process with a participant unacknowledged | DEL-07 counts one failure against that participant and backs off. |
+| Lease expires after the last acknowledgement and before DEL-08, in any generation | DEL-07 case 1 counts no failure; the operation is due at once and the next lease finalizes with DEL-08. |
+| Worker cancelled for a stall while holding a lease, outside drain | Nothing is released. The lease expires and DEL-07 counts one failure (current generation), unless only DEL-08 was left. |
+| Drain starts while a participant call is in flight | The call cannot be interrupted. When it returns its result is recorded if the token is still current, then DEL-09 releases. No further call starts. |
+| Drain versus claim | The gate closes at APP-09. A claim that committed before it is released by DEL-09; none commits after it. |
+| Drain versus lease expiry | DEL-09 commits with an unexpired token, or it is =stale-lease= and DEL-07 recovers after restart as a lease of an earlier generation. |
+| Snapshot names a participant the build lacks | DEL-05 records =not-in-build=; the operation finalizes when the other participants have acknowledged. |
+| Capability compiled in again while an operation that recorded it =not-in-build= is pending | The next DEL-02 sets it back to unacknowledged; DEL-08 cannot pass until it acknowledges. |
+| =koseki.deletion.max-attempts= lowered below a stored failure count | The next failure of that participant is at or above the limit: DEL-10, or DEL-07 case 4. No failure is left without a transition. |
 | Finalization versus missing acknowledgement | DEL-08 fails closed; deletion remains pending. |
 | Login create versus finalization | Name is claimed until KAC-08; reuse gets a new subject. |
 | In-flight request writes to a participant versus its purge | The write commits first and the purge removes it, or the purge commits first and the write is refused with =subject-deleted=. |
 | Participant worker result versus purge | The worker finds no row or finds the receipt; its completion is =discarded=. |
 | No-op write for a fenced subject | The receipt is checked before any row lookup, so the answer is =subject-deleted=, never =unchanged= or =not-found=. |
+| Invalid body, missing or stale =If-Match=, or a reused idempotency key, for a fenced subject | The fence is checked directly after authentication, so the answer is =subject-deleted= (=401=), never =422=, =428=, =412=, or =409=. |
 | Participant database restored from before a purge | REC-03 (or REC-04 while pending) purges again before the service starts. |
 | Participant database file created after =acknowledged-no-data= | REC-04 while the deletion is pending, REC-03 after it finalized, writes the receipt at the next start. |
-| Koseki database restored from before a deletion | REC-01 re-admits the deletion (KAC-11), or REC-02 writes a tombstone (KAC-12), before any participant service starts. |
+| Koseki database restored from before a deletion, a receipt still exists | REC-01 re-admits the deletion (KAC-11), or REC-02 writes a tombstone (KAC-12), before any participant service starts. |
+| Koseki database restored from before a deletion, no receipt exists in the running build | The account is back. Known limit: the operator repeats the deletion. |
+| Koseki database restored from before an account was created | REC-05 logs =unknown_subject_data= with counts; nothing is purged. =purge-unknown-subjects= applies KAC-12 and purges. |
+| =purge-unknown-subjects= stops after a tombstone and before a purge | The tombstone stays. The next reconciliation pass purges through REC-03. |
+| Reconciliation re-admits the deletion of the last administrator | KAC-11 applies without the guard. The start logs =no_active_admin=; =create-admin= restores an administrator. |
+| Two operator commands, or a command and =serve= | The second finds the exclusive lock held and fails at once without writing. |
 | Receipts for one subject in two participants during REC-01 | The first applies KAC-11; the second finds the account =deletion-pending= and does nothing. One operation exists. |
 | Crash during reconciliation | Committed steps stay. The next start repeats the pass; every step is idempotent. |
 | Reconciliation step fails | =reconciliation-failed=: startup fails with a safe reason and no participant service starts. |
-| Operator import versus deletion of its target | The command runs reconciliation, then requires the subject =active=. A deletion admitted later purges what the command wrote, or the fence refuses the write. |
+| Operator import versus deletion of its target | The command runs the full reconciliation pass, then requires the subject =active=. A deletion admitted later purges what the command wrote, or the fence refuses the write. |
+| Archive backfill meets a bookmark of a subject that is not =active= | The bookmark is skipped and counted; the command goes on. |
 | Resume versus worker claim | DEL-06 commits before a DEL-02 can claim; a resume of a non-blocked operation is =operation-not-blocked=. |
 | Resume retried with the same key | The stored original response is replayed; the operation is not touched again. |
 | Keyed request repeated after the idempotency window | The old record is ignored; the request runs as new. KAC-07 then applies KAC-10; TOK-01 creates a second token. |
@@ -1412,14 +1769,15 @@ and each purge is its own transaction in its own database.
 | Sign-in for an unknown login name versus a wrong password | Both run one Argon2id verification and count one failure; both are =authentication-failed=. |
 | Budget table full versus a new failing key | Ended windows are removed first, then the entry whose window started earliest; the table never exceeds its bound. |
 | Maintenance cleanup versus deletion finalization (KAC-08) | Both only remove rows. Whichever commits first, the other finds no row and does nothing. |
-| Maintenance run versus drain | The run stops after its current batch. Committed batches stay; the next start runs again. |
+| Maintenance run versus drain | The run starts no further batch. Committed batches stay; the next start runs again. |
 
 Race tests require conditional-write barriers at candidate selection, final
 version checks, issuance writes, the administrator count, the token count, bulk
 revocation, participant commit, Koseki acknowledgement, and finalization.
 Failpoints are required between a participant's purge commit and DEL-03,
 between DEL-03 of the last participant and DEL-08, between REC-01/REC-02 and
-REC-03/REC-04, and inside each reconciliation step.
+REC-03/REC-04, inside each reconciliation step, and between KAC-12 and the
+purges in =purge-unknown-subjects=.
 Sequential stale-value tests are insufficient.
 
 * Domain outcomes
@@ -1458,7 +1816,8 @@ request-account-deletion            (administrator)
 readmit-account-deletion            (reconciliation, KAC-11)
   -> readmitted(operation) | already-deleting
 
-record-tombstone                    (reconciliation, KAC-12)
+record-tombstone                    (reconciliation or
+                                     purge-unknown-subjects, KAC-12)
   -> recorded | already-recorded
 
 request-own-deletion
@@ -1506,14 +1865,17 @@ resume-account-deletion
    | validation-failed | forbidden | idempotency-key-reused
 
 advance-account-deletion
-  -> checkpointed | retry-scheduled | blocked | completed | released
-   | stale-lease
+  -> checkpointed | not-in-build-recorded | retry-scheduled | blocked
+   | completed | released | stale-lease
 
 purge-subject                       (participant port)
   -> acknowledged(receipt)          (participant: purged | already-purged)
    | acknowledged-no-data
    | retryable-failure(reason)
-   | operator-action-failure(reason)
+   | not-in-build                   (application's port; no participant)
+
+list-data-subjects                  (participant port)
+  -> subjects(ids) | retryable-failure(reason)
 
 write-subject-data                  (any participant request write)
   -> ... | subject-deleted
@@ -1521,8 +1883,18 @@ write-subject-data                  (any participant request write)
 complete-leased-work                (any participant worker)
   -> ... | stale-lease | discarded | cancelled | released
 
-reconcile-deletions                 (application, REC-01 through REC-04)
-  -> reconciled(counts) | reconciliation-failed(reason)
+reconcile-deletions                 (application, REC-01 through REC-05)
+  -> reconciled(counts, unknown-subject-counts)
+   | reconciliation-failed(reason)
+
+purge-unknown-subjects              (operator command)
+  -> purged(counts) | reconciliation-failed(reason)
+
+unknown-subjects                    (Koseki, for REC-05)
+  -> unknown(ids)
+
+active-administrator-check          (Koseki, at start)
+  -> present | no-accounts | no-active-admin
 
 check-operator-target-subject
   -> active | subject-not-active
@@ -1551,17 +1923,27 @@ The adapter maps these under ADR 0003 and ADR 0014:
 | =idempotency-key-reused= | =409 idempotency_key_reused= |
 | =revision-precondition-failed= | =412 precondition_failed= |
 | =validation-failed=, =password-policy-rejected= | =422 validation_error= |
-| =rate-limited= | =429 rate_limited= |
+| =rate-limited= | =429 rate_limited= with =Retry-After= |
 | =hash-capacity-unavailable=, =storage-unavailable= | =503 service_unavailable= |
 | =existing-operation= | =202= with the existing operation identifier |
 | =unchanged= on a revoke | =204= |
 
-=operator-action-failure= comes from the application's port, not from a
-participant: it reports a snapshotted participant that the running build does
-not contain (DEL-05). =reconciliation-failed= and =subject-not-active= have
-no HTTP mapping; they end an application start or an operator command.
-=rate-limited= comes only from the authentication budget, which counts failed
-password verifications and failed setup-token redemptions.
+=not-in-build= comes from the application's port, not from a participant: it
+reports a snapshotted participant that the running build does not contain,
+and DEL-05 records it. It is not a failure and blocks nothing. No outcome is
+an operator-action failure; =blocked= comes only from exhausted attempts
+(DEL-10, DEL-07). A =retryable-failure= of =list-data-subjects= during
+reconciliation is =reconciliation-failed=. =reconciliation-failed= and
+=subject-not-active= have no HTTP mapping; they end an application start or
+an operator command. =rate-limited= comes only from the two authentication
+budgets, which count failed password verifications and failed setup-token
+redemptions; its =429= carries =Retry-After=.
+
+=forbidden= is also the outcome when an API-token principal attempts a
+session-only operation, including the own-subject cases: a change of its own
+login name, a removal of its own =admin=, a change of its own state, and a
+revocation of its own session or API token through an administration
+route.
 
 A grant that names a permission the creator lacks is =validation-failed=.
 Domain conditions contain no raw credential, PHC string, cookie, header value,
@@ -1590,8 +1972,8 @@ marked "none". "Session" in the guard column is the session-principal guard.
 | =DELETE /api-tokens/{token_id}= | session, owner | TOK-04 | revoke-session-or-token |
 | =GET /subjects=, =GET /subjects/{subject_id}= | admin | KAC-02 | read-subject |
 | =POST /subjects= | admin | KAC-01 | provision-subject |
-| =PATCH /subjects/{subject_id}= | admin, =If-Match=; session to change the login name of the principal's own subject | KAC-03, KAC-04 | replace-subject |
-| =PUT /subjects/{subject_id}/state= | admin, =If-Match= | KAC-05, KAC-06, KAC-04 | disable-subject, enable-subject |
+| =PATCH /subjects/{subject_id}= | admin, =If-Match=; session to change the login name of, or remove =admin= from, the principal's own subject | KAC-03, KAC-04 | replace-subject |
+| =PUT /subjects/{subject_id}/state= | admin, =If-Match=; session to change the state of the principal's own subject | KAC-05, KAC-06, KAC-04 | disable-subject, enable-subject |
 | =POST /subjects/{subject_id}/password-setups= | admin, session | PST-01, PST-06 | issue-setup-token |
 | =POST /subjects/{subject_id}/deletion= | admin, session | KAC-07 with DEL-01; KAC-10 | request-account-deletion |
 | =GET /subjects/{subject_id}/sessions=, =.../api-tokens= | admin | none | list |
@@ -1601,10 +1983,11 @@ marked "none". "Session" in the guard column is the session-principal guard.
 | =POST /deletion-operations/{operation_id}/resumption= | admin; =Idempotency-Key= | DEL-06 | resume-account-deletion |
 | =GET /audit-events= | admin | none (reads AUD-01 rows) | list |
 
-Three things in this model are not ADR 0014 operations and have no route:
-the deletion worker (DEL-02 through DEL-05, DEL-07 through DEL-09), the
+Four things in this model are not ADR 0014 operations and have no route:
+the deletion worker (DEL-02 through DEL-05, DEL-07 through DEL-10), the
 maintenance worker (AUD-02, SES-10, TOK-10, PST-05, SES-07, TOK-07, IDM-01),
-and reconciliation (REC-01 through REC-04 with KAC-11 and KAC-12).
+reconciliation (REC-01 through REC-05 with KAC-11 and KAC-12), and the
+operator command =purge-unknown-subjects= (KAC-12, ADR 0012).
 
 * Functional core and imperative shell
 
@@ -1616,11 +1999,15 @@ The functional core owns:
 - password-profile acceptance and rehash planning, not Argon2 execution;
 - effective permission intersection;
 - session effectiveness, token expiry, key-generation, retry, backoff, and
-  deletion-completion decisions, including the three cases of DEL-07;
-- the reconciliation plan (REC-01 through REC-04) over supplied sets of
-  tombstones, pending acknowledgements, account states, and receipts;
-- the budget decisions (client key, window, limit, eviction choice) over
-  supplied table state and time;
+  deletion-completion decisions, including the four cases of DEL-07, the
+  settled-participant decision of DEL-08, and the DEL-04 or DEL-10 choice;
+- the reconciliation plan (REC-01 through REC-05) over supplied sets of
+  tombstones, pending acknowledgements, account states, receipts, and
+  subjects that hold data;
+- the budget decisions (the client key of each budget, window, limit,
+  retry-after, eviction choice) over supplied table state and time;
+- the session-only decision over the principal kind, the principal's
+  subject, the target subject, and the requested change;
 - the idempotency-window decision;
 - safe audit-event plans; and
 - declared atomic and forbidden effects.
@@ -1640,18 +2027,18 @@ queue, key material, or request context participates in the model.
 
 | Model area | Governing contracts | Required implementation proof |
 |------------+---------------------+-------------------------------|
-| KAC-01--KAC-10 | ADRs 0003, 0004, 0012, 0014 | uniqueness, ETags, disable/enable, last administrator, password-confirmed deletion, repeat request, tombstone view, terminal deletion, session-only login-name change of the principal's own subject |
-| KAC-11--KAC-12, REC-01--REC-04 | ADRs 0002, 0005, 0007, 0012 | re-admission from a receipt, tombstone for an unknown subject, purge for a tombstone or pending acknowledgement without a receipt, order of steps, idempotent repeat, startup failure, operator-command subject check |
+| KAC-01--KAC-10 | ADRs 0003, 0004, 0012, 0014 | uniqueness, ETags, disable/enable, last administrator, password-confirmed deletion, repeat request, tombstone view, terminal deletion, session-only login-name change, state change, and =admin= removal of the principal's own subject, with =forbidden= before =last-admin=; the =no_active_admin= warning at start |
+| KAC-11--KAC-12, REC-01--REC-05 | ADRs 0002, 0005, 0007, 0012 | re-admission from a receipt, tombstone for an unknown subject, purge for a tombstone or pending acknowledgement without a receipt, order of steps, idempotent repeat, startup failure, the full pass and exclusive lock for every operator command, operator-command subject check, backfill skip of a non-active subject, =unknown_subject_data= counts without IDs, =purge-unknown-subjects= including a stop part-way, an account that returns when no receipt is left |
 | PWD-01--PWD-07 | ADRs 0004, 0012, 0014 | policy, stale hash/version, rehash with its audit event, reset, self-service change, leak checks, one verification per sign-in including the dummy |
 | PST-01--PST-06 | ADRs 0004, 0012, 0014 | one-time secret, single use, supersession, generic failure, no consumption on policy failure, expired-row cleanup |
-| SES-01--SES-07, SES-09--SES-10 | ADRs 0003, 0004, 0012, 0014 | one-time secret, verifier, CSRF, rotate/revoke, pure effectiveness, mandatory touch, configuration change, no replay, issue and rotation audit events, revocation on observed expiry, no revival after a longer lifetime value |
+| SES-01--SES-07, SES-09--SES-10 | ADRs 0003, 0004, 0012, 0014 | one-time secret, verifier, CSRF, rotate/revoke, pure effectiveness, mandatory touch, configuration change, no replay, issue and rotation audit events, revocation on observed expiry, no revival after a longer lifetime value, rotation copies the issue time and a rotated chain ends at the absolute lifetime |
 | TOK-01--TOK-10 | ADRs 0003, 0004, 0012, 0014 | grants, intersection, limit, carried-over rotation, session-only guard, no replay secret, issue and rotation audit events, swept expiry |
 | KEY-01--KEY-04 | ADRs 0004, 0009, 0012, 0014 | current/previous preflight, premature-retire refusal, never-expiring token and setup-token dependency |
-| DEL-01--DEL-09 | ADRs 0001, 0002, 0005, 0007, 0012, 0014 | leases, current-and-unexpired token, process generation, the three DEL-07 cases, replay with =already-purged=, receipt unique per subject, backoff, blocking after max attempts, keyed resume, finalize gate, fence before row lookup, disabled participant, drain release |
+| DEL-01--DEL-10 | ADRs 0001, 0002, 0005, 0007, 0009, 0012, 0014 | leases, current-and-unexpired token, process generation, the four DEL-07 cases with bounded free recoveries and the stated exception when only DEL-08 is left, replay with =already-purged=, receipt unique per subject, backoff, =not-in-build= recorded without blocking and cleared when the capability returns, blocking only after max attempts including a lowered limit, keyed resume, finalize gate over settled participants, fence directly after authentication, disabled participant, claim gate closed and lease released at drain start, no participant call after drain start, lease kept after a stall cancellation, heartbeat and stall threshold |
 | IDM-01 | ADRs 0003, 0014 | a record older than the window is ignored by the gate and removed by the next run; a record inside the window is kept |
 | AUD-01--AUD-02 | ADRs 0012, 0014 | append in the owning transaction, retention purge, no API edit or delete |
-| Maintenance worker (AUD-02, SES-10, TOK-10, PST-05, SES-07, TOK-07, IDM-01) | ADRs 0007, 0014 | run at start and at each interval with a fake clock, order of steps, idempotent repeat, bounded batches, floor not yet passed removes nothing, drain between batches, degraded on exhausted budget |
-| Authentication budget | ADR 0014 | (login, client) and per-client keys, no lockout by another address, IPv6 /64 key, window from first failure, clear on successful sign-in, bounded table with eviction order, no budget on bearer authentication |
+| Maintenance worker (AUD-02, SES-10, TOK-10, PST-05, SES-07, TOK-07, IDM-01) | ADRs 0007, 0014 | run at start and at each interval with a fake clock, order of steps, idempotent repeat, bounded batches, floor not yet passed removes nothing, drain between batches, heartbeat after every batch and while waiting, stalled after 300 seconds without one, degraded on exhausted budget |
+| Authentication budget | ADR 0014 | (login, client) and per-client keys, no lockout by another address, IPv6 /64 key for the (login, client) budget and /48 key for the per-client budget, per-client refusal across many login names, refusal before any hash work with =Retry-After=, window from first failure, clear on successful sign-in, bounded table with eviction order, no budget on bearer authentication |
 
 The initial state-machine mutations are =FL-KOS-LIFE-01= for bearer
 resurrection, =FL-KOS-SECRET-01= for raw-secret replay storage, and
@@ -1709,9 +2096,12 @@ account/permission checks, and recovery after ambiguous participant completion.
 - Each capability must define its own idempotent subject-purge semantics,
   receipt, fence, and the four port-result transitions in its accepted
   contract.
-- An API-token principal that holds =admin= can still disable its own subject
-  or remove its own =admin= permission, within the last-administrator guard.
-  Only the login-name change and credential revocation are session-only.
+- An API-token principal that holds =admin= can still act on other
+  subjects. No rule limits an administrator's API token to its own subject.
+- An account that returns after a Koseki restore because no receipt is left
+  is not detected; the operator repeats the deletions made since the backup.
+- Data of a subject unknown to Koseki is reported at start and removed only
+  by =purge-unknown-subjects=; nothing purges it automatically.
 - The authentication budget is not persisted and is not shared across
   processes (ADR 0014).
 - A receipt for a subject unknown to Koseki produces a tombstone only (KAC-12);

@@ -1,9 +1,10 @@
 {
   "fixture_id": "akaibu-bookmark-metadata-v1",
-  "format_version": 2,
+  "format_version": 3,
   "fixture_class": "synthetic",
   "scope": "Akaibu metadata refresh operation state",
   "clock": {"timezone": "UTC", "now": "2026-04-10T10:00:00.000000Z"},
+  "policy": {"max_attempts": 5, "max_free_recoveries": 2},
   "subjects": [
     {"id": "0195c0e0-0000-7000-8000-000000000001", "handle": "subject-a"},
     {"id": "0195c0e0-0000-7000-8000-000000000002", "handle": "subject-b"}
@@ -28,9 +29,16 @@
     {"from": "retry", "event": "claim", "to": "leased", "attempts": 2},
     {"from": "leased", "event": "success", "to": "completed", "attempts": 2},
     {"from": "leased", "event": "terminal-failure", "to": "terminal-failed", "attempts": 1},
-    {"from": "leased", "event": "lease-expired", "lease_generation": "current", "to": "retry", "attempts": 1},
-    {"from": "leased", "event": "lease-expired", "lease_generation": "earlier", "to": "retry", "attempts": 0, "due": "now"},
-    {"from": "leased", "event": "drain-release", "to": "retry", "attempts": 0, "due": "now"},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "current", "to": "retry", "attempts": 1, "due": "backoff"},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "current", "attempts_before": 5, "to": "terminal-failed", "attempts": 5, "outcome": "lease_expired"},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "current", "attempts_before": 6, "case": "above-limit", "to": "terminal-failed", "attempts": 6, "outcome": "lease_expired"},
+    {"from": "leased", "event": "retryable-failure", "attempts_before": 6, "case": "above-limit", "to": "terminal-failed", "attempts": 6},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "earlier", "attempts_before": 1, "process_recoveries_before": 0, "to": "retry", "attempts": 0, "due": "now", "process_recoveries": 1},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "earlier", "attempts_before": 1, "process_recoveries_before": 1, "to": "retry", "attempts": 0, "due": "now", "process_recoveries": 2},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "earlier", "attempts_before": 1, "process_recoveries_before": 2, "to": "retry", "attempts": 1, "due": "backoff", "process_recoveries": 2},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "earlier", "process_recoveries_before": 2, "attempts_before": 5, "to": "terminal-failed", "attempts": 5, "outcome": "lease_expired"},
+    {"from": "leased", "event": "retryable-failure", "attempts_before": 1, "process_recoveries_before": 2, "to": "retry", "attempts": 1, "process_recoveries": 0},
+    {"from": "leased", "event": "drain-release", "attempts_before": 1, "process_recoveries_before": 1, "to": "retry", "attempts": 0, "due": "now", "process_recoveries": 1},
     {"from": "leased", "event": "unusable-content", "to": "terminal-failed", "attempts": 1, "outcome": "unusable_content"},
     {"from": "pending", "event": "bookmark-deleted", "to": "cancelled", "attempts": 0},
     {"from": "leased", "event": "bookmark-deleted", "to": "cancelled", "attempts": 1}

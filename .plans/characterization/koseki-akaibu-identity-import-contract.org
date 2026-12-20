@@ -67,7 +67,10 @@ map has reconciled every observed source user. A source identity quarantined in 
 previous complete run remains the same quarantine on replay unless a new,
 explicitly fingerprinted resolution batch supersedes it.
 
-Before its first write, an execution runs deletion reconciliation and then
+Before its first write, an execution takes the exclusive lock that =restore=
+takes (ADR 0005; it does not run beside =serve=, and fails at once with the
+reason =operator_lock_held= if the lock is held), runs the full deletion reconciliation pass over every
+participant of the running build, and then
 requires every subject that the approved resolution maps to be =active= in
 Koseki (ADR 0012). A mapped subject that is unknown, disabled,
 deletion-pending, or deleted stops the run with the run failure

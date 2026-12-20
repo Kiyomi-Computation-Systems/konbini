@@ -14,6 +14,11 @@ URL, archive response body, credential, historical snapshot, or source database.
 | AKB-ARCH-02 | =recover=, =none= | Terminal results persist provenance or a checked absence once. |
 | AKB-ARCH-03 | =deferred= | A transient result remains resumable from the prior durable checkpoint. |
 | AKB-ARCH-04 | =deleted= | Deleted rows never enter a candidate snapshot. |
+| AKB-ARCH-08 | =published-failed= | A bookmark with a published page is not a candidate, although its last refresh failed. |
+| AKB-ARCH-09 | =inactive=, =subjects= | A candidate of a subject that is not =active= is skipped and counted, with no request for it. |
+
+Format version 2 replaced =fetch_state= with =page_published= and
+=last_refresh=, and added =subjects=, =published-failed=, and =inactive=.
 
 Expected fixture checksum:
-=e9480b3c7f361fb7c27b9b5cc31c0dd3e6b32e9a38c290196213c856c5774fb9=.
+=de36c0951a6263f79c163106e1fdd74581705e66f7ea2e6bf4814d56bb5a43e5=.

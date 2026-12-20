@@ -15,5 +15,9 @@ predecessor database.
 | AKB-FETCH-02 | =redirect-private= | Every redirect is independently parsed, resolved, validated, and budgeted. |
 | AKB-FETCH-03 | =oversize=, =timeout= | Size and deadline failures release transport resources and return typed outcomes. |
 
+Format version 2 names each =expected= value with the contract's outcome
+name: =fetched=, =blocked_destination=, =response_too_large=, and
+=deadline_exceeded=.
+
 Expected fixture checksum:
-=8403e41c5d1cdd69f63ca9fb4766f6cf5a28b520f165bce50a317ad16d7bc4af=.
+=45fd175c6b44dfc2a79da0e624d31abaed5ed7a85e3104214c7f5b6efaf44d1d=.

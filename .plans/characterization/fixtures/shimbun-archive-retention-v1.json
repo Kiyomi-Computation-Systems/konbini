@@ -9,7 +9,7 @@
   "scenarios": {
     "verified_purge": {"archive_digest": "sha256:test-retained", "expected": "retained_visible_only_to_starred_subject"},
     "digest_mismatch": {"archive_digest": "sha256:not-the-payload", "expected": "active_unchanged"},
-    "crash_after_archive": {"archive_verified": true, "active_purged": false, "retry_expected": "purge_once"},
+    "crash_after_archive": {"article_state": "active+verified-archive", "work_checkpoint": "verified", "retry_expected": "purge_once", "expected_article_state": "retained"},
     "star_race": {"star_written_before_purge_commit": true, "expected": "verified_retained_history"},
     "stale_after_verification": {"archive_pinned_revision": 4, "archive_digest": "sha256:test-retained", "active_revision_at_purge": 5, "active_digest_at_purge": "sha256:newer-active", "expected": "discard_work_active_unchanged"},
     "retained_reappearance": {"starting_state": "retained", "starting_revision": 5, "retained_digest": "sha256:test-retained", "incoming_source_entry_key_matches": true, "incoming_digest": "sha256:changed-payload", "expected_state": "active", "expected_revision": 6, "expected_article_id_unchanged": true, "stale_cleanup_expected": "discarded"},
@@ -17,16 +17,19 @@
     "archive_expiry": {"expiry_days": 30, "starting_state": "retained", "star_count": 0, "unreferenced_since": "2031-02-01T00:00:00Z", "expected_state": "expired", "expected_marker_fields": ["source_id", "source_entry_key", "digest", "last_seen_at"], "expected_payload_deleted": true, "expected_state_rows_deleted": true},
     "archive_expiry_starred": {"expiry_days": 30, "starting_state": "retained", "star_count": 1, "unreferenced_since": null, "expected_state": "retained"},
     "expired_marker": {
-      "unchanged_entry": {"marker_digest": "sha256:test-retained", "incoming_digest": "sha256:test-retained", "expected_new_article_count": 0, "expected_last_seen_at": "2031-03-04T05:06:07Z"},
+      "unchanged_entry": {"marker_digest": "sha256:test-retained", "incoming_digest": "sha256:test-retained", "expected_new_article_count": 0, "expected_last_seen_at": "2031-03-04T05:06:07Z", "expected_source_latest_accepted_batch_at": "2031-03-04T05:06:07Z", "expected_marker_deleted": false},
       "changed_entry": {"marker_digest": "sha256:test-retained", "incoming_digest": "sha256:changed-payload", "expected_new_article_count": 1, "expected_article_id_unchanged": false, "expected_revision": 1},
-      "unseen": {"last_seen_at": "2031-02-01T00:00:00Z", "expiry_days": 30, "expected_marker_deleted": true}
+      "omitted_by_later_batch": {"last_seen_at": "2031-02-01T00:00:00Z", "source_latest_accepted_batch_at": "2031-02-20T00:00:00Z", "expiry_days": 30, "expected_marker_deleted": true},
+      "elapsed_no_later_batch": {"last_seen_at": "2031-02-01T00:00:00Z", "source_latest_accepted_batch_at": "2031-02-01T00:00:00Z", "not_modified_responses_since_last_seen": 3, "expiry_days": 30, "expected_marker_deleted": false},
+      "omitted_not_elapsed": {"last_seen_at": "2031-02-20T00:00:00Z", "source_latest_accepted_batch_at": "2031-03-01T00:00:00Z", "expiry_days": 30, "expected_marker_deleted": false}
     },
     "stale_lease_token": {"state": "archive-verified", "presented_token": "old", "current_token": "new", "expected": "stale-lease", "expected_writes": 0},
     "expired_lease_token": {"state": "archive-verified", "presented_token": "new", "current_token": "new", "lease_expired": true, "recovery_has_run": false, "expected": "stale-lease", "expected_writes": 0},
     "lease_recovery": {
       "current_process": {"state": "archive-verified", "attempts": 1, "lease_process_generation": "current", "expected_state": "retry", "expected_checkpoint": "verified", "expected_backoff_seconds": 60, "expected_attempts": 1},
-      "earlier_process": {"state": "archive-verified", "attempts": 1, "lease_process_generation": "earlier", "expected_state": "retry", "expected_checkpoint": "verified", "expected_due_at_once": true, "expected_attempts": 0},
-      "drain_release": {"state": "archive-written", "attempts": 1, "expected_state": "retry", "expected_checkpoint": "written", "expected_due_at_once": true, "expected_attempts": 0, "expected_run_state_unchanged": true}
+      "earlier_process": {"state": "archive-verified", "attempts": 1, "lease_process_generation": "earlier", "process_recoveries": 0, "max_free_recoveries": 2, "expected_state": "retry", "expected_checkpoint": "verified", "expected_due_at_once": true, "expected_attempts": 0, "expected_process_recoveries": 1},
+      "earlier_process_at_limit": {"state": "archive-verified", "attempts": 1, "lease_process_generation": "earlier", "process_recoveries": 2, "max_free_recoveries": 2, "expected_state": "retry", "expected_checkpoint": "verified", "expected_backoff_seconds": 60, "expected_attempts": 1, "expected_process_recoveries": 2},
+      "drain_release": {"state": "archive-written", "attempts": 1, "expected_state": "retry", "expected_checkpoint": "written", "expected_due_at_once": true, "expected_attempts": 0, "expected_process_recoveries_unchanged": true, "expected_run_state_unchanged": true}
     },
     "purge_failure": {"state": "archive-verified", "attempts": 1, "max_attempts": 5, "purge_transaction": "rolled_back_storage_error", "expected_state": "retry", "expected_checkpoint": "verified", "expected_article_state": "active+verified-archive"},
     "retry_exhausted": {"state": "archive-written", "attempts": 5, "max_attempts": 5, "event": "verification_failure", "expected_state": "failed", "expected_article_state": "active", "expected_candidate_deleted": true},

@@ -214,7 +214,9 @@
       "actor": "subject-a",
       "receipt_exists": true,
       "operations": ["subscribe-source", "update-subscription", "unsubscribe-source"],
-      "also_refused": ["no-op-update", "subscribe-existing-source", "update-missing-subscription", "update-stale-revision"],
+      "also_refused": ["no-op-update", "subscribe-existing-source", "update-missing-subscription", "update-stale-etag", "update-missing-etag", "invalid-request"],
+      "checked_before_validation": true,
+      "checked_before_precondition": true,
       "checked_before_row_lookup": true,
       "expected_result": "subject-deleted",
       "expected_write_count": 0
@@ -226,6 +228,41 @@
       "after_last_removal": {"expected_orphaned_at_set": true, "forbidden_effect": "synchronous-source-or-content-purge"},
       "resubscribe_within_period": {"expected_orphaned_at_set": false, "expected_same_source_id": true},
       "after_period_without_subscription": {"expected_source_deleted": true, "expected_starred_articles": "retained", "expected_unstarred_articles": "deleted", "resubscribe_expected_same_source_id": false}
+    },
+    {
+      "handle": "etag-after-source-change",
+      "actor": "subject-a",
+      "subscription": "a-shared-subscription",
+      "etag_inputs": ["revision", "feed_url", "fetch_status"],
+      "cases": [
+        {"source_change": "fetch_status-active-to-deactivated", "revision_before": 1, "revision_after": 1, "expected_etag_changed": true},
+        {"source_change": "fetch_status-deactivated-to-active", "revision_before": 1, "revision_after": 1, "expected_etag_changed": true},
+        {"source_change": "feed_url-permanent-move", "revision_before": 1, "revision_after": 1, "expected_etag_changed": true}
+      ],
+      "write_with_etag_read_before_change": "revision-precondition-failed",
+      "write_with_etag_read_after_change": "updated",
+      "expected_write_count_on_failure": 0
+    },
+    {
+      "handle": "revision-advance-without-subscription-command",
+      "actor": "subject-a",
+      "cases": [
+        {"write": "rename-organization-tag", "tag": "a-reading", "expected_revision_advance": {"a-private-subscription": 1, "a-shared-subscription": 1, "b-private-subscription": 0}},
+        {"write": "delete-organization-tag", "tag": "a-reading", "expected_revision_advance": {"a-private-subscription": 1, "a-shared-subscription": 1, "b-private-subscription": 0}},
+        {"write": "replace-category-members", "members_after": ["a-private-subscription"], "expected_revision_advance": {"a-private-subscription": 1, "a-shared-subscription": 0, "b-private-subscription": 0}}
+      ],
+      "subscription_write_with_earlier_etag": "revision-precondition-failed"
+    },
+    {
+      "handle": "foreign-category",
+      "actor": "subject-a",
+      "operations": ["subscribe-source", "update-subscription"],
+      "category_ids": {
+        "owned_by_subject_b": "0196d003-0000-7000-8000-000000000002",
+        "random": "0196d003-0000-7000-8000-0000000000ff"
+      },
+      "expected_result": "category-not-found",
+      "expected_write_count": 0
     }
   ],
   "rejected_inputs": [

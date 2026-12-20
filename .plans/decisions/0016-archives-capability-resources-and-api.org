@@ -48,6 +48,31 @@ Amended on 2026-12-19 after the state-model review:
   failure reason =deletion_reconciliation_failed= and the import outcome
   =subject-not-active=.
 
+Amended on 2026-12-20:
+
+- Attempt limit: a failure or an expired lease is final when the attempt is
+  at or above =akaibu.metadata.max-attempts=, not only when it equals it, so
+  lowering the key leaves no refresh without a rule.
+- The private fact "page published" is separate from the "last refresh
+  disposition". A failed refresh never clears the first. Archive backfill
+  candidacy requires that no page is published.
+- A lease lost with an earlier process generation is free only
+  =application.worker.max-free-recoveries= consecutive times (ADR 0007);
+  after that it uses up an attempt.
+- The metadata worker claims nothing once the application starts to drain.
+  A worker cancelled because it stalled keeps its lease, which then expires
+  and uses up the attempt. The worker's stall threshold is
+  =akaibu.metadata.lease-seconds=.
+- The operator Pinboard import and the archive backfill run the full
+  deletion reconciliation pass over every participant, take the exclusive
+  lock that =restore= takes, and do not run beside =serve=. The backfill
+  skips, and counts, a bookmark whose subject is not =active=.
+- The deletion participant has a third operation, =list-data-subjects=
+  (descriptor key =:deletion-subjects=), and the reconciliation section
+  states its limits after a Koseki restore.
+- The fence is checked directly after authentication, before validation and
+  the =428= and =412= precondition checks.
+
 This record is the Archives capability contract: the public resource inventory,
 route table, representations, and subject-deletion acknowledgement that ADR
 0003 and ADR 0012 require before the Akaibu OpenAPI fragment and Phase 4
@@ -429,7 +454,9 @@ classification" sections are the contract. In short:
 - The wait before retry number /n/ is =min(60 * 2^(n - 1), 3600)= seconds:
   60, 120, 240, 480, and so on. This is fixed policy, not a key.
 - A retryable failure on the last allowed attempt is =failed= with that
-  failure's outcome.
+  failure's outcome. "Last allowed" means the attempt count is at or above
+  =akaibu.metadata.max-attempts=; a refresh whose count is above a lowered
+  limit is on its last attempt too.
 - A page that was fetched but yields nothing to publish is =failed= with
   =unusable_content= at once (MR-05): its media type is not supported, or its
   body cannot be parsed. It is not retried and does not wait for the lease to
@@ -441,10 +468,26 @@ classification" sections are the contract. In short:
   is =failed= with =lease_expired= when it was the last allowed attempt
   (MR-06, MR-08).
 - A lease left behind by an earlier process generation (the process died or
-  was stopped) uses up no attempt. The refresh is due again at once (MR-12).
-- A fetch stopped by an orderly shutdown uses up no attempt and is due again
-  immediately (MR-09). Shutdown never cancels a refresh: it stays =pending=
-  and finishes after the restart.
+  was stopped) uses up no attempt, and the refresh is due again at once
+  (MR-12). This is free only a bounded number of times in a row. Each
+  refresh records =process-recoveries=, the number of consecutive such
+  recoveries. Once it reaches =application.worker.max-free-recoveries=
+  (ADR 0007 and ADR 0009; default 2, range 0 through 10), a lease left by an
+  earlier generation is handled exactly like one that expired in the running
+  process: the attempt is used up, the backoff applies, and the last allowed
+  attempt ends =failed= with =lease_expired=. A result reported by a live
+  worker sets the count back to 0. So a refresh that ends the process every
+  time it runs still ends as =failed=.
+- The worker claims no refresh after the application enters =:draining=
+  (ADR 0007). A fetch stopped by an orderly shutdown uses up no attempt and
+  is due again immediately (MR-09). Shutdown never cancels a refresh: it
+  stays =pending= and finishes after the restart. It does not change
+  =process-recoveries=.
+- The worker records a heartbeat on every loop iteration, idle ones
+  included. Its stall threshold is =akaibu.metadata.lease-seconds= (ADR
+  0007). A worker that the supervisor cancels because it stalled keeps its
+  lease and releases nothing. The lease expires and the attempt is used up
+  (MR-06, MR-08).
 - Every completion a worker reports requires its lease token to be current
   and unexpired. Otherwise it is =stale-lease= and changes nothing.
 - A conditional request (=If-None-Match=, =If-Modified-Since=) is sent only
@@ -758,8 +801,8 @@ not routes.
 
 Akaibu has one service-owned database under ADR 0005. It holds bookmarks and
 tombstones, logical change records, organization tags and associations,
-published enrichment, each bookmark's private fetch and archive dispositions
-(state model, "Extended state"), the derived search projection, metadata
+published enrichment, each bookmark's private facts (state model, "Extended
+state"), the derived search projection, metadata
 refreshes, archive-backfill operations and candidate results, import reports
 and source-record maps, ADR 0003 idempotency records, and subject-deletion
 receipts. Akaibu stores =subject-id= as an opaque value with
@@ -771,15 +814,29 @@ expired terminal refreshes (MR-11); Akaibu adds no second worker. A replay
 ignores a record older than the window even before IR-01 removes it, so a
 client never observes when the pass ran.
 
-Each bookmark's private facts also include the fetch validators: the =ETag=
-and =Last-Modified= of the response behind the published =page=, with that
-response's URL. A refresh lease stores the process generation that took it.
+Each bookmark has four private facts:
+
+| Private fact | Meaning |
+|--------------+---------|
+| Page published | Whether a =page= is published now, with its publication time. A changed publication sets it (BM-05). A failed refresh never clears it. |
+| Last refresh disposition | =none=, =published=, or =failed= with the failed outcome. The outcome of the most recent refresh only. |
+| Archive disposition | =none=, =recovered=, =no-snapshot=, or =unusable=. Written by the archive backfill. |
+| Fetch validators | The =ETag= and =Last-Modified= of the response behind the published =page=, with that response's URL. |
+
+A bookmark whose page was published and whose next refresh failed still has
+its page, and it is not an archive backfill candidate. A candidate is a live
+bookmark with no published page, a last refresh disposition of =failed= with
+an archive-eligible outcome, and archive disposition =none=
+(=akaibu-archive-backfill-contract.org=).
+
+A refresh lease stores the process generation that took it, and a refresh
+stores its =process-recoveries= count.
 
 ** Subject deletion
 
 Akaibu is a required data-owning participant in account deletion under ADR
 0012, with the stable capability identifier =archives=. The state model gives
-the participant four rows:
+the purge four rows:
 
 | Row | When | Result |
 |-----+------+--------|
@@ -791,12 +848,20 @@ the participant four rows:
 =purged= and =already-purged= are both ADR 0012's =acknowledged(receipt)=.
 Akaibu holds at most one receipt for a subject.
 
+The participant port has three operations (ADR 0002, ADR 0012): the purge
+above (=:deletion-purge=); =list-deletion-receipts= (=:deletion-receipts=),
+which returns each receipt's subject and deletion operation identifiers; and
+=list-data-subjects= (=:deletion-subjects=), which returns the identifier of
+every subject that holds any Akaibu row other than a receipt. The two reads
+change nothing. Each can fail with a retryable failure on the causes of
+SP-03.
+
 The purge (SP-01), for a given
 =(deletion-operation-id, subject-id, capability-id)=, in one Akaibu
 transaction (state model BM-11 and MR-10):
 
 - deletes every bookmark of the subject, live and tombstoned, with its
-  enrichment, private dispositions, fetch validators, search documents, and
+  enrichment, private facts, search documents, and
   change records;
 - deletes every organization tag and tag association of the subject;
 - deletes every metadata refresh of the subject, active or terminal;
@@ -820,10 +885,14 @@ to requests, the metadata worker, the archive backfill, and idempotency
 records. If a receipt exists the transaction writes nothing.
 
 - A request gets the domain outcome =subject-deleted=, mapped to
-  =401 unauthorized=. Every mutating request checks the receipt first, before
-  the idempotency replay gate, any row lookup, and the =If-Match= comparison.
-  None is exempt: a no-op =PATCH= (BM-04) and a same-name tag rename are
-  =401= too, not =200=, =404=, or =412=.
+  =401 unauthorized=. Every mutating request checks the receipt first:
+  directly after authentication, and before validation, the precondition
+  checks (a missing =If-Match=, =428=; the =If-Match= comparison, =412=),
+  the idempotency replay gate, and any row lookup. None is exempt: a no-op
+  =PATCH= (BM-04) and a same-name tag rename are =401= too. A purged subject
+  always gets =401=, never =200=, =404=, =409=, =412=, =422=, or =428=. The
+  transaction that writes checks the receipt again as its first step, so a
+  purge that commits after the first check still stops the write.
 - A worker or backfill result is discarded. A worker that held a lease on a
   deleted refresh finds no operation, or finds the receipt, when it
   completes. Its completion outcome is =discarded= and it publishes nothing.
@@ -838,7 +907,8 @@ Koseki's permanent tombstones are the authority on which subjects are
 deleted. An Akaibu receipt is Akaibu's local proof and fence (ADR 0012). At
 every application start, after Koseki has started and before Akaibu starts,
 serves a request, or runs its worker, the application reconciles the two when
-the Akaibu database file exists (ADR 0007):
+the Akaibu database file exists (ADR 0007). This is Akaibu's part of one
+pass over every participant of the running build:
 
 1. first, each Akaibu receipt whose subject Koseki does not hold as deleted
    or deletion-pending makes Koseki re-admit that deletion, or write a
@@ -853,11 +923,35 @@ This closes three gaps: an Akaibu database restored from a backup taken
 before a purge, a database file created after an =acknowledged-no-data=
 answer, and Akaibu dropped from a build and added again. A reconciliation
 failure is a startup failure with the safe reason
-=deletion_reconciliation_failed= (ADR 0007). The operator Pinboard import
-and the archive backfill run the same reconciliation before their first
-write. The Pinboard import then requires its target subject to be =active= in
+=deletion_reconciliation_failed= (ADR 0007).
+
+The operator Pinboard import and the archive backfill write subject data.
+Under ADR 0012 each of them, before its first write:
+
+- takes the exclusive lock that =restore= takes (ADR 0005) and does not run
+  beside =serve=; if the lock is held, the command fails at once with the
+  reason =operator_lock_held= (ADR 0005) and does not wait; and
+- runs the full reconciliation pass: every participant of the running build
+  and both steps, never Akaibu's part alone.
+
+The Pinboard import then requires its target subject to be =active= in
 Koseki; otherwise it stops with the outcome =subject-not-active= and writes
-nothing (ADR 0012).
+nothing (ADR 0012). The archive backfill does not stop: it skips, and
+counts, each bookmark whose subject is not =active=, sends no request for
+it, and goes on.
+
+Reconciliation has two limits (ADR 0012, ADR 0005):
+
+- Restoring a Koseki backup taken before a deletion brings the account back
+  unless at least one participant database still holds a receipt for that
+  subject. After restoring Koseki, the operator repeats the deletions made
+  since the backup.
+- Rows of a subject that Koseki does not know at all (Koseki restored from
+  before the account was created) are not purged automatically. Startup
+  reconciliation reads =list-data-subjects=, logs one warning event
+  =unknown_subject_data= with the count for each participant and no
+  identifier, and continues. The operator command =purge-unknown-subjects=
+  writes a tombstone for each such subject and purges it (SP-01).
 
 *** Participation when Akaibu is disabled
 
@@ -1066,7 +1160,21 @@ Rejected by the project owner for the initial target.
   it becomes =failed= with =lease_expired=.
 - [ ] A refresh whose lease was taken by an earlier process generation is due
   at once after the restart and has used no attempt, also on its last allowed
+  attempt, while its =process-recoveries= is below
+  =application.worker.max-free-recoveries=.
+- [ ] A refresh that loses its lease to a process restart every time is free
+  for =application.worker.max-free-recoveries= restarts, then uses up one
+  attempt per restart with the backoff, and becomes =failed= with
+  =lease_expired=. With the key at 0 the first restart already uses up an
   attempt.
+- [ ] A retryable failure, and an expired lease, of a refresh whose attempt
+  count is above a lowered =akaibu.metadata.max-attempts= makes it =failed=.
+- [ ] After the application enters =:draining= the worker leases no refresh.
+- [ ] A worker cancelled for a stall outside shutdown leaves its lease held;
+  the refresh is retried after the lease expires and the backoff, with the
+  attempt used up.
+- [ ] A refresh that fails after an earlier one published a page leaves the
+  =page= published, and the next fetch is still conditional.
 - [ ] A completion with an expired lease token changes nothing, also before
   recovery has run.
 - [ ] A fetched response with an unsupported media type or an unparseable
@@ -1086,6 +1194,14 @@ Rejected by the project owner for the initial target.
 - [ ] Archive backfill still selects a bookmark whose failed refresh row has
   been removed by retention, and publishing a snapshot advances the bookmark
   revision once (BM-10).
+- [ ] Archive backfill does not select a bookmark that has a published page,
+  even when its last refresh failed.
+- [ ] Archive backfill skips and counts a bookmark whose subject is not
+  =active=, sends no archive request for it, and processes the rest.
+- [ ] The Pinboard import and the archive backfill fail at once, writing
+  nothing, when the exclusive lock is held or =serve= is running, and each
+  runs the reconciliation pass over every participant before its first
+  write.
 - [ ] A =MetadataRefresh= never contains an attempt count, lease, destination,
   or raw failure.
 - [ ] A rename onto an existing tag returns the surviving tag, leaves one
@@ -1128,6 +1244,10 @@ Rejected by the project owner for the initial target.
   row whichever commits first.
 - [ ] After the purge, a no-op =PATCH=, a =DELETE= of an unknown bookmark, a
   same-name tag rename, and a replayed =Idempotency-Key= are each =401=.
+- [ ] After the purge, a =POST /bookmarks= with an invalid body and a
+  =PATCH= with no =If-Match= are each =401=, not =422= or =428=.
+- [ ] =list-data-subjects= returns every subject that holds an Akaibu row
+  and no subject that holds only a receipt.
 - [ ] A worker completion or backfill result arriving after the purge writes
   nothing; the worker's completion outcome is =discarded=.
 - [ ] A second purge call for the subject, with the same or another deletion
@@ -1170,9 +1290,12 @@ Rejected by the project owner for the initial target.
   reusing the Pinboard contract's dispositions and source-record map, with
   the rules of "Import" above: each created record is a BM-01 application, and
   only created records get a map row.
-- ADR 0002's participant descriptor must expose "list receipts" and "purge"
-  for =archives=, and ADR 0007 defines the startup reconciliation step and
-  the process generation this record relies on.
+- ADR 0002's participant descriptor must expose "list receipts", "list data
+  subjects", and "purge" for =archives=, and ADR 0007 defines the startup
+  reconciliation step, the process generation, the bound on free
+  recoveries, the claim gate at drain start, and the worker stall and
+  restart rules this record relies on. ADR 0009 declares
+  =application.worker.max-free-recoveries=.
 - =akaibu-bookmark-state-model.org= "Decision boundary" cites this record for
   the five items it left open (done on 2026-12-19).
 - Phase 4 must confirm the provisional =akaibu.fetcher.*= keys under ADR 0009.

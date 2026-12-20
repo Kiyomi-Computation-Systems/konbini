@@ -214,13 +214,15 @@ Konbini HTTP shell (Hunchentoot through Clack; plain HTTP; ADR 0015)
   |- Koseki-backed authentication and authorization
   |- request-context construction
   `- public mount table and route registry
-       |- /api/v1/accounts -> Koseki local or remote adapter
+       |- /api/v1/accounts -> Koseki local adapter
        |- /api/v1/archives -> Akaibu local or remote adapter
        |- /api/v1/reader   -> Shimbun local or remote adapter
-       |- /api/v1/weather  -> Tenki local or remote adapter
+       |- /api/v1/weather  -> Tenki local adapter
        `- /api/v1/admin    -> Konbini application
 
-These are the ADR 0003 default mounts; each is configurable.
+These are the ADR 0003 default mounts; each is configurable. Koseki and Tenki
+have no legacy service to call, so they are local only. During the migration
+a temporary remote adapter exists only for Akaibu and Shimbun (ADR 0001).
 
 Each service instance
   |- application operations

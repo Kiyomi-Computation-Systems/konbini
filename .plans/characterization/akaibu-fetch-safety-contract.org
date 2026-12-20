@@ -52,10 +52,10 @@ outcomes to operation state:
 | =deadline_exceeded= | The total or a per-step deadline passed | retryable |
 | =retryable_transport_failure= | A failure that may pass, such as a connection reset | retryable |
 | =terminal_transport_failure= | A failure that will not pass, such as a malformed HTTP response | terminal |
-| =interrupted= | The worker's drain stopped the fetch | neither: the operation is released without consuming an attempt |
+| =interrupted= | A cancellation stopped the fetch: the drain, or the supervisor's cancellation of a stalled worker | neither: in a drain the operation is released without consuming an attempt (MR-09); after a stall cancellation nothing is released and the lease expires |
 
-"Retryable" means retried while attempts remain and terminal at the attempt
-limit. =akaibu-bookmark-state-model.org= ("Transport outcome classification")
+"Retryable" means retried while the attempt is below the attempt limit and
+terminal when it is at or above the limit. =akaibu-bookmark-state-model.org= ("Transport outcome classification")
 names the transition for each row. A blocked destination is never retried
 through another URL candidate.
 
@@ -82,9 +82,10 @@ The policy's total elapsed-time bound for one fetch, all redirect hops
 included, is the *fetch deadline*. The operation lease must be greater than
 the fetch deadline plus 30 seconds (state model, "Lease and retry policy").
 
-The fixture's public case is permitted; =private-ip= and the private
-redirect are blocked; oversize and timeout return their named outcomes after
-cleanup.
+The fixture's =expected= values are the outcome names above. Its public case
+is =fetched=; =private-ip= and the private redirect are
+=blocked_destination=; =oversize= is =response_too_large= and =timeout= is
+=deadline_exceeded=, each after cleanup.
 
 * Test contract plan
 

@@ -21,6 +21,14 @@ can contain and that the next start reconciles it (ADR 0007, ADR 0012); an
 operator command that writes subject data reconciles first, requires an
 =active= target subject, and does not run beside =serve=.
 
+Amended on 2026-12-20: "Restore and account deletion" narrows what
+reconciliation does after a Koseki restore (a deletion is re-admitted only
+from a participant receipt; data of a subject Koseki does not know is
+reported, and purged only by the operator command =purge-unknown-subjects=);
+and "Operator command lock" states that every operator command that writes
+subject data takes the lock =restore= takes, and that a second command fails
+at once, with the reason =operator_lock_held=.
+
 * Decision
 
 Each enabled service owns exactly one SQLite database file, its connection
@@ -265,6 +273,23 @@ A failure before step 5 changes nothing. =restore= never migrates: a restored
 database with pending migrations needs an explicit =migrate=. Without
 =--confirm= the command prints what it would do and changes nothing.
 
+*** Operator command lock
+
+The exclusive lock of step 3 is also the lock of every operator command that
+writes subject data: the legacy imports, the Pinboard import, the Akaibu
+archive backfill, and =purge-unknown-subjects= (ADR 0012 lists them and owns
+their rules). Such a command takes the lock on every database that
+reconciliation or the command itself may write, before it reads or writes
+anything.
+
+The lock is never waited for. A command that finds any of its locks held, by
+a running service or by another operator command, releases the locks it
+already took, fails with the safe reason =operator_lock_held=, prints a
+clear error that names the service whose database is locked, and exits
+nonzero without writing. =restore= fails with the same reason at its step 3. So two operator commands never run
+side by side, and none runs beside =serve=: the second one fails at once.
+Because nothing waits, two commands cannot deadlock on each other's locks.
+
 *** Restore and account deletion
 
 A backup is a snapshot, so a restored database can disagree with the other
@@ -274,21 +299,43 @@ service databases about which subjects are deleted. Two cases matter:
   taken before a subject was purged holds that subject's data again and lacks
   its deletion receipt.
 - A Koseki database restored from a backup taken before a deletion holds the
-  account as active again, while the participant databases hold receipts for
-  it.
+  account as active or disabled again. The participant databases may hold
+  receipts for it, or none.
+- A Koseki database restored from a backup taken before an account was
+  created does not know that subject at all, while the participant databases
+  hold the subject's data.
 
 =restore= replaces one file and does not reconcile. It prints a notice that
 the next start will. At the next =serve= start, deletion reconciliation (ADR
 0007, "Deletion reconciliation at startup"; rule in ADR 0012) runs after
-Koseki has started and before any participant starts. In the first case it
-purges the subject again and writes the receipt. In the second case Koseki
-re-admits the deletion, because a receipt proves the deletion was carried out
-and deletion is irreversible. An operator command that writes subject data
-(a legacy import) runs the same reconciliation before it writes, and then
-requires its target subject to be =active= in Koseki; otherwise it stops with
-the outcome =subject-not-active= and writes nothing (ADR 0012). Such a command
-does not run while =serve= is running against the same databases. So no restored
-database serves a request or receives a write before it has been reconciled.
+Koseki has started and before any participant starts.
+
+1. In the first case it purges the subject again and writes the receipt.
+2. In the second case Koseki re-admits the deletion when at least one
+   participant database still holds a receipt for the subject, because a
+   receipt proves the deletion was carried out and deletion is irreversible.
+   When no participant database holds a receipt (the build has no data-owning
+   capability, every participant had no database file, or the participant
+   databases were restored from before the deletion too), nothing records the
+   deletion and the account is back. This is a known limit. The operator
+   procedure is: after restoring Koseki, repeat every deletion made since the
+   backup was taken. =restore= prints this instruction when the service is
+   Koseki.
+3. In the third case reconciliation purges nothing, because a missing account
+   does not prove a deletion. It logs one warning event,
+   =unknown_subject_data=, with the number of such subjects per participant
+   and no subject ID, and the start continues. No bearer of such a subject
+   can authenticate, so no request reaches the data. The operator either
+   restores a newer Koseki backup or runs =purge-unknown-subjects=, which
+   writes a tombstone for each such subject and purges it (ADR 0012).
+
+Every operator command that writes subject data runs the same full
+reconciliation before it writes, under the lock described in "Operator
+command lock". An import then requires each target subject to be =active= in
+Koseki; otherwise it stops with the outcome =subject-not-active= and writes
+nothing. The archive backfill skips and counts each bookmark whose subject is
+not =active= (ADR 0012). So no restored database serves a request or receives
+a write before it has been reconciled.
 
 Reconciliation covers the live databases only. A backup file taken before a
 purge still contains the purged subject's data. Deleting backups that are
@@ -452,7 +499,16 @@ Implementation is complete only after watched-failure demonstrations establish:
   before the participant serves a request or runs a worker.
 - [ ] After a Koseki database is restored from a backup taken before a
   deletion, the next start moves that account back to deletion-pending
-  before any participant starts.
+  before any participant starts when a participant database holds a receipt
+  for the subject, and leaves the account as the backup held it when none
+  does. =restore= of Koseki prints the instruction to repeat later deletions.
+- [ ] After a Koseki database is restored from a backup taken before an
+  account was created, the next start logs =unknown_subject_data= and purges
+  nothing; =purge-unknown-subjects= then removes that subject's data from
+  every participant database.
+- [ ] An operator command that writes subject data, started while =serve= or
+  another such command holds a lock it needs, exits nonzero at once without
+  waiting and without writing, and holds no lock afterwards.
 - [ ] A database restored from a pre-migration backup starts under the previous
   image, and the newer image's database is refused by the previous image.
 - [ ] =verify-db= detects an injected integrity or foreign-key failure without

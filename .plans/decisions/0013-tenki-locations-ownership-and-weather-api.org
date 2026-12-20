@@ -28,6 +28,21 @@ form use only a fresh geocoding answer; adds the non-waiting cache read and
 the waiter timeout; and protects held entries from eviction. Start-up
 reconciliation is described in ADR 0012's order.
 
+Amended on 2026-12-20, together with the Tenki state model. The deletion
+fence is checked directly after authentication, before validation and before
+the =If-Match= checks, so a purged subject gets =401= and never =422=, =428=,
+or =412=. A read during the failure hold is =503= with =Retry-After= at the
+end of the hold, whatever the failure was; the hold is part of the cache
+entry's state, not an admission check. Eviction also runs when a provider
+call completes, and the size bound counts the entries that are not being
+refreshed. The breaker treats a probe older than the provider timeout as
+failed when the next call is requested, and stays =open= when its open period
+has ended but a call budget refuses the call. The failure window states its
+boundary. The participant port gains =list-data-subjects=; reconciliation
+runs when ADR 0012 says, not only at start. =tenki.database.path= is listed
+with the other declarations. No ownership, authorization, or route decision
+changed.
+
 This record is the Tenki capability decision that ADR 0011 requires before
 Tenki city CRUD or persistence is implemented. It decides location ownership,
 authorization, uniqueness, and the public API contract. It does not select a
@@ -132,13 +147,15 @@ coordinates, and the place query itself is not retained.
 |---------+----------|
 | Provider returns no match | =422= with code =place_not_found= |
 | The subject has started =tenki.geocoding.max-calls-per-subject-per-minute= geocoding calls in the last 60 seconds | =429 rate_limited= with =Retry-After= |
-| Provider unreachable, rate-limited, or isolated by the circuit breaker; or the call refused by the outbound call budget or the failure hold | =503 service_unavailable= |
-| Provider answers with an invalid response | =502 upstream_failure= |
+| Provider unreachable, rate-limited, or isolated by the circuit breaker; or the call refused by the outbound call budget | =503 service_unavailable=, with =Retry-After= when Tenki knows the delay |
+| The key is in its failure hold after an earlier failed call, whatever that failure was | =503 service_unavailable= with =Retry-After= at the end of the hold |
+| Provider answers this request's call with an invalid response | =502 upstream_failure= |
 | Resolved coordinates equal a location the subject already holds | =409 duplicate_location= |
 | The subject was purged by account deletion while the request ran | =401 unauthorized= |
 
-A place-form request runs in two phases. First Tenki checks, in one short
-read, the deletion fence and either the per-subject limit (create) or the
+A place-form request runs in two phases, after the deletion fence check
+that every mutating request makes on arrival (see "Subject deletion"). First
+Tenki checks, in one short read, the deletion fence again and either the per-subject limit (create) or the
 =If-Match= revision (replace), so a request that cannot succeed causes no
 provider call. Then it makes the provider call outside any database
 transaction and holding no pool connection. Last, in one write transaction, it
@@ -274,9 +291,12 @@ or =stale= when Tenki has usable data. When it has none, it returns
 =503 service_unavailable= if the provider is unreachable, rate-limited, or
 isolated by the circuit breaker, or if the call was refused by the outbound
 call budget or the failure hold, and =502 upstream_failure= if the provider
-answered with an invalid response. =Retry-After= is sent only when Tenki has a
-real estimate: the end of the breaker's open period, the end of the failure
-hold, or the time the call budget next has room.
+answered this request's call with an invalid response. A request that reads
+the key during the failure hold that follows gets =503=, not =502=, whatever
+the failure was: only the requests that received the invalid response get
+=502=. =Retry-After= is sent only when Tenki has a real estimate: the end of
+the breaker's open period, the end of the failure hold, or the time the call
+budget next has room. A =503= caused by the failure hold always carries it.
 
 =GET /forecasts= always returns =200= when the subject's locations can be read.
 Each item carries its own =status=, so one location's provider failure makes
@@ -320,8 +340,8 @@ weather.
 | =absent= | No entry, or nothing usable is left |
 | =fresh= | An answer younger than =tenki.cache.onecall-ttl-seconds=; served as =available= with no provider call |
 | =refreshing= | One provider call for this key is in flight; later readers wait for it and share its result |
-| =stale= | An answer past its freshness but inside =tenki.cache.max-stale-seconds=; served as =stale= only when a refresh fails or is refused, or to a non-waiting read |
-| =failed-until= | The last call failed and no usable answer remains; the failure is returned, with no provider call, until the failure hold ends |
+| =stale= | An answer past its freshness but inside =tenki.cache.max-stale-seconds=; served as =stale= only when a refresh fails, is held back by the failure hold, or is refused, or to a non-waiting read |
+| =failed-until= | The last call failed and no usable answer remains; until the failure hold ends a read makes no provider call and is refused as unavailable (=503= with =Retry-After= at the end of the hold), whatever the failure was |
 
 There is at most one provider call per key at a time. After a failed call the
 key is not fetched again for =tenki.cache.failure-hold-seconds=, whether or
@@ -332,10 +352,18 @@ A reader that waits on another request's call waits at most
 waiter records the failure on the entry as an unreachable provider, so an
 entry never stays =refreshing= indefinitely; a late result of that call is
 discarded.
-The cache holds at most =tenki.cache.max-entries= entries and evicts the least
-recently used first. An entry in =refreshing= is not evicted, and an entry
-whose failure hold is in force is evicted only when every other evictable
-entry is also held.
+The cache holds at most =tenki.cache.max-entries= entries that are not in
+=refreshing=. An entry in =refreshing= is not counted and is not evicted.
+After every insert and after every provider call that completes, by success
+or failure, Tenki evicts the least recently used entries that are not in
+=refreshing= until no more than the maximum remain. The bound therefore
+holds even when several calls for different keys complete one after another.
+An entry whose failure hold is in force is evicted only when every other
+evictable entry is also held.
+
+The failure hold belongs to the cache entry. A read that finds the hold in
+force is answered from the entry (a stale answer if one is usable, otherwise
+unavailable) before the breaker or any budget is consulted.
 
 *Outbound call budget.* The service instance starts at most
 =tenki.provider.max-calls-per-minute= provider calls, weather and geocoding
@@ -361,24 +389,37 @@ instance. It is =closed=, =open=, or =half-open=:
 
 - =closed=: calls are allowed. When failures inside the last
   =tenki.circuit-breaker.time-window-seconds= reach
-  =tenki.circuit-breaker.failure-threshold=, it opens.
+  =tenki.circuit-breaker.failure-threshold=, it opens. The window uses the
+  budgets' rule: a failure at time =t= counts until =t= plus the window, and
+  a failure exactly that old no longer counts.
 - =open=: no call is made. The first open period lasts
-  =tenki.circuit-breaker.initial-backoff-seconds=.
-- =half-open=: when the open period ends, the next call is admitted as the
-  single probe; every other call is still refused. A successful probe closes
-  the breaker. A failed probe reopens it for twice the previous period, capped
-  at =tenki.circuit-breaker.max-backoff-seconds=.
+  =tenki.circuit-breaker.initial-backoff-seconds=. When the open period has
+  ended but a call budget refuses the next call, the breaker stays =open=,
+  no probe starts, and the request gets that budget's response.
+- =half-open=: when the open period ends, the next call that the budgets
+  admit is the single probe; every other call is still refused. A successful
+  probe closes the breaker. A failed probe reopens it for twice the previous
+  period, capped at =tenki.circuit-breaker.max-backoff-seconds=. A probe
+  still in flight more than =tenki.provider.timeout-seconds= after it started
+  counts as failed when the next call is requested: the breaker reopens in
+  the same way, that call is refused, and the probe's late result is ignored.
+  The breaker therefore does not stay =half-open= behind a probe that never
+  returns.
 
 A connection failure, timeout, HTTP 5xx, HTTP 429, rejected credential, or
 invalid response counts as a failure. A geocoding "no match" does not. A call
 refused by the breaker, either budget, or the hold is not a failure and
 consumes no budget.
 
-*Configuration.* Tenki owns these ADR 0009 declarations. All apply only when
+*Configuration.* Tenki owns these ADR 0009 declarations.
+=tenki.database.path= is applicable and required whenever Tenki is compiled
+into the build profile, enabled or not, because a disabled Tenki is still a
+deletion participant (ADR 0009, ADR 0012). Every other key applies only when
 Tenki is enabled.
 
 | Key | Type | Default | Range |
 |-----+------+---------+-------|
+| =tenki.database.path= | absolute pathname | required | ADR 0005's path rule |
 | =tenki.units= | enum | =metric= | =metric=, =imperial= |
 | =tenki.locations.max-per-subject= | integer | 25 | 1 through 100 |
 | =tenki.provider.api-key-ref= | secret reference | required | =env:= or =file:= |
@@ -397,7 +438,10 @@ Tenki is enabled.
 =tenki.provider.timeout-seconds= is the whole-call deadline of every provider
 call, the probe included. The provisional keys
 =tenki.cache.overview-ttl-seconds= and
-=tenki.circuit-breaker.probe-timeout-seconds= are not declared.
+=tenki.circuit-breaker.probe-timeout-seconds= are not declared. The pool
+keys that ADR 0005 declares by suffix (=tenki.database.pool-size=,
+=tenki.database.checkout-timeout-ms=, =tenki.database.readiness-timeout-ms=)
+keep ADR 0005's types and defaults.
 
 *Egress.* An outbound weather request carries the two-decimal coordinates of
 the cache key, units, and the Tenki-owned provider credential from ADR 0009.
@@ -452,12 +496,15 @@ alone: it holds no subject data. This section states Tenki's cleanup
 semantics; the coordinator contract is ADR 0012's.
 
 The receipt is also the *deletion fence*. Every mutating request checks
-first, before it looks up any location, preferences, or idempotency row, that
-no receipt exists for the subject; a transaction that writes makes the check
-as its first step in that same transaction. If a receipt exists the request
-writes nothing and is =401 unauthorized=. No mutating operation is exempt: a
-no-op replacement, a stale =If-Match=, a missing location, and an idempotent
-replay all get =401= for a purged subject. A write that
+that no receipt exists for the subject directly after authentication (ADR
+0012): before the request is validated, before the =If-Match= checks (=428=
+and =412=), before the idempotency check, and before it looks up any
+location, preferences, or idempotency row. A transaction that writes makes
+the check again as its first step in that same transaction. If a receipt
+exists the request writes nothing and is =401 unauthorized=. No mutating
+operation is exempt: an invalid body, a missing or stale =If-Match=, a no-op
+replacement, a missing location, and an idempotent replay all get =401= for
+a purged subject. A write that
 commits before the purge is removed by it; a write after it is refused; so no
 ordering leaves a deleted subject's row behind. Receipts are never deleted, and
 subject identifiers are never reused.
@@ -469,10 +516,18 @@ disabled Tenki the application opens only that connection: no service
 instance, pool, route, or health contribution. The Tenki database path must
 therefore be valid configuration even when Tenki is disabled.
 
-The participant port also lists the receipts in the Tenki database. At every
-application start, after Koseki has started and before Tenki starts or serves
-a request, the application reconciles Tenki with Koseki's tombstones under
-ADR 0012 and ADR 0007, when the Tenki database file exists. Koseki's
+The participant port has two more operations, both read-only (ADR 0012).
+=list-deletion-receipts= lists the receipts in the Tenki database.
+=list-data-subjects= (descriptor key =:deletion-subjects=, ADR 0002) lists
+every subject that holds a location, a preferences row, or an idempotency
+record. A deletion receipt is not such a row. Each of the two reads can fail
+with a retryable failure, on the causes of the purge's retryable failure.
+
+ADR 0012 decides when reconciliation runs: at every application start, after
+Koseki has started and before Tenki starts or serves a request (ADR 0007),
+and before every operator command that writes subject data. Each run covers
+every participant of the running build, so it reconciles Tenki with Koseki's
+tombstones when the Tenki database file exists. Koseki's
 tombstones are the authority on which subjects are deleted. In ADR 0012's
 order: first every receipt is reported to Koseki, which re-admits the
 deletion of a subject it holds as neither deleted nor deletion-pending, or
@@ -481,10 +536,17 @@ tombstone with no Tenki receipt, and for every deletion-pending operation
 that records =weather= as acknowledged while no receipt exists, the purge
 runs. This covers a Tenki database restored from a backup taken before a
 purge, a database file created after an =acknowledged-no-data= answer, and
-Tenki dropped from the build and added again. A reconciliation failure is a
-startup failure with the safe reason =deletion_reconciliation_failed= (ADR
-0007). Tenki has no operator command that writes
-subject data, so start is the only time it runs.
+Tenki dropped from the build and added again. A reconciliation failure at
+start is a startup failure with the safe reason
+=deletion_reconciliation_failed= (ADR 0007); before an operator command it
+fails the command, which writes nothing (ADR 0012). No operator command
+imports subject data into Tenki (ADR 0011), but every command that
+reconciles includes Tenki in its pass.
+
+Reconciliation does not purge the rows of a subject Koseki does not know at
+all. Start reports them with the warning event =unknown_subject_data=, and
+the operator command =purge-unknown-subjects= removes them through Tenki's
+ordinary purge (ADR 0012, "Limits after restoring Koseki").
 
 | Condition | Participant result |
 |-----------+--------------------|
@@ -563,8 +625,14 @@ weather preferences, provider integration, projections, and caches to Tenki.
   another place-form request that needs a provider call.
 - A place-form request fails while the provider is down even when a stale
   geocoding answer is cached.
-- A purged subject's in-flight mutating request is always =401=, even where a
-  =404= or =412= would otherwise apply.
+- A purged subject's mutating request is always =401=, even where a =422=,
+  =428=, =404=, or =412= would otherwise apply.
+- After an invalid provider response, later requests for the same key get
+  =503= during the failure hold, not =502=.
+- When the breaker's open period ends while a call budget is full, the
+  breaker stays open and reports =degraded= until the budget admits a probe.
+- A completed provider answer can be evicted at once when the cache is full
+  of entries in their failure hold.
 - Dropping Tenki from the build abandons its database file.
 - Existing users must re-create their locations, as ADR 0011 already decided.
 
@@ -692,8 +760,8 @@ weather preferences to Tenki.
 - [ ] A call exactly 60 seconds old is not counted by either budget.
 - [ ] An idempotency record more than 24 hours old is not replayed and does
   not cause =409 idempotency_key_reused=; the new create replaces it.
-- [ ] The cache never exceeds =tenki.cache.max-entries= plus entries being
-  refreshed, and evicts the least recently used.
+- [ ] The cache never holds more than =tenki.cache.max-entries= entries that
+  are not being refreshed, and evicts the least recently used.
 - [ ] No more than =tenki.provider.max-calls-per-minute= calls start in any 60
   seconds; a call over the budget yields =stale= or =503=, and is not counted
   as a breaker failure.
@@ -707,6 +775,27 @@ weather preferences to Tenki.
   whose geocoding began before the purge, a no-op replacement, a replacement
   or delete with a stale =If-Match= or a missing location, and an idempotent
   replay.
+- [ ] For a purged subject, a mutating request with an invalid body is =401=,
+  not =422=, and a =PUT= or =DELETE= without =If-Match= is =401=, not =428=.
+- [ ] After a call fails with an invalid response, a read of the same key
+  during the failure hold is =503= with =Retry-After= at the end of the hold;
+  only the requests that received the response get =502=.
+- [ ] With =tenki.cache.max-entries= 1 and three cold keys read at once, one
+  entry remains after the three calls complete, and at no point do more than
+  one entry exist that is not being refreshed.
+- [ ] A probe that never returns does not hold the breaker =half-open=: the
+  next call requested after =tenki.provider.timeout-seconds= reopens it for
+  twice the previous period and is refused, and the probe's late result
+  changes nothing.
+- [ ] When the open period has ended and a call budget is full, the breaker
+  stays =open=, no probe starts, and the request gets the budget's response.
+- [ ] A breaker failure exactly =tenki.circuit-breaker.time-window-seconds=
+  old is not counted toward the threshold.
+- [ ] =list-data-subjects= returns each subject that holds a location, a
+  preferences row, or an idempotency record, and no subject that has only a
+  receipt.
+- [ ] =tenki.database.path= is required when Tenki is compiled in but
+  disabled; every other =tenki.*= key is rejected then.
 - [ ] A Tenki database restored from a backup taken before a purge is purged
   by start-up reconciliation before Tenki serves a request; a failed
   reconciliation fails startup.

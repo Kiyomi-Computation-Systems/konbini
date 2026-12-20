@@ -76,6 +76,33 @@ capabilities do. Where this note and the list above differ, this note holds:
   reason =deletion_reconciliation_failed= and the import outcome
   =subject-not-active=.
 
+Amended on 2026-12-20, together with =shimbun-feed-state-model.org=. Where
+this note and the lists above differ, this note holds:
+
+- an archive-expiry marker is removed only when an accepted fetch after its
+  last sighting has omitted the entry and the expiry period has passed;
+  elapsed time alone never removes it (ART-11);
+- the subscription precondition compares the whole =ETag= inside the write
+  transaction, not the revision alone; tag and category writes that change a
+  subscription advance its revision (SUB-10, SUB-11);
+- a manual fetch of the subject's own disabled subscription is
+  =409 subscription_disabled=, now listed with the Reader problem codes;
+- =subscription_count= and =category_count= leave the =Tag= representation
+  and appear only on =GET /tags= items, as ADR 0016 does for bookmarks;
+- an expired lease of an earlier process is recovered free only
+  =application.worker.max-free-recoveries= times in a row per work item;
+  after that it is counted like a lease of the running process (ADR 0007);
+- every claim gate closes when the application starts to drain, and only
+  drain releases a lease: a worker cancelled for a stall keeps its lease
+  until it expires (ADR 0007);
+- the scheduler applies every finished fetch result before other work in
+  each tick, the retention pass runs in bounded batches, and one retention
+  item is leased at a time;
+- the scheduler's stall threshold is =shimbun.fetch.lease-seconds=;
+- the participant port gains =list-data-subjects= (ADR 0012);
+- the deletion fence is checked directly after authentication, before
+  validation and the =If-Match= precondition.
+
 * Decision
 
 Reader is implemented by Shimbun and mounted at =/api/v1/reader= by default
@@ -139,6 +166,21 @@ exposed: no source identifier, validator, schedule, failure count, last-fetch
 time, subscriber count, or source tag list. The strong =ETag= is derived from
 the subscription revision together with those two members, so it changes when
 either does.
+
+The precondition of =PUT= and =DELETE= compares that whole =ETag=, inside the
+write transaction, with the one derived from the current values. Comparing
+the revision alone is not enough. The =ETag= changes in two ways:
+
+- The revision advances: through a write to the subscription itself, and
+  through any other write that changes its representation. That is a tag
+  rename, merge, or delete that changes its =tags= (SUB-10), and a category
+  write or an OPML import that changes its =category_ids= (SUB-11).
+- =feed_url= or =fetch_status= changes at the source: a permanent redirect
+  that Shimbun accepts, a deactivation, or a reactivation. These change the
+  =ETag= without advancing the revision.
+
+In both cases a write that carries the older =ETag= is =412=, and the client
+reads the subscription again.
 
 =POST /subscriptions= accepts =feed_url= (required), =visibility=,
 =display_name=, =enabled=, =category_ids=, and =tags=. It applies SUB-01 in one
@@ -467,8 +509,6 @@ bounds the reorder body.
   "id": "01993d53-0000-7000-8000-000000000001",
   "kind": "organization",
   "name": "common-lisp",
-  "subscription_count": 3,
-  "category_count": 1,
   "created_at": "2026-12-19T09:30:00.000Z",
   "updated_at": "2026-12-19T09:30:00.000Z"
 }
@@ -479,6 +519,11 @@ created by =POST /tags=, or implicitly the first time a subscription or
 category write attaches its value. It remains after its last association is
 removed, until deleted.
 
+The =ETag= is derived from the tag revision. The revision advances on rename
+and when another tag is merged into it, and not when a subscription or
+category attaches or detaches the tag: that write advances the revision of
+the subscription or category instead.
+
 =PUT /tags/{tag_id}= renames under ADR 0010. The same canonical name is a
 no-op. An unused target name keeps the identifier. A target that already exists
 merges: associations move and deduplicate in one transaction, the renamed
@@ -487,7 +532,14 @@ differs from the one in the path. =DELETE= removes the resource and detaches it
 from every subscription and category of the subject. Rename and delete advance
 the revision of each subscription and category whose =tags= changed.
 
-=GET /tags= lists the subject's organization tags only, ordered by =name=.
+=GET /tags= lists the subject's organization tags only, ordered by =name=
+with the identifier as tie-breaker. Each item is a =Tag= plus
+=subscription_count= and =category_count=: the numbers of the subject's live
+subscriptions and of its categories that carry the tag. The counts appear
+only in the collection. They change without a tag revision change, so they
+cannot be part of the representation a strong =ETag= governs (ADR 0016
+decides the same for =bookmark_count=). =GET /tags/{tag_id}=, =POST /tags=,
+and =PUT /tags/{tag_id}= return the =Tag= without counts.
 Source tags are read-only ingestion metadata: they appear on articles, can be
 used as =tag=source/name= filters, and have no resource, route, or write
 operation. The reader surface has no =system= tags.
@@ -585,7 +637,7 @@ in the request thread, never bypasses backoff, and never reactivates a source.
 | =source-deactivated= | =409 feed_deactivated=; no operation is created |
 | =admission-closed= | =503 service_unavailable=; no operation or idempotency record is created |
 | =idempotency-key-reused= | =409 idempotency_key_reused= |
-| =subject-deleted= | =401 unauthorized=; nothing is written. It is checked first, so it is returned even when the subscription does not exist (see "Subject deletion") |
+| =subject-deleted= | =401 unauthorized=; nothing is written. It is checked first, before validation and the idempotency gate, so it is returned even when the request is invalid or the subscription does not exist (see "Subject deletion") |
 
 A replay with the same =Idempotency-Key= and request within the ADR 0003
 window returns the stored original response: the =202= and the operation as
@@ -624,9 +676,17 @@ counts toward backoff and deactivation like any unreachable feed (SH-04,
 SRC-07), so a source in conflict behaves no differently from one that is
 down.
 
+A foreign, removed, or unknown subscription is =404=; the subject's own
+disabled subscription is =409 subscription_disabled=. The =409= is safe to
+tell apart from the =404= because only the owner can receive it. The
+subscription is found first and its =enabled= member checked second, so
+=404= takes precedence.
+
 Only the subject's own action cancels an operation. A service drain does not:
 the fetch is released or its lease expires, no failure is counted, and the
-operation keeps its status and finishes after restart (FW-07, FW-13).
+operation keeps its status and finishes after restart (FW-07, FW-13). The
+one exception is a fetch whose work item has used up its free recoveries
+(see "Operating values"): its expired lease then counts as a failure.
 
 Several subjects' operations may share one source work item; each subject sees
 only its own. An operation that joins a fetch already in progress is
@@ -667,7 +727,7 @@ All paths are relative to the Reader mount, =/api/v1/reader= by default.
 | =GET /subscriptions/{subscription_id}= | =200= with strong =ETag= | Honors =If-None-Match= |
 | =PUT /subscriptions/{subscription_id}= | =200= with new =ETag= | Requires =If-Match= |
 | =DELETE /subscriptions/{subscription_id}= | =204= | Requires =If-Match= |
-| =POST /subscriptions/{subscription_id}/fetches= | =202= with =FetchOperation= | Accepts =Idempotency-Key=; =409 feed_deactivated= |
+| =POST /subscriptions/{subscription_id}/fetches= | =202= with =FetchOperation= | Accepts =Idempotency-Key=; =409 subscription_disabled=; =409 feed_deactivated= |
 | =GET /fetch-operations= | =200= collection | The subject's operations, newest first; filter =subscription_id= |
 | =GET /fetch-operations/{operation_id}= | =200= with =FetchOperation= | |
 | =GET /articles= | =200= collection | Filters and search as above; items omit =content_html= |
@@ -685,9 +745,9 @@ All paths are relative to the Reader mount, =/api/v1/reader= by default.
 | =DELETE /categories/{category_id}= | =204= | Requires =If-Match= |
 | =GET /category-order= | =200= with strong =ETag= | |
 | =PUT /category-order= | =200= with new =ETag= | Requires =If-Match= |
-| =GET /tags= | =200= collection | Organization tags; cursor envelope |
+| =GET /tags= | =200= collection | Organization tags; cursor envelope; items add =subscription_count= and =category_count= |
 | =POST /tags= | =201= with =Tag= | Accepts =Idempotency-Key=; =409 duplicate_tag= |
-| =GET /tags/{tag_id}= | =200= with strong =ETag= | |
+| =GET /tags/{tag_id}= | =200= with strong =ETag= | The =Tag= without counts |
 | =PUT /tags/{tag_id}= | =200= with the surviving =Tag= | Rename or merge; requires =If-Match= |
 | =DELETE /tags/{tag_id}= | =204= | Requires =If-Match= |
 | =GET /opml= | =200= =application/xml= | Export |
@@ -714,6 +774,7 @@ pool is exhausted (SH-16). Reader adds these problem codes:
 | =409= | =subscription_limit_reached= | The subject is at =shimbun.subscriptions.max-per-subject= |
 | =409= | =category_limit_reached= | The subject is at =shimbun.categories.max-per-subject= |
 | =409= | =duplicate_tag= | =POST /tags= named an organization tag the subject already has |
+| =409= | =subscription_disabled= | Manual fetch refused: the subject's own subscription is disabled. No operation is created |
 | =409= | =feed_deactivated= | Manual fetch refused: the source is deactivated |
 
 and these validation issue codes: =invalid_url=,
@@ -742,6 +803,8 @@ had no subscription for the orphan period (SRC-12), and removes old terminal
 fetch operations and work rows (MO-07, FW-10, RT-13). The scheduler starts one
 every 24 hours; a requested run is the same pass started early. The request
 only records the run: the scheduler performs it on its dedicated connection.
+The pass is spread over scheduler ticks in bounded batches (see "Operating
+values"), so a long pass never holds up fetching.
 A request during drain is =503 service_unavailable=. Drain never cancels a
 run: an interrupted run keeps its status, its retention work is durable, and
 the scheduler resumes the run after restart (RR-06, RR-03). The pass also
@@ -809,10 +872,16 @@ Each key is an integer.
   was purged, the clock starts when its last star is removed. The retention
   pass performs the removal (ART-07). It keeps a minimal marker (source, entry
   key, content digest, last-seen time) while the feed still lists the entry,
-  so the entry is not ingested again as new; the marker goes once the entry
-  has been unseen for the same number of days (ART-11). An unchanged
-  reappearance of a retained entry does not reactivate it; a changed payload
-  does (ART-06, ART-08).
+  so the entry is not ingested again as new. The marker goes only when both
+  hold: an accepted fetch (a =200= whose parsed batch was accepted; a =304=
+  lists nothing and does not count) later than the marker's last sighting
+  has omitted the entry, and the same number of days has passed since that
+  sighting (ART-11). Each source records the time of its latest accepted
+  batch for this. Elapsed time alone never removes a marker: a source that
+  was deactivated, disabled, or unchanged for longer than the period would
+  otherwise ingest every still-listed expired entry again as new when
+  fetching resumed. An unchanged reappearance of a retained entry does not
+  reactivate it; a changed payload does (ART-06, ART-08).
 - *Deactivated probe.* 24 hours matches the backoff cap, so a source that
   failed ten times is tried about once a day. A successful probe reactivates
   it; a failed probe changes nothing but the next probe time. One hour is the
@@ -825,15 +894,43 @@ Each key is an integer.
   is not greater than that sum. Every step a lease holder takes out of a
   leased state requires a token that is current and unexpired; anything else
   is the outcome =stale-lease= and changes nothing, even when no recovery has
-  run yet.
+  run yet. The 60 seconds are enough because a finished fetch never waits
+  behind unbounded work: see the next item.
+- *Scheduler tick.* On every tick the scheduler first applies every finished
+  fetch result. Only then does it recover expired leases, scan for due
+  sources, claim fetches, and do pass work. Pass work is bounded per tick:
+  retention does at most 100 rows, orphan collection at most one source
+  (SRC-12), and maintenance (removing old operations, work rows, and
+  idempotency records) at most 100 rows. The rest waits for the next tick.
+  The scheduler leases only work that starts at once: at most
+  =shimbun.fetch.max-concurrent= fetches (FW-02) and one retention item
+  (RT-02). Nothing is leased into a queue, so no lease runs out while its
+  work waits. Collecting a very large source is still one transaction (see
+  "Deferred decisions"); a fetch lease that expires behind it counts as one
+  failure.
+- *Heartbeat and stall.* The scheduler and its transport threads record a
+  heartbeat on every loop iteration, idle ones included. A worker whose last
+  heartbeat is older than =shimbun.fetch.lease-seconds= is stalled (ADR
+  0007). No separate key is needed: the lease already exceeds the longest
+  fetch, and a scheduler iteration is one bounded batch.
 - *Process generation.* Each lease records the process generation that took
   it (ADR 0007). When a lease expires and an earlier process took it, that
   process died or was stopped and the feed is not at fault: the work returns
   to its waiting state at once, no failure is counted, and no attempt is
-  spent (FW-13, RT-16). The next item applies only to a lease that the
-  running process took.
+  spent (FW-13, RT-16). This free recovery is bounded. Each work item
+  records =process-recoveries=, the number of consecutive recoveries of its
+  lease from an earlier process, and only
+  =application.worker.max-free-recoveries= of them are free (ADR 0007;
+  default 2). At or above that number an earlier process's expired lease is
+  treated exactly as one the running process took: the next item for a
+  fetch, and the backoff with the attempt spent for retention (RT-08,
+  RT-10). So a fetch or a retention step that kills the process every time
+  it runs cannot be retried free for ever. A completion reported by a live
+  worker resets the counter; a drain release does not change it.
 - *Expired fetch lease.* A lease can still expire when a worker hangs or
-  fails inside a running process. Each such expiry counts as one fetch
+  fails inside a running process. That includes a worker the supervisor
+  cancelled because it stalled: outside drain a cancelled worker releases
+  nothing and its lease runs out. Each such expiry counts as one fetch
   failure of the source, with the
   private observation class =lease-expired=. Below
   =shimbun.fetch.max-consecutive-failures= the same work item returns to
@@ -841,19 +938,25 @@ Each key is an integer.
   the threshold ends the work item, deactivates the source, and fails any
   attached fetch operation with =feed_unreachable= (FW-12); the source is
   then probed like any other deactivated source. An expired probe lease only
-  moves the next probe. So no work item is recovered without bound, and no
-  new key is needed.
-- *Drain.* Drain releases each leased fetch back to =pending= and each leased
-  retention item back to =retry=, due at once, with the attempt given back
-  and no failure counted (FW-07, RT-11). A holder that does not release in
-  time leaves a lease that the next process recovers the same way. Drain
-  cancels no fetch operation and no retention run.
+  moves the next probe. So no work item is recovered without bound, and
+  Shimbun needs no key of its own for it.
+- *Drain.* When the application starts to drain, the scheduler's claim gate
+  closes at once, before any service drains (ADR 0007): no source is
+  scanned, no fetch or retention item is leased, and no retention run is
+  created or resumed after that. Drain releases each leased fetch back to
+  =pending= and each leased retention item back to =retry=, due at once,
+  with the attempt given back and no failure counted (FW-07, RT-11). Drain
+  itself does not wait; a holder that has not released when the process
+  ends leaves a lease that the next process recovers as an earlier
+  process's lease. Drain cancels no fetch operation and no retention run.
+  Only drain releases a lease.
 - *Orphan retention.* 30 days lets a subject who unsubscribes by mistake, or
   the last subscriber of a shared feed, return without losing the corpus, and
   bounds how long unreachable content is stored.
 - *Retention lease and attempts.* A retention step is one bounded local
   transaction, so the 60-second minimum is already greater than its worst
-  case. Retries back off from 60 seconds, doubling, capped at 3600 seconds;
+  case. One item is leased at a time, because the steps run on the
+  scheduler's one connection. Retries back off from 60 seconds, doubling, capped at 3600 seconds;
   this includes the recovery of a lease that expired in the running process
   (RT-08). After the last
   attempt the work is =failed=, the article stays active, and a later run may
@@ -891,7 +994,9 @@ retention archive, archive-expiry markers, fetch and retention work, manual
 fetch operations, retention runs, OPML import results, ADR 0003 idempotency
 records, and subject-deletion receipts. Subscriptions, categories, the category order, and organization tags
 each carry an opaque revision that backs an =ETag=. =subject-id= is stored as
-an opaque value with no foreign key into Koseki.
+an opaque value with no foreign key into Koseki. A source also stores the
+time of its latest accepted batch, and each fetch and retention work item
+stores the process generation of its lease and =process-recoveries=.
 
 An idempotency record is used for ADR 0003's 24-hour window. The gate ignores
 an older record and handles the request as new, and each retention run
@@ -940,11 +1045,18 @@ identifiers are never reused. Every Shimbun transaction that writes a row
 owned by or attributed to a subject checks, in that same transaction, that no
 receipt exists for the subject. If one exists it writes nothing. A request
 gets the domain outcome =subject-deleted=, which is =401= with ADR 0003's
-=unauthorized= code. Every mutating request makes this check first, before
-it looks up any row, and none is exempt: a replacement that would change
+=unauthorized= code. Every mutating request makes this check directly after
+authentication: before validation, before the precondition (=428= for a
+missing =If-Match=, =412= for a stale one), before the idempotency gate, and
+before it looks up any row (ADR 0012). The transaction that writes checks
+again as its first step. None is exempt: a replacement that would change
 nothing, a create that would return an existing subscription, a dry-run
 import, and an administrator's retention-run request are all refused. So a
-deleted subject gets =401= whether or not the resource it names exists. A worker discards its result. A write that commits before
+deleted subject always gets =401=, never =404=, =409=, =412=, =422=, or
+=428=. A worker discards its result. The fenced worker writes are those for
+a private source and its articles; a fetch for a shared source only updates
+fetch operations that still exist, and the purge has deleted the subject's
+(=shimbun-feed-state-model.org=, "Subject deletion and the deletion fence"). A write that commits before
 the purge is removed by the purge; a write after it is refused; so no ordering
 leaves a row for a deleted subject. A worker that holds a lease on a purged
 row finds no row and discards its result.
@@ -969,8 +1081,12 @@ and fence (ADR 0012). At every application start, after Koseki has started
 and before Shimbun starts, serves a request, or runs a worker, the
 application reconciles the two if the Shimbun database file exists (ADR
 0007), through the deletion-only opening when Shimbun is disabled. Shimbun's
-participant port supplies the two operations this needs: the purge above and
-a list of its receipts (ADR 0002).
+participant port has three operations (ADR 0002, ADR 0012): the purge above;
+=list-deletion-receipts=, a list of its receipts; and =list-data-subjects=
+(descriptor key =:deletion-subjects=), the ID of every subject that owns at
+least one row in the Shimbun database. A receipt is not such a row. Each of
+the two reads can fail with a retryable failure, on the causes of the
+purge's retryable failure.
 
 The order is ADR 0012's:
 
@@ -986,8 +1102,21 @@ The order is ADR 0012's:
    again.
 
 A reconciliation failure is a startup failure with the safe reason
-=deletion_reconciliation_failed= (ADR 0007). The legacy
-import command (ADR 0006) runs the same reconciliation before it writes and
+=deletion_reconciliation_failed= (ADR 0007).
+
+Reconciliation purges only subjects that Koseki holds a tombstone for. If
+Koseki was restored from a backup taken before an account was created, the
+Shimbun database can hold rows of a subject Koseki does not know, and those
+are not purged automatically (ADR 0012, "Limits after restoring Koseki").
+After the two steps the application calls =list-data-subjects=, and when any
+listed subject has neither an account nor a tombstone it logs one warning
+event, =unknown_subject_data=, with the count and no identifier. The start
+continues. The operator command =purge-unknown-subjects= (ADR 0012) writes a
+tombstone for each such subject and runs the purge above.
+
+The legacy
+import command (ADR 0006) runs the full reconciliation pass before it writes,
+over every participant of the running build (ADR 0012), and
 requires its bootstrap subject to be =active= in Koseki (otherwise the
 outcome is =subject-not-active= and nothing is written). A =restore= of the
 Shimbun database is followed by reconciliation at the next start (ADR 0005).
@@ -1080,7 +1209,18 @@ this for Weather; this record does it for Reader.
   who or how many.
 - After a process is killed, its leased fetches wait for their leases to
   expire before they are fetched again, up to
-  =shimbun.fetch.lease-seconds=.
+  =shimbun.fetch.lease-seconds=. The same wait follows a stalled worker
+  that the supervisor cancelled, and that expiry counts as a failure.
+- A subscription =ETag= goes stale when its feed is deactivated,
+  reactivated, or permanently redirected, and when a tag or category write
+  changes the subscription. The client's next write is =412= and it must
+  read again.
+- A tag's usage counts are available only from =GET /tags=.
+- An expiry marker stays for as long as its source is not fetched or
+  answers only =304=. It is small and is removed with the source.
+- A source that is healthy but repeatedly in flight when the process is
+  killed has a failure counted after
+  =application.worker.max-free-recoveries= such kills in a row.
 - Dropping Reader from the build abandons the Shimbun database file. Account
   deletion then no longer reaches it. The operator should remove the file; if
   Reader is added again instead, reconciliation at start purges every subject
@@ -1128,6 +1268,27 @@ otherwise edit. ADR 0003 action routes state their own idempotency rule.
 
 Rejected. SH-01 defines an equivalent create as an idempotent result, and ADR
 0003 allows a distinguishable =200= branch.
+
+** Usage counts on the =Tag= representation
+
+Rejected, as ADR 0016 rejects =bookmark_count=. The tag revision does not
+advance when a subscription or category attaches or detaches the tag, so a
+strong =ETag= could not cover the counts. Advancing the tag revision on
+every attach would make each subscription write invalidate the =ETag= of
+every tag it touches.
+
+** Remove an expiry marker after the expiry period alone
+
+Rejected. A source that was not fetched for longer than the period, because
+it was deactivated or had no enabled subscription, would lose its markers
+while its feed still listed the entries. The next fetch would ingest each
+of them again as a new article.
+
+** Compare only the revision in the subscription precondition
+
+Rejected. The =ETag= also covers =feed_url= and =fetch_status=, which change
+without a revision advance. A revision-only comparison would accept an
+=If-Match= value that the server no longer returns.
 
 ** Synchronous manual fetch
 
@@ -1220,6 +1381,21 @@ already configured the interval and retention period.
   network call in the request thread, and does not change the source's next
   eligibility; on a deactivated source it is =409 feed_deactivated= and
   creates no operation.
+- [ ] =POST .../fetches= for the subject's own disabled subscription is
+  =409 subscription_disabled= and creates no operation, work, or
+  idempotency record; for another subject's disabled subscription it is
+  =404=.
+- [ ] A =PUT= or =DELETE= of a subscription with an =ETag= read before its
+  source was deactivated, reactivated, or permanently redirected is =412=,
+  although the subscription revision did not change.
+- [ ] A tag rename or delete, and a category write, that change a
+  subscription's =tags= or =category_ids= change its =ETag=; a later write
+  with the earlier =ETag= is =412=.
+- [ ] =POST /subscriptions= and =PUT= with a =category_ids= entry of another
+  subject are =404= and write nothing.
+- [ ] =GET /tags/{tag_id}= carries no count, and its =ETag= is unchanged by
+  attaching the tag to a subscription; =GET /tags= shows the new
+  =subscription_count=.
 - [ ] Two subjects' operations on one shared source join one work item and
   neither can read the other's operation.
 - [ ] No =GET= or =HEAD= on any Reader path creates work, an operation, or an
@@ -1269,6 +1445,10 @@ already configured the interval and retention period.
   =shimbun.archive.expiry-days=; its marker prevents re-creation while the
   feed lists the entry unchanged; an unchanged reappearance never reactivates
   a retained article.
+- [ ] A marker whose expiry period has passed is kept while its source has
+  no accepted batch later than the marker's last sighting, including while
+  the source answers only =304=; it is removed once a later accepted batch
+  omits the entry and the period has passed.
 - [ ] A source with no subscription for
   =shimbun.source.orphan-retention-days= is collected; each starred article
   stays readable to its starrer with =status= =retained=.
@@ -1289,6 +1469,23 @@ already configured the interval and retention period.
   once expired, is recovered at once with no failure counted and no attempt
   spent; one taken by the running process counts a failure (fetch) or waits
   for the backoff with its attempt spent (retention).
+- [ ] With =process-recoveries= equal to
+  =application.worker.max-free-recoveries=, the next expired lease of an
+  earlier process is handled exactly as one of the running process; a
+  completion by a live worker resets the counter and a drain release leaves
+  it unchanged.
+- [ ] After the application enters =:draining=, no source is scanned, no
+  fetch or retention item is leased, and no retention run is created or
+  resumed.
+- [ ] A worker that the supervisor cancels for a stall outside drain
+  releases nothing: its work stays leased until the lease expires, and the
+  expiry is counted.
+- [ ] In one tick every finished fetch result is applied before any pass
+  work; the pass does at most 100 retention rows, one source collection,
+  and 100 maintenance rows per tick; at most one retention item is leased
+  at a time.
+- [ ] The scheduler is reported stalled when its last heartbeat is older
+  than =shimbun.fetch.lease-seconds=, and an idle scheduler never is.
 - [ ] A lease holder's step with a current but expired token, before any
   recovery has run, is =stale-lease= and writes nothing.
 - [ ] A fetch operation that joins a fetch already in progress is =running=
@@ -1300,7 +1497,12 @@ already configured the interval and retention period.
 - [ ] For a deleted subject, every mutating Reader request is
   =401 unauthorized= before any row lookup: a no-op =PUT=, a =POST= for an
   existing subscription, a =DELETE= of a missing subscription, and a dry-run
-  import included.
+  import included. It is =401= too when the body is invalid, when =If-Match=
+  is missing or stale, and when the idempotency key was used before.
+- [ ] Starting with rows of a subject that Koseki holds neither an account
+  nor a tombstone for logs one =unknown_subject_data= warning with a count,
+  purges nothing, and continues; =purge-unknown-subjects= then removes the
+  rows and leaves a receipt.
 - [ ] Starting with a Koseki tombstone and no Shimbun receipt purges that
   subject before Shimbun serves a request or runs a worker; starting with a
   receipt whose subject Koseki holds as active makes Koseki re-admit the
@@ -1331,7 +1533,8 @@ already configured the interval and retention period.
 - =shimbun-feed-state-model.org=, as revised on 2026-12-19, has the
   retention-run transitions (RR-01 through RR-06), the operation retention
   chosen here (MO-07), and the subject-deletion transitions (SD-01 through
-  SD-05).
+  SD-05). As revised on 2026-12-20 it has the subscription revision
+  advances SUB-10 and SUB-11, the tick order, and the marker rule of ART-11.
 - ADR 0006 says ADR 0007 defines the administration surface for retention; ADR
   0007 defines none. This record supplies it.
 - ADR 0003's "Request limits" section, as amended on 2026-12-19, sets the 1 MiB

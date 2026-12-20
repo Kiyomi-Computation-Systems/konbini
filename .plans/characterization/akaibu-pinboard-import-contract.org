@@ -14,6 +14,10 @@ reconciliation, the target subject must be =active=, and the reason codes use
 the spellings of =import-reconciliation-contract.org=. The search rebuild
 after a run is no longer needed.
 
+Revised on 2026-12-20: the command takes the exclusive lock, and its
+reconciliation is the full pass over every participant, including the
+"acknowledged without a receipt" case.
+
 * Inputs and identity
 
 The caller supplies a read-only JSON snapshot path, snapshot SHA-256, format
@@ -22,23 +26,30 @@ bootstrap accounts, network access, and predecessor-database writes are absent.
 Each source record has a durable identity =(source-kind, snapshot-sha256,
 ordinal)=. The import ledger maps it to its target bookmark or quarantine result.
 
-Before its first write, an effective run does two things (ADR 0012):
+Before its first write, an effective run does three things (ADR 0012):
 
-1. It runs deletion reconciliation, as application start does, in ADR 0012's
-   order: first every receipt whose subject Koseki does not hold as deleted
-   or deletion-pending is re-admitted or gets a tombstone in Koseki; then
-   every Koseki tombstone with no Akaibu receipt gets the subject purge
-   (state model, SP-01). A failure stops the run with the run-level condition
-   =deletion_reconciliation_failed=.
-2. It requires the target subject to be =active= in Koseki. A subject that is
-   unknown, disabled, deletion-pending, or deleted stops the run with the
-   run-level condition =subject-not-active=; no record is processed.
-
-The command does not run while =serve= is running against the same databases
-(ADR 0012).
+1. It takes the exclusive lock that =restore= takes (ADR 0005). The command
+   does not run beside =serve=. If the lock is held, by =serve= or by
+   another operator command, the run fails at once with the reason
+   =operator_lock_held= (ADR 0005) and writes nothing; it does not wait.
+2. It runs the full deletion reconciliation pass, as application start does:
+   every participant of the running build and both steps, never Akaibu's
+   part alone. The order is ADR 0012's. First, every receipt, in any
+   participant database, whose subject Koseki does not hold as deleted or
+   deletion-pending is re-admitted or gets a tombstone in Koseki. Then, for
+   each participant database, every Koseki tombstone with no receipt there
+   gets the subject purge, and so does every deletion-pending operation that
+   records the participant as acknowledged while no receipt for the subject
+   exists there (acknowledged without a receipt). For Akaibu the purge is
+   SP-01 of the state model. A failure stops the run with the run-level
+   condition =deletion_reconciliation_failed=.
+3. It requires the target subject to be =active= in Koseki, read after
+   reconciliation. A subject that is unknown, disabled, deletion-pending, or
+   deleted stops the run with the run-level condition =subject-not-active=;
+   no record is processed.
 
 A dry run makes the same subject check and reports its result, but runs no
-purge and writes nothing.
+reconciliation and no purge and writes nothing.
 
 The target record uses the URL contract, source =pinboard-import= provenance,
 Pinboard description/extended text, preserved UTC creation time, and TP1
@@ -114,7 +125,8 @@ The fixture exercises the operator Pinboard import command; the public
 | AKB-IMP-04 | Repository | Replay follows the source-record map and creates no duplicate bookmark or association. |
 | AKB-IMP-05 | Repository | Failure after one record preserves an auditable checkpoint and resumes without double creation. |
 | AKB-IMP-06 | Repository | Each created record has revision 1, one =created= change, and one search document in its own transaction; search and the delta find it with no rebuild, also after an injected failure on the next record. |
-| AKB-IMP-07 | Repository and application | A run for a subject that is not =active=, or that has an Akaibu deletion receipt, writes nothing; a Koseki tombstone without a receipt is purged before the first record. |
+| AKB-IMP-07 | Repository and application | A run for a subject that is not =active=, or that has an Akaibu deletion receipt, writes nothing; a Koseki tombstone without a receipt, and a subject acknowledged without a receipt, are purged before the first record, in every participant database and not only Akaibu's. |
+| AKB-IMP-08 | Application | A run that finds the exclusive lock held, by =serve= or by another operator command, fails at once and writes nothing. |
 
 * Watched failure and acceptance
 

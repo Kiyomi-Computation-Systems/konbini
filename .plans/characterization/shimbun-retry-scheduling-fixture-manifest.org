@@ -29,12 +29,12 @@ lease of an earlier process and a drain release that count nothing.
 | SHB-RETRY-07 | =redirect_conflict= and =redirect_conflict_below_threshold= | The conflict is planned as a failure: below the threshold it increments the count and backs off; at the threshold it deactivates the source and sets the next probe. Its last-observation class is =redirect-refused=. |
 | SHB-RETRY-08 | =threshold_deactivation=, =probe_success=, =probe_failure=, and =gone_not_probed= | Threshold deactivation sets the next probe; success reactivates; failure only moves the probe; a 410 source is never selected. |
 | SHB-RETRY-09 | =lease_expired=, =lease_expired_at_threshold=, and =lease_expired_probe= | An expired lease of the current process generation counts one failure with the usual backoff and leaves the work =pending=; at the threshold it deactivates the source and completes the work; an expired probe lease only moves the next probe. |
-| SHB-RETRY-10 | =lease_expired_earlier_generation= and =drain_release= | No plan is produced: the failure count, health, and eligibility are unchanged, even one failure below the threshold; the work is =pending=, due at once, with its attempt given back. |
+| SHB-RETRY-10 | =lease_expired_earlier_generation=, =lease_expired_earlier_generation_at_limit=, and =drain_release= | No plan is produced: the failure count, health, and eligibility are unchanged, even one failure below the threshold; the work is =pending=, due at once, with its attempt given back. At the recovery limit the expiry is planned as a failure and deactivates the source. |
 
 * Checksum and review
 
 Expected fixture checksum:
-=369665257bd59123bb2627e481877a3996ecf8766997c98d77edb0fdfe529f4b=.
+=ee4a03935ff45f95107e7fbe99070633025b252b6bcf3b9c31dff32c0f106d24=.
 
 Content review and watched-failure observation remain pending until a target
 clock, scheduler seam, and migration harness exist.

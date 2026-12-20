@@ -15,8 +15,12 @@ RT transition IDs are fixed by =shimbun-feed-state-model.org=.
 An eligible active article transitions through a verified retained representation:
 
 #+begin_example
-active -> archive-written -> archive-verified -> active-purged
+active -> archive-written -> archive-verified -> retained
 #+end_example
+
+=archive-written= and =archive-verified= are checkpoints of the retention
+work; the article is =active= and then =active+verified-archive= while they
+are reached, and becomes =retained= in the purge transaction (ART-05, RT-05).
 
 The archive record is keyed by immutable article UUID and stores the canonical
 safe representation, provenance needed to establish identity, archive format
@@ -68,9 +72,17 @@ checkpoint kept (RT-09). An expired lease that the current process took
 returns to =retry= with its checkpoint, after the same backoff and with its
 attempt spent (RT-08). An expired lease that an earlier process took returns
 to =retry= with its checkpoint, due at once and with its attempt given back,
-because that process died or was stopped and the work is not at fault
-(RT-16). Drain releases held work to =retry=, due at once, without spending
-an attempt (RT-11), and does not cancel the retention run (RR-06). After
+because that process died or was stopped and the work is not yet suspected
+(RT-16). That free recovery is bounded: the work item counts its consecutive
+recoveries from an earlier process in =process-recoveries=, and once the
+count has reached =application.worker.max-free-recoveries= (ADR 0007) such a
+lease is handled exactly as one the current process took (RT-08, RT-10). A
+step reported by a live worker resets the count. Drain releases held work to
+=retry=, due at once, without spending an attempt (RT-11), and does not
+cancel the retention run (RR-06). Only drain releases: a scheduler that the
+supervisor cancels for a stall keeps its lease, which then expires as a
+lease of the current process. One retention item is leased at a time
+(RT-02), so no lease runs out while its work waits. After
 =shimbun.retention.max-attempts= claims the work
 becomes =failed= with a safe reason and the article stays active (RT-10); a
 later retention run may select it again. The lease lasts
@@ -95,8 +107,22 @@ It leaves a minimal marker: source ID, source-entry key, content digest, and
 feed still lists the entry unchanged, the marker stops it from being ingested
 again as a new article and its =last-seen-at= is refreshed (ART-10). If the
 entry reappears with a changed payload, a new article with a new identifier is
-created (ART-09). The marker is removed once the entry has not been seen for
-the archive-expiry period (ART-11, RT-15).
+created (ART-09).
+
+The marker is removed only when both of these hold (ART-11, RT-15):
+
+- the source's latest accepted batch is later than the marker's
+  =last-seen-at=, so an accepted batch has omitted the entry; and
+- =last-seen-at= plus =shimbun.archive.expiry-days= is at or before now.
+
+An accepted batch is a 200 response whose parsed batch was accepted. A 304
+is not a batch. Each source records the time of its latest accepted batch,
+and a batch that lists the entry gives the marker the same time. Elapsed
+time alone never removes a marker: while the source is deactivated, has no
+enabled subscription, or answers only 304, the marker stays, however old it
+is. Otherwise the first fetch after a long pause would ingest every
+still-listed expired entry again as a new article. A marker of a source that
+is never fetched again is deleted with the source (SRC-12).
 
 * Orphaned sources
 
@@ -144,10 +170,10 @@ It contains only safe short payloads and opaque IDs.
 | SHB-RET-04 | Digest failure and concurrent star preserve active content/state for safe retry. |
 | SHB-RET-05 | Article revision/content change or changed retained reappearance invalidates pinned work; stale archive state cannot purge the current active representation. |
 | SHB-RET-06 | An unchanged reappearance of a retained entry leaves it retained with no revision or index write; only a changed payload reactivates it. |
-| SHB-RET-07 | An unstarred retained article expires after the expiry period, leaving only a marker; the marker blocks re-creation while the entry is still listed and is removed once unseen for the period; a starred article never expires. |
+| SHB-RET-07 | An unstarred retained article expires after the expiry period, leaving only a marker; the marker blocks re-creation while the entry is still listed; it is removed only after a later accepted batch has omitted the entry and the period has passed since it was last seen; it is kept when the period has passed but no later accepted batch exists; a starred article never expires. |
 | SHB-RET-08 | A step with a stale or expired lease token writes nothing; a purge failure retries from the verified checkpoint; exhausted retries end in =failed= with active content intact. |
 | SHB-RET-09 | Collecting an orphaned source first retains its starred articles, then deletes the source and unstarred articles; the starrer still reads the retained article. |
-| SHB-RET-10 | An expired lease of the current process retries after the backoff with its attempt spent; an expired lease of an earlier process and a drain release retry at once with the attempt given back; each resumes from its checkpoint. |
+| SHB-RET-10 | An expired lease of the current process retries after the backoff with its attempt spent; an expired lease of an earlier process and a drain release retry at once with the attempt given back; each resumes from its checkpoint. An earlier process's lease whose work has used =application.worker.max-free-recoveries= free recoveries is handled as one of the current process. |
 
 Use fake archive storage, digest verifier, transaction failpoints, and fixed
 clock. The fixture is not a storage migration input.

@@ -17,13 +17,13 @@ transport action.
 | SHB-MFETCH-02 | =replay=, =mismatch=, and =replay_after_window= | Replay returns the stored original response; a changed fingerprint conflicts; a record older than the window is ignored. |
 | SHB-MFETCH-03 | =foreign= | Foreign source work is neither visible nor queued. |
 | SHB-MFETCH-04 | =legacy_get_probes= | GET/HEAD leave all fetch-related stores unchanged. |
-| SHB-MFETCH-05 | =cooldown= and =deactivated= sources | Cooldown leaves work pending at the existing floor; deactivation creates neither operation nor work. |
+| SHB-MFETCH-05 | =cooldown= and =deactivated= sources, and the =disabled= command | Cooldown leaves work pending at the existing floor; deactivation creates neither operation nor work; the caller's own disabled subscription is =subscription_disabled= with no operation, work, or idempotency record. |
 | SHB-MFETCH-06 | =coalescing= and =join_leased= | Two subjects retain separate operation views while joining one shared leased source-work item; the joining operation is =running= at once. |
 | SHB-MFETCH-07 | =subscription_cancellation= | A's disable or removal cancels only A's operation with the matching reason; B's operation stays attached and completes. |
-| SHB-MFETCH-08 | =drain= | A released fetch returns to =pending= with its attempt given back; an unreleased one is recovered after restart as an earlier process's lease. No failure is counted and no operation is cancelled in either case. |
-| SHB-MFETCH-09 | =deletion_fence= | With a receipt, the command is =subject-deleted= before any lookup, whatever subscription it names. |
+| SHB-MFETCH-08 | =drain= | A released fetch returns to =pending= with its attempt given back; an unreleased one is recovered after restart as an earlier process's lease. No failure is counted and no operation is cancelled in either case. =not_released.after_restart_at_recovery_limit= counts one failure instead. |
+| SHB-MFETCH-09 | =deletion_fence= | With a receipt, the command is =subject-deleted= before validation and any lookup, whatever subscription it names. |
 
-Expected fixture checksum: =4cb7f576fae06ec23833c23b7f47efd1d3dadb927033af6773af7c40e624af6a=.
+Expected fixture checksum: =0ade11d113436129869da87c86175f7c0b2419079fdf777d8a5d21277e3972be=.
 
 The target suite needs a handler/queue/idempotency spy; a status-only GET test
 is inadequate because it may miss a hidden side effect.

@@ -1,14 +1,21 @@
 {
   "fixture_id": "akaibu-archive-backfill-v1",
-  "format_version": 1,
+  "format_version": 2,
   "fixture_class": "synthetic",
   "scope": "Akaibu archive backfill operation",
-  "candidates": [
-    {"handle": "recover", "subject": "subject-a", "state": "live", "fetch_state": "terminal-failed", "expected": "recovered"},
-    {"handle": "none", "subject": "subject-a", "state": "live", "fetch_state": "terminal-failed", "expected": "no-snapshot"},
-    {"handle": "deferred", "subject": "subject-b", "state": "live", "fetch_state": "terminal-failed", "expected": "deferred"},
-    {"handle": "deleted", "subject": "subject-a", "state": "deleted", "fetch_state": "terminal-failed", "expected": "excluded"}
+  "subjects": [
+    {"handle": "subject-a", "koseki_state": "active"},
+    {"handle": "subject-b", "koseki_state": "active"},
+    {"handle": "subject-c", "koseki_state": "disabled"}
   ],
-  "expected_dry_run": {"candidates": ["recover", "none", "deferred"], "writes": 0, "requests": 0},
-  "expected_execution": {"recovered": 1, "no_snapshot": 1, "deferred": 1, "checkpoint_after": "none"}
+  "candidates": [
+    {"handle": "recover", "subject": "subject-a", "state": "live", "page_published": false, "last_refresh": "failed", "expected": "recovered"},
+    {"handle": "none", "subject": "subject-a", "state": "live", "page_published": false, "last_refresh": "failed", "expected": "no-snapshot"},
+    {"handle": "deferred", "subject": "subject-b", "state": "live", "page_published": false, "last_refresh": "failed", "expected": "deferred"},
+    {"handle": "deleted", "subject": "subject-a", "state": "deleted", "page_published": false, "last_refresh": "failed", "expected": "excluded"},
+    {"handle": "published-failed", "subject": "subject-a", "state": "live", "page_published": true, "last_refresh": "failed", "expected": "excluded"},
+    {"handle": "inactive", "subject": "subject-c", "state": "live", "page_published": false, "last_refresh": "failed", "expected": "skipped_subject_not_active"}
+  ],
+  "expected_dry_run": {"candidates": ["recover", "none", "deferred", "inactive"], "would_skip_subject_not_active": ["inactive"], "writes": 0, "requests": 0},
+  "expected_execution": {"recovered": 1, "no_snapshot": 1, "deferred": 1, "skipped_subject_not_active": 1, "requests_for_skipped": 0, "checkpoint_after": "none"}
 }

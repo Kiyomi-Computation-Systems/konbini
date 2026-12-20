@@ -15,7 +15,7 @@ that followed the critical review of the state models.
 The main goal is to eventually open source this under KCS. We'll keep a BSD 3-Clause license and transfer copyright to KCS.
 
 *** Why a monolith?
-While I learned a lot from the microservices approach, it adds a ton of complexity. Also spends a lot of time building GHCR images for use in Docker for each component. That doesn't mean we can't be modular though. (Answered: one image per release, built for x86-64 and arm64; ADR 0015.) We will assemble this in a single repo as a collection of ASDF systems. Configuration will determine which systems are registered and built into a production binary. This allows flexibility in the future.
+While I learned a lot from the microservices approach, it adds a ton of complexity. Also spends a lot of time building GHCR images for use in Docker for each component. That doesn't mean we can't be modular though. (Answered: one image per release, built for x86-64 and arm64; ADR 0015.) We will assemble this in a single repo as a collection of ASDF systems. A build profile determines which systems are built into a production binary; configuration determines which of the built services are enabled (ADR 0002). This allows flexibility in the future.
 
 *** Why updates?
 The existing services (Konbini, Shimbun, Akaibu) have some rough edges in their APIs that we have an opportunity to address. We can improve consistency.

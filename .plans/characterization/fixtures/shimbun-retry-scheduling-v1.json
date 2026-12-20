@@ -294,6 +294,8 @@
     },
     "event": "lease-expired",
     "lease_process_generation": "earlier",
+    "process_recoveries": 0,
+    "max_free_recoveries": 2,
     "expected": {
       "plan": null,
       "failure_count": 9,
@@ -301,7 +303,32 @@
       "next_eligible_at": "2026-05-22T11:00:00.000000Z",
       "work_state": "pending",
       "work_due_at_once": true,
-      "work_attempt_given_back": true
+      "work_attempt_given_back": true,
+      "process_recoveries": 1
+    }
+  },
+  "lease_expired_earlier_generation_at_limit": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000021",
+      "failure_count": 9,
+      "health": "active",
+      "enabled_subscription_count": 1,
+      "next_eligible_at": "2026-05-22T11:00:00.000000Z"
+    },
+    "event": "lease-expired",
+    "lease_process_generation": "earlier",
+    "process_recoveries": 2,
+    "max_free_recoveries": 2,
+    "expected": {
+      "plan_class": "failure",
+      "last_observation_class": "lease-expired",
+      "failure_count": 10,
+      "health": "deactivated",
+      "deactivation_reason": "consecutive_fetch_failures",
+      "next_eligible_at": null,
+      "next_probe_at": "2026-05-23T12:00:00.000000Z",
+      "work_state": "completed",
+      "process_recoveries": 2
     }
   },
   "drain_release": {

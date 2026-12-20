@@ -16,6 +16,17 @@ inventory was rebuilt from the source documents. Deletion reconciliation,
 recovery by process generation, drain that cancels no operation, and the
 stalled readiness-critical worker are now required scenarios.
 
+Revised on 2026-12-20 to follow the source documents as amended that day.
+The inventory gained Koseki DEL-10 and REC-05, Shimbun SUB-10 and SUB-11,
+Tenki BRK-12 through BRK-14 and the admission series ADM-01 through ADM-06,
+and lifecycle APP-17 and APP-18. A participant missing from the running build
+is recorded =not-in-build= and no longer blocks a deletion; no port answer is
+an operator-action failure. Free lease recoveries are bounded by
+=application.worker.max-free-recoveries=. Claim gates close when drain
+starts, and a worker cancelled for a stall keeps its lease. Operator commands
+run the full reconciliation pass under the exclusive lock. "At least one
+active administrator" is no longer a durable invariant.
+
 This document defines how the Koseki, Akaibu, Shimbun, and Tenki state models
 and the ADR 0007 lifecycle tables will be checked. It does not claim that any
 model has been implemented or verified. The repository does not yet have the
@@ -189,7 +200,11 @@ generator.
 Before implementation, a project check reads a small machine-readable coverage
 manifest and fails when:
 
-- a transition ID is duplicated or absent;
+- a transition ID is defined by more than one row across the transition
+  tables of the source documents, or a defined ID has no manifest row. Only
+  transition tables define an ID. The same ID in a traceability table, an
+  HTTP mapping, an invariant, a race row, or a rule heading is a citation,
+  not a duplicate;
 - a manifest ID does not exist in its source document;
 - a retired ID carries evidence, or any test names a retired ID;
 - a terminal state has an undeclared outgoing transition;
@@ -212,8 +227,8 @@ repository_test  race_test  recovery_test  mutation_id  formal_action  status
 =formal_action= may stay empty: the formal layer is optional.
 
 One row may cite =not-applicable= only with a short reason. For example, the
-Tenki cache and breaker transitions have no repository test because they have
-no durable state. =planned= is valid while a slice is pending; no transition in
+Tenki cache, breaker, and admission transitions have no repository test
+because they have no durable state. =planned= is valid while a slice is pending; no transition in
 an accepted implementation slice may remain merely planned.
 
 A retired ID keeps one row with status =retired= and no evidence, so that the
@@ -221,20 +236,20 @@ lint can refuse its reuse. Today the retired IDs are SES-08 in the Koseki
 model and MO-05 in the Shimbun model. Both are marked "withdrawn" in their
 tables.
 
-** Transition inventory on 2026-12-19
+** Transition inventory on 2026-12-20
 
 The lint derives the expected IDs from the source documents. This table is a
 dated snapshot for reviewers, not a second definition.
 
 | Model | Series and current range | Live IDs |
 |-------+--------------------------+----------|
-| Koseki | KAC-01--KAC-12 (12), PWD-01--PWD-07 (7), PST-01--PST-06 (6), SES-01--SES-07, SES-09, and SES-10 (9; SES-08 is retired), TOK-01--TOK-10 (10), KEY-01--KEY-04 (4), DEL-01--DEL-09 (9), AUD-01--AUD-02 (2), REC-01--REC-04 (4), IDM-01 (1) | 64 |
+| Koseki | KAC-01--KAC-12 (12), PWD-01--PWD-07 (7), PST-01--PST-06 (6), SES-01--SES-07, SES-09, and SES-10 (9; SES-08 is retired), TOK-01--TOK-10 (10), KEY-01--KEY-04 (4), DEL-01--DEL-10 (10), AUD-01--AUD-02 (2), REC-01--REC-05 (5), IDM-01 (1) | 66 |
 | Akaibu | BM-01--BM-11 (11), MR-01--MR-12 (12), IR-01 (1), SP-01--SP-04 (4) | 28 |
-| Shimbun | SUB-01--SUB-09 (9), SRC-01--SRC-12 (12), FW-01--FW-13 (13), MO-01--MO-04 and MO-06--MO-08 (7; MO-05 is retired), ART-01--ART-12 (12), RT-01--RT-17 (17), RR-01--RR-06 (6), SD-01--SD-05 (5) | 81 |
-| Tenki | LOC-01--LOC-11 (11), PREF-01--PREF-05 (5), CACHE-01--CACHE-13 (13), BRK-01--BRK-11 (11), TDEL-01--TDEL-04 (4) | 44 |
-| Lifecycle (ADR 0007) | APP-01--APP-16 (16), SVC-01--SVC-17 (17) | 33 |
+| Shimbun | SUB-01--SUB-11 (11), SRC-01--SRC-12 (12), FW-01--FW-13 (13), MO-01--MO-04 and MO-06--MO-08 (7; MO-05 is retired), ART-01--ART-12 (12), RT-01--RT-17 (17), RR-01--RR-06 (6), SD-01--SD-05 (5) | 83 |
+| Tenki | LOC-01--LOC-11 (11), PREF-01--PREF-05 (5), CACHE-01--CACHE-13 (13), BRK-01--BRK-14 (14), ADM-01--ADM-06 (6), TDEL-01--TDEL-04 (4) | 53 |
+| Lifecycle (ADR 0007) | APP-01--APP-18 (18), SVC-01--SVC-17 (17) | 35 |
 
-The total is 250 live IDs and two retired IDs. The double hyphen in ranges is
+The total is 265 live IDs and two retired IDs. The double hyphen in ranges is
 prose punctuation. The manifest contains one row per exact transition ID and
 never treats a range as one coverage item.
 
@@ -245,8 +260,10 @@ For each introduced transition, Parachute example tests prove:
 - the allowed source state and successful target state;
 - every independent guard class, including ownership, principal kind (session
   or API token), revision, token, expiry, eligibility, version, digest,
-  per-subject limit, last administrator, the deletion fence, and idempotency
-  where applicable;
+  per-subject limit, last administrator, the deletion fence, the claim gate,
+  the process generation with =process-recoveries=, both sides of an attempt
+  limit ("below" and "at or above", including a stored count above a lowered
+  limit), and idempotency where applicable;
 - the complete declared effect set;
 - fields that must not change;
 - semantic no-op behavior;
@@ -260,9 +277,16 @@ logical changes, search/index effects, scheduling, and forbidden mutations.
 Pure retry, backoff, equality, eligibility, and candidate-normalization
 functions receive boundary and property tests independently of the machine
 driver. So do the pure derivations the models name: Koseki session
-effectiveness, the Akaibu publication-equality rule, the Shimbun
-=fetch-permitted=, =fetch-due=, and =retention-eligible= predicates, and the
-Tenki coordinate rules, cache-state derivation, and forecast status. Fake time
+effectiveness and both authentication-budget keys (an IPv6 /64 for the
+per-login-and-client budget, a /48 for the per-client budget), the Akaibu
+publication-equality rule and archive candidacy, the Shimbun
+=fetch-permitted=, =fetch-due=, and =retention-eligible= predicates, the
+subscription ETag, and the marker-removal guard, and the Tenki coordinate
+rules, cache-state derivation, admission decision, and forecast status. The
+classification of an expired lease as free or charged (ADR 0007, "Process
+generation") is one pure function per service and is tested at
+=process-recoveries= one below, at, and above
+=application.worker.max-free-recoveries=, and with the key at 0. Fake time
 uses exact instants; assertions pin both sides of an allowed time window so an
 incorrect default cannot pass.
 
@@ -312,10 +336,10 @@ this layer.
 
 | Model | Subject purge | Maintenance and retention | Other required commands |
 |-------+---------------+---------------------------+-------------------------|
-| Koseki | KAC-07 or KAC-09 with DEL-01, then DEL-02 through DEL-09 against scripted participant ports, then KAC-08; reconciliation REC-01 through REC-04 with KAC-11 and KAC-12 | one maintenance run: SES-10 and TOK-10 for expired sessions and tokens; PST-05, SES-07, and TOK-07 past the retention floor (=koseki.audit.retention-days=); AUD-02; IDM-01 | disable and re-enable; removal of =admin=; key rotation at a simulated restart (KEY-02 through KEY-04); the same command from an API-token principal; a simulated restart that changes the process generation (DEL-07, all three cases) |
-| Akaibu | SP-01 through SP-04, where SP-01 applies BM-11 with MR-10 | MR-11; IR-01; lease recovery MR-06, MR-08, and MR-12 | tag rename, merge, and delete (BM-08, BM-09); archive publication (BM-10); import batches (BM-01 per record); shutdown release (MR-09); a simulated restart that changes the process generation |
-| Shimbun | SD-01, its replay SD-02, the absent file SD-04, the retryable failure SD-05, and fenced writes SD-03 | retention run RR-01 through RR-06 with its steps RT-01, RT-14, RT-15, SRC-12, MO-07, FW-10, RT-13, and RT-17; lease recovery FW-04, FW-09, FW-12, FW-13, RT-08, RT-10, and RT-16 | probe of a deactivated source (SRC-08, SRC-09); orphan mark and resubscribe (SRC-10, SRC-11); changed and unchanged reappearance (ART-06, ART-08, ART-09, ART-10); drain (FW-07, RT-11, RR-06); a simulated restart that changes the process generation |
-| Tenki | TDEL-01 through TDEL-04 | LOC-11; cache eviction CACHE-10 | place-form admit and commit as two separate commands; provider success and each failure class; a read after the provider-wait allowance is spent (CACHE-12); a waiter whose wait times out (CACHE-13); instance stop (CACHE-11, BRK-11) |
+| Koseki | KAC-07 or KAC-09 with DEL-01, then DEL-02 through DEL-10 against scripted participant ports, then KAC-08; reconciliation REC-01 through REC-05 with KAC-11 and KAC-12; =purge-unknown-subjects= (KAC-12 and the purges) | one maintenance run: SES-10 and TOK-10 for expired sessions and tokens; PST-05, SES-07, and TOK-07 past the retention floor (=koseki.audit.retention-days=); AUD-02; IDM-01 | disable and re-enable; removal of =admin=; key rotation at a simulated restart (KEY-02 through KEY-04); the same command from an API-token principal, including a change to its own subject's state or =admin= membership; a simulated restart that changes the process generation, repeated more often than =application.worker.max-free-recoveries= (DEL-07, all four cases); a snapshot that names a participant the build lacks, and a later build that contains it again (DEL-05, DEL-02); drain start (APP-09) with a lease held and with a participant call in flight (DEL-09); a stall cancellation outside drain; =koseki.deletion.max-attempts= lowered below a stored failure count (DEL-10) |
+| Akaibu | SP-01 through SP-04, where SP-01 applies BM-11 with MR-10 | MR-11; IR-01; lease recovery MR-06, MR-08, and MR-12 | tag rename, merge, and delete (BM-08, BM-09); archive publication (BM-10), including a bookmark with a published page whose last refresh failed and a bookmark whose subject is not =active=; import batches (BM-01 per record); shutdown release (MR-09); a simulated restart that changes the process generation, repeated more often than =application.worker.max-free-recoveries=; drain start followed by a claim attempt (MR-02 refused by the closed gate); a stall cancellation outside drain (no MR-09); the attempt limit lowered below a stored attempt (MR-05, MR-08) |
+| Shimbun | SD-01, its replay SD-02, the absent file SD-04, the retryable failure SD-05, and fenced writes SD-03 | retention run RR-01 through RR-06 with its steps RT-01, RT-14, RT-15, SRC-12, MO-07, FW-10, RT-13, and RT-17; lease recovery FW-04, FW-09, FW-12, FW-13, RT-08, RT-10, and RT-16; marker cleanup (RT-15 with ART-11) before and after a later accepted batch, and after 304 answers only | probe of a deactivated source (SRC-08, SRC-09); orphan mark and resubscribe (SRC-10, SRC-11); changed and unchanged reappearance (ART-06, ART-08, ART-09, ART-10); tag rename, merge, and delete and category writes that touch a subscription (SUB-10, SUB-11); a source change to =feed_url= or =fetch_status= between a subscription read and its write; =subscribe-source= or a replacement that names another subject's category; a manual fetch for a disabled subscription; drain (FW-07, RT-11, RR-06) and a claim or scan attempt after drain start; a stall cancellation outside drain; a simulated restart that changes the process generation, repeated more often than =application.worker.max-free-recoveries= |
+| Tenki | TDEL-01 through TDEL-04 | LOC-11; cache eviction CACHE-10 after an insert and after a completion | place-form admit and commit as two separate commands, with a fresh and a stale geocoding answer between them (ADM-05, ADM-06); provider success and each failure class; a call request in every breaker state with each budget full in turn (ADM-01 through ADM-04, BRK-13); a probe that never returns and its late result (BRK-12, BRK-14); a read during the failure hold after a failure of each class (CACHE-07, CACHE-08, class =held=); a read after the provider-wait allowance is spent (CACHE-12); a waiter whose wait times out (CACHE-13); instance stop (CACHE-11, BRK-11) |
 
 ** The deletion fence as a generated command
 
@@ -336,11 +360,16 @@ place-form admit and its commit. The property checked after every history is:
 1. *A write before the receipt is removed.* After the purge, the participant
    database holds no row owned by or attributed to the subject.
 2. *A write after the receipt is refused.* Every later mutating command for
-   the subject returns =subject-deleted= and writes nothing. The generator
-   includes commands that would be no-op writes and commands that name a row
-   that does not exist: the fence is checked first, before any row lookup, so
-   these also return =subject-deleted=. A worker or backfill completion for
-   the subject has the outcome =discarded= and writes nothing.
+   the subject returns =subject-deleted= and writes nothing. The fence is
+   checked directly after authentication, before validation, the
+   precondition (=428=, =412=), the idempotency gate, and any row lookup, and
+   again as the first step of the write transaction (ADR 0012). The
+   generator therefore includes, for a purged subject: an invalid request, a
+   request with a missing or stale precondition, a reused idempotency key, a
+   replay of a stored response, a command that would be a no-op write, and a
+   command that names a row that does not exist. Each returns
+   =subject-deleted=. A worker or backfill completion for the subject has
+   the outcome =discarded= and writes nothing. Reads are not fenced.
 3. *A replay is the same success.* A second purge for the same subject, with
    the same or a different deletion operation ID, deletes nothing and returns
    =already-purged= with the stored receipt.
@@ -350,15 +379,31 @@ place-form admit and its commit. The property checked after every history is:
 
 The Koseki generator scripts each participant port to return =purged= or
 =already-purged= with a receipt (both are =acknowledged(receipt)= to Koseki),
-=acknowledged-no-data=, a retryable failure, an operator-action failure, or a
-success with no receipt. It checks that the account finalizes (KAC-08) only
-when every snapshotted participant is acknowledged, and that a success with no
-receipt other than =acknowledged-no-data= is handled as DEL-04.
+=acknowledged-no-data=, a retryable failure, or a success with no receipt.
+It also scripts the application's port to answer =not-in-build= for a
+snapshotted participant that the build lacks (DEL-05). It checks that:
+
+- the account finalizes (KAC-08) only when every snapshotted participant is
+  settled: acknowledged when the running build contains it, recorded
+  =not-in-build= otherwise;
+- a =not-in-build= participant is never called, counts no failure, and never
+  blocks; when a later build contains it, the next claim (DEL-02) sets it
+  back to unacknowledged and DEL-08 waits for it;
+- a success with no receipt other than =acknowledged-no-data= is handled as a
+  retryable failure (DEL-04, or DEL-10 when exhausted); and
+- =blocked= is reached only through =koseki.deletion.max-attempts= (DEL-10,
+  or DEL-07 case 4). No single port answer blocks an operation.
+
+Each participant generator also calls the two read operations of the port,
+=list-deletion-receipts= and =list-data-subjects=. The second returns every
+subject that holds any row other than a deletion receipt, each once, and
+never a subject that holds only a receipt. Either read can fail with a
+retryable failure, on the same causes as the purge.
 
 ** Deletion reconciliation as a generated scenario
 
 Reconciliation (ADR 0012 "Tombstone authority and reconciliation"; Koseki
-REC-01 through REC-04) is a required scenario, not an optional one. The
+REC-01 through REC-05) is a required scenario, not an optional one. The
 Koseki generator builds a Koseki state and one receipt set for each
 participant, lets the two disagree in every way below, runs the
 reconciliation plan, and compares with the reference model:
@@ -369,33 +414,88 @@ reconciliation plan, and compares with the reference model:
 | A receipt whose subject Koseki has no account and no tombstone for | REC-02 applies KAC-12: one tombstone |
 | A Koseki tombstone with no receipt in a participant database (participant restored from an older backup, file created after =acknowledged-no-data=, or capability added back) | REC-03 runs that participant's purge; the receipt exists afterwards |
 | A deletion-pending operation that records a participant as acknowledged, with no receipt there | REC-04 runs that participant's purge with that operation's ID |
+| A participant that an operation records as =not-in-build= while the build still lacks it | no action; reconciliation covers only the running build |
+| Data rows for a subject Koseki has no account and no tombstone for, and no receipt (Koseki restored from before the account was created) | REC-05 counts the subjects per participant and changes nothing. An application start logs one =unknown_subject_data= warning with the counts and no subject ID, and continues |
 | A participant whose database file is absent | skipped; nothing is opened or created |
 
 The properties checked are: REC-01 and REC-02 finish for every participant
-before REC-03 and REC-04 start; a second pass over the result changes nothing;
-after a successful pass every tombstone has a receipt in every participant
-database that exists; and no subject of a receipt is =active= or =disabled=
-in Koseki. Each participant generator also includes the scenario from its own
+before REC-03 and REC-04 start, and REC-05 runs last; a second pass over the
+result changes nothing and REC-05 reports the same counts; after a successful
+pass every tombstone has a receipt in every participant database that exists;
+no subject of a receipt is =active= or =disabled= in Koseki; reconciliation
+writes a tombstone only for a subject that has a receipt; and a pass with no
+unknown subject logs no warning. A failed =list-deletion-receipts= or
+=list-data-subjects= read is a reconciliation failure.
+
+The scenario also states the known limit instead of hiding it: with Koseki
+restored from before a deletion and no receipt left in any participant
+database of the running build, the account stays as the backup held it and
+the pass changes nothing. Each participant generator also includes the scenario from its own
 side: a tombstone supplied with no receipt leads to its purge row before any
 request command or worker step is accepted.
 
-A generated operator-command step checks ADR 0012's rule for commands that
-write subject data: reconciliation runs first, and a target subject that is
-not =active= gives =subject-not-active= with no write.
+A generated operator-command step checks ADR 0012's rules for the commands
+that write subject data (the legacy imports, the Pinboard import, the Akaibu
+archive backfill, and =purge-unknown-subjects=):
+
+- the command takes the exclusive lock of ADR 0005 and then runs the full
+  reconciliation pass, over every participant of the running build and every
+  step, before its first write. A pass over one service only fails the
+  property: the scenario plants a tombstone without a receipt in a
+  participant the command does not write to and expects its purge;
+- a failed pass stops the command with =deletion_reconciliation_failed= and
+  no write;
+- an import whose target subject is not =active= gives =subject-not-active=
+  with no write;
+- the archive backfill does not stop: it skips and counts each bookmark whose
+  subject is not =active=, and publishes nothing for it;
+- =purge-unknown-subjects= applies KAC-12 with a new operation ID to each
+  subject that Koseki holds neither an account nor a tombstone for, runs
+  every participant's purge for it, never touches a subject Koseki knows in
+  any state, and finds nothing to do on a second run; and
+- =create-admin= runs no reconciliation.
 
 ** Process generation as a generated input
 
 The process generation (ADR 0007) is a controlled input of every model that
-has a lease. A "restart" command changes it. After an expired lease, the
-property checked is:
+has a lease, and so are =process-recoveries= on each work item and the key
+=application.worker.max-free-recoveries=. A "restart" command changes the
+generation. After an expired lease, the property checked is:
 
-- a lease taken by an *earlier* generation is recovered due at once, with no
-  attempt spent and no failure counted (Akaibu MR-12; Shimbun FW-13 and RT-16;
-  Koseki DEL-07, earlier-generation case); and
+- a lease taken by an *earlier* generation, with =process-recoveries= below
+  the key, is recovered due at once, with no attempt spent and no failure
+  counted, and =process-recoveries= rises by one (Akaibu MR-12; Shimbun FW-13
+  and RT-16; Koseki DEL-07 case 2);
+- a lease taken by an earlier generation with =process-recoveries= at or
+  above the key is handled exactly as the next case. With the key at 0 the
+  first such recovery is already charged; and
 - a lease taken by the *current* generation spends the attempt or counts one
-  failure and backs off (Akaibu MR-06, or MR-08 at the limit; Shimbun FW-04,
-  or FW-12 at the threshold or for a probe, and RT-08, or RT-10 at the limit;
-  Koseki DEL-07, current-generation case).
+  failure and backs off (Akaibu MR-06, or MR-08 at or above the limit;
+  Shimbun FW-04, or FW-12 at the threshold or for a probe, and RT-08, or
+  RT-10 at or above the limit; Koseki DEL-07 case 3, or case 4 at the limit).
+
+The generator also checks the counter itself. Each service's model lists the
+completions of a live lease holder that set =process-recoveries= to 0 (Akaibu
+MR-03, MR-04, MR-05; Shimbun FW-03, FW-06, RT-03 through RT-07, RT-09, RT-10;
+Koseki DEL-03, DEL-04, DEL-08, DEL-10). A drain release (MR-09, FW-07, RT-11,
+DEL-09), a claim, and a charged recovery leave it unchanged. No work item is
+recovered free more than the key allows in a row, so a history that restarts
+the process at every lease ends the item through its attempt limit or failure
+threshold (MR-08, FW-12, RT-10, DEL-07 case 4).
+
+One exception is stated and tested as such: a Koseki deletion lease that
+expires when only finalization (DEL-08) is left is recovered free in every
+generation and whatever =process-recoveries= holds (DEL-07 case 1).
+
+A stall cancellation is generated as its own command. The worker exits with
+its lease held and reports nothing. No release transition applies (MR-09,
+FW-07, RT-11, and DEL-09 belong to drain only), and the lease later expires
+as one of the current generation.
+
+Drain start is generated as its own command as well. After it, no claim,
+scan, or selection commits in any service (MR-02; FW-01, FW-02, RT-01, RT-02,
+RR-02, RR-03; DEL-02), and the Koseki deletion worker starts no participant
+call.
 
 Every transition out of a leased state by its holder requires a token that is
 current and unexpired. The generator therefore also presents a token that is
@@ -411,8 +511,11 @@ Symmetry reduction may canonicalize interchangeable IDs, but the report must
 state the reduced and explored counts.
 
 The first machines to enumerate are the ADR 0007 application and service
-tables, the Tenki circuit breaker, the Tenki cache entry, the Koseki
-deletion-work machine with two participants, and the Akaibu refresh operation.
+tables, the Tenki circuit breaker together with admission (every breaker
+state against every budget condition: exactly one of ADM-01 through ADM-04
+matches), the Tenki cache entry, the Koseki deletion-work machine with two
+participants, one of them missing from the build, and the Akaibu refresh
+operation with the free-recovery key at 0 and at 1.
 
 Bounded enumeration complements generation: it covers all small histories and
 often finds terminal-state and stale-token defects with a shorter counterexample.
@@ -445,8 +548,8 @@ trace owns one Koseki database and one disposable database for each
 participant; an in-memory fake participant does not count as repository
 evidence for the coordination boundary.
 
-This layer does not apply to the Tenki cache and breaker (CACHE and BRK
-series) or to the lifecycle tables: they have no durable state. Their manifest
+This layer does not apply to the Tenki cache, breaker, and admission (CACHE,
+BRK, and ADM series) or to the lifecycle tables: they have no durable state. Their manifest
 rows say =not-applicable= with that reason.
 
 * Layer 4: deterministic race verification
@@ -467,10 +570,17 @@ Required barrier points include:
 - after an archive candidate is durable but before verification;
 - after archive verification but before the purge transaction;
 - after eligibility is read but before final disable, unsubscribe, or delete;
-- before and after a participant's purge transaction commits; and
-- after a participant commit but before Koseki records the acknowledgement.
+- before and after a participant's purge transaction commits;
+- after a participant commit but before Koseki records the acknowledgement;
+- between a request's fence check after authentication and the fence check
+  that opens its write transaction;
+- after a claim's candidate selection but before the claim gate closes at
+  drain start, and the reverse order;
+- between a subscription read and its write, for a source change and for a
+  tag or category write; and
+- between a marker-cleanup read and its removal transaction.
 
-The Tenki cache, breaker, and budget races use thread barriers around the
+The Tenki cache, breaker, admission, and budget races use thread barriers around the
 in-memory decision and around the fake provider call, with a fake monotonic
 clock.
 
@@ -491,6 +601,14 @@ when a model's race table is edited.
 | Koseki | Two deletion requests for one subject | One DEL-01; the other is KAC-10 with the same operation |
 | Koseki | Two deletion claims | Exactly one DEL-02 lease can commit |
 | Koseki | Lease recovery versus late acknowledgement | DEL-07 makes the late result =stale-lease= |
+| Koseki | Drain start versus a deletion claim, and drain start with a participant call in flight | No DEL-02 commits after APP-09; a claim that committed before is released by DEL-09; the call in flight is recorded if its token is still current, then DEL-09 applies, and no further call starts |
+| Koseki | Drain release versus lease expiry | DEL-09 commits with an unexpired token, or it is =stale-lease= and DEL-07 recovers after restart as an earlier-generation lease |
+| Koseki | Capability compiled in again while an operation records it =not-in-build= | The next DEL-02 sets it back to unacknowledged; DEL-08 cannot pass until it acknowledges |
+| Koseki | An API-token principal with =admin= changes its own subject's state or removes its own =admin= | =forbidden= in every case; the same request for another subject proceeds under the last-administrator guard |
+| Koseki | One client fails sign-ins under many login names | The per-client budget (=koseki.auth.max-failures-per-client=, IPv6 keyed by /48) refuses before any hash work while each per-login-and-client entry stays below its limit |
+| Koseki | Session rotated repeatedly to outlive the absolute lifetime | SES-03 copies the issue time; the chain is refused once the absolute lifetime has passed since sign-in |
+| Koseki | Two operator commands, or an operator command and =serve= | The second finds the exclusive lock held and fails at once with =operator_lock_held= (ADR 0005), without waiting and without writing |
+| Koseki | =purge-unknown-subjects= stops after a tombstone and before a purge | The tombstone stays; the next reconciliation pass purges through REC-03 |
 | Koseki | Receipts for one subject in two participants during REC-01 | The first applies KAC-11; the second finds the account =deletion-pending=; one operation exists |
 | Koseki | Authentication and a maintenance run both observe one expired session | Both SES-10 writes are conditional; one revokes, the other does nothing |
 | Koseki | Participant commit versus crash before acknowledgement | The replay returns the same receipt; nothing is deleted twice |
@@ -500,6 +618,9 @@ when a model's race table is edited.
 | Akaibu | Tag rename, merge, or delete versus a user write | The later writer sees the earlier revision change; one revision advance per transition |
 | Akaibu | Archive publication versus delete or a later successful refresh | BM-10 rechecks and records =skipped_changed= |
 | Akaibu | Shutdown release versus lease recovery | One of MR-09 and the recovery (MR-06, MR-08, or MR-12) commits; the other does nothing |
+| Akaibu | Drain start versus a claim | The gate closes at APP-09. A claim that committed before is released by MR-09 in the service drain; none commits after |
+| Akaibu | Stall cancellation with a lease held | No completion and no MR-09; the lease expires into MR-06 or MR-08; a late completion by the cancelled worker is =stale-lease= once the lease has expired |
+| Akaibu | Failed refresh of a bookmark that has a published page, then archive backfill | "Page published" is kept; the bookmark is not an archive candidate and BM-10 does not run |
 | Akaibu | Two imports of one document | Each record is created once; the other import reports =matched= |
 | Shimbun | Final disable/unsubscribe versus fetch | No result after eligibility is lost (FW-05, then FW-06 or FW-09) |
 | Shimbun | One of several subscribers disables during fetch | Only that subject's operations are cancelled (MO-06) |
@@ -511,12 +632,24 @@ when a model's race table is edited.
 | Shimbun | Resubscribe versus orphan collection | SRC-11 clears the mark, or SUB-01 creates a new source |
 | Shimbun | Successful probe versus manual request | The request is =source-deactivated= until SRC-08 commits |
 | Shimbun | Two retention-run requests | One run; the second request returns it |
+| Shimbun | Subscription write versus a source change to =feed_url= or =fetch_status= (SRC-04, SRC-06, SRC-08) | Source change first: the presented ETag no longer matches at an unchanged revision and the write is =revision-precondition-failed=. Write first: it succeeds |
+| Shimbun | Subscription write versus a tag or category write that touches it | SUB-10 or SUB-11 first: the revision advanced and the write is =revision-precondition-failed=. Write first: SUB-10 or SUB-11 advances the revision again |
+| Shimbun | Marker cleanup versus a batch that lists the entry | Batch first: =last-seen-at= equals =latest-accepted-batch-at= and the marker stays. Cleanup first only when an earlier accepted batch had omitted the entry |
+| Shimbun | Drain start versus a claim, scan, or selection | No FW-01, FW-02, RT-01, RT-02, RR-02, or RR-03 commits after APP-09; a lease taken before is released by FW-07 or RT-11, or left to expire |
+| Shimbun | Stall cancellation of the scheduler or a transport thread | Nothing is released; the lease expires as a counted one (FW-04 or FW-12; RT-08 or RT-10) |
+| Shimbun | A finished fetch result versus pass work in one tick | Every finished result is applied before any pass work; each pass step does at most one bounded batch |
 | Tenki | Two reads of one cold cache key | One provider call; the waiter gets the same result |
-| Tenki | Two calls with one budget slot left | One is admitted; the other is =call-budget-exhausted= |
-| Tenki | Two calls when the breaker's open period ends | One probe (BRK-06); the other is refused (BRK-07) |
+| Tenki | Two calls with one budget slot left | One is admitted (ADM-01); the other is =call-budget-exhausted= (ADM-04) |
+| Tenki | Two calls when the breaker's open period ends | One probe (BRK-06, ADM-01); the other is refused (BRK-07, ADM-02) |
 | Tenki | Threshold failure versus results of earlier calls | Late results do not close or reopen the breaker (BRK-10) |
+| Tenki | The open period ends while a budget is full | BRK-13: the call gets that budget's refusal, the breaker stays =open=, and no probe starts; the first call the budgets admit is the probe |
+| Tenki | BRK-12 and CACHE-13 both act on a timed-out probe | Whichever is first applies BRK-09 once; the other finds the probe untracked (BRK-14) or the breaker =open= (BRK-05). The open duration doubles once |
+| Tenki | Three cold keys read at once with =tenki.cache.max-entries= 1 | Three calls run; each completion after the first evicts (CACHE-10); the entries not in =refreshing= never exceed the maximum |
+| Tenki | A fetch fails with an invalid response and another request reads the key during the hold | The fetcher and its waiters get =502=; the later read gets class =held=: =503= with =Retry-After= at the end of the hold (CACHE-07) |
+| Tenki | A geocoding call requested while both budgets are full | ADM-03: =subject-call-budget-exhausted=, so the request is =429=, not =503= |
 | Tenki | Place-form create versus a create that fills the last slot | The commit returns =location-limit-reached= |
 | All participants | A request write versus the subject purge | The write is removed, or it is refused with =subject-deleted= |
+| All participants | The purge commits between a request's first fence check and its write transaction | The second check finds the receipt: =subject-deleted=, nothing written. A request that fails validation or its precondition in between gets that answer and has written nothing |
 | All participants | A worker or backfill completion versus the subject purge | The result is removed, or it is discarded |
 
 * Layer 5: failpoint and recovery verification
@@ -550,9 +683,18 @@ Recovery creates a fresh service instance from durable state. It must prove:
 - expired leases are recoverable and old tokens remain stale;
 - a lease left by the crashed or stopped process is recovered by the next
   process as an earlier-generation lease: due at once, no attempt spent, no
-  failure counted (Akaibu MR-12; Shimbun FW-13 and RT-16; Koseki DEL-07). The
-  child process is killed while it holds the lease, and the restarted process
-  has a different process generation;
+  failure counted, =process-recoveries= plus one (Akaibu MR-12; Shimbun FW-13
+  and RT-16; Koseki DEL-07 case 2). The child process is killed while it
+  holds the lease, and the restarted process has a different process
+  generation;
+- free recoveries are bounded: the child is killed while holding the same
+  lease one time more than =application.worker.max-free-recoveries=, and the
+  last recovery spends the attempt or counts a failure and backs off. Killed
+  often enough, the item ends through its attempt limit or failure threshold
+  (MR-08, FW-12, RT-10, DEL-07 case 4);
+- a worker cancelled for a stall outside drain releases nothing: its item
+  stays leased until the lease expires and is then charged one attempt;
+- no work is leased after drain starts, in any service;
 - drain cancels no client-visible operation: an Akaibu refresh, a Shimbun
   manual fetch or retention run, and a Koseki deletion operation that were
   nonterminal before =during-service-drain= are nonterminal after restart and
@@ -561,9 +703,10 @@ Recovery creates a fresh service instance from durable state. It must prove:
 - an unverified archive never authorizes purge;
 - a verified current archive permits idempotent resume;
 - a drained worker's released work (Akaibu MR-09; Shimbun FW-07 and RT-11;
-  Koseki DEL-09) is due again at once after restart with no attempt spent,
-  and a release that did not commit is recovered through the expired lease
-  under the earlier-generation rule instead;
+  Koseki DEL-09) is due again at once after restart with no attempt spent
+  and =process-recoveries= unchanged, and a release that did not commit is
+  recovered through the expired lease under the earlier-generation rule
+  instead, free while the bound allows;
 - the Tenki cache and breaker start empty and =closed= after a restart; and
 - reconstruction does not depend on stale package-global state.
 
@@ -581,28 +724,38 @@ Koseki database and a real participant database:
 | Success without a receipt | scripted port returns a bare success | Koseki refuses it and applies DEL-04 |
 | Pending migration or invalid history | participant database behind its registry | Retryable failure with a safe reason (DEL-04); after =migrate= the retry succeeds |
 | Disabled participant | service compiled in, disabled at run time | The purge runs through the deletion-only database opening; no service instance, pool, worker, or route exists |
-| Participant missing from the build | snapshot names a participant the build lacks | DEL-05: the operation is =blocked= and the account stays deletion-pending |
-| Retries exhausted | the port fails =koseki.deletion.max-attempts= times | DEL-05; DEL-06 resumes it with the failure counts at zero |
+| Participant missing from the build | snapshot names a participant the build lacks | DEL-05 records =not-in-build=; the participant is not called, no failure is counted, nothing is opened or written, and the operation finalizes once the other participants have acknowledged |
+| Retries exhausted | the port fails =koseki.deletion.max-attempts= times | DEL-10: the operation is =blocked= and the account stays deletion-pending; DEL-06 resumes it with the failure counts at zero |
+| Process dies in every participant call | kill the child during the call, once more than =application.worker.max-free-recoveries= | The first recoveries are free (DEL-07 case 2); each later one counts a failure and backs off; the operation blocks at =koseki.deletion.max-attempts= (case 4) |
+| Drain with a lease held | signal the child while the worker holds a lease, once idle and once inside a participant call | The claim gate closes at APP-09; DEL-09 releases before any participant service drains; no participant call starts afterwards; after restart the operation is due at once with no failure counted |
 | Crash during finalization | crash at =before-finalize-commit= | The account is still deletion-pending with every acknowledgement kept; the next lease finalizes once (DEL-08 with KAC-08) |
 
 ** Failpoints for deletion reconciliation
 
 Reconciliation runs at every application start, after Koseki has started and
 before any participant starts (ADR 0007, "Deletion reconciliation at
-startup"). These cases use a real Koseki database and real participant
+startup"), and at the start of every operator command that writes subject
+data (ADR 0012). It is always the full pass. These cases use a real Koseki database and real participant
 databases, and start the application in a child process:
 
 | Case | Setup | Required result |
 |------+-------+-----------------|
 | Participant database restored from before a purge | finalize a deletion; replace the participant database with a copy taken before the purge; start | The purge runs again and writes the receipt before that service starts; no request reads the subject's rows; later writes are fenced |
-| Koseki database restored from before a deletion | finalize a deletion; replace the Koseki database with a copy taken before the request; start | KAC-11 re-admits the deletion; no bearer of the subject authenticates; the deletion worker finalizes it and each participant answers =already-purged= |
+| Koseki database restored from before a deletion, a receipt still exists | finalize a deletion; replace the Koseki database with a copy taken before the request; start | KAC-11 re-admits the deletion; no bearer of the subject authenticates; the deletion worker finalizes it and each participant answers =already-purged=. When the subject was the last administrator, the start also logs =no_active_admin= |
 | Receipt for a subject Koseki has no account for | as above, with a copy taken before the account was created | KAC-12 writes a tombstone; the other participants are purged in the same pass |
 | Database file created after =acknowledged-no-data= | answer a purge with no file; create and migrate the file; start, once while the deletion is pending and once after it finalized | REC-04, or REC-03, writes the receipt before the service starts |
 | Capability dropped and added back | start a build without the participant, finalize a deletion, start a build with it and its old file | REC-03 purges the subject before the service starts |
 | Reconciliation fails | pending migration in a disabled participant's database (an enabled one already fails preflight), or an injected storage error in any participant | Startup fails with reason =deletion_reconciliation_failed= (APP-05); no listener is bound and no participant service starts; the exit status is nonzero |
 | Crash during reconciliation | kill the child at =before-receipt-write= or after one purge commits | Committed steps stay; the next start repeats the pass and finishes; nothing is purged twice |
 | Deletion worker during startup | a due deletion operation exists at start | The worker claims nothing until the application is =:running=; it never calls a participant beside reconciliation |
-| Operator command, target not =active= | run a legacy import for a disabled, deletion-pending, deleted, or unknown subject | Reconciliation runs first; the command stops with =subject-not-active= and writes nothing |
+| Koseki database restored from before a deletion, no receipt exists | as above, with every participant database absent, or restored from before the purge as well | The account is back as the backup held it. This is the known limit of ADR 0012; the test pins it so a change is noticed |
+| Data of a subject Koseki does not know | restore Koseki from before the account was created, with no receipt anywhere; start | One =unknown_subject_data= warning with a count per participant and no subject ID; nothing is purged; the application reaches =:running= |
+| =purge-unknown-subjects= | the same setup; run the command; then crash it between KAC-12 and a purge and start | One tombstone per unknown subject and a receipt in every participant; a second run changes nothing; after the crash the next pass purges through REC-03 |
+| Operator command, target not =active= | run a legacy import and the Pinboard import for a disabled, deletion-pending, deleted, or unknown subject | The full reconciliation pass runs first; the command stops with =subject-not-active= and writes nothing |
+| Archive backfill, subject not =active= | bookmarks of an active and of a disabled subject | The full pass runs first; the disabled subject's bookmarks are skipped and counted; the command goes on |
+| Operator command reconciles every participant | a tombstone without a receipt in a participant the command does not write to | That participant's purge runs before the command's first write |
+| Exclusive lock held | start a second operator command while the first holds the lock, and start one beside =serve= | The second fails at once with =operator_lock_held=, exits nonzero, and writes nothing; it does not wait |
+| No active administrator | accounts exist and none is an active administrator | The start logs one =no_active_admin= warning and continues; =create-admin= restores an administrator |
 
 The exact failpoints required by a slice follow its transitions. A failpoint
 that cannot distinguish correct from incorrect behavior is removed or replaced.
@@ -687,25 +840,29 @@ Model one abstract lease with these concrete readings:
 | Concept | Akaibu | Shimbun fetch | Shimbun retention | Koseki deletion |
 |---------+--------+---------------+-------------------+-----------------|
 | Claim | MR-02 | FW-02 | RT-02 | DEL-02 |
-| Progress or success under the lease | MR-03 | FW-03 | RT-03, RT-04, RT-05 | DEL-03 (also renews), DEL-08 |
-| Failure recorded under the lease | MR-04, MR-05 | FW-03 with a failure observation | RT-06, RT-09, RT-10 | DEL-04, DEL-05 |
+| Progress or success under the lease | MR-03 | FW-03 | RT-03, RT-04, RT-05 | DEL-03 (also renews), DEL-05 (records =not-in-build=), DEL-08 |
+| Failure recorded under the lease | MR-04, MR-05 | FW-03 with a failure observation | RT-06, RT-09, RT-10 | DEL-04, DEL-10 |
 | Holder finds the work no longer eligible | none; the completion is =cancelled=, =discarded=, or =stale-lease= | FW-06 | RT-07 | none |
-| Recover an expired lease of the current process generation | MR-06, MR-08 | FW-04, FW-12 | RT-08, RT-10 | DEL-07 (one failure counted) |
-| Recover an expired lease of an earlier process generation | MR-12 | FW-13 | RT-16 | DEL-07 (no failure counted) |
+| Recover a charged expired lease: one of the current process generation, or of an earlier one with no free recovery left | MR-06, MR-08 | FW-04, FW-12 | RT-08, RT-10 | DEL-07 cases 3 and 4 (one failure counted) |
+| Recover a free expired lease: an earlier process generation, =process-recoveries= below =application.worker.max-free-recoveries= | MR-12 | FW-13 | RT-16 | DEL-07 case 2; case 1 (only DEL-08 left) is free in every generation |
 | Expired lease that cannot be recovered | none | FW-09 | none | none |
-| Drain release | MR-09 (back to =retry=) | FW-07 (back to =pending=) | RT-11 (back to =retry=) | DEL-09 (back to =retry=) |
+| Drain release, in drain only | MR-09 (back to =retry=) | FW-07 (back to =pending=) | RT-11 (back to =retry=) | DEL-09 (back to =retry=), at drain start |
 | Owner invalidates or removes the work | MR-07, MR-10 | FW-05, FW-11 | RT-12 | none: deletion is never cancelled |
+| Stall cancellation outside drain | none: the lease is held until it expires | none | none | none |
 
 Include:
 
-- two workers, two lease epochs, and two process generations;
-- claim, expiry, recovery in both generation cases, drain release,
-  cancellation, deletion/lost eligibility;
+- two workers, two lease epochs, and three process generations, with
+  =application.worker.max-free-recoveries= at 0 and at 1;
+- claim, expiry, free and charged recovery, drain release, a stall
+  cancellation that releases nothing, a claim gate that closes at drain
+  start, cancellation, deletion/lost eligibility;
 - a completion with a token that is current but expired;
 - completion before and after a source/aggregate version change;
 - acknowledgement loss after commit; and
-- for the deletion lease, two participants, renewal on each acknowledgement,
-  and a participant that commits before the coordinator crashes.
+- for the deletion lease, two participants, one of them possibly missing
+  from the build, renewal on each acknowledgement, and a participant that
+  commits before the coordinator crashes.
 
 Check at least:
 
@@ -714,18 +871,22 @@ AtMostOneCommittingLease
 TerminalWorkNeverReopens
 StaleCompletionHasNoDomainEffect
 DeletedOrIneligibleWorkCannotPublish
-DeletionFinalizesOnlyWithEveryAcknowledgement
+DeletionFinalizesOnlyWithEveryBuildParticipantAcknowledged
+ParticipantNotInBuildNeverBlocks
 DeletionIsNeverCancelled
 DrainReleaseSpendsNoAttempt
-EarlierGenerationRecoverySpendsNoAttempt
+FreeRecoverySpendsNoAttempt
+FreeRecoveriesAreBounded
+NoClaimAfterDrainStart
+StallCancellationReleasesNothing
 ExpiredTokenNeverCommits
 #+end_example
 
 ** Shimbun retention specification
 
-Model ART-02 and ART-04 through ART-10 with RT-01 through RT-11, RT-14, and
-RT-16 for
-one article, two revisions, and one star. Check at least:
+Model ART-02 and ART-04 through ART-11 with RT-01 through RT-11, RT-14,
+RT-15, and RT-16 for one article, two revisions, one star, and one source
+whose accepted batches may list or omit the entry. Check at least:
 
 #+begin_example
 AlwaysActiveOrVerifiedContentUntilExpiry
@@ -734,12 +895,14 @@ StalePinnedRevisionNeverPurgesCurrentContent
 UnchangedReappearanceNeverReactivates
 ChangedReappearanceOfRetainedKeepsIdentity
 StarredArticleNeverExpires
+MarkerRemovedOnlyAfterAnOmittingBatch
 #+end_example
 
 ** Deletion fence specification
 
 Model one participant with one writer, one worker completion, and one purge.
-Check at least:
+The writer checks the fence twice: after authentication and as the first
+step of its write transaction. Check at least:
 
 #+begin_example
 NoSubjectRowAfterReceipt
@@ -758,7 +921,7 @@ not a specification was written.
 
 * Lifecycle tables (ADR 0007)
 
-The application table (APP-01 through APP-16) and the service table (SVC-01
+The application table (APP-01 through APP-18) and the service table (SVC-01
 through SVC-17) are state machines like the others, with one difference: they
 have no durable state.
 
@@ -780,20 +943,50 @@ have no durable state.
 - *Startup reconciliation step.* Deletion reconciliation runs inside APP-03,
   after Koseki is =:running= and before any participant's =start-service=. An
   injected reconciliation failure applies APP-05 with reason
-  =deletion_reconciliation_failed=. A signal during startup applies APP-08
+  =deletion_reconciliation_failed=. The read-only checks that follow it log
+  =unknown_subject_data= (counts per participant, no subject ID) and
+  =no_active_admin= when they apply; neither fails the start. A signal during startup applies APP-08
   with reason =startup_aborted=, which is recorded as an abort and is not a
   failure for the exit status.
-- *Worker failure rule.* Four injected cases: an =error= at a worker's
-  top-level boundary restarts it as a new generation; an exhausted restart
-  budget for a readiness-critical worker applies APP-10 and exits nonzero; a
-  readiness-critical worker that stays stalled for
-  =application.worker.cancel-wait-ms= after its cancellation was requested
-  counts as an exhausted budget, so APP-10 applies, the exit status is
-  nonzero, and no replacement generation is started beside the live thread;
-  an exhausted budget for a noncritical worker leaves the service =degraded=
-  and nothing exits. A stalled worker whose thread exits within the wait is
-  restarted as a new generation under the budget. A non-error serious condition is not injected in-process: it
-  ends the process by design (ADR 0015).
+- *Worker failure rule.* Four injected cases while the application is
+  =:running=: an =error= at a worker's top-level boundary restarts it as a
+  new generation; an exhausted restart budget for a readiness-critical worker
+  applies APP-10 and exits nonzero; a readiness-critical worker that stays
+  stalled for =application.worker.cancel-wait-ms= after its cancellation was
+  requested counts as an exhausted budget, so APP-10 applies, the exit status
+  is nonzero, and no replacement generation is started beside the live
+  thread; an exhausted budget for a noncritical worker leaves the service
+  =degraded= and nothing exits. A stalled worker whose thread exits within
+  the wait is restarted as a new generation under the budget. A non-error
+  serious condition is not injected in-process: it ends the process by design
+  (ADR 0015).
+- *Worker terminal condition outside* =:running=. The same terminal condition
+  of a readiness-critical worker is injected in two more states. While the
+  application is =:starting= it applies APP-17: the start fails with reason
+  =worker_restart_budget_exhausted=, no listener is bound, APP-07 follows at
+  once, and the exit status is nonzero. While it is =:draining= or
+  =:stopping= it applies APP-18: the state is unchanged, teardown continues,
+  no replacement is started, and the exit status is nonzero. SVC-08 changes
+  only the service's health observation in every one of these cases.
+- *Restart budget.* One budget applies to every worker and is counted per
+  worker: =application.worker.restart-max= restarts within
+  =application.worker.restart-window-seconds=. With a fake clock, that many
+  restarts inside the window exhaust it, and the same number spread over a
+  longer time does not.
+- *Heartbeat and stall.* A worker is stalled when its thread is alive and its
+  last heartbeat is older than its declared stall threshold. An idle worker
+  that keeps its heartbeat is never stalled, however long it makes no
+  progress; Koseki's maintenance worker in a run of many batches is not
+  stalled. A worker whose heartbeat stops is stalled once the threshold has
+  passed and not before. A worker cancelled for a stall releases no leased
+  work.
+- *Claim gates.* On APP-09 and APP-10 (and APP-07 and APP-08 before
+  =:running=) every worker's claim gate in every service is closed before the
+  first =drain-service= call. A probe on each service's claim path shows that
+  no work is leased afterwards, and that Koseki's deletion worker starts no
+  participant call after that point and releases its lease before any
+  participant's =drain-service= call. The deletion worker's gate is also
+  closed until APP-04.
 - *In-flight limit.* Hold =application.request.max-in-flight= requests at a
   barrier. The next =/api= request gets the =503= Problem with =Retry-After=,
   while =/health=, =/health/ready=, and =/openapi.json= are still served.
@@ -803,8 +996,11 @@ have no durable state.
 Drain and stop also appear inside the service models (Akaibu MR-09; Shimbun
 FW-07, RT-11, RR-06; Koseki DEL-09; Tenki CACHE-11 and BRK-11). The rule is
 the same in every service with leased work (ADR 0007, "Drain and leased
-work"): drain releases leased work back to its waiting state, due at once,
-with no attempt spent, and cancels no client-visible operation. Shimbun RR-06
+work"): claim gates close when drain starts; drain releases leased work back
+to its waiting state, due at once, with no attempt spent and
+=process-recoveries= unchanged; and drain cancels no client-visible
+operation. Only drain releases: a stall cancellation outside drain has no
+release transition in any model. Shimbun RR-06
 is a drain with no state change: the run stays nonterminal and resumes after
 restart. Those transitions are covered in their own model's rows, not here.
 
@@ -820,17 +1016,23 @@ The first Koseki checks are:
 - at most one deletion operation exists for one subject;
 - every deletion-pending account has exactly one non-completed deletion
   operation, and no other account has one;
-- a completed deletion operation has an acknowledgement for every snapshotted
-  participant, and its account is =deleted=;
+- a completed deletion operation records every snapshotted participant as
+  acknowledged or =not-in-build=, and its account is =deleted=;
 - a deleted account is a tombstone only: no login claim, profile, permission,
   password, session, API token, setup token, or idempotency record remains;
 - no disabled, deletion-pending, or deleted account has an active session,
   API token, or setup token;
 - a deletion operation holds a lease token, an expiry, and a process
   generation exactly when it is =leased=;
-- the login-name claim is unique among accounts that hold one;
-- no account exists, or at least one active account holds =admin=; and
+- the login-name claim is unique among accounts that hold one; and
 - every verifier row names a key generation.
+
+"At least one active account holds =admin=" is not checked as a violation.
+It is a guard on the API transitions, not a durable invariant: KAC-11 can
+remove the last administrator, and a database can hold only tombstones
+(Koseki invariant 18). The verifier reports that condition as a warning, the
+same one the application logs at start as =no_active_admin=, and does not
+exit nonzero for it.
 
 The first Akaibu checks are:
 
@@ -840,7 +1042,9 @@ The first Akaibu checks are:
 - no refresh in =retry= has its attempt count at the limit;
 - live-key and subject ownership uniqueness hold;
 - every live bookmark has a =created= change at revision 1 and exactly one
-  search document, and no tombstone has a search document; and
+  search document, and no tombstone has a search document;
+- "page published" is set exactly when the bookmark has a published =page=;
+  and
 - no row is owned by or attributed to a subject that has a deletion receipt.
 
 The first Shimbun checks are:
@@ -857,6 +1061,7 @@ The first Shimbun checks are:
 - unverified candidates did not replace the last verified archive;
 - every star row references an article that still has content, and an expiry
   marker holds no content and no subject state;
+- at most one retention work item is in a lease-held state;
 - active index rows agree with current active article revisions;
 - at most one retention run is =pending= or =running=; and
 - no row is owned by or attributed to a subject that has a deletion receipt.
@@ -873,9 +1078,12 @@ Every participant database holds at most one receipt for one subject. One
 check spans databases and is run by the reconciliation tests and after a
 restore rehearsal, with Koseki and every participant database open read-only:
 every Koseki tombstone has a receipt in every participant database that
-exists, and no subject of a receipt is =active= or =disabled= in Koseki.
+exists, and no subject of a receipt is =active= or =disabled= in Koseki. The
+same run reports, as a count and not as a violation, the subjects that hold
+data in a participant database while Koseki has neither an account nor a
+tombstone for them (the =unknown_subject_data= condition).
 
-The Tenki cache and breaker, and the lifecycle tables, have no durable state
+The Tenki cache, breaker, and admission, and the lifecycle tables, have no durable state
 and are outside this verifier.
 
 The verifier is useful after migration rehearsal, failpoint tests, restore
@@ -886,40 +1094,41 @@ transient violation occurred, so transaction and race tests remain necessary.
 
 | Model area | Pure/model emphasis | Shell emphasis |
 |------------+---------------------+----------------|
-| Koseki KAC-01--KAC-10 | equality, authorization, last administrator, tombstone view, repeat request | login-claim and ETag races; administrator-count race; atomic bulk revocation |
-| Koseki KAC-11--KAC-12, REC-01--REC-04 | reconciliation plan over supplied tombstone and receipt sets; step order; idempotent second pass | restore of Koseki and of a participant database; file created after =acknowledged-no-data=; failure fails startup |
-| Koseki PWD-01--PWD-07 | policy, profile acceptance, rehash plan, current-password check | hash outside the transaction; final version recheck; canary scan |
+| Koseki KAC-01--KAC-10 | equality, authorization, last administrator as a guard and not a durable invariant, session-only change of the principal's own state or =admin= membership, tombstone view, repeat request | login-claim and ETag races; administrator-count race; atomic bulk revocation |
+| Koseki KAC-11--KAC-12, REC-01--REC-05 | reconciliation plan over supplied tombstone, receipt, and data-subject sets; step order with REC-05 last; idempotent second pass; a tombstone written only from a receipt; unknown subjects counted and not purged | restore of Koseki and of a participant database; file created after =acknowledged-no-data=; failure fails startup; the =unknown_subject_data= and =no_active_admin= warnings; =purge-unknown-subjects=; the full pass and the exclusive lock for every operator command |
+| Koseki PWD-01--PWD-07 | policy, profile acceptance, rehash plan, current-password check, both authentication budgets | hash outside the transaction; the per-client budget refuses before any hash work; final version recheck; canary scan |
 | Koseki PST-01--PST-06 | single use, supersession, generic failure, no replay of the secret | redemption race; no consumption on policy failure; canary scan |
-| Koseki SES-01--SES-07, SES-09, SES-10 | pure effectiveness at both TTL boundaries; configuration change; an observed expired session is revoked and a longer lifetime cannot revive it | mandatory touch; rotation atomicity; no replay; SES-10 at authentication versus in a maintenance run; canary scan |
+| Koseki SES-01--SES-07, SES-09, SES-10 | pure effectiveness at both TTL boundaries; configuration change; an observed expired session is revoked and a longer lifetime cannot revive it; rotation copies the issue time and never renews the absolute lifetime | mandatory touch; rotation atomicity; no replay; SES-10 at authentication versus in a maintenance run; canary scan |
 | Koseki TOK-01--TOK-10 | grant subset, intersection, limit, carried-over rotation, session-only guard, swept expiry | token-count race; rotation race; canary scan |
 | Koseki KEY-01--KEY-04 | dependency counts, premature-retire refusal | preflight rejection before the listener binds |
-| Koseki DEL-01--DEL-09 | lease, current-and-unexpired token, the three DEL-07 cases, backoff, blocking, resume, finalize gate | cross-database failpoints; stale lease; drain release; recovery after a restart |
+| Koseki DEL-01--DEL-10 | lease, current-and-unexpired token, the four DEL-07 cases with bounded free recoveries and the stated exception when only DEL-08 is left, backoff, =not-in-build= recorded without blocking and cleared when the capability returns, blocking only through the attempt limit (DEL-10, DEL-07 case 4) including a lowered limit, resume, finalize gate over settled participants, =process-recoveries= reset and kept | cross-database failpoints; stale lease; claim gate closed and lease released at drain start; no participant call after drain start; lease kept after a stall cancellation; recovery after one restart and after repeated restarts |
 | Koseki AUD-01--AUD-02 | event content, retention boundary | append in the owning transaction; purge versus append |
 | Koseki IDM-01 | window boundary; the gate ignores an older record | removal in the maintenance run; removal versus a replay |
 | Akaibu BM-01--BM-04 | equality, ownership, revision, no-op | key/ETag races; rollback; search |
 | Akaibu BM-05--BM-07 | publication equality, identity, cancellation | atomic projection; delete race; =page.fetched_at= unchanged on BM-06 |
 | Akaibu BM-08--BM-09 | affected-set selection, one revision per bookmark | one transaction per tag command; race with a user write |
-| Akaibu BM-10 | candidacy from the two private dispositions | recheck and =skipped_changed=; injected index failure |
-| Akaibu BM-01 by import | per-record disposition, source-record map | batch atomicity; map replay; =incomplete= report |
-| Akaibu BM-11, MR-10, SP-01--SP-04 | fence decision, checked before any row lookup; one receipt per subject | complete purge; replay with the stored receipt; rolled-back purge; absent file; deletion-only opening; fence races; startup reconciliation |
-| Akaibu MR-01--MR-07 | eligibility, retry, expiry, terminality | lease race; crash; stale result |
-| Akaibu MR-08--MR-09, MR-11, MR-12 | attempt limit, restored attempt, generation rule, retention boundary | recovery at the limit; drain release; recovery after a restart; terminal rows only |
+| Akaibu BM-10 | candidacy from the private facts: no page published, last refresh disposition =failed= with an archive-eligible class, archive disposition =none= | recheck and =skipped_changed=; a subject that is not =active= skipped and counted; injected index failure |
+| Akaibu BM-01 by import | per-record disposition, source-record map | batch atomicity; map replay; =incomplete= report; full reconciliation pass and exclusive lock before the first write |
+| Akaibu BM-11, MR-10, SP-01--SP-04 | fence decision, checked directly after authentication and again first in the write transaction; one receipt per subject | complete purge; replay with the stored receipt; rolled-back purge; absent file; deletion-only opening; fence races; fence ahead of validation, precondition, and idempotency; startup reconciliation; =list-data-subjects= |
+| Akaibu MR-01--MR-07 | eligibility, retry below the limit, terminal at or above it, expiry, terminality, charged versus free expiry | lease race; crash; stale result; no claim after drain start; a failed refresh leaves "page published" |
+| Akaibu MR-08--MR-09, MR-11, MR-12 | attempt limit including a stored attempt above a lowered limit, restored attempt, generation rule with =process-recoveries= and its bound, retention boundary | recovery at the limit; drain release only in drain; lease held after a stall cancellation; recovery after one restart and after repeated restarts; terminal rows only |
 | Akaibu IR-01 | window boundary; the gate ignores an older record | removal in the periodic pass |
-| Shimbun SUB-01--SUB-09 | keys, equality, enable/disable/remove, limit | isolation; ETag/final races; own-operation cancellation |
-| Shimbun SRC-01--SRC-12 | observations, versions, redirects, probe plan, orphan timing | stale apply; collision; probe reactivation; collection |
-| Shimbun FW-01--FW-13 | due scan, admission, lease, eligibility, invalidated lease, generation rule, expired lease at the threshold or of a probe | single work; coalescing; recovery in both generation cases; drain release to =pending=; no exit from a terminal state |
-| Shimbun MO-01--MO-04, MO-06--MO-08 | ownership, idempotency, cooldown, =running= at once when joining leased work | shared work; per-subject cancel; no cancellation by drain; no inline I/O |
-| Shimbun ART-01--ART-12 | identity, equality, changed and unchanged reappearance, expiry, marker | atomic article/index; visibility; expiry races |
-| Shimbun RT-01--RT-17 | eligibility, pinned revision/digest, checkpoint, retry limit, generation rule, idempotency-record window | verified purge; resume; purge failure; recovery in both generation cases; races |
+| Shimbun SUB-01--SUB-11 | keys, equality, enable/disable/remove, limit, the whole subscription ETag (revision, =feed_url=, =fetch_status=), =category-not-found= for a category the subject does not own, revision advance from a tag or category write | isolation; ETag/final races; precondition compared inside the write transaction; a source change that fails the precondition at an unchanged revision; own-operation cancellation |
+| Shimbun SRC-01--SRC-12 | observations, versions, redirects, probe plan, orphan timing, =latest-accepted-batch-at= set by an accepted batch and not by a 304, a counted expired lease as a failure observation | stale apply; collision; probe reactivation; collection |
+| Shimbun FW-01--FW-13 | due scan, admission, lease, eligibility, invalidated lease, free versus counted expired lease with the bound on free recoveries, expired lease at the threshold or of a probe | single work; coalescing; recovery after one restart and after repeated restarts; no scan or claim after drain start; drain release to =pending=; lease held after a stall cancellation; results applied before pass work in every tick; no exit from a terminal state |
+| Shimbun MO-01--MO-04, MO-06--MO-08 | ownership, idempotency, cooldown, =subscription-disabled= (=409 subscription_disabled=), =running= at once when joining leased work | shared work; per-subject cancel; no cancellation by drain; no inline I/O |
+| Shimbun ART-01--ART-12 | identity, equality, changed and unchanged reappearance, expiry, marker removal only after a later accepted batch omitted the entry and the period has passed | atomic article/index; visibility; expiry races; a marker kept while the source is not fetched or answers only 304 |
+| Shimbun RT-01--RT-17 | eligibility, pinned revision/digest, checkpoint, retry limit, free versus counted expired lease with the bound on free recoveries, one retention lease at a time, idempotency-record window | verified purge; resume; purge failure; recovery after one restart and after repeated restarts; no selection or claim after drain start; bounded batches per tick; races |
 | Shimbun RR-01--RR-06 | one active run, schedule rule, counts | idempotent pass; a run that survives drain and resumes |
-| Shimbun SD-01--SD-05 | fence decision, checked before any row lookup; one receipt per subject | complete purge; replay with the stored receipt; rolled-back purge; absent file; deletion-only opening; fence races; startup reconciliation |
-| Tenki LOC-01--LOC-11 | coordinate rules, equality, limit, two-phase create | recheck at commit; idempotent replay; no provider call where forbidden |
-| Tenki PREF-01--PREF-05 | revision 0 ETag, effective units | first-write race |
-| Tenki CACHE-01--CACHE-13 | state derivation over time, hold, stale window, non-waiting read, waiter timeout | single-flight; eviction that spares a failure hold; no entry left =refreshing=; stop |
-| Tenki BRK-01--BRK-11 | threshold, window, doubling and cap | single probe; late results; budget order |
-| Tenki TDEL-01--TDEL-04 | fence decision, checked before any row lookup; one receipt per subject | complete purge; replay with the stored receipt; absent file; pending migration; startup reconciliation |
-| Lifecycle APP-01--APP-16 | every state and event pair | signal, failure, and deadline injection; reconciliation failure; stalled readiness-critical worker; exit status |
-| Lifecycle SVC-01--SVC-17 | every state and event pair | partial-start release; initial-report rule |
+| Shimbun SD-01--SD-05 | fence decision, checked directly after authentication and again first in the write transaction; one receipt per subject | complete purge; replay with the stored receipt; rolled-back purge; absent file; deletion-only opening; fence races; fence ahead of validation, precondition, and idempotency; startup reconciliation; =list-data-subjects= |
+| Tenki LOC-01--LOC-11 | coordinate rules, equality, limit, two-phase create, entry fence check before validation and =If-Match= | recheck at commit; idempotent replay; no provider call where forbidden |
+| Tenki PREF-01--PREF-05 | revision 0 ETag, effective units, entry fence check | first-write race |
+| Tenki CACHE-01--CACHE-13 | state derivation over time, hold, class =held= for a read during the hold, stale window, non-waiting read, waiter timeout | single-flight; eviction after an insert and after a completion, sparing a failure hold; the bound on entries not in =refreshing= with three concurrent cold keys and a maximum of 1; =503= with =Retry-After= during the hold after a failure of any class; no entry left =refreshing=; stop |
+| Tenki BRK-01--BRK-14 | threshold, window boundary, doubling and cap, probe timeout (BRK-12) with a probe exactly at the timeout still in flight, a budget refusal at the end of the open period (BRK-13), an abandoned probe's result (BRK-14); every state and event pair has one row | single probe; late results; BRK-12 and CACHE-13 double the duration once |
+| Tenki ADM-01--ADM-06 | exactly one of ADM-01 through ADM-04 for every breaker state and budget condition; order of checks; a refusal consumes no budget and counts no breaker failure; the per-subject geocoding budget before the outbound budget; a fresh geocoding answer used and a stale one never used (ADM-05, ADM-06) | two calls with one slot left; one subject at its geocoding limit while another subject's call is admitted; =429= when both budgets are full |
+| Tenki TDEL-01--TDEL-04 | fence decision, checked directly after authentication and again first in the write transaction; one receipt per subject | complete purge; replay with the stored receipt; absent file; pending migration; fence ahead of validation and precondition; startup reconciliation; =list-data-subjects= |
+| Lifecycle APP-01--APP-18 | every state and event pair | signal, failure, and deadline injection; reconciliation failure; stalled readiness-critical worker; a worker terminal condition while =:starting= (APP-17) and while =:draining= or =:stopping= (APP-18); claim gates closed before any service drains; restart budget window; exit status |
+| Lifecycle SVC-01--SVC-17 | every state and event pair | partial-start release; initial-report rule; heartbeat and stall threshold per worker; no release of leased work by a stall cancellation |
 
 * Per-slice TDD workflow
 
@@ -962,7 +1171,8 @@ A state-machine implementation slice is ready for review only when:
 - [ ] generated traces are deterministic and replayable;
 - [ ] the generator includes the subject purge and, where the model defines
   them, the maintenance and retention commands, the reconciliation scenario,
-  and a restart that changes the process generation;
+  drain start, a stall cancellation, and restarts that change the process
+  generation more often than =application.worker.max-free-recoveries=;
 - [ ] repository conformance covers every transition that writes durable state;
 - [ ] every applicable state-model race row uses a deterministic barrier;
 - [ ] every applicable durable checkpoint has rollback or restart evidence;

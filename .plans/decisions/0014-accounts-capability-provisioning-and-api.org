@@ -45,6 +45,20 @@ change the login name or revoke the credentials of its own subject; and
 operator commands that write subject data require an =active= subject; and
 the reverse proxy is required to buffer requests, which ADR 0015 relies on.
 
+Amended on 2026-12-20: an API-token principal cannot change the state of its
+own subject or remove its own =admin= permission; session rotation keeps the
+issue time of the replaced session and so never renews the absolute lifetime;
+the per-client failure budget keys an IPv6 client by its /48 prefix, with a
+default of 100 and a range of 10 through 10000, is checked before any hash
+work, and its =429= carries =Retry-After=; "at least one active
+administrator" is a guard on API operations and not a durable invariant, and
+a start that finds accounts but no active administrator logs
+=no_active_admin=; a deletion operation shows a participant that the running
+build does not contain as =not-in-build= and is not blocked by it; every
+operator command that writes subject data runs the full reconciliation pass
+under the exclusive lock (ADR 0012); and the maintenance worker has a
+heartbeat and a stall threshold (ADR 0007).
+
 * Decision
 
 ** Provisioning model
@@ -61,9 +75,13 @@ account created by an administrator starts =active= and credentialless, as ADR
 0012 allows. Nothing creates a default, anonymous, first-request, or imported
 account. A legacy import names an existing subject (ADR 0006's
 =--bootstrap-subject=); it never creates one. Under ADR 0012, an operator
-command that writes subject data first runs deletion reconciliation and then
-requires the named subject to be =active= in Koseki; otherwise it fails with
-the outcome =subject-not-active= and writes nothing.
+command that writes subject data takes the exclusive lock, first runs the
+full deletion reconciliation pass, and then requires the named subject to be
+=active= in Koseki; otherwise it fails with the outcome =subject-not-active=
+and writes nothing. The Akaibu archive backfill names no single subject: it
+skips, and counts, each bookmark whose subject is not =active= (ADR 0012).
+=create-admin= is exempt: it writes no participant data and runs no
+reconciliation.
 
 ** First administrator
 
@@ -93,8 +111,18 @@ account, so it cannot be used to overwrite a password. It does not need a
 running server and does not bind a listener.
 
 The command may be run at any time, not only on an empty database. This is the
-recovery path when every administrator is locked out: an operator who can run
-the binary against the Koseki database is already fully trusted.
+recovery path when every administrator is locked out, and when no active
+administrator exists at all: an operator who can run the binary against the
+Koseki database is already fully trusted.
+
+A Koseki database can hold accounts and no active administrator. The
+last-administrator rule below guards API operations only. Deletion
+reconciliation can re-admit the deletion of the last administrator (ADR
+0012), and a restored database can hold only tombstones. Every application
+start therefore checks, after reconciliation: when Koseki holds at least one
+account in any state, =deleted= included, and no =active= account holds
+=admin=, startup logs one warning event, =no_active_admin=, and continues.
+The event holds no subject identifier. An empty database logs nothing.
 
 No environment variable seeds an administrator at =serve= start. A seeded
 password would be reapplied or left in the environment on every start.
@@ -187,8 +215,15 @@ is why the idle minimum is 300 seconds.
 
 The cookie's =Max-Age= is the absolute lifetime remaining when the cookie is
 set. It is a hint to the browser; the server-side rule decides. A session is
-not extended past its absolute lifetime and is not silently rotated; a client
-that wants a fresh session signs in again or calls the rotation operation.
+not extended past its absolute lifetime and is not silently rotated.
+
+Rotation replaces the session identifier and secret, not the lifetime. The
+new session copies the issue time of the session it replaces (SES-03) and
+starts with a last-used time of now. Rotation therefore never renews the
+absolute lifetime: a session rotated any number of times still ends the
+absolute value after the sign-in that started it, and the rotation response
+sets the cookie's =Max-Age= to what remains of that. A client that wants a
+new absolute lifetime signs in again.
 
 ** API token lifetime and limits
 
@@ -228,17 +263,29 @@ A request authenticated by an API token cannot:
 - call any administration operation that issues a credential or setup token.
 
 - change the login name of its own subject through the administration
-  =PATCH=; or
+  =PATCH=;
+- remove the =admin= permission from its own subject through the
+  administration =PATCH=;
+- change the state of its own subject through the administration
+  =PUT .../state=; or
 - revoke a session or API token of its own subject through the administration
   routes.
 
-Each of these returns =403 forbidden= for an API-token principal. A leaked
-token therefore cannot mint further credentials, lock the owner out, or delete
-an account. The last two close the administration path to a lockout: without
-them a leaked token that holds =admin= could rename its owner's login or
-revoke its owner's sessions. The administration operations that revoke
-/another/ subject's session or API token, or change another subject's login
-name, are not in this list: an API token that holds =admin= may call them.
+Each of these returns =403 forbidden= for an API-token principal. For the
+own-subject cases the =403= is decided before the revision and the
+last-administrator rule are read, so such a request is never =412= or
+=409 last_admin=. A leaked token therefore cannot mint further credentials,
+lock its owner out, or delete an account. The last four close the
+administration path to a lockout: without them a leaked token that holds
+=admin= could rename its owner's login, revoke its owner's sessions, disable
+its owner, or take its owner's =admin= permission away.
+
+This protects the token's owner, not everyone else. The same operations on
+/another/ subject are not in this list: an API token that holds =admin= may
+change another subject's login name, display name, permissions, and state,
+and revoke another subject's sessions and API tokens, within the
+last-administrator rule. A leaked administrator token is an administrator
+until it is revoked.
 
 ** Authentication budget
 
@@ -247,17 +294,28 @@ Koseki limits failed password verifications and failed setup-token redemptions:
 | Key | Counts failures per | Default | Range |
 |-----+---------------------+---------+-------|
 | =koseki.auth.max-failures-per-login-and-client= | pair of normalized login name and client address | 10 | 3 through 100 |
-| =koseki.auth.max-failures-per-client= | client address | 50 | 3 through 1000 |
+| =koseki.auth.max-failures-per-client= | client address, whatever login name was sent | 100 | 10 through 10000 |
 | =koseki.auth.window-seconds= | length of the window, in seconds | 900 | 60 through 86400 |
 | =koseki.auth.max-tracked-keys= | most budget entries held in memory, both budgets together | 100000 | 1000 through 10000000 |
 
 All four are integers. The first key replaces the earlier
-=koseki.auth.max-failures-per-login=, which counted by login name alone.
+=koseki.auth.max-failures-per-login=, which counted by login name alone. The
+second budget is independent of the login name. Both budgets use the same
+window length and share the one bounded table.
 
-"Client address" in the budget means the /client key/: an IPv4 address as it
-is, an IPv6 address reduced to its /64 prefix, and an IPv4-mapped IPv6 address
-taken as the IPv4 address. One client usually controls a whole IPv6 /64, so
-counting single IPv6 addresses would count nothing.
+"Client address" in a budget means that budget's /client key/. In both, an
+IPv4 address is taken as it is, and an IPv4-mapped IPv6 address is taken as
+the IPv4 address. An IPv6 address is reduced to a prefix:
+
+- to its /64 in the per-login budget. One client usually controls a whole
+  IPv6 /64, so counting single IPv6 addresses would count nothing; and
+- to its /48 in the per-client budget. A /48 is the usual allocation of one
+  site, so a client that spreads its attempts over the /64 networks of one
+  site still meets one limit.
+
+Both budgets are checked before any hash work. An attempt that either budget
+refuses runs no Argon2id verification and takes none of the concurrent-hash
+slots below.
 
 - A failed password verification counts against both budgets. This covers
   sign-in and a wrong current password at =PUT /me/password= or
@@ -271,7 +329,9 @@ counting single IPv6 addresses would count nothing.
   discarded.
 - A pair or a client address that reaches its limit inside the window gets
   =429 rate_limited= until the window ends, whether or not the next attempt
-  would have succeeded. The response does not say which limit was reached.
+  would have succeeded. The response carries =Retry-After= with the seconds
+  until that window ends (the later end when both limits were reached). It
+  does not say which limit was reached.
 - A successful sign-in clears the count of its (login name, client address)
   pair. It does not clear the per-client count. Nothing else clears a count
   early.
@@ -290,6 +350,11 @@ account holder, at another address, from signing in. The trade-off is that
 guesses against one login name spread over many addresses are not stopped by
 this budget. They are bounded instead by the cost of Argon2id, the
 concurrent-hash limit below, and the 15-character minimum with a blocklist.
+The per-client budget covers the opposite case: one address, or one IPv6
+site, that tries many login names is refused after
+=koseki.auth.max-failures-per-client= failures in a window. Its default is
+well above the per-login default so that several people behind one address
+are not throttled by one another's mistakes.
 
 Argon2id at ADR 0004's parameters, computed by =libargon2= (ADR 0015), uses
 64 MiB of memory outside the Lisp heap and four threads for each verification. Koseki therefore runs at most
@@ -397,8 +462,8 @@ namespace. Every operation requires the =admin= permission.
 | =GET /subjects= | Accounts in every state, cursor envelope; filter by =state= and =login_name= |
 | =POST /subjects= | Create an =active= credentialless account. =201= with =Account= |
 | =GET /subjects/{subject_id}= | =Account= with strong =ETag=, in every state; a deleted account is a tombstone |
-| =PATCH /subjects/{subject_id}= | JSON Merge Patch of =login_name=, =display_name=, =permissions=; requires =If-Match=. Session principal only to change the login name of the caller's own subject |
-| =PUT /subjects/{subject_id}/state= | =active= or =disabled=; requires =If-Match=. Applies ADR 0012 disablement or re-enablement |
+| =PATCH /subjects/{subject_id}= | JSON Merge Patch of =login_name=, =display_name=, =permissions=; requires =If-Match=. Session principal only to change the login name of the caller's own subject or to remove =admin= from it |
+| =PUT /subjects/{subject_id}/state= | =active= or =disabled=; requires =If-Match=. Applies ADR 0012 disablement or re-enablement. Session principal only to change the state of the caller's own subject |
 | =POST /subjects/{subject_id}/password-setups= | =201= with the raw setup token once. Session principal only |
 | =POST /subjects/{subject_id}/deletion= | =202= with the deletion operation identifier. Session principal only |
 | =GET /subjects/{subject_id}/sessions= | Safe session metadata |
@@ -406,7 +471,7 @@ namespace. Every operation requires the =admin= permission.
 | =GET /subjects/{subject_id}/api-tokens= | Safe token metadata |
 | =DELETE /subjects/{subject_id}/api-tokens/{token_id}= | =204=. Session principal only when the subject is the caller's own |
 | =GET /deletion-operations= | Deletion operations, cursor envelope; filter by =state= |
-| =GET /deletion-operations/{operation_id}= | State, per-participant acknowledgement, safe blocking reason |
+| =GET /deletion-operations/{operation_id}= | State, per-participant status (unacknowledged, acknowledged, or =not-in-build=), safe blocking reason |
 | =POST /deletion-operations/{operation_id}/resumption= | Resume a =blocked= operation. =202=. Accepts =Idempotency-Key= |
 | =GET /audit-events= | Sanitized audit events, cursor envelope; filter by =subject_id=, =kind=, and time range |
 
@@ -431,7 +496,11 @@ that is already deletion-pending or deleted it creates nothing and returns
 
 *Deletion operations.* A deletion operation that fails
 =koseki.deletion.max-attempts= times for one participant (ADR 0012) becomes
-=blocked= with a safe reason. Resumption applies only to a =blocked=
+=blocked= with a safe reason. That is the only way to =blocked=. A
+participant that the operation names and the running build does not contain
+is shown as =not-in-build=; it does not block, and the operation finalizes
+once every participant the build does contain has acknowledged (ADR 0012).
+Resumption applies only to a =blocked=
 operation; for any other state it is =409 conflict=. A deletion that
 reconciliation re-admitted from a participant receipt (ADR 0012) appears here
 like any other, with a new operation identifier.
@@ -442,8 +511,14 @@ like any other, with a new operation identifier.
 =permissions=, the administration deletion, and =POST /me/deletion= by the
 last administrator. The check and the write are one transaction, so two
 administrators who act on each other at the same time cannot both succeed.
-=create-admin= remains the recovery path if the last administrator loses their
-password.
+
+This rule guards those API operations. It does not make "at least one active
+administrator" a durable fact about the database: deletion reconciliation
+re-admits a deletion without applying it (ADR 0012), and a restored database
+can hold only tombstones. =create-admin= is the recovery path in both cases,
+and also if the last administrator loses their password. Startup logs
+=no_active_admin= when accounts exist and none is an active administrator
+(see "First administrator").
 
 ** Audit access and retention
 
@@ -487,6 +562,11 @@ drain is requested. It removes only rows that can no longer authenticate, and
 revokes only credentials that are already expired. A
 failed run is retried by the supervisor; if the restart budget is exhausted
 Koseki is =degraded= and nothing exits.
+
+The worker records a heartbeat after every bounded batch and while it waits
+between two runs. Its stall threshold is 300 seconds (ADR 0007), declared in
+the Koseki service descriptor. It holds no lease. When the application
+starts to drain it starts no further batch; drain does not wait for it.
 
 One hour is the floor because a run scans for due rows and more often gains
 nothing; 168 hours is a week. The audit retention period is reused as the
@@ -600,8 +680,17 @@ predecessor had one account and no registration flow.
 - A sign-in for an unknown login name costs one Argon2id verification.
 - A proxy that sends no =X-Forwarded-For= makes every API request fail with
   =400=.
-- An administrator who works only through an API token cannot rename or sign
-  out their own account; they need a session for that.
+- An administrator who works only through an API token cannot rename, sign
+  out, disable, or demote their own account; they need a session for that.
+- A leaked API token that holds =admin= can still act on every other
+  account until it is revoked.
+- Rotating a session does not extend it; a client must sign in again at
+  least once per absolute lifetime.
+- People who share one IPv4 address or one IPv6 /48 share the per-client
+  failure budget.
+- A deployment can have accounts and no active administrator, after a
+  restore or a reconciled deletion. Only the =no_active_admin= warning and
+  =create-admin= deal with it.
 - Password guessing against one login name from many addresses is slowed only
   by hashing cost and password strength, not by the per-login budget.
 - A retried sign-in or a lost rotation response can leave an unused session
@@ -702,9 +791,18 @@ Rejected. Any client could then forge its address and scheme.
 - [ ] Failures from one client address never cause =429= for the same login
   name from another address.
 - [ ] Failed redemptions count only against the per-client budget.
-- [ ] Two IPv6 addresses in one /64 share a budget entry; two in different
-  /64 prefixes do not; an IPv4-mapped IPv6 address shares the entry of its
-  IPv4 address.
+- [ ] In the per-login budget two IPv6 addresses in one /64 share an entry
+  and two in different /64 prefixes do not. In the per-client budget two
+  IPv6 addresses in one /48 share an entry, also across /64 prefixes, and
+  two in different /48 prefixes do not. An IPv4-mapped IPv6 address shares
+  the entry of its IPv4 address in both.
+- [ ] One client address that fails under many different login names is
+  =429= once it reaches =koseki.auth.max-failures-per-client=, whatever
+  login name it sends next.
+- [ ] An attempt refused by either budget runs no Argon2id verification and
+  takes no concurrent-hash slot; its =429= carries =Retry-After=.
+- [ ] A value of =koseki.auth.max-failures-per-client= below 10 or above
+  10000 is rejected by configuration validation.
 - [ ] A key's count is discarded when its window ends, and a successful
   sign-in clears only its (login name, client address) entry.
 - [ ] The budget never holds more than =koseki.auth.max-tracked-keys=
@@ -726,10 +824,20 @@ Rejected. Any client could then forge its address and scheme.
   original =202=; a different request with that key is
   =409 idempotency_key_reused=.
 - [ ] An API-token principal that holds =admin= gets =403= when it changes its
-  own subject's login name or revokes its own subject's session or API token,
-  and succeeds for another subject.
-- [ ] An operator command that writes subject data refuses a subject that is
-  not =active=.
+  own subject's login name or state, removes =admin= from its own subject, or
+  revokes its own subject's session or API token, and succeeds for another
+  subject. For its own subject the answer is =403= also when it is the last
+  administrator or sends a stale =If-Match=.
+- [ ] A rotated session has the issue time of the session it replaced, and
+  is refused once the absolute lifetime has passed since the sign-in.
+- [ ] A start with at least one account and no active administrator logs one
+  =no_active_admin= warning and still starts; a start with an empty database
+  logs none; =create-admin= then creates an active administrator.
+- [ ] A deletion operation whose snapshot names a participant the build
+  lacks shows it as =not-in-build= and finalizes without it.
+- [ ] An import that writes subject data refuses a subject that is not
+  =active=; the archive backfill skips and counts such a subject's
+  bookmarks.
 - [ ] A retried token-creating, token-rotating, or setup-token-issuing request
   returns =409 credential_secret_not_replayable= with safe metadata and no
   secret.

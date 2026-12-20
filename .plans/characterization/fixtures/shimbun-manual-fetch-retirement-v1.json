@@ -1,6 +1,6 @@
 {
   "fixture": "shimbun-manual-fetch-retirement-v1",
-  "format_version": 3,
+  "format_version": 4,
   "clock": "2031-04-05T12:00:00Z",
   "subjects": {
     "a": "00000000-0000-7000-8000-000000001301",
@@ -25,6 +25,13 @@
       "visibility": "shared",
       "health": "active",
       "next_eligible_at": "2031-04-05T11:30:00Z"
+    },
+    "disabled_only": {
+      "id": "00000000-0000-7000-8000-000000001324",
+      "visibility": "private",
+      "owner": "a",
+      "health": "active",
+      "next_eligible_at": null
     }
   },
   "subscriptions": {
@@ -57,6 +64,12 @@
       "subject": "b",
       "source": "shared_running",
       "enabled": true
+    },
+    "a_disabled": {
+      "id": "00000000-0000-7000-8000-000000001316",
+      "subject": "a",
+      "source": "disabled_only",
+      "enabled": false
     }
   },
   "source_work": [
@@ -157,6 +170,17 @@
       "expected": "source_deactivated",
       "expected_operation_delta": 0,
       "expected_work_delta": 0
+    },
+    "disabled": {
+      "subject": "a",
+      "subscription": "a_disabled",
+      "idempotency_key": "manual-a-4",
+      "expected": "subscription_disabled",
+      "expected_status": 409,
+      "expected_problem_code": "subscription_disabled",
+      "expected_operation_delta": 0,
+      "expected_work_delta": 0,
+      "expected_idempotency_record_delta": 0
     }
   },
   "coalescing": {
@@ -215,9 +239,22 @@
       "expected_operation_state": "running",
       "after_restart": {
         "lease_process_generation": "earlier",
+        "process_recoveries": 0,
+        "max_free_recoveries": 2,
         "on_lease_expiry_work_state": "pending",
         "expected_source_failure_delta": 0,
-        "expected_work_attempt_given_back": true
+        "expected_work_attempt_given_back": true,
+        "expected_process_recoveries": 1
+      },
+      "after_restart_at_recovery_limit": {
+        "lease_process_generation": "earlier",
+        "process_recoveries": 2,
+        "max_free_recoveries": 2,
+        "on_lease_expiry_work_state": "pending",
+        "expected_source_failure_delta": 1,
+        "expected_work_attempt_given_back": false,
+        "expected_backoff_applied": true,
+        "expected_operation_state": "running"
       },
       "after_lease_recovery_and_success": "completed"
     },
@@ -226,9 +263,11 @@
   "deletion_fence": {
     "subject": "a",
     "receipt_exists": true,
-    "subscriptions": ["a_owned", "b_foreign", "random"],
+    "subscriptions": ["a_owned", "a_disabled", "b_foreign", "random"],
     "expected": "subject_deleted",
     "expected_operation_delta": 0,
+    "expected_validations_before_refusal": 0,
+    "expected_idempotency_lookups_before_refusal": 0,
     "expected_row_lookups_before_refusal": 0
   },
   "legacy_get_probes": [

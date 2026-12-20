@@ -28,9 +28,15 @@ active-operation conflict, and terminal-history refresh behavior.
 | AKB-META-05 | Retry and terminal transition vectors | Failure classification preserves exact attempts and next eligibility. |
 | AKB-META-06 | =a-pending-op= replay case | Replaying its create identity returns the same pending operation. |
 | AKB-META-07 | =expected_requests= and =a-completed-op= | A different request conflicts while work is active; a request after terminal history creates a new operation ID. |
-| AKB-META-09 | =drain-release= transition | A drained fetch returns to =retry=, due at once, with its attempt restored. |
-| AKB-META-13 | Lease-expired transition, =lease_generation= =earlier= | A lease left by an earlier process generation returns to =retry=, due at once, with its attempt restored. |
+| AKB-META-08 | Lease-expired and retryable-failure transitions with =attempts_before= 5 and 6 | A charged expiry at or above the maximum attempt ends =terminal-failed= with =lease_expired=; a retryable failure above the maximum ends =terminal-failed=. |
+| AKB-META-09 | =drain-release= transition | A drained fetch returns to =retry=, due at once, with its attempt restored and =process_recoveries= unchanged. |
+| AKB-META-13 | Lease-expired transitions, =lease_generation= =earlier=, =process_recoveries_before= 0 and 1 | A lease left by an earlier process generation returns to =retry=, due at once, with its attempt restored and the counter incremented. |
 | AKB-META-14 | =unusable-content= transition | A fetched page with no valid candidate ends =terminal-failed= with =unusable_content=. |
+| AKB-META-17 | Lease-expired transitions, =lease_generation= =earlier=, =process_recoveries_before= 2; retryable-failure transition with =process_recoveries_before= 2 | At =policy.max_free_recoveries= the expiry is charged like one of the current generation; a live worker's completion resets the counter. |
+
+Format version 3 added =policy=, the =attempts_before= and
+=process_recoveries_before= inputs, and the vectors for AKB-META-08 and
+AKB-META-17. A vector without =attempts_before= keeps its earlier meaning.
 
 The transition vectors are pure inputs and may describe a source state that is
 not persisted in the fixture snapshot. The persisted snapshot itself obeys the
@@ -39,7 +45,7 @@ state-model invariant that a deleted bookmark has no active operation.
 * Checksum and review
 
 Expected fixture checksum:
-=dd9d17a83b826bcf8b5f463d0ef42a48d157e39fa8dc7140942ee8517514e81e=.
+=39640424ccca79ad814eaf2e74b36a6ca75470349b88fe70562ed26f330d5268=.
 
 The committed data contains invented identifiers and times only. Content review
 and a fixture-specific privacy scan are pending until an executable target

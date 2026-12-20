@@ -18,12 +18,12 @@ labels only. It is suitable for a fake archive/verifier test seam.
 | SHB-RET-04 | =star_race= | Concurrent personal state is preserved across retention. |
 | SHB-RET-05 | =stale_after_verification= and =retained_reappearance= | Pinned revision/digest guards prevent stale purge; a changed reappearance restores active state under the stable article ID. |
 | SHB-RET-06 | =retained_unchanged_reappearance= | An unchanged reappearance stays retained with no revision or index write. |
-| SHB-RET-07 | =archive_expiry=, =archive_expiry_starred=, and =expired_marker= | Expiry leaves only a marker; the marker blocks re-creation, a changed entry becomes a new article, an unseen marker is removed, and a starred article never expires. |
+| SHB-RET-07 | =archive_expiry=, =archive_expiry_starred=, and =expired_marker= | Expiry leaves only a marker; the marker blocks re-creation and a changed entry becomes a new article. =expired_marker.omitted_by_later_batch= is removed; =expired_marker.elapsed_no_later_batch= and =expired_marker.omitted_not_elapsed= are kept. A starred article never expires. |
 | SHB-RET-08 | =stale_lease_token=, =expired_lease_token=, =purge_failure=, and =retry_exhausted= | Stale and expired tokens write nothing; purge failure retries from the verified checkpoint; exhausted retries fail with active content intact. |
 | SHB-RET-09 | =orphan_collection= | Starred articles are retained before the orphaned source and its unstarred articles are deleted. |
-| SHB-RET-10 | =lease_recovery= | The current process's expired lease retries after 60 seconds with the attempt spent; an earlier process's expired lease and a drain release retry at once with the attempt given back; the checkpoint is kept and the run is not cancelled. |
+| SHB-RET-10 | =lease_recovery= | The current process's expired lease retries after 60 seconds with the attempt spent; an earlier process's expired lease and a drain release retry at once with the attempt given back; the checkpoint is kept and the run is not cancelled. =earlier_process_at_limit= retries after the backoff with the attempt spent. |
 
-Expected fixture checksum: =6a1699075487a1324e0a2dc7307c84591747a35cfe960df4afd34ebceeb16c24=.
+Expected fixture checksum: =32c05ad279e0229f23aaf41e9dd910ed0fe107c6312a13e2faef3bfe973cf444=.
 
 The target harness must expose archive, transaction, and index failpoints. It
 must not test archive behavior by destroying a predecessor database row.

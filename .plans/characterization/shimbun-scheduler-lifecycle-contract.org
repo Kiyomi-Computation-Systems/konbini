@@ -34,14 +34,34 @@ The application runs its deletion reconciliation step before it starts
 Shimbun (ADR 0007, ADR 0012), so no scheduler runs while a subject that
 Koseki holds as deleted still lacks a receipt in the Shimbun database.
 
-Each tick runs three steps in the model's order. First it recovers expired
-fetch leases (FW-04, FW-09, FW-12, FW-13). Then it scans for due sources and creates
+Each tick runs its steps in the model's order. First it applies every
+finished fetch result (FW-03, FW-06); all of them are applied before
+anything else is done. Then it recovers expired leases (FW-04, FW-09, FW-12,
+FW-13; RT-08, RT-10, RT-16). Then it scans for due sources and creates
 =pending= work for each (FW-01); nothing depends on work created in advance.
-Then it claims due work with a conditional durable claim (FW-02), up to the
-concurrency limit. Retention work is claimed in the same tick under its own
-table (RT-02, with RT-08, RT-10, and RT-16 for expired leases), and a tick
-may create the daily retention run (RR-02) or resume one that a drain
-interrupted (RR-03). Fetching, retry planning, and retention are independently transactional and
+Then it claims due fetch work with a conditional durable claim (FW-02), up
+to the concurrency limit. Last comes pass work, and each of its three steps
+does at most one bounded batch per tick: retention (RT-01 selection, the
+steps of retention work, and the expiry steps RT-14 and RT-15), at most 100
+rows; orphan collection, at most one source (SRC-12); and maintenance
+(MO-07, FW-10, RT-13, RT-17), at most 100 rows. A tick may create the daily
+retention run (RR-02) or resume one that a drain interrupted (RR-03); the
+run's pass is those batches, spread over as many ticks as it needs.
+
+The scheduler leases only work that starts at once: as many fetches as
+=shimbun.fetch.max-concurrent= allows, and one retention item at a time
+(RT-02), because retention steps run on its one connection. Nothing is
+leased into a queue. Together with the tick order this is what keeps a lease
+from expiring under a healthy scheduler: a finished fetch waits for at most
+one tick's bounded batches before its result is applied, which the 60
+seconds in the lease rule cover.
+
+The scheduler and each transport thread record a heartbeat on every loop
+iteration, idle iterations included (ADR 0007). A worker is stalled when its
+last heartbeat is older than its stall threshold, which the service
+descriptor declares as =shimbun.fetch.lease-seconds= for the scheduler and
+for the transport threads. The threshold exceeds the longest step that
+cannot be interrupted: one bounded batch, or one fetch. Fetching, retry planning, and retention are independently transactional and
 idempotent. A stop/crash between claim and commit leaves a lease that expires
 and is recovered by a later scheduler generation or a later process; it
 cannot acknowledge a mutation twice or lose a due source. A manual fetch command joins the same source work
@@ -74,8 +94,16 @@ inside one process. Recovery of an expired lease depends on it:
   retention lease returns to =retry= after the retry backoff with its attempt
   spent (RT-08, or RT-10 at the limit).
 - A lease that an earlier process took expired because that process died or
-  was stopped. The work is not at fault. It returns to its waiting state, due
-  at once, with no failure counted and the attempt given back (FW-13, RT-16).
+  was stopped. The work is not yet suspected. It returns to its waiting
+  state, due at once, with no failure counted and the attempt given back
+  (FW-13, RT-16), and its =process-recoveries= count rises by one.
+- That free recovery is bounded. When =process-recoveries= has reached
+  =application.worker.max-free-recoveries= (ADR 0007; default 2), an expired
+  lease of an earlier process is handled exactly as one the current process
+  took: the first case above. So work that kills the process every time it
+  runs reaches the backoff and the failure threshold or attempt limit. A
+  completion reported by a live worker sets the count to 0. A drain release
+  does not change it.
 
 Every step a lease holder takes requires a token that is current and
 unexpired. A step with any other token, including one whose lease has expired
@@ -83,7 +111,9 @@ but has not been recovered yet, is =stale-lease= and changes nothing.
 
 An applied failure completes its work and schedules a later distinct work
 item rather than reopening it; FW-04, FW-07, and FW-13 are the cases that
-keep the same item. Retention work separately
+keep the same item, and each is bounded: FW-04 by the failure threshold,
+FW-13 by =application.worker.max-free-recoveries=, and FW-07 by happening
+only at a clean shutdown. Retention work separately
 follows RT-01 through RT-17 and may resume only from its last checkpoint; an
 unverified archive never authorizes a purge. Retention runs follow RR-01
 through RR-06. The scheduler implementation may share lease
@@ -100,14 +130,27 @@ shutdown and exits nonzero (ADR 0007, APP-10). It never calls a remote feed
 merely to determine readiness. Health reports are bounded and safe: generation, state, progress age, attempt count,
 and reason code—not URL, content, subject, or raw condition.
 
-Drain first closes work admission, requests cancellation, and stops new claims.
-Drain then releases leased work back to its waiting state. It ends no work
-and cancels nothing a client can see. Fetch work: =pending= work stays
-=pending=. =leased= work returns to =pending=, due at once, when its holder
-stops the fetch and releases with its valid token before the deadline
-(FW-07); the attempt is given back and no source failure is counted. A
-=leased= item whose holder does not release in time makes no transition: its
-lease expires and the next process applies FW-13, which also counts nothing.
+The scheduler's claim gate closes when the application enters =:draining=
+(ADR 0007, APP-09). It closes in every service at once, before any service
+drains. From that moment the scheduler scans no source, leases no fetch or
+retention work, and creates or resumes no retention run. =drain-service=
+then closes work admission and requests cancellation; it does not wait (ADR
+0007). A cancelled lease holder releases its leased work back to its waiting
+state before it exits, and =stop-service= waits for it up to the stop
+deadline. Drain ends no work and cancels nothing a client can see. Fetch
+work: =pending= work stays =pending=. =leased= work returns to =pending=,
+due at once, when its holder stops the fetch and releases with its valid
+token (FW-07); the attempt is given back and no source failure is counted. A
+=leased= item whose holder has not released when the process ends makes no
+transition: its lease expires and the next process applies FW-13, which
+also counts nothing while the work has a free recovery left.
+
+Release belongs to drain only. When the supervisor cancels a stalled
+scheduler or transport thread outside drain, the worker exits still holding
+its lease. It reports no completion and requests no release. The lease
+expires inside the running process, so the expiry is counted: FW-04 or
+FW-12 for a fetch, RT-08 or RT-10 for retention work. The replacement
+scheduler generation finds the work leased and waits for that expiry.
 Retention work held under a lease returns to =retry=, due at once, with its
 checkpoint and without spending an attempt (RT-11). Manual fetch operations
 keep their state, and a =pending= or =running= retention run keeps its state
@@ -127,20 +170,22 @@ the old scheduler.
 
 =shimbun-scheduler-lifecycle-v1= is a fake-clock event trace with a due source,
 a lease expiry inside the running process counted as one failure, the backoff
-before the second claim, initial-health failure, drain with a release, a
-lease left by an earlier process and recovered without a failure, and fresh
-reconstruction. It has
+before the second claim, initial-health failure, drain with a closed claim
+gate and a release, a lease left by an earlier process and recovered without
+a failure, the same lease counted once the free recoveries are used up, a
+stall measured from the heartbeat, a stall cancellation that releases
+nothing, the tick order, and fresh reconstruction. It has
 no URL, content, provider, thread, or database.
 
 | Contract ID | Required assertion |
 |-------------+--------------------|
 | SHB-SCH-01 | Construction has no I/O; start reports initial scheduler state before ready. |
-| SHB-SCH-02 | Tick runs recovery, then the due-source scan, then claims. It claims each durable work item at most once per lease. An expired fetch lease that the current process took returns the work to =pending=, counts one source failure, and delays the next claim by the backoff (FW-04); at the failure threshold it ends the work instead (FW-12). |
-| SHB-SCH-03 | Scheduler failure/stall makes readiness false with a safe reason. |
-| SHB-SCH-04 | Drain/stop are bounded; drain applies FW-07, RT-11, and RR-06: leased work is released without a failure or a spent attempt, and no operation or run is cancelled; a new service generation never reuses old cancellation or connection state. |
+| SHB-SCH-02 | Tick applies every finished fetch result first, then runs recovery, the due-source scan, claims, and at most one bounded batch of each pass step (100 retention rows, one source collection, 100 maintenance rows). At most one retention item is leased at a time. It claims each durable work item at most once per lease. An expired fetch lease that the current process took returns the work to =pending=, counts one source failure, and delays the next claim by the backoff (FW-04); at the failure threshold it ends the work instead (FW-12). |
+| SHB-SCH-03 | Scheduler failure/stall makes readiness false with a safe reason. A stall is a last heartbeat older than =shimbun.fetch.lease-seconds=; an idle scheduler heartbeats on every iteration and is never stalled. A scheduler cancelled for a stall outside drain releases no lease, and the expiry that follows is counted. |
+| SHB-SCH-04 | Drain/stop are bounded; the claim gate closes when the application enters =:draining=, and nothing is scanned, leased, or resumed after that; drain applies FW-07, RT-11, and RR-06: leased work is released without a failure or a spent attempt, and no operation or run is cancelled; a new service generation never reuses old cancellation or connection state. |
 | SHB-SCH-05 | Source fetch work and retention work obey their separate transition tables, one-active constraints, the =leased-invalidated= hold on new claims, terminal identity, and checkpoint-specific recovery. |
 | SHB-SCH-06 | A worker =error= restarts the scheduler as a new generation; exhausting the restart budget starts coordinated shutdown with a nonzero exit; an initial failure report fails the start. |
-| SHB-SCH-07 | An expired lease that an earlier process generation took is recovered at once with no source failure and no spent attempt (FW-13, RT-16); a completion with a current but expired token is =stale-lease=. |
+| SHB-SCH-07 | An expired lease that an earlier process generation took is recovered at once with no source failure and no spent attempt (FW-13, RT-16), and =process-recoveries= rises by one; at =application.worker.max-free-recoveries= the next such lease is counted like one of the current process; a completion with a current but expired token is =stale-lease=. |
 
 Tests use fake worker, clock, lease store, and connection-close spy. The defect
 must be witnessed before this contract can be accepted.

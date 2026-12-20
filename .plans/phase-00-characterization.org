@@ -1147,12 +1147,14 @@ Reconciliation must prove:
 
 - every city row is reported as skipped with reason
   =legacy_city_import_not_selected= and none enters a target database
-  (ADR 0011);
-- coordinates and units retain meaning and precision;
-- duplicates follow a documented equality rule rather than display-name matching;
-- metadata is parsed or quarantined rather than passed through opaquely; and
+  (ADR 0011); and
 - no weather response cache or generated overview is treated as authoritative
-  migrated data unless a later decision explicitly requires it.
+  migrated data.
+
+ADR 0011 imports no city, so there is nothing to prove about imported
+coordinates, units, duplicate cities, or city metadata. ADR 0013 states the
+coordinate, unit, and equality rules for locations that are created through
+the target API.
 
 ** Legacy Akaibu identity reconciliation
 
@@ -1458,7 +1460,9 @@ Each of these is now decided:
 - Generic plugin discovery.
 - A generic job framework before two services need the same abstraction.
 - Long-term archive body storage beyond lossless import of existing references.
-- AI overview provider choice, if the feature is explicitly disabled initially.
+- AI overview provider choice. ADR 0013 leaves the generated overview out of
+  the first Tenki API, so no provider is chosen until a later decision
+  restores the feature.
 
 Deferred items must have a safe default that does not corrupt or discard legacy
 data.

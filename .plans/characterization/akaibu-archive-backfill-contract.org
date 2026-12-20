@@ -9,6 +9,10 @@ Draft. This is the ninth Workstream 3 contract. It redesigns AK-09 as an
 operator-controlled, idempotent, checkpointed Akaibu operation; it is not a
 background metadata-worker side effect.
 
+Revised on 2026-12-20: candidacy requires that no page is published; an
+execution takes the exclusive lock and runs the full deletion reconciliation
+pass; a candidate whose subject is not =active= is skipped and counted.
+
 * Operation boundary
 
 An authorized operator requests either a pure dry run or a durable execution:
@@ -19,37 +23,82 @@ start-archive-backfill(idempotency-key, selection) -> archive-backfill-operation
 resume-archive-backfill(operation-id) -> archive-backfill-operation
 #+end_example
 
-A dry run selects the same ordered live terminal-failure candidate snapshot that
-execution would select, reports counts and safe reason classes, and performs no
-network request, database write, idempotency write, lease, or checkpoint update.
+A dry run selects the same ordered candidate snapshot that execution would
+select, reports counts and safe reason classes, and performs no network
+request, database write, idempotency write, lease, or checkpoint update. It
+reads each candidate subject's state from Koseki and reports how many
+candidates an execution would skip because their subject is not =active=. It
+runs no reconciliation and no purge.
+
+An execution or a resume is an operator command that writes subject data
+(ADR 0012). Before its first write it:
+
+1. takes the exclusive lock that =restore= takes (ADR 0005). It does not run
+   beside =serve=. If the lock is held, by =serve= or by another operator
+   command, it fails at once with the reason =operator_lock_held= (ADR
+   0005); it does not wait; and
+2. runs the full deletion reconciliation pass, as application start does:
+   every participant of the running build and both steps, never Akaibu's
+   part alone. The cases are ADR 0012's: a receipt whose subject Koseki does
+   not hold as deleted or deletion-pending is re-admitted or gets a
+   tombstone in Koseki; then every Koseki tombstone with no receipt, and
+   every deletion-pending operation that records a participant as
+   acknowledged while that participant holds no receipt, gets the subject
+   purge (state model, SP-01). A failure stops the command with the
+   run-level condition =deletion_reconciliation_failed=; nothing is written.
+
+So the command never publishes for a subject that Koseki holds a tombstone
+for.
 Execution persists an operation with the selection, candidate snapshot boundary,
 opaque checkpoint, and per-candidate result. Reusing the same idempotency key and
 effective request returns the same operation; a different request is a conflict.
 
 * Candidate processing and checkpoints
 
-Candidacy rests on two durable private facts stored with each bookmark
+Candidacy rests on three durable private facts stored with each bookmark
 (=akaibu-bookmark-state-model.org=, "Extended state"), not on metadata refresh
 operation rows. Retention removes refresh rows, so they cannot be the record.
 
-- *Fetch disposition*: =none=, =published=, or =failed= with a safe outcome
-  class. The metadata worker writes it when a refresh ends (MR-03, MR-05,
-  MR-08).
+- *Page published*: absent, or the publication time of the bookmark's
+  published page. A successful changed publication sets it (BM-05). A failed
+  refresh never clears it.
+- *Last refresh disposition*: =none=, =published=, or =failed= with a safe
+  outcome class. It is the outcome of the most recent refresh only. The
+  metadata worker writes it when a refresh ends (MR-03, MR-05, MR-08).
 - *Archive disposition*: =none=, =recovered=, =no-snapshot=, or =unusable=.
   This operation writes it.
 
-A candidate is a live bookmark whose fetch disposition is =failed= with one of
-the classes =transport_failure=, =deadline_exceeded=, =redirect_limit=,
-=response_too_large=, or =lease_expired=, and whose archive disposition is
-=none=. A bookmark that failed as =blocked_destination= or
+A candidate is a live bookmark for which all of these hold:
+
+- no page is published;
+- its last refresh disposition is =failed= with one of the classes
+  =transport_failure=, =deadline_exceeded=, =redirect_limit=,
+  =response_too_large=, or =lease_expired=; and
+- its archive disposition is =none=.
+
+A bookmark that has a published page is never a candidate, even when its
+last refresh failed: the page fetched earlier is still published, so there
+is nothing to recover. A bookmark that failed as =blocked_destination= or
 =unsupported_destination= is never a candidate: its URL is not sent to an
 archive provider. A bookmark that failed as =unusable_content= is not a
-candidate either: the page was reached and had nothing to publish. Neither fact appears in a bookmark representation, ETag,
-revision, delta, or search document.
+candidate either: the page was reached and had nothing to publish. None of
+the three facts appears in a bookmark representation, ETag, revision, delta,
+or search document.
+
+*Subject state.* The backfill works only for subjects that are =active= in
+Koseki. After reconciliation and before any network request for a candidate,
+the command reads the state of the candidate's subject. If the subject is
+not =active= (unknown, disabled, deletion-pending, or deleted), the
+candidate's result is =skipped_subject_not_active=: its URL is not sent to
+an archive provider, nothing is published, and the operation's count of
+skipped candidates rises by one. The command does not stop; it goes on to
+the next candidate. This differs from the imports, which require every
+target subject to be =active= and stop otherwise.
 
 Candidates are ordered by immutable
 bookmark ID under a fixed operation snapshot. Each candidate has one durable
-result: =recovered=, =no-snapshot=, =unusable=, =deferred=, or =skipped_changed=.
+result: =recovered=, =no-snapshot=, =unusable=, =deferred=, =skipped_changed=,
+or =skipped_subject_not_active=.
 The operation checkpoint advances only after its result is durably recorded.
 
 Network lookup and snapshot download run outside a database transaction through
@@ -62,20 +111,19 @@ deletion receipt. Then, in that one transaction:
 | =recovered= | State-model transition BM-10: publish the archive enrichment and provenance, set archive disposition =recovered=, replace the search document, advance the bookmark revision once, append one =modified= change, and record the candidate result. |
 | =no-snapshot= | Set archive disposition =no-snapshot= and record the candidate result. No bookmark revision, change, or search effect. |
 | =unusable= | Set archive disposition =unusable= and record the candidate result. No bookmark revision, change, or search effect. |
-| =skipped_changed= | The recheck failed: the bookmark was deleted, a later refresh set fetch disposition =published=, or the archive disposition is no longer =none=. Record the candidate result only; overwrite nothing. |
+| =skipped_changed= | The recheck failed: the bookmark was deleted, a later refresh published a page or left a last refresh disposition that is not archive-eligible, or the archive disposition is no longer =none=. Record the candidate result only; overwrite nothing. |
 | =deferred= | A transport or provider failure. Record no archive disposition; the candidate stays resumable. |
+| =skipped_subject_not_active= | The candidate's subject is not =active= in Koseki. No network request was made. Record the candidate result only: no archive disposition and no bookmark effect. The candidate stays resumable, so a later resume evaluates the subject again. |
 
 If the subject has a deletion receipt, the result is discarded and nothing is
-written. An execution or resume also runs deletion reconciliation for Akaibu
-before its first write, as application start does (ADR 0012; state model,
-"Deletion reconciliation"), so it never publishes for a subject that Koseki
-holds a tombstone for. Subject deletion also deletes the candidate results recorded for that
-subject's bookmarks (ADR 0016).
+written. Subject deletion also deletes the candidate results recorded for
+that subject's bookmarks (ADR 0016).
 
 A =no-snapshot= or =unusable= disposition is final for this contract. A later
 successful refresh does not clear it; it only makes the bookmark no longer a
 candidate. The next resume starts from the last durable checkpoint
-and may retry only deferred or unprocessed candidates.
+and may retry only deferred, skipped-for-subject-state, or unprocessed
+candidates.
 
 Recovered data has explicit provenance: configured archive provider identity,
 snapshot locator, capture time, retrieval time, and the original bookmark ID.
@@ -87,12 +135,18 @@ visible or searchable; private operation progress remains private.
 
 * Fixture and test plan
 
-The fixture has three live candidates and one deleted exclusion. Its
-=fetch_state= value =terminal-failed= stands for fetch disposition =failed=
-with an archive-eligible class and archive disposition =none=. Its dry run
-reports exactly =recover=, =none=, and =deferred= with zero side effects. An
-execution records one recovery, one confirmed absence, and one resumable deferred
-result; its checkpoint is the last completed terminal candidate, =none=.
+The fixture has three live candidates of active subjects, one live candidate
+of a disabled subject, one deleted exclusion, and one exclusion that has a
+published page. Its =last_refresh= value =failed= stands for last refresh
+disposition =failed= with an archive-eligible class and archive disposition
+=none=; =page_published= is the private fact of that name. =published-failed=
+has a published page and a failed last refresh, so it is not a candidate.
+Its dry run reports exactly =recover=, =none=, =deferred=, and =inactive= as
+candidates, reports that =inactive= would be skipped, and has zero side
+effects. An execution records one recovery, one confirmed absence, one
+resumable deferred result, and one candidate skipped because its subject is
+not active; its checkpoint is the last completed terminal candidate,
+=none=.
 
 | ID | Layer | Assertion | Fixture |
 |----+-------+-----------+---------|
@@ -101,8 +155,11 @@ result; its checkpoint is the last completed terminal candidate, =none=.
 | AKB-ARCH-03 | Repository | Deferred failure preserves resumability; resume neither duplicates terminal work nor skips it. | =deferred= |
 | AKB-ARCH-04 | Repository | Candidate snapshot and commit recheck exclude deleted or concurrently changed bookmarks. | =deleted= plus race extension |
 | AKB-ARCH-05 | Application later | Same idempotency key replays one operation; a changed request conflicts. | Synthetic keys |
-| AKB-ARCH-06 | Repository | A bookmark with fetch disposition =failed= is still a candidate after its refresh operation row is removed; a blocked or unsupported destination is not a candidate. | Synthetic retention extension |
+| AKB-ARCH-06 | Repository | A bookmark with no published page and last refresh disposition =failed= is still a candidate after its refresh operation row is removed; a blocked or unsupported destination is not a candidate. | Synthetic retention extension |
 | AKB-ARCH-07 | Repository | A recovery (BM-10) advances the bookmark revision once, appends one =modified= change, and replaces the search document atomically; =no-snapshot= and =unusable= change none of them. | =recover=, =none= |
+| AKB-ARCH-08 | Repository | A bookmark with a published page whose last refresh failed with an archive-eligible class is not a candidate, in the dry run and in an execution; a page published between the snapshot and the write transaction gives =skipped_changed=. | =published-failed= plus race extension |
+| AKB-ARCH-09 | Repository and application | A candidate whose subject is not =active= is skipped and counted with no network request and no bookmark effect, and the run continues; a later resume processes it once the subject is =active=. | =inactive= |
+| AKB-ARCH-10 | Application | An execution runs the full reconciliation pass over every participant before its first write, purges a tombstoned subject that lacks a receipt, and fails at once without writing when the exclusive lock is held or =serve= is running. | Synthetic lock and tombstone extension |
 
 * Watched failure and provenance
 

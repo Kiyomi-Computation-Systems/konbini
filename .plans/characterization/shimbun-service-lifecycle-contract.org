@@ -61,13 +61,18 @@ A safe failure observation as the initial report fails the start, and so does
 no report by the deadline.
 
 Each work lease records the process generation that took it (ADR 0007
-"Process generation"), which the service receives at construction. When drain
+"Process generation"), which the service receives at construction. The
+scheduler's claim gate closes when the application enters =:draining=,
+before =drain-service= is called for any service (ADR 0007, APP-09). When drain
 cancels the scheduler, it releases its leased work back to its waiting state
 with no attempt spent and due at once, and no client-visible operation (a
 manual fetch or a retention run) is cancelled: it stays nonterminal and
 finishes after the next start (FW-07, RT-11, RR-06). A lease that outlives the
 process is recovered by the next one without spending an attempt or counting a
-failure (FW-13, RT-16). =shimbun-feed-state-model.org=
+failure (FW-13, RT-16), at most =application.worker.max-free-recoveries=
+times in a row per work item. A scheduler that the supervisor cancels for a
+stall outside drain releases nothing. The service descriptor declares the
+scheduler's stall threshold as =shimbun.fetch.lease-seconds=. =shimbun-feed-state-model.org=
 owns those transitions.
 
 Deletion reconciliation (ADR 0007 "Deletion reconciliation at startup") runs

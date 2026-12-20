@@ -19,6 +19,13 @@ reconciliation is described in ADR 0012's order (receipts Koseki does not
 know first, then purges), and the operations Koseki exposes to the
 application for it are listed.
 
+Amended on 2026-12-20: a participant's specification names a third operation,
+=:deletion-subjects=; the application's port decides the absent-file,
+pending-migration, and invalid-history cases before it calls a descriptor
+operation; a snapshotted participant that the running build does not contain
+is recorded =not-in-build= on the deletion operation; and startup
+reconciliation reports data of subjects Koseki does not know.
+
 This record governs the system-naming rules, source-registry seal, profile model,
 and runtime enablement rules below. It refines the provisional layout in
 =.plans/konbini-rearchitecture-approach.org= and implements the dependency
@@ -507,13 +514,14 @@ A conceptual definition is:
                             :route-provider #'make-akaibu-routes
                             :deletion-participant "archives"
                             :deletion-purge #'purge-akaibu-subject!
-                            :deletion-receipts #'list-akaibu-deletion-receipts)
+                            :deletion-receipts #'list-akaibu-deletion-receipts
+                            :deletion-subjects #'list-akaibu-data-subjects)
          ...)))
 #+end_src
 
 =:deletion-participant= is present exactly when the service owns subject data.
 Its value is the participant identifier. A participant's specification names
-exactly two operations, and both take an open connection to the service's
+exactly three operations, and each takes an open connection to the service's
 database:
 
 - =:deletion-purge= is the service's subject-purge operation. It removes one
@@ -522,10 +530,26 @@ database:
 - =:deletion-receipts= lists the receipts the database holds, as pairs of
   subject identifier and deletion operation identifier. A database holds at
   most one receipt per subject. It reads only.
+- =:deletion-subjects= lists the identifier of every subject that owns at
+  least one row in the database other than a deletion receipt. It is the
+  port operation =list-data-subjects= of ADR 0012. It reads only. A purged
+  subject owns no such row, so it is never listed.
 
-A specification with =:deletion-participant= and without either operation is
-rejected when the profile value is built. Koseki has none of the three: it
-coordinates deletion and is not a participant in it.
+Each of the two listing operations can fail with a retryable failure, for
+example on a storage error. During reconciliation that is a reconciliation
+failure (ADR 0012).
+
+Because each operation takes an open connection, none of them can see a
+database that cannot be opened. The application's port decides those cases
+itself, before it calls any descriptor operation: an absent database file, a
+pending migration, and an invalid migration history ("Deletion participants"
+gives each answer). A
+descriptor operation is therefore called only with a connection to an
+existing database whose migration history is current.
+
+A specification with =:deletion-participant= and without any one of the three
+operations is rejected when the profile value is built. Koseki has none of
+the four keys: it coordinates deletion and is not a participant in it.
 
 This form is illustrative. ADR 0007 chooses the precise lifecycle protocol,
 and ADR 0003 decides how capability mounts bind to route providers. The
@@ -640,7 +664,7 @@ sibling service.
 - *Compiled-in but disabled participant.* The service still participates. The
   application runs its purge through a deletion-only database opening: one
   dedicated connection to the service's configured database path, with the
-  standard ADR 0005 pragmas, opened for the purge or the receipt listing and
+  standard ADR 0005 pragmas, opened for the purge or a listing and
   closed after it. Nothing
   else about the service exists: no service instance is started, and there is
   no pool, worker, route, or health contribution. This is the single exception
@@ -654,9 +678,17 @@ sibling service.
   retryable failure with a safe reason. The operator runs =migrate=; the
   deletion worker retries under ADR 0012.
 - *Not compiled in.* A capability that is not in the build profile is not a
-  participant, and deletion does not wait for it. If the capability is added
-  back later, startup reconciliation purges from its old database file every
-  subject deleted in the meantime.
+  participant, and deletion does not wait for it. A deletion operation that
+  snapshotted the capability under an earlier build gets the answer
+  =not-in-build= from the application's port, records it, and finalizes
+  without it (ADR 0012). If the capability is
+  added back later, startup reconciliation purges from its old database file
+  every subject deleted in the meantime.
+
+The application's port, not the service, decides the absent-file, migration,
+and not-compiled-in cases. It looks at the file and its migration history
+first, and calls =:deletion-purge= only when the database exists and is
+current.
 
 *Startup reconciliation.* At every application start, after Koseki has started
 and before any participant starts, the application reconciles each
@@ -673,11 +705,18 @@ starts. An absent file is skipped and not created. A pending or invalid
 migration history here fails startup; for a disabled participant that is the
 one case where its database stops =serve= from starting.
 
+After the purges, startup calls =:deletion-subjects= for each participant and
+logs one warning event, =unknown_subject_data=, when a participant holds data
+of a subject that Koseki has neither an account nor a tombstone for. It
+purges nothing in that case; the operator command =purge-unknown-subjects=
+does (ADR 0012).
+
 Koseki is not a participant, so it has no descriptor operation for this. It
 exposes four operations to the application through its public interface (ADR
 0012 defines them): list its tombstones and its deletion-pending operations
 with their acknowledgements; re-admit a deletion that a receipt proves
-(KAC-11); record a tombstone for a subject it has no account for (KAC-12); and
+(KAC-11); record a tombstone for a subject it has no account for (KAC-12,
+which the operator command =purge-unknown-subjects= also uses); and
 answer whether a subject is =active=, which an operator command that writes
 subject data asks after reconciliation. The application alone calls them. No
 participant calls Koseki, and Koseki imports no participant code.
@@ -824,11 +863,18 @@ following:
 - A deletion for a disabled participant whose database file is absent
   succeeds with =acknowledged-no-data= and writes no receipt; one whose
   migration history is pending or invalid fails as retryable.
-- A participant specification without =:deletion-purge= or
-  =:deletion-receipts= is rejected when the profile is built.
-- Startup reconciliation calls each participant's =:deletion-receipts= and
-  =:deletion-purge= through the deletion-only opening before that
-  participant's service starts, and skips an absent file without creating it.
+- A participant specification without =:deletion-purge=,
+  =:deletion-receipts=, or =:deletion-subjects= is rejected when the profile
+  is built.
+- Startup reconciliation calls each participant's =:deletion-receipts=,
+  =:deletion-purge=, and =:deletion-subjects= through the deletion-only
+  opening before that participant's service starts, and skips an absent file
+  without creating it.
+- No descriptor operation is called for an absent database file or for one
+  with a pending or invalid migration history; the application's port
+  answers those cases itself.
+- A deletion operation whose snapshot names a capability that the running
+  build does not contain records it =not-in-build= and still finalizes.
 - A database file created after an =acknowledged-no-data= answer, and the file
   of a capability dropped from the build and added back, each have every
   tombstoned subject purged at the next start.
