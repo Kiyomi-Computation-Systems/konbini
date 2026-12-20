@@ -115,7 +115,9 @@ Observe and record, in the container, on amd64 and arm64:
   the tail call under every policy: a return type declared on one function
   of a group but not on the function it calls last, and a call wrapped in
   =the= (AGENTS.md, "Recursion and iteration"). The toolchain's tests
-  observed these on amd64 with SBCL 2.6.4; arm64 is not yet observed.
+  observed all of these with SBCL 2.6.4 under the development policy, on
+  amd64 and, in CI, on arm64. The production policy was observed on amd64
+  only, in a one-off run.
 
 Done when: each item is marked confirmed, refuted or not determined, with the
 command and output.

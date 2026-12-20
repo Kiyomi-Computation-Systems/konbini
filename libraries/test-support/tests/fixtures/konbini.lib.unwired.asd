@@ -1,8 +1,10 @@
-;;; Fixture systems for tests/runner-tests.lisp, which loads this file by
-;;; path. It is outside the source registry's reach for a reason: ASDF finds
-;;; a system by the name of its file, and no system is named for this
-;;; directory. The systems have no source; their test operations run the
-;;; packages that tests/planted.lisp defines.
+;;; Fixture systems for tests/runner-tests.lisp. They have no source; their
+;;; test operations run the packages that tests/planted.lisp defines, so
+;;; they are of use only after konbini.lib.test-support/tests is loaded.
+;;;
+;;; This file is under libraries/, so it is inside the source registry and
+;;; `make verify-sealed` counts its three systems as project systems. No
+;;; aggregate depends on them.
 
 (defsystem "konbini.lib.unwired"
   :description "A system whose test operation runs nothing.")
