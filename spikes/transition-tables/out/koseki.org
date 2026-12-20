@@ -1,0 +1,885 @@
+#+title: Transition-table check: koseki
+
+Written by =make spike NAME=transition-tables=. Do not edit.
+
+Pairs by status over 10 machines: exactly-one 27, one-row 0, stated 48, partly-not-applicable 50, not-applicable 41, hole 13, ambiguous 1, conflict 2, undecided 0.
+
+* koseki/account
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Account transition inventory" at line 214
+- States (5): absent, active, disabled, deletion-pending, deleted
+- Events (10): provision subject; read or list subjects; replace subject; disable; re-enable; administrator deletion request; finalize deletion; owner requests own deletion; re-admit a deletion proved by a receipt; record a tombstone for an unknown subject with a receipt
+- Rows: 12 live
+- Pairs (50): exactly-one 10, stated 16, partly-not-applicable 10, not-applicable 5, hole 9
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| authorized | authorization permits the request: the principal's role or ownership, and the session-only rules of stage 1 | t, nil |
+| revision-matches | the expected account revision matches | t, nil |
+| differs | the replacement is semantically different from the stored representation | t, nil |
+| login-claim-ok | every login claim the request needs is available (the canonical claim is unowned) | t, nil |
+| request-valid | supplied profile and permission membership are valid | t, nil |
+| idempotency-ok | the idempotency gate permits creation | t, nil |
+| last-admin-ok | the last-administrator guard passes (true when it does not apply) | t, nil |
+| snapshot-ok | the application port supplied a validated participant snapshot | t, nil |
+| password-ok | the supplied current password verifies | t, nil |
+| recheck-ok | the final transaction finds the account active, the password version unchanged and the authorizing session still active | t, nil |
+| lease-valid | the current DEL-08 lease is valid | t, nil |
+| finalization-ok | every snapshotted participant is acknowledged or recorded not-in-build, and no participant of the running build is unacknowledged | t, nil |
+| receipt-found | reconciliation found a receipt for the subject, or purge-unknown-subjects found participant data for it | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| KAC-01 | 216 | provision subject | (same) | absent | absent | an administrator (POST /subjects) or the create-admin command; canonical login claim is unowned; supplied profile and permission membership are valid; the idempotency gate permits creation. A request whose permissions contain admin requires a session principal (see "Session-only operations"). | authorized in {t}; login-claim-ok in {t}; request-valid in {t}; idempotency-ok in {t} | 'administrator or the create-admin command' is folded into authorized. |
+| KAC-02 | 217 | read or list subjects | (same) | any | active, disabled, deletion-pending, deleted | the requester is the active owner reading its own account, or holds admin. | authorized in {t} | 'any' is read as the four persisted states; the absent identifier case is the stated non-disclosure rule. |
+| KAC-03 | 218 | effective account replacement | replace subject | active or disabled | active, disabled | expected account revision matches; authorization permits every changed field (an owner may change only display_name); the replacement is semantically different; a new login claim succeeds; the last-administrator guard passes when the change removes admin. A patch that grants admin to any subject, and a patch that names the login name or the permissions of the principal's own subject, each require a session principal (see "Session-only operations"). That check is stage 1, so the API-token principal gets forbidden and never revision-precondition-failed or last-admin. | authorized in {t}; revision-matches in {t}; differs in {t}; login-claim-ok in {t}; last-admin-ok in {t} | KAC-03 and KAC-04 are one event: the replacement request, split on whether it changes anything. |
+| KAC-04 | 219 | semantic no-op replacement | replace subject | active or disabled | active, disabled | authorization and expected revision match; the complete governed representation is identical. A request that "Session-only operations" refuses never reaches this transition, even when it would change nothing. | authorized in {t}; revision-matches in {t}; differs in {nil} | 'This also covers PUT /subjects/{id}/state naming the state the account already has' is not encoded on this row; it is a stated answer for disable and re-enable. |
+| KAC-05 | 220 | disable | (same) | active | active | administrator; matching expected revision on an active account; the last-administrator guard passes. When the target is the principal's own subject the principal must be a session principal (see "Session-only operations"); an API-token principal gets forbidden at stage 1, before the validator, the revision, and the last-administrator guard are read. | authorized in {t}; revision-matches in {t}; last-admin-ok in {t} |  |
+| KAC-06 | 221 | re-enable | (same) | disabled | disabled | administrator with a session principal, and matching expected revision on a disabled account. An API-token principal gets forbidden for every request that names active (see "Session-only operations"). The target is never the principal's own subject: a disabled account has no effective bearer (invariant 2). | authorized in {t}; revision-matches in {t} |  |
+| KAC-07 | 222 | administrator requests deletion | administrator deletion request | active or disabled | active, disabled | administrator with a session principal; target active or disabled; the last-administrator guard passes; the idempotency gate permits creation; the application port supplied a validated participant snapshot. No expected revision is required: at most one deletion operation can exist per subject. | authorized in {t}; last-admin-ok in {t}; idempotency-ok in {t}; snapshot-ok in {t} | KAC-07 and KAC-10 are one event, the administrator's POST .../deletion: KAC-10 is the same request on an account that is already deletion-pending or deleted. |
+| KAC-08 | 223 | finalize deletion | (same) | deletion-pending | deletion-pending | the current DEL-08 lease is valid, and the finalization guard of ADR 0012 holds: every snapshotted participant is acknowledged or recorded not-in-build, and no participant that the running build contains is unacknowledged. A participant that acknowledged and was later dropped from the build stays acknowledged. | lease-valid in {t}; finalization-ok in {t} |  |
+| KAC-09 | 224 | owner requests own deletion | (same) | active | active | session principal owned by the active target; the supplied current password verifies (Argon2id outside the transaction, as for login); the final transaction finds the account active, the password version unchanged, and the authorizing session still active; the last-administrator guard passes; the application port supplied a validated participant snapshot. | authorized in {t}; password-ok in {t}; recheck-ok in {t}; last-admin-ok in {t}; snapshot-ok in {t} |  |
+| KAC-10 | 225 | repeated deletion request | administrator deletion request | deletion-pending or deleted | deletion-pending, deleted | an administrator with a session principal requests deletion of an account that is already deletion-pending or deleted. | authorized in {t} |  |
+| KAC-11 | 226 | re-admit a deletion proved by a receipt | (same) | active or disabled | active, disabled | reconciliation (REC-01) found a receipt in a participant database for a subject whose account is active or disabled; the application port supplied a validated participant snapshot. The last-administrator guard is not applied. No principal and no Idempotency-Key are involved. | receipt-found in {t}; snapshot-ok in {t} |  |
+| KAC-12 | 227 | record a tombstone for an unknown subject with a receipt | (same) | absent | absent | the subject ID names no account in any state and no tombstone in Koseki; and either reconciliation (REC-02) found a receipt for it, or the operator command purge-unknown-subjects found that a participant database holds data for it (see "Data of subjects Koseki does not know"). | receipt-found in {t} | 'no account in any state and no tombstone' is the state absent: a tombstone is the state deleted. |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | provision subject; replace subject; disable; re-enable; administrator deletion request; owner requests own deletion | all | authorized in {nil} | forbidden | The =403= therefore comes before a missing validator (=428=), request validation (=422=), lookup (=404=), the revision comparison (=412=), and the last-administrator guard (=409 last_admin=). |
+| stated | read or list subjects | all | authorized in {nil} | account-not-found | an absent identifier, and any identifier a non-administrator does not own, receive =account-not-found=. |
+| stated | read or list subjects | absent | always | account-not-found | an absent identifier, and any identifier a non-administrator does not own, receive =account-not-found=. |
+| stated | provision subject | absent | login-claim-ok in {nil} | login-name-conflict | One KAC-01 claims it; the other conflicts. |
+| stated | provision subject | absent | request-valid in {nil} | validation-failed | Body parse and request validation / Request only, no stored state / =400 malformed_request=, =validation-failed= (in .plans/decisions/0018-shared-behavior-libraries-and-conformance-suites.org) |
+| stated | provision subject | absent | request-valid in {t}; idempotency-ok in {nil} | stored response, or idempotency-key-reused | Idempotency gate (ADR 0003) / Before the operation / The stored response, or =idempotency-key-reused= (in .plans/decisions/0018-shared-behavior-libraries-and-conformance-suites.org) |
+| stated | replace subject; disable; re-enable; administrator deletion request | absent | authorized in {t} | not-found | Lookup and visibility / In the transaction / =404 not_found= (in .plans/decisions/0018-shared-behavior-libraries-and-conformance-suites.org) |
+| stated | re-admit a deletion proved by a receipt | active; disabled | receipt-found in {t}; snapshot-ok in {nil} | reconciliation-failed | if any step cannot finish, the outcome is =reconciliation-failed(reason)= |
+| not-applicable | provision subject | active; disabled; deletion-pending; deleted | always |  | provision subject makes a new subject with a new UUIDv7, which is absent before it; a login claimed by a live account is the login-claim-ok guard |
+| stated | replace subject | deletion-pending; deleted | authorized in {t}; revision-matches in {t} | account-state-conflict | A deletion-pending or deleted target returns =account-state-conflict=. |
+| stated | replace subject; disable; re-enable | active; disabled; deletion-pending; deleted | revision-matches in {nil} | revision-precondition-failed | Stored-state authorization, then revision comparison (ADR 0003) / In the transaction / =403 forbidden=, =revision-precondition-failed= (in .plans/decisions/0018-shared-behavior-libraries-and-conformance-suites.org) |
+| stated | disable | disabled | authorized in {t}; revision-matches in {t} | unchanged | This also covers =PUT /subjects/{subject_id}/state= naming the state the account already has. |
+| stated | re-enable | active | authorized in {t}; revision-matches in {t} | unchanged | This also covers =PUT /subjects/{subject_id}/state= naming the state the account already has. |
+| stated | replace subject | active | last-admin-ok in {nil}; differs in {t} | last-admin | The transition is refused with =last-admin= (=409 last_admin=) when the target is a counted administrator |
+| stated | disable; administrator deletion request; owner requests own deletion | active | last-admin-ok in {nil} | last-admin | The transition is refused with =last-admin= (=409 last_admin=) when the target is a counted administrator |
+| not-applicable | replace subject | disabled | last-admin-ok in {nil}; differs in {t} |  | a disabled account is never a counted administrator, so the guard passes for it |
+| not-applicable | administrator deletion request | disabled | last-admin-ok in {nil} |  | a disabled account is never a counted administrator, so the guard passes for it |
+| stated | owner requests own deletion | active | password-ok in {nil} | current-password-rejected | a wrong current password returns =current-password-rejected= |
+| stated | owner requests own deletion | deletion-pending | always | authentication-failed | A retry after success carries a revoked session and gets =authentication-failed=. |
+| not-applicable | owner requests own deletion | absent; disabled; deleted | always |  | the principal is the owner and authenticates only while its account is active; a disabled, deleted or absent account has no effective bearer (invariant 2) |
+| stated | finalize deletion | deletion-pending | lease-valid in {nil} | stale-lease | A stale deletion lease changes no checkpoint or account state |
+| stated | finalize deletion | deletion-pending | finalization-ok in {nil} | deletion remains pending | DEL-08 fails closed; deletion remains pending. |
+| not-applicable | finalize deletion | absent; active; disabled; deleted | always |  | KAC-08 runs under a DEL-08 lease, which DEL-02 gives only to the operation of a deletion-pending account |
+| not-applicable | re-admit a deletion proved by a receipt; record a tombstone for an unknown subject with a receipt | all | receipt-found in {nil} |  | reconciliation and the operator command select subjects for which they found a receipt or data |
+| stated | re-admit a deletion proved by a receipt | deletion-pending; deleted | always | no action | A receipt whose subject is =deletion-pending= or =deleted= in Koseki needs no action. |
+| not-applicable | re-admit a deletion proved by a receipt | absent | always |  | an absent subject with a receipt is REC-02 and KAC-12, not a re-admission |
+| stated | record a tombstone for an unknown subject with a receipt | active; disabled; deletion-pending; deleted | always | nothing written | A subject that is known to Koseki in any state is never touched by the command. |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| active | provision subject | partly-not-applicable |  | declared not applicable provision subject makes a new subject with a new UUIDv7, which is absent before it; a login claimed by a live account is the login-claim-ok guard: authorized=t |
+| disabled | provision subject | partly-not-applicable |  | declared not applicable provision subject makes a new subject with a new UUIDv7, which is absent before it; a login claimed by a live account is the login-claim-ok guard: authorized=t |
+| deletion-pending | provision subject | partly-not-applicable |  | declared not applicable provision subject makes a new subject with a new UUIDv7, which is absent before it; a login claimed by a live account is the login-claim-ok guard: authorized=t |
+| deleted | provision subject | partly-not-applicable |  | declared not applicable provision subject makes a new subject with a new UUIDv7, which is absent before it; a login claimed by a live account is the login-claim-ok guard: authorized=t |
+| active | replace subject | hole | KAC-03, KAC-04 | no row matches: login-claim-ok=nil, authorized=t, revision-matches=t, last-admin-ok=t, differs=t |
+| disabled | replace subject | hole | KAC-03, KAC-04 | no row matches: login-claim-ok=nil, authorized=t, revision-matches=t, last-admin-ok=t, differs=t. declared not applicable a disabled account is never a counted administrator, so the guard passes for it: authorized=t, revision-matches=t, last-admin-ok=nil, differs=t |
+| deletion-pending | disable | hole |  | no row and nothing stated: authorized=t, revision-matches=t |
+| deleted | disable | hole |  | no row and nothing stated: authorized=t, revision-matches=t |
+| deletion-pending | re-enable | hole |  | no row and nothing stated: authorized=t, revision-matches=t |
+| deleted | re-enable | hole |  | no row and nothing stated: authorized=t, revision-matches=t |
+| active | administrator deletion request | hole | KAC-07 | no row matches: snapshot-ok=nil, authorized=t, last-admin-ok=t / idempotency-ok=nil, authorized=t, last-admin-ok=t |
+| disabled | administrator deletion request | hole | KAC-07 | no row matches: snapshot-ok=nil, authorized=t, last-admin-ok=t / idempotency-ok=nil, authorized=t, last-admin-ok=t. declared not applicable a disabled account is never a counted administrator, so the guard passes for it: authorized=t, last-admin-ok=nil |
+| absent | finalize deletion | not-applicable |  | declared not applicable KAC-08 runs under a DEL-08 lease, which DEL-02 gives only to the operation of a deletion-pending account: always |
+| active | finalize deletion | not-applicable |  | declared not applicable KAC-08 runs under a DEL-08 lease, which DEL-02 gives only to the operation of a deletion-pending account: always |
+| disabled | finalize deletion | not-applicable |  | declared not applicable KAC-08 runs under a DEL-08 lease, which DEL-02 gives only to the operation of a deletion-pending account: always |
+| deleted | finalize deletion | not-applicable |  | declared not applicable KAC-08 runs under a DEL-08 lease, which DEL-02 gives only to the operation of a deletion-pending account: always |
+| absent | owner requests own deletion | partly-not-applicable |  | declared not applicable the principal is the owner and authenticates only while its account is active; a disabled, deleted or absent account has no effective bearer (invariant 2): authorized=t |
+| active | owner requests own deletion | hole | KAC-09 | no row matches: snapshot-ok=nil, authorized=t, last-admin-ok=t, password-ok=t / recheck-ok=nil, authorized=t, last-admin-ok=t, password-ok=t |
+| disabled | owner requests own deletion | partly-not-applicable |  | declared not applicable the principal is the owner and authenticates only while its account is active; a disabled, deleted or absent account has no effective bearer (invariant 2): authorized=t |
+| deleted | owner requests own deletion | partly-not-applicable |  | declared not applicable the principal is the owner and authenticates only while its account is active; a disabled, deleted or absent account has no effective bearer (invariant 2): authorized=t |
+| absent | re-admit a deletion proved by a receipt | not-applicable |  | declared not applicable an absent subject with a receipt is REC-02 and KAC-12, not a re-admission: receipt-found=t. declared not applicable reconciliation and the operator command select subjects for which they found a receipt or data, an absent subject with a receipt is REC-02 and KAC-12, not a re-admission: receipt-found=nil |
+| active | re-admit a deletion proved by a receipt | partly-not-applicable | KAC-11 | declared not applicable reconciliation and the operator command select subjects for which they found a receipt or data: receipt-found=nil |
+| disabled | re-admit a deletion proved by a receipt | partly-not-applicable | KAC-11 | declared not applicable reconciliation and the operator command select subjects for which they found a receipt or data: receipt-found=nil |
+| absent | record a tombstone for an unknown subject with a receipt | partly-not-applicable | KAC-12 | declared not applicable reconciliation and the operator command select subjects for which they found a receipt or data: receipt-found=nil |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| absent | provision subject | two stated answers login-name-conflict, stored response, or idempotency-key-reused: authorized=t, login-claim-ok=nil, request-valid=t, idempotency-ok=nil. two stated answers login-name-conflict, validation-failed: authorized=t, login-claim-ok=nil, request-valid=nil. two stated answers forbidden, stored response, or idempotency-key-reused: authorized=nil, login-claim-ok=t, request-valid=t, idempotency-ok=nil. two stated answers forbidden, validation-failed: authorized=nil, login-claim-ok=t, request-valid=nil. two stated answers forbidden, login-name-conflict: authorized=nil, login-claim-ok=nil, request-valid=t, idempotency-ok=t. two stated answers forbidden, login-name-conflict, stored response, or idempotency-key-reused: authorized=nil, login-claim-ok=nil, request-valid=t, idempotency-ok=nil. two stated answers forbidden, login-name-conflict, validation-failed: authorized=nil, login-claim-ok=nil, request-valid=nil |
+| active | replace subject | two stated answers revision-precondition-failed, last-admin: authorized=t, revision-matches=nil, last-admin-ok=nil, differs=t. two stated answers forbidden, last-admin: authorized=nil, revision-matches=t, last-admin-ok=nil, differs=t. two stated answers forbidden, revision-precondition-failed, last-admin: authorized=nil, revision-matches=nil, last-admin-ok=nil, differs=t. two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil, last-admin-ok=t / authorized=nil, revision-matches=nil, differs=nil |
+| disabled | replace subject | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| deletion-pending | replace subject | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| deleted | replace subject | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| active | disable | two stated answers revision-precondition-failed, last-admin: authorized=t, revision-matches=nil, last-admin-ok=nil. two stated answers forbidden, last-admin: authorized=nil, revision-matches=t, last-admin-ok=nil. two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil, last-admin-ok=t. two stated answers forbidden, revision-precondition-failed, last-admin: authorized=nil, revision-matches=nil, last-admin-ok=nil |
+| disabled | disable | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| deletion-pending | disable | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| deleted | disable | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| active | re-enable | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| disabled | re-enable | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| deletion-pending | re-enable | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| deleted | re-enable | two stated answers forbidden, revision-precondition-failed: authorized=nil, revision-matches=nil |
+| active | administrator deletion request | two stated answers forbidden, last-admin: authorized=nil, last-admin-ok=nil |
+| deletion-pending | finalize deletion | two stated answers stale-lease, deletion remains pending: lease-valid=nil, finalization-ok=nil |
+| active | owner requests own deletion | two stated answers last-admin, current-password-rejected: authorized=t, last-admin-ok=nil, password-ok=nil. two stated answers forbidden, current-password-rejected: authorized=nil, last-admin-ok=t, password-ok=nil. two stated answers forbidden, last-admin: authorized=nil, last-admin-ok=nil, password-ok=t. two stated answers forbidden, last-admin, current-password-rejected: authorized=nil, last-admin-ok=nil, password-ok=nil |
+| deletion-pending | owner requests own deletion | two stated answers forbidden, authentication-failed: authorized=nil |
+
+** All pairs
+
+| Event | absent | active | disabled | deletion-pending | deleted |
+|-
+| provision subject | exactly-one KAC-01 | partly-not-applicable | partly-not-applicable | partly-not-applicable | partly-not-applicable |
+| read or list subjects | stated | exactly-one KAC-02 | exactly-one KAC-02 | exactly-one KAC-02 | exactly-one KAC-02 |
+| replace subject | stated | hole KAC-03, KAC-04 | hole KAC-03, KAC-04 | stated | stated |
+| disable | stated | exactly-one KAC-05 | stated | hole | hole |
+| re-enable | stated | stated | exactly-one KAC-06 | hole | hole |
+| administrator deletion request | stated | hole KAC-07 | hole KAC-07 | exactly-one KAC-10 | exactly-one KAC-10 |
+| finalize deletion | not-applicable | not-applicable | not-applicable | exactly-one KAC-08 | not-applicable |
+| owner requests own deletion | partly-not-applicable | hole KAC-09 | partly-not-applicable | stated | partly-not-applicable |
+| re-admit a deletion proved by a receipt | not-applicable | partly-not-applicable KAC-11 | partly-not-applicable KAC-11 | stated | stated |
+| record a tombstone for an unknown subject with a receipt | partly-not-applicable KAC-12 | stated | stated | stated | stated |
+
+* koseki/password
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Password transition inventory" at line 534
+- States (2): absent, present
+- Events (5): enroll password; verify password; reset password by setup token; finalize account deletion; self-service password change
+- Rows: 7 live
+- Pairs (10): exactly-one 2, stated 2, partly-not-applicable 5, ambiguous 1
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| account-active | the account is active | t, nil |
+| verified | the candidate verification matched | t, nil |
+| version-current | the account and credential versions, and the PHC string, still match the values the hash or verification used | t, nil |
+| sign-in | the command is a sign-in | t, nil |
+| obsolete | the verified profile is accepted but obsolete | t, nil |
+| policy-ok | the new password passed the password policy | t, nil |
+| candidate-policy-ok | the candidate passes the ADR 0004 password policy | t, nil |
+| authority-ok | the authority is create-admin with KAC-01, or a redeemed setup token (PST-02) | t, nil |
+| redeeming | PST-02 is committing | t, nil |
+| finalizing | KAC-08 is committing | t, nil |
+| owner-session | the principal is a session principal owned by the subject | t, nil |
+| session-active | the authorizing session is still active in the final transaction | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| PWD-01 | 536 | enroll password | (same) | absent | absent | account active; the authority is create-admin (with KAC-01) or a redeemed setup token (PST-02); password policy passed; no current password; account/credential version still matches the hash input. | authority-ok in {t}; account-active in {t}; policy-ok in {t}; version-current in {t} | 'no current password' is the state absent. |
+| PWD-02 | 537 | verify current profile | verify password | present | present | the candidate verification succeeded; account remains active; password version and PHC string still match the values verified outside the transaction. | verified in {t}; account-active in {t}; version-current in {t}; obsolete in {nil} | The clause (obsolete nil) comes from the event cell, 'verify current profile', not from the guard bullet; ADR 0004 says an accepted-profile login does not rehash. |
+| PWD-03 | 538 | verify and rehash obsolete profile | verify password | present | present | PWD-02 guards hold, the command is a sign-in, and the verified profile is accepted but obsolete. | verified in {t}; account-active in {t}; version-current in {t}; sign-in in {t}; obsolete in {t} | PWD-02, PWD-03 and PWD-05 are one event: a verification of a candidate password. |
+| PWD-04 | 539 | reset password by setup token | (same) | present | present | PST-02 is committing; account active; a password is present; policy passed; expected account and credential versions still match. | redeeming in {t}; account-active in {t}; policy-ok in {t}; version-current in {t} | 'a password is present' is the state present. |
+| PWD-05 | 540 | failed verification | verify password | absent or present | absent, present | login name unknown, password absent, mismatch, policy rejection, stale candidate, or non-active account. | verified in {nil} OR version-current in {nil} OR account-active in {nil} OR candidate-policy-ok in {nil} | 'login name unknown, password absent' is the state absent. 'policy rejection' is encoded as candidate-policy-ok: ADR 0004 says 'Password verification rejects a blocked or too-short password and a wrong password'. It is a separate atom from policy-ok, which belongs to the events that set a password. |
+| PWD-06 | 541 | finalize account deletion | (same) | absent or present | absent, present | KAC-08 is committing. | finalizing in {t} |  |
+| PWD-07 | 542 | self-service password change | (same) | present | present | session principal owned by the active subject; the supplied current password verifies (Argon2id outside the transaction); the new password passed policy; the final transaction finds the account active, the credential version unchanged, and the authorizing session still active. | owner-session in {t}; verified in {t}; policy-ok in {t}; account-active in {t}; version-current in {t}; session-active in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | verify password | absent | verified in {t}; version-current in {t}; account-active in {t}; candidate-policy-ok in {t} | PWD-05 failed verification | login name unknown, password absent, mismatch, policy rejection, stale candidate, or non-active account |
+| not-applicable | enroll password; reset password by setup token | all | policy-ok in {nil} OR version-current in {nil} OR account-active in {nil} |  | PWD-01 and PWD-04 run only inside a committing PST-02, whose guard already requires these conditions; their failures belong to PST-03 |
+| stated | self-service password change | all | version-current in {nil} OR account-active in {nil} | PWD-05 failed verification | login name unknown, password absent, mismatch, policy rejection, stale candidate, or non-active account |
+| stated | self-service password change | all | policy-ok in {nil} | password-policy-rejected | a policy failure is =password-policy-rejected= |
+| stated | self-service password change | all | verified in {nil} | current-password-rejected | a wrong current password is PWD-05 with =current-password-rejected= |
+| stated | self-service password change | all | session-active in {nil} | authentication-failed | A retry after success carries a revoked session and gets =authentication-failed=. |
+| stated | self-service password change | all | owner-session in {nil} | forbidden | An API-token principal that sends one gets =forbidden= (=403 forbidden=). |
+| not-applicable | self-service password change | absent | always |  | a session exists only after a sign-in, which needs a password, and no transition removes a password from an account that stays active |
+| stated | enroll password | present | always | PWD-04 applies instead | apply PWD-01 when no password exists or PWD-04 when one does |
+| stated | reset password by setup token | absent | always | PWD-01 applies instead | apply PWD-01 when no password exists or PWD-04 when one does |
+| not-applicable | enroll password | all | authority-ok in {nil} |  | PWD-01 is applied by create-admin and by PST-02 only; no other caller exists |
+| not-applicable | reset password by setup token | all | redeeming in {nil} |  | PWD-04 is applied by PST-02 only |
+| not-applicable | finalize account deletion | all | finalizing in {nil} |  | PWD-06 is applied by KAC-08 only |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | enroll password | partly-not-applicable | PWD-01 | declared not applicable PWD-01 is applied by create-admin and by PST-02 only; no other caller exists: policy-ok=t, version-current=t, account-active=t, authority-ok=nil. declared not applicable PWD-01 and PWD-04 run only inside a committing PST-02, whose guard already requires these conditions; their failures belong to PST-03: account-active=nil, authority-ok=t / version-current=nil, authority-ok=t / policy-ok=nil, authority-ok=t. declared not applicable PWD-01 and PWD-04 run only inside a committing PST-02, whose guard already requires these conditions; their failures belong to PST-03, PWD-01 is applied by create-admin and by PST-02 only; no other caller exists: account-active=nil, authority-ok=nil / version-current=nil, authority-ok=nil / policy-ok=nil, authority-ok=nil |
+| present | verify password | ambiguous | PWD-02, PWD-03, PWD-05 | rows overlap PWD-03, PWD-05: sign-in=t, obsolete=t, verified=t, version-current=t, account-active=t, candidate-policy-ok=nil. no row matches: sign-in=nil, obsolete=t, verified=t, version-current=t, account-active=t, candidate-policy-ok=t. rows overlap PWD-02, PWD-05: obsolete=nil, verified=t, version-current=t, account-active=t, candidate-policy-ok=nil |
+| present | reset password by setup token | partly-not-applicable | PWD-04 | declared not applicable PWD-04 is applied by PST-02 only: policy-ok=t, version-current=t, account-active=t, redeeming=nil. declared not applicable PWD-01 and PWD-04 run only inside a committing PST-02, whose guard already requires these conditions; their failures belong to PST-03: account-active=nil, redeeming=t / version-current=nil, redeeming=t / policy-ok=nil, redeeming=t. declared not applicable PWD-01 and PWD-04 run only inside a committing PST-02, whose guard already requires these conditions; their failures belong to PST-03, PWD-04 is applied by PST-02 only: account-active=nil, redeeming=nil / version-current=nil, redeeming=nil / policy-ok=nil, redeeming=nil |
+| absent | finalize account deletion | partly-not-applicable | PWD-06 | declared not applicable PWD-06 is applied by KAC-08 only: finalizing=nil |
+| present | finalize account deletion | partly-not-applicable | PWD-06 | declared not applicable PWD-06 is applied by KAC-08 only: finalizing=nil |
+| absent | self-service password change | partly-not-applicable |  | declared not applicable a session exists only after a sign-in, which needs a password, and no transition removes a password from an account that stays active: version-current=t, account-active=t, policy-ok=t, verified=t, session-active=t, owner-session=t |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| absent | self-service password change | two stated answers authentication-failed, forbidden: version-current=t, account-active=t, policy-ok=t, verified=t, session-active=nil, owner-session=nil. two stated answers current-password-rejected, forbidden: version-current=t, account-active=t, policy-ok=t, verified=nil, session-active=t, owner-session=nil. two stated answers current-password-rejected, authentication-failed: version-current=t, account-active=t, policy-ok=t, verified=nil, session-active=nil, owner-session=t. two stated answers current-password-rejected, authentication-failed, forbidden: version-current=t, account-active=t, policy-ok=t, verified=nil, session-active=nil, owner-session=nil. two stated answers password-policy-rejected, forbidden: version-current=t, account-active=t, policy-ok=nil, verified=t, session-active=t, owner-session=nil. two stated answers password-policy-rejected, authentication-failed: version-current=t, account-active=t, policy-ok=nil, verified=t, session-active=nil, owner-session=t. two stated answers password-policy-rejected, authentication-failed, forbidden: version-current=t, account-active=t, policy-ok=nil, verified=t, session-active=nil, owner-session=nil. two stated answers password-policy-rejected, current-password-rejected: version-current=t, account-active=t, policy-ok=nil, verified=nil, session-active=t, owner-session=t. two stated answers password-policy-rejected, current-password-rejected, forbidden: version-current=t, account-active=t, policy-ok=nil, verified=nil, session-active=t, owner-session=nil. two stated answers password-policy-rejected, current-password-rejected, authentication-failed: version-current=t, account-active=t, policy-ok=nil, verified=nil, session-active=nil, owner-session=t. two stated answers password-policy-rejected, current-password-rejected, authentication-failed, forbidden: version-current=t, account-active=t, policy-ok=nil, verified=nil, session-active=nil, owner-session=nil. two stated answers PWD-05 failed verification, forbidden: account-active=nil, policy-ok=t, verified=t, session-active=t, owner-session=nil / version-current=nil, policy-ok=t, verified=t, session-active=t, owner-session=nil. two stated answers PWD-05 failed verification, authentication-failed: account-active=nil, policy-ok=t, verified=t, session-active=nil, owner-session=t / version-current=nil, policy-ok=t, verified=t, session-active=nil, owner-session=t. two stated answers PWD-05 failed verification, authentication-failed, forbidden: account-active=nil, policy-ok=t, verified=t, session-active=nil, owner-session=nil / version-current=nil, policy-ok=t, verified=t, session-active=nil, owner-session=nil. two stated answers PWD-05 failed verification, current-password-rejected: account-active=nil, policy-ok=t, verified=nil, session-active=t, owner-session=t / version-current=nil, policy-ok=t, verified=nil, session-active=t, owner-session=t. two stated answers PWD-05 failed verification, current-password-rejected, forbidden: account-active=nil, policy-ok=t, verified=nil, session-active=t, owner-session=nil / version-current=nil, policy-ok=t, verified=nil, session-active=t, owner-session=nil. two stated answers PWD-05 failed verification, current-password-rejected, authentication-failed: account-active=nil, policy-ok=t, verified=nil, session-active=nil, owner-session=t / version-current=nil, policy-ok=t, verified=nil, session-active=nil, owner-session=t. two stated answers PWD-05 failed verification, current-password-rejected, authentication-failed, forbidden: account-active=nil, policy-ok=t, verified=nil, session-active=nil, owner-session=nil / version-current=nil, policy-ok=t, verified=nil, session-active=nil, owner-session=nil. two stated answers PWD-05 failed verification, password-policy-rejected: account-active=nil, policy-ok=nil, verified=t, session-active=t, owner-session=t / version-current=nil, policy-ok=nil, verified=t, session-active=t, owner-session=t. two stated answers PWD-05 failed verification, password-policy-rejected, forbidden: account-active=nil, policy-ok=nil, verified=t, session-active=t, owner-session=nil / version-current=nil, policy-ok=nil, verified=t, session-active=t, owner-session=nil. two stated answers PWD-05 failed verification, password-policy-rejected, authentication-failed: account-active=nil, policy-ok=nil, verified=t, session-active=nil, owner-session=t / version-current=nil, policy-ok=nil, verified=t, session-active=nil, owner-session=t. two stated answers PWD-05 failed verification, password-policy-rejected, authentication-failed, forbidden: account-active=nil, policy-ok=nil, verified=t, session-active=nil, owner-session=nil / version-current=nil, policy-ok=nil, verified=t, session-active=nil, owner-session=nil. two stated answers PWD-05 failed verification, password-policy-rejected, current-password-rejected: account-active=nil, policy-ok=nil, verified=nil, session-active=t, owner-session=t / version-current=nil, policy-ok=nil, verified=nil, session-active=t, owner-session=t. two stated answers PWD-05 failed verification, password-policy-rejected, current-password-rejected, forbidden: account-active=nil, policy-ok=nil, verified=nil, session-active=t, owner-session=nil / version-current=nil, policy-ok=nil, verified=nil, session-active=t, owner-session=nil. two stated answers PWD-05 failed verification, password-policy-rejected, current-password-rejected, authentication-failed: account-active=nil, policy-ok=nil, verified=nil, session-active=nil, owner-session=t / version-current=nil, policy-ok=nil, verified=nil, session-active=nil, owner-session=t. two stated answers PWD-05 failed verification, password-policy-rejected, current-password-rejected, authentication-failed, forbidden: account-active=nil, policy-ok=nil, verified=nil, session-active=nil, owner-session=nil / version-current=nil, policy-ok=nil, verified=nil, session-active=nil, owner-session=nil |
+| present | self-service password change | two stated answers authentication-failed, forbidden: version-current=t, account-active=t, policy-ok=t, verified=t, session-active=nil, owner-session=nil. two stated answers current-password-rejected, forbidden: version-current=t, account-active=t, policy-ok=t, verified=nil, session-active=t, owner-session=nil. two stated answers current-password-rejected, authentication-failed: version-current=t, account-active=t, policy-ok=t, verified=nil, session-active=nil, owner-session=t. two stated answers current-password-rejected, authentication-failed, forbidden: version-current=t, account-active=t, policy-ok=t, verified=nil, session-active=nil, owner-session=nil. two stated answers password-policy-rejected, forbidden: version-current=t, account-active=t, policy-ok=nil, verified=t, session-active=t, owner-session=nil. two stated answers password-policy-rejected, authentication-failed: version-current=t, account-active=t, policy-ok=nil, verified=t, session-active=nil, owner-session=t. two stated answers password-policy-rejected, authentication-failed, forbidden: version-current=t, account-active=t, policy-ok=nil, verified=t, session-active=nil, owner-session=nil. two stated answers password-policy-rejected, current-password-rejected: version-current=t, account-active=t, policy-ok=nil, verified=nil, session-active=t, owner-session=t. two stated answers password-policy-rejected, current-password-rejected, forbidden: version-current=t, account-active=t, policy-ok=nil, verified=nil, session-active=t, owner-session=nil. two stated answers password-policy-rejected, current-password-rejected, authentication-failed: version-current=t, account-active=t, policy-ok=nil, verified=nil, session-active=nil, owner-session=t. two stated answers password-policy-rejected, current-password-rejected, authentication-failed, forbidden: version-current=t, account-active=t, policy-ok=nil, verified=nil, session-active=nil, owner-session=nil. two stated answers PWD-05 failed verification, forbidden: account-active=nil, policy-ok=t, verified=t, session-active=t, owner-session=nil / version-current=nil, policy-ok=t, verified=t, session-active=t, owner-session=nil. two stated answers PWD-05 failed verification, authentication-failed: account-active=nil, policy-ok=t, verified=t, session-active=nil, owner-session=t / version-current=nil, policy-ok=t, verified=t, session-active=nil, owner-session=t. two stated answers PWD-05 failed verification, authentication-failed, forbidden: account-active=nil, policy-ok=t, verified=t, session-active=nil, owner-session=nil / version-current=nil, policy-ok=t, verified=t, session-active=nil, owner-session=nil. two stated answers PWD-05 failed verification, current-password-rejected: account-active=nil, policy-ok=t, verified=nil, session-active=t, owner-session=t / version-current=nil, policy-ok=t, verified=nil, session-active=t, owner-session=t. two stated answers PWD-05 failed verification, current-password-rejected, forbidden: account-active=nil, policy-ok=t, verified=nil, session-active=t, owner-session=nil / version-current=nil, policy-ok=t, verified=nil, session-active=t, owner-session=nil. two stated answers PWD-05 failed verification, current-password-rejected, authentication-failed: account-active=nil, policy-ok=t, verified=nil, session-active=nil, owner-session=t / version-current=nil, policy-ok=t, verified=nil, session-active=nil, owner-session=t. two stated answers PWD-05 failed verification, current-password-rejected, authentication-failed, forbidden: account-active=nil, policy-ok=t, verified=nil, session-active=nil, owner-session=nil / version-current=nil, policy-ok=t, verified=nil, session-active=nil, owner-session=nil. two stated answers PWD-05 failed verification, password-policy-rejected: account-active=nil, policy-ok=nil, verified=t, session-active=t, owner-session=t / version-current=nil, policy-ok=nil, verified=t, session-active=t, owner-session=t. two stated answers PWD-05 failed verification, password-policy-rejected, forbidden: account-active=nil, policy-ok=nil, verified=t, session-active=t, owner-session=nil / version-current=nil, policy-ok=nil, verified=t, session-active=t, owner-session=nil. two stated answers PWD-05 failed verification, password-policy-rejected, authentication-failed: account-active=nil, policy-ok=nil, verified=t, session-active=nil, owner-session=t / version-current=nil, policy-ok=nil, verified=t, session-active=nil, owner-session=t. two stated answers PWD-05 failed verification, password-policy-rejected, authentication-failed, forbidden: account-active=nil, policy-ok=nil, verified=t, session-active=nil, owner-session=nil / version-current=nil, policy-ok=nil, verified=t, session-active=nil, owner-session=nil. two stated answers PWD-05 failed verification, password-policy-rejected, current-password-rejected: account-active=nil, policy-ok=nil, verified=nil, session-active=t, owner-session=t / version-current=nil, policy-ok=nil, verified=nil, session-active=t, owner-session=t. two stated answers PWD-05 failed verification, password-policy-rejected, current-password-rejected, forbidden: account-active=nil, policy-ok=nil, verified=nil, session-active=t, owner-session=nil / version-current=nil, policy-ok=nil, verified=nil, session-active=t, owner-session=nil. two stated answers PWD-05 failed verification, password-policy-rejected, current-password-rejected, authentication-failed: account-active=nil, policy-ok=nil, verified=nil, session-active=nil, owner-session=t / version-current=nil, policy-ok=nil, verified=nil, session-active=nil, owner-session=t. two stated answers PWD-05 failed verification, password-policy-rejected, current-password-rejected, authentication-failed, forbidden: account-active=nil, policy-ok=nil, verified=nil, session-active=nil, owner-session=nil / version-current=nil, policy-ok=nil, verified=nil, session-active=nil, owner-session=nil |
+
+** All pairs
+
+| Event | absent | present |
+|-
+| enroll password | partly-not-applicable PWD-01 | stated |
+| verify password | exactly-one PWD-05 | ambiguous PWD-02, PWD-03, PWD-05 |
+| reset password by setup token | stated | partly-not-applicable PWD-04 |
+| finalize account deletion | partly-not-applicable PWD-06 | partly-not-applicable PWD-06 |
+| self-service password change | partly-not-applicable | exactly-one PWD-07 |
+
+* koseki/setup-token
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Setup-token transition inventory" at line 628
+- States (4): absent, active, consumed, revoked
+- Events (5): issue setup token; redeem; supersede or account revocation; retention cleanup or finalize deletion; replay secret issuance
+- Rows: 6 live
+- Pairs (20): exactly-one 4, partly-not-applicable 8, not-applicable 7, hole 1
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| authorized | administrator with a session principal | t, nil |
+| account-active | the target or redeeming account is active | t, nil |
+| idempotency-ok | the idempotency gate permits creation (no identical key inside the window names a committed issuance) | t, nil |
+| verifier-ok | the token is found, its verifier matches and its key generation is accepted | t, nil |
+| expired | the token's expiry is at or before now | t, nil |
+| policy-ok | the new password passed the password policy | t, nil |
+| version-current | the PHC string was computed for the versions that are still current | t, nil |
+| superseding | a newer PST-01 for the same subject, or KAC-05, KAC-07, KAC-09 or KAC-11, is committing | t, nil |
+| floor-passed | the maintenance worker runs, the token is consumed, revoked or expired, and the row's retention floor has passed | t, nil |
+| finalizing | KAC-08 is finalizing | t, nil |
+| key-replay | an identical idempotency key already names a committed PST-01 inside the idempotency window | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| PST-01 | 630 | issue setup token | (same) | absent | absent | administrator with a session principal; target account active; the idempotency gate permits creation. | authorized in {t}; account-active in {t}; idempotency-ok in {t} |  |
+| PST-02 | 631 | redeem | (same) | active and effective | active | token active, unexpired, and verified under an accepted key generation; account active; new password passed policy; the PHC string was computed outside the transaction for the versions still current. | verifier-ok in {t}; expired in {nil}; account-active in {t}; policy-ok in {t}; version-current in {t} |  |
+| PST-03 | 632 | reject ineffective token or password | redeem | any | absent, active, consumed, revoked | token absent, bad verifier, unaccepted key, expired, consumed, or revoked; account not active; or password rejected by policy. | verifier-ok in {nil} OR expired in {t} OR account-active in {nil} OR policy-ok in {nil} | PST-03 is the failure of the redemption request. The guard lists consumed and revoked; those are states here, so a row for them has no clause to encode (see the stated answers). It does not list a stale PHC version. |
+| PST-04 | 633 | supersede or account revocation | (same) | active | active | a newer PST-01 for the same subject, KAC-05, KAC-07, KAC-09, or KAC-11. | superseding in {t} |  |
+| PST-05 | 634 | retention cleanup or finalize deletion | (same) | consumed, revoked, or expired; any at finalization | active, consumed, revoked | the token is consumed, revoked, or expired (active with expiry at or before now), the maintenance worker runs, and the row's retention floor has passed (see "Maintenance worker and schedule"); or KAC-08 finalizes, which removes every setup token of the subject in any state. | floor-passed in {t} OR finalizing in {t} | The Source cell has a semicolon the checker cannot split. 'expired' is an active row with an expiry that has passed. floor-passed folds 'consumed, revoked, or expired' and the retention floor. |
+| PST-06 | 635 | replay secret issuance | (same) | existing issuance record | absent, active, consumed, revoked | an identical idempotency key already names a committed PST-01, and its record is inside the idempotency window. | key-replay in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | issue setup token | absent | authorized in {nil} | forbidden | The =403= therefore comes before a missing validator (=428=), request validation (=422=), lookup (=404=), the revision comparison (=412=), and the last-administrator guard (=409 last_admin=). |
+| stated | issue setup token | absent | account-active in {nil} | account-state-conflict | A disabled, deletion-pending, or deleted target returns =account-state-conflict=. |
+| stated | issue setup token | absent | idempotency-ok in {nil} | PST-06 replay | an identical idempotency key already names a committed PST-01 |
+| not-applicable | issue setup token | active; consumed; revoked | always |  | PST-01 creates a new token, which is absent before it |
+| stated | redeem | absent; consumed; revoked | verifier-ok in {t}; expired in {nil}; account-active in {t}; policy-ok in {t} | generic failure | token absent, bad verifier, unaccepted key, expired, consumed, or revoked; account not active; or password rejected by policy |
+| not-applicable | supersede or account revocation | absent; consumed; revoked | always |  | the revocation selects the subject's active tokens only |
+| not-applicable | supersede or account revocation | all | superseding in {nil} |  | the transition is applied by the transitions that name it |
+| not-applicable | retention cleanup or finalize deletion | absent | always |  | cleanup removes a row that exists |
+| not-applicable | retention cleanup or finalize deletion | all | floor-passed in {nil}; finalizing in {nil} |  | cleanup selects rows that are past their retention floor, and finalization selects the deleted subject's rows |
+| not-applicable | replay secret issuance | all | key-replay in {nil} |  | the transition is the replay of a committed issuance; without one the request is PST-01 |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| active | issue setup token | not-applicable |  | declared not applicable PST-01 creates a new token, which is absent before it: always |
+| consumed | issue setup token | not-applicable |  | declared not applicable PST-01 creates a new token, which is absent before it: always |
+| revoked | issue setup token | not-applicable |  | declared not applicable PST-01 creates a new token, which is absent before it: always |
+| active | redeem | hole | PST-02, PST-03 | no row matches: version-current=nil, verifier-ok=t, expired=nil, account-active=t, policy-ok=t |
+| absent | supersede or account revocation | not-applicable |  | declared not applicable the revocation selects the subject's active tokens only: superseding=t. declared not applicable the revocation selects the subject's active tokens only, the transition is applied by the transitions that name it: superseding=nil |
+| active | supersede or account revocation | partly-not-applicable | PST-04 | declared not applicable the transition is applied by the transitions that name it: superseding=nil |
+| consumed | supersede or account revocation | not-applicable |  | declared not applicable the revocation selects the subject's active tokens only: superseding=t. declared not applicable the revocation selects the subject's active tokens only, the transition is applied by the transitions that name it: superseding=nil |
+| revoked | supersede or account revocation | not-applicable |  | declared not applicable the revocation selects the subject's active tokens only: superseding=t. declared not applicable the revocation selects the subject's active tokens only, the transition is applied by the transitions that name it: superseding=nil |
+| absent | retention cleanup or finalize deletion | not-applicable |  | declared not applicable cleanup removes a row that exists: finalizing=t / floor-passed=t. declared not applicable cleanup removes a row that exists, cleanup selects rows that are past their retention floor, and finalization selects the deleted subject's rows: floor-passed=nil, finalizing=nil |
+| active | retention cleanup or finalize deletion | partly-not-applicable | PST-05 | declared not applicable cleanup selects rows that are past their retention floor, and finalization selects the deleted subject's rows: floor-passed=nil, finalizing=nil |
+| consumed | retention cleanup or finalize deletion | partly-not-applicable | PST-05 | declared not applicable cleanup selects rows that are past their retention floor, and finalization selects the deleted subject's rows: floor-passed=nil, finalizing=nil |
+| revoked | retention cleanup or finalize deletion | partly-not-applicable | PST-05 | declared not applicable cleanup selects rows that are past their retention floor, and finalization selects the deleted subject's rows: floor-passed=nil, finalizing=nil |
+| absent | replay secret issuance | partly-not-applicable | PST-06 | declared not applicable the transition is the replay of a committed issuance; without one the request is PST-01: key-replay=nil |
+| active | replay secret issuance | partly-not-applicable | PST-06 | declared not applicable the transition is the replay of a committed issuance; without one the request is PST-01: key-replay=nil |
+| consumed | replay secret issuance | partly-not-applicable | PST-06 | declared not applicable the transition is the replay of a committed issuance; without one the request is PST-01: key-replay=nil |
+| revoked | replay secret issuance | partly-not-applicable | PST-06 | declared not applicable the transition is the replay of a committed issuance; without one the request is PST-01: key-replay=nil |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| absent | issue setup token | two stated answers account-state-conflict, PST-06 replay: authorized=t, account-active=nil, idempotency-ok=nil. two stated answers forbidden, PST-06 replay: authorized=nil, account-active=t, idempotency-ok=nil. two stated answers forbidden, account-state-conflict: authorized=nil, account-active=nil, idempotency-ok=t. two stated answers forbidden, account-state-conflict, PST-06 replay: authorized=nil, account-active=nil, idempotency-ok=nil |
+
+** All pairs
+
+| Event | absent | active | consumed | revoked |
+|-
+| issue setup token | exactly-one PST-01 | not-applicable | not-applicable | not-applicable |
+| redeem | exactly-one PST-03 | hole PST-02, PST-03 | exactly-one PST-03 | exactly-one PST-03 |
+| supersede or account revocation | not-applicable | partly-not-applicable PST-04 | not-applicable | not-applicable |
+| retention cleanup or finalize deletion | not-applicable | partly-not-applicable PST-05 | partly-not-applicable PST-05 | partly-not-applicable PST-05 |
+| replay secret issuance | partly-not-applicable PST-06 | partly-not-applicable PST-06 | partly-not-applicable PST-06 | partly-not-applicable PST-06 |
+
+* koseki/session
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Session transition inventory" at line 734
+- States (3): absent, active, revoked
+- Events (8): issue after login; authenticate; rotate; revoke one; bulk account revocation; retention cleanup; finalize account deletion; revoke on observed expiry
+- Rows: 9 live, retired: SES-08
+- Pairs (24): exactly-one 3, stated 4, partly-not-applicable 7, not-applicable 8, hole 1, conflict 1
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| password-verified | PWD-02 or PWD-03 succeeds | t, nil |
+| account-active | the account is active | t, nil |
+| verifier-ok | the verifier matches the named accepted key | t, nil |
+| effective | the session is active and effective under the pure rule: inside the absolute and the idle lifetime | t, nil |
+| csrf-ok | the CSRF and origin policy passes when the request is unsafe | t, nil |
+| session-principal | the principal is a session principal | t, nil |
+| authorized | the owner with a session principal selects one of its own, or an administrator selects a session of the named subject (an API-token administrator only for another subject) | t, nil |
+| trigger | KAC-05, KAC-07, KAC-09, KAC-11, PWD-04 or PWD-07 is committing | t, nil |
+| floor-passed | the maintenance worker runs and the row's retention floor has passed | t, nil |
+| finalizing | KAC-08 is committing | t, nil |
+| observed | an authentication presented the session with a matching verifier, or the maintenance worker found it in a run | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| SES-01 | 736 | issue after login | (same) | absent | absent | PWD-02 or PWD-03 succeeds; account is still active. | password-verified in {t}; account-active in {t} |  |
+| SES-02 | 737 | authenticate | (same) | active and effective | active | verifier matches the named accepted key; session active and effective under the rule above; account active; CSRF/origin policy passes when the request is unsafe. | verifier-ok in {t}; effective in {t}; account-active in {t}; csrf-ok in {t} |  |
+| SES-03 | 738 | rotate | (same) | active and effective | active | session principal; the session is effective and the account active. | session-principal in {t}; effective in {t}; account-active in {t} |  |
+| SES-04 | 739 | revoke one | (same) | active | active | the owner, with a session principal, selects one of its own sessions; or an administrator selects a session of the named subject. An administrator whose principal is an API token gets forbidden when the named subject is its own. | authorized in {t} |  |
+| SES-05 | 740 | bulk account revocation | (same) | active set | active | KAC-05, KAC-07, KAC-09, KAC-11, PWD-04, or PWD-07 is committing. | trigger in {t} |  |
+| SES-06 | 741 | reject ineffective credential | authenticate | absent, revoked, or expired | absent, revoked, active | absent record, bad verifier, unaccepted key, revoked state, expiry, or non-active account. | verifier-ok in {nil} OR effective in {nil} OR account-active in {nil} | SES-06 is the rejection of the authentication SES-02 accepts. The guard has no CSRF clause. 'revoked state' is the state revoked. |
+| SES-07 | 742 | retention cleanup | (same) | revoked | revoked | revoked; the maintenance worker runs; and the row's retention floor has passed (see "Maintenance worker and schedule"). An expired session is revoked by SES-10 earlier in the same run, so its floor counts from that revocation. | floor-passed in {t} |  |
+| SES-09 | 744 | finalize account deletion | (same) | any | active, revoked | KAC-08 is committing. | finalizing in {t} |  |
+| SES-10 | 745 | revoke on observed expiry | (same) | expired | active | the session is active and not effective at now under the configuration of the running process; and either an authentication presented it with a matching verifier (SES-06), or the maintenance worker found it in a run. | effective in {nil}; observed in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | issue after login | absent | password-verified in {nil} OR account-active in {nil} | authentication-failed | at sign-in, the generic =authentication-failed= without identifying the guard |
+| not-applicable | issue after login | active; revoked | always |  | a sign-in creates a new session with a new UUIDv7, which is absent before it |
+| stated | authenticate | absent; revoked | verifier-ok in {t}; effective in {t}; account-active in {t} | authentication-failed | absent record, bad verifier, unaccepted key, revoked state, expiry, or non-active account |
+| stated | rotate | all | session-principal in {nil} | forbidden | An API-token principal that sends one gets =forbidden= (=403 forbidden=). |
+| stated | rotate | revoked | always | authentication-failed | a retry carries the old, now revoked, session, so it gets =authentication-failed= |
+| not-applicable | rotate | absent | always |  | the request authenticates first (SES-02); an absent session is refused by SES-06 before the rotation runs |
+| not-applicable | rotate | active | effective in {nil} OR account-active in {nil} |  | a session that is not effective, or an account that is not active, is refused by authentication (SES-06) before the rotation runs |
+| stated | revoke one | all | authorized in {nil} | forbidden or not-found | An administrator whose principal is an API token gets =forbidden= when the named subject is its own. |
+| stated | revoke one | absent | always | not-found | An absent or foreign identifier returns =not-found=. |
+| stated | revoke one | revoked | authorized in {t} | unchanged | An owned session that is already revoked or expired returns =unchanged= with no write. |
+| stated | revoke one | active | effective in {nil} | unchanged | An owned session that is already revoked or expired returns =unchanged= with no write. |
+| stated | bulk account revocation | revoked | always | unchanged | Already revoked or expired rows never become effective. |
+| not-applicable | bulk account revocation | absent | always |  | the revocation selects the subject's active sessions |
+| not-applicable | bulk account revocation | all | trigger in {nil} |  | the transition is applied by the transitions that name it |
+| not-applicable | retention cleanup | absent; active | always |  | cleanup selects revoked rows only |
+| not-applicable | retention cleanup | all | floor-passed in {nil} |  | cleanup selects rows whose retention floor has passed |
+| not-applicable | finalize account deletion | absent | always |  | finalization removes the rows the subject has |
+| not-applicable | finalize account deletion | all | finalizing in {nil} |  | SES-09 is applied by KAC-08 only |
+| not-applicable | revoke on observed expiry | absent; revoked | always |  | the write is conditional on the row still being active |
+| not-applicable | revoke on observed expiry | active | effective in {t} OR observed in {nil} |  | the transition selects sessions that are expired and were observed by an authentication or a maintenance run |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| active | issue after login | not-applicable |  | declared not applicable a sign-in creates a new session with a new UUIDv7, which is absent before it: always |
+| revoked | issue after login | not-applicable |  | declared not applicable a sign-in creates a new session with a new UUIDv7, which is absent before it: always |
+| active | authenticate | hole | SES-02, SES-06 | no row matches: csrf-ok=nil, verifier-ok=t, effective=t, account-active=t |
+| absent | rotate | partly-not-applicable |  | declared not applicable the request authenticates first (SES-02); an absent session is refused by SES-06 before the rotation runs: session-principal=t |
+| active | rotate | partly-not-applicable | SES-03 | declared not applicable a session that is not effective, or an account that is not active, is refused by authentication (SES-06) before the rotation runs: session-principal=t, account-active=nil / session-principal=t, effective=nil |
+| active | revoke one | conflict | SES-04 | a row and a stated answer both match SES-04, unchanged: authorized=t, effective=nil |
+| absent | bulk account revocation | not-applicable |  | declared not applicable the revocation selects the subject's active sessions: trigger=t. declared not applicable the revocation selects the subject's active sessions, the transition is applied by the transitions that name it: trigger=nil |
+| active | bulk account revocation | partly-not-applicable | SES-05 | declared not applicable the transition is applied by the transitions that name it: trigger=nil |
+| absent | retention cleanup | not-applicable |  | declared not applicable cleanup selects revoked rows only: floor-passed=t. declared not applicable cleanup selects revoked rows only, cleanup selects rows whose retention floor has passed: floor-passed=nil |
+| active | retention cleanup | not-applicable |  | declared not applicable cleanup selects revoked rows only: floor-passed=t. declared not applicable cleanup selects revoked rows only, cleanup selects rows whose retention floor has passed: floor-passed=nil |
+| revoked | retention cleanup | partly-not-applicable | SES-07 | declared not applicable cleanup selects rows whose retention floor has passed: floor-passed=nil |
+| absent | finalize account deletion | not-applicable |  | declared not applicable finalization removes the rows the subject has: finalizing=t. declared not applicable finalization removes the rows the subject has, SES-09 is applied by KAC-08 only: finalizing=nil |
+| active | finalize account deletion | partly-not-applicable | SES-09 | declared not applicable SES-09 is applied by KAC-08 only: finalizing=nil |
+| revoked | finalize account deletion | partly-not-applicable | SES-09 | declared not applicable SES-09 is applied by KAC-08 only: finalizing=nil |
+| absent | revoke on observed expiry | not-applicable |  | declared not applicable the write is conditional on the row still being active: always |
+| active | revoke on observed expiry | partly-not-applicable | SES-10 | declared not applicable the transition selects sessions that are expired and were observed by an authentication or a maintenance run: effective=t / observed=nil |
+| revoked | revoke on observed expiry | not-applicable |  | declared not applicable the write is conditional on the row still being active: always |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| revoked | rotate | two stated answers forbidden, authentication-failed: session-principal=nil |
+| absent | revoke one | two stated answers forbidden or not-found, not-found: authorized=nil |
+| active | revoke one | two stated answers forbidden or not-found, unchanged: authorized=nil, effective=nil |
+
+** All pairs
+
+| Event | absent | active | revoked |
+|-
+| issue after login | exactly-one SES-01 | not-applicable | not-applicable |
+| authenticate | exactly-one SES-06 | hole SES-02, SES-06 | exactly-one SES-06 |
+| rotate | partly-not-applicable | partly-not-applicable SES-03 | stated |
+| revoke one | stated | conflict SES-04 | stated |
+| bulk account revocation | not-applicable | partly-not-applicable SES-05 | stated |
+| retention cleanup | not-applicable | not-applicable | partly-not-applicable SES-07 |
+| finalize account deletion | not-applicable | partly-not-applicable SES-09 | partly-not-applicable SES-09 |
+| revoke on observed expiry | not-applicable | partly-not-applicable SES-10 | not-applicable |
+
+* koseki/token
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Token transition inventory" at line 875
+- States (3): absent, active, revoked
+- Events (9): issue token; authenticate; rotate; revoke one; bulk account revocation; retention cleanup; replay secret issuance; finalize account deletion; revoke on swept expiry
+- Rows: 10 live
+- Pairs (27): exactly-one 4, stated 4, partly-not-applicable 11, not-applicable 7, conflict 1
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| session-principal | the principal is a session principal | t, nil |
+| owned | the token named in the request belongs to the principal's subject | t, nil |
+| account-active | the account is active | t, nil |
+| grant-ok | the requested grant is a subset of the creator's current membership | t, nil |
+| request-valid | the label is valid, and expires_at, if supplied, is in the future | t, nil |
+| below-limit | the subject's counted tokens number fewer than koseki.api-tokens.max-per-subject, read in the insert transaction | t, nil |
+| idempotency-ok | the idempotency gate permits creation | t, nil |
+| verifier-ok | the verifier matches the named accepted key | t, nil |
+| effective | the token is active and not expired at now (it has no expires_at, or now is before it) | t, nil |
+| permission-ok | the fixed grant intersected with current membership permits the operation | t, nil |
+| authorized | the owner with a session principal selects one of its own, or an administrator selects a token of the named subject (an API-token administrator only for another subject) | t, nil |
+| trigger | KAC-05, KAC-07, KAC-09 or KAC-11 is committing | t, nil |
+| floor-passed | the maintenance worker runs and the row's retention floor has passed | t, nil |
+| finalizing | KAC-08 is committing | t, nil |
+| swept | the maintenance worker found the token in a run | t, nil |
+| session-effective | the request authenticates: its session is still effective | t, nil |
+| key-replay | an identical idempotency key already names a committed TOK-01 or TOK-03 inside the window | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| TOK-01 | 877 | issue token | (same) | absent | absent | session principal; account active; requested grant is a subset of current membership; label valid; expires_at, if supplied, is in the future; the idempotency gate permits creation; and, read inside the insert transaction, the subject's counted tokens number fewer than koseki.api-tokens.max-per-subject. | session-principal in {t}; account-active in {t}; grant-ok in {t}; request-valid in {t}; idempotency-ok in {t}; below-limit in {t} |  |
+| TOK-02 | 878 | authenticate | (same) | active and effective | active | token active and effective; verifier/key accepted; account active; fixed grant intersected with current membership permits the operation. | verifier-ok in {t}; effective in {t}; account-active in {t}; permission-ok in {t} |  |
+| TOK-03 | 879 | rotate | (same) | active and effective | active | session principal; owned token active and effective; account active; the idempotency gate permits creation. The request supplies no grant, label, or expiry. | session-principal in {t}; owned in {t}; effective in {t}; account-active in {t}; idempotency-ok in {t} | The request supplies no grant, label or expiry. |
+| TOK-04 | 880 | revoke one | (same) | active | active | the owner, with a session principal, selects one of its own tokens; or an administrator selects a token of the named subject. An administrator whose principal is an API token gets forbidden when the named subject is its own. | authorized in {t} |  |
+| TOK-05 | 881 | bulk account revocation | (same) | active set | active | KAC-05, KAC-07, KAC-09, or KAC-11 is committing. | trigger in {t} |  |
+| TOK-06 | 882 | reject ineffective credential | authenticate | absent, revoked, or expired | absent, revoked, active | absent record, bad verifier, unaccepted key, revoked state, expiry, non-active account, or insufficient effective permission. | verifier-ok in {nil} OR effective in {nil} OR account-active in {nil} OR permission-ok in {nil} | TOK-06 is the rejection of the authentication TOK-02 accepts. 'revoked state' is the state revoked. |
+| TOK-07 | 883 | retention cleanup | (same) | revoked or expired | revoked, active | revoked or expired; the maintenance worker runs; and the row's retention floor has passed (see "Maintenance worker and schedule"). | floor-passed in {t} |  |
+| TOK-08 | 884 | replay secret issuance | (same) | existing issuance record | active, revoked | the request authenticates (its session is still effective) and an identical idempotency key already names a committed TOK-01 or TOK-03, and its record is inside the idempotency window. | session-effective in {t}; key-replay in {t} | One row for TOK-01 and TOK-03 replays. It is bound to its own event; the replay of each is a stated answer on the issue and the rotate event. |
+| TOK-09 | 885 | finalize account deletion | (same) | any | active, revoked | KAC-08 is committing. | finalizing in {t} |  |
+| TOK-10 | 886 | revoke on swept expiry | (same) | expired | active | the token is active and has an expires_at at or before now; the maintenance worker found it in a run. | effective in {nil}; swept in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | issue token | absent | session-principal in {nil} | forbidden | An API-token principal that sends one gets =forbidden= (=403 forbidden=). |
+| stated | issue token | absent | account-active in {nil} | refused | Only an active account may create a session, token, or request context. |
+| stated | issue token | absent | grant-ok in {nil} | validation-failed | A grant that names a permission the creator lacks is =validation-failed=. |
+| stated | issue token | absent | below-limit in {nil} | api-token-limit-reached | At the limit the outcome is =api-token-limit-reached= and nothing is written. |
+| stated | issue token; rotate | all | idempotency-ok in {nil} | TOK-08 replay | an identical idempotency key already names a committed TOK-01 or TOK-03 |
+| not-applicable | issue token | active; revoked | always |  | TOK-01 creates a new token, which is absent before it |
+| stated | authenticate | absent; revoked | verifier-ok in {t}; effective in {t}; account-active in {t}; permission-ok in {t} | authentication-failed | absent record, bad verifier, unaccepted key, revoked state, expiry, non-active account, or insufficient effective permission |
+| stated | rotate | all | session-principal in {nil} | forbidden | An API-token principal that sends one gets =forbidden= (=403 forbidden=). |
+| stated | rotate | revoked | owned in {t}; idempotency-ok in {t} | token-not-effective | A token that is revoked or expired returns =token-not-effective=. |
+| stated | rotate | active | owned in {t}; effective in {nil} | token-not-effective | A token that is revoked or expired returns =token-not-effective=. |
+| stated | rotate | all | session-principal in {t}; owned in {nil}; idempotency-ok in {t} | not-found | token-not-effective / not-found / validation-failed / forbidden |
+| stated | rotate | absent | session-principal in {t}; idempotency-ok in {t} | not-found | token-not-effective / not-found / validation-failed / forbidden |
+| stated | issue token | absent | request-valid in {nil} | validation-failed | Body parse and request validation / Request only, no stored state / =400 malformed_request=, =validation-failed= (in .plans/decisions/0018-shared-behavior-libraries-and-conformance-suites.org) |
+| not-applicable | rotate | active | account-active in {nil} |  | an account that is not active has no effective bearer (invariant 2): the session is refused by authentication before the rotation runs |
+| stated | revoke one | all | authorized in {nil} | forbidden or not-found | An administrator whose principal is an API token gets =forbidden= when the named subject is its own. |
+| stated | revoke one | absent | always | not-found | An absent or foreign identifier returns =not-found=. |
+| stated | revoke one | revoked | authorized in {t} | unchanged | An owned token that is already revoked or expired returns =unchanged= with no write. |
+| stated | revoke one | active | effective in {nil} | unchanged | An owned token that is already revoked or expired returns =unchanged= with no write. |
+| not-applicable | bulk account revocation | absent; revoked | always |  | the revocation selects the subject's active tokens |
+| not-applicable | bulk account revocation | all | trigger in {nil} |  | the transition is applied by the transitions that name it |
+| not-applicable | retention cleanup | absent | always |  | cleanup removes a row that exists |
+| not-applicable | retention cleanup | all | floor-passed in {nil} |  | cleanup selects rows whose retention floor has passed |
+| not-applicable | finalize account deletion | absent | always |  | finalization removes the rows the subject has |
+| not-applicable | finalize account deletion | all | finalizing in {nil} |  | TOK-09 is applied by KAC-08 only |
+| not-applicable | revoke on swept expiry | absent; revoked | always |  | the write is conditional on the row still being active |
+| not-applicable | revoke on swept expiry | active | effective in {t} OR swept in {nil} |  | the transition selects expired tokens that the maintenance worker found |
+| not-applicable | replay secret issuance | absent | always |  | the committed issuance created the token; its row outlives the 24-hour window because the retention floor is at least 30 days |
+| not-applicable | replay secret issuance | all | key-replay in {nil} OR session-effective in {nil} |  | the transition is the replay of a committed issuance by a request that authenticates; otherwise the request is TOK-01 or TOK-03, or fails authentication |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| active | issue token | partly-not-applicable |  | declared not applicable TOK-01 creates a new token, which is absent before it: idempotency-ok=t |
+| revoked | issue token | partly-not-applicable |  | declared not applicable TOK-01 creates a new token, which is absent before it: idempotency-ok=t |
+| active | rotate | partly-not-applicable | TOK-03 | declared not applicable an account that is not active has no effective bearer (invariant 2): the session is refused by authentication before the rotation runs: effective=t, session-principal=t, owned=t, idempotency-ok=t, account-active=nil |
+| active | revoke one | conflict | TOK-04 | a row and a stated answer both match TOK-04, unchanged: authorized=t, effective=nil |
+| absent | bulk account revocation | not-applicable |  | declared not applicable the revocation selects the subject's active tokens: trigger=t. declared not applicable the revocation selects the subject's active tokens, the transition is applied by the transitions that name it: trigger=nil |
+| active | bulk account revocation | partly-not-applicable | TOK-05 | declared not applicable the transition is applied by the transitions that name it: trigger=nil |
+| revoked | bulk account revocation | not-applicable |  | declared not applicable the revocation selects the subject's active tokens: trigger=t. declared not applicable the revocation selects the subject's active tokens, the transition is applied by the transitions that name it: trigger=nil |
+| absent | retention cleanup | not-applicable |  | declared not applicable cleanup removes a row that exists: floor-passed=t. declared not applicable cleanup removes a row that exists, cleanup selects rows whose retention floor has passed: floor-passed=nil |
+| active | retention cleanup | partly-not-applicable | TOK-07 | declared not applicable cleanup selects rows whose retention floor has passed: floor-passed=nil |
+| revoked | retention cleanup | partly-not-applicable | TOK-07 | declared not applicable cleanup selects rows whose retention floor has passed: floor-passed=nil |
+| absent | replay secret issuance | not-applicable |  | declared not applicable the committed issuance created the token; its row outlives the 24-hour window because the retention floor is at least 30 days: key-replay=t, session-effective=t. declared not applicable the committed issuance created the token; its row outlives the 24-hour window because the retention floor is at least 30 days, the transition is the replay of a committed issuance by a request that authenticates; otherwise the request is TOK-01 or TOK-03, or fails authentication: session-effective=nil / key-replay=nil |
+| active | replay secret issuance | partly-not-applicable | TOK-08 | declared not applicable the transition is the replay of a committed issuance by a request that authenticates; otherwise the request is TOK-01 or TOK-03, or fails authentication: session-effective=nil / key-replay=nil |
+| revoked | replay secret issuance | partly-not-applicable | TOK-08 | declared not applicable the transition is the replay of a committed issuance by a request that authenticates; otherwise the request is TOK-01 or TOK-03, or fails authentication: session-effective=nil / key-replay=nil |
+| absent | finalize account deletion | not-applicable |  | declared not applicable finalization removes the rows the subject has: finalizing=t. declared not applicable finalization removes the rows the subject has, TOK-09 is applied by KAC-08 only: finalizing=nil |
+| active | finalize account deletion | partly-not-applicable | TOK-09 | declared not applicable TOK-09 is applied by KAC-08 only: finalizing=nil |
+| revoked | finalize account deletion | partly-not-applicable | TOK-09 | declared not applicable TOK-09 is applied by KAC-08 only: finalizing=nil |
+| absent | revoke on swept expiry | not-applicable |  | declared not applicable the write is conditional on the row still being active: always |
+| active | revoke on swept expiry | partly-not-applicable | TOK-10 | declared not applicable the transition selects expired tokens that the maintenance worker found: effective=t / swept=nil |
+| revoked | revoke on swept expiry | not-applicable |  | declared not applicable the write is conditional on the row still being active: always |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| absent | issue token | two stated answers api-token-limit-reached, TOK-08 replay: session-principal=t, account-active=t, grant-ok=t, below-limit=nil, idempotency-ok=nil, request-valid=t. two stated answers validation-failed, TOK-08 replay: session-principal=t, account-active=t, grant-ok=nil, below-limit=t, idempotency-ok=nil, request-valid=t. two stated answers TOK-08 replay, validation-failed: session-principal=t, account-active=t, below-limit=t, idempotency-ok=nil, request-valid=nil. two stated answers validation-failed, api-token-limit-reached: session-principal=t, account-active=t, grant-ok=nil, below-limit=nil, idempotency-ok=t, request-valid=t. two stated answers api-token-limit-reached, validation-failed: session-principal=t, account-active=t, below-limit=nil, idempotency-ok=t, request-valid=nil. two stated answers validation-failed, api-token-limit-reached, TOK-08 replay: session-principal=t, account-active=t, grant-ok=nil, below-limit=nil, idempotency-ok=nil, request-valid=t. two stated answers api-token-limit-reached, TOK-08 replay, validation-failed: session-principal=t, account-active=t, below-limit=nil, idempotency-ok=nil, request-valid=nil. two stated answers refused, TOK-08 replay: session-principal=t, account-active=nil, grant-ok=t, below-limit=t, idempotency-ok=nil, request-valid=t. two stated answers refused, api-token-limit-reached: session-principal=t, account-active=nil, grant-ok=t, below-limit=nil, idempotency-ok=t, request-valid=t. two stated answers refused, api-token-limit-reached, TOK-08 replay: session-principal=t, account-active=nil, grant-ok=t, below-limit=nil, idempotency-ok=nil, request-valid=t. two stated answers refused, validation-failed: session-principal=t, account-active=nil, below-limit=t, idempotency-ok=t, request-valid=nil / session-principal=t, account-active=nil, grant-ok=nil, below-limit=t, idempotency-ok=t. two stated answers refused, validation-failed, TOK-08 replay: session-principal=t, account-active=nil, grant-ok=nil, below-limit=t, idempotency-ok=nil, request-valid=t. two stated answers refused, TOK-08 replay, validation-failed: session-principal=t, account-active=nil, below-limit=t, idempotency-ok=nil, request-valid=nil. two stated answers refused, validation-failed, api-token-limit-reached: session-principal=t, account-active=nil, grant-ok=nil, below-limit=nil, idempotency-ok=t, request-valid=t. two stated answers refused, api-token-limit-reached, validation-failed: session-principal=t, account-active=nil, below-limit=nil, idempotency-ok=t, request-valid=nil. two stated answers refused, validation-failed, api-token-limit-reached, TOK-08 replay: session-principal=t, account-active=nil, grant-ok=nil, below-limit=nil, idempotency-ok=nil, request-valid=t. two stated answers refused, api-token-limit-reached, TOK-08 replay, validation-failed: session-principal=t, account-active=nil, below-limit=nil, idempotency-ok=nil, request-valid=nil. two stated answers forbidden, TOK-08 replay: session-principal=nil, account-active=t, grant-ok=t, below-limit=t, idempotency-ok=nil, request-valid=t. two stated answers forbidden, api-token-limit-reached: session-principal=nil, account-active=t, grant-ok=t, below-limit=nil, idempotency-ok=t, request-valid=t. two stated answers forbidden, api-token-limit-reached, TOK-08 replay: session-principal=nil, account-active=t, grant-ok=t, below-limit=nil, idempotency-ok=nil, request-valid=t. two stated answers forbidden, validation-failed: session-principal=nil, account-active=t, below-limit=t, idempotency-ok=t, request-valid=nil / session-principal=nil, account-active=t, grant-ok=nil, below-limit=t, idempotency-ok=t. two stated answers forbidden, validation-failed, TOK-08 replay: session-principal=nil, account-active=t, grant-ok=nil, below-limit=t, idempotency-ok=nil, request-valid=t. two stated answers forbidden, TOK-08 replay, validation-failed: session-principal=nil, account-active=t, below-limit=t, idempotency-ok=nil, request-valid=nil. two stated answers forbidden, validation-failed, api-token-limit-reached: session-principal=nil, account-active=t, grant-ok=nil, below-limit=nil, idempotency-ok=t, request-valid=t. two stated answers forbidden, api-token-limit-reached, validation-failed: session-principal=nil, account-active=t, below-limit=nil, idempotency-ok=t, request-valid=nil. two stated answers forbidden, validation-failed, api-token-limit-reached, TOK-08 replay: session-principal=nil, account-active=t, grant-ok=nil, below-limit=nil, idempotency-ok=nil, request-valid=t. two stated answers forbidden, api-token-limit-reached, TOK-08 replay, validation-failed: session-principal=nil, account-active=t, below-limit=nil, idempotency-ok=nil, request-valid=nil. two stated answers forbidden, refused: session-principal=nil, account-active=nil, grant-ok=t, below-limit=t, idempotency-ok=t, request-valid=t. two stated answers forbidden, refused, TOK-08 replay: session-principal=nil, account-active=nil, grant-ok=t, below-limit=t, idempotency-ok=nil, request-valid=t. two stated answers forbidden, refused, api-token-limit-reached: session-principal=nil, account-active=nil, grant-ok=t, below-limit=nil, idempotency-ok=t, request-valid=t. two stated answers forbidden, refused, api-token-limit-reached, TOK-08 replay: session-principal=nil, account-active=nil, grant-ok=t, below-limit=nil, idempotency-ok=nil, request-valid=t. two stated answers forbidden, refused, validation-failed: session-principal=nil, account-active=nil, below-limit=t, idempotency-ok=t, request-valid=nil / session-principal=nil, account-active=nil, grant-ok=nil, below-limit=t, idempotency-ok=t. two stated answers forbidden, refused, validation-failed, TOK-08 replay: session-principal=nil, account-active=nil, grant-ok=nil, below-limit=t, idempotency-ok=nil, request-valid=t. two stated answers forbidden, refused, TOK-08 replay, validation-failed: session-principal=nil, account-active=nil, below-limit=t, idempotency-ok=nil, request-valid=nil. two stated answers forbidden, refused, validation-failed, api-token-limit-reached: session-principal=nil, account-active=nil, grant-ok=nil, below-limit=nil, idempotency-ok=t, request-valid=t. two stated answers forbidden, refused, api-token-limit-reached, validation-failed: session-principal=nil, account-active=nil, below-limit=nil, idempotency-ok=t, request-valid=nil. two stated answers forbidden, refused, validation-failed, api-token-limit-reached, TOK-08 replay: session-principal=nil, account-active=nil, grant-ok=nil, below-limit=nil, idempotency-ok=nil, request-valid=t. two stated answers forbidden, refused, api-token-limit-reached, TOK-08 replay, validation-failed: session-principal=nil, account-active=nil, below-limit=nil, idempotency-ok=nil, request-valid=nil |
+| absent | rotate | two stated answers TOK-08 replay, forbidden: session-principal=nil, idempotency-ok=nil |
+| active | rotate | two stated answers TOK-08 replay, token-not-effective: effective=nil, session-principal=t, owned=t, idempotency-ok=nil. two stated answers forbidden, token-not-effective: effective=nil, session-principal=nil, owned=t, idempotency-ok=t. two stated answers TOK-08 replay, forbidden, token-not-effective: effective=nil, session-principal=nil, owned=t, idempotency-ok=nil. two stated answers TOK-08 replay, forbidden: effective=t, session-principal=nil, idempotency-ok=nil / session-principal=nil, owned=nil, idempotency-ok=nil |
+| revoked | rotate | two stated answers forbidden, token-not-effective: session-principal=nil, owned=t, idempotency-ok=t. two stated answers TOK-08 replay, forbidden: session-principal=nil, idempotency-ok=nil |
+| absent | revoke one | two stated answers forbidden or not-found, not-found: authorized=nil |
+| active | revoke one | two stated answers forbidden or not-found, unchanged: authorized=nil, effective=nil |
+
+** All pairs
+
+| Event | absent | active | revoked |
+|-
+| issue token | exactly-one TOK-01 | partly-not-applicable | partly-not-applicable |
+| authenticate | exactly-one TOK-06 | exactly-one TOK-02, TOK-06 | exactly-one TOK-06 |
+| rotate | stated | partly-not-applicable TOK-03 | stated |
+| revoke one | stated | conflict TOK-04 | stated |
+| bulk account revocation | not-applicable | partly-not-applicable TOK-05 | not-applicable |
+| retention cleanup | not-applicable | partly-not-applicable TOK-07 | partly-not-applicable TOK-07 |
+| replay secret issuance | not-applicable | partly-not-applicable TOK-08 | partly-not-applicable TOK-08 |
+| finalize account deletion | not-applicable | partly-not-applicable TOK-09 | partly-not-applicable TOK-09 |
+| revoke on swept expiry | not-applicable | partly-not-applicable TOK-10 | not-applicable |
+
+* koseki/key
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Key transition inventory" at line 992
+- States (3): none, current, current plus previous
+- Events (1): boot with a supplied key configuration
+- Rows: 4 live
+- Pairs (3): partly-not-applicable 1, hole 2
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| config-valid | the supplied generations are valid: none missing, ambiguous, unknown, duplicate or prematurely retired | t, nil |
+| change | what the supplied configuration does to the generations | initial, rotate, retire, unchanged |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| KEY-01 | 994 | initial accepted configuration | boot with a supplied key configuration | none | none |  | config-valid in {t}; change in {initial} |  |
+| KEY-02 | 995 | rotate at restart | boot with a supplied key configuration | current, optional previous | current, current plus previous |  | config-valid in {t}; change in {rotate} | The Source cell 'current, optional previous' is one pair of states. 'allowed only when no artifact depends on the older generation' is a premature retirement, which KEY-04 rejects: it is in config-valid. |
+| KEY-03 | 996 | retire previous at restart | boot with a supplied key configuration | current plus previous | current plus previous |  | config-valid in {t}; change in {retire} | 'only when no artifact depends on it' is in config-valid, as for KEY-02. |
+| KEY-04 | 997 | invalid generation change | boot with a supplied key configuration | any | none, current, current plus previous |  | config-valid in {nil} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | all | none | config-valid in {t}; change in {rotate, retire, unchanged} |  | before the first accepted configuration no generation exists: the only change is the initial one |
+| not-applicable | all | current | config-valid in {t}; change in {initial, retire} |  | a current generation exists and no previous one: the change cannot be initial and there is nothing to retire |
+| not-applicable | all | current plus previous | config-valid in {t}; change in {initial} |  | generations exist: the change cannot be initial |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| none | boot with a supplied key configuration | partly-not-applicable | KEY-01, KEY-04 | declared not applicable before the first accepted configuration no generation exists: the only change is the initial one: config-valid=t, change=rotate / config-valid=t, change=retire / config-valid=t, change=unchanged |
+| current | boot with a supplied key configuration | hole | KEY-02, KEY-04 | no row matches: config-valid=t, change=unchanged. declared not applicable a current generation exists and no previous one: the change cannot be initial and there is nothing to retire: config-valid=t, change=initial / config-valid=t, change=retire |
+| current plus previous | boot with a supplied key configuration | hole | KEY-02, KEY-03, KEY-04 | no row matches: config-valid=t, change=unchanged. declared not applicable generations exist: the change cannot be initial: config-valid=t, change=initial |
+
+** All pairs
+
+| Event | none | current | current plus previous |
+|-
+| boot with a supplied key configuration | partly-not-applicable KEY-01, KEY-04 | hole KEY-02, KEY-04 | hole KEY-02, KEY-03, KEY-04 |
+
+** Findings about the tables and the declarations
+
+| Kind | Where | Detail |
+|-
+| guard-not-found | KEY-01 | the rule section at line 1001 has no '- Guard:' bullet |
+| guard-not-found | KEY-02 | the rule section at line 1006 has no '- Guard:' bullet |
+| guard-not-found | KEY-03 | the rule section at line 1013 has no '- Guard:' bullet |
+| guard-not-found | KEY-04 | the rule section at line 1017 has no '- Guard:' bullet |
+
+* koseki/deletion
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Deletion transition inventory" at line 1164
+- States (6): absent, pending, leased, retry, blocked, completed
+- Events (7): deletion admitted; worker claim; port result; resume after intervention; recover expired lease; finalize all acknowledgements; drain release
+- Rows: 10 live
+- Pairs (42): exactly-one 4, stated 22, partly-not-applicable 4, not-applicable 12
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| admitting | the guards of KAC-07, KAC-09 or KAC-11 hold (and no deletion operation exists for the subject: the state absent) | t, nil |
+| claimable | the claim gate is open, the operation is due, the account is deletion-pending and the conditional claim succeeds | t, nil |
+| lease-valid | the lease token is current and unexpired | t, nil |
+| in-snapshot | the participant belongs to the snapshot | t, nil |
+| unacknowledged | the participant is unacknowledged | t, nil |
+| port-result | what the port or the worker reports for a participant call | acknowledged, no-data, retryable, not-in-build |
+| count-after | the failure count the failure is charged to, after this failure, against koseki.deletion.max-attempts | below, at-or-above |
+| authorized | an administrator requests the resumption | t, nil |
+| idempotency-ok | the idempotency gate permits it | t, nil |
+| expired | the stored lease expiry is at or before now | t, nil |
+| token-same | the conditional write names the stored, expired token | t, nil |
+| account-pending | the account remains deletion-pending | t, nil |
+| finalization-ok | every snapshotted participant is acknowledged or recorded not-in-build, and no participant of the running build is unacknowledged | t, nil |
+| drain | the worker's drain has requested cancellation | t, nil |
+| in-call | the worker is inside a participant call | t, nil |
+
+** Guard assignments declared impossible
+
+| When | Reason |
+|-
+| in-snapshot in {nil} | the worker calls only the unsettled participants of the snapshot, so a port result never names a participant outside it |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| DEL-01 | 1166 | deletion admitted | (same) | absent | absent | KAC-07, KAC-09, or KAC-11 guards hold and no deletion operation exists for the subject. | admitting in {t} |  |
+| DEL-02 | 1167 | worker claim | (same) | pending or retry | pending, retry | the worker's claim gate is open, which it is only while the application is :running (ADR 0007); operation due (pending, or retry with next-eligible time at or before now); account deletion-pending; conditional claim succeeds. | claimable in {t} |  |
+| DEL-03 | 1168 | participant acknowledged | port result | leased | leased | lease token is current and unexpired; participant belongs to the snapshot; and the returned success is one of two kinds. Either it is acknowledged(receipt) with a receipt for this subject, or it is acknowledged-no-data: the participant's database file is absent, so there was nothing to delete and no receipt was written. Koseki accepts both. Any other success without a receipt is refused and handled as a retryable failure (DEL-04, or DEL-10 when exhausted). | lease-valid in {t}; in-snapshot in {t}; port-result in {acknowledged, no-data} | DEL-03, DEL-04, DEL-05 and DEL-10 are one event: the worker records what a participant call, or the port, answered. 'purged' and 'already-purged' are :acknowledged. |
+| DEL-04 | 1169 | retryable failure of a participant or of finalization | port result | leased | leased | lease token is current and unexpired; safe retry classification (including a call that passed its deadline, and a participant database with a pending migration, invalid history, or a storage error); the participant's failure count after this failure is below koseki.deletion.max-attempts. | lease-valid in {t}; port-result in {retryable}; count-after in {below} | A failed DEL-08 attempt is the same transition with the finalization failure count; 'any other success without a receipt' is handled as a retryable failure. Both are folded into :retryable. |
+| DEL-05 | 1170 | participant not in the running build | port result | leased | leased | lease token is current and unexpired; the participant belongs to the snapshot and is unacknowledged; the application's port answers not-in-build for it, because the running build does not contain that capability. | lease-valid in {t}; in-snapshot in {t}; unacknowledged in {t}; port-result in {not-in-build} |  |
+| DEL-06 | 1171 | resume after intervention | (same) | blocked | blocked | an administrator requests resumption of a blocked operation; the idempotency gate permits it. The request takes an Idempotency-Key. | authorized in {t}; idempotency-ok in {t} |  |
+| DEL-07 | 1172 | recover expired lease | (same) | leased | leased | the stored lease expiry is at or before now; the conditional write names the stored (expired) token; the account remains deletion-pending. The claim gate is not part of the guard (ADR 0007, "Leased work"). | expired in {t}; token-same in {t}; account-pending in {t} | The three cases (free, charged below the limit, charged at the limit) are in the rule section and not in the table: one row, three outcomes. |
+| DEL-08 | 1173 | finalize all acknowledgements | (same) | leased | leased | lease token is current and unexpired, and the finalization guard of ADR 0012 holds: every snapshotted participant is acknowledged or recorded not-in-build, and no participant that the running build contains is unacknowledged. A participant that acknowledged and was later dropped from the build stays acknowledged. A snapshot in which every participant is not-in-build, or an empty one, passes. | lease-valid in {t}; finalization-ok in {t} |  |
+| DEL-09 | 1174 | drain release | (same) | leased | leased | lease token is current and unexpired; the worker's drain has requested cancellation, which is the drain-release guard of ADR 0007 ("Drain and leased work") and follows the closing of the claim gate; the worker is not inside a participant call. | lease-valid in {t}; drain in {t}; in-call in {nil} |  |
+| DEL-10 | 1175 | retries exhausted | port result | leased | leased | lease token is current and unexpired; safe retry classification, as for DEL-04; the count that the failure is charged to (the participant's, or the finalization failure count for a failed DEL-08 attempt) is, after this failure, at or above koseki.deletion.max-attempts. | lease-valid in {t}; port-result in {retryable}; count-after in {at-or-above} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | deletion admitted | pending; leased; retry; blocked; completed | always | KAC-10: the existing operation | One creates DEL-01; the other applies KAC-10 and returns the same operation. |
+| not-applicable | deletion admitted | all | admitting in {nil} |  | the transition is applied when a deletion request or re-admission is admitted |
+| not-applicable | worker claim | all | claimable in {nil} |  | the claim selects the operations that are due, with the gate open and the account deletion-pending; the others are unchanged |
+| not-applicable | worker claim | absent; leased; blocked; completed | always |  | the claim selects operations in pending or retry only |
+| stated | port result | leased | lease-valid in {nil} | stale-lease | Its late result is then =stale-lease= |
+| stated | port result; finalize all acknowledgements; drain release | pending; retry; blocked; completed | always | stale-lease | A stale deletion lease changes no checkpoint or account state |
+| not-applicable | port result; finalize all acknowledgements; drain release; recover expired lease | absent | always |  | no operation row exists, so there is no lease |
+| stated | port result | leased | port-result in {not-in-build}; unacknowledged in {nil} | stays acknowledged | A participant that acknowledged and was later dropped from the build stays acknowledged. |
+| stated | resume after intervention | all | authorized in {nil} | forbidden | Stage 1 makes every authorization decision that needs only the principal and the request: the permission the operation requires, the kind of principal it requires (in .plans/decisions/0018-shared-behavior-libraries-and-conformance-suites.org) |
+| stated | resume after intervention | absent | authorized in {t} | operation-not-found | Lookup and visibility / In the transaction / =404 not_found= (in .plans/decisions/0018-shared-behavior-libraries-and-conformance-suites.org) |
+| stated | resume after intervention | blocked; pending; leased; retry; completed | idempotency-ok in {nil} | the stored response (replay) | Replay: the idempotency rule applies |
+| stated | resume after intervention | pending; leased; retry; completed | idempotency-ok in {t} | operation-not-blocked | An operation that is not blocked returns =operation-not-blocked= with no write. |
+| not-applicable | recover expired lease | pending; retry; blocked; completed | always |  | only a leased operation has a lease to expire |
+| not-applicable | recover expired lease | leased | expired in {nil} OR token-same in {nil} OR account-pending in {nil} |  | recovery selects expired leases of deletion-pending accounts and is conditional on the token it read; otherwise the row is unchanged |
+| stated | finalize all acknowledgements | leased | lease-valid in {nil} | stale-lease | A stale deletion lease changes no checkpoint or account state |
+| stated | finalize all acknowledgements | leased | finalization-ok in {nil} | deletion remains pending | DEL-08 fails closed; deletion remains pending. |
+| stated | drain release | leased | lease-valid in {nil} | stale-lease | or it is =stale-lease= and DEL-07 recovers after restart |
+| stated | drain release | leased | drain in {nil} | no release | DEL-09 applies only in drain. |
+| stated | drain release | leased | in-call in {t} | released after the call returns | When it returns, the worker records its result (DEL-03, DEL-04, or DEL-10) and then releases. |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | deletion admitted | partly-not-applicable | DEL-01 | declared not applicable the transition is applied when a deletion request or re-admission is admitted: admitting=nil |
+| absent | worker claim | not-applicable |  | declared not applicable the claim selects operations in pending or retry only: claimable=t. declared not applicable the claim selects the operations that are due, with the gate open and the account deletion-pending; the others are unchanged, the claim selects operations in pending or retry only: claimable=nil |
+| pending | worker claim | partly-not-applicable | DEL-02 | declared not applicable the claim selects the operations that are due, with the gate open and the account deletion-pending; the others are unchanged: claimable=nil |
+| leased | worker claim | not-applicable |  | declared not applicable the claim selects operations in pending or retry only: claimable=t. declared not applicable the claim selects the operations that are due, with the gate open and the account deletion-pending; the others are unchanged, the claim selects operations in pending or retry only: claimable=nil |
+| retry | worker claim | partly-not-applicable | DEL-02 | declared not applicable the claim selects the operations that are due, with the gate open and the account deletion-pending; the others are unchanged: claimable=nil |
+| blocked | worker claim | not-applicable |  | declared not applicable the claim selects operations in pending or retry only: claimable=t. declared not applicable the claim selects the operations that are due, with the gate open and the account deletion-pending; the others are unchanged, the claim selects operations in pending or retry only: claimable=nil |
+| completed | worker claim | not-applicable |  | declared not applicable the claim selects operations in pending or retry only: claimable=t. declared not applicable the claim selects the operations that are due, with the gate open and the account deletion-pending; the others are unchanged, the claim selects operations in pending or retry only: claimable=nil |
+| absent | port result | not-applicable |  | declared not applicable no operation row exists, so there is no lease: always |
+| absent | recover expired lease | not-applicable |  | declared not applicable no operation row exists, so there is no lease: always |
+| pending | recover expired lease | not-applicable |  | declared not applicable only a leased operation has a lease to expire: always |
+| leased | recover expired lease | partly-not-applicable | DEL-07 | declared not applicable recovery selects expired leases of deletion-pending accounts and is conditional on the token it read; otherwise the row is unchanged: account-pending=nil / token-same=nil / expired=nil |
+| retry | recover expired lease | not-applicable |  | declared not applicable only a leased operation has a lease to expire: always |
+| blocked | recover expired lease | not-applicable |  | declared not applicable only a leased operation has a lease to expire: always |
+| completed | recover expired lease | not-applicable |  | declared not applicable only a leased operation has a lease to expire: always |
+| absent | finalize all acknowledgements | not-applicable |  | declared not applicable no operation row exists, so there is no lease: always |
+| absent | drain release | not-applicable |  | declared not applicable no operation row exists, so there is no lease: always |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| leased | port result | two stated answers stale-lease, stays acknowledged: lease-valid=nil, port-result=not-in-build, unacknowledged=nil |
+| pending | resume after intervention | two stated answers forbidden, operation-not-blocked: authorized=nil, idempotency-ok=t. two stated answers forbidden, the stored response (replay): authorized=nil, idempotency-ok=nil |
+| leased | resume after intervention | two stated answers forbidden, operation-not-blocked: authorized=nil, idempotency-ok=t. two stated answers forbidden, the stored response (replay): authorized=nil, idempotency-ok=nil |
+| retry | resume after intervention | two stated answers forbidden, operation-not-blocked: authorized=nil, idempotency-ok=t. two stated answers forbidden, the stored response (replay): authorized=nil, idempotency-ok=nil |
+| blocked | resume after intervention | two stated answers forbidden, the stored response (replay): authorized=nil, idempotency-ok=nil |
+| completed | resume after intervention | two stated answers forbidden, operation-not-blocked: authorized=nil, idempotency-ok=t. two stated answers forbidden, the stored response (replay): authorized=nil, idempotency-ok=nil |
+| leased | finalize all acknowledgements | two stated answers stale-lease, deletion remains pending: lease-valid=nil, finalization-ok=nil |
+| leased | drain release | two stated answers no release, released after the call returns: lease-valid=t, drain=nil, in-call=t. two stated answers stale-lease, released after the call returns: lease-valid=nil, drain=t, in-call=t. two stated answers stale-lease, no release, released after the call returns: lease-valid=nil, drain=nil, in-call=t. two stated answers stale-lease, no release: lease-valid=nil, drain=nil, in-call=nil |
+
+** All pairs
+
+| Event | absent | pending | leased | retry | blocked | completed |
+|-
+| deletion admitted | partly-not-applicable DEL-01 | stated | stated | stated | stated | stated |
+| worker claim | not-applicable | partly-not-applicable DEL-02 | not-applicable | partly-not-applicable DEL-02 | not-applicable | not-applicable |
+| port result | not-applicable | stated | exactly-one DEL-03, DEL-04, DEL-05, DEL-10 | stated | stated | stated |
+| resume after intervention | stated | stated | stated | stated | exactly-one DEL-06 | stated |
+| recover expired lease | not-applicable | not-applicable | partly-not-applicable DEL-07 | not-applicable | not-applicable | not-applicable |
+| finalize all acknowledgements | not-applicable | stated | exactly-one DEL-08 | stated | stated | stated |
+| drain release | not-applicable | stated | exactly-one DEL-09 | stated | stated | stated |
+
+* koseki/audit
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Audit event machine" at line 1510
+- States (2): absent, present
+- Events (2): append event; retention purge
+- Rows: 2 live
+- Pairs (4): partly-not-applicable 2, not-applicable 2
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| appending | a transition that names an audit event is committing | t, nil |
+| past-retention | the maintenance worker runs and the event's timestamp is older than koseki.audit.retention-days | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| AUD-01 | 1512 | append event | (same) | absent | absent | a transition above that names an audit event is committing. | appending in {t} |  |
+| AUD-02 | 1513 | retention purge | (same) | present | present | the Koseki maintenance worker runs; the event's timestamp is older than koseki.audit.retention-days before now. | past-retention in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | append event | present | always |  | an append inserts a new event, which is absent before it |
+| not-applicable | append event | all | appending in {nil} |  | an event is appended by the transitions that name one |
+| not-applicable | retention purge | absent | always |  | the purge deletes an event that exists |
+| not-applicable | retention purge | all | past-retention in {nil} |  | the purge selects events older than the retention period |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | append event | partly-not-applicable | AUD-01 | declared not applicable an event is appended by the transitions that name one: appending=nil |
+| present | append event | not-applicable |  | declared not applicable an append inserts a new event, which is absent before it: appending=t. declared not applicable an append inserts a new event, which is absent before it, an event is appended by the transitions that name one: appending=nil |
+| absent | retention purge | not-applicable |  | declared not applicable the purge deletes an event that exists: past-retention=t. declared not applicable the purge deletes an event that exists, the purge selects events older than the retention period: past-retention=nil |
+| present | retention purge | partly-not-applicable | AUD-02 | declared not applicable the purge selects events older than the retention period: past-retention=nil |
+
+** All pairs
+
+| Event | absent | present |
+|-
+| append event | partly-not-applicable AUD-01 | not-applicable |
+| retention purge | not-applicable | partly-not-applicable AUD-02 |
+
+* koseki/idempotency
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Idempotency record machine" at line 1537
+- States (1): present
+- Events (1): purge expired records
+- Rows: 1 live
+- Pairs (1): partly-not-applicable 1
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| record-expired | the record was stored 24 hours or more before now | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| IDM-01 | 1539 | purge expired records | (same) | present and expired (ADR 0003) | present | the Koseki maintenance worker runs; the record is expired (ADR 0003: stored 24 hours or more before now). | record-expired in {t} | 'the Koseki maintenance worker runs' is the selector, not a clause. |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | all | all | record-expired in {nil} |  | the maintenance pass selects expired records only |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| present | purge expired records | partly-not-applicable | IDM-01 | declared not applicable the maintenance pass selects expired records only: record-expired=nil |
+
+** All pairs
+
+| Event | present |
+|-
+| purge expired records | partly-not-applicable IDM-01 |
+
+* koseki/reconciliation
+
+- File: =.plans/characterization/koseki-account-state-model.org=
+- Tables: "Tombstone authority and reconciliation" at line 1405
+- States (1): *
+- Events (1): reconcile a participant database
+- Rows: 5 live
+- Pairs (1): partly-not-applicable 1
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| receipt | a receipt for the subject exists in this participant database | t, nil |
+| subject | the subject as Koseki knows it | live, pending, deleted, unknown |
+| acknowledged | a deletion-pending operation records this participant as acknowledged | t, nil |
+| data | this participant database holds data rows for the subject | t, nil |
+
+** Guard assignments declared impossible
+
+| When | Reason |
+|-
+| receipt in {t}; data in {t} | the fence: a participant writes no row for a subject that has a receipt, and holds at most one receipt per subject, so a receipt and data rows for one subject cannot coexist |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| REC-01 | 1407 | A receipt whose subject is active or disabled in Koseki | reconcile a participant database | * | * |  | receipt in {t}; subject in {live} | 'live' is active or disabled. The Finding cells are read as conditions on (receipt, subject, acknowledged, data); the five rows are one event. |
+| REC-02 | 1408 | A receipt whose subject Koseki has no account in any state and no tombstone for | reconcile a participant database | * | * |  | receipt in {t}; subject in {unknown} | 'unknown' is no account in any state and no tombstone. |
+| REC-03 | 1409 | A Koseki tombstone with no receipt in this participant database | reconcile a participant database | * | * |  | receipt in {nil}; subject in {deleted} | 'deleted' is a Koseki tombstone. |
+| REC-04 | 1410 | A deletion-pending operation that records this participant as acknowledged, with no receipt for the subject in its database | reconcile a participant database | * | * |  | receipt in {nil}; subject in {pending}; acknowledged in {t} |  |
+| REC-05 | 1411 | Data rows in this participant database for a subject that Koseki has no account in any state and no tombstone for | reconcile a participant database | * | * |  | data in {t}; subject in {unknown} | The Finding does not mention a receipt. The model orders the steps: 'REC-05 runs last, so it counts only subjects that no earlier step dealt with'. |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | all | all | receipt in {t}; subject in {pending, deleted} | no action | A receipt whose subject is =deletion-pending= or =deleted= in Koseki needs no action. |
+| stated | all | all | receipt in {nil}; subject in {pending}; acknowledged in {nil} | no action | A deletion-pending operation with an unacknowledged participant needs none either: the deletion worker calls that participant. |
+| not-applicable | all | all | receipt in {nil}; subject in {live} |  | a live account without a receipt is consistent: there is no finding to act on |
+| not-applicable | all | all | receipt in {nil}; subject in {unknown}; data in {nil} |  | a subject Koseki does not know, with no receipt and no data in this database, is nothing to find |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| * | reconcile a participant database | partly-not-applicable | REC-01, REC-02, REC-03, REC-04, REC-05 | declared not applicable a live account without a receipt is consistent: there is no finding to act on: subject=live, data=t / receipt=nil, subject=live. declared not applicable a subject Koseki does not know, with no receipt and no data in this database, is nothing to find: receipt=nil, subject=unknown, data=nil |
+
+** All pairs
+
+| Event | * |
+|-
+| reconcile a participant database | partly-not-applicable REC-01, REC-02, REC-03, REC-04, REC-05 |
+

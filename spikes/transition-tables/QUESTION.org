@@ -1,0 +1,34 @@
+#+title: Spike 2: transition-table checker
+
+* Question
+
+Are the transition tables complete and unambiguous, as the models claim?
+
+This is spike 2 of =.plans/spike-plan.org=. Its time box is 3 days.
+
+* Plan text that depends on the answer
+
+| Source | Plan text |
+|--------+-----------|
+| Akaibu | =.plans/characterization/akaibu-bookmark-state-model.org=, its four transition tables |
+| Koseki | =.plans/characterization/koseki-account-state-model.org=, its transition inventories and rule sections |
+| Shimbun | =.plans/characterization/shimbun-feed-state-model.org=, its eight transition tables |
+| Tenki | =.plans/characterization/tenki-weather-state-model.org=, its transition tables |
+| Lifecycle | ADR 0007, "Application transitions" and "Service transitions" |
+| Layer 0 | =.plans/state-machine-verification.org=, "Layer 0: model and traceability lint" and its inventory snapshot |
+
+* Done when
+
+The checker runs on all five sources and its report is filed. Every hole it
+finds goes to the failure ledger, not straight into the models.
+
+* How it is run
+
+#+begin_example
+scripts/guix-env make spike NAME=transition-tables
+scripts/guix-env sh -c 'SOURCE=akaibu make spike NAME=transition-tables'
+#+end_example
+
+The first writes =out/<source>.org= for each source and =out/summary.org=.
+The second checks one source. =DECLARING.org= says what the checker reads
+from the tables and what the files in =sources/= add.

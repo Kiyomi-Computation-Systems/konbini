@@ -1,0 +1,212 @@
+#+title: Transition-table check: lifecycle
+
+Written by =make spike NAME=transition-tables=. Do not edit.
+
+Pairs by status over 2 machines: exactly-one 49, one-row 0, stated 152, partly-not-applicable 10, not-applicable 0, hole 5, ambiguous 0, conflict 0, undecided 0.
+
+* lifecycle/application
+
+- File: =.plans/decisions/0007-service-lifecycle-worker-supervision-and-health.org=
+- Tables: "Application transitions" at line 191
+- States (9): :new, :constructed, :preflighting, :starting, :running, :draining, :stopping, :failed, :stopped
+- Events (13): serve starts; Construction completes; Preflight completes; Startup completes; Failure; Startup deadline passes; Cleanup begins; Signal or stop; Terminal failure; Admitted requests finish, or the request-drain budget passes; Every resource is released; Shutdown deadline passes; Worker terminal condition
+- Rows: 19 live
+- Pairs (117): exactly-one 29, stated 84, partly-not-applicable 4
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| startup-prerequisites | configuration is valid, the activation plan is selected, the database locks are taken, and the dependency graph and mounts are valid | t, nil |
+| all-constructed | every enabled service is :constructed | t, nil |
+| all-preflight-passed | every preflight passed | t, nil |
+| startup-ready | every readiness-critical component is ready and the listener is bound | t, nil |
+| coordinator-error | the lifecycle coordinator reported an error | t, nil |
+| critical-worker-terminal | a readiness-critical worker (of a service that has already started) exhausted its restart budget, or stayed stalled for application.worker.cancel-wait-ms after cancellation was requested | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| APP-01 | 193 | serve starts | (same) | :new | :new | Configuration is valid, the activation plan is selected, the database locks are taken, and the dependency graph and mounts are valid (startup steps 1 and 2) | startup-prerequisites in {t} |  |
+| APP-02 | 194 | Construction completes | (same) | :constructed | :constructed | Every enabled service is :constructed | all-constructed in {t} |  |
+| APP-03 | 195 | Preflight completes | (same) | :preflighting | :preflighting | Every preflight passed | all-preflight-passed in {t} |  |
+| APP-04 | 196 | Startup completes | (same) | :starting | :starting | Every readiness-critical component is ready and the listener bound | startup-ready in {t} |  |
+| APP-05 | 197 | Failure | (same) | :new, :constructed, :preflighting, :starting | :new, :constructed, :preflighting, :starting | none | always |  |
+| APP-06 | 198 | Startup deadline passes | (same) | :new, :constructed, :preflighting, :starting | :new, :constructed, :preflighting, :starting | none | always |  |
+| APP-07 | 199 | Cleanup begins | (same) | :failed | :failed | none | always |  |
+| APP-08 | 200 | Signal or stop | (same) | :new, :constructed, :preflighting, :starting | :new, :constructed, :preflighting, :starting | none | always |  |
+| APP-09 | 201 | Signal or stop | (same) | :running | :running | none | always |  |
+| APP-10 | 202 | Terminal failure | (same) | :running | :running | The lifecycle coordinator reported an error; or a readiness-critical worker exhausted its restart budget; or a readiness-critical worker stayed stalled for application.worker.cancel-wait-ms after its cancellation was requested, which counts as an exhausted budget | coordinator-error in {t} OR critical-worker-terminal in {t} | Three clauses: a coordinator error, an exhausted budget, a stall past the cancellation wait that counts as one. The last two share the atom critical-worker-terminal, as the ADR says the stall 'counts as an exhausted budget'. |
+| APP-11 | 203 | Admitted requests finish, or the request-drain budget passes | (same) | :draining | :draining | none | always |  |
+| APP-12 | 204 | Failure | (same) | :draining, :stopping | :draining, :stopping | none | always |  |
+| APP-13 | 205 | Signal or stop | (same) | :failed, :draining, :stopping | :failed, :draining, :stopping | none | always |  |
+| APP-14 | 206 | Every resource is released | (same) | :stopping | :stopping | none | always |  |
+| APP-15 | 207 | Shutdown deadline passes | (same) | :draining, :stopping | :draining, :stopping | none | always |  |
+| APP-16 | 208 | Signal or stop | (same) | :stopped | :stopped | none | always |  |
+| APP-17 | 209 | Worker terminal condition | (same) | :starting | :starting | A readiness-critical worker of a service that has already started exhausted its restart budget, or stayed stalled for application.worker.cancel-wait-ms after its cancellation was requested | critical-worker-terminal in {t} |  |
+| APP-18 | 210 | Worker terminal condition | (same) | :draining, :stopping | :draining, :stopping | As APP-17 | critical-worker-terminal in {t} |  |
+| APP-19 | 211 | Worker terminal condition | (same) | :stopped | :stopped | As APP-17 | critical-worker-terminal in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | Construction completes | :constructed | all-constructed in {nil} |  | the event is the completion of construction; with a service not yet constructed it has not occurred |
+| not-applicable | Preflight completes | :preflighting | all-preflight-passed in {nil} |  | the event is the completion of preflight; a failed preflight is the Failure event |
+| not-applicable | Startup completes | :starting | startup-ready in {nil} |  | the event is the completion of startup; with a component not ready it has not occurred |
+| not-applicable | Terminal failure | :running | coordinator-error in {nil}; critical-worker-terminal in {nil} |  | the event is named by its guard; with neither condition there is no terminal failure |
+| stated | serve starts | :new | startup-prerequisites in {nil} | Failure (APP-05) | If any is held, startup fails with the safe reason =database_lock_held= (APP-05) |
+| stated | Failure | :running | always | APP-10, under its event name Terminal failure | The lifecycle coordinator reported an =error= |
+| stated | serve starts | :constructed; :preflighting; :starting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Construction completes | :new; :preflighting; :starting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Preflight completes | :new; :constructed; :starting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Startup completes | :new; :constructed; :preflighting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Terminal failure | :new; :constructed; :preflighting; :starting; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Admitted requests finish, or the request-drain budget passes | :new; :constructed; :preflighting; :starting; :running; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Cleanup begins | :new; :constructed; :preflighting; :starting; :running; :draining; :stopping; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Every resource is released | :new; :constructed; :preflighting; :starting; :running; :draining; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Shutdown deadline passes | :new; :constructed; :preflighting; :starting; :running; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Startup deadline passes | :running; :draining; :stopping; :failed; :stopped | always | the startup deadline no longer applies | The startup deadline no longer applies once the application has left =:starting=. |
+| stated | Failure | :failed; :stopped | always | a failure cannot occur | A failure cannot occur in =:failed= or =:stopped=, because no lifecycle step runs there. |
+| stated | Worker terminal condition | all | critical-worker-terminal in {nil} | not an application event; only the service's health observation changes | A terminal condition of a noncritical worker is not an application event in any state: only its service's health observation changes |
+| stated | Worker terminal condition | :new; :constructed; :preflighting | always | no row needed: no worker exists | A worker terminal condition needs no row for =:new=, =:constructed=, or =:preflighting=, where no worker exists |
+| stated | Worker terminal condition | :running | critical-worker-terminal in {t} | APP-10 | in =:running= it is APP-10 |
+| stated | Worker terminal condition | :failed | critical-worker-terminal in {t} | failed is left at once by APP-07; the condition is observed in stopping (APP-18) | =:failed= is left at once by APP-07, so the condition is observed in =:stopping= (APP-18) |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| :constructed | Construction completes | partly-not-applicable | APP-02 | declared not applicable the event is the completion of construction; with a service not yet constructed it has not occurred: all-constructed=nil |
+| :preflighting | Preflight completes | partly-not-applicable | APP-03 | declared not applicable the event is the completion of preflight; a failed preflight is the Failure event: all-preflight-passed=nil |
+| :starting | Startup completes | partly-not-applicable | APP-04 | declared not applicable the event is the completion of startup; with a component not ready it has not occurred: startup-ready=nil |
+| :running | Terminal failure | partly-not-applicable | APP-10 | declared not applicable the event is named by its guard; with neither condition there is no terminal failure: coordinator-error=nil, critical-worker-terminal=nil |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| :new | Worker terminal condition | two stated answers not an application event; only the service's health observation changes, no row needed: no worker exists: critical-worker-terminal=nil |
+| :constructed | Worker terminal condition | two stated answers not an application event; only the service's health observation changes, no row needed: no worker exists: critical-worker-terminal=nil |
+| :preflighting | Worker terminal condition | two stated answers not an application event; only the service's health observation changes, no row needed: no worker exists: critical-worker-terminal=nil |
+
+** All pairs
+
+| Event | :new | :constructed | :preflighting | :starting | :running | :draining | :stopping | :failed | :stopped |
+|-
+| serve starts | exactly-one APP-01 | stated | stated | stated | stated | stated | stated | stated | stated |
+| Construction completes | stated | partly-not-applicable APP-02 | stated | stated | stated | stated | stated | stated | stated |
+| Preflight completes | stated | stated | partly-not-applicable APP-03 | stated | stated | stated | stated | stated | stated |
+| Startup completes | stated | stated | stated | partly-not-applicable APP-04 | stated | stated | stated | stated | stated |
+| Failure | exactly-one APP-05 | exactly-one APP-05 | exactly-one APP-05 | exactly-one APP-05 | stated | exactly-one APP-12 | exactly-one APP-12 | stated | stated |
+| Startup deadline passes | exactly-one APP-06 | exactly-one APP-06 | exactly-one APP-06 | exactly-one APP-06 | stated | stated | stated | stated | stated |
+| Cleanup begins | stated | stated | stated | stated | stated | stated | stated | exactly-one APP-07 | stated |
+| Signal or stop | exactly-one APP-08 | exactly-one APP-08 | exactly-one APP-08 | exactly-one APP-08 | exactly-one APP-09 | exactly-one APP-13 | exactly-one APP-13 | exactly-one APP-13 | exactly-one APP-16 |
+| Terminal failure | stated | stated | stated | stated | partly-not-applicable APP-10 | stated | stated | stated | stated |
+| Admitted requests finish, or the request-drain budget passes | stated | stated | stated | stated | stated | exactly-one APP-11 | stated | stated | stated |
+| Every resource is released | stated | stated | stated | stated | stated | stated | exactly-one APP-14 | stated | stated |
+| Shutdown deadline passes | stated | stated | stated | stated | stated | exactly-one APP-15 | exactly-one APP-15 | stated | stated |
+| Worker terminal condition | stated | stated | stated | exactly-one APP-17 | stated | exactly-one APP-18 | exactly-one APP-18 | stated | exactly-one APP-19 |
+
+* lifecycle/service
+
+- File: =.plans/decisions/0007-service-lifecycle-worker-supervision-and-health.org=
+- Tables: "Service transitions" at line 239
+- States (9): :new, :constructed, :preflighting, :starting, :running, :draining, :stopping, :failed, :stopped
+- Events (11): make-service; preflight-service; Preflight passes; start-service; Start completes; Failure; Deadline passes, or the shutdown request is observed; drain-service; stop-service; Every owned resource is released; Stop deadline passes
+- Rows: 19 live
+- Pairs (99): exactly-one 20, stated 68, partly-not-applicable 6, hole 5
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| config-valid | validated configuration and explicit dependencies | t, nil |
+| preflight-ok | every check passed and the bootstrap resource is closed | t, nil |
+| preflight-recorded | 'preflight passed' is recorded | t, nil |
+| initial-reports-ok | every readiness-critical worker reported healthy idle or running | t, nil |
+| failure | what the reported failure is: an error from a check, acquisition, drain or release step; a worker crash, stall, exhausted budget or stall past the cancellation wait; a safe failure observation as a readiness-critical worker's initial report; a failed local readiness check | step-error, release-error, worker, initial-report, readiness-check |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| SVC-01 | 241 | make-service | (same) | :new | :new | Validated configuration and explicit dependencies | config-valid in {t} |  |
+| SVC-02 | 242 | preflight-service | (same) | :constructed | :constructed | none | always |  |
+| SVC-03 | 243 | Preflight passes | (same) | :preflighting | :preflighting | Every check passed and the bootstrap resource is closed | preflight-ok in {t} |  |
+| SVC-04 | 244 | start-service | (same) | :preflighting | :preflighting | preflight passed is recorded | preflight-recorded in {t} |  |
+| SVC-05 | 245 | Start completes | (same) | :starting | :starting | Every readiness-critical worker reported healthy idle or running | initial-reports-ok in {t} |  |
+| SVC-06 | 246 | Failure | (same) | :preflighting, :starting | :preflighting, :starting | A check or acquisition reported an error, or a readiness-critical worker's initial report is a safe failure observation | failure in {step-error, initial-report} | 'A check or acquisition reported an error' is failure=error; the worker's initial-report failure is failure=initial-report. |
+| SVC-07 | 247 | Deadline passes, or the shutdown request is observed | (same) | :preflighting, :starting | :preflighting, :starting | none | always |  |
+| SVC-08 | 248 | Failure | (same) | :running | :running | A worker crashed, stalled, exhausted its restart budget, or stayed stalled past the cancellation wait, or a local readiness check failed | failure in {worker, readiness-check} |  |
+| SVC-09 | 249 | drain-service | (same) | :running | :running | none | always |  |
+| SVC-10 | 250 | drain-service | (same) | :constructed, :preflighting, :failed, :draining, :stopping, :stopped | :constructed, :preflighting, :failed, :draining, :stopping, :stopped | none | always |  |
+| SVC-11 | 251 | stop-service | (same) | :running, :draining | :running, :draining | none | always |  |
+| SVC-12 | 252 | stop-service | (same) | :constructed, :preflighting, :failed | :constructed, :preflighting, :failed | none | always |  |
+| SVC-13 | 253 | stop-service | (same) | :starting | :starting | none | always |  |
+| SVC-14 | 254 | Failure | (same) | :draining, :stopping | :draining, :stopping | A drain or release step reported an error | failure in {release-error} | 'A drain or release step reported an error' shares failure=error with the check and acquisition errors of SVC-06. |
+| SVC-15 | 255 | Every owned resource is released | (same) | :stopping | :stopping | none | always |  |
+| SVC-16 | 256 | Stop deadline passes | (same) | :stopping | :stopping | none | always |  |
+| SVC-17 | 257 | stop-service | (same) | :stopping, :stopped | :stopping, :stopped | none | always |  |
+| SVC-18 | 258 | Failure | (same) | :starting | :starting | A worker that the start has already started crashed, stalled, exhausted its restart budget, or stayed stalled past the cancellation wait, and the event is not the initial report of a readiness-critical worker (that is SVC-06) | failure in {worker} | 'The event is not the initial report of a readiness-critical worker' is failure other than initial-report, which the single failure atom gives. |
+| SVC-19 | 259 | Failure | (same) | :draining, :stopping, :failed, :stopped | :draining, :stopping, :failed, :stopped | A worker whose thread has not yet exited crashed, stalled, exhausted its restart budget, or stayed stalled past the cancellation wait | failure in {worker} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | Preflight passes | :preflighting | preflight-ok in {nil} |  | the event is the passing of preflight; a failed check is the Failure event |
+| not-applicable | Start completes | :starting | initial-reports-ok in {nil} |  | the event is the completion of start; with initial reports outstanding it has not occurred |
+| stated | make-service | :constructed; :preflighting; :starting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | preflight-service | :new; :preflighting; :starting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Preflight passes | :new; :constructed; :starting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | start-service | :new; :constructed; :starting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Start completes | :new; :constructed; :preflighting; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Failure | :new; :constructed | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Deadline passes, or the shutdown request is observed | :new; :constructed; :running; :draining; :stopping; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Every owned resource is released | :new; :constructed; :preflighting; :starting; :running; :draining; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | Stop deadline passes | :new; :constructed; :preflighting; :starting; :running; :draining; :failed; :stopped | always | invalid-lifecycle-transition, state unchanged | an event in a state not listed for it is a programming error and signals the typed condition =invalid-lifecycle-transition= without changing state |
+| stated | drain-service | :new | always | invalid-lifecycle-transition: no service value exists | It does not list =:new= either, because no service value exists there. |
+| stated | drain-service | :starting | always | invalid-lifecycle-transition | a =drain-service= call in =:starting= signals =invalid-lifecycle-transition= |
+| stated | stop-service | :new | always | no row: no service value exists to stop | a service in =:new= has no service value yet, so there is nothing to call =stop-service= on. |
+| stated | Failure | :preflighting | failure in {worker} | no row: no worker exists | In =:new=, =:constructed=, and =:preflighting= no worker exists. |
+| stated | Failure | :preflighting; :starting; :draining; :stopping; :failed; :stopped | failure in {readiness-check} | no row: a failed check is an event only in SVC-08 | so a failed check is an event only in SVC-08 |
+| stated | Failure | :failed; :stopped | failure in {step-error, release-error} | no row: the event comes only from a worker thread still exiting | In =:failed= and =:stopped= the event comes only from a thread that is still exiting, or that outlived an incomplete stop (SVC-16). |
+| not-applicable | Failure | :draining; :stopping | failure in {step-error} |  | checks and acquisitions are steps of preflight and start (SVC-02, SVC-04); none runs while a service drains or stops |
+| not-applicable | Failure | :running; :draining; :stopping; :failed; :stopped | failure in {initial-report} |  | an initial report is made while the start waits for it, in :starting (SVC-06, SVC-18) |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| :new | make-service | hole | SVC-01 | no row matches: config-valid=nil |
+| :preflighting | Preflight passes | partly-not-applicable | SVC-03 | declared not applicable the event is the passing of preflight; a failed check is the Failure event: preflight-ok=nil |
+| :preflighting | start-service | hole | SVC-04 | no row matches: preflight-recorded=nil |
+| :starting | Start completes | partly-not-applicable | SVC-05 | declared not applicable the event is the completion of start; with initial reports outstanding it has not occurred: initial-reports-ok=nil |
+| :preflighting | Failure | hole | SVC-06 | no row matches: failure=release-error |
+| :starting | Failure | hole | SVC-06, SVC-18 | no row matches: failure=release-error |
+| :running | Failure | hole | SVC-08 | no row matches: failure=step-error / failure=release-error. declared not applicable an initial report is made while the start waits for it, in :starting (SVC-06, SVC-18): failure=initial-report |
+| :draining | Failure | partly-not-applicable | SVC-14, SVC-19 | declared not applicable checks and acquisitions are steps of preflight and start (SVC-02, SVC-04); none runs while a service drains or stops: failure=step-error. declared not applicable an initial report is made while the start waits for it, in :starting (SVC-06, SVC-18): failure=initial-report |
+| :stopping | Failure | partly-not-applicable | SVC-14, SVC-19 | declared not applicable checks and acquisitions are steps of preflight and start (SVC-02, SVC-04); none runs while a service drains or stops: failure=step-error. declared not applicable an initial report is made while the start waits for it, in :starting (SVC-06, SVC-18): failure=initial-report |
+| :failed | Failure | partly-not-applicable | SVC-19 | declared not applicable an initial report is made while the start waits for it, in :starting (SVC-06, SVC-18): failure=initial-report |
+| :stopped | Failure | partly-not-applicable | SVC-19 | declared not applicable an initial report is made while the start waits for it, in :starting (SVC-06, SVC-18): failure=initial-report |
+
+** All pairs
+
+| Event | :new | :constructed | :preflighting | :starting | :running | :draining | :stopping | :failed | :stopped |
+|-
+| make-service | hole SVC-01 | stated | stated | stated | stated | stated | stated | stated | stated |
+| preflight-service | stated | exactly-one SVC-02 | stated | stated | stated | stated | stated | stated | stated |
+| Preflight passes | stated | stated | partly-not-applicable SVC-03 | stated | stated | stated | stated | stated | stated |
+| start-service | stated | stated | hole SVC-04 | stated | stated | stated | stated | stated | stated |
+| Start completes | stated | stated | stated | partly-not-applicable SVC-05 | stated | stated | stated | stated | stated |
+| Failure | stated | stated | hole SVC-06 | hole SVC-06, SVC-18 | hole SVC-08 | partly-not-applicable SVC-14, SVC-19 | partly-not-applicable SVC-14, SVC-19 | partly-not-applicable SVC-19 | partly-not-applicable SVC-19 |
+| Deadline passes, or the shutdown request is observed | stated | stated | exactly-one SVC-07 | exactly-one SVC-07 | stated | stated | stated | stated | stated |
+| drain-service | stated | exactly-one SVC-10 | exactly-one SVC-10 | stated | exactly-one SVC-09 | exactly-one SVC-10 | exactly-one SVC-10 | exactly-one SVC-10 | exactly-one SVC-10 |
+| stop-service | stated | exactly-one SVC-12 | exactly-one SVC-12 | exactly-one SVC-13 | exactly-one SVC-11 | exactly-one SVC-11 | exactly-one SVC-17 | exactly-one SVC-12 | exactly-one SVC-17 |
+| Every owned resource is released | stated | stated | stated | stated | stated | stated | exactly-one SVC-15 | stated | stated |
+| Stop deadline passes | stated | stated | stated | stated | stated | stated | exactly-one SVC-16 | stated | stated |
+

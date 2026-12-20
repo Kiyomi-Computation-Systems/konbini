@@ -1,0 +1,145 @@
+#+title: What the checker reads and what a source file declares
+
+* What is read from the tables
+
+The checker reads the org files themselves. For every row of a transition
+table it takes the ID, the event cell, the Source cell, the Guard cell and
+the rest of the row from the file. Where a model states guards under a
+heading per transition (=*** KAC-01: provision subject=, then =- Guard:=),
+the guard text comes from that bullet. Nothing in =sources/= can change
+these.
+
+* What a source file adds
+
+The tables are prose. A file in =sources/= says, for one source, how to read
+them: which tables make a machine, what its states are, which rows are the
+same event, and what each guard means as a formula. These are judgements.
+The report prints every one of them beside the text it was made from, so
+that a reader can check them.
+
+One =define-machine= form declares one machine. Nothing in it is evaluated.
+=sources/akaibu.lisp= is the worked example.
+
+#+begin_src lisp
+(define-machine "akaibu/refresh"          ; "<source>/<machine>"
+  :file ".plans/characterization/akaibu-bookmark-state-model.org"
+  :tables ("Refresh transition table")    ; heading text over each ID table
+  :series ("MR")                          ; ID prefixes the machine defines
+  :states ("absent" "pending" ...)
+  :aliases (("any state" "pending" ...))  ; a Source phrase and the states it means
+  :terminal ("completed" ...)             ; states the model calls terminal
+  :terminal-exits ("MR-10" "MR-11")       ; rows the model lets leave them
+  :retired ("MO-05")                      ; withdrawn IDs: not read as rows
+  :atoms ((token-ok "the completing token is current and unexpired")
+          (completion "what the worker reports" :success :retryable :terminal))
+  :never ((:when ((file-present nil) (receipt t)) :why "..."))
+  :rows (("MR-04" :event "complete-metadata-refresh"
+                  :when ((token-ok t) (completion :retryable) (attempt :below))
+                  :note "...")
+         ...)
+  :otherwise ((:events ("complete-metadata-refresh") :states ("leased")
+               :when ((token-ok nil)) :kind :stated :outcome "stale-lease"
+               :cite "the late completion returns =stale-lease= and has no effect")
+              ...))
+#+end_src
+
+** States
+
+Take them from the model: its machine overview, its diagram and the Source
+and Target cells. Use the model's words. Add =absent= when a row has it as a
+source. A table with no Source column is a machine with the one state ="*"=.
+
+A Source cell is split on commas and "or". Each part must be a state or an
+alias. An alias gives a phrase such as "any state" its states. Where the
+cell cannot be split that way, give the row =:source ("a" "b")=.
+
+** Events
+
+A row's event is its event cell, with the === marks removed. Give a row
+=:event "name"= only to say that several rows are one event with different
+guards, for example the three rows for an expired lease. Two rows are
+compared only when they have the same event and share a source state, so a
+wrong merge invents an overlap and a missed merge hides one. Say why in
+=:note= when the model does not make it plain.
+
+** Atoms and guards
+
+An atom is one fact a guard tests. =(name "meaning")= is true or false;
+=(name "meaning" :a :b :c)= has the listed values. A row's =:when= is a
+conjunction of literals, =(atom value...)=, meaning the atom has one of the
+values. =(:or (literal...) (literal...))= is a disjunction of conjunctions.
+=:when ()= is a row with no guard. =:when :undecided= says the guard is not
+encoded.
+
+- Encode what the guard says, clause by clause. Do not add a condition the
+  row does not state. Where a sentence above the table gives a guard to every
+  row, encode it and say so in =:note=.
+- Clauses that are never told apart may share one atom. Keep apart the
+  clauses on which two rows of one event differ, and the clauses for which
+  the model states a refusal.
+- Use one atom for one fact across the rows of a machine. Two rows that
+  split on "attempt below the limit" and "at or above the limit" use one
+  atom with two values, not two atoms.
+- Use =:undecided= when the guard cannot be encoded honestly. The report
+  then says the pair is undecided, which is a result.
+
+=:never= lists guard assignments that cannot occur whatever the model says,
+for example a receipt in a database file that does not exist. Each needs
+=:why=. Do not use it for an assignment that is only unlikely.
+
+** Otherwise
+
+For a pair of state and event, and for each assignment of the atoms, the
+checker counts the rows that match. Where none matches, it looks at
+=:otherwise=. An entry covers the listed =:events= and =:states= (leave one
+out for all) =:when= its guard holds.
+
+- =:kind :stated=: the model says what happens. =:outcome= names it and
+  =:cite= quotes the model. The quote must stand word for word in the
+  machine's file, white space aside; the checker looks for it. Give
+  =:cite-file= when the quote is in another of the plan files, for example
+  an ADR that owns a shared rule.
+- =:kind :not-applicable=: the pair cannot arise from the way the event is
+  made, with =:why=. Use it for an event that selects its rows (a claim, a
+  sweep, a recovery) and a row it does not select, for an event that
+  addresses a row that must exist, and for an event whose name restates its
+  guard ("Preflight completes" with a check not yet passed has not
+  happened). It is the declarer's judgement and the report lists every use.
+
+Two entries may cover one assignment. Where they give different stated
+answers, the report lists the pair under "two different stated answers":
+the checker does not know which refusal comes first. ADR 0018's stage order
+usually says.
+
+Never write an entry to make a hole go away. A pair with no row and nothing
+stated is what the spike is looking for. If the model does not say what
+happens, leave the pair to the report.
+
+* What the report says of each pair
+
+| Status | Meaning |
+|--------+---------|
+| exactly-one | Every possible guard assignment has exactly one row, or no row and a stated answer |
+| one-row | One row, guard not encoded; there is nothing to compare it with |
+| stated | No row; the model says what happens, and the quote was found |
+| partly-not-applicable | No problem found, and for some assignment the only answer is a not-applicable entry |
+| not-applicable | No row; the declaration says the pair cannot arise |
+| hole | No row matches some assignment and nothing is stated for it |
+| ambiguous | Two rows match one assignment |
+| conflict | A row and a stated answer match one assignment |
+| undecided | Rows share the pair and a guard is not encoded, or there are too many atoms |
+
+A declaration finding (=row-not-declared=, =source-not-resolved=,
+=cite-not-found=, =unclaimed-table=, =row-never-matches= and the like) means
+the source file is unfinished. A table finding (=malformed-row=,
+=duplicate-id=, =guard-not-found=, =terminal-exit=) is about the model.
+
+* Limits
+
+- A quote is looked for anywhere in its file. The check shows that the words
+  are there, not that they are about the pair.
+- A row's guard is one formula for all its source states. A guard that
+  differs by state is =:undecided=, or the state becomes an atom.
+- Target cells are not read: a state that is only ever a target is paired
+  only if the declaration lists it, and reachability is not checked.
+- =:never= removes assignments from every pair of the machine, silently.
