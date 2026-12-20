@@ -1,0 +1,17 @@
+#+title: Transition-table check: summary
+
+Written by =make spike NAME=transition-tables=. Do not edit.
+
+| Source | Machines | Live rows | Pairs | exactly-one | one-row | stated | partly-not-applicable | not-applicable | hole | ambiguous | conflict | undecided | Declaration findings | Table findings |
+|-
+| akaibu | 4 | 28 | 78 | 19 | 0 | 26 | 13 | 17 | 2 | 1 | 0 | 0 | 0 | 0 |
+| koseki | 10 | 66 | 182 | 27 | 0 | 48 | 50 | 41 | 13 | 1 | 2 | 0 | 0 | 4 |
+| shimbun | 8 | 85 | 292 | 41 | 6 | 58 | 61 | 116 | 7 | 1 | 0 | 2 | 0 | 0 |
+| tenki | 6 | 54 | 93 | 37 | 0 | 30 | 25 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| lifecycle | 2 | 38 | 216 | 49 | 0 | 152 | 10 | 0 | 5 | 0 | 0 | 0 | 0 | 0 |
+
+- akaibu: 28 live rows read; the verification plan's snapshot says 28
+- koseki: 66 live rows read; the verification plan's snapshot says 66
+- shimbun: 85 live rows read; the verification plan's snapshot says 85
+- tenki: 54 live rows read; the verification plan's snapshot says 54
+- lifecycle: 38 live rows read; the verification plan's snapshot says 38

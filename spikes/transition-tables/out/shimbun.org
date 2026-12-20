@@ -1,0 +1,912 @@
+#+title: Transition-table check: shimbun
+
+Written by =make spike NAME=transition-tables=. Do not edit.
+
+Pairs by status over 8 machines: exactly-one 41, one-row 6, stated 58, partly-not-applicable 61, not-applicable 116, hole 7, ambiguous 1, conflict 0, undecided 2.
+
+* shimbun/subscription
+
+- File: =.plans/characterization/shimbun-feed-state-model.org=
+- Tables: "Subscription transition table" at line 253
+- States (4): absent, enabled, disabled, removed
+- Events (7): subscribe-source; read-subscription; replace-subscription; unsubscribe-source; subject purge (SD-01); organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017); category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category
+- Rows: 11 live
+- Pairs (28): exactly-one 9, stated 9, partly-not-applicable 7, not-applicable 3
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| receipt | a deletion receipt exists for the subject (the fence) | t, nil |
+| request-valid | valid anonymous URL and visibility | t, nil |
+| categories-ok | every category the request names is the subject's | t, nil |
+| owned | the request subject owns the subscription | t, nil |
+| etag-matches | the presented ETag equals the ETag of the current revision, feed_url and fetch_status | t, nil |
+| has-live | the subject has a live subscription to the source selected by the URL and visibility | t, nil |
+| below-limit | the subject's live subscription count is below the limit | t, nil |
+| toggles | the replacement changes the enabled state | t, nil |
+| differs | the desired representation differs from the stored one | t, nil |
+| write-guards | the tag, category or import request's own guards hold, fence included | t, nil |
+| changes-subscription | the write changes this subscription's tags or category links | t, nil |
+
+** Guard assignments declared impossible
+
+| When | Reason |
+|-
+| toggles in {t}; differs in {nil} | a replacement that changes the enabled state is a different representation |
+| differs in {nil}; categories-ok in {nil} | an identical representation names only the categories the subscription already links, and the subject owns them |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| SUB-01 | 255 | subscribe-source | (same) | absent | absent | valid anonymous URL and visibility; every category the request names is the subject's (otherwise category-not-found, and nothing is written); the subject has no live subscription to the selected source; the subject's live subscription count, counted in this transaction, is below shimbun.subscriptions.max-per-subject; natural-key and subject/source claims succeed | receipt in {nil}; request-valid in {t}; categories-ok in {t}; has-live in {nil}; below-limit in {t} | The fence guard comes from the sentence above the table: every request row except SUB-02 has it. The row's 'natural-key and subject/source claims succeed' is not an atom: a failed natural-key claim selects the existing source ('create/select source', and 'One shared source is selected'), and the subject/source claim cannot fail once has-live is nil in the same transaction. |
+| SUB-02 | 256 | read-subscription | (same) | enabled or disabled | enabled, disabled | request subject owns subscription | owned in {t} |  |
+| SUB-03 | 257 | replace-subscription | (same) | enabled or disabled | enabled, disabled | owner; every category the request names is the subject's (otherwise category-not-found, and nothing is written); the ETag matches; mutable representation differs without changing enabled state | receipt in {nil}; owned in {t}; categories-ok in {t}; etag-matches in {t}; toggles in {nil}; differs in {t} | Fence guard from the sentence above the table. 'without changing enabled state' is toggles=nil. |
+| SUB-04 | 258 | replace-subscription | (same) | enabled or disabled | enabled, disabled | owner; the ETag matches; desired representation is identical | receipt in {nil}; owned in {t}; etag-matches in {t}; toggles in {nil}; differs in {nil} | Fence guard from the sentence above the table. The row has no category guard; see :never. |
+| SUB-05 | 259 | disable through replacement | replace-subscription | enabled | enabled | owner; every category the request names is the subject's (otherwise category-not-found, and nothing is written); the ETag matches | receipt in {nil}; owned in {t}; categories-ok in {t}; etag-matches in {t}; toggles in {t} | 'disable through replacement' is the replacement event whose desired state differs. Fence guard from the sentence above the table. |
+| SUB-06 | 260 | enable through replacement | replace-subscription | disabled | disabled | owner; every category the request names is the subject's (otherwise category-not-found, and nothing is written); the ETag matches | receipt in {nil}; owned in {t}; categories-ok in {t}; etag-matches in {t}; toggles in {t} | 'enable through replacement' is the replacement event whose desired state differs. Fence guard from the sentence above the table. |
+| SUB-07 | 261 | unsubscribe-source | (same) | enabled or disabled | enabled, disabled | owner; the ETag matches | receipt in {nil}; owned in {t}; etag-matches in {t} | Fence guard from the sentence above the table. |
+| SUB-08 | 262 | subscribe-source | (same) | enabled or disabled | enabled, disabled | the subject already has a live subscription to the source selected by this URL and visibility | receipt in {nil}; request-valid in {t}; categories-ok in {t}; has-live in {t} | Fence guard from the sentence above the table, which names SUB-08. Request validation and category lookup come first in the stage order: 'the fence's entry check, request validation (=validation-failed=), ... then lookup and visibility, which is =subscription-not-found= and, for a category the request names, =category-not-found=; ... then the row's own guards and effects (=existing-subscription=, ...)'. |
+| SUB-09 | 263 | subject purge (SD-01) | (same) | any, including removed | enabled, disabled, removed | deletion transaction for the owning subject | always | Source cell is 'any, including removed'; absent is not a row the subject has. The guard 'deletion transaction for the owning subject' is the event itself. |
+| SUB-10 | 264 | organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017) | (same) | enabled or disabled | enabled, disabled | the tag request's own guards hold, the fence and the tag's ETag included; the write changes this subscription's tags | write-guards in {t}; changes-subscription in {t} |  |
+| SUB-11 | 265 | category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category | (same) | enabled or disabled | enabled, disabled | the category or import request's own guards hold, the fence included; the write changes this subscription's category_ids | write-guards in {t}; changes-subscription in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | subscribe-source; replace-subscription; unsubscribe-source | all | receipt in {t} | subject-deleted | If a receipt exists the outcome is =subject-deleted= |
+| stated | read-subscription; replace-subscription; unsubscribe-source | absent; removed | always | subscription-not-found | A foreign, removed, or random subscription has the same local =subscription-not-found= outcome. |
+| stated | read-subscription; replace-subscription; unsubscribe-source | enabled; disabled | owned in {nil} | subscription-not-found | A foreign, removed, or random subscription has the same local =subscription-not-found= outcome. |
+| stated | replace-subscription | enabled; disabled | categories-ok in {nil} | category-not-found | for a category the request names, =category-not-found= |
+| stated | replace-subscription | enabled; disabled | categories-ok in {t}; etag-matches in {nil} | revision-precondition-failed | then the ETag comparison (=revision-precondition-failed=) |
+| stated | unsubscribe-source | enabled; disabled | etag-matches in {nil} | revision-precondition-failed | then the ETag comparison (=revision-precondition-failed=) |
+| stated | subscribe-source | all | request-valid in {nil} | validation-failed | request validation (=validation-failed=) |
+| stated | subscribe-source | all | categories-ok in {nil} | category-not-found | otherwise =category-not-found=, and nothing is written |
+| stated | subscribe-source | absent | below-limit in {nil} | subscription-limit-reached | =subscribe-source= returns =subscription-limit-reached= and writes nothing |
+| not-applicable | subscribe-source | absent | has-live in {t} |  | a live subscription to the selected source means the subscription is not absent; that case is SUB-08 |
+| not-applicable | subscribe-source | enabled; disabled | has-live in {nil} |  | the subscription is the subject's live subscription to the selected source, so has-live is true |
+| stated | subscribe-source | removed | always | a new subscription relation (SUB-01); the removed row is unchanged | A later subscription to the same source creates a new UUIDv7 relation at revision 1 |
+| not-applicable | subject purge (SD-01) | absent | always |  | SUB-09 runs once for each subscription the subject has; an absent subscription is not one |
+| not-applicable | organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017); category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category | absent | always |  | the effect is on a subscription the write changes; an absent one has no tags or categories |
+| stated | organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017); category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category | removed | always | no effect | SUB-10 and SUB-11 do not apply to a =removed= subscription |
+| not-applicable | organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017); category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category | enabled; disabled | write-guards in {nil} OR changes-subscription in {nil} |  | the rows are the effect on a subscription that the write changes; a request whose guards fail writes nothing, and a subscription the write does not change is untouched |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | subscribe-source | partly-not-applicable | SUB-01 | declared not applicable a live subscription to the selected source means the subscription is not absent; that case is SUB-08: receipt=nil, request-valid=t, categories-ok=t, below-limit=t, has-live=t |
+| enabled | subscribe-source | partly-not-applicable | SUB-08 | declared not applicable the subscription is the subject's live subscription to the selected source, so has-live is true: receipt=nil, request-valid=t, categories-ok=t, has-live=nil |
+| disabled | subscribe-source | partly-not-applicable | SUB-08 | declared not applicable the subscription is the subject's live subscription to the selected source, so has-live is true: receipt=nil, request-valid=t, categories-ok=t, has-live=nil |
+| absent | subject purge (SD-01) | not-applicable |  | declared not applicable SUB-09 runs once for each subscription the subject has; an absent subscription is not one: always |
+| absent | organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017) | not-applicable |  | declared not applicable the effect is on a subscription the write changes; an absent one has no tags or categories: always |
+| enabled | organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017) | partly-not-applicable | SUB-10 | declared not applicable the rows are the effect on a subscription that the write changes; a request whose guards fail writes nothing, and a subscription the write does not change is untouched: changes-subscription=nil / write-guards=nil |
+| disabled | organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017) | partly-not-applicable | SUB-10 | declared not applicable the rows are the effect on a subscription that the write changes; a request whose guards fail writes nothing, and a subscription the write does not change is untouched: changes-subscription=nil / write-guards=nil |
+| absent | category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category | not-applicable |  | declared not applicable the effect is on a subscription the write changes; an absent one has no tags or categories: always |
+| enabled | category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category | partly-not-applicable | SUB-11 | declared not applicable the rows are the effect on a subscription that the write changes; a request whose guards fail writes nothing, and a subscription the write does not change is untouched: changes-subscription=nil / write-guards=nil |
+| disabled | category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category | partly-not-applicable | SUB-11 | declared not applicable the rows are the effect on a subscription that the write changes; a request whose guards fail writes nothing, and a subscription the write does not change is untouched: changes-subscription=nil / write-guards=nil |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| absent | subscribe-source | two stated answers subject-deleted, subscription-limit-reached: receipt=t, request-valid=t, categories-ok=t, below-limit=nil. two stated answers subject-deleted, category-not-found: receipt=t, request-valid=t, categories-ok=nil, below-limit=t. two stated answers subject-deleted, category-not-found, subscription-limit-reached: receipt=t, request-valid=t, categories-ok=nil, below-limit=nil. two stated answers subject-deleted, validation-failed: receipt=t, request-valid=nil, categories-ok=t, below-limit=t. two stated answers subject-deleted, validation-failed, subscription-limit-reached: receipt=t, request-valid=nil, categories-ok=t, below-limit=nil. two stated answers subject-deleted, validation-failed, category-not-found: receipt=t, request-valid=nil, categories-ok=nil, below-limit=t. two stated answers subject-deleted, validation-failed, category-not-found, subscription-limit-reached: receipt=t, request-valid=nil, categories-ok=nil, below-limit=nil. two stated answers category-not-found, subscription-limit-reached: receipt=nil, request-valid=t, categories-ok=nil, below-limit=nil. two stated answers validation-failed, subscription-limit-reached: receipt=nil, request-valid=nil, categories-ok=t, below-limit=nil. two stated answers validation-failed, category-not-found: receipt=nil, request-valid=nil, categories-ok=nil, below-limit=t. two stated answers validation-failed, category-not-found, subscription-limit-reached: receipt=nil, request-valid=nil, categories-ok=nil, below-limit=nil |
+| enabled | subscribe-source | two stated answers subject-deleted, category-not-found: receipt=t, request-valid=t, categories-ok=nil. two stated answers subject-deleted, validation-failed: receipt=t, request-valid=nil, categories-ok=t. two stated answers subject-deleted, validation-failed, category-not-found: receipt=t, request-valid=nil, categories-ok=nil. two stated answers validation-failed, category-not-found: receipt=nil, request-valid=nil, categories-ok=nil |
+| disabled | subscribe-source | two stated answers subject-deleted, category-not-found: receipt=t, request-valid=t, categories-ok=nil. two stated answers subject-deleted, validation-failed: receipt=t, request-valid=nil, categories-ok=t. two stated answers subject-deleted, validation-failed, category-not-found: receipt=t, request-valid=nil, categories-ok=nil. two stated answers validation-failed, category-not-found: receipt=nil, request-valid=nil, categories-ok=nil |
+| removed | subscribe-source | two stated answers subject-deleted, a new subscription relation (SUB-01); the removed row is unchanged: receipt=t, request-valid=t, categories-ok=t. two stated answers subject-deleted, category-not-found, a new subscription relation (SUB-01); the removed row is unchanged: receipt=t, request-valid=t, categories-ok=nil. two stated answers subject-deleted, validation-failed, a new subscription relation (SUB-01); the removed row is unchanged: receipt=t, request-valid=nil, categories-ok=t. two stated answers subject-deleted, validation-failed, category-not-found, a new subscription relation (SUB-01); the removed row is unchanged: receipt=t, request-valid=nil, categories-ok=nil. two stated answers category-not-found, a new subscription relation (SUB-01); the removed row is unchanged: receipt=nil, request-valid=t, categories-ok=nil. two stated answers validation-failed, a new subscription relation (SUB-01); the removed row is unchanged: receipt=nil, request-valid=nil, categories-ok=t. two stated answers validation-failed, category-not-found, a new subscription relation (SUB-01); the removed row is unchanged: receipt=nil, request-valid=nil, categories-ok=nil |
+| absent | replace-subscription | two stated answers subject-deleted, subscription-not-found: receipt=t |
+| enabled | replace-subscription | two stated answers subject-deleted, category-not-found: receipt=t, owned=t, categories-ok=nil. two stated answers subject-deleted, subscription-not-found, category-not-found: receipt=t, owned=nil, categories-ok=nil. two stated answers subscription-not-found, category-not-found: receipt=nil, owned=nil, categories-ok=nil. two stated answers subject-deleted, revision-precondition-failed: receipt=t, owned=t, categories-ok=t, etag-matches=nil. two stated answers subject-deleted, subscription-not-found: receipt=t, owned=nil, categories-ok=t, etag-matches=t. two stated answers subject-deleted, subscription-not-found, revision-precondition-failed: receipt=t, owned=nil, categories-ok=t, etag-matches=nil. two stated answers subscription-not-found, revision-precondition-failed: receipt=nil, owned=nil, categories-ok=t, etag-matches=nil |
+| disabled | replace-subscription | two stated answers subject-deleted, category-not-found: receipt=t, owned=t, categories-ok=nil. two stated answers subject-deleted, subscription-not-found, category-not-found: receipt=t, owned=nil, categories-ok=nil. two stated answers subscription-not-found, category-not-found: receipt=nil, owned=nil, categories-ok=nil. two stated answers subject-deleted, revision-precondition-failed: receipt=t, owned=t, categories-ok=t, etag-matches=nil. two stated answers subject-deleted, subscription-not-found: receipt=t, owned=nil, categories-ok=t, etag-matches=t. two stated answers subject-deleted, subscription-not-found, revision-precondition-failed: receipt=t, owned=nil, categories-ok=t, etag-matches=nil. two stated answers subscription-not-found, revision-precondition-failed: receipt=nil, owned=nil, categories-ok=t, etag-matches=nil |
+| removed | replace-subscription | two stated answers subject-deleted, subscription-not-found: receipt=t |
+| absent | unsubscribe-source | two stated answers subject-deleted, subscription-not-found: receipt=t |
+| enabled | unsubscribe-source | two stated answers subject-deleted, revision-precondition-failed: receipt=t, owned=t, etag-matches=nil. two stated answers subject-deleted, subscription-not-found: receipt=t, owned=nil, etag-matches=t. two stated answers subject-deleted, subscription-not-found, revision-precondition-failed: receipt=t, owned=nil, etag-matches=nil. two stated answers subscription-not-found, revision-precondition-failed: receipt=nil, owned=nil, etag-matches=nil |
+| disabled | unsubscribe-source | two stated answers subject-deleted, revision-precondition-failed: receipt=t, owned=t, etag-matches=nil. two stated answers subject-deleted, subscription-not-found: receipt=t, owned=nil, etag-matches=t. two stated answers subject-deleted, subscription-not-found, revision-precondition-failed: receipt=t, owned=nil, etag-matches=nil. two stated answers subscription-not-found, revision-precondition-failed: receipt=nil, owned=nil, etag-matches=nil |
+| removed | unsubscribe-source | two stated answers subject-deleted, subscription-not-found: receipt=t |
+
+** All pairs
+
+| Event | absent | enabled | disabled | removed |
+|-
+| subscribe-source | partly-not-applicable SUB-01 | partly-not-applicable SUB-08 | partly-not-applicable SUB-08 | stated |
+| read-subscription | stated | exactly-one SUB-02 | exactly-one SUB-02 | stated |
+| replace-subscription | stated | exactly-one SUB-03, SUB-04, SUB-05 | exactly-one SUB-03, SUB-04, SUB-06 | stated |
+| unsubscribe-source | stated | exactly-one SUB-07 | exactly-one SUB-07 | stated |
+| subject purge (SD-01) | not-applicable | exactly-one SUB-09 | exactly-one SUB-09 | exactly-one SUB-09 |
+| organization tag rename, merge, or delete by the owning subject (ADR 0010, ADR 0017) | not-applicable | partly-not-applicable SUB-10 | partly-not-applicable SUB-10 | stated |
+| category create, replacement, or deletion by the owning subject, or an OPML import that places an existing subscription in a category | not-applicable | partly-not-applicable SUB-11 | partly-not-applicable SUB-11 | stated |
+
+* shimbun/source
+
+- File: =.plans/characterization/shimbun-feed-state-model.org=
+- Tables: "Source transition table" at line 384
+- States (5): absent, active, deactivated(consecutive_fetch_failures), deactivated(upstream_gone), collecting
+- Events (8): new source selected by SUB-01; apply-fetch-observation; accepted permanent redirect move; redirect-target-conflict; last live subscription removed (SUB-07 or SUB-09); SUB-01 selects an orphaned source; orphan collection starts, a retention-run step; collection-batch
+- Rows: 14 live
+- Pairs (40): exactly-one 3, stated 6, partly-not-applicable 13, not-applicable 16, undecided 2
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| claim-ok | the natural-key claim succeeds | t, nil |
+| guards-hold | the current-work guards hold (the FW-04 or FW-12 guard for an expired lease); false is a stale source version, lost eligibility or invalidated work | t, nil |
+| trigger | what the applied fetch result is | success, retryable, gone, counted-expiry |
+| failure-count | the incremented failure count against the failure threshold | below, at-or-above |
+| move-accepted | all hops permanent, accepted 200, target natural key unclaimed | t, nil |
+| has-live | the source has a live subscription | t, nil |
+| orphaned | orphaned-at is set | t, nil |
+| period-elapsed | orphaned-at plus the orphan retention days is at or before now | t, nil |
+| starred-unretained | some article of the source is both starred and not yet retained | t, nil |
+| budget | the source's collectable rows against what this tick's collection budget has left | more, fit |
+
+** Guard assignments declared impossible
+
+| When | Reason |
+|-
+| orphaned in {t}; has-live in {t} | orphaned-at is set only while the source has no live subscription |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| SRC-01 | 386 | new source selected by SUB-01 | (same) | absent | absent | natural-key claim succeeds | claim-ok in {t} |  |
+| SRC-02 | 387 | accepted representation-applied or valid not-modified | apply-fetch-observation | active | active | current-work guards | guards-hold in {t}; trigger in {success} | Merged with SRC-03, SRC-04, SRC-05, SRC-08, SRC-09: FW-03 and FW-06 apply exactly one of them to a fetch result. 'valid not-modified' and 'representation-applied' are one value. |
+| SRC-03 | 388 | retryable fetch observation (redirect-target-conflict included), or a counted expired fetch lease (FW-04) | apply-fetch-observation | active | active | current-work guards, or the FW-04 guard for an expired lease; the incremented failure count is below the threshold | guards-hold in {t}; trigger in {retryable, counted-expiry}; failure-count in {below} |  |
+| SRC-04 | 389 | source-gone, or a retryable observation or a counted expired fetch lease (FW-12) that brings the failure count to or above the failure threshold | apply-fetch-observation | active; for source-gone also deactivated(consecutive_fetch_failures) | active, deactivated(consecutive_fetch_failures) | current-work guards, or the FW-12 guard for an expired lease | not encoded | Source cell: 'active; for source-gone also deactivated(consecutive_fetch_failures)'. The retryable-at-threshold clause applies to active only, the source-gone clause to both. A row guard that differs by source state cannot be written as one formula, so it is not encoded. |
+| SRC-05 | 390 | discarded-not-eligible | apply-fetch-observation | active or deactivated | active, deactivated(consecutive_fetch_failures), deactivated(upstream_gone) | stale source version, lost eligibility, or invalidated work | guards-hold in {nil} | 'stale source version, lost eligibility, or invalidated work' is the failure of the current-work guards (FW-06, FW-09). |
+| SRC-06 | 391 | accepted permanent redirect move | (same) | active or deactivated(consecutive_fetch_failures) | active, deactivated(consecutive_fetch_failures) | all hops permanent; accepted 200; target natural key unclaimed for this visibility/policy; applied with SRC-02 or SRC-08 | move-accepted in {t} |  |
+| SRC-07 | 392 | redirect-target-conflict | (same) | active or deactivated(consecutive_fetch_failures) | active, deactivated(consecutive_fetch_failures) | current-work guards; target key belongs to another source | guards-hold in {t} | 'target key belongs to another source' is what the event name says. |
+| SRC-08 | 393 | successful probe: accepted representation-applied or valid not-modified | apply-fetch-observation | deactivated(consecutive_fetch_failures) | deactivated(consecutive_fetch_failures) | current-work guards | guards-hold in {t}; trigger in {success} |  |
+| SRC-09 | 394 | failed probe: any retryable observation, or a counted expired fetch lease (FW-12) | apply-fetch-observation | deactivated(consecutive_fetch_failures) | deactivated(consecutive_fetch_failures) | current-work guards, or the FW-12 guard for an expired lease | guards-hold in {t}; trigger in {retryable, counted-expiry} |  |
+| SRC-10 | 395 | last live subscription removed (SUB-07 or SUB-09) | (same) | active or deactivated | active, deactivated(consecutive_fetch_failures), deactivated(upstream_gone) | the source has no live subscription after the removal | has-live in {nil} |  |
+| SRC-11 | 396 | SUB-01 selects an orphaned source | (same) | active or deactivated, orphaned-at set | active, deactivated(consecutive_fetch_failures), deactivated(upstream_gone) | the source row still exists and is not collecting | orphaned in {t} | The Source cell is 'active or deactivated, orphaned-at set' and does not split; 'the row still exists and is not collecting' is the state. |
+| SRC-12 | 397 | orphan collection starts, a retention-run step | (same) | active or deactivated, orphaned-at set | active, deactivated(consecutive_fetch_failures), deactivated(upstream_gone) | rechecked in the transaction: no live subscription; orphaned-at plus shimbun.source.orphan-retention-days is at or before now; no article of the source is both starred by some subject and not yet retained | orphaned in {t}; has-live in {nil}; period-elapsed in {t}; starred-unretained in {nil} | The Source cell is 'active or deactivated, orphaned-at set' and does not split. |
+| SRC-13 | 398 | collection batch, a retention-run step | collection-batch | collecting | collecting | the source has more collectable rows than this tick's collection budget has left (see the tick rules). A /collectable row/ is an article, a marker, or a terminal fetch-work row of the source | budget in {more} | Merged with SRC-14: the batch that does not finish the source and the one that does. |
+| SRC-14 | 399 | last collection batch, a retention-run step | collection-batch | collecting | collecting | the source's collectable rows fit in what this tick's collection budget has left; this includes a source that has none | budget in {fit} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | new source selected by SUB-01 | active; deactivated(consecutive_fetch_failures); deactivated(upstream_gone); collecting | always |  | SRC-01 creates a source; it is absent before it |
+| not-applicable | new source selected by SUB-01 | absent | claim-ok in {nil} |  | the event is a new source selected; where the claim fails SUB-01 selects an existing source (SRC-11) instead |
+| stated | apply-fetch-observation; accepted permanent redirect move; redirect-target-conflict | absent | always | discarded | subject purge deleted the source, or collection began and deleted the work (SRC-12), while the fetch was in transit. The worker discards the result and writes nothing (outcome =discarded=) |
+| stated | apply-fetch-observation | collecting | always | discarded; nothing written | a fetch result that arrives late finds no work row and is discarded (FW-11) |
+| not-applicable | apply-fetch-observation | deactivated(upstream_gone) | guards-hold in {t} |  | a source deactivated by source-gone is never fetched again, so no result of it arrives |
+| not-applicable | accepted permanent redirect move | deactivated(upstream_gone); collecting | always |  | a move arrives with a fetch result; an upstream-gone or collecting source has none |
+| not-applicable | accepted permanent redirect move | active; deactivated(consecutive_fetch_failures) | move-accepted in {nil} |  | the event is an accepted move; a response that is not one is another event |
+| not-applicable | redirect-target-conflict | deactivated(upstream_gone); collecting | always |  | a conflict arrives with a fetch result; an upstream-gone or collecting source has none |
+| stated | redirect-target-conflict | active; deactivated(consecutive_fetch_failures) | guards-hold in {nil} | discarded-not-eligible (SRC-05) | SRC-07 only accompanies one of them and adds no advance of its own |
+| not-applicable | last live subscription removed (SUB-07 or SUB-09) | absent | always |  | an absent source has no subscription to remove |
+| stated | last live subscription removed (SUB-07 or SUB-09) | collecting | always | cannot occur | SRC-10 and SRC-11 need a live subscription to remove or to create |
+| not-applicable | last live subscription removed (SUB-07 or SUB-09) | active; deactivated(consecutive_fetch_failures); deactivated(upstream_gone) | has-live in {t} |  | the event is the removal of the last live subscription; while one remains, SRC-10 does not run |
+| not-applicable | SUB-01 selects an orphaned source | absent | always |  | SUB-01 selects an existing source |
+| stated | SUB-01 selects an orphaned source | collecting | always | a new source is created (SRC-01) | It holds no natural key, so a subscription to its URL creates a new source (SRC-01) |
+| not-applicable | SUB-01 selects an orphaned source | active; deactivated(consecutive_fetch_failures); deactivated(upstream_gone) | orphaned in {nil} |  | the event is the selection of an orphaned source; a source that is not orphaned has nothing to clear |
+| not-applicable | orphan collection starts, a retention-run step | absent | always |  | the step marks a source that exists |
+| not-applicable | orphan collection starts, a retention-run step | collecting | always |  | the step selects sources not yet collecting; a collecting source is continued by SRC-13 and SRC-14 |
+| not-applicable | orphan collection starts, a retention-run step | active; deactivated(consecutive_fetch_failures); deactivated(upstream_gone) | orphaned in {nil} OR has-live in {t} OR period-elapsed in {nil} OR starred-unretained in {t} |  | the run step selects the sources whose guard holds and rechecks it; any other source is untouched |
+| not-applicable | collection-batch | absent; active; deactivated(consecutive_fetch_failures); deactivated(upstream_gone) | always |  | a batch continues a source that is collecting |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | new source selected by SUB-01 | partly-not-applicable | SRC-01 | declared not applicable the event is a new source selected; where the claim fails SUB-01 selects an existing source (SRC-11) instead: claim-ok=nil |
+| active | new source selected by SUB-01 | not-applicable |  | declared not applicable SRC-01 creates a source; it is absent before it: always |
+| deactivated(consecutive_fetch_failures) | new source selected by SUB-01 | not-applicable |  | declared not applicable SRC-01 creates a source; it is absent before it: always |
+| deactivated(upstream_gone) | new source selected by SUB-01 | not-applicable |  | declared not applicable SRC-01 creates a source; it is absent before it: always |
+| collecting | new source selected by SUB-01 | not-applicable |  | declared not applicable SRC-01 creates a source; it is absent before it: always |
+| active | apply-fetch-observation | undecided | SRC-02, SRC-03, SRC-04, SRC-05 |  |
+| deactivated(consecutive_fetch_failures) | apply-fetch-observation | undecided | SRC-04, SRC-05, SRC-08, SRC-09 |  |
+| deactivated(upstream_gone) | apply-fetch-observation | partly-not-applicable | SRC-05 | declared not applicable a source deactivated by source-gone is never fetched again, so no result of it arrives: guards-hold=t |
+| active | accepted permanent redirect move | partly-not-applicable | SRC-06 | declared not applicable the event is an accepted move; a response that is not one is another event: move-accepted=nil |
+| deactivated(consecutive_fetch_failures) | accepted permanent redirect move | partly-not-applicable | SRC-06 | declared not applicable the event is an accepted move; a response that is not one is another event: move-accepted=nil |
+| deactivated(upstream_gone) | accepted permanent redirect move | not-applicable |  | declared not applicable a move arrives with a fetch result; an upstream-gone or collecting source has none: always |
+| collecting | accepted permanent redirect move | not-applicable |  | declared not applicable a move arrives with a fetch result; an upstream-gone or collecting source has none: always |
+| deactivated(upstream_gone) | redirect-target-conflict | not-applicable |  | declared not applicable a conflict arrives with a fetch result; an upstream-gone or collecting source has none: always |
+| collecting | redirect-target-conflict | not-applicable |  | declared not applicable a conflict arrives with a fetch result; an upstream-gone or collecting source has none: always |
+| absent | last live subscription removed (SUB-07 or SUB-09) | not-applicable |  | declared not applicable an absent source has no subscription to remove: always |
+| active | last live subscription removed (SUB-07 or SUB-09) | partly-not-applicable | SRC-10 | declared not applicable the event is the removal of the last live subscription; while one remains, SRC-10 does not run: has-live=t |
+| deactivated(consecutive_fetch_failures) | last live subscription removed (SUB-07 or SUB-09) | partly-not-applicable | SRC-10 | declared not applicable the event is the removal of the last live subscription; while one remains, SRC-10 does not run: has-live=t |
+| deactivated(upstream_gone) | last live subscription removed (SUB-07 or SUB-09) | partly-not-applicable | SRC-10 | declared not applicable the event is the removal of the last live subscription; while one remains, SRC-10 does not run: has-live=t |
+| absent | SUB-01 selects an orphaned source | not-applicable |  | declared not applicable SUB-01 selects an existing source: always |
+| active | SUB-01 selects an orphaned source | partly-not-applicable | SRC-11 | declared not applicable the event is the selection of an orphaned source; a source that is not orphaned has nothing to clear: orphaned=nil |
+| deactivated(consecutive_fetch_failures) | SUB-01 selects an orphaned source | partly-not-applicable | SRC-11 | declared not applicable the event is the selection of an orphaned source; a source that is not orphaned has nothing to clear: orphaned=nil |
+| deactivated(upstream_gone) | SUB-01 selects an orphaned source | partly-not-applicable | SRC-11 | declared not applicable the event is the selection of an orphaned source; a source that is not orphaned has nothing to clear: orphaned=nil |
+| absent | orphan collection starts, a retention-run step | not-applicable |  | declared not applicable the step marks a source that exists: always |
+| active | orphan collection starts, a retention-run step | partly-not-applicable | SRC-12 | declared not applicable the run step selects the sources whose guard holds and rechecks it; any other source is untouched: starred-unretained=t / period-elapsed=nil / has-live=t / orphaned=nil |
+| deactivated(consecutive_fetch_failures) | orphan collection starts, a retention-run step | partly-not-applicable | SRC-12 | declared not applicable the run step selects the sources whose guard holds and rechecks it; any other source is untouched: starred-unretained=t / period-elapsed=nil / has-live=t / orphaned=nil |
+| deactivated(upstream_gone) | orphan collection starts, a retention-run step | partly-not-applicable | SRC-12 | declared not applicable the run step selects the sources whose guard holds and rechecks it; any other source is untouched: starred-unretained=t / period-elapsed=nil / has-live=t / orphaned=nil |
+| collecting | orphan collection starts, a retention-run step | not-applicable |  | declared not applicable the step selects sources not yet collecting; a collecting source is continued by SRC-13 and SRC-14: always |
+| absent | collection-batch | not-applicable |  | declared not applicable a batch continues a source that is collecting: always |
+| active | collection-batch | not-applicable |  | declared not applicable a batch continues a source that is collecting: always |
+| deactivated(consecutive_fetch_failures) | collection-batch | not-applicable |  | declared not applicable a batch continues a source that is collecting: always |
+| deactivated(upstream_gone) | collection-batch | not-applicable |  | declared not applicable a batch continues a source that is collecting: always |
+
+** All pairs
+
+| Event | absent | active | deactivated(consecutive_fetch_failures) | deactivated(upstream_gone) | collecting |
+|-
+| new source selected by SUB-01 | partly-not-applicable SRC-01 | not-applicable | not-applicable | not-applicable | not-applicable |
+| apply-fetch-observation | stated | undecided SRC-02, SRC-03, SRC-04, SRC-05 | undecided SRC-04, SRC-05, SRC-08, SRC-09 | partly-not-applicable SRC-05 | stated |
+| accepted permanent redirect move | stated | partly-not-applicable SRC-06 | partly-not-applicable SRC-06 | not-applicable | not-applicable |
+| redirect-target-conflict | stated | exactly-one SRC-07 | exactly-one SRC-07 | not-applicable | not-applicable |
+| last live subscription removed (SUB-07 or SUB-09) | not-applicable | partly-not-applicable SRC-10 | partly-not-applicable SRC-10 | partly-not-applicable SRC-10 | stated |
+| SUB-01 selects an orphaned source | not-applicable | partly-not-applicable SRC-11 | partly-not-applicable SRC-11 | partly-not-applicable SRC-11 | stated |
+| orphan collection starts, a retention-run step | not-applicable | partly-not-applicable SRC-12 | partly-not-applicable SRC-12 | partly-not-applicable SRC-12 | not-applicable |
+| collection-batch | not-applicable | not-applicable | not-applicable | not-applicable | exactly-one SRC-13, SRC-14 |
+
+* shimbun/fetch-work
+
+- File: =.plans/characterization/shimbun-feed-state-model.org=
+- Tables: "Fetch-work transition table" at line 487
+- States (7): absent, pending, leased, leased-invalidated, completed, discarded, cancelled
+- Events (9): due-source scan, at each scheduler tick; scheduler claim; complete-fetch; recover-expired-lease; final enabled subscription lost (SUB-05, SUB-07, SUB-09); drain release; manual admission (MO-01); housekeeping, a retention-run step; subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14)
+- Rows: 13 live
+- Pairs (63): exactly-one 2, one-row 6, stated 9, partly-not-applicable 11, not-applicable 33, hole 2
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| fetch-due | fetch-due(source, now) holds | t, nil |
+| gate-open | the claim gate is open | t, nil |
+| scan-room | this tick's scan has created fewer than 100 work rows | t, nil |
+| health-active | the source is active | t, nil |
+| sub-enabled | the requesting subject's subscription is enabled | t, nil |
+| no-active-work | the source has no active work | t, nil |
+| due | eligible-at is at or before now | t, nil |
+| permitted | fetch-permitted(source, now) holds | t, nil |
+| no-invalidated | the source has no leased-invalidated work | t, nil |
+| slot-free | fewer than the maximum concurrent fetches are in network I/O | t, nil |
+| isolation-ok | ADR 0007's isolation of recovered work permits the claim | t, nil |
+| claim-won | the conditional claim succeeds | t, nil |
+| token-valid | the lease token is current and unexpired | t, nil |
+| eligible | the work is not leased-invalidated, the source version equals the snapshot, and the source has an enabled subscription | t, nil |
+| expired | the lease expiry has passed | t, nil |
+| unrecoverable | the work is leased-invalidated, or the source has no enabled subscription, or its health is deactivated(upstream_gone) | t, nil |
+| free | the expired lease is free (ADR 0007) | t, nil |
+| health | the source's health | active, dcf, dug |
+| count | the incremented failure count against the failure threshold | below, at-or-above |
+| enabled-subs-remain | the source has an enabled subscription after the subscription transaction | t, nil |
+| drain-requested | the application is shutting down and the service drain requested the holder's cancellation | t, nil |
+| aged | the row became terminal more than the retention hours ago | t, nil |
+| unreferenced | no remaining manual operation references the row | t, nil |
+
+** Guard assignments declared impossible
+
+| When | Reason |
+|-
+| unrecoverable in {nil}; health in {dug} | a source whose health is deactivated(upstream_gone) is unrecoverable by definition |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| FW-01 | 489 | due-source scan, at each scheduler tick | (same) | absent | absent | fetch-due(source, now); the claim gate is open; this tick's scan has created fewer than 100 work rows. Due sources are taken in the due order of SH-04, ascending (next-eligible-at, source-id) | fetch-due in {t}; gate-open in {t}; scan-room in {t} |  |
+| FW-02 | 490 | scheduler claim | (same) | pending | pending | the claim gate is open; eligible-at <= now; fetch-permitted(source, now); the source has no leased-invalidated work (recovery, which runs earlier in the tick, has already discarded any whose lease expired); fewer than shimbun.fetch.max-concurrent fetches in network I/O; ADR 0007's isolation of recovered work permits the claim (see the rules below); conditional claim succeeds. Work that is not suspect is claimed oldest eligible-at first | gate-open in {t}; due in {t}; permitted in {t}; no-invalidated in {t}; slot-free in {t}; isolation-ok in {t}; claim-won in {t} |  |
+| FW-03 | 491 | apply typed observation | complete-fetch | leased | leased | lease token valid; source version equals the snapshot; source has an enabled subscription | token-valid in {t}; eligible in {t} | Merged with FW-06: both are the lease holder's completion. 'source version equals the snapshot; source has an enabled subscription' are folded with 'not leased-invalidated' into eligible, which is the negation of FW-06's own either/or. |
+| FW-04 | 492 | recover a counted expired lease | recover-expired-lease | leased | leased | lease expiry passed; the lease is counted; the source has an enabled subscription; its health is active; the failure count incremented by one is below the threshold | expired in {t}; unrecoverable in {nil}; free in {nil}; health in {active}; count in {below} | Merged with FW-09, FW-12, FW-13: 'Exactly one of FW-04, FW-09, FW-12, and FW-13 applies to an expired leased item.' The enabled-subscription clause is folded into unrecoverable. |
+| FW-05 | 493 | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | (same) | pending or leased | pending, leased | the source has no enabled subscription after the subscription transaction | enabled-subs-remain in {nil} |  |
+| FW-06 | 494 | no-longer-eligible completion | complete-fetch | leased or leased-invalidated | leased, leased-invalidated | lease token valid; and either the state is leased-invalidated, or the FW-03 source-version or enabled-subscription guard fails | token-valid in {t}; eligible in {nil} |  |
+| FW-07 | 495 | drain release | (same) | leased | leased | the application is shutting down and the service drain has requested the lease holder's cancellation (ADR 0007, "Drain and leased work"); the holder stops its fetch and releases with its valid token before it exits. Drain itself does not wait (ADR 0007); stop-service waits for the holder up to the stop deadline | drain-requested in {t}; token-valid in {t} |  |
+| FW-08 | 496 | manual admission (MO-01) | (same) | absent | absent | source active; the requesting subject's subscription is enabled; the source has no active work | health-active in {t}; sub-enabled in {t}; no-active-work in {t} |  |
+| FW-09 | 497 | expired lease that cannot be recovered | recover-expired-lease | leased-invalidated, or leased when the source has no enabled subscription or its health is deactivated(upstream_gone) | leased-invalidated, leased | lease expiry passed, whichever process generation took the lease | expired in {t}; unrecoverable in {t} | Leased-invalidated, or leased with no enabled subscription or upstream_gone, are one atom: the model gives them one row. |
+| FW-10 | 498 | housekeeping, a retention-run step | (same) | completed, discarded, or cancelled | completed, discarded, cancelled | the row became terminal more than shimbun.fetch-operations.retention-hours ago and no remaining manual operation references it | aged in {t}; unreferenced in {t} |  |
+| FW-11 | 499 | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | (same) | any | pending, leased, leased-invalidated, completed, discarded, cancelled | SD-01: the owning source row is deleted in the same transaction. SRC-12: the row is nonterminal and its source becomes collecting. SRC-13 and SRC-14: the row is terminal, its source is collecting, and the batch takes it | not encoded | The guard is one clause per cause (SD-01, SRC-12, SRC-13 and SRC-14), and SRC-12 needs a nonterminal row while SRC-13 and SRC-14 need a terminal one. The Source cell is 'any', so the guard depends on the state and is not encoded. |
+| FW-12 | 500 | counted expired lease at the failure threshold, or of a probe | recover-expired-lease | leased | leased | lease expiry passed; the lease is counted; the source has an enabled subscription; and either its health is active and the failure count incremented by one is at or above the threshold, or its health is deactivated(consecutive_fetch_failures) | expired in {t}; unrecoverable in {nil}; free in {nil}; health in {active}; count in {at-or-above} OR expired in {t}; unrecoverable in {nil}; free in {nil}; health in {dcf} |  |
+| FW-13 | 501 | recover a free expired lease of an earlier process generation | recover-expired-lease | leased | leased | lease expiry passed; the lease is free (ADR 0007, "Process generation"); the source has an enabled subscription; its health is active or deactivated(consecutive_fetch_failures) | expired in {t}; unrecoverable in {nil}; free in {t}; health in {active, dcf} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | due-source scan, at each scheduler tick | pending; leased; leased-invalidated; completed; discarded; cancelled | always |  | the scan creates a new work row for a source; it does not address an existing one |
+| stated | due-source scan, at each scheduler tick | absent | gate-open in {nil} | no work created | Shimbun puts them behind the gate so that no work is created during shutdown |
+| not-applicable | due-source scan, at each scheduler tick | absent | fetch-due in {nil} OR scan-room in {nil} |  | the scan takes the due sources, in order, up to its row budget; a source it does not take gets no work |
+| not-applicable | scheduler claim | absent; leased; leased-invalidated; completed; discarded; cancelled | always |  | the claim selects pending work |
+| not-applicable | scheduler claim | pending | gate-open in {nil} OR due in {nil} OR permitted in {nil} OR no-invalidated in {nil} OR slot-free in {nil} OR isolation-ok in {nil} OR claim-won in {nil} |  | the claim selects the pending work that meets its guard; other work stays pending |
+| stated | complete-fetch | absent | always | discarded | The worker discards the result and writes nothing (outcome =discarded=) |
+| stated | complete-fetch | pending; leased; leased-invalidated; completed; discarded; cancelled | token-valid in {nil} | stale-lease | The token is no longer current: =stale-lease=, no transition |
+| stated | complete-fetch | pending; completed; discarded; cancelled | always | stale-lease | The token is no longer current: =stale-lease=, no transition |
+| not-applicable | complete-fetch | leased-invalidated | eligible in {t} |  | leased-invalidated means the result can no longer be applied, so the work is never eligible |
+| not-applicable | recover-expired-lease | absent; pending; completed; discarded; cancelled | always |  | only a leased item holds a lease that can expire |
+| not-applicable | recover-expired-lease | leased; leased-invalidated | expired in {nil} |  | recovery selects expired leases |
+| not-applicable | recover-expired-lease | leased-invalidated | unrecoverable in {nil} |  | leased-invalidated is itself the unrecoverable case of FW-09 |
+| not-applicable | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | absent; completed; discarded; cancelled | always |  | the transition acts on active work; absent work and terminal work are not touched |
+| not-applicable | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | pending; leased | enabled-subs-remain in {t} |  | the event is the loss of the final enabled subscription |
+| stated | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | leased-invalidated | always | no change | its exit needs the valid token (FW-06) or the expiry (FW-09) |
+| stated | drain release | pending | always | no change | =pending= work is not touched by drain |
+| not-applicable | drain release | cancelled | always |  | cancelled work was never leased, so it has no holder to release |
+| stated | drain release | completed; discarded | always | stale-lease | The token is no longer current: =stale-lease=, no transition |
+| stated | drain release | leased; leased-invalidated | token-valid in {nil} | stale-lease | release-source-fetch -> released / stale-lease |
+| stated | drain release | leased | drain-requested in {nil} | no release; the lease is left to expire | This row applies only when the service's drain requested the cancellation. |
+| not-applicable | manual admission (MO-01) | pending; leased; leased-invalidated; completed; discarded; cancelled | always |  | admission creates a new work row; it does not address an existing one |
+| not-applicable | manual admission (MO-01) | absent | health-active in {nil} OR sub-enabled in {nil} OR no-active-work in {nil} |  | FW-08 runs once MO-01 is admitted; a refusal is MO-01's, and a source with active work is joined, not given new work |
+| not-applicable | housekeeping, a retention-run step | absent; pending; leased; leased-invalidated | always |  | housekeeping takes terminal rows |
+| not-applicable | housekeeping, a retention-run step | completed; discarded; cancelled | aged in {nil} OR unreferenced in {nil} |  | the step takes the rows that meet its guard; others are kept |
+| not-applicable | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | absent | always |  | an absent row has nothing to delete |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | due-source scan, at each scheduler tick | partly-not-applicable | FW-01 | declared not applicable the scan takes the due sources, in order, up to its row budget; a source it does not take gets no work: gate-open=t, scan-room=nil / gate-open=t, fetch-due=nil |
+| pending | due-source scan, at each scheduler tick | not-applicable |  | declared not applicable the scan creates a new work row for a source; it does not address an existing one: always |
+| leased | due-source scan, at each scheduler tick | not-applicable |  | declared not applicable the scan creates a new work row for a source; it does not address an existing one: always |
+| leased-invalidated | due-source scan, at each scheduler tick | not-applicable |  | declared not applicable the scan creates a new work row for a source; it does not address an existing one: always |
+| completed | due-source scan, at each scheduler tick | not-applicable |  | declared not applicable the scan creates a new work row for a source; it does not address an existing one: always |
+| discarded | due-source scan, at each scheduler tick | not-applicable |  | declared not applicable the scan creates a new work row for a source; it does not address an existing one: always |
+| cancelled | due-source scan, at each scheduler tick | not-applicable |  | declared not applicable the scan creates a new work row for a source; it does not address an existing one: always |
+| absent | scheduler claim | not-applicable |  | declared not applicable the claim selects pending work: always |
+| pending | scheduler claim | partly-not-applicable | FW-02 | declared not applicable the claim selects the pending work that meets its guard; other work stays pending: claim-won=nil / isolation-ok=nil / slot-free=nil / no-invalidated=nil / permitted=nil / due=nil / gate-open=nil |
+| leased | scheduler claim | not-applicable |  | declared not applicable the claim selects pending work: always |
+| leased-invalidated | scheduler claim | not-applicable |  | declared not applicable the claim selects pending work: always |
+| completed | scheduler claim | not-applicable |  | declared not applicable the claim selects pending work: always |
+| discarded | scheduler claim | not-applicable |  | declared not applicable the claim selects pending work: always |
+| cancelled | scheduler claim | not-applicable |  | declared not applicable the claim selects pending work: always |
+| leased-invalidated | complete-fetch | partly-not-applicable | FW-06 | declared not applicable leased-invalidated means the result can no longer be applied, so the work is never eligible: token-valid=t, eligible=t |
+| absent | recover-expired-lease | not-applicable |  | declared not applicable only a leased item holds a lease that can expire: always |
+| pending | recover-expired-lease | not-applicable |  | declared not applicable only a leased item holds a lease that can expire: always |
+| leased | recover-expired-lease | partly-not-applicable | FW-04, FW-09, FW-12, FW-13 | declared not applicable recovery selects expired leases: expired=nil |
+| leased-invalidated | recover-expired-lease | partly-not-applicable | FW-09 | declared not applicable leased-invalidated is itself the unrecoverable case of FW-09: expired=t, unrecoverable=nil. declared not applicable recovery selects expired leases: expired=nil, unrecoverable=t. declared not applicable recovery selects expired leases, leased-invalidated is itself the unrecoverable case of FW-09: expired=nil, unrecoverable=nil |
+| completed | recover-expired-lease | not-applicable |  | declared not applicable only a leased item holds a lease that can expire: always |
+| discarded | recover-expired-lease | not-applicable |  | declared not applicable only a leased item holds a lease that can expire: always |
+| cancelled | recover-expired-lease | not-applicable |  | declared not applicable only a leased item holds a lease that can expire: always |
+| absent | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | not-applicable |  | declared not applicable the transition acts on active work; absent work and terminal work are not touched: always |
+| pending | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | partly-not-applicable | FW-05 | declared not applicable the event is the loss of the final enabled subscription: enabled-subs-remain=t |
+| leased | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | partly-not-applicable | FW-05 | declared not applicable the event is the loss of the final enabled subscription: enabled-subs-remain=t |
+| completed | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | not-applicable |  | declared not applicable the transition acts on active work; absent work and terminal work are not touched: always |
+| discarded | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | not-applicable |  | declared not applicable the transition acts on active work; absent work and terminal work are not touched: always |
+| cancelled | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | not-applicable |  | declared not applicable the transition acts on active work; absent work and terminal work are not touched: always |
+| absent | drain release | hole |  | no row and nothing stated: always |
+| leased-invalidated | drain release | hole |  | no row and nothing stated: token-valid=t |
+| cancelled | drain release | not-applicable |  | declared not applicable cancelled work was never leased, so it has no holder to release: always |
+| absent | manual admission (MO-01) | partly-not-applicable | FW-08 | declared not applicable FW-08 runs once MO-01 is admitted; a refusal is MO-01's, and a source with active work is joined, not given new work: no-active-work=nil / sub-enabled=nil / health-active=nil |
+| pending | manual admission (MO-01) | not-applicable |  | declared not applicable admission creates a new work row; it does not address an existing one: always |
+| leased | manual admission (MO-01) | not-applicable |  | declared not applicable admission creates a new work row; it does not address an existing one: always |
+| leased-invalidated | manual admission (MO-01) | not-applicable |  | declared not applicable admission creates a new work row; it does not address an existing one: always |
+| completed | manual admission (MO-01) | not-applicable |  | declared not applicable admission creates a new work row; it does not address an existing one: always |
+| discarded | manual admission (MO-01) | not-applicable |  | declared not applicable admission creates a new work row; it does not address an existing one: always |
+| cancelled | manual admission (MO-01) | not-applicable |  | declared not applicable admission creates a new work row; it does not address an existing one: always |
+| absent | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| pending | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| leased | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| leased-invalidated | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| completed | housekeeping, a retention-run step | partly-not-applicable | FW-10 | declared not applicable the step takes the rows that meet its guard; others are kept: unreferenced=nil / aged=nil |
+| discarded | housekeeping, a retention-run step | partly-not-applicable | FW-10 | declared not applicable the step takes the rows that meet its guard; others are kept: unreferenced=nil / aged=nil |
+| cancelled | housekeeping, a retention-run step | partly-not-applicable | FW-10 | declared not applicable the step takes the rows that meet its guard; others are kept: unreferenced=nil / aged=nil |
+| absent | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | not-applicable |  | declared not applicable an absent row has nothing to delete: always |
+| pending | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | one-row | FW-11 |  |
+| leased | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | one-row | FW-11 |  |
+| leased-invalidated | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | one-row | FW-11 |  |
+| completed | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | one-row | FW-11 |  |
+| discarded | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | one-row | FW-11 |  |
+| cancelled | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | one-row | FW-11 |  |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| leased | drain release | two stated answers stale-lease, no release; the lease is left to expire: token-valid=nil, drain-requested=nil |
+
+** All pairs
+
+| Event | absent | pending | leased | leased-invalidated | completed | discarded | cancelled |
+|-
+| due-source scan, at each scheduler tick | partly-not-applicable FW-01 | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable |
+| scheduler claim | not-applicable | partly-not-applicable FW-02 | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable |
+| complete-fetch | stated | stated | exactly-one FW-03, FW-06 | partly-not-applicable FW-06 | stated | stated | stated |
+| recover-expired-lease | not-applicable | not-applicable | partly-not-applicable FW-04, FW-09, FW-12, FW-13 | partly-not-applicable FW-09 | not-applicable | not-applicable | not-applicable |
+| final enabled subscription lost (SUB-05, SUB-07, SUB-09) | not-applicable | partly-not-applicable FW-05 | partly-not-applicable FW-05 | stated | not-applicable | not-applicable | not-applicable |
+| drain release | hole | stated | exactly-one FW-07 | hole | stated | stated | not-applicable |
+| manual admission (MO-01) | partly-not-applicable FW-08 | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable |
+| housekeeping, a retention-run step | not-applicable | not-applicable | not-applicable | not-applicable | partly-not-applicable FW-10 | partly-not-applicable FW-10 | partly-not-applicable FW-10 |
+| subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | not-applicable | one-row FW-11 | one-row FW-11 | one-row FW-11 | one-row FW-11 | one-row FW-11 | one-row FW-11 |
+
+* shimbun/manual-operation
+
+- File: =.plans/characterization/shimbun-feed-state-model.org=
+- Tables: "Manual-operation transition table" at line 694
+- States (6): absent, pending, running, completed, failed, cancelled
+- Events (6): request-manual-fetch; attached work is leased; attached work ends; the owning subject disables or removes the subscription (SUB-05, SUB-07); housekeeping, a retention-run step; subject purge (SD-01)
+- Rows: 7 live, retired: MO-05
+- Pairs (36): exactly-one 10, stated 10, partly-not-applicable 9, not-applicable 7
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| receipt | a deletion receipt exists for the requesting subject (the fence) | t, nil |
+| request-valid | the request is valid | t, nil |
+| idem-permits | the idempotency gate permits | t, nil |
+| owned | the subject owns the subscription | t, nil |
+| sub-enabled | the subscription is enabled | t, nil |
+| source-active | the source is active | t, nil |
+| admission-open | scheduler admission is open | t, nil |
+| work-leased | the referenced work is leased, or the operation was just attached to leased work | t, nil |
+| outcome | how the attached work ends | success, failure |
+| aged | the operation became terminal more than the retention hours ago | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| MO-01 | 696 | request-manual-fetch | (same) | absent | absent | in the stage order (see "Shared rules"): fence; valid request; idempotency gate permits; then, in the transaction, owned subscription (otherwise subscription-not-found); then the row's own guards, after the idempotency re-check: the subscription is enabled (otherwise subscription-disabled), the source is active (otherwise source-deactivated), and scheduler admission is open (otherwise admission-closed) | receipt in {nil}; request-valid in {t}; idem-permits in {t}; owned in {t}; sub-enabled in {t}; source-active in {t}; admission-open in {t} |  |
+| MO-02 | 697 | attached work is leased | (same) | pending | pending | the referenced work enters leased (FW-02), or the operation was just attached to work that is already leased (MO-01) | work-leased in {t} |  |
+| MO-03 | 698 | attached work succeeds | attached work ends | pending or running | pending, running | FW-03 applies representation-applied or not-modified | outcome in {success} | Merged with MO-04: both are the end of the attached work. 'representation-applied or not-modified' is success. |
+| MO-04 | 699 | attached work fails | attached work ends | pending or running | pending, running | FW-03 applies any other observation, or FW-12 ends the work after an expired lease, or FW-06 or FW-09 discards leased work that still has the operation attached | outcome in {failure} | 'any other observation, FW-12, or a defensive FW-06 or FW-09 discard' is failure. |
+| MO-06 | 701 | the owning subject disables or removes the subscription (SUB-05, SUB-07) | (same) | pending or running | pending, running | same transaction as the subscription transition | always | The guard 'same transaction as the subscription transition' is the event itself. |
+| MO-07 | 702 | housekeeping, a retention-run step | (same) | completed, failed, or cancelled | completed, failed, cancelled | the operation became terminal more than shimbun.fetch-operations.retention-hours ago | aged in {t} |  |
+| MO-08 | 703 | subject purge (SD-01) | (same) | any | pending, running, completed, failed, cancelled | deletion transaction for the owning subject | always | The guard 'deletion transaction for the owning subject' is the event itself. |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | request-manual-fetch | all | receipt in {t} | subject-deleted | =subject-deleted=: the fence answers first |
+| stated | request-manual-fetch | absent | request-valid in {nil} | validation-failed | request-manual-fetch -> accepted(operation) / validation-failed / subscription-not-found |
+| stated | request-manual-fetch | absent | idem-permits in {nil} | idempotency-key-reused or the stored response | / subscription-disabled / source-deactivated / admission-closed / idempotency-key-reused / subject-deleted |
+| stated | request-manual-fetch | absent | owned in {nil} | subscription-not-found | owned subscription (otherwise =subscription-not-found=) |
+| stated | request-manual-fetch | absent | sub-enabled in {nil} | subscription-disabled | (otherwise =subscription-disabled=) |
+| stated | request-manual-fetch | absent | source-active in {nil} | source-deactivated | (otherwise =source-deactivated=) |
+| stated | request-manual-fetch | absent | admission-open in {nil} | admission-closed | (otherwise =admission-closed=) |
+| not-applicable | request-manual-fetch | pending; running; completed; failed; cancelled | always |  | every admitted request creates a new operation row, which is absent before it |
+| not-applicable | attached work is leased | absent | always |  | the event addresses an operation that must exist |
+| not-applicable | attached work is leased | pending | work-leased in {nil} |  | the event is the attached work entering leased |
+| stated | attached work is leased | running | always | no change | apply MO-02 to attached =pending= operations |
+| stated | attached work is leased; attached work ends; the owning subject disables or removes the subscription (SUB-05, SUB-07) | completed; failed; cancelled | always | no change | No transition leaves a terminal state |
+| not-applicable | attached work ends; the owning subject disables or removes the subscription (SUB-05, SUB-07) | absent | always |  | the event addresses an operation that must exist |
+| not-applicable | housekeeping, a retention-run step | absent; pending; running | always |  | housekeeping takes terminal rows |
+| not-applicable | housekeeping, a retention-run step | completed; failed; cancelled | aged in {nil} |  | the step takes the rows that meet its guard; others are kept |
+| not-applicable | subject purge (SD-01) | absent | always |  | an absent operation has nothing to delete |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| pending | request-manual-fetch | partly-not-applicable |  | declared not applicable every admitted request creates a new operation row, which is absent before it: receipt=nil |
+| running | request-manual-fetch | partly-not-applicable |  | declared not applicable every admitted request creates a new operation row, which is absent before it: receipt=nil |
+| completed | request-manual-fetch | partly-not-applicable |  | declared not applicable every admitted request creates a new operation row, which is absent before it: receipt=nil |
+| failed | request-manual-fetch | partly-not-applicable |  | declared not applicable every admitted request creates a new operation row, which is absent before it: receipt=nil |
+| cancelled | request-manual-fetch | partly-not-applicable |  | declared not applicable every admitted request creates a new operation row, which is absent before it: receipt=nil |
+| absent | attached work is leased | not-applicable |  | declared not applicable the event addresses an operation that must exist: always |
+| pending | attached work is leased | partly-not-applicable | MO-02 | declared not applicable the event is the attached work entering leased: work-leased=nil |
+| absent | attached work ends | not-applicable |  | declared not applicable the event addresses an operation that must exist: always |
+| absent | the owning subject disables or removes the subscription (SUB-05, SUB-07) | not-applicable |  | declared not applicable the event addresses an operation that must exist: always |
+| absent | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| pending | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| running | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| completed | housekeeping, a retention-run step | partly-not-applicable | MO-07 | declared not applicable the step takes the rows that meet its guard; others are kept: aged=nil |
+| failed | housekeeping, a retention-run step | partly-not-applicable | MO-07 | declared not applicable the step takes the rows that meet its guard; others are kept: aged=nil |
+| cancelled | housekeeping, a retention-run step | partly-not-applicable | MO-07 | declared not applicable the step takes the rows that meet its guard; others are kept: aged=nil |
+| absent | subject purge (SD-01) | not-applicable |  | declared not applicable an absent operation has nothing to delete: always |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| absent | request-manual-fetch | two stated answers subject-deleted, admission-closed: receipt=t, request-valid=t, idem-permits=t, owned=t, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subject-deleted, source-deactivated: receipt=t, request-valid=t, idem-permits=t, owned=t, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subject-deleted, source-deactivated, admission-closed: receipt=t, request-valid=t, idem-permits=t, owned=t, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subject-deleted, subscription-disabled: receipt=t, request-valid=t, idem-permits=t, owned=t, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subject-deleted, subscription-disabled, admission-closed: receipt=t, request-valid=t, idem-permits=t, owned=t, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subject-deleted, subscription-disabled, source-deactivated: receipt=t, request-valid=t, idem-permits=t, owned=t, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subject-deleted, subscription-disabled, source-deactivated, admission-closed: receipt=t, request-valid=t, idem-permits=t, owned=t, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers subject-deleted, subscription-not-found: receipt=t, request-valid=t, idem-permits=t, owned=nil, sub-enabled=t, source-active=t, admission-open=t. two stated answers subject-deleted, subscription-not-found, admission-closed: receipt=t, request-valid=t, idem-permits=t, owned=nil, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subject-deleted, subscription-not-found, source-deactivated: receipt=t, request-valid=t, idem-permits=t, owned=nil, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subject-deleted, subscription-not-found, source-deactivated, admission-closed: receipt=t, request-valid=t, idem-permits=t, owned=nil, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subject-deleted, subscription-not-found, subscription-disabled: receipt=t, request-valid=t, idem-permits=t, owned=nil, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subject-deleted, subscription-not-found, subscription-disabled, admission-closed: receipt=t, request-valid=t, idem-permits=t, owned=nil, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subject-deleted, subscription-not-found, subscription-disabled, source-deactivated: receipt=t, request-valid=t, idem-permits=t, owned=nil, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subject-deleted, subscription-not-found, subscription-disabled, source-deactivated, admission-closed: receipt=t, request-valid=t, idem-permits=t, owned=nil, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response: receipt=t, request-valid=t, idem-permits=nil, owned=t, sub-enabled=t, source-active=t, admission-open=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, admission-closed: receipt=t, request-valid=t, idem-permits=nil, owned=t, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, source-deactivated: receipt=t, request-valid=t, idem-permits=nil, owned=t, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, source-deactivated, admission-closed: receipt=t, request-valid=t, idem-permits=nil, owned=t, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-disabled: receipt=t, request-valid=t, idem-permits=nil, owned=t, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-disabled, admission-closed: receipt=t, request-valid=t, idem-permits=nil, owned=t, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-disabled, source-deactivated: receipt=t, request-valid=t, idem-permits=nil, owned=t, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-disabled, source-deactivated, admission-closed: receipt=t, request-valid=t, idem-permits=nil, owned=t, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-not-found: receipt=t, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=t, source-active=t, admission-open=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-not-found, admission-closed: receipt=t, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-not-found, source-deactivated: receipt=t, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-not-found, source-deactivated, admission-closed: receipt=t, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled: receipt=t, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, admission-closed: receipt=t, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, source-deactivated: receipt=t, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, source-deactivated, admission-closed: receipt=t, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers subject-deleted, validation-failed: receipt=t, request-valid=nil, idem-permits=t, owned=t, sub-enabled=t, source-active=t, admission-open=t. two stated answers subject-deleted, validation-failed, admission-closed: receipt=t, request-valid=nil, idem-permits=t, owned=t, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subject-deleted, validation-failed, source-deactivated: receipt=t, request-valid=nil, idem-permits=t, owned=t, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subject-deleted, validation-failed, source-deactivated, admission-closed: receipt=t, request-valid=nil, idem-permits=t, owned=t, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subject-deleted, validation-failed, subscription-disabled: receipt=t, request-valid=nil, idem-permits=t, owned=t, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subject-deleted, validation-failed, subscription-disabled, admission-closed: receipt=t, request-valid=nil, idem-permits=t, owned=t, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subject-deleted, validation-failed, subscription-disabled, source-deactivated: receipt=t, request-valid=nil, idem-permits=t, owned=t, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subject-deleted, validation-failed, subscription-disabled, source-deactivated, admission-closed: receipt=t, request-valid=nil, idem-permits=t, owned=t, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers subject-deleted, validation-failed, subscription-not-found: receipt=t, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=t, source-active=t, admission-open=t. two stated answers subject-deleted, validation-failed, subscription-not-found, admission-closed: receipt=t, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subject-deleted, validation-failed, subscription-not-found, source-deactivated: receipt=t, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subject-deleted, validation-failed, subscription-not-found, source-deactivated, admission-closed: receipt=t, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subject-deleted, validation-failed, subscription-not-found, subscription-disabled: receipt=t, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subject-deleted, validation-failed, subscription-not-found, subscription-disabled, admission-closed: receipt=t, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subject-deleted, validation-failed, subscription-not-found, subscription-disabled, source-deactivated: receipt=t, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subject-deleted, validation-failed, subscription-not-found, subscription-disabled, source-deactivated, admission-closed: receipt=t, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response: receipt=t, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=t, source-active=t, admission-open=t. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, admission-closed: receipt=t, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, source-deactivated: receipt=t, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, source-deactivated, admission-closed: receipt=t, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-disabled: receipt=t, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-disabled, admission-closed: receipt=t, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-disabled, source-deactivated: receipt=t, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-disabled, source-deactivated, admission-closed: receipt=t, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-not-found: receipt=t, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=t, source-active=t, admission-open=t. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-not-found, admission-closed: receipt=t, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-not-found, source-deactivated: receipt=t, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-not-found, source-deactivated, admission-closed: receipt=t, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled: receipt=t, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, admission-closed: receipt=t, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, source-deactivated: receipt=t, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subject-deleted, validation-failed, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, source-deactivated, admission-closed: receipt=t, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers source-deactivated, admission-closed: receipt=nil, request-valid=t, idem-permits=t, owned=t, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subscription-disabled, admission-closed: receipt=nil, request-valid=t, idem-permits=t, owned=t, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subscription-disabled, source-deactivated: receipt=nil, request-valid=t, idem-permits=t, owned=t, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subscription-disabled, source-deactivated, admission-closed: receipt=nil, request-valid=t, idem-permits=t, owned=t, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers subscription-not-found, admission-closed: receipt=nil, request-valid=t, idem-permits=t, owned=nil, sub-enabled=t, source-active=t, admission-open=nil. two stated answers subscription-not-found, source-deactivated: receipt=nil, request-valid=t, idem-permits=t, owned=nil, sub-enabled=t, source-active=nil, admission-open=t. two stated answers subscription-not-found, source-deactivated, admission-closed: receipt=nil, request-valid=t, idem-permits=t, owned=nil, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers subscription-not-found, subscription-disabled: receipt=nil, request-valid=t, idem-permits=t, owned=nil, sub-enabled=nil, source-active=t, admission-open=t. two stated answers subscription-not-found, subscription-disabled, admission-closed: receipt=nil, request-valid=t, idem-permits=t, owned=nil, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers subscription-not-found, subscription-disabled, source-deactivated: receipt=nil, request-valid=t, idem-permits=t, owned=nil, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers subscription-not-found, subscription-disabled, source-deactivated, admission-closed: receipt=nil, request-valid=t, idem-permits=t, owned=nil, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers idempotency-key-reused or the stored response, admission-closed: receipt=nil, request-valid=t, idem-permits=nil, owned=t, sub-enabled=t, source-active=t, admission-open=nil. two stated answers idempotency-key-reused or the stored response, source-deactivated: receipt=nil, request-valid=t, idem-permits=nil, owned=t, sub-enabled=t, source-active=nil, admission-open=t. two stated answers idempotency-key-reused or the stored response, source-deactivated, admission-closed: receipt=nil, request-valid=t, idem-permits=nil, owned=t, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers idempotency-key-reused or the stored response, subscription-disabled: receipt=nil, request-valid=t, idem-permits=nil, owned=t, sub-enabled=nil, source-active=t, admission-open=t. two stated answers idempotency-key-reused or the stored response, subscription-disabled, admission-closed: receipt=nil, request-valid=t, idem-permits=nil, owned=t, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers idempotency-key-reused or the stored response, subscription-disabled, source-deactivated: receipt=nil, request-valid=t, idem-permits=nil, owned=t, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers idempotency-key-reused or the stored response, subscription-disabled, source-deactivated, admission-closed: receipt=nil, request-valid=t, idem-permits=nil, owned=t, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers idempotency-key-reused or the stored response, subscription-not-found: receipt=nil, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=t, source-active=t, admission-open=t. two stated answers idempotency-key-reused or the stored response, subscription-not-found, admission-closed: receipt=nil, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=t, source-active=t, admission-open=nil. two stated answers idempotency-key-reused or the stored response, subscription-not-found, source-deactivated: receipt=nil, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=t, source-active=nil, admission-open=t. two stated answers idempotency-key-reused or the stored response, subscription-not-found, source-deactivated, admission-closed: receipt=nil, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled: receipt=nil, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=t, admission-open=t. two stated answers idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, admission-closed: receipt=nil, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, source-deactivated: receipt=nil, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, source-deactivated, admission-closed: receipt=nil, request-valid=t, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers validation-failed, admission-closed: receipt=nil, request-valid=nil, idem-permits=t, owned=t, sub-enabled=t, source-active=t, admission-open=nil. two stated answers validation-failed, source-deactivated: receipt=nil, request-valid=nil, idem-permits=t, owned=t, sub-enabled=t, source-active=nil, admission-open=t. two stated answers validation-failed, source-deactivated, admission-closed: receipt=nil, request-valid=nil, idem-permits=t, owned=t, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers validation-failed, subscription-disabled: receipt=nil, request-valid=nil, idem-permits=t, owned=t, sub-enabled=nil, source-active=t, admission-open=t. two stated answers validation-failed, subscription-disabled, admission-closed: receipt=nil, request-valid=nil, idem-permits=t, owned=t, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers validation-failed, subscription-disabled, source-deactivated: receipt=nil, request-valid=nil, idem-permits=t, owned=t, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers validation-failed, subscription-disabled, source-deactivated, admission-closed: receipt=nil, request-valid=nil, idem-permits=t, owned=t, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers validation-failed, subscription-not-found: receipt=nil, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=t, source-active=t, admission-open=t. two stated answers validation-failed, subscription-not-found, admission-closed: receipt=nil, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=t, source-active=t, admission-open=nil. two stated answers validation-failed, subscription-not-found, source-deactivated: receipt=nil, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=t, source-active=nil, admission-open=t. two stated answers validation-failed, subscription-not-found, source-deactivated, admission-closed: receipt=nil, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers validation-failed, subscription-not-found, subscription-disabled: receipt=nil, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=nil, source-active=t, admission-open=t. two stated answers validation-failed, subscription-not-found, subscription-disabled, admission-closed: receipt=nil, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers validation-failed, subscription-not-found, subscription-disabled, source-deactivated: receipt=nil, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers validation-failed, subscription-not-found, subscription-disabled, source-deactivated, admission-closed: receipt=nil, request-valid=nil, idem-permits=t, owned=nil, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers validation-failed, idempotency-key-reused or the stored response: receipt=nil, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=t, source-active=t, admission-open=t. two stated answers validation-failed, idempotency-key-reused or the stored response, admission-closed: receipt=nil, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=t, source-active=t, admission-open=nil. two stated answers validation-failed, idempotency-key-reused or the stored response, source-deactivated: receipt=nil, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=t, source-active=nil, admission-open=t. two stated answers validation-failed, idempotency-key-reused or the stored response, source-deactivated, admission-closed: receipt=nil, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-disabled: receipt=nil, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=nil, source-active=t, admission-open=t. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-disabled, admission-closed: receipt=nil, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-disabled, source-deactivated: receipt=nil, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-disabled, source-deactivated, admission-closed: receipt=nil, request-valid=nil, idem-permits=nil, owned=t, sub-enabled=nil, source-active=nil, admission-open=nil. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-not-found: receipt=nil, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=t, source-active=t, admission-open=t. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-not-found, admission-closed: receipt=nil, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=t, source-active=t, admission-open=nil. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-not-found, source-deactivated: receipt=nil, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=t, source-active=nil, admission-open=t. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-not-found, source-deactivated, admission-closed: receipt=nil, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=t, source-active=nil, admission-open=nil. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled: receipt=nil, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=t, admission-open=t. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, admission-closed: receipt=nil, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=t, admission-open=nil. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, source-deactivated: receipt=nil, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=nil, admission-open=t. two stated answers validation-failed, idempotency-key-reused or the stored response, subscription-not-found, subscription-disabled, source-deactivated, admission-closed: receipt=nil, request-valid=nil, idem-permits=nil, owned=nil, sub-enabled=nil, source-active=nil, admission-open=nil |
+
+** All pairs
+
+| Event | absent | pending | running | completed | failed | cancelled |
+|-
+| request-manual-fetch | exactly-one MO-01 | partly-not-applicable | partly-not-applicable | partly-not-applicable | partly-not-applicable | partly-not-applicable |
+| attached work is leased | not-applicable | partly-not-applicable MO-02 | stated | stated | stated | stated |
+| attached work ends | not-applicable | exactly-one MO-03, MO-04 | exactly-one MO-03, MO-04 | stated | stated | stated |
+| the owning subject disables or removes the subscription (SUB-05, SUB-07) | not-applicable | exactly-one MO-06 | exactly-one MO-06 | stated | stated | stated |
+| housekeeping, a retention-run step | not-applicable | not-applicable | not-applicable | partly-not-applicable MO-07 | partly-not-applicable MO-07 | partly-not-applicable MO-07 |
+| subject purge (SD-01) | not-applicable | exactly-one MO-08 | exactly-one MO-08 | exactly-one MO-08 | exactly-one MO-08 | exactly-one MO-08 |
+
+* shimbun/article
+
+- File: =.plans/characterization/shimbun-feed-state-model.org=
+- Tables: "Article transition table" at line 794
+- States (5): absent, active, active+verified-archive, retained, expired
+- Events (6): accepted source entry; retention verification; retention purge; archive expiry (run step RT-14); marker removal (run step RT-15); subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14)
+- Rows: 12 live
+- Pairs (30): exactly-one 6, stated 5, partly-not-applicable 3, not-applicable 12, hole 4
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| claim-ok | a canonical entry, a unique source-entry claim, and no marker for the key | t, nil |
+| digest | the canonical digest of the incoming entry against the one the article or marker holds | differs, equal |
+| archive-matches | the verified archive matches the current article revision and digest | t, nil |
+| purge-recheck | the revision, digest and eligibility recheck succeeds | t, nil |
+| starred | some subject has starred the article | t, nil |
+| expiry-due | unreferenced-since plus the expiry days is at or before now | t, nil |
+| batch-later | the source's latest accepted batch is later than the marker's last-seen-at | t, nil |
+| period-elapsed | last-seen-at plus the expiry days is at or before now | t, nil |
+| cause | what deletes the row | purge, collection |
+| source-row-deleted | the owning source row is deleted in the same transaction | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| ART-01 | 796 | accepted new source entry | accepted source entry | absent | absent | canonical parsed/sanitized entry; unique source-entry claim; no marker for the key | claim-ok in {t} | Merged with ART-02, ART-03, ART-06, ART-08, ART-09, ART-10: each is an accepted batch that lists an entry, told apart by the state and by whether the digest differs. |
+| ART-02 | 797 | accepted changed source entry | accepted source entry | active or active+verified-archive | active, active+verified-archive | same source-entry key; canonical stored model differs | digest in {differs} |  |
+| ART-03 | 798 | accepted identical source entry | accepted source entry | active or active+verified-archive | active, active+verified-archive | canonical stored model identical | digest in {equal} |  |
+| ART-04 | 799 | retention verification | (same) | active | active | verified archive matches current article revision and digest | archive-matches in {t} |  |
+| ART-05 | 800 | retention purge | (same) | active+verified-archive | active+verified-archive | revision/digest/eligibility recheck succeeds | purge-recheck in {t} |  |
+| ART-06 | 801 | accepted changed reappearance | accepted source entry | retained | retained | same source-entry key appears in an accepted batch; its canonical digest differs from the retained digest | digest in {differs} |  |
+| ART-07 | 802 | archive expiry (run step RT-14) | (same) | retained | retained | rechecked in the expiry transaction: no subject has starred the article; unreferenced-since plus shimbun.archive.expiry-days is at or before now | starred in {nil}; expiry-due in {t} |  |
+| ART-08 | 803 | accepted unchanged reappearance | accepted source entry | retained | retained | same source-entry key; canonical digest equals the retained digest | digest in {equal} |  |
+| ART-09 | 804 | accepted changed reappearance of an expired entry | accepted source entry | expired | expired | same source-entry key; canonical digest differs from the marker's digest | digest in {differs} |  |
+| ART-10 | 805 | accepted unchanged reappearance of an expired entry | accepted source entry | expired | expired | same source-entry key; canonical digest equals the marker's digest | digest in {equal} |  |
+| ART-11 | 806 | marker removal (run step RT-15) | (same) | expired | expired | both hold, rechecked in the removal transaction: the source's latest-accepted-batch-at is later than the marker's last-seen-at, so an accepted batch has omitted the entry; and last-seen-at plus shimbun.archive.expiry-days is at or before now | batch-later in {t}; period-elapsed in {t} |  |
+| ART-12 | 807 | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | (same) | any | active, active+verified-archive, retained, expired | SD-01: the owning source row is deleted in the same transaction. A collection batch: the source is collecting, the batch takes the row, and no subject has starred the article | cause in {purge}; source-row-deleted in {t} OR cause in {collection}; starred in {nil} | 'SD-01: the owning source row is deleted. A collection batch: ... no subject has starred the article' is one clause per cause. The negation of source-row-deleted is not covered: SD-01 also deletes detached retained articles that came from its private sources, which have no source row. |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | accepted source entry | absent | claim-ok in {nil} |  | a failed unique claim means the article exists, and a marker for the key means the state is expired; neither is absent |
+| not-applicable | retention verification; retention purge | absent | always |  | retention work addresses an article that exists |
+| stated | retention verification | active | archive-matches in {nil} | unchanged; the work takes RT-06, RT-07 or RT-10 | active content/index remain unchanged |
+| not-applicable | retention verification | active+verified-archive | always |  | RT-01 starts work at checkpoint verified when the article is already active+verified-archive, and its guard allows at most one nonterminal work item per article, so RT-04 never runs for an article in this state |
+| stated | retention verification; retention purge | retained; expired | always | the work is discarded (RT-07) | the article no longer matches the pinned revision/digest, or =retention-eligible= no longer holds |
+| stated | retention purge | active+verified-archive | purge-recheck in {nil} | the work is discarded (RT-07); the article is unchanged | do not purge or replace current active state |
+| stated | retention purge | active | always | no purge | An unverified write is never sufficient to purge. |
+| not-applicable | archive expiry (run step RT-14) | absent; active; active+verified-archive; expired | always |  | the step selects retained articles |
+| not-applicable | archive expiry (run step RT-14) | retained | starred in {t} OR expiry-due in {nil} |  | the step takes the retained articles that meet its guard and rechecks it; others are kept |
+| not-applicable | marker removal (run step RT-15) | absent; active; active+verified-archive; retained | always |  | the step selects markers, which are the expired state |
+| stated | marker removal (run step RT-15) | expired | batch-later in {nil} | the marker stays | Elapsed time alone never removes a marker |
+| not-applicable | marker removal (run step RT-15) | expired | batch-later in {t}; period-elapsed in {nil} |  | the step takes the markers that meet both conditions; others are kept |
+| not-applicable | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | absent | always |  | an absent article has nothing to delete |
+| stated | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | retained | cause in {collection}; starred in {t} | detached; stays retained | Detach each article that some subject has starred: it is =retained=, it stays |
+| stated | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | active; active+verified-archive | cause in {collection}; starred in {t} | cannot occur while collecting | no article of the source is both starred by some subject and not yet =retained= |
+| stated | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | expired | cause in {collection}; starred in {t} | cannot occur: a marker has no star | It holds no title, content, or subject data. |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | accepted source entry | partly-not-applicable | ART-01 | declared not applicable a failed unique claim means the article exists, and a marker for the key means the state is expired; neither is absent: claim-ok=nil |
+| absent | retention verification | not-applicable |  | declared not applicable retention work addresses an article that exists: always |
+| active+verified-archive | retention verification | not-applicable |  | declared not applicable RT-01 starts work at checkpoint verified when the article is already active+verified-archive, and its guard allows at most one nonterminal work item per article, so RT-04 never runs for an article in this state: always |
+| absent | retention purge | not-applicable |  | declared not applicable retention work addresses an article that exists: always |
+| absent | archive expiry (run step RT-14) | not-applicable |  | declared not applicable the step selects retained articles: always |
+| active | archive expiry (run step RT-14) | not-applicable |  | declared not applicable the step selects retained articles: always |
+| active+verified-archive | archive expiry (run step RT-14) | not-applicable |  | declared not applicable the step selects retained articles: always |
+| retained | archive expiry (run step RT-14) | partly-not-applicable | ART-07 | declared not applicable the step takes the retained articles that meet its guard and rechecks it; others are kept: starred=t / expiry-due=nil |
+| expired | archive expiry (run step RT-14) | not-applicable |  | declared not applicable the step selects retained articles: always |
+| absent | marker removal (run step RT-15) | not-applicable |  | declared not applicable the step selects markers, which are the expired state: always |
+| active | marker removal (run step RT-15) | not-applicable |  | declared not applicable the step selects markers, which are the expired state: always |
+| active+verified-archive | marker removal (run step RT-15) | not-applicable |  | declared not applicable the step selects markers, which are the expired state: always |
+| retained | marker removal (run step RT-15) | not-applicable |  | declared not applicable the step selects markers, which are the expired state: always |
+| expired | marker removal (run step RT-15) | partly-not-applicable | ART-11 | declared not applicable the step takes the markers that meet both conditions; others are kept: batch-later=t, period-elapsed=nil |
+| absent | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | not-applicable |  | declared not applicable an absent article has nothing to delete: always |
+| active | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | hole | ART-12 | no row matches: source-row-deleted=nil, cause=purge |
+| active+verified-archive | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | hole | ART-12 | no row matches: source-row-deleted=nil, cause=purge |
+| retained | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | hole | ART-12 | no row matches: source-row-deleted=nil, cause=purge |
+| expired | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | hole | ART-12 | no row matches: source-row-deleted=nil, cause=purge |
+
+** All pairs
+
+| Event | absent | active | active+verified-archive | retained | expired |
+|-
+| accepted source entry | partly-not-applicable ART-01 | exactly-one ART-02, ART-03 | exactly-one ART-02, ART-03 | exactly-one ART-06, ART-08 | exactly-one ART-09, ART-10 |
+| retention verification | not-applicable | exactly-one ART-04 | not-applicable | stated | stated |
+| retention purge | not-applicable | stated | exactly-one ART-05 | stated | stated |
+| archive expiry (run step RT-14) | not-applicable | not-applicable | not-applicable | partly-not-applicable ART-07 | not-applicable |
+| marker removal (run step RT-15) | not-applicable | not-applicable | not-applicable | not-applicable | partly-not-applicable ART-11 |
+| subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | not-applicable | hole ART-12 | hole ART-12 | hole ART-12 | hole ART-12 |
+
+* shimbun/retention-work
+
+- File: =.plans/characterization/shimbun-feed-state-model.org=
+- Tables: "Retention transition table" at line 896
+- States (9): absent, pending, leased, archive-written, archive-verified, retry, completed, discarded, failed
+- Events (7): retention selection (run step of RR-03); retention-work-event; owning article deleted (ART-12); housekeeping, a retention-run step; archive-expiry step of a retention run; marker-cleanup step of a retention run; idempotency housekeeping, a retention-run step
+- Rows: 17 live
+- Pairs (63): exactly-one 8, stated 3, partly-not-applicable 12, not-applicable 39, hole 1
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| trigger | what happens to the work item: a claim, a lease holder's step, an expired lease, a drain release | claim, step, expiry, drain |
+| gate-open | the claim gate is open | t, nil |
+| due | for retry, next-at is at or before now | t, nil |
+| none-leased | no retention work item is in a lease-held state | t, nil |
+| isolation-ok | ADR 0007's isolation of recovered work permits the claim | t, nil |
+| claim-won | the conditional claim succeeds | t, nil |
+| token-valid | the lease token is valid | t, nil |
+| step-ok | the step of the state succeeds (payload obtained, verification passes, purge commits) | t, nil |
+| ineligible | the article no longer matches the pinned revision/digest, or retention-eligible no longer holds | t, nil |
+| attempt | the attempt count against the maximum | below, at-or-above |
+| lease-free | the expired lease is free (ADR 0007) | t, nil |
+| drain-requested | the application is shutting down and the service drain requested the cancellation | t, nil |
+| selectable | retention-eligible at the run's start time, no work recorded for this run, no nonterminal work of an earlier run, source not collecting | t, nil |
+| aged | the row became terminal more than the retention hours ago | t, nil |
+| run-terminal | the run that created the row is terminal | t, nil |
+| guard-holds | the guard of the transition it applies (ART-07 or ART-11) or the idempotency record's expiry holds | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| RT-01 | 898 | retention selection (run step of RR-03) | (same) | absent | absent | the claim gate is open; retention-eligible(article, T) holds, where T is the start time of the run, not the time of the tick; the article has no retention work recorded for this run, in any state, terminal states included; the article has no nonterminal retention work of an earlier run; the article's source is not collecting | gate-open in {t}; selectable in {t} |  |
+| RT-02 | 899 | scheduler claim | retention-work-event | pending or retry | pending, retry | the claim gate is open; for retry, next-at <= now; no retention work item is in a lease-held state (recovery, which runs earlier in the tick, has already moved any whose lease expired); ADR 0007's isolation of recovered work permits the claim (see the fetch-work rules); conditional claim succeeds | trigger in {claim}; gate-open in {t}; due in {t}; none-leased in {t}; isolation-ok in {t}; claim-won in {t}; ineligible in {nil} | The (ineligible nil) clause is taken from RT-07's Guard cell ('in pending or retry the claim (RT-02) makes it instead of leasing'); it is not in this row's own cell. RT-02 to RT-11 and RT-16 are merged into one event with a trigger, because RT-07 and RT-10 each span a claim, a holder's step and an expiry, and the model says exactly one of them applies. The state tells the claim of pending and retry from a lease holder's step. |
+| RT-03 | 900 | bounded archive write | retention-work-event | leased | leased | lease token valid; canonical payload obtained for pinned revision | trigger in {step}; token-valid in {t}; ineligible in {nil}; step-ok in {t} | The (ineligible nil) clause is taken from RT-07's Guard cell ('the holder of the valid token makes the transition at its next step'); it is not in this row's own cell. |
+| RT-04 | 901 | archive verification | retention-work-event | archive-written | archive-written | lease token valid; payload, format, bounds, identity, and digest verify | trigger in {step}; token-valid in {t}; ineligible in {nil}; step-ok in {t} | The (ineligible nil) clause is taken from RT-07's Guard cell ('the holder of the valid token makes the transition at its next step'); it is not in this row's own cell. |
+| RT-05 | 902 | purge transaction | retention-work-event | archive-verified | archive-verified | lease token valid; article still matches pinned revision/digest; retention-eligible still holds | trigger in {step}; token-valid in {t}; ineligible in {nil}; step-ok in {t} |  |
+| RT-06 | 903 | archive write failure or verification failure | retention-work-event | leased or archive-written | leased, archive-written | lease token valid; attempt count below shimbun.retention.max-attempts | trigger in {step}; token-valid in {t}; ineligible in {nil}; step-ok in {nil}; attempt in {below} | The (ineligible nil) clause is taken from RT-07's Guard cell ('the holder of the valid token makes the transition at its next step'); it is not in this row's own cell. |
+| RT-07 | 904 | stale revision, reactivation, or lost eligibility | retention-work-event | pending, retry, or any lease-held state | pending, retry, leased, archive-written, archive-verified | the article no longer matches the pinned revision/digest, or retention-eligible no longer holds. In a lease-held state the holder of the valid token makes the transition at its next step; in pending or retry the claim (RT-02) makes it instead of leasing | trigger in {claim}; ineligible in {t} OR trigger in {step}; token-valid in {t}; ineligible in {t} | 'In a lease-held state the holder of the valid token makes the transition at its next step; in pending or retry the claim (RT-02) makes it instead of leasing.' The claim clause carries none of RT-02's guards: the row states none. |
+| RT-08 | 905 | recover a counted expired lease | retention-work-event | leased, archive-written, or archive-verified | leased, archive-written, archive-verified | lease expiry passed; the lease is counted; attempt count below shimbun.retention.max-attempts | trigger in {expiry}; lease-free in {nil}; attempt in {below} |  |
+| RT-09 | 906 | purge transaction failure | retention-work-event | archive-verified | archive-verified | lease token valid; the RT-05 transaction rolled back on a storage error; attempt count below shimbun.retention.max-attempts | trigger in {step}; token-valid in {t}; ineligible in {nil}; step-ok in {nil}; attempt in {below} | The (ineligible nil) clause is taken from RT-07's Guard cell ('the holder of the valid token makes the transition at its next step'); it is not in this row's own cell. |
+| RT-10 | 907 | retries exhausted | retention-work-event | leased, archive-written, or archive-verified | leased, archive-written, archive-verified | the RT-06, RT-08, or RT-09 event occurs (for RT-06 and RT-09 with a valid token; for RT-08 the expired lease is counted) and the attempt count is at or above shimbun.retention.max-attempts | trigger in {step}; token-valid in {t}; ineligible in {nil}; step-ok in {nil}; attempt in {at-or-above} OR trigger in {expiry}; lease-free in {nil}; attempt in {at-or-above} | The (ineligible nil) clause of the step branch is taken from RT-07's Guard cell ('the holder of the valid token makes the transition at its next step'); it is not in this row's own cell. |
+| RT-11 | 908 | drain release | retention-work-event | leased, archive-written, or archive-verified | leased, archive-written, archive-verified | the application is shutting down and the service drain has requested the scheduler's cancellation (ADR 0007, "Drain and leased work"); the lease holder releases with its valid token before it exits | trigger in {drain}; drain-requested in {t}; token-valid in {t} |  |
+| RT-12 | 909 | owning article deleted (ART-12) | (same) | any | pending, leased, archive-written, archive-verified, retry, completed, discarded, failed | same transaction as the article deletion | always | The guard 'same transaction as the article deletion' is the event itself. |
+| RT-13 | 910 | housekeeping, a retention-run step | (same) | completed, discarded, or failed | completed, discarded, failed | the row became terminal more than shimbun.fetch-operations.retention-hours ago, and the run that created it is terminal. A row of a run that is still pending or running is kept, because it is the record that RT-01 reads | aged in {t}; run-terminal in {t} |  |
+| RT-14 | 911 | archive-expiry step of a retention run | (same) | no work row | absent | the ART-07 guard holds for a retained article | guard-holds in {t} |  |
+| RT-15 | 912 | marker-cleanup step of a retention run | (same) | no work row | absent | the ART-11 guard holds for a marker | guard-holds in {t} |  |
+| RT-16 | 913 | recover a free expired lease of an earlier process generation | retention-work-event | leased, archive-written, or archive-verified | leased, archive-written, archive-verified | lease expiry passed; the lease is free (ADR 0007, "Process generation") | trigger in {expiry}; lease-free in {t} |  |
+| RT-17 | 914 | idempotency housekeeping, a retention-run step | (same) | no work row | absent | an ADR 0003 idempotency record of this database is expired, as ADR 0003 defines it | guard-holds in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | retention-work-event | absent | trigger in {claim, expiry} |  | a claim selects pending and retry rows and an expiry recovers a leased row; neither addresses a row that is gone |
+| stated | retention-work-event | absent | trigger in {step} | discarded | A worker that still holds the lease later finds no row and discards its result |
+| stated | retention-work-event | completed; discarded; failed | always | no change | No transition leaves a terminal state |
+| not-applicable | retention-work-event | pending; retry | trigger in {expiry, drain} |  | pending and retry hold no lease; an expiry or a drain release addresses a lease holder |
+| not-applicable | retention-work-event | pending; retry | trigger in {step}; ineligible in {nil} OR trigger in {step}; ineligible in {t}; token-valid in {nil} |  | pending and retry have no lease holder to take a step |
+| not-applicable | retention-work-event | leased; archive-written; archive-verified | trigger in {claim}; ineligible in {nil} |  | the claim selects pending and retry work; a lease-held item is already leased |
+| not-applicable | retention-work-event | pending; retry | trigger in {claim}; ineligible in {nil}; gate-open in {nil} OR trigger in {claim}; ineligible in {nil}; due in {nil} OR trigger in {claim}; ineligible in {nil}; none-leased in {nil} OR trigger in {claim}; ineligible in {nil}; isolation-ok in {nil} OR trigger in {claim}; ineligible in {nil}; claim-won in {nil} |  | the claim leases the item that meets its guard; any other item stays pending or retry |
+| stated | retention-work-event | leased; archive-written; archive-verified | trigger in {step}; token-valid in {nil} | stale-lease | complete-retention-step -> advanced / retried / discarded / failed / stale-lease |
+| stated | retention-work-event | leased; archive-written; archive-verified | trigger in {drain}; token-valid in {nil} | stale-lease | release-retention-step -> released / stale-lease |
+| stated | retention-work-event | leased; archive-written; archive-verified | trigger in {drain}; drain-requested in {nil} | no release; the lease is left to expire | This row applies only when the service's drain requested the cancellation. |
+| not-applicable | retention selection (run step of RR-03) | pending; leased; archive-written; archive-verified; retry; completed; discarded; failed | always |  | selection creates a new work row for an article |
+| not-applicable | retention selection (run step of RR-03) | absent | gate-open in {nil} OR selectable in {nil} |  | the run step takes the articles of its fixed selection while the gate is open; others get no work |
+| not-applicable | owning article deleted (ART-12) | absent | always |  | an absent row has nothing to delete |
+| not-applicable | housekeeping, a retention-run step | absent; pending; leased; archive-written; archive-verified; retry | always |  | housekeeping takes terminal rows |
+| stated | housekeeping, a retention-run step | completed; discarded; failed | aged in {t}; run-terminal in {nil} | the row is kept | A row of a run that is still =pending= or =running= is kept |
+| not-applicable | housekeeping, a retention-run step | completed; discarded; failed | aged in {nil} |  | the step takes the rows that meet its guard; others are kept |
+| not-applicable | archive-expiry step of a retention run; marker-cleanup step of a retention run; idempotency housekeeping, a retention-run step | pending; leased; archive-written; archive-verified; retry; completed; discarded; failed | always |  | the step uses no work row; its source is 'no work row' |
+| not-applicable | archive-expiry step of a retention run; marker-cleanup step of a retention run; idempotency housekeeping, a retention-run step | absent | guard-holds in {nil} |  | the step takes the articles, markers or records that meet its guard; others are kept |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | retention selection (run step of RR-03) | partly-not-applicable | RT-01 | declared not applicable the run step takes the articles of its fixed selection while the gate is open; others get no work: selectable=nil / gate-open=nil |
+| pending | retention selection (run step of RR-03) | not-applicable |  | declared not applicable selection creates a new work row for an article: always |
+| leased | retention selection (run step of RR-03) | not-applicable |  | declared not applicable selection creates a new work row for an article: always |
+| archive-written | retention selection (run step of RR-03) | not-applicable |  | declared not applicable selection creates a new work row for an article: always |
+| archive-verified | retention selection (run step of RR-03) | not-applicable |  | declared not applicable selection creates a new work row for an article: always |
+| retry | retention selection (run step of RR-03) | not-applicable |  | declared not applicable selection creates a new work row for an article: always |
+| completed | retention selection (run step of RR-03) | not-applicable |  | declared not applicable selection creates a new work row for an article: always |
+| discarded | retention selection (run step of RR-03) | not-applicable |  | declared not applicable selection creates a new work row for an article: always |
+| failed | retention selection (run step of RR-03) | not-applicable |  | declared not applicable selection creates a new work row for an article: always |
+| absent | retention-work-event | hole |  | no row and nothing stated: trigger=drain. declared not applicable a claim selects pending and retry rows and an expiry recovers a leased row; neither addresses a row that is gone: trigger=claim / trigger=expiry |
+| pending | retention-work-event | partly-not-applicable | RT-02, RT-07 | declared not applicable the claim leases the item that meets its guard; any other item stays pending or retry: trigger=claim, ineligible=nil, claim-won=nil / isolation-ok=nil, trigger=claim, ineligible=nil / none-leased=nil, trigger=claim, ineligible=nil / due=nil, trigger=claim, ineligible=nil / gate-open=nil, trigger=claim, ineligible=nil. declared not applicable pending and retry have no lease holder to take a step: trigger=step, ineligible=nil / token-valid=nil, trigger=step. declared not applicable pending and retry hold no lease; an expiry or a drain release addresses a lease holder: trigger=expiry / trigger=drain |
+| leased | retention-work-event | partly-not-applicable | RT-03, RT-06, RT-07, RT-08, RT-10, RT-11, RT-16 | declared not applicable the claim selects pending and retry work; a lease-held item is already leased: ineligible=nil, trigger=claim |
+| archive-written | retention-work-event | partly-not-applicable | RT-04, RT-06, RT-07, RT-08, RT-10, RT-11, RT-16 | declared not applicable the claim selects pending and retry work; a lease-held item is already leased: ineligible=nil, trigger=claim |
+| archive-verified | retention-work-event | partly-not-applicable | RT-05, RT-07, RT-08, RT-09, RT-10, RT-11, RT-16 | declared not applicable the claim selects pending and retry work; a lease-held item is already leased: ineligible=nil, trigger=claim |
+| retry | retention-work-event | partly-not-applicable | RT-02, RT-07 | declared not applicable the claim leases the item that meets its guard; any other item stays pending or retry: trigger=claim, ineligible=nil, claim-won=nil / isolation-ok=nil, trigger=claim, ineligible=nil / none-leased=nil, trigger=claim, ineligible=nil / due=nil, trigger=claim, ineligible=nil / gate-open=nil, trigger=claim, ineligible=nil. declared not applicable pending and retry have no lease holder to take a step: trigger=step, ineligible=nil / token-valid=nil, trigger=step. declared not applicable pending and retry hold no lease; an expiry or a drain release addresses a lease holder: trigger=expiry / trigger=drain |
+| absent | owning article deleted (ART-12) | not-applicable |  | declared not applicable an absent row has nothing to delete: always |
+| absent | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| pending | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| leased | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| archive-written | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| archive-verified | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| retry | housekeeping, a retention-run step | not-applicable |  | declared not applicable housekeeping takes terminal rows: always |
+| completed | housekeeping, a retention-run step | partly-not-applicable | RT-13 | declared not applicable the step takes the rows that meet its guard; others are kept: aged=nil |
+| discarded | housekeeping, a retention-run step | partly-not-applicable | RT-13 | declared not applicable the step takes the rows that meet its guard; others are kept: aged=nil |
+| failed | housekeeping, a retention-run step | partly-not-applicable | RT-13 | declared not applicable the step takes the rows that meet its guard; others are kept: aged=nil |
+| absent | archive-expiry step of a retention run | partly-not-applicable | RT-14 | declared not applicable the step takes the articles, markers or records that meet its guard; others are kept: guard-holds=nil |
+| pending | archive-expiry step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| leased | archive-expiry step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| archive-written | archive-expiry step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| archive-verified | archive-expiry step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| retry | archive-expiry step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| completed | archive-expiry step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| discarded | archive-expiry step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| failed | archive-expiry step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| absent | marker-cleanup step of a retention run | partly-not-applicable | RT-15 | declared not applicable the step takes the articles, markers or records that meet its guard; others are kept: guard-holds=nil |
+| pending | marker-cleanup step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| leased | marker-cleanup step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| archive-written | marker-cleanup step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| archive-verified | marker-cleanup step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| retry | marker-cleanup step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| completed | marker-cleanup step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| discarded | marker-cleanup step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| failed | marker-cleanup step of a retention run | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| absent | idempotency housekeeping, a retention-run step | partly-not-applicable | RT-17 | declared not applicable the step takes the articles, markers or records that meet its guard; others are kept: guard-holds=nil |
+| pending | idempotency housekeeping, a retention-run step | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| leased | idempotency housekeeping, a retention-run step | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| archive-written | idempotency housekeeping, a retention-run step | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| archive-verified | idempotency housekeeping, a retention-run step | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| retry | idempotency housekeeping, a retention-run step | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| completed | idempotency housekeeping, a retention-run step | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| discarded | idempotency housekeeping, a retention-run step | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+| failed | idempotency housekeeping, a retention-run step | not-applicable |  | declared not applicable the step uses no work row; its source is 'no work row': always |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| leased | retention-work-event | two stated answers stale-lease, no release; the lease is left to expire: token-valid=nil, trigger=drain, drain-requested=nil |
+| archive-written | retention-work-event | two stated answers stale-lease, no release; the lease is left to expire: token-valid=nil, trigger=drain, drain-requested=nil |
+| archive-verified | retention-work-event | two stated answers stale-lease, no release; the lease is left to expire: token-valid=nil, trigger=drain, drain-requested=nil |
+
+** All pairs
+
+| Event | absent | pending | leased | archive-written | archive-verified | retry | completed | discarded | failed |
+|-
+| retention selection (run step of RR-03) | partly-not-applicable RT-01 | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable |
+| retention-work-event | hole | partly-not-applicable RT-02, RT-07 | partly-not-applicable RT-03, RT-06, RT-07, RT-08, RT-10, RT-11, RT-16 | partly-not-applicable RT-04, RT-06, RT-07, RT-08, RT-10, RT-11, RT-16 | partly-not-applicable RT-05, RT-07, RT-08, RT-09, RT-10, RT-11, RT-16 | partly-not-applicable RT-02, RT-07 | stated | stated | stated |
+| owning article deleted (ART-12) | not-applicable | exactly-one RT-12 | exactly-one RT-12 | exactly-one RT-12 | exactly-one RT-12 | exactly-one RT-12 | exactly-one RT-12 | exactly-one RT-12 | exactly-one RT-12 |
+| housekeeping, a retention-run step | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | partly-not-applicable RT-13 | partly-not-applicable RT-13 | partly-not-applicable RT-13 |
+| archive-expiry step of a retention run | partly-not-applicable RT-14 | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable |
+| marker-cleanup step of a retention run | partly-not-applicable RT-15 | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable |
+| idempotency housekeeping, a retention-run step | partly-not-applicable RT-17 | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable | not-applicable |
+
+* shimbun/retention-run
+
+- File: =.plans/characterization/shimbun-feed-state-model.org=
+- Tables: "Retention-run transition table" at line 985
+- States (5): absent, pending, running, completed, failed
+- Events (6): request-retention-run (administrator); scheduler tick; scheduler starts or resumes the pass; pass and work finished; pass failure; drain
+- Rows: 6 live
+- Pairs (30): exactly-one 3, stated 16, partly-not-applicable 5, not-applicable 6
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| receipt | a deletion receipt exists for the requesting administrator's subject (the fence) | t, nil |
+| idem-permits | the idempotency gate permits | t, nil |
+| admission-open | scheduler admission is open | t, nil |
+| run-active | a run is pending or running | t, nil |
+| gate-open | the claim gate is open | t, nil |
+| created-24h | no run exists, or the latest run was created at least 24 hours ago | t, nil |
+| can-run | the scheduler is running and the claim gate is open | t, nil |
+| pass-finished | the selection is exhausted, no other step has a row left, no source is collecting, and every work item of the run is terminal | t, nil |
+| step-failed | a step of the pass fails with a storage error | t, nil |
+| draining | the application is shutting down and has closed the claim gate | t, nil |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| RR-01 | 987 | request-retention-run (administrator) | (same) | absent | absent | in the stage order (see "Shared rules"): fence for the requesting administrator's subject; idempotency gate permits; then, in the transaction and after the idempotency re-check, scheduler admission open (otherwise admission-closed) and no run is pending or running | receipt in {nil}; idem-permits in {t}; admission-open in {t}; run-active in {nil} |  |
+| RR-02 | 988 | scheduler tick | (same) | absent | absent | the claim gate is open; no run is pending or running; and no run exists, or the latest run was created at least 24 hours ago | gate-open in {t}; run-active in {nil}; created-24h in {t} |  |
+| RR-03 | 989 | scheduler starts or resumes the pass | (same) | pending, or running left by a drain, an earlier scheduler generation, or an earlier process | pending, running | scheduler running and the claim gate open | can-run in {t} | The Source cell is 'pending, or running left by a drain, an earlier scheduler generation, or an earlier process' and does not split. |
+| RR-04 | 990 | pass and work finished | (same) | running | running | the selection is exhausted, which is when a tick finds no article that RT-01's guard admits; the same tick finds no row left for any other step of the pass and no source collecting; and every retention work item this run created is terminal | pass-finished in {t} |  |
+| RR-05 | 991 | pass failure | (same) | running | running | a step of the pass fails with a storage error | step-failed in {t} |  |
+| RR-06 | 992 | drain | (same) | pending or running | pending, running | the application is shutting down and has closed the claim gate (ADR 0007, "Drain and leased work") | draining in {t} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| stated | request-retention-run (administrator) | all | receipt in {t} | subject-deleted | =subject-deleted=: the fence answers first |
+| stated | request-retention-run (administrator) | absent | idem-permits in {nil} | idempotency-key-reused or the stored response | request-retention-run -> accepted(run) / existing(run) / validation-failed / admission-closed / idempotency-key-reused / subject-deleted |
+| stated | request-retention-run (administrator) | absent | admission-open in {nil} | admission-closed | scheduler admission open (otherwise =admission-closed=) |
+| stated | request-retention-run (administrator) | all | run-active in {t} | no transition; the existing run is returned | When a run is already =pending= or =running=, make no transition and return that run. |
+| stated | request-retention-run (administrator) | pending; running | always | no transition; the existing run is returned | When a run is already =pending= or =running=, make no transition and return that run. |
+| stated | request-retention-run (administrator); scheduler tick; scheduler starts or resumes the pass; pass and work finished; pass failure; drain | completed; failed | always | no change | No transition leaves a terminal state |
+| stated | scheduler tick | pending; running | always | no second run | RR-02 creates no run while one is =pending= or =running= |
+| stated | scheduler tick | absent | gate-open in {nil} | no run created | so that no work is created during shutdown |
+| stated | scheduler tick | absent | run-active in {t} | no second run | RR-02 creates no run while one is =pending= or =running= |
+| not-applicable | scheduler tick | absent | created-24h in {nil} |  | RR-02 creates a run only once 24 hours have passed since the latest run was created |
+| not-applicable | scheduler starts or resumes the pass; pass and work finished; pass failure; drain | absent | always |  | the event addresses a run that must exist |
+| stated | scheduler starts or resumes the pass | pending; running | can-run in {nil} | the pass stops before its next step | so the pass stops before its next step |
+| not-applicable | pass and work finished | pending | always |  | a run is finished only after RR-03 has started it |
+| not-applicable | pass failure | pending | always |  | a step fails only in a run that RR-03 has started |
+| not-applicable | pass and work finished | running | pass-finished in {nil} |  | the event is the end of the pass; until then the run stays running |
+| not-applicable | pass failure | running | step-failed in {nil} |  | the event is the failure of a step |
+| not-applicable | drain | pending; running | draining in {nil} |  | the event is the drain |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| absent | scheduler tick | partly-not-applicable | RR-02 | declared not applicable RR-02 creates a run only once 24 hours have passed since the latest run was created: gate-open=t, run-active=nil, created-24h=nil |
+| absent | scheduler starts or resumes the pass | not-applicable |  | declared not applicable the event addresses a run that must exist: always |
+| absent | pass and work finished | not-applicable |  | declared not applicable the event addresses a run that must exist: always |
+| pending | pass and work finished | not-applicable |  | declared not applicable a run is finished only after RR-03 has started it: always |
+| running | pass and work finished | partly-not-applicable | RR-04 | declared not applicable the event is the end of the pass; until then the run stays running: pass-finished=nil |
+| absent | pass failure | not-applicable |  | declared not applicable the event addresses a run that must exist: always |
+| pending | pass failure | not-applicable |  | declared not applicable a step fails only in a run that RR-03 has started: always |
+| running | pass failure | partly-not-applicable | RR-05 | declared not applicable the event is the failure of a step: step-failed=nil |
+| absent | drain | not-applicable |  | declared not applicable the event addresses a run that must exist: always |
+| pending | drain | partly-not-applicable | RR-06 | declared not applicable the event is the drain: draining=nil |
+| running | drain | partly-not-applicable | RR-06 | declared not applicable the event is the drain: draining=nil |
+
+** Assignments with no row and two different stated answers
+
+The checker does not know which answer comes first.
+
+| State | Event | Answers and assignments |
+|-
+| absent | request-retention-run (administrator) | two stated answers subject-deleted, no transition; the existing run is returned: receipt=t, idem-permits=t, admission-open=t, run-active=t. two stated answers subject-deleted, admission-closed, no transition; the existing run is returned: receipt=t, idem-permits=t, admission-open=nil, run-active=t. two stated answers subject-deleted, admission-closed: receipt=t, idem-permits=t, admission-open=nil, run-active=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, no transition; the existing run is returned: receipt=t, idem-permits=nil, admission-open=t, run-active=t. two stated answers subject-deleted, idempotency-key-reused or the stored response: receipt=t, idem-permits=nil, admission-open=t, run-active=nil. two stated answers subject-deleted, idempotency-key-reused or the stored response, admission-closed, no transition; the existing run is returned: receipt=t, idem-permits=nil, admission-open=nil, run-active=t. two stated answers subject-deleted, idempotency-key-reused or the stored response, admission-closed: receipt=t, idem-permits=nil, admission-open=nil, run-active=nil. two stated answers admission-closed, no transition; the existing run is returned: receipt=nil, idem-permits=t, admission-open=nil, run-active=t. two stated answers idempotency-key-reused or the stored response, no transition; the existing run is returned: receipt=nil, idem-permits=nil, admission-open=t, run-active=t. two stated answers idempotency-key-reused or the stored response, admission-closed, no transition; the existing run is returned: receipt=nil, idem-permits=nil, admission-open=nil, run-active=t. two stated answers idempotency-key-reused or the stored response, admission-closed: receipt=nil, idem-permits=nil, admission-open=nil, run-active=nil |
+| pending | request-retention-run (administrator) | two stated answers subject-deleted, no transition; the existing run is returned: receipt=t |
+| running | request-retention-run (administrator) | two stated answers subject-deleted, no transition; the existing run is returned: receipt=t |
+| completed | request-retention-run (administrator) | two stated answers subject-deleted, no transition; the existing run is returned, no change: receipt=t, run-active=t. two stated answers subject-deleted, no change: receipt=t, run-active=nil. two stated answers no transition; the existing run is returned, no change: receipt=nil, run-active=t |
+| failed | request-retention-run (administrator) | two stated answers subject-deleted, no transition; the existing run is returned, no change: receipt=t, run-active=t. two stated answers subject-deleted, no change: receipt=t, run-active=nil. two stated answers no transition; the existing run is returned, no change: receipt=nil, run-active=t |
+| absent | scheduler tick | two stated answers no run created, no second run: gate-open=nil, run-active=t |
+
+** All pairs
+
+| Event | absent | pending | running | completed | failed |
+|-
+| request-retention-run (administrator) | exactly-one RR-01 | stated | stated | stated | stated |
+| scheduler tick | partly-not-applicable RR-02 | stated | stated | stated | stated |
+| scheduler starts or resumes the pass | not-applicable | exactly-one RR-03 | exactly-one RR-03 | stated | stated |
+| pass and work finished | not-applicable | not-applicable | partly-not-applicable RR-04 | stated | stated |
+| pass failure | not-applicable | not-applicable | partly-not-applicable RR-05 | stated | stated |
+| drain | not-applicable | partly-not-applicable RR-06 | partly-not-applicable RR-06 | stated | stated |
+
+* shimbun/subject-deletion
+
+- File: =.plans/characterization/shimbun-feed-state-model.org=
+- Tables: "Subject deletion and the deletion fence" at line 1072
+- States (1): *
+- Events (2): purge-subject; any request that mutates subject-scoped state, including one that would write nothing, and any worker transaction that writes a row owned by or attributed to a subject
+- Rows: 5 live
+- Pairs (2): partly-not-applicable 1, ambiguous 1
+
+** Guard atoms
+
+| Atom | Meaning | Values |
+|-
+| file-present | the Shimbun database file exists | t, nil |
+| healthy | the database is open, its schema is current, and no storage error occurs | t, nil |
+| receipt | a receipt exists for the subject | t, nil |
+
+** Guard assignments declared impossible
+
+| When | Reason |
+|-
+| file-present in {nil}; receipt in {t} | the receipt is a row of the database file |
+| file-present in {nil}; healthy in {t} | an absent file does not open |
+
+** Rows as read and as encoded
+
+| ID | Line | Event cell | Event | Source cell | Source | Guard text | Encoded guard | Note |
+|-
+| SD-01 | 1074 | purge-subject(deletion-operation-id, subject-id) | purge-subject | no receipt for the subject | * | the Shimbun database is open and its schema is current | file-present in {t}; healthy in {t}; receipt in {nil} | The guard does not mention the file; file-present=t is taken from 'the database is open'. The Source cell 'no receipt for the subject' is receipt=nil. |
+| SD-02 | 1075 | purge-subject replay | purge-subject | receipt exists for the subject | * | none; the deletion operation ID of the call may differ from the stored one | receipt in {t} | The guard is 'none'; the Source cell 'receipt exists for the subject' is receipt=t. |
+| SD-04 | 1076 | purge-subject | (same) | any | * | the Shimbun database file is absent | file-present in {nil} |  |
+| SD-03 | 1077 | any request that mutates subject-scoped state, including one that would write nothing, and any worker transaction that writes a row owned by or attributed to a subject | (same) | receipt exists for that subject | * | the fence checks of ADR 0012, at the stage ADR 0018 fixes (see "Shared rules"); a request repeats the check as the first step of its write transaction, and a worker checks as the first step of its transaction | receipt in {t} | The guard is the fence check; the Source cell 'receipt exists for that subject' is receipt=t. |
+| SD-05 | 1078 | purge-subject | (same) | any | * | the database file exists, and a migration is pending, or the migration history is invalid, or a storage error occurs | file-present in {t}; healthy in {nil} |  |
+
+** Answers declared for where no row applies
+
+| Kind | Events | States | When | Answer | Quote or reason |
+|-
+| not-applicable | any request that mutates subject-scoped state, including one that would write nothing, and any worker transaction that writes a row owned by or attributed to a subject | all | receipt in {nil} |  | the fence refuses only when a receipt exists; without one the request is governed by the machines of its own resource |
+
+** Pairs that are not decided as exactly one
+
+| State | Event | Status | Rows | Detail |
+|-
+| * | purge-subject | ambiguous | SD-01, SD-02, SD-04, SD-05 | rows overlap SD-02, SD-05: receipt=t, healthy=nil |
+| * | any request that mutates subject-scoped state, including one that would write nothing, and any worker transaction that writes a row owned by or attributed to a subject | partly-not-applicable | SD-03 | declared not applicable the fence refuses only when a receipt exists; without one the request is governed by the machines of its own resource: receipt=nil |
+
+** All pairs
+
+| Event | * |
+|-
+| purge-subject | ambiguous SD-01, SD-02, SD-04, SD-05 |
+| any request that mutates subject-scoped state, including one that would write nothing, and any worker transaction that writes a row owned by or attributed to a subject | partly-not-applicable SD-03 |
+

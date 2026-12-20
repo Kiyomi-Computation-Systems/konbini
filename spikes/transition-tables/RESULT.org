@@ -1,0 +1,179 @@
+#+title: Spike 2 result: transition-table checker
+
+* Status
+
+Run on 2026-12-20, inside the 3-day time box. The checker runs on all five
+sources. Its reports are in =out/=. Thirty defects are filed in
+=.plans/characterization/failure-ledger.org=, "Model defects found after the
+freeze". No model, ADR or other plan text was changed.
+
+* Question
+
+Are the transition tables complete and unambiguous, as the models claim?
+
+* Answer
+
+No, not as written. The tables are close: the inventory is exact and most
+pairs have one row or a stated answer. But 35 pairs of state and event in the
+final run have no row, two rows, a row against a stated answer, or cannot be
+decided. They come from 22 distinct defects in the text. Review of the
+spike's own declarations found 8 more that the checker cannot show.
+
+None of the 30 is a design error that the spike could demonstrate. Most are a
+guard that leaves out a clause which the prose or another record supplies, or
+a refusal that is named only in an outcome list. Seven are cases where the
+plans do not say what happens at all (MD-KOS-03, MD-KOS-05, MD-KOS-06,
+MD-SHB-01, MD-SHB-02, MD-SHB-03, MD-LIF-01).
+
+* What was run
+
+#+begin_example
+scripts/guix-env make spike NAME=transition-tables
+#+end_example
+
+=checker/= reads the org files: every row of every transition table, with
+its ID, event cell, Source cell and guard text. =sources/<source>.lisp= says
+how to read them: the states of each machine, which rows are one event, each
+guard as a formula over named facts, and what the model says happens where no
+row applies, each with a quote that the checker looks for in the file.
+=DECLARING.org= describes the form and its limits.
+
+For each machine, each event and each state, the checker enumerates the
+assignments of the facts the guards test and counts the rows that match.
+
+* What was observed
+
+From =out/summary.org=:
+
+| Source | Machines | Live rows | Pairs | Exactly one | One row | Stated | Partly not applicable | Not applicable | Hole | Ambiguous | Conflict | Undecided |
+|--------+----------+-----------+-------+-------------+---------+--------+-----------------------+----------------+------+-----------+----------+-----------|
+| Akaibu | 4 | 28 | 78 | 19 | 0 | 26 | 13 | 17 | 2 | 1 | 0 | 0 |
+| Koseki | 10 | 66 | 182 | 27 | 0 | 48 | 50 | 41 | 13 | 1 | 2 | 0 |
+| Shimbun | 8 | 85 | 292 | 41 | 6 | 58 | 61 | 116 | 7 | 1 | 0 | 2 |
+| Tenki | 6 | 54 | 93 | 37 | 0 | 30 | 25 | 0 | 0 | 1 | 0 | 0 |
+| Lifecycle | 2 | 38 | 216 | 49 | 0 | 152 | 10 | 0 | 5 | 0 | 0 | 0 |
+| Total | 30 | 271 | 861 | 173 | 6 | 314 | 159 | 174 | 27 | 4 | 2 | 2 |
+
+The statuses are defined in =DECLARING.org=.
+
+** Confirmed
+
+- The verification plan's inventory snapshot ("Transition inventory on
+  2026-12-20") is exact: 271 live IDs, by source 28, 66, 85, 54 and 38. The
+  two retired IDs, SES-08 and MO-05, are in their tables and marked
+  withdrawn.
+- No ID is defined twice. No table row has the wrong number of cells. Every
+  ID table in the five files belongs to a machine.
+- No row leaves a state the model calls terminal, other than the removal
+  rows the models name.
+- 487 pairs (57%) are decided from the tables and the models' own sentences:
+  one row for every case, or no row and a quoted answer.
+
+** Refuted
+
+The claim of completeness and of disjoint guards fails for the pairs below.
+The ledger entry gives the rows and the text.
+
+| Source | Holes | Overlaps and conflicts | Ledger |
+|--------+-------+------------------------+--------|
+| Akaibu | 2 | 1 | MD-AKB-01, MD-AKB-02 |
+| Koseki | 13 | 3 | MD-KOS-01 to MD-KOS-08 |
+| Shimbun | 7 | 1, and 2 undecided | MD-SHB-01 to MD-SHB-04, MD-SHB-07 |
+| Tenki | 0 | 1 | MD-TNK-01 |
+| Lifecycle | 5 | 0 | MD-LIF-01 to MD-LIF-04 |
+
+Two entries record a defect that the first run reported and the final
+encoding answers from another cell of the same table: MD-SHB-06 (five
+overlaps between RT-07 and the rows it pre-empts) and MD-LIF-06 (one event
+under two names). One pattern repeats in three services: the replay row of
+the subject purge has the guard "none" or "a receipt exists" and so overlaps
+the failure rows (MD-AKB-02, MD-SHB-04, MD-TNK-01).
+
+** Found by review, not by the checker
+
+Eight entries: MD-AKB-03, MD-AKB-04, MD-KOS-09 to MD-KOS-12, MD-SHB-05 and
+MD-LIF-05. Three of them are about the order of two refusals. The reports
+list 100 or so pairs where two stated answers apply to one case; the checker
+does not know which comes first, and ADR 0018's stage order answers most.
+
+** Not determined
+
+- 333 pairs (39%) rest wholly or partly on a "not applicable" entry: the
+  declaration's judgement that the pair cannot arise, for example that a
+  claim does not select a row that is not due. The reports list each with
+  its reason. A reviewer read all of them once and found three false; those
+  were corrected. They are still judgement, not proof.
+- Shimbun's SRC-04 has a guard that differs by source state. The two pairs
+  are undecided by the checker; the reviewer checked them by hand and found
+  one row for every case. Six FW-11 pairs have one row whose guard is not
+  encoded.
+- Whether each hole is reachable. The checker reads guards, not targets, and
+  does not explore sequences. MD-AKB-01 and MD-LIF-04 may be unreachable.
+
+* How far to trust the result
+
+- The row text, the IDs and the counts come from the files and are
+  mechanical.
+- The states, the event merges and the guard formulas are a reading of
+  prose. Four agents wrote them and three reviewers checked every row against
+  its text once. The corrections made after that review were checked by
+  rerunning and by reading the changed rows, not by a second full review.
+- A quote is looked for anywhere in its file. That shows the words exist, not
+  that they are about the pair.
+- The first run reported a pair as decided when part of it rested on a "not
+  applicable" entry, and did not report two stated answers for one case. The
+  review found both; the checker now reports both.
+- A real defect can hide behind a wrong reading. The review found eight such
+  cases, and they are in the ledger. There may be more.
+
+* Which plan text is confirmed or must change
+
+- Confirmed: the inventory snapshot and the retired IDs in
+  =state-machine-verification.org=, "Layer 0".
+- Must change, by decision and not by this spike: the 30 ledger entries.
+  Nothing here contradicts an accepted record's decision; each entry is a
+  row, guard or sentence that is missing or says less than the prose around
+  it.
+- For layer 0 when it is built as product tooling:
+  - The models state their states in diagrams and prose, their events in
+    free text, and Koseki its guards in bullets. A lint cannot check
+    completeness from that without a declaration file of this size (2,300
+    lines for 271 rows). "Decisions taken" below says what layer 0 will
+    read instead.
+  - Layer 0 says "a terminal state has an undeclared outgoing transition".
+    The models do not mark terminal states in a form a program can read.
+  - A guard that differs by state (SRC-04) and a guard that sits in another
+    row's cell (RT-07) cannot be checked row by row.
+
+* Decisions taken on 2026-12-20
+
+The owner decided these after reading the result.
+
+1. The 30 ledger entries are amended after all six spikes are filed, in one
+   batch, as the spike plan says. No plan text changes before then.
+2. Layer 0 gains a completeness check in this form: each machine in the four
+   models and ADR 0007 carries a matrix of every state against every event,
+   as the Tenki model already does for its cache and breaker. Each cell holds
+   a row ID, a named outcome, or "cannot occur" with a reason. The lint
+   checks that every cell is filled and that every row ID stands in its cell.
+3. Guards are not given a machine-readable form, and no declaration file is
+   kept as product. Whether guards are complete and disjoint is for the
+   reference model of layers 1 and 2, which must answer every command in
+   every state.
+4. Each machine marks its terminal states in a list the lint reads, for the
+   layer 0 rule on terminal states.
+5. The matrices and the terminal lists are written in the same amendment
+   batch as the ledger entries, after the spikes. The lint is Phase 1 work.
+
+The verification plan's "Layer 0" section does not yet say any of this. It
+changes with the batch.
+
+* What was not done
+
+- Target cells are not read, so reachability and the terminal rule are
+  checked only from Source cells.
+- The coverage manifest and the =shared-rule-citation= lint of layer 0 are
+  not part of this spike.
+- The lifecycle section of the verification plan ("Lifecycle tables (ADR
+  0007)") was read for its rule on events without a row; its own tables were
+  not checked.
