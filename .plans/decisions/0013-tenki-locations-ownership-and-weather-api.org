@@ -41,7 +41,12 @@ has ended but a call budget refuses the call. The failure window states its
 boundary. The participant port gains =list-data-subjects=; reconciliation
 runs when ADR 0012 says, not only at start. =tenki.database.path= is listed
 with the other declarations. No ownership, authorization, or route decision
-changed.
+changed. Also on 2026-12-20, for ADR 0018: the expiry of an idempotency
+record is stated by reference to ADR 0003, which now gives the boundary (a
+record 24 hours old or older is expired). The rule for when a record is
+written is stated by ADR 0003's rule (every keyed success stores one, a
+refusal none); =POST /locations= has no success that writes nothing, so
+nothing changed.
 
 This record is the Tenki capability decision that ADR 0011 requires before
 Tenki city CRUD or persistence is implemented. It decides location ownership,
@@ -168,13 +173,14 @@ cached answer is never used to place a location: when the refresh fails or is
 refused, the request fails with that failure's response from the table above.
 
 A replayed =POST= with the same =Idempotency-Key= returns the original response
-without geocoding again. Tenki writes an idempotency record only in the
-transaction that inserts a location, and looks the record up again inside that
-transaction, so two concurrent requests with one key create one location and
-the second replays it. Any other outcome stores nothing, and a retry with the
-same key is evaluated again. A record more than 24 hours old, ADR 0003's
-window, is expired: the replay check ignores it and the request is evaluated
-as new. Each insert transaction deletes the expired record for its own key, if
+without geocoding again. Every success of =POST /locations= inserts a
+location, so Tenki writes the idempotency record in that transaction (ADR
+0003: every keyed success stores a record), and looks the record up again
+inside that transaction, so two concurrent requests with one key create one
+location and the second replays it. Every other outcome is a refusal and
+stores nothing, and a retry with the same key is evaluated again. A record outside ADR 0003's 24-hour window is
+expired, as that record defines it: the replay check ignores it and the
+request is evaluated as new. Each insert transaction deletes the expired record for its own key, if
 any, and at most 100 other expired records; Tenki has no worker to do it.
 
 A replacement geocodes only when it uses the place form. To rename a location
@@ -758,7 +764,7 @@ weather preferences to Tenki.
   =tenki.geocoding.max-calls-per-subject-per-minute= in any 60 seconds with
   =429 rate_limited=, while another subject's forecast call is still admitted.
 - [ ] A call exactly 60 seconds old is not counted by either budget.
-- [ ] An idempotency record more than 24 hours old is not replayed and does
+- [ ] An idempotency record 24 hours old or older is not replayed and does
   not cause =409 idempotency_key_reused=; the new create replaces it.
 - [ ] The cache never holds more than =tenki.cache.max-entries= entries that
   are not being refreshed, and evicts the least recently used.

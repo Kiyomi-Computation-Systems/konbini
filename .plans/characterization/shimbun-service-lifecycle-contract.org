@@ -62,8 +62,8 @@ no report by the deadline.
 
 Each work lease records the process generation that took it (ADR 0007
 "Process generation"), which the service receives at construction. The
-scheduler's claim gate closes when the application enters =:draining=,
-before =drain-service= is called for any service (ADR 0007, APP-09). When drain
+scheduler's claim gate closes when ADR 0007 says ("Drain and leased work"),
+before =drain-service= is called for any service. When drain
 cancels the scheduler, it releases its leased work back to its waiting state
 with no attempt spent and due at once, and no client-visible operation (a
 manual fetch or a retention run) is cancelled: it stays nonterminal and

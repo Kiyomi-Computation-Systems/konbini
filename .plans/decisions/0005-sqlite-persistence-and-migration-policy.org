@@ -29,6 +29,12 @@ and "Operator command lock" states that every operator command that writes
 subject data takes the lock =restore= takes, and that a second command fails
 at once, with the reason =operator_lock_held=.
 
+Amended on 2026-12-20 for ADR 0018: added "Library migration fragments". A
+library that defines a table (ADR 0001, admission rule 3) supplies its
+statements as a versioned, immutable fragment, and a service applies a
+fragment only inside one of its own numbered migrations. The migration
+registry, the digest rule, and =migrate SERVICE= are unchanged.
+
 * Decision
 
 Each enabled service owns exactly one SQLite database file, its connection
@@ -44,7 +50,9 @@ the database handle, prepared statement lifecycle, parameter binding, connection
 initialization, pooling, transaction wrapper, migration runner, backup adapter,
 and stable persistence conditions. It owns no business schema or data. Each
 service keeps its SQL, row mapping, repository policy, registry, and database
-configuration slice in its own internal package.
+configuration slice in its own internal package. A table that another
+shared library defines reaches a service database only through that
+service's own migration (see "Library migration fragments").
 
 The target uses the OCICL-pinned =cl-sqlite= binding directly, not DBI or Mito.
 Repositories use static, hand-authored SQL with bound values and translate rows
@@ -208,6 +216,35 @@ Predecessor databases are import sources, not migration candidates. An importer
 reads a reviewed snapshot and writes only a newly migrated or explicitly named
 target service database. It must not create =schema_migrations= in, run WAL
 recovery on, checkpoint, vacuum, or otherwise modify the source database.
+
+*** Library migration fragments
+
+A shared library may define a table of its own (ADR 0001, admission rule 3).
+The deletion receipt table and the idempotency record table of ADR 0018 are
+the first two. The table lives in each consuming service's database and
+follows this policy like any other table there:
+
+- The library supplies the table's statements as a /fragment/: a named,
+  versioned, immutable list of static single SQL statements. A published
+  fragment version is never edited.
+- A service applies a fragment only by including its statements in one of
+  the service's own numbered migrations. The statements are then part of
+  that migration's payload, so the service's declared digest covers them.
+- A library never runs a migration, and never creates or alters a table at
+  run time. =migrate SERVICE= stays the only command that changes target
+  schema.
+- A change to a library table is a new fragment version. Each consuming
+  service applies it with a new migration of its own.
+- A published fragment edited in place changes the payload of every
+  migration that includes it. The build-time test fails on the declared
+  digest in every consumer, and a database that already applied the
+  migration is refused with =migration-history-mismatch=.
+
+=schema_migrations= is already a table of this kind: the shared migration
+runner defines its shape, and it exists in every service database.
+=konbini.lib.sqlite= still owns no business schema or data, and a library
+that defines a table owns neither the database nor the rows: both belong to
+the service instance.
 
 ** Verification, backup, and recovery
 
@@ -472,6 +509,10 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] A statement failure inside a migration leaves neither its schema change nor
   its =schema_migrations= row committed; a restart resumes only at the last
   committed migration.
+- [ ] A library fragment's statements reach a database only through a
+  service's numbered migration; a fragment edited after publication fails
+  the digest test in every consuming service, and a database that applied
+  the earlier text is refused with =migration-history-mismatch=.
 - [ ] Two competing =migrate SERVICE= processes yield one successful runner and
   one bounded =migration-locked= failure with no mixed history.
 - [ ] =serve= refuses a fresh, pending, mismatched, corrupt, locked, unavailable,

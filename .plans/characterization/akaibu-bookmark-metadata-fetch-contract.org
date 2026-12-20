@@ -133,8 +133,9 @@ runs recovery at service start and at each tick, before it claims. Network
 delivery is therefore at-least-once, but stale workers cannot commit two
 durable outcomes for one lease.
 
-The worker's claim gate closes at once when the application enters
-=:draining= (ADR 0007, APP-09). Nothing is claimed after that. A fetch
+Nothing is claimed after the claim gate closes (ADR 0007, "Drain and leased
+work"). Lease recovery still runs with the gate closed (ADR 0007, "Leased
+work"). A fetch
 stopped by the drain is released (MR-09): the operation returns to =retry=,
 due immediately, and its attempt count is decremented so the stopped fetch
 consumes no attempt. Drain never cancels an operation; it stays nonterminal

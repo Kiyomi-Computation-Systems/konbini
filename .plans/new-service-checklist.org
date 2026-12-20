@@ -1,0 +1,140 @@
+#+title: Checklist for a New Service
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-20
+#+startup: overview
+
+* Status
+
+Index required by ADR 0018 ("Checklist for a new service"). It states no
+rule. Each line names one thing a new service provides and the record or
+library that owns the rule for it. Where a line and its record seem to
+differ, the record is right and this file is corrected.
+
+* Decide first
+
+- [ ] A capability record for the service: resources, public and
+  administration API, operating values, persistence, subject deletion. Models:
+  ADR 0013, ADR 0016, ADR 0017.
+- [ ] Ownership and dependency direction. ADR 0001 "Boundary model" and
+  "Shared-library admission rules".
+
+* Systems and build
+
+- [ ] Directory, =.asd= file, primary system, =/http=, =/standalone=, =/tests=.
+  ADR 0002 "Repository layout", "Naming grammar", "Initial system families".
+- [ ] Package names. ADR 0002 "Package names".
+- [ ] Loading the systems has no side effect. ADR 0002 "Service primary
+  system", "Service HTTP secondary system".
+- [ ] Membership of a build profile, with required and default-enabled
+  policy. ADR 0002 "Static closure", "Initial profile policy".
+- [ ] Runtime enablement. ADR 0002 "Activation rules", "Disabled-service
+  semantics".
+
+* Service descriptor
+
+- [ ] Service specification: identifier, constructor, route provider. ADR
+  0002 "Static closure".
+- [ ] If the service holds subject data: =:deletion-participant=,
+  =:deletion-purge=, =:deletion-receipts=, =:deletion-subjects=. ADR 0002
+  "Static closure", "Deletion participants"; ADR 0012 "Participants",
+  "Participant purge, receipt, and fence".
+- [ ] The purge, fence, receipt table, and listings come from
+  =konbini.lib.deletion=; the service supplies its two functions. ADR 0018
+  "=konbini.lib.deletion=".
+
+* Configuration
+
+- [ ] A declaration for every key the service owns. ADR 0009 "Decision",
+  "Ownership and applicability".
+- [ ] Cross-key rules. ADR 0009 "Cross-key validation".
+- [ ] Secret references. ADR 0009 "Secret handling and inspection".
+- [ ] The database path key, which stays required while a participant is
+  disabled. ADR 0009 "Ownership and applicability"; ADR 0002 "Deletion
+  participants".
+
+* Database
+
+- [ ] One database at its configured path. ADR 0005 "Database location and
+  filesystem contract".
+- [ ] Connection factory, pragmas, pool, transactions. ADR 0005 "Connection
+  and transaction contract".
+- [ ] Migration registry. ADR 0005 "Migration registry and boot lock".
+- [ ] The migration fragments of the libraries it uses: the deletion receipt
+  table and the idempotency record table, each included in one of the
+  service's own migrations. ADR 0005 "Library migration fragments"; ADR 0018
+  "=konbini.lib.deletion=", "=konbini.lib.idempotency=".
+- [ ] Verification, backup, restore. ADR 0005 "Verification, backup, and
+  recovery", "Upgrade, rollback, and restore".
+- [ ] Subject ownership of rows, if the service holds subject data. ADR 0006
+  "Ownership model".
+
+* Lifecycle and workers
+
+- [ ] The lifecycle operations. ADR 0007 "Lifecycle protocol and states",
+  "Service transitions".
+- [ ] Startup order and partial failure. ADR 0007 "Startup and
+  partial-failure ordering", "Partial-failure ordering".
+- [ ] A declaration for each worker: readiness-critical or not, heartbeat,
+  stall threshold, cancellation points. ADR 0007 "Workers and supervision".
+- [ ] Health observation. ADR 0007 "Liveness, readiness, and degradation".
+- [ ] Drain and bounded stop. ADR 0007 "Request admission and bounded
+  shutdown", "Drain and leased work".
+
+* HTTP
+
+- [ ] Relative routes under an application-owned mount. ADR 0003 "Public
+  surface ownership"; ADR 0002 "Internal identity versus public capability".
+- [ ] URI, method, status, media type, and JSON conventions. ADR 0003 "URI
+  conventions", "HTTP method and status semantics", "Media types and request
+  parsing", "JSON representation conventions".
+- [ ] Pagination and preconditions. ADR 0003 "Cursor pagination", "Optimistic
+  concurrency".
+- [ ] Every mutating request runs through the request-stage function. ADR
+  0018 "Request stages in =konbini.lib.http=".
+- [ ] Shared outcomes use the library's mapping; service-specific outcomes
+  have a catalog entry. ADR 0018 "Request stages in =konbini.lib.http=";
+  ADR 0003 "Error representation".
+- [ ] Which operations take an idempotency key and what is stored. ADR 0003
+  "Idempotency and retries"; ADR 0018 "=konbini.lib.idempotency=".
+- [ ] OpenAPI fragment and route manifest. ADR 0008 "Source layout and
+  fragment profile", "Naming, components, and references", "Route manifest
+  and coverage gate".
+
+* Identity
+
+- [ ] Handlers and operations take the request context. ADR 0004 "Decision";
+  ADR 0001 "Request and identity context".
+- [ ] The permission each operation requires. ADR 0004 "Decision".
+
+* If used
+
+- [ ] Tags. ADR 0010 "Tag kinds", "Canonical tag name", "Local resource
+  identity, uniqueness, and mutation", "Public representations and
+  filtering".
+- [ ] Leased work: decisions from =konbini.lib.leases=, the service's own
+  work table. ADR 0007 "Process generation", "Leased work", "Drain and
+  leased work"; ADR 0018 "=konbini.lib.leases=".
+- [ ] Fetching a URL that a user supplied: =konbini.lib.fetch=. ADR 0018
+  "=konbini.lib.fetch=".
+- [ ] An operator command that writes subject data. ADR 0012 "Operator
+  commands that write subject data"; ADR 0005 "Operator command lock".
+
+* Verification
+
+- [ ] The conformance suite of every library the service consumes, run from
+  the service's =/tests= system with its own adapter. ADR 0018 "Conformance
+  suites"; ADR 0002 "Test systems and aggregation", "Conformance checks";
+  =.plans/state-machine-verification.org= "Layer C: library conformance
+  suites".
+- [ ] A state model under =.plans/characterization/=, with a "Shared rules"
+  section. =.plans/state-machine-verification.org= "Shared rules in the state
+  models".
+- [ ] Its transition IDs in the inventory and the coverage manifest.
+  =.plans/state-machine-verification.org= "Layer 0: model and traceability
+  lint".
+- [ ] Coverage rows, races, and failpoints for the model.
+  =.plans/state-machine-verification.org= "Required coverage by model area",
+  "Layer 4: deterministic race verification", "Layer 5: failpoint and
+  recovery verification".
+- [ ] The enforcement checks of each record above. ADR 0002 "Enforcement and
+  verification"; ADR 0003 "Enforcement and verification".

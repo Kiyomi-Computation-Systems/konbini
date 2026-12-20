@@ -9,6 +9,14 @@ Draft implementation-handoff contract. ADR 0013, on which it depends, was
 accepted on 2026-12-19, amended the same day to agree with this model, and
 amended again on 2026-12-20 together with it.
 
+Revised on 2026-12-20 for ADR 0018. Rules that every service shares are
+cited from their owning records in "Shared rules". The expiry of an
+idempotency record now follows ADR 0003's stated boundary: a record exactly
+24 hours old is expired. No transition was added, removed, or renumbered.
+Also on 2026-12-20: the rule for when a record is written cites ADR 0003
+(every keyed success stores one, a refusal none). =create-location= has no
+success that writes nothing, so no behavior changed.
+
 ADR 0013 remains authoritative for location ownership, the public API, and the
 forecast representation. This document composes its rules into executable
 state machines. Where the two disagree, that is a defect: amend both in the
@@ -48,8 +56,10 @@ the Phase 5 contract fixes from the KO-09 characterization.
 - ADR 0007 for instance-owned state, the =degraded= observation, and shutdown;
 - ADR 0009 for configuration declarations;
 - ADR 0011 for the absence of any legacy city import;
-- ADR 0012 for the deletion participant contract; and
-- ADR 0013 for everything Tenki-specific.
+- ADR 0012 for the deletion participant contract;
+- ADR 0013 for everything Tenki-specific; and
+- ADR 0018 for the shared libraries and the stage order of a mutating
+  request (see "Shared rules").
 
 * Machine overview
 
@@ -106,6 +116,26 @@ The provisional keys =tenki.cache.overview-ttl-seconds= and
 =tenki.circuit-breaker.probe-timeout-seconds= have no use and are not declared:
 there is no overview, and the probe is an ordinary call under
 =tenki.provider.timeout-seconds=.
+
+* Shared rules
+
+Tenki follows these rules as their owning records state them and calls the
+shared library that holds each one (ADR 0018). This model does not restate
+them. The last column names the sections of this model that hold what Tenki
+adds.
+
+| Rule | Owning record | Used | Service-specific part |
+|------+---------------+------+-----------------------|
+| =lease-handling= | ADR 0007 ("Leased work"); =konbini.lib.leases= | no | Tenki has no worker and no leased work |
+| =deletion-fence= | ADR 0012 ("Participant purge, receipt, and fence"); ADR 0018; =konbini.lib.deletion= | yes | "The fence rule": the fenced transitions (LOC-01 through LOC-03, LOC-05 through LOC-11, and PREF-03 through PREF-05), and the reads and no-ops that make the second check. "Location transition table" and "Preferences machine": the guards that name the two checks |
+| =participant-port= | ADR 0012 ("Participants", "Participant purge, receipt, and fence", "Tombstone authority and reconciliation"); ADR 0002 ("Deletion participants"); =konbini.lib.deletion= | yes | "Deletion participant": the participant =weather=, the rows TDEL-01 through TDEL-04 for its database, what the purge deletes, and the rows that =list-data-subjects= counts. "Reconciliation with Koseki". No in-memory state is purged |
+| =idempotency-cleanup= | ADR 0003 ("Idempotency and retries"); ADR 0018; =konbini.lib.idempotency= | yes | "Location transition table": only =POST /locations= takes a key (LOC-10); every success of the operation inserts a location, so the record is written in that transaction (LOC-01, LOC-03), and a refusal stores none; Tenki has no maintenance pass, so the cleanup runs inline in that transaction (LOC-11) |
+| =stage-order= | ADR 0018 ("Request stages in =konbini.lib.http="); =konbini.lib.http= | yes | "The fence rule": what Tenki supplies for each stage; a place-form write splits its handler into admit, resolve, and commit. "Domain outcomes and their HTTP mapping": the service-specific outcomes |
+| =fetch-safety= | ADR 0018 ("=konbini.lib.fetch="); =konbini.lib.fetch= | no | Tenki calls only configured provider hosts, never a URL that a user supplied |
+
+The /entry fence check/ named in the transition tables is the deletion-fence
+stage of a mutating request (stage 2 of ADR 0018). The check "made again" is
+the second fence check (stage 6).
 
 * Coordinate rules
 
@@ -197,32 +227,28 @@ an integer revision that starts at 1 and backs the strong =ETag=.
 | LOC-07 | =replace-location=, place form: admit | =saved= | the entry fence check passed; valid request with =If-Match=; then, in one read, in this order: no deletion receipt (checked again); owner; expected revision matches | no durable change; the request goes on to resolve the place, as in LOC-02 |
 | LOC-08 | =replace-location=, place form: commit | =saved= | resolve returned a match from a =fresh= geocoding entry; then every LOC-05 guard is checked again, in the same order, in the write transaction against the resolved values | as LOC-05; when nothing differs, LOC-06 applies instead |
 | LOC-09 | =delete-location= | =saved= | the entry fence check passed; =If-Match= present; then, in one transaction, in this order: no deletion receipt (checked again); owner; expected revision matches | absent; delete the row |
-| LOC-10 | idempotent replay of =POST /locations= | any | the entry fence check passed; valid request; no deletion receipt, checked again before the record is read; an unexpired stored record exists for (subject, operation, key) | same request digest: return the stored original response, with no provider call and no write. Different digest: =idempotency-key-reused= |
+| LOC-10 | idempotent replay of =POST /locations= | any | the entry fence check passed; valid request; no deletion receipt, checked again before the record is read; an unexpired stored record exists for (subject, operation, key) | the replay gate's answer (see "Shared rules"): =replayed= with the stored original response, or =idempotency-key-reused=. No provider call and no write |
 | LOC-11 | idempotency cleanup | any | runs inside the LOC-01 or LOC-03 insert transaction, before the new record is inserted | delete the expired record for the request's own (subject, operation, key), if there is one; then delete at most 100 other expired idempotency records, of any subject |
 
 Rules that apply to several rows:
 
 - For LOC-04 through LOC-09, an absent location and another subject's location
   share the one outcome =location-not-found=.
-- The deletion fence comes first. Every mutating request (LOC-01 through
-  LOC-03 and LOC-05 through LOC-10) makes the /entry fence check/: directly
-  after authentication it checks for the subject's receipt, before the
-  request is validated, before the adapter's =If-Match= checks (=428= and
-  =412=), and before it looks up any location, preferences, or idempotency
-  row (see "The fence rule"). A subject with a receipt gets
-  =subject-deleted=, whatever else is true of the request: never
-  =validation-failed=, a =428=, =location-not-found=,
-  =revision-precondition-failed=, =replayed=, or =unchanged=.
-- Request validation and the =If-Match= presence check come next. The
-  idempotency gate runs after them, before any other guard. A record is written
-  only by the transaction that inserts a location. Every other outcome stores
-  nothing, so a retry with the same key is evaluated again.
-- An idempotency record is *expired* when it is more than 24 hours old, the
-  ADR 0003 retention window, measured on the wall clock from the time it was
-  written. A record exactly 24 hours old is not expired. The gate ignores an
-  expired record even when LOC-11 has not removed it yet: the request is
-  evaluated as new, and LOC-11 removes the expired record in the insert
-  transaction so the new record can take its key.
+- Every mutating request (LOC-01 through LOC-03 and LOC-05 through LOC-10)
+  makes the /entry fence check/ and then runs the stages in the shared order
+  (see "Shared rules" and "The fence rule").
+- Every keyed success stores a record and a refusal stores none (ADR 0003).
+  The only success of =create-location= is =created=, which inserts a
+  location, so the record is written by the insert transaction (LOC-01,
+  LOC-03). The operation has no success that writes nothing. Every other
+  outcome is a refusal and stores nothing, so a retry with the same key is
+  evaluated again.
+- An idempotency record is *expired* as ADR 0003 defines it (see "Shared
+  rules"): its age, on the wall clock, is 24 hours or more. In LOC-10 and
+  LOC-11, "(subject, operation, key)" stands for ADR 0003's full scope:
+  subject, method, canonical path, and operation. LOC-11 removes the
+  expired record of the request's own key in the insert transaction, so the
+  new record can take its key.
 - Tenki has no worker. LOC-11 is its only cleanup of idempotency records, so a
   subject that stops creating locations leaves at most its own expired
   records until another subject's create removes them.
@@ -260,10 +286,8 @@ client's =If-Match=.
 | PREF-04 | =replace-preferences= | =set= | the entry fence check passed; valid =units= and =If-Match= present; then, in one transaction and in this order: no deletion receipt (checked again); expected revision matches; =units= differ | remain =set=; write =units=; advance the revision once |
 | PREF-05 | =replace-preferences= | =set= | the entry fence check passed; valid =units= and =If-Match= present; then, in this order: no deletion receipt (checked again); expected revision matches; identical =units= | remain =set=; no write; return the unchanged representation and =ETag= (=unchanged=) |
 
-PREF-03 through PREF-05 make the entry fence check directly after
-authentication, before =units= is validated and before the =If-Match= checks,
-and check the fence again before they look up the preferences row, as the
-location writes do.
+PREF-03 through PREF-05 are fenced as the location writes are (see "The fence
+rule"). The second check comes before the preferences row is looked up.
 
 PREF-01 never answers =304= because the body it returns depends on
 configuration that the revision-0 tag deliberately leaves out.
@@ -625,11 +649,14 @@ and ADR 0002 ("Deletion participants") it is a required participant in every
 build profile that compiles Tenki in, whether or not Tenki is enabled at run
 time.
 
-The receipt is one row holding the subject identifier and the deletion
-operation identifier, and nothing else. It is unique by subject identifier:
-a subject has at most one receipt, whichever operation wrote it. It is kept
-permanently. It is also the *deletion fence* of ADR 0012: a subject with a
-receipt is a purged subject.
+The receipt, the port's results, its two listings, and its connection are
+ADR 0012's and ADR 0002's (see "Shared rules"). The rows below record each
+of the port's first four results for the Tenki database. They do not say
+which code decides it. The application's port owns the decision for the
+absent file (TDEL-04) and for the pending-migration, invalid-history, and
+cannot-open cases of TDEL-03, and makes it before it calls Tenki's purge
+(ADR 0012, "Participant purge, receipt, and fence"; ADR 0002, "Deletion
+participants").
 
 | ID | Event | Source | Guard | Target and effects |
 |----+-------+--------+-------+--------------------|
@@ -638,100 +665,50 @@ receipt is a purged subject.
 | TDEL-03 | =purge-subject= | any | the database cannot be opened, is busy past its timeout, or has a pending migration or invalid history | no change (the transaction rolls back); return a retryable failure with a safe reason; the operator runs =migrate= when that is the cause |
 | TDEL-04 | =purge-subject= | any | the Tenki database file is absent | nothing opened, no file created, no receipt written; return =acknowledged-no-data= (there is nothing to delete) |
 
-=purged= and =already-purged= both carry the receipt. They are what ADR 0012's
-port calls =acknowledged(receipt)=. =acknowledged-no-data= carries none.
-
-The participant port has three operations (ADR 0012, ADR 0002):
-
-- =purge-subject= above (descriptor key =:deletion-purge=);
-- =list-deletion-receipts= (descriptor key =:deletion-receipts=), which
-  returns every (subject, deletion operation) receipt in the Tenki database;
-  and
-- =list-data-subjects= (descriptor key =:deletion-subjects=), which returns
-  the identifier of every subject that holds any row in the Tenki database:
-  a location, a preferences row, or an idempotency record. A receipt is not
-  such a row. The operation only reads.
-
-All three use a dedicated connection supplied through the
-port, never a request-pool connection. When Tenki is compiled in but
-disabled, the application uses ADR 0012's *deletion-only opening*: that one
-connection with the standard pragmas and nothing else, with no service
-instance, pool, route, or health contribution.
+For =list-data-subjects=, the rows that make a subject a data subject in the
+Tenki database are a location, a preferences row, and an idempotency record.
 
 ** Reconciliation with Koseki
 
-Koseki's permanent tombstones are the authority on which subjects are
-deleted. A Tenki receipt is the Tenki database's local proof and its fence.
-The two can disagree: after the Tenki database is restored from a backup taken
-before a purge, after a database file is created following an
-=acknowledged-no-data= answer, or after Tenki is dropped from the build and
-added again.
+Reconciliation is ADR 0012's ("Tombstone authority and reconciliation",
+"Limits after restoring Koseki"). The application runs it; Tenki only answers
+the port. For Tenki it means:
 
-Reconciliation removes these disagreements. ADR 0012 ("Tombstone authority
-and reconciliation") decides when it runs: at every application start, after
-Koseki has started and before Tenki starts or serves a request (ADR 0007),
-and before every operator command that writes subject data. Each run is the
-full pass over every participant of the running build, so the =weather=
-participant is reconciled in both cases, when the Tenki database file exists:
-
-1. first, it gives Koseki the =list-deletion-receipts= result. For a receipt
-   whose subject Koseki holds as neither deleted nor deletion-pending, Koseki
-   re-admits the deletion, or writes a tombstone when it has no account for
-   the subject; and
-2. then, for every Koseki tombstone that has no Tenki receipt, and for every
-   deletion-pending operation that records =weather= as acknowledged while no
-   receipt exists, it runs =purge-subject= (TDEL-01).
-
-The order is ADR 0012's: step 1 finishes for every participant before step 2
-starts. At start, reconciliation is a startup gate (ADR 0007): a TDEL-03
-failure during it is a startup failure with the safe reason
-=deletion_reconciliation_failed=. Before an operator command, the same
-failure makes the command fail and write nothing (ADR 0012). No operator
-command imports subject data into Tenki (ADR 0011), but every such command
-still reconciles Tenki as part of the full pass.
-
-Reconciliation does not remove the rows of a subject that Koseki does not
-know at all, which can exist after Koseki is restored from a backup taken
-before the account was created. For that case the application calls
-=list-data-subjects=. At start it logs one warning event,
-=unknown_subject_data=, with the count of such subjects per participant and
-no identifiers, and continues (ADR 0012). The operator command
-=purge-unknown-subjects= (ADR 0012) then writes a Koseki tombstone for each
-such subject and purges it here through TDEL-01. Until it runs, the rows stay
-in the database and no request can reach them: Koseki issues no credential
-for a subject it does not know.
-
-Restoring a Koseki backup taken before a deletion brings the account back
-only when no participant database still holds a receipt for the subject. If
-Tenki holds one, step 1 re-admits the deletion. ADR 0012 and ADR 0005 state
-this limit and the operator procedure.
+- The =weather= participant is reconciled in every full pass, when the Tenki
+  database file exists: at every application start, before Tenki starts or
+  serves a request, and before every operator command that writes subject
+  data. No operator command imports subject data into Tenki (ADR 0011), but
+  every such command still reconciles Tenki.
+- A purge that the pass runs here is TDEL-01. A purge call for a subject
+  whose receipt Tenki already holds, such as one for a deletion that Koseki
+  re-admitted from that receipt, is TDEL-02.
+- A TDEL-03 failure during the pass is ADR 0012's reconciliation failure: the
+  start fails with =deletion_reconciliation_failed=, or the operator command
+  fails and writes nothing.
+- =purge-unknown-subjects= purges through TDEL-01. Until it runs, the rows of
+  a subject that Koseki does not know stay in the Tenki database, and no
+  request can reach them.
 
 ** The fence rule
 
-The fence is checked in this order, which is ADR 0012's order for every
-service:
+The fence, its place in the request, and its answer are ADR 0012's, and
+=konbini.lib.http= runs the stages in ADR 0018's order (see "Shared rules").
+Tenki supplies this for each stage:
 
-1. authentication (ADR 0004);
-2. the /entry fence check/: one short read that no receipt exists for the
-   subject;
-3. request validation (=422=) and the adapter's check that =If-Match= is
-   present (=428=);
-4. the idempotency gate, the row lookup, and the revision comparison (=412=);
-   and
-5. the write.
+| Stage | What Tenki supplies |
+|-------+---------------------|
+| authentication | the request context (ADR 0004) |
+| deletion fence | the /entry fence check/ |
+| validation | the adapter's request validation (=422=), the coordinate rules included |
+| precondition | the adapter's check that =If-Match= is present (=428=) |
+| idempotency gate | for =POST /locations= only (LOC-10); its read of the record begins with the same fence check, made again |
+| handler | a read or a transaction whose first step is the same fence check, made again; then the row lookup, the revision comparison (=412=), the other guards of the transition, and the write |
 
-Step 2 comes directly after authentication. Nothing about the request body,
-its headers, or any location, preferences, or idempotency row is examined
-before it. Steps 4 and 5 run in a read or a transaction whose first step is
-the same fence check, made again. If either check finds a receipt, the
-request writes nothing and the outcome is =subject-deleted= (=401=). So a
-purged subject gets =401= for an invalid body, a missing or stale =If-Match=,
-a missing location, a no-op, and a replay alike.
-
-A purge can commit between step 2 and a later step. If the request then
-fails step 3, it gets that step's answer and has written nothing. If it
-reaches step 4 or 5, the second check finds the receipt and the outcome is
-=subject-deleted=.
+ADR 0012 says which reads and transactions make the second check, and
+what a request gets when the purge commits between the two checks. In Tenki
+the reads and no-ops that make it are the LOC-02 and LOC-07 admit reads,
+the no-ops LOC-06 and PREF-05, and the read of the idempotency record in
+LOC-10.
 
 Every mutating transition is fenced, and none is exempt: LOC-01, LOC-02,
 LOC-03, LOC-05, LOC-06, LOC-07, LOC-08, LOC-09, LOC-10, LOC-11 (inside its
@@ -739,9 +716,6 @@ insert transaction), PREF-03, PREF-04, and PREF-05. LOC-06 and PREF-05 write
 nothing, and LOC-10 only replays, but each still checks the fence first.
 The fence check in the LOC-02 and LOC-07 read also avoids a useless provider
 call when the purge commits after the entry check; their commits check again.
-
-A write that commits before the purge is removed by the purge. A write that
-runs after it is refused. No ordering leaves a row behind.
 
 Reads are not fenced. After the purge a read finds no rows: an empty list,
 =location-not-found=, or =unset= preferences. Koseki already refuses the
@@ -820,12 +794,11 @@ the one class of the subject-limited family. A place-form request whose
 geocoding read returned a stale value with a class gets the outcome for that
 class; the stale value is not used (ADM-06).
 
-=purged= and =already-purged= are ADR 0012's =acknowledged(receipt)=.
-=acknowledged-no-data= is the name ADR 0012's coordinator uses for a success
-with no receipt because the database file is absent. All three are reported
-to the coordinator as success.
+The =purge-subject= outcomes are the port results of ADR 0012 (see "Shared
+rules").
 
-The adapter maps the outcomes under ADR 0003 and ADR 0013:
+=konbini.lib.http= maps the shared outcomes (see "Shared rules"). The adapter
+maps the others under ADR 0003 and ADR 0013:
 
 | Outcome | HTTP |
 |---------+------|
@@ -833,17 +806,14 @@ The adapter maps the outcomes under ADR 0003 and ADR 0013:
 | =replayed= | the stored original response |
 | =updated=, =unchanged=, =location=, =preferences=, =page=, =forecast= | =200= |
 | =deleted= | =204= |
-| =validation-failed= | =422 validation_error= |
 | =place-not-found= | =422 place_not_found= |
 | =location-not-found= | =404 not_found= |
 | =duplicate-location= | =409 duplicate_location= |
 | =location-limit-reached= | =409 location_limit_reached= |
-| =idempotency-key-reused= | =409 idempotency_key_reused= |
-| =revision-precondition-failed= | =412 precondition_failed=; a missing =If-Match= is =428 precondition_required= at the adapter. Both come after the entry fence check |
 | =geocoding-rate-limited= | =429 rate_limited= with =Retry-After=: the time the subject's oldest counted geocoding call leaves the window |
 | =upstream-unavailable= | =503 service_unavailable=, with =Retry-After= when the delay is known (see "Forecast status derivation"). With the class =held= it always carries =Retry-After= at the entry's =retry-at=, the end of the failure hold |
 | =upstream-invalid= | =502 upstream_failure= |
-| =subject-deleted= | =401 unauthorized=; decided before =422=, =428=, =412=, =404=, and =409= |
+| =validation-failed=, =revision-precondition-failed=, =idempotency-key-reused=, =subject-deleted= | the shared mapping (see "Shared rules"). A missing =If-Match= has no domain outcome: it is =428 precondition_required= at the adapter, after the entry fence check |
 
 * Transaction and shell boundaries
 
@@ -856,10 +826,11 @@ LOC-06).
 The functional core owns: coordinate parsing, writing, and rounding; place
 query normalization; cache-key construction; the cache state derivation and
 transition decisions, eviction included; the breaker, budget, and admission
-decisions; the idempotency
-record expiry rule; failure classification;
+decisions; failure classification;
 the forecast status derivation; semantic equality of a replacement; and the
-effective-units rule. Each takes the current time as an argument.
+effective-units rule. Each takes the current time as an argument. The
+idempotency record expiry rule and replay gate, the fence check, and the
+purge wrapper belong to the shared libraries (see "Shared rules").
 
 The repository shell owns the entry fence check, a single read made before
 validation, and the conditional writes: the fence check first again, then
@@ -876,10 +847,8 @@ budgets, and their lock. None of them is a package-global.
 2. One subject never holds two locations at the same microdegree coordinates.
 3. A create never takes a subject above =tenki.locations.max-per-subject=.
 4. A subject that has a deletion receipt has no location, preferences, or
-   idempotency row, in any ordering of requests and purge. A subject has at
-   most one receipt. A mutating request that arrives after the receipt is
-   committed has the outcome =subject-deleted= and no other, whatever its
-   body or headers. One that the purge overtakes writes nothing.
+   idempotency row, in any ordering of requests and purge. The receipt and
+   fence invariants behind this are ADR 0012's (see "Shared rules").
 5. A revision advances exactly once per effective write and never on a no-op.
    =unset= preferences are revision 0.
 6. The revision-0 preferences =ETag= is the same for every value of
@@ -917,8 +886,8 @@ budgets, and their lock. None of them is a package-global.
 17. No Tenki transaction reads or writes another service's database.
 18. No entry stays =refreshing= past twice the provider timeout while it is
     read: the fetcher or a timed-out waiter always ends it.
-19. An idempotency record more than 24 hours old never causes a replay or an
-    =idempotency-key-reused= outcome.
+19. An idempotency record outside ADR 0003's retention window is never used
+    by the replay gate (see "Shared rules").
 20. A read answered from the failure hold (CACHE-07, CACHE-08) carries the
     class =held=. Without a usable value it is a =503= with =Retry-After= at
     the end of the hold, never a =502=.
@@ -951,7 +920,7 @@ budgets, and their lock. None of them is a package-global.
 | The Tenki database is restored from a backup taken before a purge, or its file is created after =acknowledged-no-data= | Start-up reconciliation finds the Koseki tombstone without a receipt and runs TDEL-01 before Tenki serves a request. No request sees the restored rows. |
 | Koseki is restored from a backup taken before a deletion that Tenki holds a receipt for | Reconciliation gives Koseki the receipt and Koseki admits the deletion again. Until then Tenki's fence still refuses every write for the subject. A later purge call for the new operation is TDEL-02 and returns the stored receipt. |
 | Reconciliation purge fails (failpoint: storage error or pending migration in TDEL-01 at start) | TDEL-03: start fails with a safe reason; Tenki serves nothing. The next start runs reconciliation again. |
-| A create with a key whose stored record is more than 24 hours old | The record is ignored. The create is evaluated as new, and LOC-11 replaces the expired record in the insert transaction. |
+| A create with a key whose stored record is 24 hours old or older | The record is ignored. The create is evaluated as new, and LOC-11 replaces the expired record in the insert transaction. |
 | One subject sends many distinct place queries | After =tenki.geocoding.max-calls-per-subject-per-minute= calls in the window the next is =geocoding-rate-limited=, before the outbound call budget is consulted. Other subjects' forecasts still get calls. |
 | The fetcher's thread dies or stalls and never completes its entry | The first waiter to time out, or the next read to find the call older than the provider timeout, applies CACHE-13. The abandoned call's late result is discarded. |
 | A waiter's timeout and the fetch result arrive together | The lock orders them. If the result is first, the waiter reads it. If CACHE-13 is first, the result finds the marker changed and is discarded; the breaker counts one failure, not two. |
@@ -984,7 +953,7 @@ provider, and thread barriers. Serial calls do not prove race behavior.
 | Coordinate rules | "Location resource"; six-digit and no-rounding criteria | Property tests: parse and write round-trip; tie rounding at positive and negative halves; no float in any path |
 | LOC-01, LOC-04 through LOC-06, LOC-09 | "Creating and replacing", "Uniqueness and limits", "Authorization", "Public API" | Repository transaction, isolation, =ETag=, limit, duplicate, and race tests; a provider fake that fails the test if called |
 | LOC-02, LOC-03, LOC-07, LOC-08 | "Creating and replacing"; place-form criteria | Two-phase tests with a barrier between admit and commit; recheck of limit, uniqueness, revision, and fence |
-| LOC-10, LOC-11 | ADR 0003 idempotency; replay criteria | Replay without geocoding, concurrent same-key creates, reused key, bounded cleanup; a record at exactly 24 hours replays and one just past it does not |
+| LOC-10, LOC-11 | ADR 0003 idempotency; replay criteria | Replay without geocoding, concurrent same-key creates, reused key, bounded cleanup; a record just under 24 hours old replays and one exactly 24 hours old does not |
 | PREF-01 through PREF-05 | "Preferences" | Revision-0 =ETag= equal under both =tenki.units= values; first-write race; no =304= while =unset= |
 | CACHE-01 through CACHE-13 | "Provider cache and egress" | Pure state-derivation tests over time; single-flight, hold, stale-window, eviction (held entries last; after a completion as well as after an insert; three concurrent cold keys with a maximum of 1), stop, non-waiting read, and waiter-timeout tests with a fetcher that never returns; a read during the hold returns =held= and =retry-at= after a failure of each class |
 | BRK-01 through BRK-11 | "Provider cache and egress" | Pure transition tests; single probe; doubling and cap; late-result tests; a failure exactly =time-window-seconds= old is not counted |

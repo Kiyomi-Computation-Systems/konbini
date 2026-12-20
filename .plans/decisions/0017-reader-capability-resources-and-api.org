@@ -94,7 +94,8 @@ this note and the lists above differ, this note holds:
   after that it is counted like a lease of the running process (ADR 0007);
 - every claim gate closes when the application starts to drain, and only
   drain releases a lease: a worker cancelled for a stall keeps its lease
-  until it expires (ADR 0007);
+  until it expires (ADR 0007); "Operating values" gives that moment by
+  reference to ADR 0007's claim-gate rule;
 - the scheduler applies every finished fetch result before other work in
   each tick, the retention pass runs in bounded batches, and one retention
   item is leased at a time;
@@ -620,8 +621,9 @@ subscription. No outcome depends on, or reveals, another subject's data.
 
 =dry_run=true= runs the same parsing, validation, and normalization and writes
 nothing. It returns =200= with the same shape, =id= =null=, and
-=subscription_id= =null= for outlines that would be created. A dry run stores
-no idempotency record.
+=subscription_id= =null= for outlines that would be created. A dry run is a
+read-only operation under ADR 0003: it ignores =Idempotency-Key= and stores no
+idempotency record.
 
 ** Manual fetch operations
 
@@ -940,10 +942,10 @@ Each key is an integer.
   then probed like any other deactivated source. An expired probe lease only
   moves the next probe. So no work item is recovered without bound, and
   Shimbun needs no key of its own for it.
-- *Drain.* When the application starts to drain, the scheduler's claim gate
-  closes at once, before any service drains (ADR 0007): no source is
-  scanned, no fetch or retention item is leased, and no retention run is
-  created or resumed after that. Drain releases each leased fetch back to
+- *Drain.* The scheduler's claim gate closes when ADR 0007 says ("Drain
+  and leased work"), before any service drains: no source is scanned, no
+  fetch or retention item is leased, and no retention run is created or
+  resumed after that. Drain releases each leased fetch back to
   =pending= and each leased retention item back to =retry=, due at once,
   with the attempt given back and no failure counted (FW-07, RT-11). Drain
   itself does not wait; a holder that has not released when the process

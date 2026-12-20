@@ -26,6 +26,18 @@ operation; a snapshotted participant that the running build does not contain
 is recorded =not-in-build= on the deletion operation; and startup
 reconciliation reports data of subjects Koseki does not know.
 
+Amended on 2026-12-20 for ADR 0018: the layout lists the library directories
+=leases=, =deletion=, =idempotency=, and =fetch=; a library may define a
+=/conformance= secondary system; a service's test system may depend on the
+conformance systems of the libraries the service consumes and must run them;
+a consuming service that does not run a library's conformance suite fails
+lint; and the rejection of a deletion participant that lacks a required
+operation has a test. The layout also lists =openapi= (ADR 0008) and =tags=
+(ADR 0010), which those accepted records already name. "Deletion
+participants" says, as ADR 0012 does, that the port owns the absent-file and
+migration decisions and that a participant's state model records each
+result as a row for its database.
+
 This record governs the system-naming rules, source-registry seal, profile model,
 and runtime enablement rules below. It refines the provisional layout in
 =.plans/konbini-rearchitecture-approach.org= and implements the dependency
@@ -210,6 +222,12 @@ libraries/
   sqlite/
   lifecycle/
   uuidv7/
+  openapi/
+  tags/
+  leases/
+  deletion/
+  idempotency/
+  fetch/
 
 scripts/
   sbcl-sealed.sh
@@ -219,7 +237,9 @@ ops/
 
 Every additional shared-library directory follows the complete =config/= shape.
 The abbreviated entries above do not authorize source directly beneath
-=libraries/=.
+=libraries/=. A library that ships a conformance suite (ADR 0018) keeps it in a
+=conformance/= directory beside its =src/= and =tests/=. The libraries with a
+conformance suite are =leases=, =deletion=, =idempotency=, =http=, and =fetch=.
 
 The repository-root =konbini.product.asd= defines the product convenience
 systems.
@@ -250,6 +270,7 @@ use ASDF's slash convention:
 <primary>/tests
 <service-primary>/http
 <service-primary>/standalone
+<library-primary>/conformance
 konbini.app/<profile>
 #+end_example
 
@@ -276,7 +297,7 @@ The initial graph contains these families:
 | =konbini.product.asd= | =konbini.product=, =konbini.product/tests= |
 | =konbini.app.asd= | =konbini.app=, =konbini.app/full=, =konbini.app/tests= |
 | Each service =.asd= | primary, =/http=, =/standalone=, =/tests= |
-| Each library =.asd= | primary, =/tests= |
+| Each library =.asd= | primary, =/tests=, and =/conformance= where ADR 0018 gives the library a conformance suite |
 
 Only systems that have concrete components or aggregation value should exist.
 The table is a permitted family shape, not a requirement to create empty
@@ -350,6 +371,22 @@ ADR 0001's shared-library rules. It may have internal packages, but its source
 and dependencies remain in its directory. It does not depend on a service or the
 Konbini application.
 
+** Shared-library conformance secondary system
+
+The =/conformance= system of a library holds that library's conformance suite
+(ADR 0018, "Conformance suites"). It exports Parachute test definitions that
+take an adapter supplied by the consuming service. It never names a service.
+It is test code: no primary, =/http=, =/standalone=, or application profile
+system depends on it, so it is never part of a production image.
+
+Loading it defines no test for any service and runs nothing. A service's
+=/tests= system creates the tests by passing its own adapter.
+
+The library's own =/tests= system tests the library's rule directly. The
+=/conformance= system tests that a consumer follows it. The two are separate
+systems, so a service can load the conformance suite without loading the
+library's own tests.
+
 ** Konbini application systems
 
 =konbini.app= contains the composition machinery, runtime profile types,
@@ -408,7 +445,16 @@ More precisely:
 - a service system must not depend on any sibling service system;
 - the application may depend on public service systems and their adapters;
 - test systems may depend on the owner under test and explicit test-support
-  libraries; and
+  libraries;
+- a service's =/tests= system may also depend on the =/conformance= system of
+  each library that the service consumes. A service consumes a library when
+  its primary or =/http= system names that library in =:depends-on=;
+- a library's =/conformance= system may depend on its own library, on
+  Parachute, and on the project-local property harness (the test-support
+  system of "Test systems and aggregation"). It must not depend on a service,
+  on the application, or on another library's =/conformance= system;
+- no system other than a =/tests= system may depend on a =/conformance=
+  system; and
 - the root aggregation systems may depend on every system they aggregate.
 
 ASDF =:depends-on= declarations and component dependencies are explicit. Source
@@ -688,7 +734,10 @@ sibling service.
 The application's port, not the service, decides the absent-file, migration,
 and not-compiled-in cases. It looks at the file and its migration history
 first, and calls =:deletion-purge= only when the database exists and is
-current.
+current. Each participant's state model still has a row for the absent-file
+result and one for the retryable failure. Such a row records the outcome for
+that participant's database; it does not say that the participant's code
+decides it (ADR 0012, "Participant purge, receipt, and fence").
 
 *Startup reconciliation.* At every application start, after Koseki has started
 and before any participant starts, the application reconciles each
@@ -781,6 +830,19 @@ Tests do not rely on another suite having already loaded packages or mutated
 globals. Each primary service test system must be runnable in a fresh sealed SBCL
 process without loading =konbini.app=.
 
+A service's =/tests= system runs the conformance suite of every library the
+service consumes that defines a =/conformance= system (ADR 0018). It depends
+on that system and passes its own adapter, which creates the suite's tests in
+the service's test package. They then run with the service's other tests and
+are counted in the same report.
+
+Each =/conformance= system exports the names of the tests it creates for an
+adapter. =make lint= uses that list. For each service and each consumed
+library with a =/conformance= system, lint fails when the service's =/tests=
+system does not depend on the =/conformance= system, or when, after the
+=/tests= system is loaded, one of the listed tests is not defined in the
+service's test package. =make check= runs =make lint=.
+
 * Make and developer entry points
 
 The initial Make interface will include at least:
@@ -820,6 +882,12 @@ following:
 - Every service primary and =/http= system loads independently under the seal.
 - No service system depends on a sibling service system.
 - No shared library depends on an application or service system.
+- No =/conformance= system depends on a service system, on the application,
+  or on anything other than its own library, Parachute, and the project-local
+  property harness.
+- Only =/tests= systems depend on a =/conformance= system. The dependency
+  closure of every build profile and of every =/standalone= system contains
+  no =/conformance= system and no Parachute.
 - Every declared dependency resolves to =ocicl/=, an allowed repository root,
   or an explicitly allowed SBCL-provided system.
 - Project-prefixed systems never resolve from =ocicl/= or a host checkout.
@@ -865,7 +933,9 @@ following:
   migration history is pending or invalid fails as retryable.
 - A participant specification without =:deletion-purge=,
   =:deletion-receipts=, or =:deletion-subjects= is rejected when the profile
-  is built.
+  is built. A test builds a profile value three times, each time with one of
+  the three operations left out, and expects the typed rejection each time;
+  the same specification with all three is accepted (ADR 0018).
 - Startup reconciliation calls each participant's =:deletion-receipts=,
   =:deletion-purge=, and =:deletion-subjects= through the deletion-only
   opening before that participant's service starts, and skips an absent file
@@ -879,6 +949,20 @@ following:
   of a capability dropped from the build and added back, each have every
   tombstoned subject purged at the next start.
 - Artifact diagnostics report the profile actually built.
+
+** Conformance checks
+
+- Every library that ADR 0018 gives a conformance suite defines a
+  =/conformance= system, and that system exports the names of the tests it
+  creates for an adapter.
+- For every service and every library that the service's primary or =/http=
+  system depends on, when the library defines a =/conformance= system, the
+  service's =/tests= system depends on it and defines every test the suite
+  exports. A consuming service whose test system does not run the suite fails
+  =make lint=.
+- A negative rehearsal proves the lint fails: a fixture service that depends
+  on a library and leaves out its conformance suite is rejected, and so is
+  one that depends on the =/conformance= system and never passes an adapter.
 
 ** Standalone checks
 
@@ -1027,7 +1111,8 @@ deletion-only opening keeps to this: it constructs and starts nothing.
 The following statements record this decision's acceptance conditions:
 
 1. Primary systems correspond to application, service, and shared-library owners.
-2. Dotted names identify primary ownership; slash names identify owner facets.
+2. Dotted names identify primary ownership; slash names identify owner facets,
+   including a library's =/conformance= facet.
 3. The stated repository layout and system families are suitable for Phase 1.
 4. Service primary-system loading is side-effect free and independent of the
    Konbini application.

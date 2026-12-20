@@ -44,7 +44,23 @@ for a readiness-critical worker that reaches its terminal condition outside
 =:running=; (7) startup reconciliation reports data of subjects Koseki does
 not know (=unknown_subject_data=) and a database with accounts and no active
 administrator (=no_active_admin=), and every operator command that writes
-subject data runs the full reconciliation pass.
+subject data runs the full reconciliation pass; (8) for ADR 0018, the new
+section "Leased work" states in one place the rule that every service's
+leased work follows (claim, the lease holder's token check, retryable
+failure and the attempt limit, expiry recovery, giving the attempt back, and
+the four worker completion names), taken from the service state models and
+ADR 0012, which now cite it; "Drain and leased work" names the lifecycle
+rows that close the claim gates; and Shimbun's leases are named correctly as
+those of its fetch work and retention work. No behavior changed.
+
+Amended on 2026-12-20, later the same day: (1) in "Leased work", recovery of
+an expired lease does not depend on the claim gate in any service. It only
+repairs lease state, makes no external call, starts no work, and runs
+whenever the worker runs. The earlier sentence that let Koseki's deletion
+worker keep recovery behind its gate is removed, and "Deletion
+reconciliation at startup" says what the closed gate prevents: a claim and a
+participant call. (2) "Drain and leased work" is the one statement of when
+the claim gates close, and other plans cite it instead of a lifecycle row.
 
 This record governs the lifecycle, supervision, health, and bounded-shutdown
 policies below.
@@ -192,7 +208,7 @@ application's shutdown request.
 | SVC-06 | Failure | =:preflighting=, =:starting= | A check or acquisition reported an =error=, or a readiness-critical worker's initial report is a safe failure observation | =:failed= | Record a safe reason, admit no work, and release every recorded handle in reverse order. |
 | SVC-07 | Deadline passes, or the shutdown request is observed | =:preflighting=, =:starting= | none | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
 | SVC-08 | Failure | =:running= | A worker crashed, stalled, exhausted its restart budget, or stayed stalled past the cancellation wait, or a local readiness check failed | =:running= | Only the health observation changes: unready for a readiness-critical cause, degraded otherwise. The application decides what follows (APP-10, APP-17, or APP-18, by its own state). |
-| SVC-09 | =drain-service= | =:running= | none | =:draining= | Close work admission and any work-claim gate not already closed by the application (APP-07, APP-08, APP-09), request cancellation, and inhibit worker replacement. A worker that this drain cancels releases its leased work; a worker cancelled for a stall outside drain releases nothing (see "Drain and leased work"). |
+| SVC-09 | =drain-service= | =:running= | none | =:draining= | Close work admission and any work-claim gate not already closed by the application (APP-07, APP-08, APP-09, APP-10), request cancellation, and inhibit worker replacement. A worker that this drain cancels releases its leased work; a worker cancelled for a stall outside drain releases nothing (see "Drain and leased work"). |
 | SVC-10 | =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | none | unchanged | No effect. |
 | SVC-11 | =stop-service= | =:running=, =:draining= | none | =:stopping= | From =:running=, apply the SVC-09 effects first. Stop the supervisor, wait to the deadline for workers, then release resources in reverse start order. |
 | SVC-12 | =stop-service= | =:constructed=, =:preflighting=, =:failed= | none | =:stopping= | Release any handle still recorded. A running preflight check closes its own bootstrap resource. |
@@ -274,17 +290,97 @@ consecutive recoveries of its lease from an earlier process generation.
   not a recovery.
 
 With the key at 0 no recovery is free. Each service's state model applies
-this rule to its own leases: Akaibu's metadata refreshes, Shimbun's fetches
-and retention runs, and Koseki's deletion operations (ADR 0012). No leased
-work is retried without bound.
+this rule to its own leases: Akaibu's metadata refresh operations, Shimbun's
+fetch work and retention work, and Koseki's deletion operations (ADR 0012).
+A Shimbun retention run holds no lease; the retention work it creates does.
+No leased work is retried without bound.
+
+*** Leased work
+
+A leased work item is a durable row that one worker at a time may work on.
+The leased work items are the ones named above. The rules in this section,
+in "Process generation", and in "Drain and leased work" are the same for all
+of them. =konbini.lib.leases= holds them as pure decisions (ADR 0018). Each
+service keeps its own work table and applies each decision in its own
+transaction. A service's state model names its transition for each event
+below and states only what is specific to the service: which rows hold
+leases, the policy values, and what else a transition writes.
+
+/Claim./ A worker claims a due item only while its work-claim gate is open
+(see "Drain and leased work"). The claim is one conditional write, so at
+most one claim of an item succeeds. It increments the item's attempt count
+once and stores the lease: an unguessable token, an expiry of the claim time
+plus the service's lease duration, and the current process generation.
+
+/The lease holder's steps./ Every step that the lease holder makes on a
+leased item requires a valid token: the token it presents is the item's
+current token, and the lease has not expired. This covers a completion, a
+checkpoint, a reported failure, and a drain release. If the check fails, the
+outcome is =stale-lease= and nothing is written. The check does not depend
+on recovery: a holder that presents an expired token gets =stale-lease= even
+when recovery has not yet processed the lease. A late completion and a
+recovery of the same lease therefore never both apply.
+
+/Retryable failure./ A service charges a failure to a count and compares
+that count with a limit. The count is the item's attempt count, or the
+failure count of what the service holds responsible: Koseki charges one
+participant (ADR 0012), and Shimbun's fetch work charges its source (ADR
+0017). A retryable failure reported with a valid token, with the count below
+the limit, returns the item to its waiting state with the service's backoff.
+With the count at or above the limit, the failure is terminal. The two
+guards are "below" and "at or above", never "equal". A limit can be lowered
+between two runs, and a stored count can then be above it; such an item
+still has exactly one transition for every failure and every expiry.
+
+/Expiry recovery./ An expired lease is recovered by the service's recovery
+step, never by the lease holder. Recovery is a conditional write on the
+expired token that recovery read: it applies only while the row still holds
+that token, and it clears the token, so the old token can never complete
+afterwards. Recovery is free or charged as "Process generation" states.
+
+- A free recovery returns the item to its waiting state, due at once, raises
+  =process-recoveries= by one, and consults no limit.
+- A charged recovery leaves the attempt spent, or counts one failure, and
+  then follows the retryable-failure rule: below the limit the item waits
+  for the backoff, and at or above the limit the item is terminal.
+
+Recovery runs when the service starts and in every pass of the worker,
+before the worker claims in that pass. Recovery only repairs lease state: it
+makes no external call and starts no work. So it does not depend on the
+claim gate. It runs whenever the worker runs, whether the gate is open or
+closed, and this is the same in every service.
+
+/Giving the attempt back./ A drain release ("Drain and leased work") and a
+free recovery cost the item nothing. A service that charges the attempt
+count decrements it once, undoing the claim's increment. A service that
+charges failures counts none. A charged recovery and a failure give nothing
+back.
+
+/Worker completion names./ A lease holder's step has a service-specific
+outcome when it applies. When it does not apply, or when drain ends it, the
+outcome is one of four names, which mean the same in every service:
+
+| Name | Meaning |
+|------+---------|
+| =stale-lease= | The item exists and the token is not valid: it is not the item's current token, or the lease has expired. This covers an unknown token, a token already used, and a token that recovery cleared. Nothing is written. |
+| =discarded= | The result is dropped and has no effect outside the work item. One of three things holds: the item's row is gone; a deletion receipt exists for the subject that the write would be attributed to (ADR 0012); or the work is no longer eligible, in a case that the service's state model names (for example, work that was invalidated while it was leased, or a target that no longer matches what the item was claimed for). In the first two cases nothing is written. In the third the item itself may move to a terminal state and its unfinished by-products may be removed; nothing else changes. |
+| =cancelled= | The owner of the work cancelled it while it was leased, and the item is in its cancelled state. Nothing is written. |
+| =released= | Drain gave the lease back ("Drain and leased work"). |
+
+A worker treats =stale-lease=, =discarded=, and =cancelled= alike: it drops
+its result and goes on. The names differ so that logs and tests can tell a
+lost lease, deleted or ineligible work, and cancelled work apart. A service
+need not use all four: its state model says which occur.
 
 *** Drain and leased work
 
 A work-claim gate is the check a worker passes before it leases new work.
-When the application starts to shut down (APP-09 or APP-10 from =:running=;
-APP-07 or APP-08 before it), it closes every worker's claim gate, in every
-service, in one step and before any service drains. No work is leased after
-that. A worker that already holds a lease keeps working on it until its
+When the application starts to shut down, it closes every worker's claim
+gate, in every service, in one step and before any service drains. Four rows
+of the application table do this, and no other row does: APP-09 and APP-10
+from =:running=, and APP-07 and APP-08 before it (APP-07 also follows APP-05,
+APP-06, and APP-17). A state model or contract that needs this moment cites
+this section, not one of the rows. No work is leased after that. A worker that already holds a lease keeps working on it until its
 service drains.
 
 Koseki's deletion worker is the exception to that last sentence, because its
@@ -295,8 +391,10 @@ running is a programming error, not a retryable failure. The gate prevents
 it: it is open only while the application is =:running=.
 
 When drain cancels a worker, the worker releases the work it holds a lease on
-back to its waiting state: no attempt is spent, =process-recoveries= is
-unchanged, and the work is due at once.
+back to its waiting state: no attempt is spent (see "Giving the attempt
+back" in "Leased work"), =process-recoveries= is unchanged, the token is
+cleared, and the work is due at once. The release is a lease holder's step,
+so it needs a valid token, and its outcome is =released=.
 This is the same in every service. Drain never cancels a client-visible
 operation (a metadata refresh, a manual fetch, a retention run, or a deletion
 operation): the operation stays nonterminal and finishes after the next
@@ -420,9 +518,10 @@ so that a deletion re-admitted in step 1 of the same start is seen.
 
 Koseki's deletion worker starts with Koseki, but its work-claim gate stays
 closed until the application publishes =:running= (APP-04), and closes again
-when the application leaves =:running= (APP-09, APP-10). So the worker never
-calls a participant that has not started or has begun to drain, and never
-runs beside reconciliation.
+when the claim gates close (see "Drain and leased work"). So the worker
+never calls a participant that has not started or has begun to drain, and
+claims no work while reconciliation runs. Recovery of an expired lease is
+not held back by the gate (see "Leased work"): it calls no participant.
 
 Reconciliation is a startup gate. Any failure in it (a storage error, a
 pending or invalid migration history in a participant database, or a Koseki
@@ -940,13 +1039,17 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] Drain makes a worker release its leased work with no attempt spent and
   due at once, leaves =process-recoveries= unchanged, and leaves a
   client-visible operation nonterminal.
-- [ ] On APP-09 every worker's claim gate is closed before any
+- [ ] When the claim gates close ("Drain and leased work"), in each row
+  that section names, every worker's claim gate is closed before any
   =drain-service= call, and no work is leased afterwards in any service.
   Koseki's deletion worker starts no participant call after that point and
   releases its lease before any participant's =drain-service= call.
 - [ ] A worker cancelled for a stall while the application is =:running=
   releases nothing: its work item stays leased until the lease expires and
   is then charged one attempt.
+- [ ] An expired lease is recovered in a worker pass made while the claim
+  gate is closed, in every service with leased work, and that pass leases
+  nothing and makes no external call.
 - [ ] A lease from an earlier process generation is recovered free while
   =process-recoveries= is below =application.worker.max-free-recoveries= and
   is charged one attempt once it is not; with the key at 0 the first such

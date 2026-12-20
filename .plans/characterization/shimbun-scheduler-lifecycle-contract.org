@@ -130,9 +130,9 @@ shutdown and exits nonzero (ADR 0007, APP-10). It never calls a remote feed
 merely to determine readiness. Health reports are bounded and safe: generation, state, progress age, attempt count,
 and reason code—not URL, content, subject, or raw condition.
 
-The scheduler's claim gate closes when the application enters =:draining=
-(ADR 0007, APP-09). It closes in every service at once, before any service
-drains. From that moment the scheduler scans no source, leases no fetch or
+The scheduler's claim gate closes when ADR 0007 says ("Drain and leased
+work"): in every service at once, before any service drains. From that
+moment the scheduler scans no source, leases no fetch or
 retention work, and creates or resumes no retention run. =drain-service=
 then closes work admission and requests cancellation; it does not wait (ADR
 0007). A cancelled lease holder releases its leased work back to its waiting
@@ -182,7 +182,7 @@ no URL, content, provider, thread, or database.
 | SHB-SCH-01 | Construction has no I/O; start reports initial scheduler state before ready. |
 | SHB-SCH-02 | Tick applies every finished fetch result first, then runs recovery, the due-source scan, claims, and at most one bounded batch of each pass step (100 retention rows, one source collection, 100 maintenance rows). At most one retention item is leased at a time. It claims each durable work item at most once per lease. An expired fetch lease that the current process took returns the work to =pending=, counts one source failure, and delays the next claim by the backoff (FW-04); at the failure threshold it ends the work instead (FW-12). |
 | SHB-SCH-03 | Scheduler failure/stall makes readiness false with a safe reason. A stall is a last heartbeat older than =shimbun.fetch.lease-seconds=; an idle scheduler heartbeats on every iteration and is never stalled. A scheduler cancelled for a stall outside drain releases no lease, and the expiry that follows is counted. |
-| SHB-SCH-04 | Drain/stop are bounded; the claim gate closes when the application enters =:draining=, and nothing is scanned, leased, or resumed after that; drain applies FW-07, RT-11, and RR-06: leased work is released without a failure or a spent attempt, and no operation or run is cancelled; a new service generation never reuses old cancellation or connection state. |
+| SHB-SCH-04 | Drain/stop are bounded; nothing is scanned, leased, or resumed after the claim gate closes (ADR 0007); drain applies FW-07, RT-11, and RR-06: leased work is released without a failure or a spent attempt, and no operation or run is cancelled; a new service generation never reuses old cancellation or connection state. |
 | SHB-SCH-05 | Source fetch work and retention work obey their separate transition tables, one-active constraints, the =leased-invalidated= hold on new claims, terminal identity, and checkpoint-specific recovery. |
 | SHB-SCH-06 | A worker =error= restarts the scheduler as a new generation; exhausting the restart budget starts coordinated shutdown with a nonzero exit; an initial failure report fails the start. |
 | SHB-SCH-07 | An expired lease that an earlier process generation took is recovered at once with no source failure and no spent attempt (FW-13, RT-16), and =process-recoveries= rises by one; at =application.worker.max-free-recoveries= the next such lease is counted like one of the current process; a completion with a current but expired token is =stale-lease=. |

@@ -27,6 +27,21 @@ starts, and a worker cancelled for a stall keeps its lease. Operator commands
 run the full reconciliation pass under the exclusive lock. "At least one
 active administrator" is no longer a durable invariant.
 
+Revised on 2026-12-20 for ADR 0018. The conformance suites of the shared
+behavior libraries are a verification layer ("Layer C"). The layer 0 lint
+gained the rule =shared-rule-citation=: a state model cites the owning record
+of each of six shared rules in a "Shared rules" section, in one fixed table
+form, and does not restate the rule. A shared rule is proved once by its library's own tests, and the
+conformance suite proves that each service follows it; the service
+generators keep only what is specific to the service. No layer was
+renumbered.
+
+Also on 2026-12-20: the race, failpoint, and coverage rows name the moment
+the claim gates close by reference to ADR 0007 ("Drain and leased work")
+and no longer by a lifecycle row; the Koseki coverage row includes lease
+recovery with the gate closed; and the idempotency suite asserts that a
+keyed no-op success replays its stored response.
+
 This document defines how the Koseki, Akaibu, Shimbun, and Tenki state models
 and the ADR 0007 lifecycle tables will be checked. It does not claim that any
 model has been implemented or verified. The repository does not yet have the
@@ -62,11 +77,17 @@ whole model:
 6. force crashes and failures at durable checkpoints; and
 7. witness the intentional defects named in the failure ledger.
 
-Layers 0 through 5 run inside =make check=, which is what CI runs (ADR 0015).
+These seven are Layers 0 through 6, in this order. One more check stands
+beside them and has a letter, not a number: Layer C, the conformance suites
+of the shared behavior libraries (ADR 0018). Each service runs them against
+its own adapter.
+
+Layers 0 through 5 and Layer C run inside =make check=, which is what CI runs
+(ADR 0015).
 Layer 6 is a manual procedure that a person carries out once for each slice:
 it changes the source to introduce a defect, so it cannot be a step of
-=make check=. The tests it relies on are ordinary Layer 1 through 5 tests and
-do run there. An eighth technique, bounded model checking of small concurrent protocols, is
+=make check=. The tests it relies on are ordinary Layer 1 through 5 and
+Layer C tests and do run there. An eighth technique, bounded model checking of small concurrent protocols, is
 an optional design-time aid. A person runs it by hand. It is not part of
 =make check= and is not a CI gate (see "Layer 7").
 
@@ -85,6 +106,7 @@ The word =verified= must name a specific claim and evidence layer.
 | Generated sequence | Sampled sequential histories match an oracle | All histories or any concurrency |
 | Bounded enumeration | All sequential histories inside stated bounds | Behavior outside the bounds |
 | Repository conformance | Durable effects match the model | HTTP or process-crash behavior |
+| Library conformance suite (Layer C) | One service follows one shared rule on its own tables and routes | That the shared rule is right (the library's own tests), or any service-specific rule |
 | Barrier race | One chosen interleaving | Every other interleaving |
 | Failpoint | One named interruption recovers | Every machine or process failure |
 | Mutation | A test detects one plausible defect | Absence of other defects |
@@ -207,6 +229,8 @@ manifest and fails when:
   not a duplicate;
 - a manifest ID does not exist in its source document;
 - a retired ID carries evidence, or any test names a retired ID;
+- a state model fails the rule =shared-rule-citation= (see "Shared rules in
+  the state models" below);
 - a terminal state has an undeclared outgoing transition;
 - a transition has no positive scenario;
 - a race row or cross-machine invariant has no assigned proof;
@@ -253,6 +277,76 @@ The total is 265 live IDs and two retired IDs. The double hyphen in ranges is
 prose punctuation. The manifest contains one row per exact transition ID and
 never treats a range as one coverage item.
 
+** Shared rules in the state models
+
+ADR 0018 ("Changes to the plans") lists six rules that the state models
+cite and do not restate. The lint rule is named =shared-rule-citation=. It
+reads only the four state-model files and this file. It uses these fixed
+keys:
+
+| Rule key | Shared rule | Owning record | Citation the model must give | Marker terms |
+|----------+-------------+---------------+------------------------------+--------------|
+| =lease-handling= | Claim, the lease holder's valid-token check, retry and the attempt limit, free and charged expiry recovery, giving the attempt back, drain release, the claim gate, and the four worker completion names | ADR 0007 "Process generation", "Leased work", and "Drain and leased work"; ADR 0018 "=konbini.lib.leases=" | =ADR 0007= and =konbini.lib.leases= | =stale-lease=, =process-recoveries= |
+| =deletion-fence= | No write for a subject that has a receipt; where the fence is checked | ADR 0012 "Participant purge, receipt, and fence"; ADR 0018 "=konbini.lib.deletion=" | =ADR 0012= and =konbini.lib.deletion= | =subject-deleted= |
+| =participant-port= | The purge, its replay, its failure answers, who decides each answer, and the two listings | ADR 0012 "Participants" and "Participant purge, receipt, and fence"; ADR 0002 "Deletion participants" | =ADR 0012= and =ADR 0002= | =already-purged=, =acknowledged-no-data= |
+| =idempotency-cleanup= | The record and its scope, the replay gate, the window and its boundary, where the record is written, and removal after the window | ADR 0003 "Idempotency and retries"; ADR 0018 "=konbini.lib.idempotency=" | =ADR 0003= and =konbini.lib.idempotency= | =idempotency-key-reused= |
+| =stage-order= | The order of the stages of a mutating request and the shared outcome mapping | ADR 0018 "Request stages in =konbini.lib.http=" | =ADR 0018= and =konbini.lib.http= | none |
+| =fetch-safety= | Safety rules for fetching a URL that a user supplied | ADR 0018 "=konbini.lib.fetch=" | =ADR 0018= and =konbini.lib.fetch= | none |
+
+Each state model has exactly one top-level section with the heading
+=* Shared rules=. The section holds exactly one table, with this header:
+
+#+begin_example
+| Rule | Owning record | Used | Service-specific part |
+#+end_example
+
+The table has exactly six rows, one for each rule key above, with the
+key alone in the first cell (for example =lease-handling=). =Used= is =yes= or
+=no=. For a =yes= row, "Owning record" names the records, and
+"Service-specific part" names the sections of the model that hold what is
+specific to the service: which rows hold leases, what the purge deletes,
+which operations take a key. Each section is named by the exact text of its
+heading, at any level, in double quotes; the cell may say more around the
+names. For a =no= row, "Service-specific part" gives the reason in a few
+words and quotes no heading.
+
+The lint fails a model when any of these holds:
+
+1. The model has no =* Shared rules= heading, or more than one, or the
+   section has no table with exactly the header above, or it has a second
+   table.
+2. The table lacks a row for one of the six keys, has two rows for one key,
+   or has a row whose key is not one of the six.
+3. A =Used= cell is neither =yes= nor =no=.
+4. A row says =no=, and the model's service is named for that rule's suite
+   in the "Services that must run it" column of the Layer C table, or a
+   marker term of that rule appears anywhere in the model outside the
+   section. The rules map to the suites as follows: =lease-handling= to the
+   leases suite, =deletion-fence= and =participant-port= to the deletion
+   suite, =idempotency-cleanup= to the idempotency suite, =stage-order= to
+   the request-stages suite, and =fetch-safety= to the fetch suite.
+5. A =yes= row's "Owning record" cell lacks one of the citation strings of
+   the table above, or a =no= row's "Service-specific part" cell is empty.
+6. A =yes= row's "Service-specific part" cell quotes no heading, or quotes a
+   string that is not the text of a heading of the model.
+
+A =yes= row is allowed for a service that no suite names for the rule.
+Koseki says =yes= for =participant-port=: it is the caller of the port, its
+model records each port result, and it does not run the deletion suite.
+
+Say the limit plainly: the lint proves that every model names the owning
+record of every shared rule it uses, that it points to sections that exist,
+and that a model which says it does not use a rule does not use that rule's
+terms. It does not detect a restatement. A model can cite a rule and still
+repeat it in its own words. Review finds that, and removes the repeated
+text.
+
+The lint has its own negative tests, each watched failing: a fixture model
+without the section, one with a missing row, one with a seventh row, one
+that says =no= and contains a marker term, one whose =yes= row lacks a
+citation string, and one whose =yes= row quotes a heading the model does not
+have.
+
 * Layer 1: pure transition examples
 
 For each introduced transition, Parachute example tests prove:
@@ -282,13 +376,25 @@ per-login-and-client budget, a /48 for the per-client budget), the Akaibu
 publication-equality rule and archive candidacy, the Shimbun
 =fetch-permitted=, =fetch-due=, and =retention-eligible= predicates, the
 subscription ETag, and the marker-removal guard, and the Tenki coordinate
-rules, cache-state derivation, admission decision, and forecast status. The
+rules, cache-state derivation, admission decision, and forecast status. Fake
+time uses exact instants; assertions pin both sides of an allowed time window
+so an incorrect default cannot pass.
+
+The shared decisions are not tested once per service at this layer. The lease
+decisions (claim, completion, retryable failure, expiry recovery, drain
+release) are pure functions of =konbini.lib.leases=, and the library's own
+test system tests them once: both sides of the attempt limit, a stored count
+above a lowered limit, a token that is current but expired, and the
 classification of an expired lease as free or charged (ADR 0007, "Process
-generation") is one pure function per service and is tested at
-=process-recoveries= one below, at, and above
-=application.worker.max-free-recoveries=, and with the key at 0. Fake time
-uses exact instants; assertions pin both sides of an allowed time window so an
-incorrect default cannot pass.
+generation") at =process-recoveries= one below, at, and above
+=application.worker.max-free-recoveries=, and with the key at 0. The replay
+gate of =konbini.lib.idempotency=, the stage order and shared outcome mapping
+of =konbini.lib.http=, and the pure target decision of =konbini.lib.fetch=
+are tested the same way, in their own libraries. A service's Layer 1 tests
+cover the guard classes above for what the service decides itself: which rows
+hold leases and with which policy values, what a transition does with the
+library's outcome, which operations take a key, and what the purge deletes.
+Layer C proves that the service applies the library's decision.
 
 * Layer 2: generated histories and bounded enumeration
 
@@ -323,6 +429,12 @@ must emphasize:
 - an explicit "advance the clock" command, because several states are derived
   from time alone.
 
+Duplicate idempotency keys stay in every generator because the service
+decides which operations take a key and what the stored response is. The
+replay gate itself and the removal of old records are proved once in
+=konbini.lib.idempotency= and, for each service, by the idempotency
+conformance suite (Layer C).
+
 Seeds are fixed in the normal suite. A longer run with more seeds is started
 by hand; CI runs only the normal suite. On failure, minimize first by removing
 command suffixes and then by removing interior commands while preserving the
@@ -342,6 +454,18 @@ this layer.
 | Tenki | TDEL-01 through TDEL-04 | LOC-11; cache eviction CACHE-10 after an insert and after a completion | place-form admit and commit as two separate commands, with a fresh and a stale geocoding answer between them (ADM-05, ADM-06); provider success and each failure class; a call request in every breaker state with each budget full in turn (ADM-01 through ADM-04, BRK-13); a probe that never returns and its late result (BRK-12, BRK-14); a read during the failure hold after a failure of each class (CACHE-07, CACHE-08, class =held=); a read after the provider-wait allowance is spent (CACHE-12); a waiter whose wait times out (CACHE-13); instance stop (CACHE-11, BRK-11) |
 
 ** The deletion fence as a generated command
+
+The fence, the purge wrapper, and the two listings are implemented once, in
+=konbini.lib.deletion=, and the stage order in =konbini.lib.http= (ADR
+0018). Properties 2 and 3 below and the listing rules are shared rules: the
+library's own tests prove them once, and the deletion and request-stages
+conformance suites (Layer C) prove that each participant follows them on its
+own tables and routes. A participant generator does not prove them again as
+its own properties. It still places the purge at a random position, because
+properties 1 and 4 depend on what the service's own delete function removes,
+and the reference model must still answer =subject-deleted= for a purged
+subject, so a service that departs from the shared rule also fails the
+comparison in a generated history.
 
 The four models share one rule from ADR 0012. A participant's purge writes a
 receipt, and from then on that participant writes no row for the subject. The
@@ -456,6 +580,16 @@ archive backfill, and =purge-unknown-subjects=):
 - =create-admin= runs no reconciliation.
 
 ** Process generation as a generated input
+
+The lease rules below are decided by =konbini.lib.leases= (ADR 0018). The
+library's own tests prove each rule once, as properties over the lease value,
+the policy, and the time. The leases conformance suite (Layer C) proves that
+each service's real table follows the library's decision for every lease
+event. The service generators below do not prove the lease arithmetic a
+second time. They keep the restart, drain-start, and stall-cancellation
+commands because the service-specific results depend on them: which
+transition of the service applies (the IDs named below), what else that
+transition writes, and the stated exception for Koseki's finalization.
 
 The process generation (ADR 0007) is a controlled input of every model that
 has a lease, and so are =process-recoveries= on each work item and the key
@@ -601,7 +735,7 @@ when a model's race table is edited.
 | Koseki | Two deletion requests for one subject | One DEL-01; the other is KAC-10 with the same operation |
 | Koseki | Two deletion claims | Exactly one DEL-02 lease can commit |
 | Koseki | Lease recovery versus late acknowledgement | DEL-07 makes the late result =stale-lease= |
-| Koseki | Drain start versus a deletion claim, and drain start with a participant call in flight | No DEL-02 commits after APP-09; a claim that committed before is released by DEL-09; the call in flight is recorded if its token is still current, then DEL-09 applies, and no further call starts |
+| Koseki | Drain start versus a deletion claim, and drain start with a participant call in flight | No DEL-02 commits after the claim gate closes (ADR 0007); a claim that committed before is released by DEL-09; the call in flight is recorded if its token is still current, then DEL-09 applies, and no further call starts |
 | Koseki | Drain release versus lease expiry | DEL-09 commits with an unexpired token, or it is =stale-lease= and DEL-07 recovers after restart as an earlier-generation lease |
 | Koseki | Capability compiled in again while an operation records it =not-in-build= | The next DEL-02 sets it back to unacknowledged; DEL-08 cannot pass until it acknowledges |
 | Koseki | An API-token principal with =admin= changes its own subject's state or removes its own =admin= | =forbidden= in every case; the same request for another subject proceeds under the last-administrator guard |
@@ -618,7 +752,7 @@ when a model's race table is edited.
 | Akaibu | Tag rename, merge, or delete versus a user write | The later writer sees the earlier revision change; one revision advance per transition |
 | Akaibu | Archive publication versus delete or a later successful refresh | BM-10 rechecks and records =skipped_changed= |
 | Akaibu | Shutdown release versus lease recovery | One of MR-09 and the recovery (MR-06, MR-08, or MR-12) commits; the other does nothing |
-| Akaibu | Drain start versus a claim | The gate closes at APP-09. A claim that committed before is released by MR-09 in the service drain; none commits after |
+| Akaibu | Drain start versus a claim | No MR-02 commits after the claim gate closes (ADR 0007). A claim that committed before is released by MR-09 in the service drain; none commits after |
 | Akaibu | Stall cancellation with a lease held | No completion and no MR-09; the lease expires into MR-06 or MR-08; a late completion by the cancelled worker is =stale-lease= once the lease has expired |
 | Akaibu | Failed refresh of a bookmark that has a published page, then archive backfill | "Page published" is kept; the bookmark is not an archive candidate and BM-10 does not run |
 | Akaibu | Two imports of one document | Each record is created once; the other import reports =matched= |
@@ -635,7 +769,7 @@ when a model's race table is edited.
 | Shimbun | Subscription write versus a source change to =feed_url= or =fetch_status= (SRC-04, SRC-06, SRC-08) | Source change first: the presented ETag no longer matches at an unchanged revision and the write is =revision-precondition-failed=. Write first: it succeeds |
 | Shimbun | Subscription write versus a tag or category write that touches it | SUB-10 or SUB-11 first: the revision advanced and the write is =revision-precondition-failed=. Write first: SUB-10 or SUB-11 advances the revision again |
 | Shimbun | Marker cleanup versus a batch that lists the entry | Batch first: =last-seen-at= equals =latest-accepted-batch-at= and the marker stays. Cleanup first only when an earlier accepted batch had omitted the entry |
-| Shimbun | Drain start versus a claim, scan, or selection | No FW-01, FW-02, RT-01, RT-02, RR-02, or RR-03 commits after APP-09; a lease taken before is released by FW-07 or RT-11, or left to expire |
+| Shimbun | Drain start versus a claim, scan, or selection | No FW-01, FW-02, RT-01, RT-02, RR-02, or RR-03 commits after the claim gate closes (ADR 0007); a lease taken before is released by FW-07 or RT-11, or left to expire |
 | Shimbun | Stall cancellation of the scheduler or a transport thread | Nothing is released; the lease expires as a counted one (FW-04 or FW-12; RT-08 or RT-10) |
 | Shimbun | A finished fetch result versus pass work in one tick | Every finished result is applied before any pass work; each pass step does at most one bounded batch |
 | Tenki | Two reads of one cold cache key | One provider call; the waiter gets the same result |
@@ -727,7 +861,7 @@ Koseki database and a real participant database:
 | Participant missing from the build | snapshot names a participant the build lacks | DEL-05 records =not-in-build=; the participant is not called, no failure is counted, nothing is opened or written, and the operation finalizes once the other participants have acknowledged |
 | Retries exhausted | the port fails =koseki.deletion.max-attempts= times | DEL-10: the operation is =blocked= and the account stays deletion-pending; DEL-06 resumes it with the failure counts at zero |
 | Process dies in every participant call | kill the child during the call, once more than =application.worker.max-free-recoveries= | The first recoveries are free (DEL-07 case 2); each later one counts a failure and backs off; the operation blocks at =koseki.deletion.max-attempts= (case 4) |
-| Drain with a lease held | signal the child while the worker holds a lease, once idle and once inside a participant call | The claim gate closes at APP-09; DEL-09 releases before any participant service drains; no participant call starts afterwards; after restart the operation is due at once with no failure counted |
+| Drain with a lease held | signal the child while the worker holds a lease, once idle and once inside a participant call | The claim gate closes when ADR 0007 says ("Drain and leased work"); DEL-09 releases before any participant service drains; no participant call starts afterwards; after restart the operation is due at once with no failure counted |
 | Crash during finalization | crash at =before-finalize-commit= | The account is still deletion-pending with every acknowledgement kept; the next lease finalizes once (DEL-08 with KAC-08) |
 
 ** Failpoints for deletion reconciliation
@@ -759,6 +893,63 @@ databases, and start the application in a child process:
 
 The exact failpoints required by a slice follow its transitions. A failpoint
 that cannot distinguish correct from incorrect behavior is removed or replaced.
+
+* Layer C: library conformance suites
+
+ADR 0018 moves five shared behaviors into libraries. Each library ships a
+conformance suite in its =/conformance= system (ADR 0002, "Shared-library
+conformance secondary system"). The suite is a set of Parachute tests that
+take an adapter supplied by the service. A service's test system passes its
+adapter, and the tests then run with that service's tests in =make check=.
+Where the input space is large a suite uses the project-local property
+harness, with the same seed rules as Layer 2.
+
+The division of proof is:
+
+- the library's own test system proves the shared rule, once;
+- the conformance suite proves that one service follows the rule, on that
+  service's real tables and routes, with a disposable SQLite database for
+  each test; and
+- Layers 1 through 5 prove what is specific to the service.
+
+| Suite | Library | What it asserts | Services that must run it |
+|-------+---------+-----------------+---------------------------|
+| Leases | =konbini.lib.leases= | Every lease event on the service's real work table (claim, completion, retryable failure, expiry recovery, drain release) has the outcome and the stored lease that the library's decision gives, including an attempt count above a lowered limit and a lease taken by an earlier process generation | Koseki (in part), Akaibu, Shimbun |
+| Deletion | =konbini.lib.deletion= | No write succeeds for a subject that has a receipt; the purge is idempotent and a replay returns the stored receipt; a request of a purged subject gets =401=; the receipt and data-subject listings are complete | Akaibu, Shimbun, Tenki |
+| Idempotency | =konbini.lib.idempotency= | A replay returns the stored response; a keyed no-op success replays its stored response; a reused key with a different request is refused with =idempotency-key-reused=; expired records are removed | Koseki, Akaibu, Shimbun, Tenki |
+| Request stages | =konbini.lib.http= | On every mutating route the stages run in the library's order; the fence answers before validation and before the precondition check; the shared outcomes map to the library's status and problem code | Koseki, Akaibu, Shimbun, Tenki |
+| Fetch | =konbini.lib.fetch= | Every forbidden address class is refused on the first request and after a redirect | Akaibu, Shimbun |
+
+This column agrees with ADR 0018 ("Conformance suites"), which owns it.
+Koseki coordinates deletion and is not a participant, so it does not run the
+deletion suite and supplies no fence stage: a deleted subject fails
+authentication. Its request-stages run asserts the order of the stages it
+does supply. Koseki runs the leases suite in part: the assertions on token
+validity, on the classification of an expiry as free or charged, and on
+drain release. It counts failures per participant (ADR 0012), so the
+assertions on the attempt count and the backoff do not apply to it; its own
+Layer 1 through 5 tests cover DEL-04, DEL-07, and DEL-10. Tenki has no
+leased work and fetches no user-supplied URL, so it runs neither the leases
+nor the fetch suite.
+
+The request-stages suite takes the service's route manifest (ADR 0008,
+"Route manifest and coverage gate") from the adapter, so a mutating route
+that was added later is covered without a new test.
+
+Whether a service runs each suite it must run is checked by =make lint= (ADR
+0002, "Conformance checks"). That check reads the ASDF dependencies, not this
+table. The Layer 0 lint compares the two: a service that the table names for
+a suite must say =yes= for the matching rule in its model's "Shared rules"
+section.
+
+Each suite is watched failing once per service before it counts, as in Layer
+6: with the service's use of the library replaced by a wrong decision (for
+example a lease limit compared with "equals", or the fence stage placed after
+validation), the suite must fail at the assertion that names the rule.
+
+A conformance suite is not a substitute for Layers 3 through 5. It compares a
+service with a library, one event at a time. It forces no race, kills no
+process, and knows nothing of the service's own transitions.
 
 * Layer 6: intentional-defect and mutation checks
 
@@ -855,8 +1046,8 @@ Include:
 - two workers, two lease epochs, and three process generations, with
   =application.worker.max-free-recoveries= at 0 and at 1;
 - claim, expiry, free and charged recovery, drain release, a stall
-  cancellation that releases nothing, a claim gate that closes at drain
-  start, cancellation, deletion/lost eligibility;
+  cancellation that releases nothing, a claim attempted after the claim
+  gate closes (ADR 0007), cancellation, deletion/lost eligibility;
 - a completion with a token that is current but expired;
 - completion before and after a source/aggregate version change;
 - acknowledgement loss after commit; and
@@ -980,9 +1171,10 @@ have no durable state.
   stalled. A worker whose heartbeat stops is stalled once the threshold has
   passed and not before. A worker cancelled for a stall releases no leased
   work.
-- *Claim gates.* On APP-09 and APP-10 (and APP-07 and APP-08 before
-  =:running=) every worker's claim gate in every service is closed before the
-  first =drain-service= call. A probe on each service's claim path shows that
+- *Claim gates.* When the claim gates close (ADR 0007, "Drain and leased
+  work", which names the rows), every worker's claim gate in every service
+  is closed before the first =drain-service= call. The test covers each of
+  those rows. A probe on each service's claim path shows that
   no work is leased afterwards, and that Koseki's deletion worker starts no
   participant call after that point and releases its lease before any
   participant's =drain-service= call. The deletion worker's gate is also
@@ -996,7 +1188,7 @@ have no durable state.
 Drain and stop also appear inside the service models (Akaibu MR-09; Shimbun
 FW-07, RT-11, RR-06; Koseki DEL-09; Tenki CACHE-11 and BRK-11). The rule is
 the same in every service with leased work (ADR 0007, "Drain and leased
-work"): claim gates close when drain starts; drain releases leased work back
+work"): the claim gates close as that section states; drain releases leased work back
 to its waiting state, due at once, with no attempt spent and
 =process-recoveries= unchanged; and drain cancels no client-visible
 operation. Only drain releases: a stall cancellation outside drain has no
@@ -1092,6 +1284,14 @@ transient violation occurred, so transaction and race tests remain necessary.
 
 * Required coverage by model area
 
+Where a row names a shared rule (the fence decision and where it is checked,
+lease expiry and the attempt limit, the idempotency window and gate, the
+order of fence, validation, precondition, and idempotency), the rule itself
+is proved by the owning library's tests and the service's adherence by Layer
+C. The row then requires the service-specific evidence only: that the right
+transition of the model applies and writes what the model says. Every other
+entry is unchanged.
+
 | Model area | Pure/model emphasis | Shell emphasis |
 |------------+---------------------+----------------|
 | Koseki KAC-01--KAC-10 | equality, authorization, last administrator as a guard and not a durable invariant, session-only change of the principal's own state or =admin= membership, tombstone view, repeat request | login-claim and ETag races; administrator-count race; atomic bulk revocation |
@@ -1101,7 +1301,7 @@ transient violation occurred, so transaction and race tests remain necessary.
 | Koseki SES-01--SES-07, SES-09, SES-10 | pure effectiveness at both TTL boundaries; configuration change; an observed expired session is revoked and a longer lifetime cannot revive it; rotation copies the issue time and never renews the absolute lifetime | mandatory touch; rotation atomicity; no replay; SES-10 at authentication versus in a maintenance run; canary scan |
 | Koseki TOK-01--TOK-10 | grant subset, intersection, limit, carried-over rotation, session-only guard, swept expiry | token-count race; rotation race; canary scan |
 | Koseki KEY-01--KEY-04 | dependency counts, premature-retire refusal | preflight rejection before the listener binds |
-| Koseki DEL-01--DEL-10 | lease, current-and-unexpired token, the four DEL-07 cases with bounded free recoveries and the stated exception when only DEL-08 is left, backoff, =not-in-build= recorded without blocking and cleared when the capability returns, blocking only through the attempt limit (DEL-10, DEL-07 case 4) including a lowered limit, resume, finalize gate over settled participants, =process-recoveries= reset and kept | cross-database failpoints; stale lease; claim gate closed and lease released at drain start; no participant call after drain start; lease kept after a stall cancellation; recovery after one restart and after repeated restarts |
+| Koseki DEL-01--DEL-10 | lease, current-and-unexpired token, the four DEL-07 cases with bounded free recoveries and the stated exception when only DEL-08 is left, backoff, =not-in-build= recorded without blocking and cleared when the capability returns, blocking only through the attempt limit (DEL-10, DEL-07 case 4) including a lowered limit, resume, finalize gate over settled participants, =process-recoveries= reset and kept | cross-database failpoints; stale lease; lease released and no participant call started once the claim gate closes (ADR 0007); DEL-07 applied while the gate is closed; lease kept after a stall cancellation; recovery after one restart and after repeated restarts |
 | Koseki AUD-01--AUD-02 | event content, retention boundary | append in the owning transaction; purge versus append |
 | Koseki IDM-01 | window boundary; the gate ignores an older record | removal in the maintenance run; removal versus a replay |
 | Akaibu BM-01--BM-04 | equality, ownership, revision, no-op | key/ETag races; rollback; search |
@@ -1174,6 +1374,9 @@ A state-machine implementation slice is ready for review only when:
   drain start, a stall cancellation, and restarts that change the process
   generation more often than =application.worker.max-free-recoveries=;
 - [ ] repository conformance covers every transition that writes durable state;
+- [ ] the service runs every conformance suite that the Layer C table names
+  for it, and each was watched failing for that service;
+- [ ] the state model passes =shared-rule-citation=;
 - [ ] every applicable state-model race row uses a deterministic barrier;
 - [ ] every applicable durable checkpoint has rollback or restart evidence;
 - [ ] a Koseki slice that handles a secret passes the secret-canary check;
@@ -1192,7 +1395,9 @@ not conformance.
 
 The Common Lisp harness, reference models, generators, drivers, and invariant
 checks live in test systems and use dependencies pinned through =ocicl.csv=.
-No Quicklisp bootstrap is permitted. Everything in Layers 0 through 5 runs
+No Quicklisp bootstrap is permitted. The conformance suites live in the
+libraries' =/conformance= systems and add no dependency (ADR 0018).
+Everything in Layers 0 through 5 and Layer C runs
 under =make check= with no tool outside =ocicl.csv=. Layer 6 is carried out
 by hand and uses the same suites and no other tool.
 

@@ -42,7 +42,7 @@ typed report or signals a stable lifecycle condition.
 | =preflight-akaibu-service= | Runs on a constructed service and enters =:preflighting=. Uses a temporary bootstrap connection only for bounded, non-mutating store availability, migration-history, and local-configuration checks; it closes that connection before returning. |
 | =start-akaibu-service= | Valid only after a passed preflight. Acquires Akaibu runtime resources in the stated order and returns =:running= only after the metadata fetcher reports healthy idle or healthy running. |
 | =akaibu-service-health= | Returns an instance-local safe observation from current state and bounded local checks; it neither starts work nor calls an external provider. |
-| =drain-akaibu-service= | Refuses new service work, keeps the metadata-claim gate closed (it closed when the application entered =:draining=), and requests cooperative cancellation from every owned worker. |
+| =drain-akaibu-service= | Refuses new service work, keeps the metadata-claim gate closed (the application closed it already: ADR 0007, "Drain and leased work"), and requests cooperative cancellation from every owned worker. |
 | =stop-akaibu-service= | Stops and releases the instance's resources by the remaining deadline. It is idempotent and valid after a partial start. |
 
 The service uses ADR 0007's service transition table, SVC-01 through SVC-17,
@@ -167,9 +167,8 @@ It does: one iteration is bounded by the work bound, the fetch deadline plus
 30 seconds, and configuration validation rejects a lease that is not greater
 than the work bound (state model, "Lease and retry policy").
 
-*Claim gate.* The fetcher's claim gate closes at once when the application
-enters =:draining= (APP-09 in ADR 0007), in every service and before any
-service drains. No refresh is leased after that. =drain-akaibu-service=
+*Claim gate.* The fetcher's claim gate closes when ADR 0007 says ("Drain
+and leased work"), in every service and before any service drains. No refresh is leased after that. =drain-akaibu-service=
 finds the gate closed; it closes the gate itself only when the service is
 drained on its own, as in a partial start or a test.
 
@@ -207,8 +206,8 @@ records
 complete release or only safe resource kinds and reason codes; it never
 pretends a live worker or connection was closed.
 
-The metadata-claim gate is already closed when the service drains: it closed
-when the application entered =:draining= ("Worker declaration"). Drain
+The metadata-claim gate is already closed when the service drains: it
+closed as ADR 0007 states ("Worker declaration"). Drain
 closes the service's work-admission gate, closes the claim gate if it is
 still open, then requests cancellation and inhibits worker replacement. A
 fetch that drain cancels returns =interrupted=. Before it exits, the fetcher

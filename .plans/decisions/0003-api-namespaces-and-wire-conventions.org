@@ -31,6 +31,19 @@ trusted proxy's request with no usable forwarding header (ADR 0014), and
 =429 rate_limited= may come from a capability-owned per-subject limit (ADR
 0013).
 
+Amended on 2026-12-20 for ADR 0018: "Idempotency and retries" states the
+whole shared rule, so that the service state models cite it. Added: the age
+of a record is measured on the wall clock; a record less than 24 hours old
+is inside the window, and one 24 hours old or older is expired; a record is
+written in the write transaction of the request it records, with a stated
+exception for an operation of several transactions; a new record replaces
+an expired one with the same key; and a service with no maintenance worker
+removes expired records in the transaction that inserts a record. Also on
+2026-12-20: every keyed request that succeeds stores a record, whether or
+not it changed anything else, and a refused request stores none; an
+operation its contract declares read-only, such as a dry run, ignores the
+key and stores no record.
+
 * Decision
 
 Konbini will expose one application-owned HTTP API beneath the major-version
@@ -853,12 +866,38 @@ accepts an =Idempotency-Key= header, except the operations named below. A key:
 The retention window is 24 hours from the time a record is stored. It is the
 same in every service:
 
-- The gate uses a record only while it is inside the window. A record older
-  than the window is ignored as if it were absent, whether or not it has been
+- The age of a record is measured on the wall clock, from its stored time
+  to the time of the request or of the cleanup. A record less than 24 hours
+  old is inside the window. A record 24 hours old or older is /expired/.
+- The gate uses a record only while it is inside the window. An expired
+  record is ignored as if it were absent, whether or not it has been
   removed yet. The request then runs as a new request.
+- Every keyed request that succeeds stores a record with its response,
+  whether or not it changed anything else. A success that was a no-op, and
+  a success that returns an existing resource, store a record like any
+  other. A refused request stores none.
+- An operation that its capability contract declares read-only is the one
+  exception. A dry run is such an operation: it changes no stored state. It
+  ignores =Idempotency-Key=, passes no gate, stores no record, and runs
+  again on every request. Repeating it is harmless because it has no effect
+  to repeat.
+- A record is written in the write transaction of the request it records. It
+  commits or rolls back with that request's effects, and the transaction's
+  deletion-fence check (ADR 0012) covers it. A request that succeeds without
+  changing anything else still writes its record in a write transaction, so
+  a no-op with a key opens one.
+- An operation that commits in more than one transaction says where its
+  record is written. ADR 0016's =POST /imports= is one: its record is
+  written in the transaction that creates the import report, before the
+  first batch of records.
+- A request that runs as new because its record is expired stores a new
+  record. The new record replaces the expired one with the same key, in the
+  same transaction.
 - Each owning service persists its idempotency records in its own database
-  and removes the records older than the window in its existing maintenance
-  pass. Each service's contract names that removal as a transition.
+  and removes the expired ones in its existing maintenance pass. A service
+  with no maintenance worker removes them inline, in the transaction that
+  inserts a new record (ADR 0013: Tenki's LOC-11). Each service's contract
+  names that removal as a transition.
 - A replay of a =POST= that created an asynchronous operation returns the
   stored original response (the original status and operation
   representation), not the operation's current state. The client reads the

@@ -72,6 +72,12 @@ Amended on 2026-12-20:
   states its limits after a Koseki restore.
 - The fence is checked directly after authentication, before validation and
   the =428= and =412= precondition checks.
+- "Import" says where the idempotency record of =POST /imports= is written:
+  in the transaction that creates the report, as ADR 0003 now requires an
+  operation of several transactions to say. The replay behavior is
+  unchanged.
+- The moment after which the metadata worker claims nothing is given by
+  reference to ADR 0007's claim-gate rule, not by a lifecycle state.
 
 This record is the Archives capability contract: the public resource inventory,
 route table, representations, and subject-deletion acknowledgement that ADR
@@ -478,8 +484,7 @@ classification" sections are the contract. In short:
   attempt ends =failed= with =lease_expired=. A result reported by a live
   worker sets the count back to 0. So a refresh that ends the process every
   time it runs still ends as =failed=.
-- The worker claims no refresh after the application enters =:draining=
-  (ADR 0007). A fetch stopped by an orderly shutdown uses up no attempt and
+- The worker claims no refresh after the claim gate closes (ADR 0007). A fetch stopped by an orderly shutdown uses up no attempt and
   is due again immediately (MR-09). Shutdown never cancels a refresh: it
   stays =pending= and finishes after the restart. It does not change
   =process-recoveries=.
@@ -623,7 +628,10 @@ record that already produced one. A conflict is never merged or overwritten.
 Records are committed in transactions of at most 100, each with its map rows,
 so no transaction spans the document (ADR 0005). The =BookmarkImport= report
 is created with =state= =incomplete= before the first batch, each batch
-updates its counts, and the last batch sets =completed=.
+updates its counts, and the last batch sets =completed=. When the request
+carries an =Idempotency-Key=, its idempotency record (ADR 0003) is written
+in the transaction that creates the report, so a replay finds the report
+even when no batch committed.
 
 A failure part-way returns the applicable problem. The committed batches stay,
 and the report stays =incomplete= with the counts so far and a =null=
@@ -1169,7 +1177,7 @@ Rejected by the project owner for the initial target.
   attempt.
 - [ ] A retryable failure, and an expired lease, of a refresh whose attempt
   count is above a lowered =akaibu.metadata.max-attempts= makes it =failed=.
-- [ ] After the application enters =:draining= the worker leases no refresh.
+- [ ] After the claim gate closes (ADR 0007) the worker leases no refresh.
 - [ ] A worker cancelled for a stall outside shutdown leaves its lease held;
   the refresh is retried after the lease expires and the backoff, with the
   attempt used up.

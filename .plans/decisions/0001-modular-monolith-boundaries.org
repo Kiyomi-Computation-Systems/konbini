@@ -11,6 +11,13 @@ This record governs the service list, ownership rules, and dependency direction
 below. Later decision records may refine its mechanisms but must not silently
 weaken the boundaries.
 
+Amended on 2026-12-20 for ADR 0018: rule 3 of "Shared-library admission
+rules" now says that a library must not need knowledge of a service's own
+tables, and states that a library may define a table of its own. Such a
+table lives in the caller's database, is created only by the caller's own
+migration (ADR 0005), and belongs to the caller's service instance under
+rule 6. No boundary, ownership rule, or dependency direction changed.
+
 * Decision
 
 Konbini will be an evolutionary modular monolith composed from independently
@@ -422,8 +429,11 @@ Code moves into a shared library only when all of the following are true:
    capability is an unavoidable boundary type used by the application and
    services.
 2. The behavior has a domain-neutral name and contract.
-3. The library does not require knowledge of a service's tables, routes, or
-   business workflow.
+3. The library does not require knowledge of a service's own tables, routes,
+   or business workflow. A library may define a table of its own. That table
+   lives in the caller's database, is created only by the caller's own
+   migration (ADR 0005 "Library migration fragments"), and belongs to the
+   caller's service instance under rule 6.
 4. The library can be tested without starting a domain service.
 5. Moving the code does not reverse the dependency direction.
 6. Ownership of mutable resources created by the library is explicit in the

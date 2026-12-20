@@ -40,6 +40,18 @@ invariant; the deletion fence is checked directly after authentication; and
 reconciliation reports data of subjects Koseki does not know (REC-05), which
 the operator command =purge-unknown-subjects= removes.
 
+Revised on 2026-12-20 for ADR 0018. Rules that every service shares are
+cited from their owning records in "Shared rules" and are no longer restated
+here. No transition was added, removed, or renumbered, and no behavior
+changed.
+
+Also on 2026-12-20: DEL-07 no longer requires the claim gate to be open.
+Recovery of an expired lease only repairs lease state and runs whenever the
+worker runs (ADR 0007, "Leased work"). A keyed repeated deletion request
+(KAC-10) stores an idempotency record with its response, as ADR 0003 now
+requires of every keyed success. No transition was added, removed, or
+renumbered.
+
 ADR 0004 remains authoritative for credential forms, password policy, sessions,
 API tokens, CSRF, permissions, and request-context content. ADR 0012 selects the
 account, credential, verifier-key, and deletion lifecycles composed here. ADR
@@ -132,6 +144,21 @@ the same review. Code shape alone cannot silently change the lifecycle.
   0007). A lease records the generation that took it.
 - *Idempotency window*: 24 hours from the time a record was stored (ADR 0003).
 
+* Shared rules
+
+Koseki follows these rules as their owning records state them (ADR 0018).
+This model does not repeat them. The last column names the sections of this
+model that hold what Koseki adds.
+
+| Rule | Owning record | Used | Service-specific part |
+|------+---------------+------+-----------------------|
+| =lease-handling= | ADR 0007 ("Process generation", "Leased work", "Drain and leased work"); ADR 0012 ("Leases, retries, and blocking"); ADR 0018; =konbini.lib.leases= | yes | "Deletion worker and policy": only deletion operations hold leases, the policy keys, and which transitions set =process-recoveries= to zero. "Deletion transition rules": DEL-02 through DEL-10; failures are counted per participant, DEL-06 sets the counts to zero, and DEL-07 case 1 is Koseki's one exception to the recovery rule. "Maintenance worker and schedule": that worker holds no lease |
+| =deletion-fence= | ADR 0012 ("Participant purge, receipt, and fence"); =konbini.lib.deletion= | no | Koseki is not a participant: it holds no receipt and supplies no fence stage, and a deleted subject fails authentication |
+| =participant-port= | ADR 0012 ("Participants", "Participant purge, receipt, and fence", "Tombstone authority and reconciliation"); ADR 0002 ("Deletion participants") | yes | "Participant purge and the deletion fence": Koseki is the caller of the port, and the section says which transition records each port result (DEL-03, DEL-04, DEL-05, DEL-10). "Tombstone authority and reconciliation": tombstones, KAC-11, KAC-12, REC-01 through REC-05, and =purge-unknown-subjects= |
+| =idempotency-cleanup= | ADR 0003 ("Idempotency and retries"); ADR 0018; =konbini.lib.idempotency= | yes | "Idempotency record machine": the keyed operations (KAC-01, KAC-07, KAC-10, PST-01, TOK-01, TOK-03, DEL-06), the rule that a stored response never holds a raw secret (PST-06, TOK-08), and the cleanup transition IDM-01. "Authentication before idempotency": the operations that take no key |
+| =stage-order= | ADR 0018 ("Request stages in =konbini.lib.http="); ADR 0003; =konbini.lib.http= | yes | "Account aggregate machine": the session-only check of an API-token principal acting on its own subject (KAC-03, KAC-05), which is the stored-state authorization of ADR 0018. "Domain outcomes": the Koseki outcomes and their HTTP mapping. Koseki supplies no fence stage |
+| =fetch-safety= | ADR 0018 ("=konbini.lib.fetch="); =konbini.lib.fetch= | no | Koseki fetches no URL |
+
 * Machine overview
 
 | Machine | Identity | Durable state | Public visibility |
@@ -144,7 +171,7 @@ the same review. Code shape alone cannot silently change the lifecycle.
 | Key acceptance | generation ID | current plus optional previous | privileged config only |
 | Deletion work | operation UUIDv7 | pending, leased, retry, blocked, completed | safe admin view |
 | Audit event | event UUIDv7 | present until retention removes it | admin read only |
-| Idempotency record | subject, operation, key | present; ignored and removed after the window | none |
+| Idempotency record | subject, operation, key | present; ignored and removed once expired (ADR 0003) | none |
 
 Absence is an input condition, not a persisted state. Removed credential rows
 and deleted-account tombstones never make an old resource identity reusable.
@@ -335,14 +362,17 @@ new subject ID and revision 1.
 
 - Guard: an administrator with a session principal requests deletion of an
   account that is already deletion-pending or deleted.
-- Effects: no write. Return =existing-operation= with the identifier of the one
-  deletion operation of that subject (the tombstone keeps it after completion).
+- Effects: no account or operation write. Return =existing-operation= with
+  the identifier of the one deletion operation of that subject (the
+  tombstone keeps it after completion). When the request carries a key, its
+  idempotency record is stored with this response, in a write transaction
+  (ADR 0003); nothing else is written.
 
-An identical idempotency replay of KAC-07 inside the idempotency window
-returns the stored original response under ADR 0003, whatever state the
-operation has reached since. A different request using the same key is
-=idempotency-key-reused=. A differently keyed or unkeyed repeat, or a repeat
-after the window, applies KAC-10. No ordering creates a second operation.
+A keyed repeat of KAC-07 inside the idempotency window follows the
+idempotency rule (see "Shared rules"). A differently keyed or unkeyed repeat,
+or a repeat after the window, applies KAC-10. A keyed repeat of a KAC-10
+request replays its stored =existing-operation= response. No ordering
+creates a second operation.
 
 *** KAC-11: re-admit a deletion proved by a receipt
 
@@ -936,23 +966,13 @@ database connection, never a request-pool connection.
 - The worker wakes on admission (DEL-01), on resumption (DEL-06), and at the
   earliest next-eligible time or lease expiry. At each wake it first applies
   DEL-07 to expired leases, then claims due work. While its claim gate is
-  closed it does neither.
-- Claim gate: the gate opens when the application publishes =:running= (ADR
-  0007, APP-04) and closes when the application enters =:draining= (APP-09).
-  It closes at that moment, together with the claim gate of every other
-  worker in every service and before any service drains (ADR 0007). No
-  deletion work is leased after that.
-- Drain: at the same moment the worker makes no further participant call and
-  releases its lease (DEL-09), before any participant service drains. A call
-  already in flight cannot be interrupted; when it returns, the worker
-  records its result under the usual token check and then applies DEL-09.
-  The worker does not wait for anything else, and drain does not wait for the
-  worker (ADR 0007).
-- A participant port call made while the participant's service has started
-  to drain or has stopped is a programming error, not a retryable failure
-  (ADR 0007). The gate and the release above prevent it. The deletion-only
-  opening of a disabled participant is not such a call: that service is
-  never started.
+  closed it claims nothing; DEL-07 still applies (ADR 0007, "Leased work").
+- Claim gate and drain: the shared rules apply (see "Shared rules"). The
+  gate is open only while the application is =:running=: it opens at APP-04
+  and closes as ADR 0007 states ("Drain and leased work").
+  The drain release is DEL-09. A participant call already in flight is
+  recorded under the usual token check before DEL-09 applies. The worker
+  does not wait for anything else, and drain does not wait for the worker.
 - Heartbeat and stall: the worker records a heartbeat on every loop
   iteration, idle iterations included, and after every participant call. An
   idle wait never lasts longer than the participant-call deadline, so an idle
@@ -960,11 +980,8 @@ database connection, never a request-pool connection.
   Koseki service descriptor, is =koseki.deletion.lease-seconds=. That is
   longer than the worker's longest step between two heartbeats, one
   participant call, whose deadline is half the lease.
-- Stall cancel: a worker that the supervisor cancels because it stalled,
-  outside drain, exits still holding its lease (ADR 0007). It releases
-  nothing and DEL-09 does not apply. The lease expires and DEL-07 recovers it
-  as a lease of the current generation, which spends an attempt (case 3 or
-  4).
+- Stall cancel: the worker keeps its lease (see "Shared rules"). DEL-09 does
+  not apply; DEL-07 recovers the lease under case 3 or 4.
 - Under one lease the worker handles the unsettled participants one at a
   time, in ascending participant-ID order. For each, the application's port
   either reaches the participant or answers =not-in-build= (DEL-05).
@@ -975,21 +992,16 @@ database connection, never a request-pool connection.
   overrun the deadline and the lease. Its late result is then =stale-lease=,
   DEL-07 recovers the lease, and the next call of that participant answers
   =already-purged=.
-- A lease records its token, its expiry, and the process generation that took
-  it (ADR 0007).
 - The retry delay after the n-th failure of a participant is
   =retry-base-seconds * 2^(n-1)=, capped at 3600 seconds.
 - A participant's failure count is the number of failures since the last
   resumption. DEL-06 sets it to zero; the total attempt count is kept.
-- =process-recoveries= is the number of consecutive recoveries of the
-  operation's lease from an earlier process generation. The application
-  declares its limit, =application.worker.max-free-recoveries= (integer,
-  default 2, range 0 through 10; ADR 0007, ADR 0009), which is the same for
-  every leased work item in every service. Every completion that the live
-  lease holder reports sets the count to zero: an acknowledgement (DEL-03),
-  a scheduled retry (DEL-04), a block (DEL-10), and finalization (DEL-08).
-  The drain release (DEL-09) leaves it unchanged: a clean shutdown is not a
-  recovery. DEL-05 and DEL-06 leave it unchanged too.
+- =process-recoveries= and its limit,
+  =application.worker.max-free-recoveries=, are those of ADR 0007 (see
+  "Shared rules"). The completions that set the count to zero are an
+  acknowledgement (DEL-03), a scheduled retry (DEL-04), a block (DEL-10),
+  and finalization (DEL-08). DEL-05, DEL-06, and the drain release (DEL-09)
+  leave it unchanged.
 - If the worker exhausts its restart budget (ADR 0007:
   =application.worker.restart-max= restarts within
   =application.worker.restart-window-seconds=), Koseki is =degraded= and
@@ -1109,16 +1121,14 @@ blocks an operation by itself.
   =not-in-build= record; leave =process-recoveries= unchanged.
 - An operation that is not blocked returns =operation-not-blocked= with no
   write.
-- Replay: an identical request with the same key inside the idempotency
-  window returns the stored original response, whatever state the operation
-  has reached since. A different request with the same key is
-  =idempotency-key-reused=.
+- Replay: the idempotency rule applies (see "Shared rules").
 
 *** DEL-07: recover expired lease
 
-- Guard: the worker's claim gate is open; the stored lease expiry is at or
-  before =now=; the conditional write names the stored (expired) token; the
-  account remains deletion-pending.
+- Guard: the stored lease expiry is at or before =now=; the conditional
+  write names the stored (expired) token; the account remains
+  deletion-pending. The claim gate is not part of the guard (ADR 0007,
+  "Leased work").
 - Effects, always: invalidate the token and preserve every acknowledgement
   and =not-in-build= record. Then the first case that applies decides the
   rest:
@@ -1129,8 +1139,7 @@ blocks an operation by itself.
   2. /Free recovery./ The lease was taken by an earlier process generation,
      and =process-recoveries= is below
      =application.worker.max-free-recoveries=. Become retry, due at once.
-     Count no failure, and add one to =process-recoveries=. The process died
-     or was stopped, and nothing is known against a participant.
+     Count no failure, and add one to =process-recoveries=.
   3. /Spent attempt, below the limit./ Every other expiry: the lease was
      taken by the current process generation, or by an earlier one with
      =process-recoveries= at or above
@@ -1142,13 +1151,9 @@ blocks an operation by itself.
   4. /Spent attempt, at the limit./ As case 3, but that count is then at or
      above =koseki.deletion.max-attempts=. Become blocked with the safe
      reason =lease-expired=.
-- Cases 3 and 4 are the rule of ADR 0007: an expiry in the current process
-  generation spends an attempt, and so does a recovery from an earlier
-  generation once the free recoveries are used up. A deletion lease is
-  recovered under case 2 at most =application.worker.max-free-recoveries=
-  times in a row; after that every recovery spends an attempt until the
-  lease holder reports a completion, and =koseki.deletion.max-attempts=
-  spent attempts block the operation.
+- Cases 2, 3 and 4 are the expiry-recovery rule of ADR 0007 (see "Shared
+  rules"), applied with =koseki.deletion.max-attempts= as the attempt limit
+  and the failure charged to one participant.
 - Case 1 is the one exception to that rule, and it is deliberate (ADR 0012).
   It applies in every generation and spends nothing, for these reasons.
   Failure counts belong to participants, and none is left to charge. The
@@ -1173,40 +1178,36 @@ blocks an operation by itself.
 
 *** DEL-09: drain release
 
-- Guard: lease token is current and unexpired; the application has entered
-  =:draining= (APP-09), which closed the claim gate; the worker is not inside
-  a participant call.
+- Guard: lease token is current and unexpired; the application has started
+  to shut down and closed the claim gate (ADR 0007, "Drain and leased
+  work"); the worker is not inside a participant call.
 - Effects: become retry, due immediately, and invalidate the token. No failure
   is counted and =process-recoveries= is unchanged. The worker's completion
   is =released=. Deletion is never cancelled by drain.
-- Timing: the release is made when drain starts, before any participant
-  service drains. It does not wait for a deadline and nothing waits for it
-  (ADR 0007).
+- Timing: the drain-release rule applies (see "Shared rules"): the release
+  is made when drain starts, before any participant service drains. It does
+  not wait for a deadline and nothing waits for it.
 - If the release cannot commit, the lease stays. After restart DEL-07 finds
   a lease of an earlier process generation: case 2 while free recoveries
   remain, otherwise case 3 or 4 (or case 1 when only DEL-08 was left).
-- DEL-09 applies only in drain. A worker cancelled for a stall while the
-  application is =:running= keeps its lease, and DEL-07 recovers it.
+- DEL-09 applies only in drain, not after a stall cancellation.
 
-Completed is terminal. Every transition the lease holder makes while leased
-(DEL-03, DEL-04, DEL-05, DEL-08, DEL-09, DEL-10) requires the token to be current and
-unexpired. Any failure of that check is =stale-lease=: a late participant
-result or a worker completion with an old token, or with a current token that
-has expired but is not yet recovered, changes no acknowledgement, account, or
-operation state. DEL-07 is not made by the lease holder; it requires the
-opposite, an expired lease.
+Completed is terminal. The lease holder's steps are DEL-03, DEL-04, DEL-05,
+DEL-08, DEL-09, and DEL-10, and DEL-07 is the recovery (ADR 0007, "Leased
+work"; see "Shared rules").
 
-The deletion worker's completions use the names of ADR 0012: =stale-lease=
-and =released= as above. =discarded= and =cancelled= do not occur here: an
-operation's row is never removed while it is leased, and deletion is never
-cancelled.
+Of ADR 0007's four worker completion names, the deletion worker uses
+=stale-lease= and =released=. =discarded= and =cancelled= do not occur here:
+an operation's row is never removed while it is leased, and deletion is
+never cancelled.
 
 ** Participant purge and the deletion fence
 
-Each participant purges in one transaction of its own database. That
-transaction removes the subject's data and writes the receipt. A participant
-database holds at most one receipt per subject. The purge has four results
-(ADR 0012), and every participant model has one transition for each:
+The purge, the receipt, and the fence are the participants' rules (see
+"Shared rules"). Koseki is the caller. A purge call has one of four results
+for a participant's database (ADR 0012, which also says that the
+application's port decides the absent-file and migration cases), and Koseki
+records each with the transition shown:
 
 | Port result | When | Koseki sees | Koseki transition |
 |-------------+------+-------------+-------------------|
@@ -1220,39 +1221,11 @@ participant that the running build does not contain, the application's port
 has nothing to call and answers =not-in-build= (DEL-05). No port result is an
 "operator-action failure": no answer blocks an operation by itself.
 
-Besides the purge and the receipt listing, each participant port has a third
-operation, =list-data-subjects= (descriptor key =:deletion-subjects=, ADR
-0002, ADR 0012). It returns the subject IDs that hold any row in that
-participant's database other than a deletion receipt. It and the receipt
-listing only read, and each can fail with a retryable failure. REC-05 and
-=purge-unknown-subjects= use it.
-
-The receipt is also the fence:
-
-- In every participant service the fence is checked directly after
-  authentication and before validation, the precondition (=If-Match=: =428=
-  and =412=), the idempotency gate, and any row lookup (ADR 0012). A request
-  of a purged subject therefore always gets =subject-deleted=, never a
-  validation, precondition, idempotency, or not-found answer.
-- For a mutating request the check holds in the transaction that would
-  write, so a purge that commits while the request is in flight is seen. A
-  request that would be a no-op write is checked the same way. No mutating
-  operation is exempt.
-- Every worker transaction that writes a row owned by or attributed to a
-  subject checks in that same transaction that no receipt exists for the
-  subject.
-- If a receipt exists, nothing is written. For a request the outcome is
-  =subject-deleted=, mapped to =401 unauthorized=. A worker's completion is
-  =discarded=.
-- A write that commits before the purge is removed by the purge. A write after
-  it is refused. No ordering leaves an orphan row.
-- Receipts are kept permanently. Subject IDs are never reused.
-
-A disabled participant purges through a deletion-only database opening (ADR
-0012): one dedicated connection, and no service start, pool, worker, or
-route. Reconciliation uses the same opening for every participant, because it
-runs before any participant service starts. For a pending migration the
-operator runs =migrate=.
+The port's two read operations, the receipt listing and
+=list-data-subjects=, and the deletion-only opening of a disabled
+participant are also as ADR 0012 states them. The deletion worker uses only
+the purge. Reconciliation uses the purge and the receipt listing; REC-05 and
+=purge-unknown-subjects= use =list-data-subjects=.
 
 ** Tombstone authority and reconciliation
 
@@ -1380,25 +1353,25 @@ one. Only retention removes them.
 
 * Idempotency record machine
 
-Koseki stores an idempotency record for each keyed operation it commits (ADR
-0003): KAC-01, KAC-07, PST-01, TOK-01, TOK-03, and DEL-06. A record holds the
-subject, the operation, the key, a digest of the request, the stored response
-without any raw secret, and the time it was stored.
+Koseki stores an idempotency record for each keyed operation that succeeds
+(ADR 0003): KAC-01, KAC-07, PST-01, TOK-01, TOK-03, and DEL-06, and KAC-10,
+which succeeds without changing anything else. The record and
+its scope (subject, method, canonical path, and operation; "operation"
+stands for all of it in the tables of this model) are ADR 0003's. Koseki
+adds one rule: the stored response holds no raw secret.
 
 | ID | Command or event | Source | Target |
 |----+------------------+--------+--------|
-| IDM-01 | purge expired records | present and older than the window | absent |
+| IDM-01 | purge expired records | present and expired (ADR 0003) | absent |
 
-- Replay guard: the idempotency gate uses a record only while it is inside
-  the idempotency window (stored less than 24 hours before =now=). An older
-  record is ignored as if it were absent, whether or not IDM-01 has removed
-  it yet. The request then runs as a new request and its record replaces the
-  old one.
+- Replay guard: the idempotency rule applies (see "Shared rules"): the
+  window and its boundary, and the replacement of an expired record by a
+  new one with the same key, are ADR 0003's.
 
 *** IDM-01: purge expired records
 
-- Guard: the Koseki maintenance worker runs; the record was stored 24 hours
-  or more before =now=.
+- Guard: the Koseki maintenance worker runs; the record is expired (ADR
+  0003: stored 24 hours or more before =now=).
 - Effects: delete the record. No other state changes.
 
 KAC-08 also deletes every idempotency record of the finalized subject,
@@ -1446,8 +1419,8 @@ connection and never borrows a request-pool connection.
   0007). One batch is the longest step between two heartbeats and must stay
   well inside the threshold.
 - Drain: the worker holds no lease, so drain has nothing to release. Its
-  gate closes when the application enters =:draining= (ADR 0007, APP-09): it
-  starts no further batch. Drain does not wait for the batch in progress.
+  gate closes when the application starts to shut down (ADR 0007, "Drain
+  and leased work"): it starts no further batch. Drain does not wait for the batch in progress.
 - A worker cancelled for a stall exits after the batch in progress, if that
   batch ever returns. Committed batches stay; the replacement starts a new
   run.
@@ -1465,15 +1438,14 @@ connection and never borrows a request-pool connection.
 
 ** Authentication before idempotency
 
-For every authenticated operation the shell authenticates and authorizes
-first, then consults the idempotency gate. A retry that carries a credential
-revoked since the first attempt is =authentication-failed= (=401=), even when
-the first attempt succeeded. Operations whose success revokes their own
-credential (SES-03, PWD-07, KAC-09) therefore never replay.
+The stage order is the shared rule (see "Shared rules"): authentication and
+authorization come before the idempotency gate. In Koseki the operations
+whose success revokes their own credential (SES-03, PWD-07, KAC-09)
+therefore never replay: a retry is =authentication-failed=.
 
-Unauthenticated operations (sign-in and setup-token redemption) and KAC-09 take
-no =Idempotency-Key=; if the header is sent it is ignored. Their request bodies
-hold a password or setup token, so Koseki stores no digest of them.
+Sign-in, setup-token redemption, SES-03, and KAC-09 take no
+=Idempotency-Key= under the same rule (ADR 0003), and Koseki stores no digest
+of their requests.
 
 ** Authentication budget
 
@@ -1577,12 +1549,14 @@ background work.
 
 The Koseki deletion worker:
 
-0. waits for its claim gate. The gate stays closed until the application has
-   published =:running= (ADR 0007, APP-04), so the worker never calls a
-   participant that has not started and never runs beside reconciliation.
-   The gate closes again when the application enters =:draining= (APP-09),
-   before any service drains;
-1. applies DEL-07 to expired leases, then claims DEL-02;
+0. applies DEL-07 to expired leases, whether its claim gate is open or
+   closed (ADR 0007, "Leased work"). DEL-07 calls no participant;
+1. claims DEL-02, only while its claim gate is open. The gate stays closed
+   until the application has published =:running= (ADR 0007, APP-04), so
+   the worker never calls a participant that has not started and claims no
+   work while reconciliation runs. The gate closes again when the claim
+   gates close (ADR 0007, "Drain and leased work"), before any service
+   drains;
 2. releases the Koseki transaction and connection;
 3. invokes one participant deletion port with operation and subject identity;
 4. receives =acknowledged(receipt)= with a typed, non-secret receipt (the
@@ -1637,8 +1611,8 @@ each KAC-12, and each purge is its own transaction in its own database.
     that the running build contains has a durable acknowledgement recorded
     in that operation. Every other snapshotted participant is recorded
     =not-in-build=.
-12. A stale deletion lease changes no checkpoint or account state. A lease
-    token that is current but expired is stale.
+12. A stale deletion lease changes no checkpoint or account state (ADR 0012;
+    see "Shared rules").
 13. Deletion failure or process drain never restores account access or cancels
     the operation.
 14. A deleted tombstone contains no usable credential, login name, or profile.
@@ -1662,10 +1636,10 @@ each KAC-12, and each purge is its own transaction in its own database.
     It revokes a session or token only through an administration route, and
     never one of its own subject. It never changes its own subject's login
     name or state, and never removes =admin= from its own subject.
-22. After a participant's purge commits, that participant holds no row owned
-    by or attributed to the subject, and never gains one.
+22. The deletion fence holds in every participant (ADR 0012; see "Shared
+    rules").
 23. No API operation edits or deletes an audit event.
-24. A participant database holds at most one receipt per subject.
+24. A participant database holds at most one receipt per subject (ADR 0012).
 25. After reconciliation succeeds, every participant database that exists
     holds a receipt for every Koseki tombstone, and Koseki holds the subject
     of every receipt as =deletion-pending= or =deleted=.
@@ -1674,12 +1648,9 @@ each KAC-12, and each purge is its own transaction in its own database.
     is never effective again, whatever the configured lifetimes.
 28. An idempotency record stored 24 hours or more ago never replays.
 29. Recovering an expired deletion lease while a participant of the running
-    build is still unacknowledged counts no failure only when an earlier
-    process generation took the lease and =process-recoveries= is below
-    =application.worker.max-free-recoveries=. Every other such recovery
-    counts exactly one failure. No operation is recovered that way more than
-    =application.worker.max-free-recoveries= times in a row. A recovery with
-    only DEL-08 left counts no failure in any generation.
+    build is still unacknowledged follows the expiry-recovery rule of ADR
+    0007 (see "Shared rules"): it is free or it counts exactly one failure.
+    A recovery with only DEL-08 left counts no failure in any generation.
 30. Every sign-in attempt that passes both budgets runs exactly one Argon2id
     verification. An attempt that a budget refuses runs none.
 31. The authentication budget never tracks more than
@@ -1692,7 +1663,7 @@ each KAC-12, and each purge is its own transaction in its own database.
 34. =blocked= is reached only when a failure count is at or above
     =koseki.deletion.max-attempts=.
 35. The deletion worker leases no work and starts no participant call after
-    the application has entered =:draining=. A lease is released only by
+    its claim gate closes (ADR 0007). A lease is released only by
     DEL-09 in drain; a stall cancellation releases nothing.
 36. Reconciliation writes a tombstone only for a subject that has a receipt.
     Data of a subject with neither account, tombstone, nor receipt is removed
@@ -1734,17 +1705,14 @@ each KAC-12, and each purge is its own transaction in its own database.
 | Lease expires after the last acknowledgement and before DEL-08, in any generation | DEL-07 case 1 counts no failure; the operation is due at once and the next lease finalizes with DEL-08. |
 | Worker cancelled for a stall while holding a lease, outside drain | Nothing is released. The lease expires and DEL-07 counts one failure (current generation), unless only DEL-08 was left. |
 | Drain starts while a participant call is in flight | The call cannot be interrupted. When it returns its result is recorded if the token is still current, then DEL-09 releases. No further call starts. |
-| Drain versus claim | The gate closes at APP-09. A claim that committed before it is released by DEL-09; none commits after it. |
+| Drain versus claim | The gate closes when the application starts to shut down (ADR 0007, "Drain and leased work"). A claim that committed before it is released by DEL-09; none commits after it. |
 | Drain versus lease expiry | DEL-09 commits with an unexpired token, or it is =stale-lease= and DEL-07 recovers after restart as a lease of an earlier generation. |
 | Snapshot names a participant the build lacks | DEL-05 records =not-in-build=; the operation finalizes when the other participants have acknowledged. |
 | Capability compiled in again while an operation that recorded it =not-in-build= is pending | The next DEL-02 sets it back to unacknowledged; DEL-08 cannot pass until it acknowledges. |
 | =koseki.deletion.max-attempts= lowered below a stored failure count | The next failure of that participant is at or above the limit: DEL-10, or DEL-07 case 4. No failure is left without a transition. |
 | Finalization versus missing acknowledgement | DEL-08 fails closed; deletion remains pending. |
 | Login create versus finalization | Name is claimed until KAC-08; reuse gets a new subject. |
-| In-flight request writes to a participant versus its purge | The write commits first and the purge removes it, or the purge commits first and the write is refused with =subject-deleted=. |
-| Participant worker result versus purge | The worker finds no row or finds the receipt; its completion is =discarded=. |
-| No-op write for a fenced subject | The receipt is checked before any row lookup, so the answer is =subject-deleted=, never =unchanged= or =not-found=. |
-| Invalid body, missing or stale =If-Match=, or a reused idempotency key, for a fenced subject | The fence is checked directly after authentication, so the answer is =subject-deleted= (=401=), never =422=, =428=, =412=, or =409=. |
+| A participant's request or worker write versus its purge | The deletion fence decides (ADR 0012; see "Shared rules"). No ordering leaves a row of the subject. |
 | Participant database restored from before a purge | REC-03 (or REC-04 while pending) purges again before the service starts. |
 | Participant database file created after =acknowledged-no-data= | REC-04 while the deletion is pending, REC-03 after it finalized, writes the receipt at the next start. |
 | Koseki database restored from before a deletion, a receipt still exists | REC-01 re-admits the deletion (KAC-11), or REC-02 writes a tombstone (KAC-12), before any participant service starts. |
@@ -1759,7 +1727,7 @@ each KAC-12, and each purge is its own transaction in its own database.
 | Operator import versus deletion of its target | The command runs the full reconciliation pass, then requires the subject =active=. A deletion admitted later purges what the command wrote, or the fence refuses the write. |
 | Archive backfill meets a bookmark of a subject that is not =active= | The bookmark is skipped and counted; the command goes on. |
 | Resume versus worker claim | DEL-06 commits before a DEL-02 can claim; a resume of a non-blocked operation is =operation-not-blocked=. |
-| Resume retried with the same key | The stored original response is replayed; the operation is not touched again. |
+| Resume retried with the same key | The idempotency rule replays (see "Shared rules"); the operation is not touched again. |
 | Keyed request repeated after the idempotency window | The old record is ignored; the request runs as new. KAC-07 then applies KAC-10; TOK-01 creates a second token. |
 | IDM-01 versus a replay of the same record | The record is inside the window and IDM-01 does not select it, or it is outside and the gate ignores it. No ordering replays an expired record. |
 | Audit purge versus append | Independent rows; a new event is never removed by the purge that races it. |
@@ -1877,12 +1845,6 @@ purge-subject                       (participant port)
 list-data-subjects                  (participant port)
   -> subjects(ids) | retryable-failure(reason)
 
-write-subject-data                  (any participant request write)
-  -> ... | subject-deleted
-
-complete-leased-work                (any participant worker)
-  -> ... | stale-lease | discarded | cancelled | released
-
 reconcile-deletions                 (application, REC-01 through REC-05)
   -> reconciled(counts, unknown-subject-counts)
    | reconciliation-failed(reason)
@@ -1909,24 +1871,28 @@ purge-idempotency-records           (IDM-01)
   -> purged(count)
 #+end_example
 
-The adapter maps these under ADR 0003 and ADR 0014:
+The shared outcomes =validation-failed=, =revision-precondition-failed=, and
+=idempotency-key-reused= map as the shared mapping states (see "Shared
+rules"). The adapter maps the Koseki outcomes under ADR 0003 and ADR 0014:
 
 | Outcome | HTTP |
 |---------+------|
-| =authentication-failed=, =subject-deleted= | =401 unauthorized= |
+| =authentication-failed= | =401 unauthorized= |
 | =forbidden=, =current-password-rejected= | =403 forbidden= |
 | =account-not-found=, =not-found=, =operation-not-found= | =404 not_found= |
 | =last-admin= | =409 last_admin= |
 | =api-token-limit-reached= | =409 api_token_limit_reached= |
 | =credential-secret-not-replayable= | =409 credential_secret_not_replayable= |
 | =login-name-conflict=, =account-state-conflict=, =token-not-effective=, =operation-not-blocked= | =409 conflict= |
-| =idempotency-key-reused= | =409 idempotency_key_reused= |
-| =revision-precondition-failed= | =412 precondition_failed= |
-| =validation-failed=, =password-policy-rejected= | =422 validation_error= |
+| =password-policy-rejected= | =422 validation_error= |
 | =rate-limited= | =429 rate_limited= with =Retry-After= |
 | =hash-capacity-unavailable=, =storage-unavailable= | =503 service_unavailable= |
 | =existing-operation= | =202= with the existing operation identifier |
 | =unchanged= on a revoke | =204= |
+
+A participant's fence refusal and its worker completions have the outcomes
+that ADR 0012 and ADR 0007 ("Leased work") name. They are not Koseki
+outcomes.
 
 =not-in-build= comes from the application's port, not from a participant: it
 reports a snapshotted participant that the running build does not contain,
