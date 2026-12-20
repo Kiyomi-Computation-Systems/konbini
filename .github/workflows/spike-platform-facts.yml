@@ -6,11 +6,14 @@
 # Delete this workflow when the spike's result is accepted.
 name: Spike platform-facts
 
+# CI is not free here. This runs only when the spike's code changes: not for
+# its documents, not for the evidence in out/, and not for this file.
 on:
   pull_request:
     paths:
       - spikes/platform-facts/**
-      - .github/workflows/spike-platform-facts.yml
+      - '!spikes/platform-facts/**/*.org'
+      - '!spikes/platform-facts/out/**'
 
 permissions:
   contents: read
