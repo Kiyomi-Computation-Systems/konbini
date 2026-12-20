@@ -14,7 +14,22 @@ exhausted restart budget for a readiness-critical worker now starts coordinated
 shutdown; (3) new keys =application.request.max-in-flight= and
 =application.startup.deadline-ms=; (4) a signal before =:running= aborts
 startup; (5) the limits of cancelling a thread blocked in SQLite or Argon2 are
-stated; (6) the Koseki deletion worker is declared readiness-noncritical.
+stated; (6) the Koseki deletion worker is declared readiness-noncritical;
+(7) Koseki's maintenance work is listed as a second readiness-noncritical
+Koseki worker, with its schedule key =koseki.maintenance.interval-hours=;
+(8) the in-flight limit refuses a request before authentication, as ADR 0003
+already says; (9) "Process generation" defines the identifier that every
+durable work lease records; (10) "Deletion reconciliation at startup" adds a
+startup step between Koseki's start and every other service's start; (11) new
+key =application.worker.cancel-wait-ms=: a readiness-critical worker that stays
+stalled past it counts as an exhausted restart budget; (12) the reserve of
+request threads is described by what it guarantees and what it does not;
+(13) an aborted start (=startup_aborted=) is not a failure for the exit
+status; (14) the stop rule states its =:new= exception for a service;
+(15) =application.shutdown.request-drain-ms= must be at least 1000 ms below
+the grace period; (16) drain releases leased work without spending an attempt;
+(17) "Deletion reconciliation at startup" lists its two steps in ADR 0012's
+order: receipts Koseki does not know first, then purges.
 
 This record governs the lifecycle, supervision, health, and bounded-shutdown
 policies below.
@@ -65,7 +80,7 @@ An application and a service both use the same state vocabulary:
 | =:running= | The component may accept its declared work and can produce a current health observation. |
 | =:draining= | New work is refused while admitted work and cooperative cancellation are resolved. Readiness is false. |
 | =:stopping= | Teardown is in progress. No new work is admitted. |
-| =:failed= | Construction, preflight, or startup failed, or the startup deadline passed. The component never reached =:running=. Stop remains required. |
+| =:failed= | The component did not reach =:running= and never will. Either construction, preflight, or startup failed, or the startup deadline passed; or, for a service only, the shutdown request aborted its preflight or start (reason =startup_aborted=). An abort is recorded as an abort, not as a failure, and does not change the exit status. Stop remains required. |
 | =:stopped= | No further application lifecycle action can run. The final report records either complete release or the resource kinds that could not be safely released before process exit. |
 
 The normal path for both is =:new=, =:constructed=, =:preflighting=,
@@ -76,11 +91,21 @@ signals the typed condition =invalid-lifecycle-transition= without changing
 state. A stopped or failed component is never started again; construct a new
 instance instead.
 
-Four rules hold in both tables:
+Five rules hold in both tables:
 
-- Stop is valid in every state and never repeats a completed release.
+- Stop is valid in every state that has a component to stop, and never
+  repeats a completed release. The application table lists stop in every
+  state. The service table lists =stop-service= in every state except =:new=:
+  a service in =:new= has no service value yet, so there is nothing to call
+  =stop-service= on.
 - A failure before =:running= enters =:failed=; stop then runs through
   =:stopping= to =:stopped= and the final report keeps the failure.
+- An abort is not a failure. When a signal or stop arrives before =:running=,
+  the application goes straight to =:stopping= (APP-08) and records no
+  failure. A service whose preflight or start was in progress ends in
+  =:failed= with reason =startup_aborted= (SVC-07). That reason is recorded as
+  an abort: it is not a failure in the final report and does not make the exit
+  status nonzero.
 - A failure during =:draining= or =:stopping= is recorded and does not change
   the path: the remaining steps still run and the component still reaches
   =:stopped=.
@@ -103,14 +128,14 @@ request.
 |----+-------+--------------+-------+--------+---------|
 | APP-01 | =serve= starts | =:new= | Configuration is valid, the activation plan is selected, and the dependency graph and mounts are valid (startup steps 1 and 2) | =:constructed= | Hold the =application-runtime= and construct each enabled service in order (step 3). No side effects. |
 | APP-02 | Construction completes | =:constructed= | Every enabled service is =:constructed= | =:preflighting= | Preflight each service in order. |
-| APP-03 | Preflight completes | =:preflighting= | Every preflight passed | =:starting= | Start each service in order, then collect the initial readiness report. |
+| APP-03 | Preflight completes | =:preflighting= | Every preflight passed | =:starting= | Start Koseki, run deletion reconciliation, start each remaining service in order, then collect the initial readiness report. |
 | APP-04 | Startup completes | =:starting= | Every readiness-critical component is ready and the listener bound | =:running= | Install the admission gate and publish =:running=. |
 | APP-05 | Failure | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:failed= | Record a safe reason. The listener was never bound, or is closed before it accepts work. APP-07 follows at once. |
 | APP-06 | Startup deadline passes | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:failed= | As APP-05, with reason =startup_deadline_exceeded=. |
 | APP-07 | Cleanup begins | =:failed= | none | =:stopping= | Set the shutdown deadline. Drain and stop every constructed service in reverse order. |
-| APP-08 | Signal or stop | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:stopping= | Abort startup: the step in progress ends with reason =startup_aborted= and no later step begins. Close the listener if it was bound. Set the shutdown deadline. Drain and stop every constructed service in reverse order. No failure is recorded. |
+| APP-08 | Signal or stop | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:stopping= | Abort startup: the step in progress ends with reason =startup_aborted= and no later step begins. A service whose preflight or start was in progress ends in =:failed= with that reason (SVC-07), recorded as an abort. Close the listener if it was bound. Set the shutdown deadline. Drain and stop every constructed service in reverse order. No failure is recorded. |
 | APP-09 | Signal or stop | =:running= | none | =:draining= | Set the shutdown deadline, make readiness false, and close the admission gate. |
-| APP-10 | Terminal failure | =:running= | The lifecycle coordinator reported an =error=, or a readiness-critical worker exhausted its restart budget | =:draining= | As APP-09, and record the failure, so the exit status is nonzero. |
+| APP-10 | Terminal failure | =:running= | The lifecycle coordinator reported an =error=; or a readiness-critical worker exhausted its restart budget; or a readiness-critical worker stayed stalled for =application.worker.cancel-wait-ms= after its cancellation was requested, which counts as an exhausted budget | =:draining= | As APP-09, and record the failure, so the exit status is nonzero. |
 | APP-11 | Admitted requests finish, or the request-drain budget passes | =:draining= | none | =:stopping= | Stop accepting connections, cancel remaining request work, then drain and stop services in reverse order. |
 | APP-12 | Failure | =:draining=, =:stopping= | none | unchanged | Record a safe reason and continue with the remaining steps. |
 | APP-13 | Signal or stop | =:failed=, =:draining=, =:stopping= | none | unchanged | Record the request. Teardown is not reentered and the deadline is not reset. |
@@ -124,8 +149,11 @@ lifecycle step runs there.
 
 =serve= exits zero only when the final report is complete and records no
 failure. So a clean signal shutdown and a signal that aborts startup both exit
-zero when cleanup finishes in time. APP-05, APP-06, APP-10, APP-12, and APP-15
-each make the exit status nonzero.
+zero when cleanup finishes in time. A service left in =:failed= with reason
+=startup_aborted= (SVC-07) is an abort, not a failure, and does not change
+that. APP-05, APP-06, APP-10, APP-12, and APP-15 each make the exit status
+nonzero. A service's SVC-07 with reason =deadline_exceeded= reaches the
+application as APP-05 or APP-06.
 
 *** Service transitions
 
@@ -142,9 +170,9 @@ application's shutdown request.
 | SVC-04 | =start-service= | =:preflighting= | =preflight passed= is recorded | =:starting= | Acquire the request pool, then clients and caches, then workers, recording each handle before the next. |
 | SVC-05 | Start completes | =:starting= | Every readiness-critical worker reported healthy idle or running | =:running= | Open the service's work admission. |
 | SVC-06 | Failure | =:preflighting=, =:starting= | A check or acquisition reported an =error=, or a readiness-critical worker's initial report is a safe failure observation | =:failed= | Record a safe reason, admit no work, and release every recorded handle in reverse order. |
-| SVC-07 | Deadline passes, or the shutdown request is observed | =:preflighting=, =:starting= | none | =:failed= | As SVC-06, with reason =deadline_exceeded= or =startup_aborted=. |
-| SVC-08 | Failure | =:running= | A worker crashed, stalled, or exhausted its restart budget, or a local readiness check failed | =:running= | Only the health observation changes: unready for a readiness-critical cause, degraded otherwise. The application decides what follows (APP-10). |
-| SVC-09 | =drain-service= | =:running= | none | =:draining= | Close work admission and work-claim gates, request cancellation, and inhibit worker replacement. |
+| SVC-07 | Deadline passes, or the shutdown request is observed | =:preflighting=, =:starting= | none | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
+| SVC-08 | Failure | =:running= | A worker crashed, stalled, exhausted its restart budget, or stayed stalled past the cancellation wait, or a local readiness check failed | =:running= | Only the health observation changes: unready for a readiness-critical cause, degraded otherwise. The application decides what follows (APP-10). |
+| SVC-09 | =drain-service= | =:running= | none | =:draining= | Close work admission and work-claim gates, request cancellation, and inhibit worker replacement. A cancelled worker releases its leased work (see "Drain and leased work"). |
 | SVC-10 | =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | none | unchanged | No effect. |
 | SVC-11 | =stop-service= | =:running=, =:draining= | none | =:stopping= | From =:running=, apply the SVC-09 effects first. Stop the supervisor, wait to the deadline for workers, then release resources in reverse start order. |
 | SVC-12 | =stop-service= | =:constructed=, =:preflighting=, =:failed= | none | =:stopping= | Release any handle still recorded. A running preflight check closes its own bootstrap resource. |
@@ -157,7 +185,10 @@ application's shutdown request.
 A drain deadline needs no row: =drain-service= only closes gates and requests
 cancellation, so it does not wait. =drain-service= is never called in
 =:starting=, because the coordinator that would call it is the caller of
-=start-service=; an abort arrives through SVC-07 or SVC-13.
+=start-service=; an abort arrives through SVC-07 or SVC-13. SVC-10 therefore
+does not list =:starting=: a =drain-service= call in =:starting= signals
+=invalid-lifecycle-transition=, like any other unlisted event. It does not
+list =:new= either, because no service value exists there.
 
 *Initial-report rule.* =start-service= returns successfully only after each
 readiness-critical worker of the service has reported a healthy idle or healthy
@@ -170,7 +201,44 @@ remains =:running= when one worker crashes or stalls (SVC-08); the worker
 changes that service's readiness or degradation observation. A worker failure
 never moves a service or the application to =:failed=. The one worker event
 that changes application state is an exhausted restart budget for a
-readiness-critical worker, which starts coordinated shutdown (APP-10).
+readiness-critical worker, or a stall that outlasts the cancellation wait and
+counts as one, which starts coordinated shutdown (APP-10).
+
+*** Process generation
+
+A process generation is a random 128-bit identifier. The application chooses
+it once, when a =serve= invocation or an operator command begins, from the
+operating system's random source (ADR 0015). It is never stored in
+configuration and never reused. The application passes it to each service at
+construction. It is a different thing from a worker generation, which names
+one incarnation of one worker inside a process (see "Workers and
+supervision").
+
+Every durable work lease records the process generation that took it. The
+record lets recovery tell two cases apart:
+
+- An expired lease taken by an *earlier* process generation belongs to a
+  process that died or was stopped. The work is not at fault. Recovery spends
+  no attempt, counts no failure, and makes the work due at once.
+- An expired lease taken by the *current* process generation belongs to a
+  worker of this process that did not finish in time. Recovery spends the
+  attempt or counts one failure, and applies the owning service's backoff
+  rule.
+
+In both cases the lease must have expired before it is recovered. Each
+service's state model applies this rule to its own leases; this record only
+defines the identifier.
+
+*** Drain and leased work
+
+When drain cancels a worker, the worker releases the work it holds a lease on
+back to its waiting state: no attempt is spent and the work is due at once.
+This is the same in every service. Drain never cancels a client-visible
+operation (a metadata refresh, a manual fetch, a retention run, or a deletion
+operation): the operation stays nonterminal and finishes after the next
+start. If the process ends before a release commits, the lease expires and the
+next process recovers it under the earlier-generation rule above, again
+without spending an attempt.
 
 ** Startup and partial-failure ordering
 
@@ -194,6 +262,9 @@ readiness-critical worker, which starts coordinated shutdown (APP-10).
    request pool, then its service-owned clients and caches, then its workers.
    A worker always has its own configured connection and never borrows a request
    connection. The initial-report rule above decides when the start succeeds.
+   Koseki is always first in this order. After Koseki has started and before
+   any other service starts, the application runs deletion reconciliation
+   (see "Deletion reconciliation at startup").
 6. The application collects an initial readiness report. Only when every
    readiness-critical enabled component is ready does it bind the listener,
    install the request-admission gate, and atomically publish =:running=.
@@ -217,8 +288,76 @@ with reason =startup_deadline_exceeded= (APP-06). A =SIGTERM= or =SIGINT=
 before =:running= aborts startup (APP-08): the step in progress ends, no later
 step begins, and cleanup runs under the shutdown deadline.
 
-If any construction, preflight, start, route assembly, initial readiness, or
-listener-bind step fails, the listener either was never bound or is immediately
+** Deletion reconciliation at startup
+
+ADR 0012 owns the rule; this section fixes where it runs. Koseki's permanent
+tombstones say which subjects are deleted. A deletion receipt in a
+participant's database is that database's local proof that the subject was
+purged there, and its fence against later writes. A database restored from an
+older backup, a database file created after its participant answered
+=acknowledged-no-data=, or a capability dropped from the build and added back
+can leave the two out of step. Deletion reconciliation puts them back in step
+before any participant can serve or work.
+
+It runs in =:starting=, as part of APP-03: after Koseki has reached
+=:running=, and before any deletion participant (ADR 0002) starts, serves a
+request, or runs a worker. It is not part of =preflight-service=, because
+preflight never mutates and reconciliation does. For each participant whose
+database file exists, enabled or disabled, the application lists the
+participant's receipts through its =:deletion-receipts= operation (ADR 0002).
+It then runs ADR 0012's two steps, in ADR 0012's order:
+
+1. /Receipts Koseki does not know./ For every receipt whose subject Koseki
+   holds as neither deleted nor deletion-pending, Koseki re-admits the
+   deletion when it has the account as active or disabled (the account moves
+   to deletion-pending with a new operation), and writes a tombstone when it
+   has no account for the subject. This is the case of a Koseki database
+   restored from a backup taken before the deletion. Deletion is
+   irreversible, and the receipt proves it was carried out.
+2. /Purges a participant lacks./ For every Koseki tombstone that has no
+   receipt in a participant database, and for every deletion-pending
+   operation that records an acknowledgement of a participant whose database
+   holds no receipt for the subject, the application runs that participant's
+   =:deletion-purge= operation for that subject and deletion operation. The
+   purge is idempotent and writes the receipt.
+
+Step 1 finishes for every participant before step 2 starts, so a tombstone
+written in step 1 is purged from the other participants in the same pass.
+
+A participant whose database file is absent is skipped. Nothing is opened or
+created for it, which matches =acknowledged-no-data=.
+
+No participant service is running at this point, so every purge and receipt
+listing here uses the deletion-only database opening of ADR 0002, for an
+enabled participant as well as a disabled one. The opening is closed before
+that participant's =start-service= is called.
+
+Koseki's deletion worker starts with Koseki, but its work-claim gate stays
+closed until the application publishes =:running= (APP-04). So the worker
+never calls a participant that has not started, and never runs beside
+reconciliation.
+
+Reconciliation is a startup gate. Any failure in it (a storage error, a
+pending or invalid migration history in a participant database, or a Koseki
+error) is a startup failure with the safe reason
+=deletion_reconciliation_failed= (APP-05). It runs under the startup deadline
+and observes the shutdown request between subjects. Each purge is one
+transaction, so an aborted or failed run leaves every subject either purged
+with a receipt or untouched, and the next start repeats the rest.
+
+One consequence follows for a disabled participant. Its database file, if
+present, must have a current migration history, or =serve= does not start.
+The operator runs =migrate= for it, or removes a file that is no longer
+wanted.
+
+Operator commands that write subject data run the same reconciliation before
+they write, and require their target subject to be =active= in Koseki (ADR
+0012). =restore= does not reconcile; the next start does (ADR 0005).
+
+** Partial-failure ordering
+
+If any construction, preflight, start, deletion reconciliation, route
+assembly, initial readiness, or listener-bind step fails, the listener either was never bound or is immediately
 closed before it accepts application work. The application then calls the
 idempotent drain and stop operations for every constructed service in reverse
 topological order, including the component that reported failure. It does not
@@ -261,10 +400,26 @@ new worker generation only after the previous generation has stopped. Once the
 budget is exhausted, the supervisor stops retrying and records the terminal
 condition. No later restart happens in this process.
 
+A stalled worker cannot be replaced while its thread is alive, and no thread
+is ever destroyed. So when the supervisor finds a worker stalled, it requests
+that worker's cancellation and waits a bounded time for the thread to exit:
+
+| Key | Validation | Default |
+|-----+------------+---------|
+| =application.worker.cancel-wait-ms= | integer 1000 through 60000 | 10000 |
+
+If the thread exits within the wait, the supervisor restarts the worker as a
+new generation under the restart budget, as after an =error=. If the thread is
+still alive when the wait ends, no replacement can ever be started, so the
+supervisor records the same terminal condition as an exhausted restart budget.
+For a readiness-critical worker that starts coordinated shutdown (APP-10). For
+a noncritical worker the service stays degraded and nothing exits.
+
 A worker declaration states whether it is readiness-critical. Failure or stall
 of a readiness-critical worker makes its enabled service unready while the
 supervisor restarts it. When a readiness-critical worker exhausts its restart
-budget, the application starts coordinated shutdown (APP-10) and exits nonzero,
+budget, or stays stalled past =application.worker.cancel-wait-ms=, the
+application starts coordinated shutdown (APP-10) and exits nonzero,
 so the orchestrator restarts the process instead of leaving it unready forever.
 A noncritical worker failure makes the service degraded but does not make the
 process unready; when a noncritical worker exhausts its budget the service
@@ -273,7 +428,14 @@ fetcher and Shimbun feed scheduler are readiness-critical unless their owners
 later amend this record with a capability-specific operational case. The
 account-deletion worker of ADR 0012 is a Koseki-owned, readiness-noncritical
 worker: it reads Koseki's durable deletion operations and calls each
-participant through an application-supplied port. A service
+participant through an application-supplied port. Koseki's maintenance work
+is a second Koseki-owned, readiness-noncritical worker. It purges audit events
+past retention (AUD-02 in the Koseki state model, ADR 0014) and removes
+expired, consumed, or revoked setup-token, session, and API-token rows once
+their retention floors have passed (PST-05, SES-07, TOK-07). It runs once at
+start and then every =koseki.maintenance.interval-hours= (default 24, range 1
+through 168; declared in ADR 0014). Each run is idempotent and bounded. Koseki's
+readiness-critical part is its request edge, not a worker. A service
 may add a noncritical worker only with an explicit declaration, progress metric,
 and failure policy; it must not conceal domain work behind a best-effort thread.
 
@@ -329,19 +491,37 @@ ADR 0009 supplies these application-owned non-secret declarations:
 | Key | Validation | Default |
 |-----+------------+---------|
 | =application.shutdown.grace-ms= | integer 1000 through 120000 | 30000 |
-| =application.shutdown.request-drain-ms= | integer 0 through =application.shutdown.grace-ms= | 20000 |
+| =application.shutdown.request-drain-ms= | integer 0 through =application.shutdown.grace-ms= minus 1000 | 20000 |
 | =application.request.max-in-flight= | integer 1 through =application.listener.max-threads= minus 1 | =application.listener.max-threads= minus 8, and at least 1 |
+
+Configuration validation rejects a request-drain budget that is not at least
+1000 ms below the grace period. The difference is the least time left for
+stopping the listener, workers, and services after requests have drained.
+With the lowest grace period, 1000, the request-drain budget must be 0.
 
 *In-flight limit.* The admission gate counts admitted =/api= requests. A
 request is counted from admission until its response or unwind completes. When
 the count already equals =application.request.max-in-flight=, the gate refuses
-the request before reading its body or touching a service: it answers the ADR
+the request before authentication, before reading its body, and before
+touching a service (the same order ADR 0003 states): it answers the ADR
 0003 =503= Problem with code =service_unavailable= and =Retry-After: 1=.
 =GET /health=, =GET /health/ready=, and =GET /openapi.json= are exempt from the
 gate and are never counted. Because the limit is below the listener's thread
-limit (ADR 0015), the difference is a reserve of request threads that no slow
-=/api= handler can hold, so the exempt routes are always served. A refused
+limit (ADR 0015), the difference is a reserve of request threads that no
+admitted =/api= request can hold. The guarantee is exactly this: when every
+admitted =/api= request is blocked in its handler, at least that many threads
+remain for the exempt routes and for refusals. A refused
 request uses a thread only for the time it takes to write the fixed =503=.
+
+The reserve does not cover connections that are not yet admitted. The gate
+acts once a request's header has been read, so a connection that sends its
+header slowly, or sends nothing, holds a thread without being counted. Enough
+such connections can occupy every thread, the reserve included, each until
+the listener's connection timeout ends it (ADR 0015). The listener serves one
+request per connection (ADR 0015), so an idle kept-alive connection is not
+one of these cases. The reverse proxy, which buffers slow clients, is the
+defence against the rest; the health routes are then delayed by at most one
+connection timeout, not refused forever.
 Configuration validation rejects a limit that is not below
 =application.listener.max-threads=.
 
@@ -460,7 +640,12 @@ construction and prohibits runtime configuration reload.
   than being hidden by a still-alive thread object, and a required worker that
   cannot be restarted ends the process instead of leaving it unready.
 - Liveness and readiness probes are still answered when every permitted =/api=
-  request is in flight.
+  request is blocked in its handler.
+- A restored or re-created participant database cannot bring a deleted
+  subject's data back into service: reconciliation purges it before the
+  participant starts.
+- A process that was killed or stopped does not use up the attempts of the
+  work it held.
 - Liveness remains cheap under pool saturation, while readiness truthfully
   reflects the enabled application's ability to fulfill its local contracts.
 - Shutdown makes routing unavailable before resource teardown and does not claim
@@ -484,6 +669,14 @@ construction and prohibits runtime configuration reload.
   observed as capability degradation, not as a blocking process probe.
 - A thread blocked in SQLite or Argon2 cannot be cancelled. Shutdown waits for
   it only to the deadline and then exits nonzero.
+- Slow or silent connections that are not yet admitted can still occupy every
+  request thread until the connection timeout; only the reverse proxy prevents
+  it.
+- Startup does work proportional to the number of deleted subjects for each
+  participant database, and a disabled participant's database must be migrated
+  for =serve= to start.
+- A readiness-critical worker blocked in a call that cannot be cancelled costs
+  one process restart after the cancellation wait.
 - A worker =error= that repeats until the restart budget is spent costs one
   process restart. Heap or stack exhaustion in any thread ends the process at
   once.
@@ -567,6 +760,12 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] When a readiness-critical worker exhausts its restart budget, the
   application drains, stops, and exits nonzero. When a noncritical worker does,
   the service reports degraded and the process keeps running.
+- [ ] A readiness-critical worker held stalled in a fake uncancellable call is
+  asked to cancel; when it is still alive after
+  =application.worker.cancel-wait-ms=, the application drains, stops, and
+  exits nonzero, and no replacement generation was started. A stalled worker
+  that exits within the wait is restarted under the budget instead. The same
+  stall on a noncritical worker leaves the process running and degraded.
 - [ ] No worker boundary handles =serious-condition= or =t=; a forced
   =storage-condition= in a worker thread ends the process with a nonzero status.
 - [ ] A test drives every row of the application and service transition tables
@@ -583,11 +782,38 @@ Implementation is complete only after watched-failure demonstrations establish:
   exits nonzero.
 - [ ] A =SIGTERM= during preflight or start aborts startup, never binds or at
   once closes the listener, stops every constructed service, and exits zero
-  when cleanup completes in time.
+  when cleanup completes in time. The service whose step was in progress
+  reports =:failed= with reason =startup_aborted=, and the final report
+  records that as an abort and records no failure.
+- [ ] =stop-service= is accepted in every state from =:constructed= on, and a
+  =drain-service= call in =:starting= signals =invalid-lifecycle-transition=.
+- [ ] Configuration with =application.shutdown.request-drain-ms= less than
+  1000 ms below =application.shutdown.grace-ms= fails validation and names
+  both keys.
+- [ ] Two starts of the same binary choose different process generations, and
+  every lease a service takes records the current one.
+- [ ] Drain makes a worker release its leased work with no attempt spent and
+  due at once, and leaves a client-visible operation nonterminal.
+- [ ] With a Koseki tombstone that has no receipt in a participant database,
+  startup purges that subject there and writes the receipt before that
+  participant's =start-service= is called, for an enabled and for a disabled
+  participant.
+- [ ] With a receipt whose subject Koseki holds as active, startup makes
+  Koseki re-admit the deletion before any participant starts.
+- [ ] Reconciliation neither opens nor creates an absent participant database
+  file.
+- [ ] A failure injected into reconciliation fails startup with reason
+  =deletion_reconciliation_failed=, binds no listener, starts no participant,
+  and exits nonzero; the next start completes the remaining purges.
+- [ ] Koseki's deletion worker claims no work before the application publishes
+  =:running=.
 - [ ] With =application.request.max-in-flight= requests blocked in handlers, a
-  further =/api= request gets =503 service_unavailable= with =Retry-After=,
+  further =/api= request gets =503 service_unavailable= with =Retry-After=
+  before it is authenticated, its body is read, or a service is touched,
   while =GET /health=, =GET /health/ready=, and =GET /openapi.json= are still
   answered promptly.
+- [ ] A connection that sends no complete request header is closed at the
+  listener's connection timeout and is never counted as in flight.
 - [ ] A failure injected into one service's drain or stop is recorded, the
   remaining services are still stopped, and the exit status is nonzero.
 - [ ] A thread held in a fake blocking SQLite or hash call past the shutdown

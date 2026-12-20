@@ -11,8 +11,9 @@ retry ownership, or metadata presentation.
 
 * Safety boundary
 
-The transport operation accepts a canonical HTTP(S) URL and a bounded request
-policy, then returns a typed fetched response or safe failure. It accepts only
+The transport operation accepts a canonical HTTP(S) URL, a bounded request
+policy, and optionally the stored fetch validators with the URL they belong
+to, then returns a typed fetched response or safe failure. It accepts only
 HTTP and HTTPS, rejects userinfo and unsupported schemes, and allows only the
 policy's explicitly configured ports (default 80 and 443). It never receives a
 raw client socket, credential, or Koseki authority.
@@ -43,14 +44,14 @@ outcomes to operation state:
 | Outcome | Meaning | Class for AK-07 |
 |---------+---------+-----------------|
 | =fetched= | A response was read within every bound | success |
-| =unchanged= | The destination reports that the content has not changed since the published fetch; there is no candidate | success, publishes nothing |
+| =unchanged= | The transport sent a conditional request and the destination answered "not modified"; there is no candidate | success, publishes nothing |
 | =blocked_destination= | A hop resolved to a forbidden address | terminal |
 | =unsupported_destination= | Scheme, userinfo, or port is not allowed | terminal |
 | =redirect_limit= | More redirects than the policy allows | terminal |
 | =response_too_large= | The body exceeded the byte bound | terminal |
 | =deadline_exceeded= | The total or a per-step deadline passed | retryable |
 | =retryable_transport_failure= | A failure that may pass, such as a connection reset | retryable |
-| =terminal_transport_failure= | A failure that will not pass, such as an unusable response | terminal |
+| =terminal_transport_failure= | A failure that will not pass, such as a malformed HTTP response | terminal |
 | =interrupted= | The worker's drain stopped the fetch | neither: the operation is released without consuming an attempt |
 
 "Retryable" means retried while attempts remain and terminal at the attempt
@@ -58,9 +59,28 @@ limit. =akaibu-bookmark-state-model.org= ("Transport outcome classification")
 names the transition for each row. A blocked destination is never retried
 through another URL candidate.
 
+*Conditional requests.* The caller passes validators only when the bookmark
+has a published page and validators were stored with it (state model,
+"Conditional fetch"). The transport sends =If-None-Match= and
+=If-Modified-Since= only on a request to exactly the URL the validators
+belong to; every other hop, and every fetch without validators, is
+unconditional. So =unchanged= cannot be returned for a fetch that was given
+no validators: a "not modified" answer to an unconditional request is
+=terminal_transport_failure=. A =fetched= result carries the final response's
+=ETag= and =Last-Modified= values, if any, and its URL, so the caller can
+store them as private publication provenance. Validators never appear in a
+log line or problem detail.
+
+*Content the extractor cannot use.* =fetched= means only that a response was
+read within every bound. The transport does not judge the content. When the
+worker's extraction then finds no valid candidate (an unsupported media
+type, or a body that cannot be parsed), the worker reports the outcome
+=unusable_content=, which AK-07 treats as terminal (MR-05). It is not a
+transport outcome and is not in the list above.
+
 The policy's total elapsed-time bound for one fetch, all redirect hops
-included, is the *fetch deadline*. The operation lease must be at least the
-fetch deadline plus 30 seconds (state model, "Lease and retry policy").
+included, is the *fetch deadline*. The operation lease must be greater than
+the fetch deadline plus 30 seconds (state model, "Lease and retry policy").
 
 The fixture's public case is permitted; =private-ip= and the private
 redirect are blocked; oversize and timeout return their named outcomes after
@@ -74,6 +94,7 @@ cleanup.
 | AKB-FETCH-02 | Adapter | Initial and redirected destinations are separately resolved and connected only through validated answers. | =redirect-private= |
 | AKB-FETCH-03 | Adapter | Oversize, timeout, cancellation, and parse failure close every transport handle and release the job lease. | =oversize= and =timeout= |
 | AKB-FETCH-04 | Adapter | Redirect, byte, and deadline budgets terminate deterministically without a database lease. | Synthetic fake clock and transport |
+| AKB-FETCH-05 | Adapter | Conditional headers are sent only when validators are supplied and only to their own URL; without validators a "not modified" answer is never =unchanged=; a =fetched= result returns the final response's validators. | Synthetic fake transport |
 
 * Watched failure and provenance
 

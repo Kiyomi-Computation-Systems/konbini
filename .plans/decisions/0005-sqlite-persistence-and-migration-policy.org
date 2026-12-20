@@ -13,6 +13,14 @@ transaction, migration, and recovery policies below.
 Amended on 2026-12-19: added "Upgrade, rollback, and restore", which makes a
 backup mandatory before a migration and defines the =restore= command.
 
+Amended on 2026-12-19: for a compiled-in but disabled service, the database
+path's parent check runs only at the deletion-only opening; and a readiness
+probe is bounded by a lowered busy timeout, not by interruption. Also on
+2026-12-19: "Restore and account deletion" states what a restored database
+can contain and that the next start reconciles it (ADR 0007, ADR 0012); an
+operator command that writes subject data reconciles first, requires an
+=active= target subject, and does not run beside =serve=.
+
 * Decision
 
 Each enabled service owns exactly one SQLite database file, its connection
@@ -62,6 +70,16 @@ The ADR 0009 environment adapter maps these declarations to their canonical
 =KONBINI_= bindings. The service path is a target database path, not a
 predecessor database path and not an import source.
 
+A service that is compiled in but disabled still declares its
+=database.path=, because it remains an account-deletion participant (ADR 0002
+"Deletion participants", ADR 0009). For such a service, startup checks only
+the pathname syntax. The "parent exists, is writable, and is not a network
+filesystem" check runs when the deletion-only opening is made, not at startup.
+The file may be absent; the participant then reports success with nothing to
+delete. The deletion-only opening is one dedicated connection with the
+standard settings below, and no pool. The other three keys in the table are
+rejected for a disabled service.
+
 The database directory, its =-wal= and =-shm= companions, and temporary backup
 destinations must reside on a writable local filesystem whose locking and shared
 memory semantics SQLite supports. Network filesystems are rejected for WAL use.
@@ -88,6 +106,14 @@ the factory applies and verifies these settings outside a transaction:
 | =foreign_keys= | =ON= | Enforce service-local references on every connection |
 | =busy_timeout= | 5000 milliseconds | Bounded contention wait |
 | =synchronous= | =FULL= | Preserve acknowledged commits across power loss |
+
+A readiness probe is the one caller that lowers =busy_timeout=. A thread inside
+a SQLite call cannot be interrupted (ADR 0007). The probe therefore bounds
+itself before it starts: it sets the busy timeout of its own probe connection
+to the remaining readiness budget, capped by =database.readiness-timeout-ms=,
+and the wait ends by that timeout. Nothing cancels the call from outside. The
+probe connection is not a request-pool connection, so no request ever runs
+with the lowered value.
 
 The factory rejects an unexpected returned journal mode or foreign-key state.
 It never sets =journal_mode= while a pool is live. The target does not set
@@ -238,6 +264,36 @@ database with a backup. It:
 A failure before step 5 changes nothing. =restore= never migrates: a restored
 database with pending migrations needs an explicit =migrate=. Without
 =--confirm= the command prints what it would do and changes nothing.
+
+*** Restore and account deletion
+
+A backup is a snapshot, so a restored database can disagree with the other
+service databases about which subjects are deleted. Two cases matter:
+
+- A participant database (Akaibu, Shimbun, or Tenki) restored from a backup
+  taken before a subject was purged holds that subject's data again and lacks
+  its deletion receipt.
+- A Koseki database restored from a backup taken before a deletion holds the
+  account as active again, while the participant databases hold receipts for
+  it.
+
+=restore= replaces one file and does not reconcile. It prints a notice that
+the next start will. At the next =serve= start, deletion reconciliation (ADR
+0007, "Deletion reconciliation at startup"; rule in ADR 0012) runs after
+Koseki has started and before any participant starts. In the first case it
+purges the subject again and writes the receipt. In the second case Koseki
+re-admits the deletion, because a receipt proves the deletion was carried out
+and deletion is irreversible. An operator command that writes subject data
+(a legacy import) runs the same reconciliation before it writes, and then
+requires its target subject to be =active= in Koseki; otherwise it stops with
+the outcome =subject-not-active= and writes nothing (ADR 0012). Such a command
+does not run while =serve= is running against the same databases. So no restored
+database serves a request or receives a write before it has been reconciled.
+
+Reconciliation covers the live databases only. A backup file taken before a
+purge still contains the purged subject's data. Deleting backups that are
+older than a deletion is the operator's responsibility and belongs in the
+runbook.
 
 * Context
 
@@ -391,6 +447,12 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] =restore= refuses a backup of another service, a backup that fails
   verification, a history unknown to the binary, and a database whose service
   is running; in each case the current database is unchanged.
+- [ ] After a participant database is restored from a backup taken before a
+  subject's purge, the next start purges that subject and writes its receipt
+  before the participant serves a request or runs a worker.
+- [ ] After a Koseki database is restored from a backup taken before a
+  deletion, the next start moves that account back to deletion-pending
+  before any participant starts.
 - [ ] A database restored from a pre-migration backup starts under the previous
   image, and the newer image's database is refused by the previous image.
 - [ ] =verify-db= detects an injected integrity or foreign-key failure without

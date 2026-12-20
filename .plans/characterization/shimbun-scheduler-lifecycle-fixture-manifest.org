@@ -13,13 +13,14 @@ an executable worker configuration.
 | Contract ID | Fixture evidence | Assertion |
 |-------------+------------------+-----------|
 | SHB-SCH-01 | =construct=, =preflight=, through =initial_health= | Construction precedes preflight; start remains unready until a healthy initial scheduler report. |
-| SHB-SCH-02 | =claim= through =reclaim_expired= | Work has durable claim/recovery semantics. |
+| SHB-SCH-02 | =claim= through =reclaim_expired= | Work has durable claim/recovery semantics: the lease (300 seconds) that expired inside process =p1= is recovered to =pending= with one source failure counted, is not claimed during the 3600-second backoff, and is claimed again after it. |
 | SHB-SCH-03 | =failure_cases= | Failure and stall are readiness-critical with safe observations. |
-| SHB-SCH-04 | =drain= through =reconstruct= | Shutdown is ordered/bounded and generation state is fresh. |
+| SHB-SCH-04 | =drain= through =reconstruct= | Shutdown is ordered/bounded and generation state is fresh. Drain releases the leased work to =pending=, due at once, with its attempt given back; it counts no failure and cancels no operation or run. |
 | SHB-SCH-05 | =claim= through =reclaim_expired= | Fetch work keeps one active claim and recovers by lease; the retention tables are exercised by the retention fixtures. |
 | SHB-SCH-06 | =initial_worker_failure=, =worker_error=, =restart_budget_exhausted= | An initial failure fails the start; an =error= restarts; an exhausted budget shuts the application down nonzero. |
+| SHB-SCH-07 | =earlier_process_lease= and =late_completion= | A lease taken by process =p1= and recovered by process =p2= counts no failure and spends no attempt, for fetch and retention work; a completion with a current but expired token is =stale-lease=. |
 
-Expected fixture checksum: =3002ec031ec36ec7839b86fb0fdd0f1e061103bde215ebe8ef7ce5765be02ba0=.
+Expected fixture checksum: =f6b0d9b8ba89c5bcc79385bfdf2aabda5f08e3433a4242bbef447ebb656f4135=.
 
 The eventual test substitutes a worker and connection spy; it must not depend
 on scheduler timing or a real feed.

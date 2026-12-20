@@ -189,7 +189,7 @@
       "requests": ["replace-display", "disable"],
       "expected_effective_successes": 1,
       "expected_final_revision": 2,
-      "loser": "subscription-revision-precondition-failed"
+      "loser": "revision-precondition-failed"
     },
     {
       "handle": "resubscribe-after-remove",
@@ -199,6 +199,33 @@
       "required_distinct_fields": ["id"],
       "expected_removed_revision": 2,
       "expected_replacement_revision": 1
+    },
+    {
+      "handle": "subscription-limit",
+      "actor": "subject-a",
+      "max_per_subject": 3,
+      "live_subscription_count": 3,
+      "new_source_create": {"expected_result": "subscription-limit-reached", "expected_write_count": 0},
+      "existing_source_create": {"subscription": "a-shared-subscription", "expected_result": "existing-subscription", "expected_write_count": 0},
+      "concurrent_at_one_below_limit": {"live_subscription_count": 2, "requests": 2, "barrier": "after-both-count", "expected_created": 1, "loser": "subscription-limit-reached"}
+    },
+    {
+      "handle": "deletion-fence",
+      "actor": "subject-a",
+      "receipt_exists": true,
+      "operations": ["subscribe-source", "update-subscription", "unsubscribe-source"],
+      "also_refused": ["no-op-update", "subscribe-existing-source", "update-missing-subscription", "update-stale-revision"],
+      "checked_before_row_lookup": true,
+      "expected_result": "subject-deleted",
+      "expected_write_count": 0
+    },
+    {
+      "handle": "orphan-source",
+      "source": "shared-source",
+      "orphan_retention_days": 30,
+      "after_last_removal": {"expected_orphaned_at_set": true, "forbidden_effect": "synchronous-source-or-content-purge"},
+      "resubscribe_within_period": {"expected_orphaned_at_set": false, "expected_same_source_id": true},
+      "after_period_without_subscription": {"expected_source_deleted": true, "expected_starred_articles": "retained", "expected_unstarred_articles": "deleted", "resubscribe_expected_same_source_id": false}
     }
   ],
   "rejected_inputs": [

@@ -14,13 +14,16 @@ transport action.
 | Contract ID | Fixture evidence | Assertion |
 |-------------+------------------+-----------|
 | SHB-MFETCH-01 | =initial= and =a-cooldown-op= | One owned POST creates a subject operation and admits durable source work without bypassing cooldown. |
-| SHB-MFETCH-02 | =replay= and =mismatch= | Idempotency has exact replay/conflict behavior. |
+| SHB-MFETCH-02 | =replay=, =mismatch=, and =replay_after_window= | Replay returns the stored original response; a changed fingerprint conflicts; a record older than the window is ignored. |
 | SHB-MFETCH-03 | =foreign= | Foreign source work is neither visible nor queued. |
 | SHB-MFETCH-04 | =legacy_get_probes= | GET/HEAD leave all fetch-related stores unchanged. |
 | SHB-MFETCH-05 | =cooldown= and =deactivated= sources | Cooldown leaves work pending at the existing floor; deactivation creates neither operation nor work. |
-| SHB-MFETCH-06 | =coalescing= | Two subjects retain separate operation views while joining one shared leased source-work item. |
+| SHB-MFETCH-06 | =coalescing= and =join_leased= | Two subjects retain separate operation views while joining one shared leased source-work item; the joining operation is =running= at once. |
+| SHB-MFETCH-07 | =subscription_cancellation= | A's disable or removal cancels only A's operation with the matching reason; B's operation stays attached and completes. |
+| SHB-MFETCH-08 | =drain= | A released fetch returns to =pending= with its attempt given back; an unreleased one is recovered after restart as an earlier process's lease. No failure is counted and no operation is cancelled in either case. |
+| SHB-MFETCH-09 | =deletion_fence= | With a receipt, the command is =subject-deleted= before any lookup, whatever subscription it names. |
 
-Expected fixture checksum: =3d2df321729b87f9b820751e0218880f412b9b96b0e902e841d2d651fec7bbdf=.
+Expected fixture checksum: =4cb7f576fae06ec23833c23b7f47efd1d3dadb927033af6773af7c40e624af6a=.
 
 The target suite needs a handler/queue/idempotency spy; a status-only GET test
 is inadequate because it may miss a hidden side effect.

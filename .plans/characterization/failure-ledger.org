@@ -202,7 +202,7 @@ from admitting concurrent active work.
 |-------+-------|
 | Status | Pending: target test harness does not yet exist. |
 | Contract IDs | AKB-IMP-04 |
-| Claimed invariant | Replaying one snapshot creates no bookmark, association, metadata job, or map row. |
+| Claimed invariant | Replaying one snapshot creates no bookmark, association, metadata job, or map row. This is the operator Pinboard import command; the public =POST /imports= is a separate operation whose replay rule (quarantined records are evaluated again) is ADR 0016's. |
 | Intentional defect | Classify every record without first reading its durable source-record map entry. |
 | Negative fixture | Execute =akaibu-pinboard-import-v1= twice against one target database. |
 | Expected failure | The second execution creates a duplicate/partial result or misclassifies a mapped record as a new URL conflict. |
@@ -250,10 +250,10 @@ test that stops after the disabled-state rejection cannot detect resurrection.
 | Field | Value |
 |-------+-------|
 | Status | Pending: target test harness does not yet exist. |
-| Contract IDs | SES-01, SES-03, SES-08, TOK-01, TOK-03, TOK-08 |
-| Claimed invariant | A raw bearer appears once and is never persisted for replay. |
+| Contract IDs | TOK-01, TOK-03, TOK-08, PST-01, PST-06 |
+| Claimed invariant | A raw API token or setup token appears once and is never persisted for replay. |
 | Intentional defect | Store the raw bearer in the idempotency response record. |
-| Negative fixture | Synthetic canary session and token issuance requests. |
+| Negative fixture | Synthetic canary API-token and setup-token issuance requests. |
 | Expected failure | The canary appears in persistence or an identical replay. |
 | Observed failure command and excerpt | Pending. Do not print the canary. |
 | Restored passing command | Pending. |
@@ -264,6 +264,12 @@ The future test scans database values, captured logs, audit, conditions, metrics
 and traces using a boolean canary detector. Failure output reports only the
 channel and count, never the secret value. The replay must create no duplicate
 and return =credential-secret-not-replayable= without the raw secret.
+
+Only API-token creation and rotation (TOK-01, TOK-03) and setup-token issuance
+(PST-01) have a replay (TOK-08, PST-06). Sign-in and session rotation (SES-01,
+SES-03) take no =Idempotency-Key= and store no request digest; SES-08 is
+withdrawn. The canary scan still covers session issuance: it asserts that no
+idempotency record exists for it and that no raw session bearer is persisted.
 
 ** FL-KOS-DEL-01: deletion finalizes with an unacknowledged participant
 
@@ -280,7 +286,9 @@ and return =credential-secret-not-replayable= without the raw secret.
 | Source behavior references | ADRs 0001, 0005, and 0012; Koseki state model. |
 | Reviewer | Pending. |
 
-The test binds each receipt to deletion operation, subject, and capability. A
+The test binds each acknowledgement to its subject and participant. A receipt
+is unique per subject and may name an earlier deletion operation (ADR 0012,
+=already-purged=), so the operation ID is not part of the comparison. A
 duplicate receipt makes the defective count equal the participant count while
 one required participant remains absent. Correct code leaves the account
 deletion-pending and refuses DEL-08.
@@ -335,7 +343,7 @@ deletion-pending and refuses DEL-08.
 | Field | Value |
 |-------+-------|
 | Status | Pending: target test harness does not yet exist. |
-| Contract IDs | AKB-LIFE-03, AKB-LIFE-06 |
+| Contract IDs | AKB-SVC-03, AKB-SVC-06 |
 | Claimed invariant | Each Akaibu service owns independent fetcher/supervisor, cancellation, worker connection, and close path; stopping A cannot affect B. |
 | Intentional defect | Retain one package-global fetcher or supervisor slot that each successful start overwrites. |
 | Negative fixture | =akaibu-service-lifecycle-v1=: start =akaibu-a=, start =akaibu-b=, then drain and stop =akaibu-a= twice. |
@@ -607,7 +615,8 @@ An archive-row count alone can pass despite irrecoverable content loss.
 | Source behavior references | =shimbun-feed-state-model.org= retention guards; ADR 0006; SHB-PARSE-04 stable-ID updates. |
 | Reviewer | Pending. |
 
-The restored test also reactivates a retained article before stale cleanup. The
+The restored test also reactivates a retained article through a changed
+reappearance (ART-06) before stale cleanup. The
 same revision/digest predicate must preserve the reactivated active projection.
 
 ** FL-SHB-MFETCH-01: retired GET invokes manual fetch
@@ -633,7 +642,7 @@ HTTP response. A 404/405-only assertion cannot prove GET safety.
 | Field | Value |
 |-------+-------|
 | Status | Pending: target test harness does not yet exist. |
-| Contract IDs | SHB-MFETCH-05, SHB-MFETCH-06; state-model FW-01, MO-01 |
+| Contract IDs | SHB-MFETCH-05, SHB-MFETCH-06; state-model FW-01, FW-08, MO-01 |
 | Claimed invariant | A manual operation may join source work but cannot reset or bypass the source's existing cooldown/deactivation policy. |
 | Intentional defect | Set =next-eligible-at= to =now= whenever a manual request is admitted. |
 | Negative fixture | =shimbun-manual-fetch-retirement-v1= =cooldown= source and =a-cooldown-op=. |

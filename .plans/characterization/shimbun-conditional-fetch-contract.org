@@ -62,16 +62,26 @@ validator or representation URL. Other statuses produce a typed safe observation
 directives are scheduling inputs owned by SH-04.
 
 Before applying an accepted 200 or 304, the transaction rechecks that the
-source still has an enabled subscription and that the snapshot has not been
-superseded by a source edit. If not, it returns =discarded-not-eligible= and
+source still has an enabled subscription and that the snapshot's source
+version is still current (no permanent move or health change has been applied
+since). If not, it returns =discarded-not-eligible= and
 writes neither article data nor retrieval metadata. Article uniqueness remains
 protected by SH-02's =(source-id, source-entry-key)= constraint even before
 SH-11 supplies scheduler single-flight ownership.
 
 The same application transaction completes the current durable source-work
 item and updates attached subject manual operations with safe outcomes. A stale
-or cancelled lease cannot apply a response. Failure completes that work item;
-later retry eligibility creates a distinct work identity.
+or invalidated lease cannot apply a response: every completion requires a
+lease token that is current and unexpired, and anything else is =stale-lease=
+with no mutation. A fetch whose work row no longer exists is discarded. The
+lease must be greater than the worst case of one fetch:
+=shimbun.fetch.lease-seconds= is validated to be greater than six request
+timeouts plus 60 seconds. An applied failure observation completes that work
+item; later retry eligibility creates a distinct work identity. A fetch that
+produces no observation is the exception, and the same work item is tried
+again: its lease expired (FW-04 below the failure threshold, FW-13 when an
+earlier process took the lease), or drain stopped it and released the work
+(FW-07).
 
 * Redirect policy and source identity
 
@@ -98,7 +108,9 @@ Permanent move persistence uses the SH-01 natural key for the source's existing
 visibility and anonymous retrieval policy. If that target key already belongs
 to another source, the outcome is =redirect-target-conflict=: the source is not
 renamed, the target is not merged or disclosed, and the fetched body, validators,
-and source-entry changes are discarded. A redirect never turns private into
+and source-entry changes are discarded. SH-04 counts this outcome as an
+ordinary failure, like any refused redirect, so that a source in conflict
+behaves no differently from any other failing source. A redirect never turns private into
 shared, transfers source ownership, or makes a source discoverable. Missing
 =Location=, an unsupported redirect status, a blocked hop, or a hop-budget
 exhaustion similarly applies no representation state.
@@ -116,7 +128,7 @@ network, or predecessor database access.
 | SHB-FETCH-02 | Repository | A valid 304 parses nothing, creates no article revision, preserves validator state, and records a successful check. |
 | SHB-FETCH-03 | Adapter and repository | Relative all-permanent redirects persist the final URL only after valid 200 ingestion; temporary or mixed chains do not rename. |
 | SHB-FETCH-04 | Adapter | Blocked, credential-bearing, downgraded, missing-location, and over-budget redirects make no additional unsafe request or state change. |
-| SHB-FETCH-05 | Repository | Permanent redirect target collision creates no implicit source merge, rename, content write, or validator update. |
+| SHB-FETCH-05 | Repository | Permanent redirect target collision creates no implicit source merge, rename, content write, or validator update, and is handed to SH-04 as an ordinary failure. |
 | SHB-FETCH-06 | Repository | Losing the last enabled subscription or superseding the snapshot during I/O discards the response without source or article mutation. |
 | SHB-FETCH-07 | Repository | Valid 200 replaces validators only after accepted parse/sanitize/upsert; invalid content retains last known-good state. |
 

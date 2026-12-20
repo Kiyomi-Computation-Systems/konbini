@@ -24,10 +24,13 @@ active-operation conflict, and terminal-history refresh behavior.
 | AKB-META-01 | =expected_transitions= | Only allowed state transitions occur and attempt counts are exact. |
 | AKB-META-02 | =a-pending-op= and =a-retry-op= | Concurrent claimers lease each due operation at most once. |
 | AKB-META-03 | =a-cancelled-op= and deletion transition vectors | A deleted bookmark has only cancelled history and no completion can write a live projection. |
-| AKB-META-04 | Lease-expired transition | Crash recovery makes abandoned work eligible without resetting its attempt count. |
+| AKB-META-04 | Lease-expired transition, =lease_generation= =current= | Recovery in the process that took the lease makes the work eligible without resetting its attempt count. |
 | AKB-META-05 | Retry and terminal transition vectors | Failure classification preserves exact attempts and next eligibility. |
 | AKB-META-06 | =a-pending-op= replay case | Replaying its create identity returns the same pending operation. |
 | AKB-META-07 | =expected_requests= and =a-completed-op= | A different request conflicts while work is active; a request after terminal history creates a new operation ID. |
+| AKB-META-09 | =drain-release= transition | A drained fetch returns to =retry=, due at once, with its attempt restored. |
+| AKB-META-13 | Lease-expired transition, =lease_generation= =earlier= | A lease left by an earlier process generation returns to =retry=, due at once, with its attempt restored. |
+| AKB-META-14 | =unusable-content= transition | A fetched page with no valid candidate ends =terminal-failed= with =unusable_content=. |
 
 The transition vectors are pure inputs and may describe a source state that is
 not persisted in the fixture snapshot. The persisted snapshot itself obeys the
@@ -36,7 +39,7 @@ state-model invariant that a deleted bookmark has no active operation.
 * Checksum and review
 
 Expected fixture checksum:
-=8e194be673575948f7c247d04cfce77d8b2d038ef842da53fb6ec611154bd996=.
+=dd9d17a83b826bcf8b5f463d0ef42a48d157e39fa8dc7140942ee8517514e81e=.
 
 The committed data contains invented identifiers and times only. Content review
 and a fixture-specific privacy scan are pending until an executable target

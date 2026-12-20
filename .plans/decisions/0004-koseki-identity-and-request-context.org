@@ -15,6 +15,12 @@ expiry (its expiry is derived, ADR 0014); an API token's expiry is optional;
 the password budget is keyed as ADR 0014 states; verifier keys also cover
 password setup tokens.
 
+Amended on 2026-12-19 (second review): the authentication budget is bounded
+and keys an IPv6 client by its /64 prefix (ADR 0014); every sign-in attempt
+runs one Argon2id verification, a dummy one when the login name is unknown or
+has no password (ADR 0012); session and API-token lookup have no Koseki
+budget; an expired session that is observed is revoked (ADR 0012).
+
 * Decision
 
 Koseki is the only target component that authenticates external credentials and
@@ -49,8 +55,12 @@ a blocklist, does not impose composition rules, and does not require arbitrary
 periodic changes. It stores an Argon2id PHC string using a unique 16-byte-or-more
 salt and the baseline parameters =m=65536= KiB, =t=3=, =p=4=, and a 32-byte tag.
 Password verification is rate-limited by a Koseki-owned authentication budget
-(keyed by login name with client address, and by client address; ADR 0014)
-and does not take a service database lease. On a successful login, Koseki
+(keyed by login name with client address, and by client address; an IPv6
+address counts by its /64 prefix; the budget's memory is bounded; ADR 0014)
+and does not take a service database lease. A sign-in for an unknown login
+name, or for an account with no password, still runs one Argon2id
+verification, against a dummy hash, so its timing does not reveal whether the
+login name exists (ADR 0012). On a successful login, Koseki
 rehashes a password whose recorded profile no longer meets the accepted profile.
 
 Koseki creates browser sessions as opaque, cryptographically random values with
@@ -60,7 +70,9 @@ at least 256 bits of entropy. The only session cookie is named
 HMAC verifier of the session value, never the raw value, together with its
 subject, issued, last-used, and revocation fields. It stores no expiry: whether
 a session has expired is computed at each authentication from the issued and
-last-used times and the configured lifetimes (ADR 0014). The raw value appears
+last-used times and the configured lifetimes (ADR 0014). An authentication or
+maintenance run that finds a session expired revokes it, so a later change of
+the lifetimes cannot revive it (ADR 0012). The raw value appears
 only in the response that creates or rotates it.
 
 A session-authenticated unsafe request carries a Koseki synchronizer token in
@@ -173,8 +185,10 @@ old credential shapes.
   migration policy.
 - The HTTP shell needs protected-transport enforcement, cookie construction,
   origin validation, request authentication, and explicit context forwarding.
-- Session/token lookup and password verification require bounded Koseki-owned
-  rate limits and observability that report outcomes without recording secrets.
+- Password verification and setup-token redemption require a bounded
+  Koseki-owned budget. Session and token lookup have no Koseki budget; the
+  per-subject limit of ADR 0003 applies after authentication. All of them
+  need observability that reports outcomes without recording secrets.
 - A later separate-process topology needs a new trust contract, not an implicit
   reuse of the in-process context object.
 

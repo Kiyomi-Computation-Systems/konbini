@@ -10,6 +10,17 @@ subject boundary in ADR 0006, optimistic mutation rules in ADR 0003, and TP1
 organization tags in ADR 0010. It does not define OPML interchange (SH-10) or
 article filtering (SH-09).
 
+Every mutating operation in this contract checks first, as the first step of
+its transaction and before it looks up any row, that no deletion receipt
+exists for the request subject (the
+deletion fence, SD-03 in =shimbun-feed-state-model.org=). If one exists the
+result is =subject-deleted=, mapped to =401 unauthorized=, and nothing is
+written. No mutation is exempt, including one that would change nothing, and
+=subject-deleted= takes precedence over an absent resource and a stale
+revision. A create that takes an =Idempotency-Key= also has the outcomes
+=validation-failed= and =idempotency-key-reused=; a stale =If-Match= is
+=revision-precondition-failed=; a write that changes nothing is =unchanged=.
+
 * Category ownership and shape
 
 A category is an owned reader organization resource:
@@ -46,6 +57,11 @@ foreign IDs, and a stale ETag, and updates all positions in one transaction.
 The resulting positions are consecutive nonnegative integers. Create, update,
 delete, association replacement, and reorder use the relevant ADR 0003 ETag
 precondition; a no-op retains its revision.
+
+The order has its own revision. A subject with no categories has the empty
+sequence at revision 0, with no stored row, and reading it returns the ETag
+of revision 0. Creating the first category advances it. A reorder that
+presents the revision-0 ETag with an empty sequence is =unchanged=.
 
 There is no global position, category list, or cross-subject reorder. A retry
 after an ambiguous mutation uses the documented idempotency mechanism where the

@@ -8,19 +8,23 @@
 Draft. This resolves SH-04, =Retry, backoff, deactivation, and Retry-After=.
 It consumes SH-03's typed source-fetch observations and produces source-owned
 eligibility state. It does not define worker lifecycle or single-flight
-ownership (SH-11), source-body parsing (SH-02/SH-05), or a manual recovery
+ownership (SH-11), source-body parsing (SH-02/SH-05), or the manual fetch
 command (SH-13a). The composed SRC and FW transitions are fixed by
 =shimbun-feed-state-model.org=.
 
 * Source-owned scheduling state
 
 Each source has =fetch-health= (=active= or =deactivated=),
-=consecutive-failure-count=, =next-eligible-at=, =last-attempted-at=,
-=last-successful-at=, and an optional safe =deactivation-reason=. This state is
+=consecutive-failure-count=, =next-eligible-at=, =next-probe-at=,
+=last-attempted-at=, =last-successful-at=, a safe =last-observation-class=,
+and an optional safe =deactivation-reason=. This state is
 owned by the source, never its subscriptions: a shared source has one schedule
-and a private source has only its owner's schedule. A source is fetch-eligible
-only when its health is =active=, it has at least one enabled subscription, and
-=next-eligible-at= is absent or not later than the scheduler's clock.
+and a private source has only its owner's schedule. A source is due for a
+fetch only when it has at least one enabled subscription and either its health
+is =active= and =next-eligible-at= is absent or not later than the scheduler's
+clock, or it was deactivated by the failure threshold and =next-probe-at= is
+not later than the clock. The scheduler finds due sources by scanning at each
+tick (FW-01); nothing depends on work created in advance.
 
 The functional core computes a plan from a source snapshot, a SH-03 observation,
 validated scheduling configuration, and =now=. The imperative shell persists it
@@ -30,13 +34,14 @@ lease while SH-03 is in transit.
 
 #+begin_example
 plan-next-eligibility(source-state, fetch-observation, now, policy)
-  -> (next-eligible-at, consecutive-failure-count, fetch-health,
-      deactivation-reason, observation-class)
+  -> (next-eligible-at, next-probe-at, consecutive-failure-count,
+      fetch-health, deactivation-reason, observation-class)
 #+end_example
 
 The initial policy is typed configuration: refresh interval =30 minutes=,
-maximum consecutive failures =10=, exponential-backoff cap =24 hours=, and
-server-deferral cap =7 days=. These values are defaults, not package globals;
+maximum consecutive failures =10=, exponential-backoff cap =24 hours=,
+server-deferral cap =7 days=, and deactivated-source probe interval
+=24 hours= (=shimbun.fetch.deactivated-probe-hours=, range 1 through 168). These values are defaults, not package globals;
 invalid values fail boot. The source's due order is ascending
 =(next-eligible-at, source-id)=. A scheduler pass must advance to the next due
 source after it records a plan and must not reselect a source whose next time is
@@ -47,9 +52,37 @@ later than its clock.
 | SH-03 observation | Plan class | State transition |
 |-------------------+------------+------------------|
 | =representation-applied= or =not-modified= | Success | Set failures to zero and schedule no earlier than =now + refresh-interval=. |
-| =source-gone= | Gone | Immediately set =fetch-health= to =deactivated=, preserve the failure count, and clear next eligibility. |
+| =source-gone= | Gone | Immediately set =fetch-health= to =deactivated= with reason =upstream_gone=, preserve the failure count, and clear next eligibility and next probe. |
 | =discarded-not-eligible= | Discarded | Do not mutate source scheduling state; the source changed after its snapshot. |
 | =content-invalid=, =unexpected-not-modified=, =redirect-refused=, =redirect-limit=, =redirect-target-conflict=, =http-failure=, or =transport-failure= | Failure | Increment the count once, schedule backoff, and deactivate at the configured threshold. |
+| =lease-expired= (recorded by the scheduler when a fetch lease taken by the current process generation expires; not an SH-03 observation) | Failure | As the row above, with no server floor. Below the threshold the same work item returns to =pending= and waits for the backoff (FW-04); at the threshold the work item ends (FW-12). |
+
+Two events produce no plan at all, because the source is not at fault. A
+fetch that drain releases (FW-07), and an expired lease that an earlier
+process generation took (FW-13), return the work to =pending=, due at once.
+The failure count, health, eligibility, and probe time are unchanged. The
+process generation is the identifier the application chooses at each start
+(ADR 0007); each lease records it.
+
+The table above is for an =active= source. For a source deactivated by the
+failure threshold, the fetch is a probe:
+
+| Probe observation | State transition |
+|-------------------+------------------|
+| =representation-applied= or =not-modified= | Reactivate (SRC-08): set =fetch-health= to =active=, set failures to zero, clear the deactivation reason and next probe, and schedule as a success. |
+| =source-gone= | Change the reason to =upstream_gone= and clear next probe. The source is never fetched again. |
+| =discarded-not-eligible= | Do not mutate source scheduling state. |
+| Any failure, including =lease-expired= and =redirect-target-conflict= | Stay =deactivated=; leave the count unchanged; set next probe to =now + probe-interval= (SRC-09). |
+
+A permanent redirect to a URL that another source already holds
+(=redirect-target-conflict=, SRC-07) is an ordinary failure. It increments
+the count, backs off, and deactivates at the threshold; the probe then
+applies. It has no plan class, no schedule, and no observation class of its
+own: its safe last-observation class is =redirect-refused=. A source that
+never deactivated while it kept failing would behave visibly differently
+from every other failing source, and that difference would depend on another
+source's existence. The conflict is also not a subscription field or a
+manual-operation reason of its own.
 
 For failure number =n= after the increment, the local delay is
 =min(backoff-cap, refresh-interval * 2^n)=. Thus the first failed attempt
@@ -67,16 +100,23 @@ fetch but can never accelerate it. This policy is source-internal: no
 =Retry-After= header is synthesized for reader responses.
 
 At the threshold, the source becomes =deactivated= with reason
-=consecutive_fetch_failures= and no next eligibility. =source-gone= uses
-=upstream_gone=. Deactivation does not remove subscriptions, articles, stars,
-or retained content, and it does not turn off another source. It may be cleared
-only by an explicit future recovery operation; toggling a subscription does not
+=consecutive_fetch_failures=, no next eligibility, and a next probe at
+=now + probe-interval=. While it has an enabled subscription the scheduler
+then probes it once per probe interval, and the first successful probe
+reactivates it. =source-gone= uses =upstream_gone=, has no next probe, and is
+terminal. Deactivation does not remove subscriptions, articles, stars,
+or retained content, and it does not turn off another source. No subject or
+administrator command clears it; toggling a subscription does not
 reset validators, failures, or force a fetch.
 
 Manual fetch also cannot bypass this state. During cooldown it may attach a
 subject operation to pending work at the existing =next-eligible-at=; while
-deactivated it is not admitted. A later automatic attempt is a new source-work
-identity rather than a reopening of the completed failed attempt.
+deactivated, for either reason, it is not admitted and it never triggers a
+probe. A later automatic attempt is a new source-work
+identity rather than a reopening of the completed failed attempt. The
+exceptions keep the same work item: an expired lease below the threshold
+(FW-04), a drain release (FW-07), and an earlier process's expired lease
+(FW-13) return it to =pending=.
 
 * Fairness, persistence, and observability
 
@@ -89,8 +129,8 @@ must preserve this per-attempt progress rule.
 Each plan records source-safe observation class, attempt time, next eligibility,
 failure count, and deactivation reason. It logs neither response body nor a
 reader-visible private URL. A source state update uses a version/lease predicate
-so a stale worker cannot overwrite a newer source edit, unsubscribe transition,
-or recovery command. A rejected stale update is =discarded-not-eligible=, not a
+so a stale worker cannot overwrite a newer source version (a permanent move or
+a health change) or apply after the final enabled subscription was lost. A rejected stale update is =discarded-not-eligible=, not a
 new failure.
 
 * Fixture and characterization tests
@@ -107,6 +147,10 @@ response, URL, account, credential, database, or real scheduler.
 | SHB-RETRY-04 | Repository | Threshold and 410 deactivation clear eligibility without deleting subscriptions, articles, or stars. |
 | SHB-RETRY-05 | Scheduler seam | A failure that moves source A past =now= permits due source B to run in the same pass. |
 | SHB-RETRY-06 | Repository | A stale or post-unsubscribe observation changes no health, count, timestamp, or eligibility field. |
+| SHB-RETRY-07 | Pure | =redirect-target-conflict= is planned exactly as a transport failure: it increments the count once, backs off, and deactivates at the threshold; its last-observation class is =redirect-refused=. |
+| SHB-RETRY-08 | Pure and scheduler seam | A source deactivated by the threshold is probed once per probe interval; a successful probe reactivates it with zero failures; a failed probe only moves the next probe; a source deactivated by 410 is never selected. |
+| SHB-RETRY-09 | Pure and scheduler seam | An expired fetch lease that the current process generation took increments the failure count exactly once and schedules the same backoff as a transport failure; the expiry that reaches the threshold deactivates the source; an expired probe lease only moves the next probe. |
+| SHB-RETRY-10 | Scheduler seam | An expired lease that an earlier process generation took, and a drain release, change no failure count, health, eligibility, or probe time, and leave the work =pending= and due at once. |
 
 Use a fake clock and a pure header parser. The scheduler seam records selected
 source IDs and plans; it must not use wall time or a predecessor worker thread.
@@ -119,7 +163,10 @@ instead of incrementing it. =FL-SHB-RETRY-01= records the required observed
 failing and restored passing commands when the target harness exists.
 
 Acceptance requires exact success/failure boundary, Retry-After and cache floors,
-backoff/deactivation caps, stale-plan non-mutation, and one-failing-source
+backoff/deactivation caps, the counted lease expiry of the current process,
+the uncounted expiry of an earlier process and the uncounted drain release,
+the redirect conflict counted as an ordinary failure, probe
+reactivation, terminal 410, stale-plan non-mutation, and one-failing-source
 fairness. The premature-200-success defect must be observed failing before this
 contract is complete.
 

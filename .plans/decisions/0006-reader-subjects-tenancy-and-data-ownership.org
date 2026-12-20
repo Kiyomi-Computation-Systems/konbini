@@ -16,6 +16,24 @@ is checkpointed with an atomic purge; OPML import matches shared and private
 subscriptions; archive expiry and the retention administration surface point
 to ADR 0017.
 
+Amended on 2026-12-19 (critical review): a source with no subscription is
+collected after =shimbun.source.orphan-retention-days=, keeping starred
+articles in retained form; an unchanged reappearance of a retained entry does
+not reactivate it, and archive expiry leaves a minimal marker; OPML import
+matches the subject's private subscription before its shared one and matches
+categories by normalized name; a state row is removed when both timestamps are
+null; subject deletion is the stated exception to "never synchronously
+deleted" and to the content guarantee, and a deletion receipt refuses later
+writes for the subject (ADR 0017).
+
+Amended on 2026-12-19 (second review): the non-inference rule for a shared
+source is narrowed to what can be kept (who subscribes and how many), and the
+rest is stated as the nature of the =shared= choice; the deletion fence is
+checked first on every mutating request; Koseki's tombstones are the
+authority on deleted subjects and Shimbun is reconciled with them at start
+and before a legacy import, whose bootstrap subject must be =active=
+(ADR 0012, ADR 0017); otherwise the import's outcome is =subject-not-active=.
+
 * Decision
 
 Shimbun has one service-owned database under ADR 0005. It stores a deduplicated
@@ -72,6 +90,16 @@ source and its articles only after it owns a subscription. A private source has
 one owner subject, one subscription, and independent retrieval state even when
 another subject submits the same URL.
 
+A subject can never learn who else subscribes to a shared source, or how
+many subjects do. No response, count, identifier, operation, or error carries
+that. This record does not promise more for a shared source: it has one
+history and one fetch state for all its subscribers, so a subscriber may be
+able to infer from the source's retained history (for example articles
+ingested before its own subscription) that some other subscriber exists or
+existed. That is the nature of the =shared= choice, and it is why =private=
+is the default. Nothing about a private source is inferable by another
+subject.
+
 Initial target sources are anonymous network feeds. URLs containing userinfo,
 request credential headers, and database-stored feed secrets are rejected.
 Authenticated-feed credentials and any sharing policy for them require a later
@@ -86,10 +114,19 @@ a subscription removes its category and organization-tag links, stops its
 personal read state from being used for normal listing, and never deletes content
 still reachable by another subscription. It preserves an existing star so that
 the article is retained as a personal archived-item reference when active content
-is cleaned up; clearing that star removes the last such personal reference. A
-shared source with no subscriptions becomes ineligible for fetching and is later
-handled by retention, not synchronously deleted. A private source with its only
-subscription removed follows the same retention path.
+is cleaned up; clearing that star removes the last such personal reference.
+Disabling or deleting a subscription also cancels that subject's own manual
+fetch operations for it that have not finished, whether or not other subjects
+subscribe to the source; the shared fetch continues for the others.
+
+A shared source with no subscriptions becomes ineligible for fetching and is
+not synchronously deleted. Once it has had no subscription, enabled or
+disabled, for =shimbun.source.orphan-retention-days= (ADR 0017), the retention
+run collects it: each article some subject has starred is first moved to
+retained archive form and stays visible to that subject; then the source, its
+fetch state and work, and its unstarred articles are deleted. A new
+subscription within the period cancels the collection and reuses the source.
+A private source with its only subscription removed follows the same path.
 
 ** Subject-facing reading and organization
 
@@ -105,8 +142,8 @@ state; they never start from the global source or article table.
 
 Read and star state share one =subject_article_state= row. Marking read changes
 only =read-at= for the request subject; starring changes only =starred-at=. An
-operation never overwrites another subject's values. If both timestamps are null
-and no retained-star reference remains, the row is removed. Subject state is
+operation never overwrites another subject's values. If both timestamps are
+null, the row is removed. Subject state is
 neither a source property nor an ingestion-worker concern.
 
 Organization tags have a normalized key and a subject-chosen display value.
@@ -121,10 +158,12 @@ OPML export contains only the request subject's subscriptions, subject display
 names, and organization tags. It excludes article content, read/star state,
 private-source indicators, source validators, and credentials. OPML import is
 an idempotent request-subject operation: it validates every input, matches each
-feed against the subject's own existing subscriptions, shared or private, by
-normalized URL, creates a private subscription only where the subject has none,
-creates or matches that subject's organization tags, and returns per-input safe
-reason codes. Its result never reports whether another
+feed against the subject's own existing subscriptions by normalized URL, the
+private subscription first and then the shared one, creates a private
+subscription only where the subject has none, matches a category by its
+normalized name (the lowest position wins when several share it) or creates
+it, creates or matches that subject's organization tags, and returns per-input
+safe reason codes. Its result never reports whether another
 subject already has the URL, source, article, tag, or category.
 
 ** Retention and archive ownership
@@ -138,7 +177,16 @@ verification are separate checkpointed steps, so no write transaction holds the
 database for a whole batch. The final purge step rechecks the pinned revision
 and digest and removes the active payload and index in one Shimbun transaction.
 Thus a crash leaves the active payload, a verified archive payload, or a
-transaction rollback; it never leaves neither.
+transaction rollback; it never leaves neither. This guarantee covers an
+article for as long as it exists. Three operations delete an article and its
+payload outright: archive expiry, collection of a source with no
+subscriptions, and subject deletion, which removes the subject's private
+sources.
+
+A retained article whose entry is still listed by its feed is not reactivated
+by an unchanged reappearance; otherwise a feed that keeps old entries would
+undo retention at every fetch. A reappearance with a changed payload
+reactivates the article under the same identifier.
 
 Retention is source-data policy, not a global read/star flag. A subject star
 does not prevent active-content cleanup for every subscriber. Instead, a starred
@@ -148,6 +196,32 @@ explicitly offers a subject-scoped archive or starred view. An archive row remai
 while a subject star references it. Removing the final such star makes it eligible
 for the configured archive-expiry policy: Shimbun removes an archive payload
 once no star has referenced it for =shimbun.archive.expiry-days= (ADR 0017).
+Expiry also removes the remaining read state for the article. While the feed
+still lists the entry, Shimbun keeps a minimal marker (source, entry key,
+content digest, last-seen time) so that the entry is not ingested again as a
+new article. The marker is removed once the entry has been unseen for the
+archive-expiry period.
+
+** Subject deletion
+
+When Koseki deletes an account, Shimbun removes that subject's subscriptions,
+personal state, organization, and private sources in one transaction and
+records a receipt (ADR 0012, ADR 0017). This is the one case in which
+subscription removal deletes source and article data synchronously. After the
+receipt exists, no request or worker transaction writes a row owned by or
+attributed to that subject: the receipt is checked inside every such
+transaction. A mutating request checks it first, before any row lookup, even
+when the request would change nothing. Shared sources are not deleted; one
+left without a subscription follows the collection rule above.
+
+Koseki's permanent tombstones are the authority on which subjects are
+deleted; the receipt is Shimbun's local proof and fence (ADR 0012). The
+application reconciles the two at every start, before Shimbun serves a
+request or runs a worker: it purges every tombstoned subject that has no
+receipt in the Shimbun database, and Koseki re-admits the deletion of every
+subject that has a receipt but is not deleted in Koseki (ADR 0017). So a
+Shimbun database restored from an older backup cannot bring a deleted
+subject's data back.
 
 Retention never changes a subject identifier, transfers a private source, or
 creates a cross-service link. It preserves source-to-article and article-to-state
@@ -161,7 +235,11 @@ the retained operation.
 The global predecessor has no trustworthy subject ownership. Its import command
 therefore requires either an explicit =--bootstrap-subject= UUIDv7 or an explicit
 =--quarantine-unassigned= mode. It never creates a fallback, first, anonymous,
-or inferred Koseki subject. A normal import maps each legacy active feed,
+or inferred Koseki subject. The command first runs the deletion
+reconciliation of "Subject deletion". The bootstrap subject must then be
+=active= in Koseki; otherwise the command stops with the outcome
+=subject-not-active= and writes nothing (ADR 0012). Its writes are also behind
+the deletion fence. A normal import maps each legacy active feed,
 article, parsed tag, read/star row, category, and association to private reader
 data for the named bootstrap subject. It maps archived article graphs into the
 target archive representation using the same stable source-to-target map.
@@ -299,6 +377,8 @@ Implementation is complete only after watched-failure demonstrations establish:
   organization-tag, and OPML result contains only its own state.
 - [ ] A subject cannot fetch, list, search, mutate, export, or infer a second
   subject's private source or its articles, even when the normalized URL matches.
+- [ ] No response, count, identifier, operation, or error tells a subscriber
+  of a shared source who else subscribes to it or how many do.
 - [ ] Every article-detail, read, unread, star, unstar, category, tag, and list
   operation returns the ADR 0003 =404= outcome for another subject's resource.
 - [ ] A shared source has one fetch schedule and validator state while at least
@@ -322,6 +402,19 @@ Implementation is complete only after watched-failure demonstrations establish:
   or reported with a reason code; no other subject is fabricated.
 - [ ] Import replay preserves active/archive provenance and creates no duplicate
   source, article, subscription, personal-state, category, tag, or association.
+- [ ] A source with no subscription for the orphan period is collected: its
+  unstarred articles are gone, each starred article is retained and readable
+  only by its starrers, and a resubscription inside the period keeps the
+  source.
+- [ ] An unchanged reappearance of a retained entry leaves it retained; a
+  changed one reactivates it under the same identifier; after expiry the
+  marker prevents re-creation while the entry is still listed.
+- [ ] After a subject's deletion receipt is written, a concurrent or later
+  write for that subject, from a request or a worker, leaves no row.
+- [ ] A Shimbun database restored from a backup taken before a subject's
+  purge is purged again at the next start, before any request is served.
+- [ ] A legacy import whose bootstrap subject is not =active= in Koseki is
+  refused and writes nothing.
 
 * Evidence and follow-up
 

@@ -10,7 +10,14 @@ Accepted on 2026-09-20.
 Amended on 2026-12-19: a service specification now declares whether the service
 is an account-deletion participant, the participant set is fixed by the build
 profile, and a compiled-in but disabled participant gets one exception to the
-disabled-service rules: a deletion-only database opening.
+disabled-service rules: a deletion-only database opening. Also on 2026-12-19:
+a participant's specification names two operations, the purge and a receipt
+listing; the deletion-only opening is also used at startup for deletion
+reconciliation (ADR 0007, ADR 0012), for enabled participants too; and an
+absent database file is answered =acknowledged-no-data=. Startup
+reconciliation is described in ADR 0012's order (receipts Koseki does not
+know first, then purges), and the operations Koseki exposes to the
+application for it are listed.
 
 This record governs the system-naming rules, source-registry seal, profile model,
 and runtime enablement rules below. It refines the provisional layout in
@@ -499,14 +506,26 @@ A conceptual definition is:
                             :constructor #'make-akaibu-service
                             :route-provider #'make-akaibu-routes
                             :deletion-participant "archives"
-                            :deletion-purge #'purge-akaibu-subject!)
+                            :deletion-purge #'purge-akaibu-subject!
+                            :deletion-receipts #'list-akaibu-deletion-receipts)
          ...)))
 #+end_src
 
 =:deletion-participant= is present exactly when the service owns subject data.
-Its value is the participant identifier, and =:deletion-purge= names the
-service's subject-purge operation. Koseki has neither: it coordinates deletion
-and is not a participant in it.
+Its value is the participant identifier. A participant's specification names
+exactly two operations, and both take an open connection to the service's
+database:
+
+- =:deletion-purge= is the service's subject-purge operation. It removes one
+  subject's data and writes the deletion receipt in one transaction. It is
+  idempotent: a replay returns the stored receipt.
+- =:deletion-receipts= lists the receipts the database holds, as pairs of
+  subject identifier and deletion operation identifier. A database holds at
+  most one receipt per subject. It reads only.
+
+A specification with =:deletion-participant= and without either operation is
+rejected when the profile value is built. Koseki has none of the three: it
+coordinates deletion and is not a participant in it.
 
 This form is illustrative. ADR 0007 chooses the precise lifecycle protocol,
 and ADR 0003 decides how capability mounts bind to route providers. The
@@ -586,7 +605,8 @@ A disabled service is not partially alive. The application does not:
 
 - construct its runtime instance;
 - open or migrate its database, with the single exception of the deletion-only
-  opening described under "Deletion participants";
+  opening described under "Deletion participants", which is made for an
+  account deletion and for startup reconciliation and never migrates;
 - create its clients or connection pools;
 - start its workers;
 - register its relative routes or public mounts; or
@@ -620,17 +640,47 @@ sibling service.
 - *Compiled-in but disabled participant.* The service still participates. The
   application runs its purge through a deletion-only database opening: one
   dedicated connection to the service's configured database path, with the
-  standard ADR 0005 pragmas, opened for the purge and closed after it. Nothing
+  standard ADR 0005 pragmas, opened for the purge or the receipt listing and
+  closed after it. Nothing
   else about the service exists: no service instance is started, and there is
   no pool, worker, route, or health contribution. This is the single exception
   to the "does not open its database" rule above. It never migrates.
 - *Database file absent.* The participant acknowledges success: there is
-  nothing to delete. The opening never creates the file.
+  nothing to delete. The answer is =acknowledged-no-data= (ADR 0012): no receipt is written, and
+  nothing is opened or created. If the file is created later, startup
+  reconciliation (below) purges every deleted subject in it before the service
+  starts.
 - *Pending migration or invalid migration history.* The participant reports a
   retryable failure with a safe reason. The operator runs =migrate=; the
   deletion worker retries under ADR 0012.
 - *Not compiled in.* A capability that is not in the build profile is not a
-  participant, and deletion does not wait for it.
+  participant, and deletion does not wait for it. If the capability is added
+  back later, startup reconciliation purges from its old database file every
+  subject deleted in the meantime.
+
+*Startup reconciliation.* At every application start, after Koseki has started
+and before any participant starts, the application reconciles each
+participant database whose file exists with Koseki's tombstones (ADR 0007
+"Deletion reconciliation at startup"; the rule is ADR 0012's). It calls
+=:deletion-receipts= for each. First it reports to Koseki each receipt whose
+subject Koseki does not hold as deleted or deletion-pending; Koseki re-admits
+the deletion or writes a tombstone. Then it runs =:deletion-purge= for each
+tombstone without a receipt, and for each deletion-pending operation whose
+recorded acknowledgement of that participant has no receipt behind it. No participant service is running then, so
+these calls use the deletion-only opening for every participant, enabled or
+disabled. For an enabled participant the opening is closed before the service
+starts. An absent file is skipped and not created. A pending or invalid
+migration history here fails startup; for a disabled participant that is the
+one case where its database stops =serve= from starting.
+
+Koseki is not a participant, so it has no descriptor operation for this. It
+exposes four operations to the application through its public interface (ADR
+0012 defines them): list its tombstones and its deletion-pending operations
+with their acknowledgements; re-admit a deletion that a receipt proves
+(KAC-11); record a tombstone for a subject it has no account for (KAC-12); and
+answer whether a subject is =active=, which an operator command that writes
+subject data asks after reconciliation. The application alone calls them. No
+participant calls Koseki, and Koseki imports no participant code.
 
 ADR 0009 keeps the database path key of a compiled-in participant valid and
 required while the service is disabled, so the path is always known.
@@ -765,15 +815,23 @@ following:
 - Disabling a required service fails boot.
 - Enabling a service absent from the profile fails boot.
 - A disabled optional service opens no database, starts no worker, and registers
-  no route, except that an account deletion opens its database through the
-  deletion-only opening and closes it again.
+  no route, except that an account deletion or startup reconciliation opens
+  its database through the deletion-only opening and closes it again.
 - The participant set equals the compiled-in services that declare
   =:deletion-participant=, whatever the activation plan.
 - A deletion-only opening starts no service instance, pool, or worker, adds no
   route or health observation, and never creates or migrates a database file.
 - A deletion for a disabled participant whose database file is absent
-  succeeds; one whose migration history is pending or invalid fails as
-  retryable.
+  succeeds with =acknowledged-no-data= and writes no receipt; one whose
+  migration history is pending or invalid fails as retryable.
+- A participant specification without =:deletion-purge= or
+  =:deletion-receipts= is rejected when the profile is built.
+- Startup reconciliation calls each participant's =:deletion-receipts= and
+  =:deletion-purge= through the deletion-only opening before that
+  participant's service starts, and skips an absent file without creating it.
+- A database file created after an =acknowledged-no-data= answer, and the file
+  of a capability dropped from the build and added back, each have every
+  tombstoned subject purged at the next start.
 - Artifact diagnostics report the profile actually built.
 
 ** Standalone checks
@@ -833,11 +891,15 @@ legacy checkout at runtime.
 - Runtime enablement cannot shrink the executable; disabled compiled code remains
   present.
 - Adding or replacing a compiled provider requires a rebuild and redeployment.
-- A disabled service is no longer wholly inert: an account deletion briefly
-  opens its database, and its database path must stay configured.
+- A disabled service is no longer wholly inert: an account deletion and each
+  application start briefly open its database, its database path must stay
+  configured, and its database, if present, must be migrated for =serve= to
+  start.
 - Dropping a capability from the build profile abandons its data file. A build
   without the capability is not a deletion participant for it, so later account
-  deletions leave that file untouched. The operator removes the file.
+  deletions leave that file untouched. The operator removes the file. If the
+  capability is added back instead, startup reconciliation purges the subjects
+  deleted in the meantime before the service starts.
 
 ** Neutral trade-offs
 
@@ -936,7 +998,8 @@ The following statements record this decision's acceptance conditions:
     self-registration.
 11. Disabled services are not constructed, migrated, started, routed, or required
     for readiness. A disabled deletion participant's database is opened only by
-    the deletion-only opening.
+    the deletion-only opening, for an account deletion or for startup
+    reconciliation.
 12. Internal service and system names do not determine public capability mounts.
 13. The enforcement checks are included in the Phase 1 implementation plan.
 

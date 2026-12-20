@@ -13,7 +13,10 @@ or background worker.
 * Purpose
 
 The fixture covers success, 304, malformed 200, 429 Retry-After, capped failure,
-410, stale observation, and a two-source due-order pass.
+410, stale observation, a two-source due-order pass, a redirect conflict
+counted as an ordinary failure, probing of a deactivated source, an expired
+fetch lease of the current process counted as one failure, and an expired
+lease of an earlier process and a drain release that count nothing.
 
 | Contract ID | Fixture evidence | Required assertion |
 |-------------+------------------+--------------------|
@@ -23,11 +26,15 @@ The fixture covers success, 304, malformed 200, 429 Retry-After, capped failure,
 | SHB-RETRY-04 | =threshold_deactivation= and =source_gone= | Deactivation clears eligibility and preserves related reader data. |
 | SHB-RETRY-05 | =fair_due_pass= | A rescheduled failure does not block a second due source. |
 | SHB-RETRY-06 | =stale_observation= | Mismatched source version writes nothing. |
+| SHB-RETRY-07 | =redirect_conflict= and =redirect_conflict_below_threshold= | The conflict is planned as a failure: below the threshold it increments the count and backs off; at the threshold it deactivates the source and sets the next probe. Its last-observation class is =redirect-refused=. |
+| SHB-RETRY-08 | =threshold_deactivation=, =probe_success=, =probe_failure=, and =gone_not_probed= | Threshold deactivation sets the next probe; success reactivates; failure only moves the probe; a 410 source is never selected. |
+| SHB-RETRY-09 | =lease_expired=, =lease_expired_at_threshold=, and =lease_expired_probe= | An expired lease of the current process generation counts one failure with the usual backoff and leaves the work =pending=; at the threshold it deactivates the source and completes the work; an expired probe lease only moves the next probe. |
+| SHB-RETRY-10 | =lease_expired_earlier_generation= and =drain_release= | No plan is produced: the failure count, health, and eligibility are unchanged, even one failure below the threshold; the work is =pending=, due at once, with its attempt given back. |
 
 * Checksum and review
 
 Expected fixture checksum:
-=43974446539b4df105998ffb878a706d8b70d8e162548ae10f22e0bdb68dfad8=.
+=369665257bd59123bb2627e481877a3996ecf8766997c98d77edb0fdfe529f4b=.
 
 Content review and watched-failure observation remain pending until a target
 clock, scheduler seam, and migration harness exist.

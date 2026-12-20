@@ -12,9 +12,9 @@ password hash, token hash, raw token, ciphertext, or secret-reference value.
 | Contract ID | Evidence | Assertion |
 |-------------+----------+-----------|
 | KOS-ID-01 | =expected.account_map= | Dry run is write-free and account-map arithmetic reconciles. |
-| KOS-ID-02 | User 001 | An approved create resolution produces exactly one opaque subject assignment. |
+| KOS-ID-02 | User 001 | An approved match resolution produces exactly one opaque subject assignment and creates no subject. |
 | KOS-ID-03 | Users 002 and 003 | Missing resolution and duplicate target subject are quarantined, never guessed from login name. |
 | KOS-ID-04 | =expected.credentials= | Every legacy credential artifact is skipped for reissue and no value enters target storage or reporting. |
 | KOS-ID-05 | Dependent owner rows | Each bookmark owner is resolvable to one subject or quarantined before Akaibu row import. |
 
-Expected fixture checksum: =0a22d780083b928e8e6f6102c284a29f8c2775874551f16e31606ab3fa143923=.
+Expected fixture checksum: =f286edc2ed66b2d896cebd5048f433ac8a6b1716658c3bd4fb1f7a0199ccf635=.

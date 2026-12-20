@@ -37,11 +37,34 @@ placement before applying a target transaction. Imported sources default to
 private for the supplied subject. They neither reuse another subject's private
 source nor copy validators, failure counts, archive state, or parsed tags.
 
+Each feed outline is matched against the subject's own live subscriptions by
+normalized URL, in a fixed order: the subject's private subscription to that
+URL first, then its shared subscription. The first match is used and nothing
+is created. Only when neither exists is a private subscription created, as one
+SUB-01 application inside the import transaction. Another subject's
+subscription or source is never consulted.
+
+A category outline is matched against the subject's categories by normalized
+name: trimmed, NFC-normalized, and case-folded. Category names need not be
+unique, so when several categories share the normalized name the one with the
+lowest position wins. When none matches, a category is created after the
+subject's last position. Two category outlines with the same normalized name
+in one document select the same category.
+
+An import that would take the subject past the subscription or category limit
+writes nothing and returns the matching limit outcome. An import for a subject
+whose deletion receipt exists returns =subject-deleted= and writes nothing.
+The receipt is checked before the document is validated, and again as the
+first step of the import transaction, before any row is looked up. A dry run
+makes the first check and is refused the same way.
+
 Equivalent outlines are deduplicated by the target subscription identity and
 canonical organization/category associations. Replaying the same successful
 idempotency key and normalized input returns the recorded result and creates no
 additional logical subscription or association. A reused key with a different
-input is the ADR 0003 conflict. Validation failures have stable line/outline
+input is the ADR 0003 conflict, =idempotency-key-reused=. A record older than
+ADR 0003's 24-hour window is ignored. An invalid document is
+=validation-failed=. Validation failures have stable line/outline
 locations and safe reason codes; the operation does not silently skip an
 invalid input or create a fallback owner. A dry run uses exactly the validation
 and normalization path but performs no write.
@@ -58,6 +81,8 @@ XML/input cases. The feed addresses are reserved synthetic examples only.
 | SHB-OPML-02 | Import validates completely before its atomic subject-scoped write. |
 | SHB-OPML-03 | Replays deduplicate subscriptions/tags/categories; a changed idempotency payload conflicts. |
 | SHB-OPML-04 | DTD/entity, foreign data, invalid TP1 values, and invalid feed outlines create no partial records. |
+| SHB-OPML-05 | A URL the subject holds both privately and shared matches the private subscription; a URL held only shared matches the shared one; neither creates a subscription. |
+| SHB-OPML-06 | A category outline matches by normalized name, picks the lowest position among duplicates, and creates a category only when none matches. |
 
 Use target XML/parser seams and a fake source normalizer. No test fetches a feed
 or reads an actual OPML export from the predecessor.

@@ -8,6 +8,12 @@
 Draft. This begins Workstream 4 for AK-10. Pinboard import is a versioned,
 runnable administration operation, not a request handler or metadata fetch path.
 
+Revised on 2026-12-19: each created record is an application of state-model
+transition BM-01, the command checks the deletion fence and runs deletion
+reconciliation, the target subject must be =active=, and the reason codes use
+the spellings of =import-reconciliation-contract.org=. The search rebuild
+after a run is no longer needed.
+
 * Inputs and identity
 
 The caller supplies a read-only JSON snapshot path, snapshot SHA-256, format
@@ -15,6 +21,24 @@ version, and one explicit opaque Koseki subject ID. Username lookup, implicit
 bootstrap accounts, network access, and predecessor-database writes are absent.
 Each source record has a durable identity =(source-kind, snapshot-sha256,
 ordinal)=. The import ledger maps it to its target bookmark or quarantine result.
+
+Before its first write, an effective run does two things (ADR 0012):
+
+1. It runs deletion reconciliation, as application start does, in ADR 0012's
+   order: first every receipt whose subject Koseki does not hold as deleted
+   or deletion-pending is re-admitted or gets a tombstone in Koseki; then
+   every Koseki tombstone with no Akaibu receipt gets the subject purge
+   (state model, SP-01). A failure stops the run with the run-level condition
+   =deletion_reconciliation_failed=.
+2. It requires the target subject to be =active= in Koseki. A subject that is
+   unknown, disabled, deletion-pending, or deleted stops the run with the
+   run-level condition =subject-not-active=; no record is processed.
+
+The command does not run while =serve= is running against the same databases
+(ADR 0012).
+
+A dry run makes the same subject check and reports its result, but runs no
+purge and writes nothing.
 
 The target record uses the URL contract, source =pinboard-import= provenance,
 Pinboard description/extended text, preserved UTC creation time, and TP1
@@ -33,24 +57,54 @@ observed = accepted + merged + skipped + quarantined + rejected
 accepted = created + matched
 #+end_example
 
-Malformed structure is =rejected=. An invalid URL or invalid tag is quarantined
-with a stable reason. A live normalized URL owned by the target subject but not
-already mapped from the same source record is =live_url_conflict= quarantine;
-it is never silently merged or replaced. A mapped replay is =matched= and writes
-no bookmark, tag link, metadata job, or new map row. Target data is committed per
-record with its ledger result; a crash resumes from the first uncommitted ordinal.
+Malformed structure is =rejected= with =source_record_malformed=. An invalid
+URL is quarantined with =bookmark_url_invalid= and an invalid tag with
+=invalid_tag=. A live normalized URL owned by the target subject but not
+already mapped from the same source record is quarantined with
+=live_bookmark_url_conflict=; it is never silently merged or replaced. A
+title or description that fails the target field rules is quarantined with
+=invalid_user_field=, and a missing, malformed, or future creation time with
+=invalid_timestamp=. These
+are the spellings of =import-reconciliation-contract.org= ("Stable
+reason-code vocabulary"), which ADR 0016's public import also uses. A mapped
+replay is =matched= and writes no bookmark, tag link, metadata job, or new map
+row. Target data is committed per record with its ledger result; a crash
+resumes from the first uncommitted ordinal.
+
+Each =created= record is one application of state-model transition BM-01. Its
+one transaction:
+
+- checks the deletion fence: if Akaibu holds a deletion receipt for the
+  target subject, it writes nothing and the run stops with =subject-deleted=;
+- writes the bookmark at revision 1 with the preserved creation time and its
+  tags;
+- writes its search document;
+- appends one =created= change, whose time is the import time; and
+- writes the ledger row.
+
+So an imported bookmark is in the collection, in search, and in the next
+delta as soon as its transaction commits, like a bookmark created by a
+request. No refresh operation is created.
+
+This replay rule belongs to the operator Pinboard import command only. The
+public =POST /imports= of ADR 0016 is a separate operation with its own replay
+rule: it keeps no quarantine result in its map and evaluates a quarantined
+record again on a resend.
 
 Dry run parses and classifies the same snapshot but performs zero target writes,
 ledger writes, metadata enqueues, or network requests. It reports the snapshot
 fingerprint, target subject, counts, and non-secret reasons. Execution writes
-only to an explicit fresh or designated Akaibu target database and rebuilds the
-derived search index after successful completion.
+only to an explicit fresh or designated Akaibu target database. It does not
+rebuild the search index: each BM-01 transaction already wrote the search
+document, so search is correct after every record and after a crash.
 
 * Fixture and test plan
 
 The fixture creates Alpha and Beta; quarantines the relative URL and the second
 same-subject live URL; and adds one read-later tag. A replay recognizes the two
 target records and the two recorded quarantine results, then creates nothing.
+The fixture exercises the operator Pinboard import command; the public
+=POST /imports= evaluates quarantined records again, as ADR 0016 states.
 
 | ID | Layer | Assertion |
 |----+-------+-----------|
@@ -59,6 +113,8 @@ target records and the two recorded quarantine results, then creates nothing.
 | AKB-IMP-03 | Repository | Invalid and unproven duplicate records enter quarantines with stable reason codes. |
 | AKB-IMP-04 | Repository | Replay follows the source-record map and creates no duplicate bookmark or association. |
 | AKB-IMP-05 | Repository | Failure after one record preserves an auditable checkpoint and resumes without double creation. |
+| AKB-IMP-06 | Repository | Each created record has revision 1, one =created= change, and one search document in its own transaction; search and the delta find it with no rebuild, also after an injected failure on the next record. |
+| AKB-IMP-07 | Repository and application | A run for a subject that is not =active=, or that has an Akaibu deletion receipt, writes nothing; a Koseki tombstone without a receipt is purged before the first record. |
 
 * Watched failure and acceptance
 

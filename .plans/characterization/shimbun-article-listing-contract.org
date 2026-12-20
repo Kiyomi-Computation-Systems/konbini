@@ -8,8 +8,9 @@
 Draft. This resolves SH-06, =Article listing and counts=. It applies ADRs 0003
 and 0006 to Shimbun's article-read surface. It assumes SH-02 source-entry
 identity and SH-05 canonical article content, but it does not define state
-transitions (SH-07), typed tag filtering (SH-09), full-text search, retention
-workflow (SH-12), or final HTTP route descriptors.
+transitions (SH-07), typed tag matching (SH-09), full-text search, retention
+workflow (SH-12), or final HTTP route descriptors. ADR 0017 fixes the routes
+and the complete filter set.
 
 * Visibility relation and article representation
 
@@ -23,8 +24,12 @@ active-visible(subject, article) :=
 
 star-visible(subject, article) :=
   subject's article state has non-null starred-at
-  AND article is active content OR has verified retained payload
+  AND (article is active content OR article has a verified retained payload)
 #+end_example
+
+=star-visible= needs no subscription. It ends when the subject removes the
+star. An article with a star is never expired or collected, so a starred
+article always has active content or a verified retained payload.
 
 The ordinary active list, counts, and search use only =active-visible=. The
 explicit starred-history view and article detail also use =star-visible=, so a
@@ -36,13 +41,18 @@ cannot become visible, countable, or inferable to another subject merely because
 the entry URL or source-entry key matches.
 
 The reader-facing article projection contains its UUIDv7 =article-id=, the
-caller's =subscription-id= when active, safe title/excerpt/canonical content as
+caller's =subscription-id= when the article is active-visible, safe title/excerpt/canonical content as
 the operation requires, published/updated/ingested timestamps, parsed-content
 tag placeholders, and the caller's =read= and =starred= booleans. It excludes
 source visibility, owner subject, other subscribers, validators, failures,
 schedule, raw body, private URL, and another subject's state. A retained starred
 projection is labelled =retained= and may use the verified archive payload; it
 does not invent an active subscription identifier.
+
+=subscription-id= is null unless the article is visible to the caller through
+an enabled subscription the caller owns. It is therefore null for a retained
+article and for an active starred article whose subscription the caller has
+disabled or removed; such an article is still labelled =active=.
 
 * List, detail, count, and cursor semantics
 
@@ -62,8 +72,10 @@ retained payload. A supplied subscription ID is resolved through the caller's
 subscription predicate; foreign, absent, and deleted IDs all produce the same
 ADR 0003 =404=. The caller's own disabled subscription is accepted and
 contributes no articles. An owned filter with no matching articles
-returns an empty page. Typed organization and parsed-content tag filters await
-SH-09 rather than accepting an untyped =tags= parameter.
+returns an empty page. ADR 0017 decides the remaining filters of
+=GET /articles=: repeated =category_id= (OR), repeated typed =tag=kind/name=
+(AND; kinds =organization= and =source=, as SH-09 and ADR 0010 define them),
+and the search string =q=. An untyped =tags= parameter is not accepted.
 
 The initial ordering is descending =(effective-published-at, article-id)=,
 where =effective-published-at= is publisher =published-at= or, when absent,
@@ -82,9 +94,9 @@ article ID is the same non-disclosing =404= result.
 
 =article-counts= is a separate exact-at-query-time operation; pages do not carry
 a total. Its initial fields are =active= (active-visible articles), =unread=
-(active-visible where =read-at= is absent), and =starred= (the caller's active
-visible or star-visible non-null =starred-at= state). Optional active
-filters apply to both
+(active-visible where =read-at= is absent), and =starred= (the number of
+star-visible articles, which is the size of the caller's starred history).
+Optional active filters apply to both
 =active= and =unread=; =starred= retains its personal-history meaning. An
 optional =by_subscription= map includes only requested/caller-owned active
 subscriptions. Counts never group by global source, URL, or another subject.

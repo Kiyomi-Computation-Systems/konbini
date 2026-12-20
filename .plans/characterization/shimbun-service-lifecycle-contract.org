@@ -29,7 +29,11 @@ then preflight, then start. An event in a state the table does not list signals
 =invalid-lifecycle-transition= and changes nothing.
 
 The table below adds only what each ADR 0007 row means for Shimbun. It adds no
-row and changes no target.
+row and changes no target. SVC-10's source list is ADR 0007's, copied exactly.
+It does not include =:starting=: =drain-service= in =:starting= signals
+=invalid-lifecycle-transition=, and a start is aborted through SVC-07 or
+SVC-13 instead. =stop-service= has no row for =:new=, because no service
+value exists there.
 
 | ADR 0007 row | Source | Target | Shimbun effect |
 |--------------+--------+--------+----------------|
@@ -39,10 +43,10 @@ row and changes no target.
 | SVC-04 =start-service= | =:preflighting= (passed) | =:starting= | Open and verify the request pool, then the scheduler's dedicated connection, then the scheduler and its supervisor, recording each handle. |
 | SVC-05 start completes | =:starting= | =:running= | The scheduler reported healthy idle or healthy running. |
 | SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check or acquisition failed, or the scheduler's initial report is a safe failure observation. Release recorded handles in reverse order. |
-| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= or =startup_aborted=. |
+| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
 | SVC-08 failure | =:running= | =:running= | Scheduler crash, stall, or exhausted restart budget, or a failed pool or store check, changes only the health observation. |
 | SVC-09 =drain-service= | =:running= | =:draining= | Close request and work admission, stop new claims, request cancellation, inhibit replacement. |
-| SVC-10 =drain-service= | any other state with a service value | unchanged | No effect. |
+| SVC-10 =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | unchanged | No effect. |
 | SVC-11 =stop-service= | =:running=, =:draining= | =:stopping= | Stop the supervisor, join the scheduler and its transport threads to the deadline, then release in reverse order. |
 | SVC-12 =stop-service= | =:constructed=, =:preflighting=, =:failed= | =:stopping= | Release any handle still recorded. |
 | SVC-13 =stop-service= | =:starting= | =:stopping= | The start aborts first (SVC-07); then as SVC-12. |
@@ -55,6 +59,22 @@ ADR 0007's initial-report rule applies as written: =start-service= returns only
 after the readiness-critical scheduler reports healthy idle or healthy running.
 A safe failure observation as the initial report fails the start, and so does
 no report by the deadline.
+
+Each work lease records the process generation that took it (ADR 0007
+"Process generation"), which the service receives at construction. When drain
+cancels the scheduler, it releases its leased work back to its waiting state
+with no attempt spent and due at once, and no client-visible operation (a
+manual fetch or a retention run) is cancelled: it stays nonterminal and
+finishes after the next start (FW-07, RT-11, RR-06). A lease that outlives the
+process is recovered by the next one without spending an attempt or counting a
+failure (FW-13, RT-16). =shimbun-feed-state-model.org=
+owns those transitions.
+
+Deletion reconciliation (ADR 0007 "Deletion reconciliation at startup") runs
+before =start-service= is called for Shimbun. The application runs it through
+the deletion-only database opening of ADR 0002 and closes that opening first.
+It is not a service resource, and a started service can rely on every
+tombstoned subject already having a receipt in its database.
 
 =drain-service= and =stop-service= are idempotent and release only resources
 owned by that instance. Failure cleanup follows the same reverse ownership

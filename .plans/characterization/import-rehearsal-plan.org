@@ -42,7 +42,13 @@ Before execution, the project must provide:
    =import-reconciliation-contract.org=.
 4. Fake clock and disabled transport/scheduler ports, plus a no-write source
    filesystem guard.
-5. Synthetic =import-reconciliation-v1= support. A reviewed sanitized snapshot
+5. The ADR 0012 gate of an import that writes subject data: the command runs
+   deletion reconciliation before its first write and then requires each
+   target subject to be =active= in Koseki (run failure =subject-not-active=).
+   The rehearsal seeds its disposable Koseki database with the =active=
+   subjects that the resolution manifest names, and no =serve= process runs
+   against the workspace.
+6. Synthetic =import-reconciliation-v1= support. A reviewed sanitized snapshot
    is optional only after synthetic coverage cannot prove a mapped case.
 
 No command string is recorded until this runner exists. Inventing successful

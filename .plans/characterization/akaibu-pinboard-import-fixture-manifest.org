@@ -14,5 +14,10 @@ URLs, invented titles, and no copied Pinboard export or credential.
 | AKB-IMP-02 | Records 1 and 2 | Import creates canonical URLs, TP1 organization tags, and preserved UTC creation ordering. |
 | AKB-IMP-03 | Records 3 and 4 | Invalid URL and unproven live URL collision are quarantined with stable codes. |
 | AKB-IMP-04 | Replaying fixture | Durable source-record map makes the second run create no logical row or link. |
+| AKB-IMP-06 | Records 1 and 2 | Each created record has its =created= change and search document without a rebuild. |
 
-Expected fixture checksum: =f0dbe6d67f834aba2c4562c44bac6dd6cc9075e05f70dad373f6e6b2f30f180d=.
+=expected.reason_codes= uses the spellings of
+=import-reconciliation-contract.org=: =bookmark_url_invalid= and
+=live_bookmark_url_conflict=.
+
+Expected fixture checksum: =22b3d74c58d1259848b67127bacac3ef4c78ed31511846bf9baec48f54aef3ab=.

@@ -40,27 +40,90 @@ records a safe retryable reason. Retention decisions are evaluated again under
 the current transaction so a concurrent personal star cannot be lost.
 
 The purge transaction also rechecks the article revision, canonical digest, and
-current retention eligibility. A feed update or reappearance after retention
-selection makes the pinned work stale: active content remains authoritative and
+current retention eligibility. A feed update or changed reappearance after
+retention selection makes the pinned work stale: active content remains authoritative and
 the work is discarded or replanned. A verified archive of an older revision
 cannot authorize purging a newer active representation.
 
-A retained article that reappears in an accepted source batch is reactivated
-under its stable article UUIDv7 and advances its article revision once. Active
-content, source tags, and index projection are restored atomically. Its prior
-verified archive may remain as non-current retained material until policy-driven
-cleanup; stale retention work cannot purge the reactivated representation.
+A retained article whose entry reappears in an accepted source batch is
+compared by canonical digest. If the payload is unchanged, the article stays
+retained and only its =last-seen-at= time is updated (ART-08): a feed that
+keeps listing an old entry must not undo retention. If the payload changed,
+the article is reactivated under its stable article UUIDv7 and advances its
+article revision once (ART-06). Active content, source tags, and index
+projection are restored atomically. Its prior verified archive remains as
+non-current material until a new archive of the article verifies and replaces
+it; stale retention work cannot purge the reactivated representation.
+
+* Work recovery
+
+Every step a worker takes out of a lease-held state requires a lease token
+that is current and unexpired; a step with any other token is =stale-lease=
+and writes nothing, even when the expired lease has not been recovered yet.
+Each lease records the process generation that took it (ADR 0007). A write or verification failure
+returns the work to =retry= with backoff (60 seconds, doubling, capped at 3600
+seconds) and deletes the unverified candidate (RT-06). A purge transaction
+that rolls back on a storage error returns to =retry= with the verified
+checkpoint kept (RT-09). An expired lease that the current process took
+returns to =retry= with its checkpoint, after the same backoff and with its
+attempt spent (RT-08). An expired lease that an earlier process took returns
+to =retry= with its checkpoint, due at once and with its attempt given back,
+because that process died or was stopped and the work is not at fault
+(RT-16). Drain releases held work to =retry=, due at once, without spending
+an attempt (RT-11), and does not cancel the retention run (RR-06). After
+=shimbun.retention.max-attempts= claims the work
+becomes =failed= with a safe reason and the article stays active (RT-10); a
+later retention run may select it again. The lease lasts
+=shimbun.retention.lease-seconds=. The lease must be greater than the
+worst-case step; the 60-second minimum guarantees it, because a step is one
+bounded local transaction.
+
+The retention run also removes ADR 0003 idempotency records that are older
+than the 24-hour window (RT-17).
+
+* Archive expiry
+
+A retained article that no subject has starred expires
+=shimbun.archive.expiry-days= after the later of its purge and the removal of
+its last star. The retention run performs the expiry in one transaction per
+article and rechecks the star condition there (ART-07, RT-14). Expiry deletes
+the archive payload, provenance, source tags, and every subject state row for
+the article.
+
+It leaves a minimal marker: source ID, source-entry key, content digest, and
+=last-seen-at=. The marker holds no title, content, or subject data. While the
+feed still lists the entry unchanged, the marker stops it from being ingested
+again as a new article and its =last-seen-at= is refreshed (ART-10). If the
+entry reappears with a changed payload, a new article with a new identifier is
+created (ART-09). The marker is removed once the entry has not been seen for
+the archive-expiry period (ART-11, RT-15).
+
+* Orphaned sources
+
+A source with no live subscription for =shimbun.source.orphan-retention-days=
+is collected by the retention run (SRC-12). Any of its active articles that a
+subject has starred become retention-eligible at once, whatever their age, and
+go through the same archive, verify, and purge steps. Only when every starred
+article is retained does one transaction delete the source, its fetch state
+and work, and its unstarred articles. The retained starred articles stay
+readable to their starrers and later follow archive expiry.
 
 * Visibility and cleanup
 
 Active content may be purged by policy only after archive verification. Personal
-read/star rows survive. A subject with =starred-at= can access a verified retained
+read/star rows survive the purge; they are removed only by their owner, by
+archive expiry or collection of an unstarred article, or by subject deletion. A subject with =starred-at= can access a verified retained
 article only through SH-06's explicit starred-history view; it is not returned
 by active lists, counts, ordinary search, or another subject's star. A subject
 without a star receives the same absence result as a random archived article.
 Source/subscription/category/tag associations are retained or collected only
 when their own ADR 0006 reachability rules prove no visible/preserved reference;
 an archive cleanup never deletes a live source merely because one article aged.
+
+The rule that there is never neither active content nor a verified archive
+holds for every article until one of three operations deletes it: archive
+expiry, orphaned-source collection, or subject deletion (SD-01), which deletes
+a subject's private sources with their articles and archives.
 
 The retention worker uses durable claim/lease recovery (SH-11). It does not
 perform archive I/O while holding a request-path pool connection, and its safe
@@ -79,7 +142,12 @@ It contains only safe short payloads and opaque IDs.
 | SHB-RET-02 | Crash/retry is idempotent and leaves active or verified retained content, never neither. |
 | SHB-RET-03 | Retained content is personal starred history, not an ordinary/global article. |
 | SHB-RET-04 | Digest failure and concurrent star preserve active content/state for safe retry. |
-| SHB-RET-05 | Article revision/content change or retained reappearance invalidates pinned work; stale archive state cannot purge the current active representation. |
+| SHB-RET-05 | Article revision/content change or changed retained reappearance invalidates pinned work; stale archive state cannot purge the current active representation. |
+| SHB-RET-06 | An unchanged reappearance of a retained entry leaves it retained with no revision or index write; only a changed payload reactivates it. |
+| SHB-RET-07 | An unstarred retained article expires after the expiry period, leaving only a marker; the marker blocks re-creation while the entry is still listed and is removed once unseen for the period; a starred article never expires. |
+| SHB-RET-08 | A step with a stale or expired lease token writes nothing; a purge failure retries from the verified checkpoint; exhausted retries end in =failed= with active content intact. |
+| SHB-RET-09 | Collecting an orphaned source first retains its starred articles, then deletes the source and unstarred articles; the starrer still reads the retained article. |
+| SHB-RET-10 | An expired lease of the current process retries after the backoff with its attempt spent; an expired lease of an earlier process and a drain release retry at once with the attempt given back; each resumes from its checkpoint. |
 
 Use fake archive storage, digest verifier, transaction failpoints, and fixed
 clock. The fixture is not a storage migration input.

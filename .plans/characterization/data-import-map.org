@@ -15,7 +15,11 @@ The map applies accepted ADRs 0004 through 0013 and the Workstream 3 contracts.
 =import-ownership-decision-register.org= separates accepted import policy from
 the explicit administrator inputs required for a selected source snapshot. An
 import may not run while a required account-resolution, bootstrap, or sharing
-manifest is absent.
+manifest is absent. Under ADR 0012, an import that writes subject data first
+runs deletion reconciliation and then requires every target subject to be
+=active= in Koseki; otherwise it stops with the run failure
+=subject-not-active= and writes nothing. It does not run while =serve= is
+running against the same databases.
 
 * Common import protocol
 
@@ -77,7 +81,7 @@ text, and package/runtime state are never copied.
 
 | Source table or artifact | Source fields/relations | Target owner and disposition | Target rule |
 |--------------------------+-------------------------+------------------------------+-------------|
-| =users= | =id=, =username=, =display_name=, =password_hash=, timestamps | Koseki identity ledger; =created=, =matched=, or =quarantined= by approved resolution | Follow =koseki-akaibu-identity-import-contract.org=. =id= is map input only; names are operator hints only; no password hash enters target data. |
+| =users= | =id=, =username=, =display_name=, =password_hash=, timestamps | Koseki identity ledger; =matched= or =quarantined= by approved resolution (the import creates no subject) | Follow =koseki-akaibu-identity-import-contract.org=. =id= is map input only; names are operator hints only; no password hash enters target data. |
 | =api_tokens= | =id=, =user_id=, =token_hash=, label, use time | Koseki; =skipped credential_reissue_required= | Do not copy verifier/hash, label, or last-use data. Target users create fresh Koseki credentials. |
 | =bookmarks= | =id=, =owner_id=, URL fields, title/description/source, create/update/delete times | Akaibu bookmark aggregate; =created=, =matched=, =quarantined=, or =rejected= | Require a finalized owner map. Recompute target normalized URL; preserve safe authored fields/provenance and tombstone intent under AK-01--AK-05. An unassigned owner is =quarantined unresolved_legacy_owner=. |
 | =bookmark_metadata= | fetch state, validators, final/canonical URLs, resolved fields, raw body, archive observations | Akaibu enrichment/operation provenance; =skipped derived_metadata_reinitialized= | Do not import/publish remote-derived fields. =raw= is =skipped raw_metadata_not_imported=. Target fetch/backfill operations establish a fresh safe projection. |

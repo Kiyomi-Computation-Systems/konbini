@@ -43,7 +43,8 @@ the classes =transport_failure=, =deadline_exceeded=, =redirect_limit=,
 =response_too_large=, or =lease_expired=, and whose archive disposition is
 =none=. A bookmark that failed as =blocked_destination= or
 =unsupported_destination= is never a candidate: its URL is not sent to an
-archive provider. Neither fact appears in a bookmark representation, ETag,
+archive provider. A bookmark that failed as =unusable_content= is not a
+candidate either: the page was reached and had nothing to publish. Neither fact appears in a bookmark representation, ETag,
 revision, delta, or search document.
 
 Candidates are ordered by immutable
@@ -65,7 +66,10 @@ deletion receipt. Then, in that one transaction:
 | =deferred= | A transport or provider failure. Record no archive disposition; the candidate stays resumable. |
 
 If the subject has a deletion receipt, the result is discarded and nothing is
-written. Subject deletion also deletes the candidate results recorded for that
+written. An execution or resume also runs deletion reconciliation for Akaibu
+before its first write, as application start does (ADR 0012; state model,
+"Deletion reconciliation"), so it never publishes for a subject that Koseki
+holds a tombstone for. Subject deletion also deletes the candidate results recorded for that
 subject's bookmarks (ADR 0016).
 
 A =no-snapshot= or =unusable= disposition is final for this contract. A later

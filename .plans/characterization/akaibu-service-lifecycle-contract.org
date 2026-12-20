@@ -55,7 +55,11 @@ instance is never restarted: reconstruction means a new call to
 =make-akaibu-service= with fresh dependencies and a fresh generation namespace.
 
 The table below adds only what each ADR 0007 row means for Akaibu. It adds no
-row and changes no target.
+row and changes no target. SVC-10's source list is ADR 0007's, copied exactly.
+It does not include =:starting=: =drain-service= in =:starting= signals
+=invalid-lifecycle-transition=, and a start is aborted through SVC-07 or
+SVC-13 instead. =stop-service= has no row for =:new=, because no service
+value exists there.
 
 | ADR 0007 row | Source | Target | Akaibu effect |
 |--------------+--------+--------+---------------|
@@ -65,10 +69,10 @@ row and changes no target.
 | SVC-04 =start-service= | =:preflighting= (passed) | =:starting= | Acquire the six resources of "Ownership and startup ordering" in order. |
 | SVC-05 start completes | =:starting= | =:running= | The metadata fetcher reported healthy idle (empty queue) or healthy running. |
 | SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check or acquisition failed, or the fetcher's initial report is a safe failure observation. Release recorded handles in reverse order. |
-| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= or =startup_aborted=. |
+| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
 | SVC-08 failure | =:running= | =:running= | Fetcher crash, stall, or exhausted restart budget, or a failed pool or store check, changes only the health observation. |
 | SVC-09 =drain-service= | =:running= | =:draining= | Close the work-admission and metadata-claim gates, request cancellation, inhibit replacement. |
-| SVC-10 =drain-service= | any other state with a service value | unchanged | No effect. |
+| SVC-10 =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | unchanged | No effect. |
 | SVC-11 =stop-service= | =:running=, =:draining= | =:stopping= | Stop the supervisor, join the fetcher to the deadline, then release in reverse order. |
 | SVC-12 =stop-service= | =:constructed=, =:preflighting=, =:failed= | =:stopping= | Release any handle still recorded. |
 | SVC-13 =stop-service= | =:starting= | =:stopping= | The start aborts first (SVC-07); then as SVC-12. |
@@ -114,6 +118,25 @@ The fetcher's top-level boundary handles =error= only, as ADR 0007 requires. An
 exit, and the supervisor restarts it as a new generation. A non-error serious
 condition is not handled and ends the process.
 
+Lease recovery belongs to the fetcher, not to service start-up code. Each
+fetcher generation runs lease recovery (MR-06, MR-08, and MR-12 in
+=akaibu-bookmark-state-model.org=) on its own dedicated connection when it
+starts and again at each tick, before it claims. A lease left by a crashed
+process or an earlier worker generation is therefore recovered without a
+restart. Each lease records the process generation that took it (ADR 0007
+"Process generation"), which the service receives at construction. Recovering
+an expired lease taken by an earlier process generation spends no attempt and
+is due at once (MR-12); this is the recovery after a restart. Recovering one
+taken by the current process generation spends the attempt and backs off
+(MR-06, or MR-08 at the attempt limit). The state model owns both transitions.
+
+Deletion reconciliation (ADR 0007 "Deletion reconciliation at startup") runs
+before =start-akaibu-service= is called. The application runs it through the
+deletion-only database opening of ADR 0002 and closes that opening first, so
+it is not a service resource: the service neither owns nor observes it, and a
+started service can rely on every tombstoned subject already having a receipt
+in its database.
+
 Every runtime handle carries its owning service-instance identifier and, for
 workers, its generation identifier. A supervisor observes only workers it
 created. It may restart one of those workers under the declared policy, but a
@@ -144,7 +167,16 @@ complete release or only safe resource kinds and reason codes; it never
 pretends a live worker or connection was closed.
 
 Drain first closes the service's work-admission and metadata-claim gates, then
-requests cancellation and inhibits worker replacement. Stop stops the supervisor,
+requests cancellation and inhibits worker replacement. A fetch that drain
+cancels returns =interrupted=. Before it exits, the fetcher applies the
+shutdown release (MR-09) on its dedicated connection: the operation returns to
+=retry=, due at once, and the stopped fetch uses up no attempt. The fetcher
+exits only after that commit or its failure. If the process ends before MR-09
+commits, the lease expires and MR-12 recovers it at the next start,
+again without using up an attempt, because an earlier process generation took
+the lease. Drain never cancels the client-visible refresh operation itself: it
+stays nonterminal and finishes after the next start.
+Stop stops the supervisor,
 then waits only to the supplied remaining deadline for worker exit. It must not
 close a dedicated SQLite connection beneath a live worker or a request
 connection beneath an admitted request. After worker exit, it releases the

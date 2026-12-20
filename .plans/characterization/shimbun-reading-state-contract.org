@@ -17,30 +17,45 @@ Shimbun stores one =subject-article-state= row keyed by
 authoritative; a select-then-insert sequence is insufficient under concurrent
 requests. The row has no source-owner, subscription-owner, or global meaning.
 
-An active article may be read, unread, or starred only when SH-06
-=active-visible(subject, article)= is true. An article may be unstarred
-whenever =star-visible(subject, article)= is true, so its owner can remove a
-star after a subscription or active payload is gone. All other foreign, absent, deleted, disabled, archived-without-star, or
-random article references return the same ADR 0003 =404= result and mutate
-nothing. An operation never asks whether a different subject has state for the
-article.
+An article may be marked read, marked unread, or starred only when SH-06
+=active-visible(subject, article)= is true: it is active content of a source
+to which the subject has an enabled subscription. An article may be unstarred
+whenever =star-visible(subject, article)= is true: the subject has starred it
+and its content is active or a verified retained payload. So an owner can
+remove a star after the subscription is disabled or removed, or after the
+active payload is gone. Every other reference returns the same ADR 0003 =404=
+result and mutates nothing: a random or foreign article, an article of the
+subject's own disabled or removed subscription (for read, unread, and star),
+and an archived article the subject has not starred. An operation never asks
+whether a different subject has state for the article.
+
+Each action checks first, as the first step of its transaction and before it
+looks up any article or state row, that no deletion receipt exists for the
+subject. If one exists the result is
+=subject-deleted=, mapped to =401 unauthorized=, and nothing is written. No
+action is exempt, including a repeat that would change nothing, and
+=subject-deleted= takes precedence over =absent=.
 
 * Individual transitions and idempotence
 
 The conceptual core operations are:
 
 #+begin_example
-set-read(subject, article-id, desired, server-now) -> state | absent
-set-star(subject, article-id, desired, server-now) -> state | absent
-mark-visible-read(subject, selection, server-now) -> changed-count
+set-read(subject, article-id, desired, server-now)
+  -> state | absent | subject-deleted
+set-star(subject, article-id, desired, server-now)
+  -> state | absent | subject-deleted
+mark-visible-read(subject, selection, server-now)
+  -> changed-count | absent | subject-deleted
 #+end_example
 
 =set-read(..., true)= sets =read-at= to =server-now= only if it is null;
 =set-read(..., false)= clears it. =set-star(..., true)= sets =starred-at= only
 if null; =set-star(..., false)= clears it. Repeating a successful desired state
 is a no-op: it returns the current state and does not advance an existing
-timestamp. Clients cannot supply either timestamp. A state row is deleted only
-when both timestamps are null and it is not needed as a retained-star reference.
+timestamp. Clients cannot supply either timestamp. A state row is deleted
+when both timestamps are null; a row with a star is never deleted by a read
+action.
 
 The state upsert/revision happens atomically with the visibility predicate. A
 concurrent read/star change to the same pair preserves both columns: a
@@ -63,9 +78,13 @@ A non-null =starred-at= is the personal archive-retention reference described by
 ADR 0006; it does not keep active content for every subscriber. When SH-12
 archives an article, it keeps the stable article ID, source provenance, verified
 archive payload, and subject state relation. The owner sees it only through
-SH-06's starred-history view. Clearing the final star removes that personal
-reference and makes the archive row eligible for later archive-expiry policy;
-it does not synchronously delete any archive payload.
+SH-06's starred-history view. Clearing the final star on a retained article
+removes that personal reference and, in the same transaction, starts the
+article's archive-expiry clock (=unreferenced-since=); it does not
+synchronously delete any archive payload. A star cannot be added to a retained
+article, because starring needs active visibility. When archive expiry later
+removes an unstarred retained article, it also removes every remaining state
+row for it (ART-07).
 
 =read-at= affects only the caller's unread filter/count. =starred-at= affects
 only the caller's starred filter/count and retained visibility. Neither changes

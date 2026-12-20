@@ -18,6 +18,12 @@ updates every city by geocoding. The disposition is unchanged. ADR 0013
 defines the target contract. KO-08 and KO-10 proofs were then aligned with
 ADR 0013, and KO-02 with ADR 0004's "API token" wording.
 
+Amended on 2026-12-19: AK-07, KO-08, KO-09, FC-06, FC-09, FC-11, and FC-13
+were aligned with the amended state models and ADRs 0003, 0007, 0012, 0013,
+and 0016. No disposition changed. The Tenki state model
+=tenki-weather-state-model.org= now exists and is the proof source for KO-08
+and KO-09.
+
 * Purpose and reading rules
 
 This catalog turns the Phase 00 provisional matrix into target behavior. It does
@@ -66,10 +72,10 @@ and 0005.
 | AK-04 | Organization tags, rename, and collision merge | Retain | Akaibu | =A1= | TP1 rename collision atomically deduplicates bookmark links within one subject scope. |
 | AK-05 | Normalized live-URL uniqueness | Retain | Akaibu | =A1= | Equivalent live URLs conflict for one subject, may exist for another, and deleted rows do not block recreate. |
 | AK-06 | Full-text bookmark search | Retain | Akaibu | =A2= | Rebuilt FTS indexes title, description, URL, and organization tags without deleted or foreign rows. |
-| AK-07 | Metadata refresh operations and retry states | Retain | Akaibu | =A2= | Distinct operations move through claim, attempt, retry, completion, terminal failure, and cancellation with one active operation per bookmark and no duplicate lease ownership. |
+| AK-07 | Metadata refresh operations and retry states | Retain | Akaibu | =A2= | Distinct operations move through claim, attempt, retry, completion, terminal failure, and cancellation with one active operation per bookmark and no duplicate lease ownership. An expired lease taken by the running process returns to retry with backoff, or ends as terminal failure at the attempt limit; an expired lease left by an earlier process returns to retry at once and uses up no attempt; a fetch stopped by drain returns to retry and uses up no attempt, and drain cancels no refresh operation. |
 | AK-08 | Outbound-fetch safety limits | Retain | Akaibu | =A2= | DNS, redirect, size, timeout, and private-address tests release every transport, lease, and connection. |
 | AK-09 | Archive lookup and backfill | Redesign | Akaibu | =A3= | Explicit idempotent archive operation dry-runs, checkpoints partial work, and preserves provenance. |
-| AK-10 | Pinboard import | Redesign | Akaibu | =A3= | Write-free dry run predicts execution; replay adds no bookmark or TP1 tag association. |
+| AK-10 | Pinboard import | Redesign | Akaibu | =A3= | Write-free dry run predicts execution; replay adds no bookmark or TP1 tag association. This is the operator Pinboard import command; the public =POST /imports= is a separate operation whose replay rule (quarantined records are evaluated again) is ADR 0016's. |
 | AK-11 | Account and credential storage | Redesign | Koseki | =A3= | Account map attaches every bookmark row to one Koseki subject or reports quarantine. |
 | AK-12 | =X-Auth-Token= and =user:= dialect | Retire | Application | =A3= | Route, OpenAPI, parser, fixture, and log-key scans find neither predecessor form. |
 | AK-13 | Akaibu-specific JSON envelopes | Retire | Application | =A3= | Contracts admit only direct target schemas and Problem Details, never =status= or =data= wrappers. |
@@ -83,14 +89,14 @@ and 0005.
 | SH-01 | Subscription create, read, update, and delete | Retain | Shimbun | =S1= | Revision-guarded subject subscriptions preserve private-by-default and explicit shared-source behavior without exposing source state. |
 | SH-02 | RSS, Atom, and JSON Feed parsing | Retain | Shimbun | =S1= | Dialect fixtures produce one article model across missing IDs, repeated items, and updates. |
 | SH-03 | Conditional fetch and redirects | Retain | Shimbun | =S1= | One leased source work item applies URL-bound validators, allowed redirects, accepted content, and scheduling atomically. |
-| SH-04 | Retry, backoff, deactivation, and Retry-After | Retain | Shimbun | =S1= | A failing source cannot starve due sources; retry floors and terminal deactivation advance eligibility deterministically. |
+| SH-04 | Retry, backoff, deactivation, and Retry-After | Retain | Shimbun | =S1= | A failing source cannot starve due sources; retry floors, deactivation, and the probe of a deactivated source advance eligibility deterministically. A redirect-target conflict is an ordinary counted failure. |
 | SH-05 | Article sanitization and excerpts | Retain | Shimbun | =S1= | Hostile HTML never reaches a response unsanitized; excerpts and provenance remain deterministic. |
 | SH-06 | Article listing and counts | Redesign | Shimbun | =S2= | Subject-visible subscriptions and retained stars drive keyset lists and counts with no inference. |
 | SH-07 | Read and star state | Redesign | Shimbun | =S2= | One subject's state transition cannot alter another's state or archive access. |
 | SH-08 | Categories and ordering | Redesign | Shimbun | =S2= | Category membership and order are constrained to one subject; changing one leaves another unchanged. |
 | SH-09 | Feed, article, and organization tags | Redesign | Shimbun | =S2= | Typed TP1 organization and source values remain distinct in storage, filtering, OpenAPI, and import. |
 | SH-10 | OPML import and export | Redesign | Shimbun | =S2= | Subject-scoped replay is idempotent, creates private sources, and reveals no other subject's URL or tag. |
-| SH-11 | Scheduler lifecycle | Retain | Shimbun | =S3= | Start, claim, stop, reconstruction, and lease recovery preserve distinct source-fetch/retention work and one worker owner. |
+| SH-11 | Scheduler lifecycle | Retain | Shimbun | =S3= | Start, claim, stop, reconstruction, and lease recovery preserve distinct source-fetch/retention work and one worker owner. Drain releases leased work without a counted failure and cancels no manual fetch or retention run; a lease left by an earlier process is recovered at once without a counted failure. |
 | SH-12 | Archive-then-purge retention | Redesign | Shimbun | =S3= | Revision/digest-pinned work leaves active content or verified archive at every crash/race boundary, never neither. |
 | SH-13a | Manual feed-fetch action | Redesign | Shimbun | =S3= | Each idempotency-keyed subject operation may join one private source-work item without bypassing cooldown or using GET. |
 | SH-13b | =GET /feeds/{id}/fetch= | Retire | Application | =S3= | No target route descriptor or OpenAPI operation permits a GET domain mutation. |
@@ -109,8 +115,8 @@ and 0005.
 | KO-05 | Akaibu remote adapter | Redesign | Application | =K1= | Local and remote adapters satisfy identical port success and domain-failure contracts. |
 | KO-06 | Response cache for remote calls | Redesign | Remote seams | =K1= | Cache keys isolate provider, subject where applicable, operation, and parameters; local calls add no cache state. |
 | KO-07 | Circuit breaker for remote calls | Redesign | Remote seams | =K1= | Breaker state is provider-instance scoped and removed from local paths after cutover. |
-| KO-08 | City and location CRUD, with server-side geocoding of a city name or postal code | Redesign | Tenki | =K2= | Every location is subject-local under ADR 0013: no shared-public catalog, no cross-subject read or write, and no accidental global mutation. A country plus a city name or postal code still resolves to stored coordinates server-side; a no-match or unavailable geocoder creates no record. |
-| KO-09 | Weather retrieval and projection | Retain | Tenki | =K2= | Units, decimal URLs, missing fields, partial city failure, and stale data project deterministically. |
+| KO-08 | City and location CRUD, with server-side geocoding of a city name or postal code | Redesign | Tenki | =K2= | Every location is subject-local under ADR 0013: no shared-public catalog, no cross-subject read or write, and no accidental global mutation. A country plus a city name or postal code still resolves to stored coordinates server-side; a no-match or unavailable geocoder creates no record. The per-subject location limit and the deletion fence are rechecked inside the insert transaction (=tenki-weather-state-model.org=). |
+| KO-09 | Weather retrieval and projection | Retain | Tenki | =K2= | Units, decimal URLs, missing fields, partial city failure, and stale data project deterministically. The cache-entry and circuit-breaker machines in =tenki-weather-state-model.org= prove one provider call per key at a time, a bounded stale age, a bounded cache, and a process-wide outbound call budget. |
 | KO-10 | Generated weather overview | Redesign | Tenki | =K2= | ADR 0013 defers the overview: the initial target exposes no overview route. If later restored, it has provenance and timeout policy, and its absence never withdraws base weather readiness. |
 | KO-11 | Encrypted singleton Akaibu identity | Retire | Koseki | =K2= | Import explicitly consumes or ignores the source row; no steady-state database or log holds its credential. |
 | KO-12 | Pass-through upstream wire shapes | Retire | Application | =K2= | Comparator rejects upstream envelopes, statuses, and errors not declared by target OpenAPI. |
@@ -195,7 +201,9 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
 - Owner: Koseki request context plus the owning capability.
 - Outcome: use =401 unauthorized=, =403 forbidden=, =404 not_found=, =409
   conflict=, =412 precondition_failed=, or =428 precondition_required= as ADR 0003
-  requires; subject isolation may intentionally collapse to =404=.
+  requires; subject isolation may intentionally collapse to =404=. A write for
+  a subject whose data was purged by account deletion is =subject-deleted=,
+  which maps to =401 unauthorized= (ADR 0012 deletion fence).
 - Retry and observation: authenticate, obtain a new ETag, or resolve conflict as
   applicable; record request ID and safe subject correlation only.
 - Readiness and proof: no readiness effect. Two-subject and same-ETag races prove
@@ -223,9 +231,13 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
 
 ** FC-09: rate limiting and Retry-After
 
-- Owner: the limiting capability or remote adapter.
+- Owner: the application for the per-subject request rate limit and the
+  in-flight admission limit; otherwise the limiting capability or remote
+  adapter.
 - Outcome: locally enforced limits return =429 rate_limited=; =Retry-After=
-  appears only when a concrete delay or date is known.
+  appears only when a concrete delay or date is known. An =/api= request over
+  =application.request.max-in-flight= returns =503 service_unavailable= with
+  =Retry-After: 1= (ADR 0007); health and OpenAPI routes are exempt.
 - Retry and observation: retry no earlier than advertised; record limit class and
   outcome without raw client tokens or unbounded subject labels.
 - Readiness and proof: no general readiness effect. Boundary tests distinguish an
@@ -249,7 +261,13 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
 - Retry and observation: bounded supervised restart where configured; record
   lifecycle state, queue age, due work, attempts, and last progress timestamp.
 - Readiness and proof: Akaibu fetcher and Shimbun scheduler make readiness false
-  when critical; fixtures prove no duplicate worker or orphan lease.
+  when critical; fixtures prove no duplicate worker or orphan lease. A worker
+  boundary handles =error= only. When a readiness-critical worker exhausts its
+  restart budget, or stays stalled past the cancellation wait
+  (=application.worker.cancel-wait-ms=), the application shuts down and exits
+  nonzero. Koseki's
+  deletion and maintenance workers are noncritical: their failure leaves
+  Koseki degraded and nothing exits.
 
 ** FC-12: partial archive, retention, and import operation
 
@@ -270,6 +288,12 @@ Problem type and =code= must be one-to-one under ADR 0003 when exposed.
   shutdown phase, deadline outcome, and resource-close summary.
 - Readiness and proof: liveness may remain available until exit. Fixtures send
   SIGTERM at each phase and detect no leaked connection, thread, or listener.
+  A signal before =:running= aborts startup. Drain releases leased work back
+  to its waiting state without spending an attempt and cancels no
+  client-visible operation; a lease that outlives the process is recovered by
+  the next one as an earlier-generation lease (ADR 0007). A thread blocked in SQLite or
+  Argon2 is not interrupted; if it outlasts the shutdown deadline the process
+  reports an incomplete shutdown and exits nonzero.
 
 ** FC-14: local versus remote provider failure
 

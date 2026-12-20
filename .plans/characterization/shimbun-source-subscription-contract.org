@@ -46,9 +46,18 @@ It is not an update side effect.
 A subject-facing read, update, delete, subscription list, source-derived article
 list, or count begins with the request subject's subscription predicate. A
 foreign, deleted, or absent subscription produces the ADR 0003 non-disclosing
-=404= result. A subject cannot infer another subject's private source, a shared
-source it has not subscribed to, another subscriber, validator, schedule,
-failure state, source tags, article count, or source identifier.
+=404= result. A subject cannot infer another subject's private source, or a
+shared source it has not subscribed to, and no response carries a validator,
+schedule, failure state, or source identifier.
+
+For a shared source the rule is narrower, and it is exact: a subject can
+never learn who else subscribes to the source, or how many subjects do. That
+some other subscriber exists or existed is not hidden. A shared source has
+one history and one fetch state, so a new subscriber may see articles
+ingested before its subscription, or a source that is already deactivated,
+and may conclude that someone subscribed earlier. That is the nature of the
+=shared= choice (ADR 0006, ADR 0017); =private= is the default for this
+reason.
 
 Initial sources are anonymous HTTP(S) feeds only. Userinfo-bearing URLs,
 credential-bearing URLs, and request credentials are rejected before a source or
@@ -63,24 +72,49 @@ Names below are conceptual, not final generic-function or HTTP spellings.
 
 #+begin_example
 subscribe-source(subject, normalized-url, visibility, display-name, organization)
-  -> created-subscription | existing-subscription
+  -> created-subscription | existing-subscription | validation-failed
+   | subscription-limit-reached | idempotency-key-reused | subject-deleted
 read-subscription(subject, subscription-id)
   -> subscription | absent
 update-subscription(subject, subscription-id, expected-revision,
                     display-name?, enabled?, organization?)
-  -> updated-subscription | unchanged-subscription | absent
-   | subscription-revision-precondition-failed
+  -> updated | unchanged | validation-failed | absent
+   | revision-precondition-failed | subject-deleted
 unsubscribe-source(subject, subscription-id, expected-revision)
-  -> removed | absent | subscription-revision-precondition-failed
+  -> removed | absent | revision-precondition-failed
+   | subject-deleted
 #+end_example
+
+=absent= is this contract's local name for the model's
+=subscription-not-found=. =validation-failed= covers a rejected source request
+and an invalid member. =idempotency-key-reused= is the ADR 0003 conflict of
+the public create adapter.
+
+Every mutating operation, the three above, checks first, as the first step of
+its transaction and before it looks up any subscription or source row, that
+no deletion receipt exists for the subject (the deletion fence, SD-03 in the state model). If one exists the
+result is =subject-deleted= and nothing is written; the adapter maps it to
+=401 unauthorized=. No mutation is exempt: an update that would change
+nothing (SUB-04) and a create that would return an existing subscription
+(SUB-08) are refused too, and =subject-deleted= takes precedence over
+=absent= and over a revision mismatch.
 
 =subscribe-source= chooses only the natural key selected by the requested
 visibility. It creates/selects the source and creates/selects the subject's
 subscription atomically. A shared creation by two subjects may select one
 source, but creates one subscription per subject. A private creation by two
 subjects with the same normalized URL creates two sources. An existing
-subscription is an idempotent domain result. The public create adapter applies
-ADR 0003's idempotency-key contract without changing these identity rules.
+subscription is an idempotent domain result (SUB-08): it is returned
+unchanged, whether enabled or disabled, and no other request member is
+applied. The public create adapter applies ADR 0003's idempotency-key contract
+without changing these identity rules.
+
+A subject may hold at most =shimbun.subscriptions.max-per-subject= live
+subscriptions, enabled or disabled; removed ones do not count. A create that
+would exceed the limit returns =subscription-limit-reached= and writes
+nothing. The count is taken in the insert transaction, so concurrent creates
+cannot both pass at the limit. Returning an existing subscription does not
+consult the limit.
 
 A created subscription starts at logical revision =1=. Its HTTP representation
 uses a strong opaque ETag under ADR 0003; the revision is not a public integer or
@@ -93,9 +127,15 @@ and subject organization/category links. It cannot change the source URL,
 visibility, anonymous retrieval policy, validators, scheduling state, source
 tags, parsed articles, or another subject's subscription. A disabled
 subscription is not normally article-visible and does not make a source
-fetch-eligible by itself. Re-enabling it resumes eligibility according to the
-scheduler contract; it does not reset source validators or fabricate an
-immediate fetch.
+fetch-eligible by itself. Re-enabling it creates no work and does not reset
+source validators or fabricate an immediate fetch: the scheduler's next
+due-source scan (FW-01) finds the source when it is due.
+
+Disabling a subscription cancels, in the same transaction, the acting
+subject's own nonterminal manual fetch operations for it, with reason
+=subscription_disabled= (MO-06). This happens whether or not other subjects
+subscribe to the source. Their operations and the shared fetch work are not
+affected.
 
 Update compares the expected revision inside the write transaction. An
 effective replacement advances the subscription revision exactly once. A
@@ -104,12 +144,23 @@ revision matches. Two writes presenting one expected revision have at most one
 effective success.
 
 =unsubscribe-source= removes the caller's subscription and its organization and
-category links atomically. It does not delete a shared source or any other
-subject's subscription. A source with an enabled remaining subscription remains
-fetch-eligible. When its last enabled subscription is removed, it becomes
-ineligible for further fetches and is handled only by the retention policy; it
-is not synchronously purged. Existing subject retained-star references remain
-subject-private and continue to follow ADR 0006's archive rule.
+category links atomically. It also cancels the caller's own nonterminal manual
+fetch operations for that subscription, with reason =subscription_removed=
+(MO-06), whether or not other subscribers exist. It does not delete a shared
+source or any other subject's subscription or operation. A source with an
+enabled remaining subscription remains fetch-eligible and its in-flight fetch
+continues. When its last enabled subscription is removed, it becomes
+ineligible for further fetches (FW-05); it is not synchronously purged.
+Existing subject retained-star references remain subject-private and continue
+to follow ADR 0006's archive rule.
+
+A source left with no live subscription, enabled or disabled, is marked
+orphaned at that moment (SRC-10). A new subscription clears the mark
+(SRC-11). After =shimbun.source.orphan-retention-days= without one, the
+retention run collects the source (SRC-12): it first archives each article
+that some subject has starred, then deletes the source, its fetch state and
+work, and its unstarred articles. The starred articles stay readable to their
+starrers as retained history.
 
 Removal compares the expected revision in the same transaction, advances it
 once, and leaves a terminal non-visible tombstone for that subscription ID. A
@@ -137,6 +188,10 @@ credential, article body, network response, scheduler, or source-derived tag.
 | SHB-SRC-05 | Repository | Removing A's shared subscription preserves B's subscription and source eligibility; removing B's last enabled subscription makes the source ineligible without a synchronous source/content purge. |
 | SHB-SRC-06 | Repository | Two concurrent shared subscriptions create/select one source and one subscription per subject; the same-subject replay has one subscription. |
 | SHB-SRC-07 | Repository | Matching-revision update/no-op/removal follow SUB-03 through SUB-07; two effective writes with one revision yield at most one success, and resubscription after removal gets a new ID. |
+| SHB-SRC-08 | Repository | At the subscription limit a create returns =subscription-limit-reached= and writes nothing; two concurrent creates at one below the limit yield one success; an existing subscription is still returned at the limit. |
+| SHB-SRC-09 | Repository | When A disables or removes its subscription to a source B also subscribes to, A's nonterminal manual operations become =cancelled= with the matching reason, and B's operation and the shared work are unchanged. |
+| SHB-SRC-10 | Repository | After the subject's deletion receipt exists, create, update, and removal return =subject-deleted= and write nothing. This includes a no-op update, a create for an existing subscription, and a request that names a missing subscription or a stale revision: the receipt is checked before any row lookup. |
+| SHB-SRC-11 | Repository | A source with no live subscription is marked orphaned; a resubscription clears the mark; collection after the orphan period keeps only starred articles, in retained form. |
 
 The fixture test database uses target migrations and fake source-state values.
 It must not open, change, or derive a predecessor database. The foreign-result
@@ -155,8 +210,9 @@ restored passing commands once a target harness exists.
 Acceptance requires private same-URL isolation, explicit shared-source reuse,
 same-subject replay, concurrent shared creation, source/subscription update
 separation, foreign absence equivalence, last-enabled-unsubscribe eligibility,
-revision-guarded no-op/update/removal, terminal-ID resubscription, and
-credential-bearing URL rejection. The intentional subject-less private lookup
+revision-guarded no-op/update/removal, terminal-ID resubscription, the
+subscription limit, per-subject operation cancellation, the deletion fence,
+orphan marking and collection, and credential-bearing URL rejection. The intentional subject-less private lookup
 must be observed failing before this contract is considered complete.
 
 * Provenance and redesign boundary

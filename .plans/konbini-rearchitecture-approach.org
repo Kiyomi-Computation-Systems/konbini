@@ -11,7 +11,11 @@
   not an implementation plan; each phase will receive a separate plan after its
   governing decisions are recorded in =.plans/decisions/=.
 - ADRs 0001 through 0017 are accepted and govern. This document was revised on
-  2026-12-19 to match them. Where it and an accepted ADR disagree, the ADR
+  2026-12-19 to match them, and revised again the same day after the critical
+  review amended the ADRs and the four state models (lifecycle order and
+  tables, worker failures, the in-flight request limit, the deletion fence and
+  participants, session expiry, sign-in throttling, and the Tenki, Reader, and
+  Archives details below). Where it and an accepted ADR disagree, the ADR
   wins.
 
 * Executive summary
@@ -132,10 +136,10 @@ ADR 0007 defines the lifecycle protocol. Its operations are:
 | Operation | Purpose |
 |-----------+---------|
 | =make-service= | Allocate a service value from validated configuration and explicit dependencies; no I/O |
-| =preflight-service= | Bounded, non-mutating boot checks, including migration history |
-| =start-service= | Acquire runtime resources and start readiness-critical workers |
+| =preflight-service= | Bounded, non-mutating boot checks on a constructed service, including migration history |
+| =start-service= | Acquire runtime resources and start workers; returns only after every readiness-critical worker reports healthy |
 | =service-health= | Return a structured, safe health observation |
-| =drain-service= | Refuse new work and cancel or quiesce owned workers |
+| =drain-service= | Refuse new work and quiesce owned workers; a worker releases its leased work and no client-visible operation is cancelled |
 | =stop-service= | Release owned resources by a deadline; idempotent |
 
 ADR 0007 allows the spelling to vary; =AGENTS.md= naming rules decide the final
@@ -162,6 +166,38 @@ needed. Account deletion, for example, moves the account to =deletion-pending=
 in Koseki, revokes its credentials, and records a durable deletion operation;
 each data-owning capability then acknowledges its own retryable cleanup before
 Koseki finalizes the deletion (ADR 0012).
+
+Two rules keep this safe without a shared transaction (ADRs 0002 and 0012):
+
+- *Participants are fixed by the build.* Every capability compiled into the
+  build profile that owns subject data must acknowledge: =archives= (Akaibu),
+  =reader= (Shimbun), and =weather= (Tenki). A compiled-in service that is
+  disabled at run time still takes part: the application purges its database
+  through a deletion-only opening, with no service instance, pool, worker, or
+  route. Its database path therefore stays required configuration. If the
+  database file does not exist, there is nothing to delete and the participant
+  reports success (=acknowledged-no-data=): no receipt is written and no file
+  is created.
+- *The deletion fence.* A participant's purge transaction writes a permanent
+  receipt for the subject, one per subject. Every later transaction that
+  would write a row for that subject checks for the receipt first and writes
+  nothing; a request gets =401 unauthorized= and a worker discards its result.
+  A write that commits before the purge is removed by it, so no ordering
+  leaves data behind.
+- *Reconciliation at startup.* Koseki's permanent tombstones are the authority
+  on which subjects are deleted; a receipt is one database's local proof. At
+  every application start, after Koseki has started and before any
+  participant starts, the application makes the two agree for each
+  participant database that exists: Koseki re-admits a deletion that a
+  receipt proves, and a participant purges every tombstoned subject it has no
+  receipt for. This covers a database restored from an older backup and a
+  database file created after the no-database answer. A failure here fails
+  startup. A legacy import runs the same step first and requires its target
+  subject to be =active= (ADRs 0007 and 0012).
+
+A Koseki-owned worker drives the operation with a lease, retries with backoff,
+and marks the operation =blocked= for an administrator after a set number of
+failures.
 
 * Target composition
 
@@ -448,8 +484,10 @@ ADR 0014 decides:
   password setup token, and the account holder redeems it with a new password.
   An administrator never sets or sees a password.
 - The last active administrator cannot be disabled, deleted, or demoted.
-- Failed sign-ins are throttled per login name and per client address; no
-  failure count ever locks an account.
+- Failed sign-ins are throttled by two budgets: one keyed by the pair of login
+  name and client address, and one keyed by client address alone. No failure
+  count ever locks an account, and one address cannot lock a login name out
+  for everyone else.
 
 A small identity library owns only transport-neutral values and predicates, such
 as =subject-id=, =request-context=, permission names, and policy combinators.
@@ -469,10 +507,13 @@ ADR 0004 decides:
   only as a keyed HMAC verifier. The cookie is =__Host-konbini_session= with
   =Secure=, =HttpOnly=, and =SameSite=Lax=. A session-authenticated unsafe
   request carries =X-CSRF-Token=, and the edge validates =Origin=.
-- A session lasts at most 30 days and at most 7 days idle by default. An API
-  token does not expire unless created with an expiry. A request authenticated
-  by an API token cannot create credentials, change the password, or request
-  deletion (ADR 0014).
+- A session lasts at most 30 days and at most 7 days idle by default. A
+  session stores its issue time and last-used time, not an expiry. Whether it
+  is still valid is worked out at each authentication from those two times and
+  the configured lifetimes, so a changed lifetime applies to existing sessions
+  at their next request. An API token does not expire unless created with an
+  expiry. A request authenticated by an API token cannot create credentials,
+  change the password, or request deletion (ADR 0014).
 - Verifiers use HMAC-SHA-256 from Ironclad; random values come from the
   operating system, never from =cl:random= or Ironclad's generator (ADR 0015).
 - The predecessor =AUTH_TOKEN= and Akaibu =X-Auth-Token= are not accepted.
@@ -516,7 +557,8 @@ opaque values but have no foreign key into the Koseki database.
 An account is =active=, =disabled=, =deletion-pending=, or =deleted= (ADR 0012).
 Disabling is reversible and revokes every session and API token at once;
 re-enabling never restores them. Deletion is irreversible; downstream cleanup
-is a separate retryable workflow that each capability acknowledges.
+is a separate retryable workflow that each capability acknowledges, driven by
+a Koseki-owned worker that does not affect readiness.
 
 ** Akaibu
 
@@ -524,7 +566,11 @@ ADR 0016 is the Archives capability contract. Akaibu retains bookmark, tag,
 metadata, archive, search, and fetch-queue ownership. A bookmark carries one
 primary image as a URL with its declared dimensions, alternative text, and
 media type; Akaibu never downloads or serves image content. A subject can
-export its bookmarks as JSON and import that format back. Account and credential ownership moves to Koseki, but existing
+export its bookmarks as JSON and import that format back. A metadata refresh
+that finds the same page content publishes nothing: the bookmark's revision,
+ETag, and =page.fetched_at= stay as they were. =page.fetched_at= is the time
+the currently published content was first published; the refresh operation
+carries the time of the latest check. Account and credential ownership moves to Koseki, but existing
 Akaibu password hashes and API tokens are not imported: each user enrolls a
 Koseki password and creates new tokens (ADR 0004). Akaibu records =owner-id= as
 the Koseki subject ID and receives it through the request context.
@@ -574,6 +620,19 @@ entry no star references is removed 30 days later. A starred article stays
 visible to its owner in starred history from the moment it is starred, with or
 without a subscription, before and after archiving (ADRs 0006 and 0017).
 
+Three housekeeping rules follow from the same records:
+
+- A source that repeated failures deactivated is probed once a day by default.
+  A successful probe reactivates it. A source the publisher reported gone
+  (HTTP 410) is never fetched again.
+- A source with no subscription for 30 days by default is collected: its fetch
+  state and unstarred articles are deleted, and starred articles are kept in
+  archived form for the subjects who starred them.
+- When an archive entry expires while the feed still lists it, a small marker
+  (source, entry key, digest, last-seen time) stays so the entry is not
+  ingested again as new. An archived entry that reappears unchanged stays
+  archived; one that reappears changed becomes active again.
+
 Search uses FTS5 over article title and content, restricted to the caller's
 enabled subscriptions. It is the =q= parameter of the article list and composes
 with the subscription, category, typed-tag, read, starred, and date filters.
@@ -588,9 +647,14 @@ and weather caching. ADR 0011 decides that Tenki starts with no import of the
 legacy =cities= table. ADR 0013 makes every location subject-local,
 unique per subject by coordinates, and readable only by its owner; it also
 defines the weather API and a units preference per subject.
+=characterization/tenki-weather-state-model.org= composes these rules into
+state machines for locations, preferences, the provider cache entry, the
+circuit breaker, and the =weather= deletion participant.
 
-Fetched forecast data may be shared as a cache keyed by coordinates, units, and
-request parameters because the upstream result is not inherently user-owned.
+Fetched forecast data may be shared as an in-process cache keyed by coordinates
+rounded to two decimal places and units, because the upstream result is not
+inherently user-owned. The cache is bounded, makes at most one provider call
+for a key at a time, and the service instance has an outbound call budget.
 Historical weather persistence is not assumed; it requires a separate product
 decision and retention policy.
 
@@ -670,29 +734,75 @@ database. Imports report counts, rejects, and reconciliation evidence.
 ADR 0007 governs. The application shell owns process lifecycle. It builds one
 =application-runtime= per =serve= invocation, holding explicit =service-runtime=
 instances; a stopped or failed runtime is single-use. Application and services
-share one state vocabulary: =:new=, =:preflighting=, =:constructed=,
-=:starting=, =:running=, =:draining=, =:stopping=, =:failed=, and =:stopped=.
+share one state vocabulary. The normal path is =:new=, =:constructed=,
+=:preflighting=, =:starting=, =:running=, =:draining=, =:stopping=, and
+=:stopped=; =:failed= is entered when startup fails. The order is always
+construct first, with no side effects, then preflight. ADR 0007 holds one
+complete transition table for the application (APP-01 through APP-16) and one
+for a service (SVC-01 through SVC-17). Stop is valid in every state (for a
+service, every state after =:new=), and a failure during drain or stop is
+recorded without ending teardown early.
 
-Boot validates configuration, constructs each enabled service without side
-effects, preflights it (migration history must already be current), starts it,
-and binds the listener only after every readiness-critical component is ready.
-Components start in dependency order and stop in reverse order. Koseki is a
-required dependency of the request edge.
+Boot validates configuration, constructs every enabled service without side
+effects, then preflights each one (migration history must already be current),
+starts each one, and binds the listener only after every readiness-critical
+component is ready. Startup is bounded by =application.startup.deadline-ms=
+(default 60000), and a signal before =:running= aborts it. Components start in
+dependency order and stop in reverse order. Koseki is a required dependency of
+the request edge.
 
-On the first =SIGTERM= or =SIGINT= the application enters =:draining=, readiness
-returns =503=, and new requests are refused. Shutdown is bounded by
+The admission gate limits =/api= requests in flight to
+=application.request.max-in-flight= (by default the listener's thread limit
+minus 8). A request over the limit gets a =503= Problem with =Retry-After=.
+=/health=, =/health/ready=, and =/openapi.json= are exempt. The guarantee is
+this and no more: when every admitted =/api= request is blocked in its
+handler, the reserved threads remain for the exempt routes and for refusals.
+A connection that has not yet sent its request header is not counted, so
+enough slow connections can still occupy every thread until the listener's
+timeout ends them; the buffering reverse proxy is the defence, and the health
+routes are then delayed, not refused forever (ADRs 0007, 0014, and 0015).
+
+A worker's top-level boundary handles =error= only. On an =error= the worker
+records a safe reason, releases what it owns, and exits; its supervisor
+restarts it as a new generation under a restart budget. When a
+readiness-critical worker exhausts that budget, or stays stalled past
+=application.worker.cancel-wait-ms= after its cancellation was requested, the
+application starts coordinated shutdown and exits nonzero so the orchestrator
+restarts it. When a
+noncritical worker exhausts it, the service stays degraded and nothing exits.
+A serious condition that is not an =error=, such as heap exhaustion, is never
+handled and ends the process (ADR 0015).
+
+On the first =SIGTERM= or =SIGINT= in =:running= the application enters
+=:draining=, readiness returns =503=, and new requests are refused. A signal
+before =:running= aborts startup instead and goes straight to cleanup. Drain
+releases leased work back to its waiting state, due at once and with no
+attempt spent; it cancels no client-visible operation (a metadata refresh, a
+manual fetch, a retention run, or a deletion operation), which finishes after
+the next start.
+
+The application chooses a random /process generation/ at each start, and
+every durable work lease records the generation that took it. An expired
+lease left by an earlier process is recovered at once without spending an
+attempt or counting a failure, because the work was not at fault; an expired
+lease of the running process spends the attempt and backs off (ADR 0007).
+
+Shutdown is bounded by
 =application.shutdown.grace-ms= (default 30000); =serve= exits nonzero if a
-resource cannot stop by the deadline.
+resource cannot stop by the deadline. A thread blocked inside SQLite or an
+Argon2 hash cannot be interrupted; it is bounded by the busy timeout or the
+hash duration instead.
 
 The following predecessor invariants are retained:
 
 - a partial startup failure cleans up everything already opened;
 - shutdown is idempotent;
-- a worker owns a dedicated database connection or explicit pool checkout;
+- a worker owns a dedicated database connection and never borrows a request
+  connection;
 - stop signals cancellation and performs a bounded join;
 - a timed-out worker cannot resume as a zombie after restart;
 - server stop precedes closing connections still used by requests;
-- serious conditions cannot skip later cleanup; and
+- an error in one cleanup step cannot skip later cleanup; and
 - worker state and last failure are observable through health and logs.
 
 Akaibu's fetcher and Shimbun's scheduler remain separate implementations until a
@@ -735,8 +845,9 @@ ADR 0015 governs.
 TDD applies at every phase. A test is complete only after its failure has been
 observed for the intended reason. Tests use Parachute; property tests use the
 project-local harness described in =state-machine-verification.org=, which also
-defines how the Akaibu and Shimbun state models are verified. It does not yet
-cover =koseki-account-state-model.org=.
+defines how all four state models (Koseki, Akaibu, Shimbun, and Tenki), the
+ADR 0007 lifecycle tables, and the deletion fence are verified. That plan is
+still proposed. Its TLA+ layer is an optional aid run by hand, not a CI gate.
 
 ** Characterization
 
@@ -826,8 +937,8 @@ Purpose: establish the identity boundary needed by every tenant-aware service.
 
 - Treat ADRs 0012 and 0014 and
   =.plans/characterization/koseki-account-state-model.org= as the lifecycle
-  and API contract. Each slice names its account, password, session, token, key, and
-  deletion transition IDs as applicable.
+  and API contract. Each slice names its account, password, setup-token,
+  session, token, key, deletion, and audit transition IDs as applicable.
 - Implement users, password authentication, API tokens, sessions, permissions,
   revocation, and audit records.
 - Implement browser-session and API-token middleware.
@@ -835,7 +946,9 @@ Purpose: establish the identity boundary needed by every tenant-aware service.
 - Implement reversible disablement and irreversible deletion without reviving
   old credentials.
 - Coordinate subject deletion through explicit capability ports and durable,
-  idempotent participant acknowledgements; do not span service databases.
+  idempotent participant acknowledgements; do not span service databases. The
+  Koseki-owned deletion worker and the build-fixed participant list are part
+  of this phase.
 - Implement =create-admin=, administrator-created accounts, and password setup
   tokens (ADR 0014).
 - Provision the administrator-named bootstrap subject that legacy imports
@@ -871,6 +984,9 @@ Purpose: separate weather behavior from the application shell.
 - Move weather projections, upstream clients, caching, and configuration.
 - Implement ADR 0013, the Tenki capability decision ADR 0011 required: location
   ownership, uniqueness, geocoding, and API contract.
+- Treat =.plans/characterization/tenki-weather-state-model.org= as the
+  implementation contract: each slice names its transition IDs and proves its
+  guards, effects, and race outcomes.
 - Persist no fetched weather data; the provider cache is in-process (ADR 0013).
 - Do not import legacy city data; report every legacy city as skipped
   (ADR 0011).

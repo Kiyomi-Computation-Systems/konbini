@@ -28,6 +28,23 @@ session-only rule, the wrong-current-password response, the repeated deletion
 request, the deleted-account tombstone, and audit retention are stated in
 full.
 
+Amended on 2026-12-19 (follow-up): the Koseki maintenance worker has a
+declared schedule, =koseki.maintenance.interval-hours=, and ineffective
+setup-token, session, and API-token rows have a declared retention floor.
+
+Amended on 2026-12-19 (second review): the authentication budget keys an IPv6
+client by its /64 prefix, has a stated window and clear-on-success rule, and
+is bounded by =koseki.auth.max-tracked-keys=; a request from a trusted proxy
+that yields no client address is refused; every sign-in attempt runs one
+Argon2id verification, a dummy one for an unknown or credentialless login
+name; an expired session that an authentication or a maintenance run observes
+is revoked; the maintenance run also revokes expired sessions and tokens and
+removes idempotency records older than ADR 0003's window; resumption of a
+deletion operation takes an =Idempotency-Key=; an API-token principal cannot
+change the login name or revoke the credentials of its own subject; and
+operator commands that write subject data require an =active= subject; and
+the reverse proxy is required to buffer requests, which ADR 0015 relies on.
+
 * Decision
 
 ** Provisioning model
@@ -43,7 +60,10 @@ Both apply KAC-01 from =characterization/koseki-account-state-model.org=. An
 account created by an administrator starts =active= and credentialless, as ADR
 0012 allows. Nothing creates a default, anonymous, first-request, or imported
 account. A legacy import names an existing subject (ADR 0006's
-=--bootstrap-subject=); it never creates one.
+=--bootstrap-subject=); it never creates one. Under ADR 0012, an operator
+command that writes subject data first runs deletion reconciliation and then
+requires the named subject to be =active= in Koseki; otherwise it fails with
+the outcome =subject-not-active= and writes nothing.
 
 ** First administrator
 
@@ -147,8 +167,16 @@ values, and the current time. It is evaluated at each authentication, as ADR
 0012 requires; no scheduler has to run for a session to expire.
 
 Because nothing but the two times is stored, a change to either configured
-value applies to every existing session at its next authentication. Shortening
-a value ends old sessions sooner; lengthening it extends them.
+value applies to every existing =active= session at its next authentication.
+Shortening a value ends old sessions sooner; lengthening it extends them.
+
+Lengthening a value does not revive a session whose expiry was observed (ADR
+0012). An authentication that finds a session expired revokes it in the same
+step (SES-10), and every maintenance run revokes the sessions it finds
+expired. A revoked session is never effective again. The one remaining window
+is a session that expired, unpresented, after the last maintenance run before
+the restart that lengthened the value: at most
+=koseki.maintenance.interval-hours=.
 
 To avoid a write on every request, Koseki advances a session's last-used time
 only when the stored value is more than 60 seconds old. In that case the write
@@ -199,11 +227,18 @@ A request authenticated by an API token cannot:
   subject; or
 - call any administration operation that issues a credential or setup token.
 
+- change the login name of its own subject through the administration
+  =PATCH=; or
+- revoke a session or API token of its own subject through the administration
+  routes.
+
 Each of these returns =403 forbidden= for an API-token principal. A leaked
 token therefore cannot mint further credentials, lock the owner out, or delete
-an account. The administration operations that revoke another subject's
-session or API token are not in this list: an API token that holds =admin= may
-call them.
+an account. The last two close the administration path to a lockout: without
+them a leaked token that holds =admin= could rename its owner's login or
+revoke its owner's sessions. The administration operations that revoke
+/another/ subject's session or API token, or change another subject's login
+name, are not in this list: an API token that holds =admin= may call them.
 
 ** Authentication budget
 
@@ -214,20 +249,40 @@ Koseki limits failed password verifications and failed setup-token redemptions:
 | =koseki.auth.max-failures-per-login-and-client= | pair of normalized login name and client address | 10 | 3 through 100 |
 | =koseki.auth.max-failures-per-client= | client address | 50 | 3 through 1000 |
 | =koseki.auth.window-seconds= | length of the window, in seconds | 900 | 60 through 86400 |
+| =koseki.auth.max-tracked-keys= | most budget entries held in memory, both budgets together | 100000 | 1000 through 10000000 |
 
-All three are integers. The first key replaces the earlier
+All four are integers. The first key replaces the earlier
 =koseki.auth.max-failures-per-login=, which counted by login name alone.
+
+"Client address" in the budget means the /client key/: an IPv4 address as it
+is, an IPv6 address reduced to its /64 prefix, and an IPv4-mapped IPv6 address
+taken as the IPv4 address. One client usually controls a whole IPv6 /64, so
+counting single IPv6 addresses would count nothing.
 
 - A failed password verification counts against both budgets. This covers
   sign-in and a wrong current password at =PUT /me/password= or
   =POST /me/deletion=.
 - A failed setup-token redemption counts against the per-client budget only;
   it names no login.
+- A sign-in for an unknown login name is a failed password verification and
+  counts the same way, under the normalized name that was sent.
+- A window belongs to one key. It starts at that key's first counted failure
+  and lasts =koseki.auth.window-seconds=. When it ends the count is
+  discarded.
 - A pair or a client address that reaches its limit inside the window gets
-  =429 rate_limited= until the window passes, whether or not the next attempt
+  =429 rate_limited= until the window ends, whether or not the next attempt
   would have succeeded. The response does not say which limit was reached.
 - A successful sign-in clears the count of its (login name, client address)
-  pair. It does not clear the per-client count.
+  pair. It does not clear the per-client count. Nothing else clears a count
+  early.
+- The table is bounded. When a new entry is needed and
+  =koseki.auth.max-tracked-keys= entries exist, entries whose window has ended
+  are removed first; if there is none, the entry whose window started
+  earliest is removed. Removing a live entry forgets its failures; hashing
+  cost still bounds guessing.
+- Authenticating a session or API token has no Koseki budget and never
+  returns =429= from Koseki. The per-subject limit of ADR 0003 applies after
+  authentication.
 
 Because the per-login budget is keyed by the client address as well, one
 address that fails repeatedly throttles only itself. It cannot stop the
@@ -241,6 +296,13 @@ Argon2id at ADR 0004's parameters, computed by =libargon2= (ADR 0015), uses
 =koseki.auth.max-concurrent-hashes= hashing operations at once, default 2, range
 1 through 16. A request that cannot start hashing within its request deadline
 is =503 service_unavailable=.
+
+Every sign-in attempt that passes the budget runs exactly one Argon2id
+verification under that limit (ADR 0012). For an unknown login name or a
+credentialless account, Koseki verifies against a dummy PHC string of the
+current profile, generated from random input at Koseki start, and discards
+the result. An unknown login name therefore takes as long as a wrong
+password, and is refused with =503= under the same load.
 
 The budget is in-process state of the Koseki service instance. It is not
 persisted and resets on restart. It never locks an account: no failure count
@@ -293,6 +355,15 @@ is =204= and changes nothing; an unknown or foreign identifier is
 (ADR 0003). A retry that carries a credential revoked since the first attempt
 is =401 unauthorized=, even when the first attempt succeeded.
 
+- =POST /subjects=, the administration deletion, and the administration
+  =resumption= operation accept =Idempotency-Key= and follow ADR 0003
+  unchanged: an identical retry inside the 24-hour window returns the stored
+  original response, and a different request with the same key is
+  =409 idempotency_key_reused=. For the deletion and the resumption that
+  response is the original =202=, whatever state the operation has reached
+  since.
+- A record older than the 24-hour window is ignored: the request runs as a
+  new one. The maintenance run removes such records.
 - =POST /api-tokens=, =POST /api-tokens/{token_id}/rotation=, and the
   administration =password-setups= operation accept =Idempotency-Key=. Under
   ADR 0012 a retry of a committed success cannot replay the secret. It returns
@@ -326,17 +397,17 @@ namespace. Every operation requires the =admin= permission.
 | =GET /subjects= | Accounts in every state, cursor envelope; filter by =state= and =login_name= |
 | =POST /subjects= | Create an =active= credentialless account. =201= with =Account= |
 | =GET /subjects/{subject_id}= | =Account= with strong =ETag=, in every state; a deleted account is a tombstone |
-| =PATCH /subjects/{subject_id}= | JSON Merge Patch of =login_name=, =display_name=, =permissions=; requires =If-Match= |
+| =PATCH /subjects/{subject_id}= | JSON Merge Patch of =login_name=, =display_name=, =permissions=; requires =If-Match=. Session principal only to change the login name of the caller's own subject |
 | =PUT /subjects/{subject_id}/state= | =active= or =disabled=; requires =If-Match=. Applies ADR 0012 disablement or re-enablement |
 | =POST /subjects/{subject_id}/password-setups= | =201= with the raw setup token once. Session principal only |
 | =POST /subjects/{subject_id}/deletion= | =202= with the deletion operation identifier. Session principal only |
 | =GET /subjects/{subject_id}/sessions= | Safe session metadata |
-| =DELETE /subjects/{subject_id}/sessions/{session_id}= | =204= |
+| =DELETE /subjects/{subject_id}/sessions/{session_id}= | =204=. Session principal only when the subject is the caller's own |
 | =GET /subjects/{subject_id}/api-tokens= | Safe token metadata |
-| =DELETE /subjects/{subject_id}/api-tokens/{token_id}= | =204= |
+| =DELETE /subjects/{subject_id}/api-tokens/{token_id}= | =204=. Session principal only when the subject is the caller's own |
 | =GET /deletion-operations= | Deletion operations, cursor envelope; filter by =state= |
 | =GET /deletion-operations/{operation_id}= | State, per-participant acknowledgement, safe blocking reason |
-| =POST /deletion-operations/{operation_id}/resumption= | Resume a =blocked= operation. =202= |
+| =POST /deletion-operations/{operation_id}/resumption= | Resume a =blocked= operation. =202=. Accepts =Idempotency-Key= |
 | =GET /audit-events= | Sanitized audit events, cursor envelope; filter by =subject_id=, =kind=, and time range |
 
 =POST /subjects= creates no password and no setup token. Giving a new account
@@ -361,7 +432,9 @@ that is already deletion-pending or deleted it creates nothing and returns
 *Deletion operations.* A deletion operation that fails
 =koseki.deletion.max-attempts= times for one participant (ADR 0012) becomes
 =blocked= with a safe reason. Resumption applies only to a =blocked=
-operation; for any other state it is =409 conflict=.
+operation; for any other state it is =409 conflict=. A deletion that
+reconciliation re-admitted from a participant receipt (ADR 0012) appears here
+like any other, with a new operation identifier.
 
 *Last administrator.* An operation that would leave no =active= account holding
 =admin= (disabling, deleting, or removing =admin= from the last one) is
@@ -384,12 +457,51 @@ than =koseki.audit.retention-days= (integer, default 365, range 30 through
 finalizes its events keep only the opaque subject identifier, as ADR 0012's
 tombstone rule requires.
 
+** Maintenance work
+
+Koseki maintenance is a Koseki-owned, readiness-noncritical worker (ADR 0007),
+separate from the deletion worker of ADR 0012. Koseki owns one declaration for
+it under ADR 0009:
+
+| Key | Meaning | Default | Range |
+|-----+---------+---------+-------|
+| =koseki.maintenance.interval-hours= | Hours between maintenance runs | 24 | 1 through 168 |
+
+The key is an integer. The worker runs once when Koseki starts and then every
+=koseki.maintenance.interval-hours=. One run does four things, in this order:
+
+- it deletes audit events older than =koseki.audit.retention-days= (AUD-02 in
+  the Koseki state model);
+- it revokes every session and API token it finds expired (SES-10, TOK-10);
+- it removes setup-token, session, and API-token rows that have been
+  ineffective (consumed, revoked, or expired) for longer than
+  =koseki.audit.retention-days= (PST-05, SES-07, TOK-07). A session counts
+  from its revocation time, because its expiry is not stored; and
+- it removes Koseki's idempotency records older than the 24-hour window of
+  ADR 0003 (IDM-01).
+
+Each run is idempotent: repeating it, or resuming after a crash, removes
+nothing extra. Each run is bounded: it works in short transactions that each
+delete a fixed bounded batch, and it stops when nothing more is due or when
+drain is requested. It removes only rows that can no longer authenticate, and
+revokes only credentials that are already expired. A
+failed run is retried by the supervisor; if the restart budget is exhausted
+Koseki is =degraded= and nothing exits.
+
+One hour is the floor because a run scans for due rows and more often gains
+nothing; 168 hours is a week. The audit retention period is reused as the
+floor for credential rows so that no second retention key is needed and no
+audit event outlives the row it names by design.
+
 ** Reverse proxy and transport
 
 Konbini is deployed behind a reverse proxy such as Caddy or nginx. The proxy
 terminates TLS; Konbini's listener speaks plain HTTP and is not exposed to
 clients directly. Konbini does not terminate TLS, manage certificates, or send
-=Strict-Transport-Security=; those are the proxy's job.
+=Strict-Transport-Security=; those are the proxy's job. The proxy must also
+buffer requests: it forwards a request to Konbini only after it has read the
+request header and body from the client, so a slow client holds a proxy
+connection and not a Konbini thread (ADR 0015, ADR 0007).
 
 This is transport metadata only. It is not the "reverse-proxy assertion" that
 ADR 0004 rejects: the proxy never tells Konbini who the user is.
@@ -408,6 +520,13 @@ The rules are:
   list. Otherwise =X-Forwarded-For= and =X-Forwarded-Proto= are ignored.
 - The client address is the rightmost entry of =X-Forwarded-For= that is not
   itself a trusted proxy address. With no trusted peer, it is the TCP peer.
+- A request under =/api/v1= from a trusted peer with no usable
+  =X-Forwarded-For= entry is refused with ADR 0003's =400 malformed_request=
+  before authentication. "No usable entry" means the header is absent, is
+  empty, cannot be parsed as a list of IP addresses, or names only trusted
+  proxy addresses. Konbini never falls back to the proxy's own address: that
+  would put every client in one budget entry. =/health=, =/health/ready=, and
+  =/openapi.json= are exempt.
 - The request scheme is =X-Forwarded-Proto= from a trusted peer, otherwise
   =http=. The RFC 7239 =Forwarded= header is not read.
 - A request under =/api/v1= whose scheme is not =https= is refused with
@@ -476,7 +595,13 @@ predecessor had one account and no registration flow.
 - A person who forgets their password must ask an administrator.
 - A setup token travels out of band; its safety depends on how the
   administrator delivers it. Its short life and single use bound the exposure.
-- The authentication budget is per process and resets on restart.
+- The authentication budget is per process and resets on restart. It is
+  bounded, so a flood of distinct keys can push out live entries.
+- A sign-in for an unknown login name costs one Argon2id verification.
+- A proxy that sends no =X-Forwarded-For= makes every API request fail with
+  =400=.
+- An administrator who works only through an API token cannot rename or sign
+  out their own account; they need a session for that.
 - Password guessing against one login name from many addresses is slowed only
   by hashing cost and password strength, not by the per-login budget.
 - A retried sign-in or a lost rotation response can leave an unused session
@@ -577,6 +702,34 @@ Rejected. Any client could then forge its address and scheme.
 - [ ] Failures from one client address never cause =429= for the same login
   name from another address.
 - [ ] Failed redemptions count only against the per-client budget.
+- [ ] Two IPv6 addresses in one /64 share a budget entry; two in different
+  /64 prefixes do not; an IPv4-mapped IPv6 address shares the entry of its
+  IPv4 address.
+- [ ] A key's count is discarded when its window ends, and a successful
+  sign-in clears only its (login name, client address) entry.
+- [ ] The budget never holds more than =koseki.auth.max-tracked-keys=
+  entries; ended windows are evicted before the oldest live entry.
+- [ ] A failed session or API-token authentication is never =429= from
+  Koseki.
+- [ ] An =/api/v1= request from a trusted peer with an absent, empty,
+  unparsable, or all-trusted =X-Forwarded-For= is =400 malformed_request=
+  before authentication; the health routes are still served.
+- [ ] A sign-in for an unknown login name and one for a credentialless
+  account each run one Argon2id verification, count as a failure, and return
+  the generic =401=.
+- [ ] A session observed expired by an authentication or a maintenance run is
+  revoked and is still refused after its lifetime value is raised.
+- [ ] A maintenance run revokes expired sessions and API tokens and removes
+  idempotency records older than 24 hours, and keeps younger records.
+- [ ] A keyed request repeated after 24 hours is not replayed.
+- [ ] A retried resumption with the same =Idempotency-Key= returns the
+  original =202=; a different request with that key is
+  =409 idempotency_key_reused=.
+- [ ] An API-token principal that holds =admin= gets =403= when it changes its
+  own subject's login name or revokes its own subject's session or API token,
+  and succeeds for another subject.
+- [ ] An operator command that writes subject data refuses a subject that is
+  not =active=.
 - [ ] A retried token-creating, token-rotating, or setup-token-issuing request
   returns =409 credential_secret_not_replayable= with safe metadata and no
   secret.
@@ -592,6 +745,11 @@ Rejected. Any client could then forge its address and scheme.
   shows only =id=, =state=, and =deleted_at=.
 - [ ] No API operation edits or deletes an audit event; the retention purge
   removes only events older than the configured period.
+- [ ] The maintenance worker runs once at start and then every
+  =koseki.maintenance.interval-hours=; a run removes audit events past
+  retention, credential rows ineffective for longer than the retention
+  period, and expired idempotency records, removes nothing else, and removes
+  nothing more when repeated.
 - [ ] Disabling, deleting, or demoting the last active administrator is
   =409 last_admin=, including when two such requests race.
 - [ ] No administration response contains a password, PHC string, raw bearer,

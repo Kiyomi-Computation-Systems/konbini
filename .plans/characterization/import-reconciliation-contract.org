@@ -141,6 +141,8 @@ add a code, but may not repurpose a published code or change its disposition.
 | Akaibu URL fails target normalization/policy | =bookmark_url_invalid= | =quarantined= |
 | Unmapped record conflicts with live owner-scoped URL | =live_bookmark_url_conflict= | =quarantined= |
 | Akaibu tag fails TP1 | =invalid_tag= | =quarantined= |
+| Bookmark title or description fails the target field rules (ADR 0016) | =invalid_user_field= | =quarantined= |
+| Bookmark creation time is missing, malformed, or in the future (ADR 0016) | =invalid_timestamp= | =quarantined= |
 | Akaibu raw fetched body | =raw_metadata_not_imported= | =skipped= |
 | Akaibu other fetched state/archive observation | =derived_metadata_reinitialized= | =skipped= |
 | Akaibu image URL/metadata | =image_projection_reinitialized= | =skipped= |
@@ -155,7 +157,15 @@ add a code, but may not repurpose a published code or change its disposition.
 | Old Konbini sealed identity without explicit authorization | =legacy_identity_not_authorized= | =skipped= |
 
 An authorization or snapshot verification error that prevents any safe scan uses
-a run-level Problem/condition code and has no row-class count. An unexpected
+a run-level Problem/condition code and has no row-class count. Two run-level
+failures come from ADR 0012 and apply to every import that writes subject
+data. Before its first write, an execution, replay, or resume runs deletion
+reconciliation, as application start does; a failure there is the run failure
+=deletion_reconciliation_failed=. It then requires every target subject it
+would write for to be =active= in Koseki; otherwise the run failure is
+=subject-not-active=. In both cases nothing is written and no report claims a
+scanned row. The command does not run while =serve= is running against the
+same databases (ADR 0012). An unexpected
 implementation condition is likewise a run failure, never an invented
 =source_record_malformed= result.
 

@@ -27,7 +27,8 @@ It records accepted IMP-03 through IMP-05 policy and does not reopen ADRs 0004,
 
 ADR 0004 and =koseki-akaibu-identity-import-contract.org= settle the policy:
 the administrator supplies an approved resolution manifest mapping every legacy
-=users.id= to exactly one =create=, =match=, or quarantine result. Login names,
+=users.id= to exactly one =match= or quarantine result. The import creates no
+subject: a =match= names a subject provisioned before the import. Login names,
 display names, hashes, and tokens never select a subject automatically.
 
 There is no further architecture choice. The import-run decision is the reviewed

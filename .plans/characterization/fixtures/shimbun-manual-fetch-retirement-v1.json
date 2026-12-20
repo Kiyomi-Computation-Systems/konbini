@@ -1,6 +1,6 @@
 {
   "fixture": "shimbun-manual-fetch-retirement-v1",
-  "format_version": 2,
+  "format_version": 3,
   "clock": "2031-04-05T12:00:00Z",
   "subjects": {
     "a": "00000000-0000-7000-8000-000000001301",
@@ -116,7 +116,26 @@
       "idempotency_key": "manual-a-1",
       "fingerprint": "empty-command",
       "expected": "same-operation",
+      "expected_response": "stored-original",
       "operation": "a-cooldown-op"
+    },
+    "replay_after_window": {
+      "subject": "a",
+      "subscription": "a_owned",
+      "idempotency_key": "manual-a-1",
+      "fingerprint": "empty-command",
+      "record_age_hours": 25,
+      "expected": "accepted",
+      "expected_new_operation": true
+    },
+    "join_leased": {
+      "subject": "b",
+      "subscription": "b_shared",
+      "idempotency_key": "manual-b-1",
+      "joins_source_work": "shared-work",
+      "expected": "accepted",
+      "expected_initial_state": "running",
+      "expected_work_delta": 0
     },
     "mismatch": {
       "subject": "a",
@@ -149,6 +168,68 @@
       "a": ["a-shared-op"],
       "b": ["b-shared-op"]
     }
+  },
+  "subscription_cancellation": {
+    "source": "shared_running",
+    "source_work": "shared-work",
+    "cases": {
+      "a_disables": {
+        "actor": "a",
+        "subscription": "a_shared",
+        "transition": "disable",
+        "expected_operations": {
+          "a-shared-op": {"state": "cancelled", "reason": "subscription_disabled"},
+          "b-shared-op": {"state": "running", "reason": null}
+        },
+        "expected_work_state": "leased"
+      },
+      "a_removes": {
+        "actor": "a",
+        "subscription": "a_shared",
+        "transition": "remove",
+        "expected_operations": {
+          "a-shared-op": {"state": "cancelled", "reason": "subscription_removed"},
+          "b-shared-op": {"state": "running", "reason": null}
+        },
+        "expected_work_state": "leased"
+      }
+    },
+    "after_work_success": {
+      "a-shared-op": "cancelled",
+      "b-shared-op": "completed"
+    }
+  },
+  "drain": {
+    "source_work": "shared-work",
+    "released": {
+      "expected_work_state": "pending",
+      "expected_work_due_at_once": true,
+      "expected_work_attempt_given_back": true,
+      "expected_source_failure_delta": 0,
+      "expected_operation_state": "running",
+      "expected_reason": null,
+      "after_restart_and_success": "completed"
+    },
+    "not_released": {
+      "expected_work_state": "leased",
+      "expected_operation_state": "running",
+      "after_restart": {
+        "lease_process_generation": "earlier",
+        "on_lease_expiry_work_state": "pending",
+        "expected_source_failure_delta": 0,
+        "expected_work_attempt_given_back": true
+      },
+      "after_lease_recovery_and_success": "completed"
+    },
+    "forbidden_operation_states": ["cancelled"]
+  },
+  "deletion_fence": {
+    "subject": "a",
+    "receipt_exists": true,
+    "subscriptions": ["a_owned", "b_foreign", "random"],
+    "expected": "subject_deleted",
+    "expected_operation_delta": 0,
+    "expected_row_lookups_before_refusal": 0
   },
   "legacy_get_probes": [
     {"method": "GET", "path_label": "predecessor-manual-fetch", "expected_queue_delta": 0},

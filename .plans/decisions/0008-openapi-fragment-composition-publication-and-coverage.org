@@ -10,6 +10,10 @@ Accepted on 2026-09-20.
 This record governs the fragment, composition, publication, and route-contract
 policies below.
 
+Amended on 2026-12-19: every operation under =/api= documents the =503=
+Problem that the ADR 0007 in-flight admission limit returns, through one
+base-owned response component.
+
 * Decision
 
 Konbini publishes one truthful, deployment-specific OpenAPI 3.1.2 document for
@@ -99,6 +103,16 @@ The application base owns the shared public vocabulary: =Problem=,
 public security schemes, and the three operational representation schemas
 =HealthLive=, =HealthReady=, and =HealthNotReady=. A fragment may reference
 these names, but may not redefine them.
+
+The base also owns the response component =ServiceUnavailableResponse=: the
+ADR 0003 =503 service_unavailable= Problem with a =Retry-After= header. It
+describes the answer the ADR 0007 admission gate gives an =/api= request over
+=application.request.max-in-flight=. Every operation whose composed path is
+under =/api= declares a ="503"= response that references this component. The
+composer rejects an =/api= operation without it and never adds it silently.
+=/health=, =/health/ready=, and =/openapi.json= are exempt from the gate and
+do not declare it for that reason; =/health/ready= keeps its own ADR 0007
+=503=.
 
 Every fragment-owned component key has the exact prefix
 =<capability>.=, for example =archives.Bookmark=, =reader.Article=, or
@@ -430,6 +444,10 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] A route registered outside the descriptor path or an undeclared transport
   route fails structural validation; the allowed CORS preflight cannot dispatch a
   domain operation.
+- [ ] An =/api= operation whose fragment omits the ="503"= response that
+  references =ServiceUnavailableResponse= fails composition; a request refused
+  by the ADR 0007 in-flight limit validates against that response, including
+  its =Retry-After= header.
 - [ ] A resolved operation example validates against its request or response
   schema; an emitted but undocumented status/media-type pair, malformed Problem
   Details response, wrong security requirement, or undocumented cache behavior

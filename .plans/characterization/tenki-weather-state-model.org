@@ -58,14 +58,14 @@ the Phase 5 contract fixes from the KO-09 characterization.
 | Preferences | =subject-id= | =unset=, =set= | Tenki database | owner only |
 | Cache entry | cache key | =absent=, =fresh=, =refreshing=, =stale=, =failed-until= | process memory | none; only through forecast =status= |
 | Circuit breaker | service instance | =closed=, =open=, =half-open= | process memory | only as the generic =degraded= marker |
-| Deletion participant | (deletion operation, subject) | receipt absent, receipt present | Tenki database | none |
+| Deletion participant | subject | receipt absent, receipt present | Tenki database | none |
 
 An absent location is an input condition, not a persisted state. Deleting a
 location removes its row. No tombstone is kept: the UUIDv7 is never generated
 again, and Tenki has no delta feed that would need one.
 
-Tenki has no worker, no lease, and no durable operation resource. Cross-cutting
-decision D5 on leases therefore does not apply.
+Tenki has no worker, no lease, and no durable operation resource. The worker
+and lease rules of ADR 0007 and ADR 0012 therefore do not apply to it.
 
 * Configuration declarations
 
@@ -80,10 +80,11 @@ when Tenki is disabled (see "Deletion participant").
 | =tenki.provider.api-key-ref= | secret reference | required | =env:= or =file:= | Provider credential |
 | =tenki.provider.timeout-seconds= | integer | 10 | 1 through 60 | Whole-call deadline for one provider call, the probe included |
 | =tenki.provider.max-calls-per-minute= | integer | 60 | 1 through 6000 | Outbound call budget for the whole service instance |
+| =tenki.geocoding.max-calls-per-subject-per-minute= | integer | 10 | 1 through 600 | Geocoding calls one subject's requests may start per minute |
 | =tenki.cache.onecall-ttl-seconds= | integer | 600 | 60 through 86400 | How long an answer is =fresh= |
 | =tenki.cache.max-stale-seconds= | integer | 3600 | 0 through 86400 | How long after freshness ends an answer may be served as =stale=; 0 forbids stale answers |
 | =tenki.cache.failure-hold-seconds= | integer | 30 | 1 through 300 | After a failed call, how long the key is not fetched again |
-| =tenki.cache.max-entries= | integer | 2000 | 1 through 100000 | Most cache entries; least recently used is evicted first |
+| =tenki.cache.max-entries= | integer | 2000 | 1 through 100000 | Most cache entries; the least recently used evictable entry is evicted first (CACHE-10) |
 | =tenki.circuit-breaker.failure-threshold= | integer | 5 | 1 through 100 | Failures inside the window that open the breaker |
 | =tenki.circuit-breaker.time-window-seconds= | integer | 60 | 1 through 3600 | Length of the failure window |
 | =tenki.circuit-breaker.initial-backoff-seconds= | integer | 10 | 1 through 3600 | First open duration |
@@ -114,10 +115,10 @@ through six digits. The adapter reads the digits of the number's text exactly.
 |-------+--------|
 | =35.011564=, =35=, =-0.5= | accepted |
 | =-0= or =-0.000000= | accepted as 0 |
-| more than six digits after the point, even trailing zeros (=35.0115640=) | =validation-error= |
-| exponent form (=3.5e1=) | =validation-error= |
-| a JSON string, boolean, or =null= | =validation-error= |
-| latitude outside -90 through 90, longitude outside -180 through 180 | =validation-error= |
+| more than six digits after the point, even trailing zeros (=35.0115640=) | =validation-failed= |
+| exponent form (=3.5e1=) | =validation-failed= |
+| a JSON string, boolean, or =null= | =validation-failed= |
+| latitude outside -90 through 90, longitude outside -180 through 180 | =validation-failed= |
 
 Nothing is rounded or truncated. Longitudes -180 and 180 are both valid and are
 different stored values.
@@ -126,7 +127,9 @@ different stored values.
 
 A representation writes a coordinate from the stored integer as a plain decimal
 with exactly six digits after the point, for example =35.011564= and
-=135.000000=. It never uses an exponent or a float suffix.
+=135.000000=. It never uses an exponent or a float suffix. In JSON the
+coordinate is a number token with exactly those characters, not a string and
+not a float that the JSON library formats.
 
 ** Rounding a provider coordinate
 
@@ -174,26 +177,41 @@ an integer revision that starts at 1 and backs the strong =ETag=.
 
 | ID | Command | Source | Guard | Target and atomic effects |
 |----+---------+--------+-------+---------------------------|
-| LOC-01 | =create-location=, coordinates form | absent | valid request; no stored idempotency record for the key (else LOC-10); and, inside the insert transaction: no deletion receipt for the subject, the subject holds fewer than =tenki.locations.max-per-subject= locations, and none at these microdegrees | =saved= at revision 1; insert the row and, when a key was sent, the idempotency record, in one transaction. No provider call |
-| LOC-02 | =create-location=, place form: admit | absent | valid request; no stored idempotency record (else LOC-10); in one read: no deletion receipt, and the subject is under the limit | no durable change; the request goes on to resolve the place through the cache machine, outside any transaction and holding no pool connection |
-| LOC-03 | =create-location=, place form: commit | absent | resolve returned a match; then every LOC-01 in-transaction guard is checked again, and the idempotency record is looked up again in that transaction | =saved= at revision 1 with the rounded provider coordinates and, when =name= was omitted, the provider's canonical name; same effects as LOC-01. The place query is not stored |
+| LOC-01 | =create-location=, coordinates form | absent | valid request; then, inside the insert transaction and in this order: no deletion receipt for the subject; no unexpired idempotency record for the key (else LOC-10); the subject holds fewer than =tenki.locations.max-per-subject= locations; and none at these microdegrees | =saved= at revision 1; insert the row and, when a key was sent, the idempotency record, in one transaction. No provider call |
+| LOC-02 | =create-location=, place form: admit | absent | valid request; in one read, in this order: no deletion receipt; no unexpired idempotency record (else LOC-10); and the subject is under the limit | no durable change; the request goes on to resolve the place through the cache machine, outside any transaction and holding no pool connection |
+| LOC-03 | =create-location=, place form: commit | absent | resolve returned a match from a =fresh= geocoding entry; then every LOC-01 in-transaction guard is checked again, in the same order, the idempotency record included | =saved= at revision 1 with the rounded provider coordinates and, when =name= was omitted, the provider's canonical name; same effects as LOC-01. The place query is not stored |
 | LOC-04 | =read-location=, =list-locations= | =saved= | request subject owns the row | no change; return the representation and, for one location, its =ETag= |
-| LOC-05 | =replace-location=, coordinates form | =saved= | owner; expected revision matches; no deletion receipt; the desired name, coordinates, or country code differ; no *other* location of the subject is at the new microdegrees; all in one transaction | remain =saved=; write the fields; advance the revision once; set =updated_at= |
-| LOC-06 | =replace-location=, either form, no-op | =saved= | owner; expected revision matches; no deletion receipt; the desired representation is identical | remain =saved=; no write and no revision advance; return the unchanged representation and =ETag= |
-| LOC-07 | =replace-location=, place form: admit | =saved= | valid request; in one read: owner, expected revision matches, no deletion receipt | no durable change; the request goes on to resolve the place, as in LOC-02 |
-| LOC-08 | =replace-location=, place form: commit | =saved= | resolve returned a match; then every LOC-05 guard is checked again in the write transaction against the resolved values | as LOC-05; when nothing differs, LOC-06 applies instead |
-| LOC-09 | =delete-location= | =saved= | owner; expected revision matches; no deletion receipt | absent; delete the row |
-| LOC-10 | idempotent replay of =POST /locations= | any | a stored record exists for (subject, operation, key) | same request digest: return the stored response, with no provider call and no write. Different digest: =idempotency-key-reused= |
-| LOC-11 | idempotency cleanup | any | runs inside the LOC-01 or LOC-03 insert transaction | delete at most 100 idempotency records, of any subject, older than the ADR 0003 retention window of 24 hours |
+| LOC-05 | =replace-location=, coordinates form | =saved= | in one transaction, in this order: no deletion receipt; owner; expected revision matches; the desired name, coordinates, or country code differ; no *other* location of the subject is at the new microdegrees | remain =saved=; write the fields; advance the revision once; set =updated_at= |
+| LOC-06 | =replace-location=, either form, no-op | =saved= | no deletion receipt, checked first; owner; expected revision matches; the desired representation is identical | remain =saved=; no write and no revision advance; return the unchanged representation and =ETag= (=unchanged=) |
+| LOC-07 | =replace-location=, place form: admit | =saved= | valid request; in one read, in this order: no deletion receipt; owner; expected revision matches | no durable change; the request goes on to resolve the place, as in LOC-02 |
+| LOC-08 | =replace-location=, place form: commit | =saved= | resolve returned a match from a =fresh= geocoding entry; then every LOC-05 guard is checked again, in the same order, in the write transaction against the resolved values | as LOC-05; when nothing differs, LOC-06 applies instead |
+| LOC-09 | =delete-location= | =saved= | in one transaction, in this order: no deletion receipt; owner; expected revision matches | absent; delete the row |
+| LOC-10 | idempotent replay of =POST /locations= | any | no deletion receipt, checked first; an unexpired stored record exists for (subject, operation, key) | same request digest: return the stored original response, with no provider call and no write. Different digest: =idempotency-key-reused= |
+| LOC-11 | idempotency cleanup | any | runs inside the LOC-01 or LOC-03 insert transaction, before the new record is inserted | delete the expired record for the request's own (subject, operation, key), if there is one; then delete at most 100 other expired idempotency records, of any subject |
 
 Rules that apply to several rows:
 
 - For LOC-04 through LOC-09, an absent location and another subject's location
   share the one outcome =location-not-found=.
-- The idempotency gate runs after authentication and validation and before any
-  other guard. A record is written only by the transaction that inserts a
-  location. Every other outcome stores nothing, so a retry with the same key is
-  evaluated again.
+- The deletion fence comes first. Every mutating request (LOC-01 through
+  LOC-03 and LOC-05 through LOC-10) checks for the subject's receipt after
+  authentication and validation and before it looks up any location,
+  preferences, or idempotency row. A subject with a receipt gets
+  =subject-deleted=, whatever else is true of the request: never
+  =location-not-found=, =revision-precondition-failed=, =replayed=, or
+  =unchanged=.
+- The idempotency gate runs next, before any other guard. A record is written
+  only by the transaction that inserts a location. Every other outcome stores
+  nothing, so a retry with the same key is evaluated again.
+- An idempotency record is *expired* when it is more than 24 hours old, the
+  ADR 0003 retention window, measured on the wall clock from the time it was
+  written. A record exactly 24 hours old is not expired. The gate ignores an
+  expired record even when LOC-11 has not removed it yet: the request is
+  evaluated as new, and LOC-11 removes the expired record in the insert
+  transaction so the new record can take its key.
+- Tenki has no worker. LOC-11 is its only cleanup of idempotency records, so a
+  subject that stops creating locations leaves at most its own expired
+  records until another subject's create removes them.
 - The states between admit and commit (LOC-02 to LOC-03, LOC-07 to LOC-08) are
   local to the request. Nothing durable records them. A crash, a failed
   resolve, or a cancelled request leaves no row to clean up.
@@ -224,9 +242,12 @@ client's =If-Match=.
 |----+---------+--------+-------+---------------------------|
 | PREF-01 | =read-preferences= | =unset= | authenticated subject | no change; return =units= from =tenki.units= with the revision-0 =ETag=. The response is always =200=; =If-None-Match= is ignored |
 | PREF-02 | =read-preferences= | =set= | authenticated subject | no change; return the stored =units= and =ETag=; honors =If-None-Match= |
-| PREF-03 | =replace-preferences= | =unset= | expected revision is 0; valid =units=; no deletion receipt; checked in the insert transaction | =set= at revision 1; insert the row. This is an effective change even when =units= equals the default: the choice is now pinned |
-| PREF-04 | =replace-preferences= | =set= | expected revision matches; valid =units= that differ; no deletion receipt | remain =set=; write =units=; advance the revision once |
-| PREF-05 | =replace-preferences= | =set= | expected revision matches; identical =units=; no deletion receipt | remain =set=; no write; return the unchanged representation and =ETag= |
+| PREF-03 | =replace-preferences= | =unset= | valid =units=; then, in the insert transaction and in this order: no deletion receipt; expected revision is 0 | =set= at revision 1; insert the row. This is an effective change even when =units= equals the default: the choice is now pinned |
+| PREF-04 | =replace-preferences= | =set= | valid =units=; then, in one transaction and in this order: no deletion receipt; expected revision matches; =units= differ | remain =set=; write =units=; advance the revision once |
+| PREF-05 | =replace-preferences= | =set= | valid =units=; then, in this order: no deletion receipt; expected revision matches; identical =units= | remain =set=; no write; return the unchanged representation and =ETag= (=unchanged=) |
+
+PREF-03 through PREF-05 check the deletion fence before they look up the
+preferences row, as the location writes do.
 
 PREF-01 never answers =304= because the body it returns depends on
 configuration that the revision-0 tag deliberately leaves out.
@@ -239,19 +260,43 @@ The *effective units* of a subject are the stored =units= when =set= and
 
 * Provider call admission
 
-Three things can stop a provider call before it is made. They are checked in
+Four things can stop a provider call before it is made. They are checked in
 this order, as one atomic decision under the service instance's in-memory lock:
 
 1. the cache entry's failure hold (a pure check on the entry);
-2. the circuit breaker (see "Circuit breaker machine"); and
-3. the outbound call budget.
+2. the circuit breaker (see "Circuit breaker machine");
+3. for a geocoding call only, the per-subject geocoding budget; and
+4. the outbound call budget.
 
-The *budget* counts provider calls of both operations (weather and geocoding)
-started by this service instance in the last 60 seconds. A call is admitted
-only while that count is below =tenki.provider.max-calls-per-minute=. A refused
-call consumes no budget. A call refused by the breaker is never counted, and
-the breaker does not move to =half-open= unless the budget also admits the
-probe.
+The *outbound call budget* counts provider calls of both operations (weather
+and geocoding) started by this service instance in the last 60 seconds. A call
+is admitted only while that count is below
+=tenki.provider.max-calls-per-minute=.
+
+The *per-subject geocoding budget* counts the geocoding calls that one
+subject's requests started in the last 60 seconds. A geocoding call is
+admitted only while that count is below
+=tenki.geocoding.max-calls-per-subject-per-minute=. It is checked before the
+outbound call budget, so one subject's place queries cannot use up the calls
+that everyone's forecasts need. Only a request that would start a call is
+counted: a =fresh= answer (CACHE-01) or a wait on another request's call
+(CACHE-03) costs the subject nothing. A weather call is never counted against
+a subject.
+
+Both budgets use the same window rule. A call started at time =t= is counted
+while the current time is before =t= + 60 seconds. A call exactly 60 seconds
+old is no longer counted.
+
+A refused call consumes neither budget. A call refused by the breaker is never
+counted, and the breaker does not move to =half-open= unless both budgets also
+admit the probe.
+
+The per-subject budget is the only Tenki in-memory state keyed by
+=subject-id=. It holds the start times of counted calls and nothing else. A
+subject's entry is removed when its last counted call leaves the window, so
+the table holds only subjects that geocoded in the last 60 seconds. It is lost
+on restart. The deletion participant does not touch it; a purged subject's
+entry leaves within 60 seconds.
 
 The lock is held only for the decision and for recording a result. It is never
 held during a network call.
@@ -301,8 +346,12 @@ refreshing -- failure, no usable value ----> failed-until (hold set)
 fresh -- TTL passes -----------------------> stale
 stale -- max-stale passes -----------------> failed-until or absent
 failed-until -- hold passes ---------------> absent
-any but refreshing -- eviction ------------> absent
+refreshing -- waiter's wait times out ------> stale or failed-until (hold set)
+evictable entry -- eviction ---------------> absent       (CACHE-10)
+any -- instance stop ----------------------> absent       (CACHE-11)
 #+end_example
+
+A non-waiting read (CACHE-12) changes no state and is not drawn.
 
 ** Cache transition table
 
@@ -310,26 +359,49 @@ any but refreshing -- eviction ------------> absent
 |----+-------+--------+-------+--------------------|
 | CACHE-01 | read | =fresh= | none | =fresh=; return the value as =available=; update last-used. No provider call |
 | CACHE-02 | read | =absent=, or =stale= with the hold over | admission grants the call | =refreshing=; the reader becomes the fetcher and makes exactly one provider call under =tenki.provider.timeout-seconds=, outside any database transaction and holding no pool connection |
-| CACHE-03 | read | =refreshing= | none | =refreshing=; the reader waits for the in-flight result and receives the same result as the fetcher. No second call |
-| CACHE-04 | fetch succeeds | =refreshing= | the entry still belongs to this instance generation | =fresh=; store the value and fetch time; clear the failure; report success to the breaker; wake waiters with =available= |
-| CACHE-05 | fetch fails | =refreshing= | a value is present and still inside the max-stale window | =stale=; record the failure class; =retry-at= = now + =tenki.cache.failure-hold-seconds=; report the failure to the breaker; wake waiters with the stale value and the failure class |
-| CACHE-06 | fetch fails | =refreshing= | no value, or the value is past the max-stale window | =failed-until=; drop any expired value; record the failure class and =retry-at= as in CACHE-05; report the failure to the breaker; wake waiters with the failure class |
+| CACHE-03 | read | =refreshing= | the in-flight call started no more than =tenki.provider.timeout-seconds= ago (else CACHE-13 first); the request can still wait (else CACHE-12) | =refreshing=; the reader waits for the in-flight result and receives the same result as the fetcher. No second call |
+| CACHE-04 | fetch succeeds | =refreshing= | the entry still belongs to this instance generation, and its in-flight marker is this fetch's | =fresh=; store the value and fetch time; clear the failure; report success to the breaker; wake waiters with =available= |
+| CACHE-05 | fetch fails | =refreshing= | the in-flight marker is this fetch's; a value is present and still inside the max-stale window | =stale=; record the failure class; =retry-at= = now + =tenki.cache.failure-hold-seconds=; report the failure to the breaker; wake waiters with the stale value and the failure class |
+| CACHE-06 | fetch fails | =refreshing= | the in-flight marker is this fetch's; no value, or the value is past the max-stale window | =failed-until=; drop any expired value; record the failure class and =retry-at= as in CACHE-05; report the failure to the breaker; wake waiters with the failure class |
 | CACHE-07 | read | =failed-until= | none | =failed-until=; return the recorded failure class. No provider call |
 | CACHE-08 | read | =stale= with the hold in force | none | =stale=; return the stale value with the recorded failure class. No provider call |
-| CACHE-09 | read | =absent=, or =stale= with the hold over | admission refuses the call (=circuit-open= or =call-budget-exhausted=) | unchanged, and no entry is created; return the stale value with the refusal class when one is usable, otherwise the refusal class alone. No provider call, no hold, nothing reported to the breaker |
-| CACHE-10 | eviction | any state except =refreshing= | the cache holds more than =tenki.cache.max-entries= entries after an insert | the least recently used entry becomes =absent= |
+| CACHE-09 | read | =absent=, or =stale= with the hold over | admission refuses the call (=circuit-open=, =subject-call-budget-exhausted=, or =call-budget-exhausted=) | unchanged, and no entry is created; return the stale value with the refusal class when one is usable, otherwise the refusal class alone. No provider call, no hold, nothing reported to the breaker |
+| CACHE-10 | eviction | any state except =refreshing= | the cache holds more than =tenki.cache.max-entries= entries after an insert | the least recently used entry whose failure hold is not in force becomes =absent=. Only when every entry outside =refreshing= has its hold in force does the least recently used of those become =absent= |
 | CACHE-11 | instance stop | any | Tenki drains or stops under ADR 0007 | every entry becomes =absent=; an in-flight call is cancelled and its result discarded; waiters receive =shutting-down= |
+| CACHE-12 | non-waiting read | any | the request has spent its provider-wait allowance (see "Forecast status derivation") | unchanged, and no entry is created. A =fresh= value is returned as =available=. Any other value still inside the max-stale window is returned as stale with class =request-wait-exhausted=, whether or not a refresh is in flight. Otherwise the class =request-wait-exhausted= alone. No provider call, no wait, no hold, nothing reported to the breaker |
+| CACHE-13 | waiter's wait times out | =refreshing= | a waiter has waited =tenki.provider.timeout-seconds= and the entry's in-flight marker is still the one it waited on; or a read finds an in-flight call that started more than =tenki.provider.timeout-seconds= ago | the waiter applies the fetch failure to the entry with class =provider-unreachable=: CACHE-05 when a value is still inside the max-stale window, otherwise CACHE-06. The in-flight marker is cleared, the hold is set, the failure is reported to the breaker once (BRK-09 when the call was the probe), and every waiter is woken with that result |
 
 Rules:
 
-- A waiter (CACHE-03) waits no longer than the provider timeout. The fetcher
-  always leaves =refreshing= through CACHE-04, CACHE-05, CACHE-06, or CACHE-11,
-  including when it unwinds on an error, so no waiter is left behind.
-- A =stale= value is returned only when a refresh has failed or been refused
-  (CACHE-05, CACHE-08, CACHE-09). The first read after the TTL always tries to
-  refresh; Tenki does not serve stale data while refreshing in the background.
+- A waiter (CACHE-03) waits no longer than the provider timeout, counted from
+  the moment it began to wait. The fetcher normally leaves =refreshing= first,
+  through CACHE-04, CACHE-05, CACHE-06, or CACHE-11, including when it unwinds
+  on an error: its own deadline started earlier. If it has not (its thread
+  died or stalled), the first waiter to time out applies CACHE-13. An entry
+  therefore never stays =refreshing= for longer than twice the provider
+  timeout while anyone reads it.
+- Each fetch has its own in-flight marker. A result that arrives when the
+  marker is no longer its own (CACHE-13 or CACHE-11 ran first) is discarded:
+  it changes no entry and reports nothing to the breaker.
+- A =refreshing= entry that no request waits on and whose fetcher never
+  returns is found by the next read of that key: a read that finds the
+  in-flight call older than the provider timeout applies CACHE-13 before it
+  proceeds.
+- A =stale= value is returned only in two cases: a refresh has failed or been
+  refused (CACHE-05, CACHE-08, CACHE-09, CACHE-13), or the read is a
+  non-waiting read by a request whose wait allowance is spent (CACHE-12). The
+  first read after the TTL by a request that can still wait always tries to
+  refresh; Tenki has no background refresh.
+- A place-form create or replace uses a geocoding answer only from a =fresh=
+  entry (CACHE-01 or CACHE-04). A stale geocoding value is never used to
+  place a location: the request takes the failure or refusal class that came
+  with it, as if no value were present.
 - An entry in =refreshing= is never evicted. The cache may exceed the maximum
   only by the number of entries then in =refreshing=.
+- Eviction prefers entries whose failure hold is not in force, so a burst of
+  inserts cannot erase a hold and cause an early retry (CACHE-10). When every
+  evictable entry is held, the hold of the evicted one is lost; the breaker
+  and the budgets still bound the calls.
 - The fetch belongs to the entry, not to the request that started it. If that
   request's client goes away, the call still runs to its timeout and its result
   is stored.
@@ -339,8 +411,8 @@ Rules:
 ** Failure classes
 
 A failure class is a safe internal value. It never contains a provider URL,
-status line, body, or credential. Each belongs to one of two families, and the
-family alone decides the HTTP status. The public spelling of =reason= is fixed
+status line, body, or credential. Each belongs to one of three families, and
+the family alone decides the HTTP status. The public spelling of =reason= is fixed
 by the Phase 5 contract.
 
 | Class | Cause | Family | Counts toward the breaker |
@@ -349,9 +421,14 @@ by the Phase 5 contract.
 | =provider-rate-limited= | HTTP 429 | unavailable | yes |
 | =provider-invalid-response= | a success status whose body fails the expected schema, an out-of-range coordinate, or any other unexpected status | invalid | yes |
 | =circuit-open= | refused by the breaker | unavailable | no |
-| =call-budget-exhausted= | refused by the budget | unavailable | no |
+| =call-budget-exhausted= | refused by the outbound call budget | unavailable | no |
+| =subject-call-budget-exhausted= | a geocoding call refused by the per-subject geocoding budget | subject-limited | no |
 | =request-wait-exhausted= | the forecast collection's wait allowance is spent (see below) | unavailable | no |
 | =shutting-down= | CACHE-11 | unavailable | no |
+
+=provider-unreachable= is also the class a timed-out waiter records
+(CACHE-13). The subject-limited family has one class. It arises only for a
+place-form create or replace and never appears in a forecast.
 
 * Circuit breaker machine
 
@@ -375,7 +452,7 @@ the time the open period ends, and whether a probe is in flight.
 | BRK-03 | call fails | =closed= | failures inside the last =time-window-seconds=, this one included, are below =failure-threshold= | =closed=; record the failure time |
 | BRK-04 | call fails | =closed= | failures inside the window, this one included, reach =failure-threshold= | =open=; open duration = =initial-backoff-seconds=; open period ends at now + duration |
 | BRK-05 | call requested | =open= | the open period has not ended | =open=; refuse with =circuit-open= |
-| BRK-06 | call requested | =open= | the open period has ended and the budget admits the call | =half-open=; admit this one call as the probe |
+| BRK-06 | call requested | =open= | the open period has ended and every budget that applies to the call admits it | =half-open=; admit this one call as the probe |
 | BRK-07 | call requested | =half-open= | a probe is in flight | =half-open=; refuse with =circuit-open= |
 | BRK-08 | probe succeeds | =half-open= | none | =closed=; clear the failure times; reset the open duration |
 | BRK-09 | probe fails or is cancelled | =half-open= | none | =open=; open duration = the smaller of twice the previous duration and =max-backoff-seconds=; open period ends at now + duration |
@@ -399,7 +476,7 @@ the cache returns:
 | Cache result | =status= | =observed_at= | =reason= |
 |--------------+----------+---------------+----------|
 | a =fresh= value (CACHE-01, CACHE-04) | =available= | fetch time | =null= |
-| a =stale= value with a class (CACHE-05, CACHE-08, CACHE-09) | =stale= | fetch time | the class |
+| a =stale= value with a class (CACHE-05, CACHE-08, CACHE-09, CACHE-12, CACHE-13) | =stale= | fetch time | the class |
 | a class in the unavailable family, no value | =unavailable= | =null= | the class |
 | a class in the invalid family, no value | =unavailable= | =null= | the class |
 
@@ -411,11 +488,11 @@ invalid family.
 =GET /forecasts= returns =200= with one item per location on the page, each
 with its own status. It resolves the items one after another in page order. A
 request may spend at most =tenki.provider.timeout-seconds= in total waiting on
-provider calls. After that, each remaining item is answered from the cache
-without a call or a wait: a usable value is =stale=, anything else is
-=unavailable=, both with class =request-wait-exhausted=. (A value that is still
-=fresh= is =available= as usual.) This bounds one collection request to about
-twice the provider timeout.
+provider calls. After that, each remaining item is answered by a non-waiting
+read (CACHE-12), without a call or a wait: a usable value is =stale=, anything
+else is =unavailable=, both with class =request-wait-exhausted=. (A value that
+is still =fresh= is =available= as usual.) This bounds one collection request
+to about twice the provider timeout.
 
 =Retry-After= is sent on a =503= only when Tenki knows the delay: the end of
 the breaker's open period, the entry's =retry-at=, or the time the oldest
@@ -427,34 +504,76 @@ answer; the next read is =location-not-found=.
 
 * Deletion participant
 
-Tenki's participant identifier is =weather=. Under cross-cutting decision D2
-it is a required participant in every build profile that compiles Tenki in,
-whether or not Tenki is enabled at run time.
+Tenki's participant identifier is =weather=. Under ADR 0012 ("Participants")
+and ADR 0002 ("Deletion participants") it is a required participant in every
+build profile that compiles Tenki in, whether or not Tenki is enabled at run
+time.
 
-The receipt is one row holding the deletion operation identifier and the
-subject identifier, and nothing else. It is unique by that pair and is kept
-permanently. It is also the *deletion fence* (D1): a subject with any receipt
-is a purged subject.
+The receipt is one row holding the subject identifier and the deletion
+operation identifier, and nothing else. It is unique by subject identifier:
+a subject has at most one receipt, whichever operation wrote it. It is kept
+permanently. It is also the *deletion fence* of ADR 0012: a subject with a
+receipt is a purged subject.
 
 | ID | Event | Source | Guard | Target and effects |
 |----+-------+--------+-------+--------------------|
-| TDEL-01 | =purge-subject= | no receipt for (operation, subject) | the Tenki database opens and its migration history is current | in one transaction: delete every location, the preferences row, and every idempotency record of the subject, and insert the receipt; return success |
-| TDEL-02 | =purge-subject= replay | receipt present for (operation, subject) | none | no change; return the same success |
+| TDEL-01 | =purge-subject= | no receipt for the subject | the Tenki database opens and its migration history is current | in one transaction: delete every location, the preferences row, and every idempotency record of the subject, and insert the receipt with the calling operation's identifier; return =purged= with the receipt |
+| TDEL-02 | =purge-subject= replay | receipt present for the subject | none | no change; return =already-purged= with the stored receipt, whichever operation identifier the call carries |
 | TDEL-03 | =purge-subject= | any | the database cannot be opened, is busy past its timeout, or has a pending migration or invalid history | no change (the transaction rolls back); return a retryable failure with a safe reason; the operator runs =migrate= when that is the cause |
-| TDEL-04 | =purge-subject= | any | the Tenki database file does not exist | no change, no file created, no receipt; return success (there is nothing to delete) |
+| TDEL-04 | =purge-subject= | any | the Tenki database file is absent | nothing opened, no file created, no receipt written; return =acknowledged-no-data= (there is nothing to delete) |
 
-The purge uses a dedicated connection supplied through the participant port,
-never a request-pool connection. When Tenki is compiled in but disabled, the
-application opens that one connection with the standard pragmas and nothing
-else: no service instance, pool, route, or health contribution.
+=purged= and =already-purged= both carry the receipt. They are what ADR 0012's
+port calls =acknowledged(receipt)=. =acknowledged-no-data= carries none.
 
-The fence rule: every transaction that writes a location, a preferences row,
-or an idempotency record first checks, in that same transaction, that no
-receipt exists for the subject. If one exists, it writes nothing and the
-outcome is =subject-deleted=. This covers LOC-01, LOC-03, LOC-05, LOC-08,
-LOC-09, PREF-03, and PREF-04; LOC-06 and PREF-05 make the same check and write
-nothing either way. LOC-02 and LOC-07 check it early only to avoid a useless
-provider call.
+The participant port has two operations: =purge-subject= above, and
+=list-deletion-receipts=, which returns every (subject, deletion operation) receipt in
+the Tenki database. Both use a dedicated connection supplied through the
+port, never a request-pool connection. When Tenki is compiled in but
+disabled, the application uses ADR 0012's *deletion-only opening*: that one
+connection with the standard pragmas and nothing else, with no service
+instance, pool, route, or health contribution.
+
+** Reconciliation with Koseki
+
+Koseki's permanent tombstones are the authority on which subjects are
+deleted. A Tenki receipt is the Tenki database's local proof and its fence.
+The two can disagree: after the Tenki database is restored from a backup taken
+before a purge, after a database file is created following an
+=acknowledged-no-data= answer, or after Tenki is dropped from the build and
+added again.
+
+So at every application start, after Koseki has started and before Tenki
+starts or serves a request, the application reconciles the =weather=
+participant under ADR 0012 and ADR 0007, when the Tenki database file exists:
+
+1. first, it gives Koseki the =list-deletion-receipts= result. For a receipt
+   whose subject Koseki holds as neither deleted nor deletion-pending, Koseki
+   re-admits the deletion, or writes a tombstone when it has no account for
+   the subject; and
+2. then, for every Koseki tombstone that has no Tenki receipt, and for every
+   deletion-pending operation that records =weather= as acknowledged while no
+   receipt exists, it runs =purge-subject= (TDEL-01).
+
+The order is ADR 0012's: step 1 finishes for every participant before step 2
+starts. Reconciliation is a startup gate (ADR 0007). A TDEL-03 failure during it is a
+startup failure with the safe reason =deletion_reconciliation_failed= (ADR
+0007). Tenki has no operator command that writes subject
+data, so start is the only time it runs.
+
+** The fence rule
+
+Every mutating request checks first, before it looks up any other row, that
+no receipt exists for the subject. Every transaction that writes a location,
+a preferences row, or an idempotency record makes that check as its first
+step, in that same transaction. If a receipt exists, the request writes
+nothing and the outcome is =subject-deleted=.
+
+Every mutating transition is fenced, and none is exempt: LOC-01, LOC-02,
+LOC-03, LOC-05, LOC-06, LOC-07, LOC-08, LOC-09, LOC-10, LOC-11 (inside its
+insert transaction), PREF-03, PREF-04, and PREF-05. LOC-06 and PREF-05 write
+nothing, and LOC-10 only replays, but each still checks the fence first.
+LOC-02 and LOC-07 also serve to avoid a useless provider call; their commits
+check again.
 
 A write that commits before the purge is removed by the purge. A write that
 runs after it is refused. No ordering leaves a row behind.
@@ -465,7 +584,8 @@ subject's credentials, so only a request in flight during the purge can see
 this.
 
 The provider cache and the breaker are not touched. They hold no subject
-identifier.
+identifier. The per-subject geocoding budget is not touched either; its entry
+for the subject leaves within 60 seconds.
 
 * Domain outcomes and their HTTP mapping
 
@@ -473,9 +593,10 @@ The domain layer returns typed outcomes, not HTTP responses:
 
 #+begin_example
 create-location
-  -> created | replayed | validation-error | location-limit-reached
-   | duplicate-location | place-not-found | upstream-unavailable
-   | upstream-invalid | idempotency-key-reused | subject-deleted
+  -> created | replayed | validation-failed | location-limit-reached
+   | duplicate-location | place-not-found | geocoding-rate-limited
+   | upstream-unavailable | upstream-invalid | idempotency-key-reused
+   | subject-deleted
 
 read-location
   -> location | location-not-found
@@ -484,21 +605,21 @@ list-locations
   -> page
 
 replace-location
-  -> updated | unchanged | validation-error | location-not-found
-   | location-revision-precondition-failed | duplicate-location
-   | place-not-found | upstream-unavailable | upstream-invalid
-   | subject-deleted
+  -> updated | unchanged | validation-failed | location-not-found
+   | revision-precondition-failed | duplicate-location
+   | place-not-found | geocoding-rate-limited | upstream-unavailable
+   | upstream-invalid | subject-deleted
 
 delete-location
   -> deleted | location-not-found
-   | location-revision-precondition-failed | subject-deleted
+   | revision-precondition-failed | subject-deleted
 
 read-preferences
   -> preferences
 
 replace-preferences
-  -> updated | unchanged | validation-error
-   | preferences-revision-precondition-failed | subject-deleted
+  -> updated | unchanged | validation-failed
+   | revision-precondition-failed | subject-deleted
 
 read-forecast
   -> forecast(available | stale) | location-not-found
@@ -507,19 +628,31 @@ read-forecast
 list-forecasts
   -> page of forecast(available | stale | unavailable)
 
-read-cache            (internal)
+read-cache            (internal; waiting or non-waiting)
   -> value(fresh) | value(stale, class) | failure(class)
 
 admit-provider-call   (internal)
-  -> admitted | circuit-open | call-budget-exhausted | held
+  -> admitted | held | circuit-open | subject-call-budget-exhausted
+   | call-budget-exhausted
 
 purge-subject
-  -> purged | already-purged | nothing-to-purge | retryable-failure(reason)
+  -> purged(receipt) | already-purged(receipt) | acknowledged-no-data
+   | retryable-failure(reason)
+
+list-deletion-receipts
+  -> receipts | retryable-failure(reason)
 #+end_example
 
-=upstream-unavailable= carries a class of the unavailable family and
-=upstream-invalid= a class of the invalid family. =purged=, =already-purged=,
-and =nothing-to-purge= are all reported to the coordinator as success.
+=upstream-unavailable= carries a class of the unavailable family,
+=upstream-invalid= a class of the invalid family, and =geocoding-rate-limited=
+the one class of the subject-limited family. A place-form request whose
+geocoding read returned a stale value with a class gets the outcome for that
+class; the stale value is not used.
+
+=purged= and =already-purged= are ADR 0012's =acknowledged(receipt)=.
+=acknowledged-no-data= is the name ADR 0012's coordinator uses for a success
+with no receipt because the database file is absent. All three are reported
+to the coordinator as success.
 
 The adapter maps the outcomes under ADR 0003 and ADR 0013:
 
@@ -529,13 +662,14 @@ The adapter maps the outcomes under ADR 0003 and ADR 0013:
 | =replayed= | the stored original response |
 | =updated=, =unchanged=, =location=, =preferences=, =page=, =forecast= | =200= |
 | =deleted= | =204= |
-| =validation-error= | =422 validation_error= |
+| =validation-failed= | =422 validation_error= |
 | =place-not-found= | =422 place_not_found= |
 | =location-not-found= | =404 not_found= |
 | =duplicate-location= | =409 duplicate_location= |
 | =location-limit-reached= | =409 location_limit_reached= |
 | =idempotency-key-reused= | =409 idempotency_key_reused= |
-| either =…-revision-precondition-failed= | =412 precondition_failed=; a missing =If-Match= is =428 precondition_required= at the adapter |
+| =revision-precondition-failed= | =412 precondition_failed=; a missing =If-Match= is =428 precondition_required= at the adapter |
+| =geocoding-rate-limited= | =429 rate_limited= with =Retry-After=: the time the subject's oldest counted geocoding call leaves the window |
 | =upstream-unavailable= | =503 service_unavailable= |
 | =upstream-invalid= | =502 upstream_failure= |
 | =subject-deleted= | =401 unauthorized= |
@@ -549,15 +683,16 @@ transaction (LOC-03, LOC-08, or LOC-06).
 
 The functional core owns: coordinate parsing, writing, and rounding; place
 query normalization; cache-key construction; the cache state derivation and
-transition decisions; the breaker and budget decisions; failure classification;
+transition decisions; the breaker and budget decisions; the idempotency
+record expiry rule; failure classification;
 the forecast status derivation; semantic equality of a replacement; and the
 effective-units rule. Each takes the current time as an argument.
 
-The repository shell owns the conditional writes: uniqueness, the limit count,
-the revision comparison, the fence check, and the idempotency record, each
-inside one transaction. The provider shell owns the HTTP client, the timeout,
-and resource cleanup. The service instance owns the cache, the breaker, the
-budget, and their lock. None of them is a package-global.
+The repository shell owns the conditional writes: the fence check first, then
+the idempotency record, the limit count, uniqueness, and the revision
+comparison, each inside one transaction. The provider shell owns the HTTP client, the timeout,
+and resource cleanup. The service instance owns the cache, the breaker, both
+budgets, and their lock. None of them is a package-global.
 
 * Cross-machine invariants
 
@@ -567,23 +702,33 @@ budget, and their lock. None of them is a package-global.
 2. One subject never holds two locations at the same microdegree coordinates.
 3. A create never takes a subject above =tenki.locations.max-per-subject=.
 4. A subject that has a deletion receipt has no location, preferences, or
-   idempotency row, in any ordering of requests and purge.
+   idempotency row, in any ordering of requests and purge. A subject has at
+   most one receipt. A mutating request by such a subject has the outcome
+   =subject-deleted= and no other.
 5. A revision advances exactly once per effective write and never on a no-op.
    =unset= preferences are revision 0.
 6. The revision-0 preferences =ETag= is the same for every value of
    =tenki.units=.
 7. At most one provider call is in flight for one cache key.
-8. A value is returned as =available= only while =fresh=, and as =stale= only
-   inside the max-stale window and only after a failed or refused refresh.
-9. A key whose call failed is not fetched again before its =retry-at=.
+8. A value is returned as =available= only while =fresh=. A value is
+   returned as =stale= only inside the max-stale window, and only after a
+   failed or refused refresh or on a non-waiting read (CACHE-12). A stale
+   geocoding value is never used to place a location.
+9. A key whose call failed is not fetched again before its =retry-at=, unless
+   CACHE-10 had to evict it because every evictable entry was held.
 10. The cache never holds more than =tenki.cache.max-entries= entries plus
     those in =refreshing=.
 11. The service instance starts no more than
-    =tenki.provider.max-calls-per-minute= provider calls in any 60 seconds.
+    =tenki.provider.max-calls-per-minute= provider calls in any 60 seconds,
+    and one subject's requests start no more than
+    =tenki.geocoding.max-calls-per-subject-per-minute= geocoding calls in any
+    60 seconds.
 12. While the breaker is =open= no provider call starts; while it is
     =half-open= at most one is in flight that was admitted in that state.
 13. No cache key, cache value, breaker field, log line, or outbound request
-    contains a =subject-id=, location identifier, or display name.
+    contains a =subject-id=, location identifier, or display name. The
+    per-subject geocoding budget is the only in-memory state keyed by
+    =subject-id=, and it holds call times only.
 14. No provider call is made inside a database transaction, and no provider
     failure makes a location or preference operation fail, except a place-form
     create or replace.
@@ -591,6 +736,10 @@ budget, and their lock. None of them is a package-global.
     every coordinates-form write make no provider call.
 16. The Tenki database contains no fetched weather and no place query.
 17. No Tenki transaction reads or writes another service's database.
+18. No entry stays =refreshing= past twice the provider timeout while it is
+    read: the fetcher or a timed-out waiter always ends it.
+19. An idempotency record more than 24 hours old never causes a replay or an
+    =idempotency-key-reused= outcome.
 
 * Race outcomes
 
@@ -601,13 +750,23 @@ budget, and their lock. None of them is a package-global.
 | Two creates with the same =Idempotency-Key= and request | One inserts the row and the record. The other finds the record, at the gate or again inside its own insert transaction, and returns =replayed=. It is never =duplicate-location=. A place-form pair shares one geocoding call (CACHE-03). |
 | Place-form create: another create fills the last slot during the resolve | LOC-03 returns =location-limit-reached=; the provider call was already made and is not undone. |
 | Place-form create or replace: another write takes the resolved coordinates during the resolve | The commit returns =duplicate-location=. |
-| Place-form replace: the location is replaced or deleted during the resolve | LOC-08 returns =location-revision-precondition-failed= or =location-not-found=. |
-| Two replacements, or a replacement and a delete, with one =ETag= | At most one succeeds; the other is =location-revision-precondition-failed= or =location-not-found=. |
+| Place-form replace: the location is replaced or deleted during the resolve | LOC-08 returns =revision-precondition-failed= or =location-not-found=. |
+| Two replacements, or a replacement and a delete, with one =ETag= | At most one succeeds; the other is =revision-precondition-failed= or =location-not-found=. |
 | A replace onto coordinates and a create at those coordinates | The first to commit wins; the other is =duplicate-location=. |
-| Two first =PUT /preferences= with the revision-0 =ETag= | One PREF-03 inserts; the other is =preferences-revision-precondition-failed=. |
+| Two first =PUT /preferences= with the revision-0 =ETag= | One PREF-03 inserts; the other is =revision-precondition-failed=. |
 | Any write and the subject purge | The write commits first and TDEL-01 removes it, or the purge commits first and the write is =subject-deleted=. |
 | Purge during a place-form resolve | The commit finds the receipt: =subject-deleted=, no row. The geocoding answer stays cached; it names no subject. |
-| Two purges for one (operation, subject) | One inserts the receipt; the other sees it, or loses the unique insert and rolls back, and returns the same success. |
+| Two purges for one subject, with the same or different operation identifiers | One inserts the receipt (=purged=); the other sees it, or loses the unique insert, rolls back and reads it, and returns =already-purged= with that stored receipt. |
+| A no-op replacement, a stale =If-Match=, or a write to a missing location, after the purge | =subject-deleted=. The fence is checked before the row lookup, so the answer never depends on what the purge removed. |
+| The Tenki database is restored from a backup taken before a purge, or its file is created after =acknowledged-no-data= | Start-up reconciliation finds the Koseki tombstone without a receipt and runs TDEL-01 before Tenki serves a request. No request sees the restored rows. |
+| Koseki is restored from a backup taken before a deletion that Tenki holds a receipt for | Reconciliation gives Koseki the receipt and Koseki admits the deletion again. Until then Tenki's fence still refuses every write for the subject. A later purge call for the new operation is TDEL-02 and returns the stored receipt. |
+| Reconciliation purge fails (failpoint: storage error or pending migration in TDEL-01 at start) | TDEL-03: start fails with a safe reason; Tenki serves nothing. The next start runs reconciliation again. |
+| A create with a key whose stored record is more than 24 hours old | The record is ignored. The create is evaluated as new, and LOC-11 replaces the expired record in the insert transaction. |
+| One subject sends many distinct place queries | After =tenki.geocoding.max-calls-per-subject-per-minute= calls in the window the next is =geocoding-rate-limited=, before the outbound call budget is consulted. Other subjects' forecasts still get calls. |
+| The fetcher's thread dies or stalls and never completes its entry | The first waiter to time out, or the next read to find the call older than the provider timeout, applies CACHE-13. The abandoned call's late result is discarded. |
+| A waiter's timeout and the fetch result arrive together | The lock orders them. If the result is first, the waiter reads it. If CACHE-13 is first, the result finds the marker changed and is discarded; the breaker counts one failure, not two. |
+| A non-waiting read while a refresh is in flight | CACHE-12 returns the value still inside the max-stale window as =stale= with =request-wait-exhausted=, or that class alone. The refresh is not disturbed. |
+| A burst of inserts while a key is in its failure hold | CACHE-10 evicts entries without a hold first, so the held key is not fetched early. |
 | Preferences change during a forecast read | The read uses the units it took at its start. |
 | Two reads of one cold cache key | One CACHE-02 call; the other waits (CACHE-03) and receives the same result. |
 | Fetch completion and eviction | A =refreshing= entry is not evictable, so the result is always stored. |
@@ -628,13 +787,14 @@ provider, and thread barriers. Serial calls do not prove race behavior.
 | Coordinate rules | "Location resource"; six-digit and no-rounding criteria | Property tests: parse and write round-trip; tie rounding at positive and negative halves; no float in any path |
 | LOC-01, LOC-04 through LOC-06, LOC-09 | "Creating and replacing", "Uniqueness and limits", "Authorization", "Public API" | Repository transaction, isolation, =ETag=, limit, duplicate, and race tests; a provider fake that fails the test if called |
 | LOC-02, LOC-03, LOC-07, LOC-08 | "Creating and replacing"; place-form criteria | Two-phase tests with a barrier between admit and commit; recheck of limit, uniqueness, revision, and fence |
-| LOC-10, LOC-11 | ADR 0003 idempotency; replay criteria | Replay without geocoding, concurrent same-key creates, reused key, bounded cleanup |
+| LOC-10, LOC-11 | ADR 0003 idempotency; replay criteria | Replay without geocoding, concurrent same-key creates, reused key, bounded cleanup; a record at exactly 24 hours replays and one just past it does not |
 | PREF-01 through PREF-05 | "Preferences" | Revision-0 =ETag= equal under both =tenki.units= values; first-write race; no =304= while =unset= |
-| CACHE-01 through CACHE-11 | "Provider cache and egress" | Pure state-derivation tests over time; single-flight, hold, stale-window, eviction, and stop tests |
+| CACHE-01 through CACHE-13 | "Provider cache and egress" | Pure state-derivation tests over time; single-flight, hold, stale-window, eviction (held entries last), stop, non-waiting read, and waiter-timeout tests with a fetcher that never returns |
 | BRK-01 through BRK-11 | "Provider cache and egress" | Pure transition tests; single probe; doubling and cap; late-result tests |
-| Admission and budget | "Provider cache and egress" | Budget window property test; refusal consumes nothing; order of checks |
+| Admission and budgets | "Provider cache and egress" | Window property test for both budgets, including a call exactly 60 seconds old; refusal consumes nothing; order of checks; one subject at its geocoding limit while another subject's forecast call is admitted |
 | Forecast status | "Forecast representation"; degraded and partial-failure criteria | Table-driven derivation tests; collection wait allowance; =502= versus =503= |
-| TDEL-01 through TDEL-04 and the fence | "Subject deletion"; ADR 0012 | Separate disposable database; replay; absent file; pending migration; every fenced write refused after purge; disabled-service opening |
+| TDEL-01 through TDEL-04 and the fence | "Subject deletion"; ADR 0012 | Separate disposable database; replay returns the stored receipt, also under a different operation identifier; absent file; pending migration; every mutating transition, no-ops and replays included, answers =subject-deleted= after purge, before any row lookup; disabled-service opening |
+| Reconciliation and =list-deletion-receipts= | "Subject deletion"; ADR 0012; ADR 0007 | A database restored from before a purge is purged at start before any request; =list-deletion-receipts= returns every receipt; a failed reconciliation purge fails start |
 | Egress content | "Provider cache and egress"; egress criteria | Captured outbound requests contain only the allowed fields and two-decimal coordinates |
 
 Every implementation PR that introduces a Tenki transition includes its ID in
@@ -649,19 +809,24 @@ Before repository, cache, or provider implementation begins:
 1. The Phase 5 TDD plan selects a vertical slice of transition IDs and names
    the first failing test for each.
 2. The schema design shows per-subject coordinate uniqueness, the revision
-   columns, the receipt table and its uniqueness, and the idempotency record,
+   columns, the receipt table unique by subject, and the idempotency record
+   with its written-at time,
    with no key into another service's database.
 3. The harness supplies a fake wall clock and monotonic clock, a deterministic
    UUIDv7 source, a scriptable fake provider that counts calls, conditional-
    write barriers, and thread barriers for the cache and breaker.
-4. The JSON adapter is shown to deliver a coordinate's exact decimal text. If
-   the JSON library only yields floats, the plan names the project-owned
-   number reader that replaces it for these fields.
+4. The JSON adapter is shown to deliver a coordinate's exact decimal text on
+   reading, and to write a coordinate as a JSON number with exactly six
+   digits after the point (=135.000000=, never =135.0=, an exponent, or a
+   string). If the JSON library only reads or writes floats, the plan names
+   the project-owned number reader and writer that replace it for these
+   fields.
 5. The review checks every transition's guards, effects, and forbidden effects
    against this document.
 
 Matching a happy-path state name is not conformance. The proof includes the
-negative guards, the fence, the hold, the single probe, and the race rows.
+negative guards, the fence and its order, the hold, the single probe, the
+waiter timeout, and the race rows.
 
 * Deferred decisions
 
@@ -670,7 +835,10 @@ negative guards, the fence, the hold, the single probe, and the race rows.
 - Resolving the items of a forecast page in parallel.
 - A separate bound or TTL for geocoding entries. Today they share the weather
   cache's keys and limits, so many distinct place queries can evict weather
-  entries; the per-subject rate limit and the call budget bound the cost.
+  entries; the per-subject geocoding budget and the call budget bound the
+  cost.
+- A bound on the wait of a collection request's waiter shorter than the
+  provider timeout.
 - A command that returns preferences to =unset=.
 - Everything ADR 0013 already defers: place search, a shared catalog, the
   generated overview, persisted weather, any background worker, and any legacy

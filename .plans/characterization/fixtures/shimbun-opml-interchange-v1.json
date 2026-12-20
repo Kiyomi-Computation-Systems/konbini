@@ -12,6 +12,16 @@
   "import_cases": {
     "normalization_duplicate": {"outlines": [{"title": "Alpha", "xml_url": "https://example.test/a.xml", "tag": {"kind": "organization", "name": "Common-Lisp"}}, {"title": "Alpha alias", "xml_url": "https://example.test/a.xml", "tag": {"kind": "organization", "name": " common-lisp "}}], "expected_subscriptions": 1, "expected_tags": 1},
     "dtd": {"input": "<!DOCTYPE opml [<!ENTITY x SYSTEM 'file:///secret'>]><opml/>", "expected": "xml_external_entity_forbidden"},
-    "invalid_tag": {"tag": {"kind": "organization", "name": "not allowed"}, "expected": "invalid_tag"}
+    "invalid_tag": {"tag": {"kind": "organization", "name": "not allowed"}, "expected": "invalid_tag"},
+    "match_order": {
+      "existing": [{"handle": "a-private", "visibility": "private", "xml_url": "https://example.test/both.xml"}, {"handle": "a-shared", "visibility": "shared", "xml_url": "https://example.test/both.xml"}, {"handle": "a-shared-only", "visibility": "shared", "xml_url": "https://example.test/shared-only.xml"}],
+      "outlines": [{"xml_url": "https://example.test/both.xml", "expected_outcome": "matched", "expected_subscription": "a-private"}, {"xml_url": "https://example.test/shared-only.xml", "expected_outcome": "matched", "expected_subscription": "a-shared-only"}],
+      "expected_subscriptions_created": 0
+    },
+    "category_match": {
+      "existing": [{"handle": "reading-0", "name": "Reading", "position": 0}, {"handle": "reading-1", "name": "reading ", "position": 1}],
+      "outlines": [{"category": " READING", "expected_category": "reading-0"}, {"category": "New Shelf", "expected_category": "created", "expected_position": 2}],
+      "expected_categories_created": 1
+    }
   }
 }

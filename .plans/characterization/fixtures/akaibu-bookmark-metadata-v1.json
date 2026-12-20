@@ -28,13 +28,16 @@
     {"from": "retry", "event": "claim", "to": "leased", "attempts": 2},
     {"from": "leased", "event": "success", "to": "completed", "attempts": 2},
     {"from": "leased", "event": "terminal-failure", "to": "terminal-failed", "attempts": 1},
-    {"from": "leased", "event": "lease-expired", "to": "retry", "attempts": 1},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "current", "to": "retry", "attempts": 1},
+    {"from": "leased", "event": "lease-expired", "lease_generation": "earlier", "to": "retry", "attempts": 0, "due": "now"},
+    {"from": "leased", "event": "drain-release", "to": "retry", "attempts": 0, "due": "now"},
+    {"from": "leased", "event": "unusable-content", "to": "terminal-failed", "attempts": 1, "outcome": "unusable_content"},
     {"from": "pending", "event": "bookmark-deleted", "to": "cancelled", "attempts": 0},
     {"from": "leased", "event": "bookmark-deleted", "to": "cancelled", "attempts": 1}
   ],
   "expected_requests": [
-    {"bookmark": "a-pending", "idempotency_case": "replay", "outcome": "existing-idempotent-operation", "operation": "a-pending-op"},
+    {"bookmark": "a-pending", "idempotency_case": "replay", "outcome": "accepted", "response": "stored-original", "operation": "a-pending-op"},
     {"bookmark": "a-pending", "idempotency_case": "distinct", "outcome": "metadata-refresh-already-active"},
-    {"bookmark": "a-completed", "idempotency_case": "new", "outcome": "pending", "new_operation_id": "0195c0e2-0000-7000-8000-000000000006"}
+    {"bookmark": "a-completed", "idempotency_case": "new", "outcome": "accepted", "new_operation_state": "pending", "new_operation_id": "0195c0e2-0000-7000-8000-000000000006"}
   ]
 }

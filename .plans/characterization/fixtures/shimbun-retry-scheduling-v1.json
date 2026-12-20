@@ -5,7 +5,8 @@
     "refresh_interval_seconds": 1800,
     "maximum_consecutive_failures": 10,
     "backoff_cap_seconds": 86400,
-    "server_deferral_cap_seconds": 604800
+    "server_deferral_cap_seconds": 604800,
+    "deactivated_probe_seconds": 86400
   },
   "success_cache_floor": {
     "source": {
@@ -100,6 +101,7 @@
       "health": "deactivated",
       "deactivation_reason": "consecutive_fetch_failures",
       "next_eligible_at": null,
+      "next_probe_at": "2026-05-23T12:00:00.000000Z",
       "subscription_and_reader_data_unchanged": true
     }
   },
@@ -116,6 +118,7 @@
       "health": "deactivated",
       "deactivation_reason": "upstream_gone",
       "next_eligible_at": null,
+      "next_probe_at": null,
       "article_count_unchanged": true
     }
   },
@@ -145,5 +148,179 @@
     "source_a_observation": "transport-failure",
     "source_a_expected_next_eligible_at": "2026-05-22T13:00:00.000000Z",
     "expected_selected_in_same_pass": "0196d120-0000-7000-8000-000000000010"
+  },
+  "redirect_conflict": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000011",
+      "failure_count": 9,
+      "health": "active"
+    },
+    "observation": "redirect-target-conflict",
+    "expected": {
+      "plan_class": "failure",
+      "failure_count": 10,
+      "health": "deactivated",
+      "deactivation_reason": "consecutive_fetch_failures",
+      "last_observation_class": "redirect-refused",
+      "next_eligible_at": null,
+      "next_probe_at": "2026-05-23T12:00:00.000000Z"
+    }
+  },
+  "redirect_conflict_below_threshold": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000018",
+      "failure_count": 0,
+      "health": "active"
+    },
+    "observation": "redirect-target-conflict",
+    "expected": {
+      "plan_class": "failure",
+      "failure_count": 1,
+      "health": "active",
+      "last_observation_class": "redirect-refused",
+      "local_backoff_seconds": 3600,
+      "next_eligible_at": "2026-05-22T13:00:00.000000Z"
+    }
+  },
+  "probe_success": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000012",
+      "failure_count": 10,
+      "health": "deactivated",
+      "deactivation_reason": "consecutive_fetch_failures",
+      "enabled_subscription_count": 1,
+      "next_probe_at": "2026-05-22T12:00:00.000000Z"
+    },
+    "observation": "not-modified",
+    "expected": {
+      "failure_count": 0,
+      "health": "active",
+      "deactivation_reason": null,
+      "next_probe_at": null,
+      "next_eligible_at": "2026-05-22T12:30:00.000000Z"
+    }
+  },
+  "probe_failure": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000013",
+      "failure_count": 10,
+      "health": "deactivated",
+      "deactivation_reason": "consecutive_fetch_failures",
+      "enabled_subscription_count": 1,
+      "next_probe_at": "2026-05-22T12:00:00.000000Z"
+    },
+    "observation": "transport-failure",
+    "expected": {
+      "failure_count": 10,
+      "health": "deactivated",
+      "deactivation_reason": "consecutive_fetch_failures",
+      "next_eligible_at": null,
+      "next_probe_at": "2026-05-23T12:00:00.000000Z"
+    }
+  },
+  "gone_not_probed": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000014",
+      "failure_count": 3,
+      "health": "deactivated",
+      "deactivation_reason": "upstream_gone",
+      "enabled_subscription_count": 1,
+      "next_probe_at": null
+    },
+    "clock_advanced_seconds": 2592000,
+    "expected_selected": false
+  },
+  "lease_expired": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000015",
+      "failure_count": 0,
+      "health": "active",
+      "enabled_subscription_count": 1
+    },
+    "observation": "lease-expired",
+    "lease_process_generation": "current",
+    "expected": {
+      "failure_count": 1,
+      "health": "active",
+      "last_observation_class": "lease-expired",
+      "local_backoff_seconds": 3600,
+      "next_eligible_at": "2026-05-22T13:00:00.000000Z",
+      "work_state": "pending"
+    }
+  },
+  "lease_expired_at_threshold": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000016",
+      "failure_count": 9,
+      "health": "active",
+      "enabled_subscription_count": 1
+    },
+    "observation": "lease-expired",
+    "lease_process_generation": "current",
+    "expected": {
+      "failure_count": 10,
+      "health": "deactivated",
+      "deactivation_reason": "consecutive_fetch_failures",
+      "next_eligible_at": null,
+      "next_probe_at": "2026-05-23T12:00:00.000000Z",
+      "work_state": "completed"
+    }
+  },
+  "lease_expired_probe": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000017",
+      "failure_count": 10,
+      "health": "deactivated",
+      "deactivation_reason": "consecutive_fetch_failures",
+      "enabled_subscription_count": 1,
+      "next_probe_at": "2026-05-22T12:00:00.000000Z"
+    },
+    "observation": "lease-expired",
+    "lease_process_generation": "current",
+    "expected": {
+      "failure_count": 10,
+      "health": "deactivated",
+      "next_probe_at": "2026-05-23T12:00:00.000000Z",
+      "work_state": "completed"
+    }
+  },
+  "lease_expired_earlier_generation": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000019",
+      "failure_count": 9,
+      "health": "active",
+      "enabled_subscription_count": 1,
+      "next_eligible_at": "2026-05-22T11:00:00.000000Z"
+    },
+    "event": "lease-expired",
+    "lease_process_generation": "earlier",
+    "expected": {
+      "plan": null,
+      "failure_count": 9,
+      "health": "active",
+      "next_eligible_at": "2026-05-22T11:00:00.000000Z",
+      "work_state": "pending",
+      "work_due_at_once": true,
+      "work_attempt_given_back": true
+    }
+  },
+  "drain_release": {
+    "source": {
+      "id": "0196d120-0000-7000-8000-000000000020",
+      "failure_count": 9,
+      "health": "active",
+      "enabled_subscription_count": 1,
+      "next_eligible_at": "2026-05-22T11:00:00.000000Z"
+    },
+    "event": "drain-release",
+    "expected": {
+      "plan": null,
+      "failure_count": 9,
+      "health": "active",
+      "next_eligible_at": "2026-05-22T11:00:00.000000Z",
+      "work_state": "pending",
+      "work_due_at_once": true,
+      "work_attempt_given_back": true
+    }
   }
 }

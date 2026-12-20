@@ -17,9 +17,9 @@ Manual refresh is a subject-authorized command, conceptually:
 
 #+begin_example
 request-manual-fetch(subject, subscription-id, idempotency-key, now)
-  -> accepted-operation | subscription-not-found | subscription-disabled
-   | source-deactivated
-   | admission-closed | idempotency-key-reused
+  -> accepted-operation | validation-failed | subscription-not-found
+   | subscription-disabled | source-deactivated
+   | admission-closed | idempotency-key-reused | subject-deleted
 #+end_example
 
 The target router exposes it only as an ADR 0003 =POST= operation below the
@@ -32,11 +32,26 @@ records a subject-bound operation with safe state/reason/progress timestamps;
 it does not return raw feed bytes, credentials, validator headers, or another
 subscriber's identity.
 
-Every admitted command creates a distinct operation UUIDv7 in =pending=. An
-identical idempotency replay returns that operation. A terminal operation is
+Every admitted command creates a distinct operation UUIDv7 in =pending=. When
+the source work it joins is already =leased=, the operation becomes =running=
+in the same transaction (MO-02), so its start time never depends on another
+subscriber's request. An identical idempotency replay within ADR 0003's
+24-hour window returns the stored original response: the operation as it was
+when created, not its current state. A record older than the window is
+ignored, and the request is handled as new. A terminal operation is
 never reopened. A source work item may be shared, but the operation remains
 visible only to its subject and moves through =pending=, =running=, and one of
 =completed=, =failed=, or =cancelled=.
+
+When a subject disables or removes a subscription, that subject's nonterminal
+operations for it become =cancelled= in the same transaction, with reason
+=subscription_disabled= or =subscription_removed= (MO-06). This does not
+depend on whether other subjects subscribe. The shared source work continues
+for them and completes only their operations. These are the only two
+cancellation reasons. A subject whose deletion receipt exists gets
+=subject-deleted= and no operation. That check is made first, before the
+subscription is looked up, so it is returned even for an identifier that
+does not exist.
 
 The idempotency identity is =(subject, operation kind, idempotency key,
 normalized request fingerprint)=. Repeating the same request returns the same
@@ -45,16 +60,32 @@ or joins the service-owned scheduler's durable source work and obeys the same
 lease, source serialization, conditional fetch, parser, sanitizer, and retry
 outcomes as scheduled work. It never starts a request-thread fetcher. If shared
 source work is coalesced, each subject receives only its own operation view.
-Admission refusal, source cooldown, and shutdown are explicit temporary or
-accepted states, never hidden synchronous GET side effects.
+Admission refusal and source cooldown are explicit temporary or accepted
+states, never hidden synchronous GET side effects.
 
 A manual command never bypasses source backoff. During cooldown, the accepted
 operation remains =pending= on work whose eligibility is the existing source
 floor. A deactivated source returns =source-deactivated= without creating an
-operation or work item; only the future explicit recovery contract may
-reactivate it. Closed admission during drain likewise creates no operation or
-successful idempotency record. One failed attempt makes its manual operation
-terminal =failed=; a later scheduled attempt is distinct and does not reopen it.
+operation or work item; only the scheduler's automatic probe (SH-04, SRC-08)
+may reactivate it. Closed admission during drain likewise creates no operation
+or successful idempotency record. An operation ends in the same transaction
+that ends its work.
+
+Drain never cancels an operation. A fetch whose worker releases in time
+returns to =pending=, due at once, with its attempt given back (FW-07). One
+whose worker does not release keeps its lease; after restart the lease
+belongs to an earlier process generation, and when it expires the work
+returns to =pending= the same way (FW-13). In both cases no source failure is
+counted, the operation keeps its state, and it finishes with the work after
+restart.
+
+A lease that expires inside a running process is different: it counts as one
+source failure. Below the failure threshold the work waits for the backoff
+and its operations complete with it (FW-04); at the threshold the work ends
+and its operations become =failed= (FW-12). An applied failed attempt makes
+its manual operation terminal =failed=; a later scheduled attempt is distinct
+and does not reopen it. The FW-04 case is the exception: the same work item
+is tried again and the operation stays attached.
 
 * Legacy GET is impossible
 
@@ -76,11 +107,14 @@ legacy GET probes. It includes opaque IDs and reason codes only.
 | Contract ID | Required assertion |
 |-------------+--------------------|
 | SHB-MFETCH-01 | Owned POST creates/joins one durable manual operation. |
-| SHB-MFETCH-02 | Same subject/key/fingerprint replays; different fingerprint conflicts. |
+| SHB-MFETCH-02 | Same subject/key/fingerprint replays the stored original response; different fingerprint conflicts; a record older than the window is ignored. |
 | SHB-MFETCH-03 | Foreign/absent POST is non-disclosing and cannot queue source work. |
 | SHB-MFETCH-04 | Every legacy GET/HEAD probe has zero mutation, queue, and idempotency effects. |
 | SHB-MFETCH-05 | Cooldown keeps an accepted operation pending without changing source schedule; deactivation refuses admission; terminal operations never reopen. |
-| SHB-MFETCH-06 | Subject-owned operations for one shared source may join one work item but never reveal or reuse another subject's operation. |
+| SHB-MFETCH-06 | Subject-owned operations for one shared source may join one work item but never reveal or reuse another subject's operation. An operation that joins =leased= work is =running= at once. |
+| SHB-MFETCH-07 | A disabling or removing subject's nonterminal operations are cancelled with the matching reason while another subscriber's operation on the same work stays attached and later completes. |
+| SHB-MFETCH-08 | Drain with a released fetch returns the work to =pending= with its attempt given back (FW-07); without a release the lease is recovered after restart as an earlier process's lease (FW-13). Either way the operations stay =running=, no source failure is counted, and they complete after restart. No operation is cancelled by drain. |
+| SHB-MFETCH-09 | With the subject's deletion receipt present, the command returns =subject-deleted= before any lookup, for an owned, a foreign, and a random subscription identifier. |
 
 Use an HTTP router spy plus fake scheduler work store and fixed clock. Do not
 make an actual HTTP fetch.

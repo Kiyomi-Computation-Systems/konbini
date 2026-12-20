@@ -46,7 +46,9 @@ immutable after creation.
 #+begin_example
 create-bookmark(subject-id, bookmark-draft)
   -> created(bookmark)
+   | validation-failed
    | live-bookmark-url-conflict
+   | idempotency-key-reused
    | subject-deleted
 
 read-live-bookmark(subject-id, bookmark-id)
@@ -56,21 +58,34 @@ read-live-bookmark(subject-id, bookmark-id)
 replace-bookmark(subject-id, bookmark-id, expected-revision, bookmark-replacement)
   -> updated(bookmark)
    | unchanged(bookmark)
+   | validation-failed
    | bookmark-not-found
-   | bookmark-revision-precondition-failed
+   | revision-precondition-failed
    | subject-deleted
 
 delete-bookmark(subject-id, bookmark-id, expected-revision)
   -> deleted
    | bookmark-not-found
-   | bookmark-revision-precondition-failed
+   | revision-precondition-failed
    | subject-deleted
 #+end_example
 
 =subject-deleted= is the deletion fence of =akaibu-bookmark-state-model.org=.
-Each write transaction checks that Akaibu holds no deletion receipt for the
-subject. If it holds one, the transaction writes nothing and returns
-=subject-deleted=, which ADR 0016 maps to =401 unauthorized=.
+Each of the three mutating operations checks first, in its transaction, that
+Akaibu holds no deletion receipt for the subject. The check comes before the
+idempotency replay gate, the bookmark lookup, and the revision comparison. If
+a receipt exists, the transaction writes nothing and returns
+=subject-deleted=, which ADR 0016 maps to =401 unauthorized=. A semantic
+no-op replacement is fenced too: a purged subject gets =subject-deleted=,
+never =unchanged= or =bookmark-not-found=.
+
+=validation-failed= carries the issues found in the request's fields: an
+invalid URL (the URL contract's =invalid-bookmark-url=), an invalid user
+field, or an invalid tag. =idempotency-key-reused= is ADR 0003's outcome for
+a key reused inside the window with a different effective request; the
+idempotency gate that runs before =create-bookmark= produces it.
+=revision-precondition-failed= is the one name, for bookmarks and tags, of a
+stale expected revision.
 
 The application compares =expected-revision= only inside its write transaction.
 It is a private typed value, not an HTTP header, public JSON field, timestamp,
@@ -84,7 +99,7 @@ The service selects normal reads and all mutations by both =subject-id= and
 =bookmark-id= while requiring a live state. Missing, deleted, and foreign
 resources return the same local =bookmark-not-found= outcome. Once a live owned
 bookmark has been found in the transaction, a nonmatching expected revision
-returns =bookmark-revision-precondition-failed=. The adapter maps the two local
+returns =revision-precondition-failed=. The adapter maps the two local
 outcomes to ADR 0003's external non-disclosure and precondition behavior.
 
 * Revision and synchronized-representation rules
@@ -123,7 +138,7 @@ with a transition in =akaibu-bookmark-state-model.org=:
 
 None of the three is guarded by a client's expected revision, so each can make
 a client's validator stale. A write carrying the stale validator returns
-=bookmark-revision-precondition-failed=; the client reads the bookmark again
+=revision-precondition-failed=; the client reads the bookmark again
 and retries (ADR 0016). Private worker state, an identical re-publication
 (BM-06), and a completion for a deleted bookmark do not alter this revision or
 produce a later live modification.
@@ -205,7 +220,7 @@ The following independent test transactions begin from a fresh fixture copy:
 | Semantic no-op | Subject A supplies the exact current representation of =a-existing= with expected revision =1=. It succeeds without a revision or change increment. |
 | URL stability | Subject A replaces =a-page='s title and tags with expected revision =1=. Its canonical URL and live key remain unchanged while its revision becomes =2=. |
 | Foreign resource | Subject B reads, replaces, or deletes =a-existing=. Every operation returns =bookmark-not-found= and leaves the subject-A graph unchanged. |
-| Concurrent revision | Two subject-A replacements of =a-existing= begin with expected revision =1=. One becomes revision =2= with one =modified= record; the other returns =bookmark-revision-precondition-failed=. |
+| Concurrent revision | Two subject-A replacements of =a-existing= begin with expected revision =1=. One becomes revision =2= with one =modified= record; the other returns =revision-precondition-failed=. |
 | Deletion | Subject A deletes =a-page= with expected revision =1=. It becomes a revision =2= tombstone with one =deleted= record, and normal read or mutation is then not found. |
 
 The fresh-copy requirement prevents a test from accidentally accepting an

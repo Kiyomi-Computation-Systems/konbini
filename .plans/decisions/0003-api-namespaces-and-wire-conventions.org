@@ -18,6 +18,19 @@ Amended on 2026-12-19: in "Idempotency and retries", authentication and
 authorization run before the idempotency gate, and unauthenticated operations
 and operations that revoke their own credential take no =Idempotency-Key=.
 
+Amended on 2026-12-19: =401 unauthorized= also covers a credential whose
+subject was purged by account deletion (ADR 0012), and "Request limits" names
+the ADR 0007 in-flight admission limit and its =503= answer.
+
+Amended on 2026-12-19 (second review): in "Idempotency and retries", the
+retention window is exactly 24 hours from the time a record is stored; the
+gate ignores an older record; each service removes older records in a named
+maintenance transition; and a replay of an asynchronous-operation create
+returns the stored original response. Also: =400 malformed_request= covers a
+trusted proxy's request with no usable forwarding header (ADR 0014), and
+=429 rate_limited= may come from a capability-owned per-subject limit (ADR
+0013).
+
 * Decision
 
 Konbini will expose one application-owned HTTP API beneath the major-version
@@ -488,8 +501,8 @@ specific problem type with the same HTTP semantics:
 
 | Status | Stable code | Meaning |
 |--------+-------------+---------|
-| =400= | =malformed_request= | Invalid JSON, duplicate keys, malformed URI encoding, or syntax |
-| =401= | =unauthorized= | Missing, invalid, or expired authentication |
+| =400= | =malformed_request= | Invalid JSON, duplicate keys, malformed URI encoding, or syntax; or a request from a trusted proxy that carries no usable =X-Forwarded-For= entry (ADR 0014) |
+| =401= | =unauthorized= | Missing, invalid, or expired authentication, or a subject purged by account deletion |
 | =403= | =forbidden= | Authenticated subject lacks permission |
 | =404= | =not_found= | Route or visible resource does not exist |
 | =405= | =method_not_allowed= | Path exists but method is unsupported; include =Allow= |
@@ -500,13 +513,18 @@ specific problem type with the same HTTP semantics:
 | =415= | =unsupported_media_type= | Request media type is unsupported |
 | =422= | =validation_error= | Well-formed input violates the operation schema or rules |
 | =428= | =precondition_required= | Required =If-Match= validator is absent |
-| =429= | =rate_limited= | Subject or client exceeded a documented limit |
+| =429= | =rate_limited= | Subject or client exceeded a documented limit: the application rate limit of "Request limits", or a per-subject limit that a capability owns and documents (for example ADR 0013's geocoding budget) |
 | =500= | =internal_error= | Unexpected server failure |
 | =502= | =upstream_failure= | A required remote provider returned an invalid response |
 | =503= | =service_unavailable= | Required capacity or dependency is temporarily unavailable |
 
 =Retry-After= accompanies =429= and =503= when the application can provide a
 meaningful delay or date. It is not fabricated when no estimate exists.
+
+A write for a subject whose data a capability has already purged (the ADR 0012
+deletion fence) has the domain outcome =subject-deleted=. It maps to
+=401 unauthorized=, the same answer as any other credential that is no longer
+valid. It does not reveal that the account was deleted.
 
 Domain conflicts may define narrower codes such as =duplicate_bookmark= or
 =feed_in_use=. The =type= URI is the primary problem identifier under RFC 9457;
@@ -595,6 +613,14 @@ computes from its own state. The limiter is in-process application state; it is
 not persisted and resets on restart. =/health=, =/health/ready=, and
 =/openapi.json= are exempt. An unauthenticated operation is limited by the
 capability that owns it.
+
+A third limit bounds load instead of one subject. ADR 0007 owns
+=application.request.max-in-flight=, the most =/api= requests admitted at one
+time. A request over it is refused before authentication, before its body is
+read, and before any service runs. The answer is the =503 service_unavailable=
+Problem with =Retry-After: 1=. =/health=, =/health/ready=, and =/openapi.json=
+are exempt and are never counted. Every =/api= operation can therefore return
+this =503=, and ADR 0008 requires the composed OpenAPI document to say so.
 
 Per-subject storage quotas are not part of the initial target.
 
@@ -824,10 +850,22 @@ accepts an =Idempotency-Key= header, except the operations named below. A key:
   for an identical request during the documented retention window; and
 - receives =409 idempotency_key_reused= when reused with a different request.
 
-The initial minimum retention window is 24 hours. Each owning service persists
-its idempotency records in its own database and cleans them through owned
-maintenance work. The shared HTTP library may validate keys and define the
-contract but does not own cross-service idempotency state.
+The retention window is 24 hours from the time a record is stored. It is the
+same in every service:
+
+- The gate uses a record only while it is inside the window. A record older
+  than the window is ignored as if it were absent, whether or not it has been
+  removed yet. The request then runs as a new request.
+- Each owning service persists its idempotency records in its own database
+  and removes the records older than the window in its existing maintenance
+  pass. Each service's contract names that removal as a transition.
+- A replay of a =POST= that created an asynchronous operation returns the
+  stored original response (the original status and operation
+  representation), not the operation's current state. The client reads the
+  current state from the operation resource.
+
+The shared HTTP library may validate keys and define the contract but does
+not own cross-service idempotency state.
 
 A client that omits the key accepts the documented risk of an ambiguous retry for
 a non-idempotent =POST=. Authorization failures are not stored as successful

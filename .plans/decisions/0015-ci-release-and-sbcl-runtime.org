@@ -11,7 +11,13 @@ Amended on 2026-12-19: "Failing safely" now separates an =error= in a worker
 (handled at the worker boundary of ADR 0007, which does not end the process)
 from a non-error serious condition (never handled, ends the process); the
 acceptance item was corrected to match; and the listener section names ADR
-0007's in-flight limit =application.request.max-in-flight=.
+0007's in-flight limit =application.request.max-in-flight=. Also on
+2026-12-19: the listener serves one request per connection (persistent
+connections are off); a new key =application.listener.io-timeout-seconds=
+sets the connection timeout explicitly; the thread reserve is described by
+what it guarantees and what it does not; and the process generation of ADR
+0007 is listed among the values taken from the operating system's random
+source.
 
 This record decides how Konbini is checked, built, and released, on which CPU
 architectures, and how the SBCL runtime is sized and made to fail safely in a
@@ -169,10 +175,31 @@ binary has no OpenSSL dependency; the reverse proxy terminates TLS (ADR 0014).
 |-----+---------+---------+-------|
 | =application.listener.address= | Address the listener binds | =0.0.0.0= | an IP address |
 | =application.listener.max-threads= | Most request threads at once | 64 | 4 through 512 |
+| =application.listener.io-timeout-seconds= | Longest wait for one read from, or one write to, a client connection | 20 | 1 through 300 |
 
 The application always passes Hunchentoot an explicit thread limit and an
 accept limit of the thread limit plus 32. Hunchentoot's own defaults (100 and
-120) and Clack's default bind address (=127.0.0.1=) are never relied on. A
+120) and Clack's default bind address (=127.0.0.1=) are never relied on.
+
+*One request per connection.* The application turns Hunchentoot's persistent
+connections off (the acceptor option =:persistent-connections-p=, which
+Clack's handler passes through and which defaults to on). Each connection
+then carries one request and is closed after its response. Otherwise an idle
+kept-alive connection would hold a request thread between requests. The
+reverse proxy keeps client connections alive; it opens a new connection to
+Konbini for each request, which is cheap on a local network.
+
+*Connection timeout.* The application sets the acceptor's read and write
+timeouts explicitly from =application.listener.io-timeout-seconds= and does
+not rely on Hunchentoot's default (20 seconds, from
+=*default-connection-timeout*=). There is one key, not two, because
+Hunchentoot 1.3.1 on SBCL refuses unequal read and write timeouts: SBCL has a
+single timeout per socket stream. Clack's handler has no argument for these
+two acceptor options, so the application sets them itself; Phase 1 fixes how
+and proves it with a test. The timeout bounds each single wait for bytes, not
+a whole request: a client that sends one byte just inside each timeout is not
+cut off by it. The body-size limit of ADR 0003 and the reverse proxy bound
+that case. A
 connection beyond the accept limit gets Hunchentoot's bare =503=, which is not
 an ADR 0003 Problem body; the limit is sized so the admission gate of ADR 0007
 answers first in normal operation.
@@ -180,14 +207,23 @@ answers first in normal operation.
 ADR 0007 owns =application.request.max-in-flight=, the most =/api= requests
 admitted at once. Its default is =application.listener.max-threads= minus 8
 (at least 1), and it must be below =application.listener.max-threads=. The
-threads above that limit are a reserve: no =/api= handler can hold them, so
-=/health=, =/health/ready=, and =/openapi.json= are still answered when every
-admitted request is blocked on a pool checkout, a query, or a password hash.
-The reserve does not protect against slow connections; the reverse proxy
-buffers those.
+threads above that limit are a reserve: no admitted =/api= request can hold
+them, so =/health=, =/health/ready=, and =/openapi.json= are still answered
+when every admitted request is blocked on a pool checkout, a query, or a
+password hash. That is all the reserve guarantees.
 
-Three Hunchentoot and Clack behaviors are handled by the application, not left
-to the library:
+The remaining limit is slow connections. A connection holds a thread from the
+moment it is accepted, and the admission gate counts it only after its request
+header has been read. A connection that sends its header slowly, or sends
+nothing, therefore holds a thread, uncounted, until the connection timeout
+ends it. As many such connections as there are threads can occupy all of
+them, the reserve included, and the health routes then wait for up to one
+connection timeout. Konbini does not defend against this itself: it must run
+behind a reverse proxy that buffers requests, as ADR 0014 already requires
+for TLS.
+
+Three more Hunchentoot and Clack behaviors are handled by the application, not
+left to the library:
 
 - *Shutdown.* Clack's handler stops Hunchentoot without its =:soft= option, so
   the library does not wait for requests in flight. ADR 0007's coordinator
@@ -229,7 +265,7 @@ A saved core restarts with the =*random-state*= it was saved with, so
 (session and token secrets, setup tokens, salts, CSRF material, and the random
 bits of a UUIDv7) comes from the operating system's random source, read by a
 small project-owned function that opens =/dev/urandom= after the process
-starts. =cl:random= is never used for them, and neither is Ironclad's
+starts. The process generation of ADR 0007 comes from the same source. =cl:random= is never used for them, and neither is Ironclad's
 generator: it keeps its =/dev/urandom= stream in a global that would be saved
 into the core if anything used it at build time, and it gives each thread its
 own generator only for threads created through bordeaux-threads. The entry point also reseeds =*random-state*= for
@@ -296,6 +332,10 @@ container forever. A saved core keeps its random state.
   bounded workload, not a handler.
 - The thread reserve lowers the number of =/api= requests served at once to
   below the listener's thread limit.
+- Every request pays for a new connection from the reverse proxy.
+- Read and write timeouts cannot differ.
+- Slow or silent connections can still occupy request threads until the
+  connection timeout; the reverse proxy is a required part of a deployment.
 
 * Alternatives considered
 
@@ -354,6 +394,11 @@ Rejected. A deployment should name the version it runs.
   coordinated shutdown.
 - [ ] With every admitted =/api= request blocked, =GET /health= is still
   answered (the in-flight limit of ADR 0007 keeps threads in reserve).
+- [ ] A second request on the same connection is not served: every response
+  closes its connection.
+- [ ] A connection that sends nothing is closed after
+  =application.listener.io-timeout-seconds=, and the running acceptor reports
+  that value for both its read and its write timeout.
 - [ ] Two starts of the same binary produce different session secrets and
   different UUIDv7 random bits.
 - [ ] A log line containing non-ASCII text is valid UTF-8 with =LANG= unset.
@@ -367,7 +412,8 @@ Rejected. A deployment should name the version it runs.
 - The single SBCL version pin, and where it is recorded, is fixed by the Phase
   1 plan.
 - Checked on 2026-12-19 against the libraries' sources: Hunchentoot 1.3.1
-  (=taskmaster.lisp=, =acceptor.lisp=, =hunchentoot.asd=), Clack's Hunchentoot
+  (=taskmaster.lisp=, =acceptor.lisp=, =set-timeouts.lisp=, =specials.lisp=,
+  =hunchentoot.asd=), Clack's Hunchentoot
   handler, Ironclad (=hmac.lisp=, =util.lisp=, =os-prng.lisp=, README), and
   =argon2.h=.
 - =libargon2= is packaged for both architectures in Debian bookworm

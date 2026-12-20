@@ -15,14 +15,16 @@ Akaibu owns one durable metadata refresh operation per requested fetch and
 permits at most one active operation per bookmark. An operation is service data,
 not a package-global thread queue or Koseki record. It has an operation ID,
 bookmark ID, immutable opaque subject ownership, state, attempt count, next
-eligibility time, optional lease token and expiry, and a safe outcome class. Its
+eligibility time, optional lease token and expiry with the process generation
+that took the lease, and a safe outcome class. Its
 worker fields are private; ordinary subject reads may expose only the published
 enrichment projection selected by
 =akaibu-bookmark-enrichment-projection-contract.org=.
 
 This contract selects operation state and transaction boundaries. It does not define
-HTML extraction, image storage, conditional HTTP fields, archive fallback,
-network safety, service lifecycle, or the exact public refresh schema. The
+HTML extraction, image storage, archive fallback,
+network safety, service lifecycle, or the exact public refresh schema. It says when a conditional request may be sent; the state model's
+"Conditional fetch" section owns that rule. The
 =akaibu-service-lifecycle-contract.org= contract applies ADR 0007's
 instance-owned worker lifecycle; the enrichment projection contract separately
 selects metadata presentation and search precedence. The composed bookmark and
@@ -32,16 +34,17 @@ operation semantics are fixed by =akaibu-bookmark-state-model.org=.
 
 #+begin_example
 request-metadata-refresh(subject-id, bookmark-id, idempotency-context)
-  -> accepted(operation) | bookmark-not-found
+  -> accepted(operation) | validation-failed | bookmark-not-found
    | metadata-refresh-already-active | idempotency-key-reused
    | subject-deleted
-claim-due-metadata-refreshes(worker-id, limit, now) -> leases
+claim-due-metadata-refreshes(worker-id, generation, limit, now) -> leases
 complete-metadata-refresh(lease, outcome, now)
   -> completed(updated | unchanged) | retry-scheduled | terminal-failed
-   | released | cancelled | stale-lease
-recover-expired-metadata-leases(now)
-  -> recovered(retry-count, terminal-failed-count)
+   | released | cancelled | stale-lease | discarded
+recover-expired-metadata-leases(generation, now)
+  -> recovered(retry-count, terminal-failed-count, restored-count)
 remove-expired-metadata-refreshes(now) -> removed-count
+remove-expired-idempotency-records(now) -> removed-count
 cancel-bookmark-metadata-refreshes(bookmark-id) -> cancelled-count
 #+end_example
 
@@ -49,49 +52,83 @@ These are the outcome names of =akaibu-bookmark-state-model.org=, "Command and
 transition outcomes"; the two documents use one vocabulary.
 
 - =accepted(operation)= is returned for a new operation and for an
-  idempotency replay. A replay creates nothing and returns the original
-  operation.
-- =subject-deleted= means a deletion receipt exists for the subject; nothing
-  is written.
-- =released= means a fetch stopped by drain went back to =retry= (MR-09).
-- =cancelled= means the lease names an operation that is now =cancelled=
-  because its bookmark was deleted.
-- =stale-lease= means any other failed token check: the token is unknown,
-  expired, already consumed, or cleared by recovery, or the operation row is
-  gone. Neither =cancelled= nor =stale-lease= writes anything.
+  idempotency replay. A replay creates nothing and returns the stored
+  original response: the operation as it was when created.
+- =validation-failed= means the request itself is invalid, for example a
+  malformed =Idempotency-Key=.
+- =subject-deleted= means a deletion receipt exists for the subject; the
+  check runs first, before the replay gate and any row lookup, and nothing is
+  written.
+- =released= means drain: a fetch stopped by drain went back to =retry=
+  (MR-09).
+- =cancelled= means the owner cancelled the work: the lease names an
+  operation that is now =cancelled= because its bookmark was deleted.
+- =discarded= means the operation row is gone or its subject has a deletion
+  receipt (subject purge, MR-10).
+- =stale-lease= means the row exists, is not cancelled, and the token is not
+  its current token or has expired: unknown, already consumed, cleared by
+  recovery, or expired and not yet recovered. None of =cancelled=,
+  =discarded=, and =stale-lease= writes anything.
 
 The only states are =pending=, =leased=, =retry=, =completed=,
 =terminal-failed=, and =cancelled=. =pending= and =retry= are due only when
 =next-at <= now=. An atomic claim changes one due live operation to =leased=, sets an
-unguessable lease token and expiry, and increments its attempt count. At most one
+unguessable lease token and expiry, records the current process generation
+(ADR 0007), and increments its attempt count. At most one
 worker receives a lease for a bookmark attempt. Claim order is deterministic by
 =(next-at, bookmark-id)= but exposes neither order nor token to clients.
 
-A matching unexpired lease may complete once. Success becomes =completed=: a
-changed page is published (outcome =updated=), and an equal page or a
-transport result of =unchanged= publishes nothing (outcome =unchanged=). A
-retryable failure schedules =retry= under the pure bounded backoff policy. A
-non-retryable failure, or a retryable failure at the configured maximum
-attempt, becomes =terminal-failed=. Unknown, expired, superseded, or cancelled
-leases have no effect.
+A lease whose token is current and unexpired may complete once. Success
+becomes =completed=: a changed page is published (outcome =updated=), and an
+equal page or a transport result of =unchanged= publishes nothing (outcome
+=unchanged=). A retryable failure schedules =retry= under the pure bounded
+backoff policy. A non-retryable failure, or a retryable failure at the
+configured maximum attempt, becomes =terminal-failed=. Unknown, expired,
+superseded, or cancelled leases have no effect.
 
-Recovery handles each expired =leased= operation. While attempts remain it
-becomes =retry= with a backoff =next-at= and its attempt count kept (MR-06).
-At the maximum attempt it becomes =terminal-failed= with the safe class
-=lease_expired= (MR-08). So an operation that kills its worker every time is
-bounded by the attempt limit. The fetcher runs recovery at service start and
-at each tick, before it claims. Network delivery is therefore at-least-once,
-but stale workers cannot commit two durable outcomes for one lease.
+A fetched page that yields no valid candidate (its media type is not
+supported, or its body cannot be parsed) is the terminal outcome
+=unusable_content=. The worker reports it in the same completion call and the
+operation becomes =terminal-failed= through MR-05. It does not wait for the
+lease to expire.
+
+A conditional request is sent only when the bookmark has a published page and
+fetch validators were stored with it. The validators (=ETag=,
+=Last-Modified=, and the URL they came from) are private publication
+provenance kept with the bookmark. A successful completion after a full fetch
+replaces them. Without them the fetch is unconditional and a transport result
+of =unchanged= cannot occur.
+
+Recovery handles each expired =leased= operation. It first compares the
+lease's process generation with the running process.
+
+- *Current generation*: this process took the work and did not finish in
+  time. While attempts remain the operation becomes =retry= with a backoff
+  =next-at= and its attempt count kept (MR-06). At the maximum attempt it
+  becomes =terminal-failed= with the safe class =lease_expired= (MR-08).
+- *Earlier generation*: the process died or was stopped, so the work is not
+  at fault. The operation becomes =retry=, due at once, with its attempt
+  count decremented (MR-12). No failure is counted.
+
+So an operation that outlives its lease every time in one process is bounded
+by the attempt limit. An operation that crashes the whole process each time is
+not bounded by it. That is the accepted cost of not charging the work for a
+process failure; such a loop is visible as repeated process starts. The fetcher
+runs recovery at service start and at each tick, before it claims. Network
+delivery is therefore at-least-once, but stale workers cannot commit two
+durable outcomes for one lease.
 
 A fetch stopped by the worker's drain is released (MR-09): the operation
 returns to =retry=, due immediately, and its attempt count is decremented so
-the stopped fetch consumes no attempt.
+the stopped fetch consumes no attempt. Drain never cancels an operation; it
+stays nonterminal and finishes after the restart.
 
 The policy values are in the state model's "Lease and retry policy":
 =akaibu.metadata.max-attempts= (5), =akaibu.metadata.lease-seconds= (120), and
-the fixed backoff =min(60 * 2^(attempt - 1), 3600)= seconds. A lease must be
-at least the fetch deadline plus 30 seconds; configuration validation rejects
-a shorter one. The worker claims only operations it starts at once, and every
+the fixed backoff =min(60 * 2^(attempt - 1), 3600)= seconds. The lease must
+be greater than the work bound, the fetch deadline plus 30 seconds;
+configuration validation rejects one that is not. The minimum lease is 60
+seconds. The worker claims only operations it starts at once, and every
 transition out of =leased= checks the lease token. The state model's
 "Transport outcome classification" table says which AK-08 outcome is
 retryable and which is terminal.
@@ -107,7 +144,10 @@ row. At most one operation for a bookmark may be in =pending=, =leased=, or
 =metadata-refresh-already-active= outcome.
 
 A terminal operation is removed once it is older than the retention period of
-ADR 0016 (MR-11). Retention never removes an active operation.
+ADR 0016 (MR-11). Retention never removes an active operation. The same
+periodic pass removes idempotency records older than ADR 0003's 24-hour
+window (state model, IR-01). The replay gate ignores a record older than the
+window even before the pass removes it.
 
 * Bookmark lifecycle and ownership
 
@@ -126,7 +166,7 @@ keeps its state.
 
 Subject deletion (ADR 0016) is different from bookmark deletion. It deletes
 every operation of the subject, active or terminal (MR-10), and leaves a
-deletion receipt. A worker that still holds a lease then gets =stale-lease=
+deletion receipt. A worker that still holds a lease then gets =discarded=
 and writes nothing. A refresh request for that subject returns
 =subject-deleted=.
 
@@ -150,15 +190,19 @@ metadata projection.
 | AKB-META-01 | Pure | The transition function permits only declared states and applies attempt/backoff policy deterministically. | =expected_transitions= |
 | AKB-META-02 | Repository | Concurrent claims give each due bookmark attempt to at most one worker and persist distinct leases. | =a-pending= and =a-retry= |
 | AKB-META-03 | Repository | Deleted-bookmark operations are never claimed; delete racing completion writes no metadata, image, search, revision, or change. | =a-deleted= plus leased extension |
-| AKB-META-04 | Repository | Expired leases recover without resetting attempts; the stale worker cannot complete afterward. | Leased =a-pending= extension |
+| AKB-META-04 | Repository | Expired leases of the current process generation recover without resetting attempts; the stale worker cannot complete afterward, nor between expiry and recovery. | Leased =a-pending= extension |
 | AKB-META-05 | Repository | Retryable and terminal outcomes preserve exact attempt and next-at semantics. | Fixed fake-clock outcomes |
 | AKB-META-06 | Repository | A live create with fetch requested makes one pending operation; replay does not duplicate it. | Deterministic create/replay |
 | AKB-META-07 | Repository and application | A later request after a terminal operation creates a new operation ID; an active conflict does not; an idempotency replay returns its original operation. | Completed and active synthetic extensions |
 | AKB-META-08 | Pure and repository | An expired lease at the maximum attempt becomes =terminal-failed= with =lease_expired=; below it, =retry= with the backoff =next-at=. | Leased extension at attempts 1 and 5 |
 | AKB-META-09 | Repository | A drain release returns a leased operation to =retry=, due at once, with its attempt decremented; a release with a stale token changes nothing. | Leased =a-pending= extension |
-| AKB-META-10 | Pure | Every AK-08 outcome maps to exactly one of success, retryable, terminal, or release, and configuration rejects a lease below the fetch deadline plus 30 seconds. | Outcome list of =akaibu-fetch-safety-contract.org= |
+| AKB-META-10 | Pure | Every AK-08 outcome maps to exactly one of success, retryable, terminal, or release, and configuration rejects a lease that is not greater than the fetch deadline plus 30 seconds. | Outcome list of =akaibu-fetch-safety-contract.org= |
 | AKB-META-11 | Repository | An identical publication completes as =unchanged= and changes no bookmark revision, =page.fetched_at=, or search document. | Completed synthetic extension |
-| AKB-META-12 | Repository | Retention removes only terminal operations older than the period; subject purge removes active ones and a later completion or request writes nothing. | Fake clock; subject-A purge extension |
+| AKB-META-12 | Repository | Retention removes only terminal operations older than the period; subject purge removes active ones, a later completion returns =discarded=, and a later request returns =subject-deleted=; neither writes anything. | Fake clock; subject-A purge extension |
+| AKB-META-13 | Pure and repository | An expired lease of an earlier process generation becomes =retry=, due at once, with its attempt decremented, also at the maximum attempt (MR-12). | =lease_generation= vectors |
+| AKB-META-14 | Pure and repository | A fetched response with no valid candidate completes as =terminal-failed= with =unusable_content= in the completion call and leaves the published page unchanged. | =unusable-content= vector |
+| AKB-META-15 | Repository | No conditional request is planned without a published page and stored validators; a full successful fetch replaces the stored validators without advancing the revision. | Synthetic extension |
+| AKB-META-16 | Repository | The periodic pass removes idempotency records older than 24 hours and keeps newer ones; a replay of a record older than the window is handled as a new request. | Fake clock |
 
 * Watched failure requirement
 

@@ -10,5 +10,5 @@
     {"ordinal": 3, "href": "/", "description": "Invalid", "extended": "", "time": "2021-06-07T08:09:10Z", "toread": "no", "tags": ""},
     {"ordinal": 4, "href": "https://import.example.test/a", "description": "Conflicting duplicate", "extended": "", "time": "2021-06-07T08:09:10Z", "toread": "no", "tags": ""}
   ],
-  "expected": {"observed": 4, "created": 2, "quarantined": 2, "reason_codes": ["invalid_bookmark_url", "live_url_conflict"], "read_later_tags": 1}
+  "expected": {"observed": 4, "created": 2, "quarantined": 2, "reason_codes": ["bookmark_url_invalid", "live_bookmark_url_conflict"], "read_later_tags": 1}
 }

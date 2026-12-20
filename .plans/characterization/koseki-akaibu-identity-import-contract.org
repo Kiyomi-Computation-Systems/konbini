@@ -67,6 +67,13 @@ map has reconciled every observed source user. A source identity quarantined in 
 previous complete run remains the same quarantine on replay unless a new,
 explicitly fingerprinted resolution batch supersedes it.
 
+Before its first write, an execution runs deletion reconciliation and then
+requires every subject that the approved resolution maps to be =active= in
+Koseki (ADR 0012). A mapped subject that is unknown, disabled,
+deletion-pending, or deleted stops the run with the run failure
+=subject-not-active=, and nothing is written. So no legacy row is imported for
+a subject whose deletion a participant receipt already proves.
+
 Dry run parses both inputs and computes exactly the same dispositions, but writes
 no Koseki or Akaibu row, account map, credential record, checkpoint, log event
 with source values, or network request. Execution commits each source-user map

@@ -95,11 +95,17 @@ article UUIDv7 and recording a new revision. For a new pair it allocates one
 article UUIDv7. The unique database constraint, not an in-memory preflight,
 settles concurrent ingestion attempts.
 
-If the existing pair is retained rather than active, an accepted reappearance
-applies ART-06 from =shimbun-feed-state-model.org=: it restores active canonical
-content and indexing under the same article UUIDv7 and advances the revision
-once because availability changed. It never allocates a second article for the
+If the existing pair is retained rather than active, the outcome depends on
+the canonical digest (=shimbun-feed-state-model.org=). An unchanged
+reappearance applies ART-08: the article stays retained and only its
+=last-seen-at= time is updated. A changed reappearance applies ART-06: it
+restores active canonical content and indexing under the same article UUIDv7
+and advances the revision once. It never allocates a second article for the
 retained key or lets stale retention work purge the restored projection.
+
+If the pair exists only as an archive-expiry marker, an unchanged entry
+refreshes the marker and creates nothing (ART-10); a changed entry replaces
+the marker with a new article and a new UUIDv7 (ART-09).
 
 A feed-level parse failure writes no article, parsed tag, identity input,
 validator, or source metadata. A per-entry skip writes no partial row for that
@@ -120,7 +126,7 @@ feed, account, credential, production article, or network access.
 | SHB-PARSE-04 | Repository | A later representation with the same source-entry key updates one stable article UUID and revision; it adds no second article. |
 | SHB-PARSE-05 | Repository | Two private sources with the same entry link create distinct source-scoped article IDs and cannot update each other. |
 | SHB-PARSE-06 | Pure parser and repository | DTD/XML failure, malformed JSON, and invalid entry shapes create no partial feed-level state; valid siblings have explicit issue handling. |
-| SHB-PARSE-07 | Repository | A retained source-entry key reappears as the same active article UUID with one availability revision and no stale-retention purge. |
+| SHB-PARSE-07 | Repository | A retained source-entry key that reappears with a changed payload becomes the same active article UUID with one revision and no stale-retention purge; an unchanged reappearance leaves it retained. |
 
 The target harness must run the pure parsing cases without a database and use a
 target-migrated database only for source-scoped upsert tests. It must not open or

@@ -52,14 +52,21 @@ The domain operation is conceptually:
 #+begin_example
 replace-bookmark-organization-tags(subject-id, bookmark-id, tag-inputs)
   -> effective-canonical-tag-set
-   | invalid-tag
+   | validation-failed
    | bookmark-not-found
    | subject-deleted
 #+end_example
 
-Every tag operation that writes checks the deletion fence of
-=akaibu-bookmark-state-model.org= in its transaction. If the subject has a
-deletion receipt it writes nothing and returns =subject-deleted=.
+Every mutating tag operation checks the deletion fence of
+=akaibu-bookmark-state-model.org= first in its transaction, before it looks
+up a bookmark or tag and before it compares a revision. If the subject has a
+deletion receipt it writes nothing and returns =subject-deleted=. This holds
+whatever the outcome would have been, a rename to the same name included.
+
+=validation-failed= is the operation outcome when TP1 returns =invalid-tag=
+for an input. =revision-precondition-failed= is the outcome for a stale
+=expected-revision=. =unchanged= is the outcome of a write that is a no-op.
+These are the names the state model uses for every Akaibu command.
 
 It first parses every input through TP1, rejects the whole operation if any
 value is invalid, then deduplicates canonical values. It selects the bookmark by
@@ -88,17 +95,17 @@ The rename operation is conceptually:
 rename-organization-tag(subject-id, source-local-id, expected-revision, target-input)
   -> renamed(surviving-local-id)
    | merged(surviving-local-id)
-   | no-op(surviving-local-id)
+   | unchanged(surviving-local-id)
+   | validation-failed
    | tag-not-found
-   | revision-mismatch
-   | invalid-tag
+   | revision-precondition-failed
    | subject-deleted
 #+end_example
 
 Each organization-tag resource has a revision that advances when it is renamed
 or when another resource is merged into it (ADR 0010). Attaching or detaching a
 bookmark does not advance it. A rename whose =expected-revision= is not the
-source resource's current revision returns =revision-mismatch= and changes
+source resource's current revision returns =revision-precondition-failed= and changes
 nothing; the adapter maps this to the ADR 0003 =If-Match= precondition failure.
 
 It parses =target-input= through TP1 and selects the source resource by local ID
@@ -111,7 +118,7 @@ associated only with the target of a merge is not affected.
 
 | Situation | Outcome | Tag-resource effect | Bookmark effect |
 |-----------+---------+---------------------+-----------------|
-| Target canonical name equals the source name | =no-op= | None; the tag revision does not advance. | None. |
+| Target canonical name equals the source name | =unchanged= | None; the tag revision does not advance. | None. |
 | Target name is unused in this subject | =renamed= | Keep the source ID, change its canonical name, and advance its revision once. | Every affected bookmark takes BM-08. |
 | Target resource exists in this subject | =merged= | Move the source associations to the target, keep one association where a bookmark had both, remove the source resource, advance the target's revision once, and report the target ID. | Every affected bookmark takes BM-08, including one that already had the target. |
 | Target name exists only for another subject | =renamed= | Treat the name as unused in this subject. | Every affected bookmark takes BM-08. |
@@ -138,7 +145,7 @@ a collision; the source local ID is removed and is never repurposed.
 delete-organization-tag(subject-id, local-id, expected-revision)
   -> deleted
    | tag-not-found
-   | revision-mismatch
+   | revision-precondition-failed
    | subject-deleted
 #+end_example
 
@@ -147,7 +154,7 @@ removes the resource and its associations, and every affected bookmark (a live
 bookmark associated with the resource when the transaction starts) takes
 state-model transition BM-09: it advances its revision exactly once, appends
 exactly one =modified= change, and has its search document replaced. A stale =expected-revision= returns
-=revision-mismatch= and changes nothing; the adapter maps it to the ADR 0003
+=revision-precondition-failed= and changes nothing; the adapter maps it to the ADR 0003
 =If-Match= precondition failure (ADR 0010). The local ID is never repurposed.
 A tombstoned bookmark produces no modification event.
 

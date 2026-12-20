@@ -1256,8 +1256,9 @@ access is not retained automatically.
 ** Target command requirements
 
 - Commands construct only the services they need.
-- =serve= performs preflight, migration policy checks, construction, startup, and
-  bounded shutdown in explicit order.
+- =serve= performs construction (no side effects), preflight including the
+  migration policy checks, startup, and bounded shutdown in that order (ADR
+  0007).
 - =migrate SERVICE= and =verify-db SERVICE= identify one owner and database.
 - Import commands require explicit source and target paths and default to dry run.
 - Destructive maintenance requires an affirmative flag and a reviewed backup.

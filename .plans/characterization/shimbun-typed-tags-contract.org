@@ -10,6 +10,17 @@ Draft. This resolves SH-09, =Feed/article tags and organization tags=. ADR
 contract assigns the Shimbun records and mutations. It assumes subject-scoped
 subscriptions (SH-01) and source-entry identity (SH-02).
 
+Every mutating operation in this contract checks first, as the first step of
+its transaction and before it looks up any row, that no deletion receipt
+exists for the request subject (the
+deletion fence, SD-03 in =shimbun-feed-state-model.org=). If one exists the
+result is =subject-deleted=, mapped to =401 unauthorized=, and nothing is
+written. No mutation is exempt, including one that would change nothing, and
+=subject-deleted= takes precedence over an absent resource and a stale
+revision. A create that takes an =Idempotency-Key= also has the outcomes
+=validation-failed= and =idempotency-key-reused=; a stale =If-Match= is
+=revision-precondition-failed=; a write that changes nothing is =unchanged=.
+
 * Separate values, resources, and associations
 
 Shimbun has two distinct tag domains:
