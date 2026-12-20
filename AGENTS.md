@@ -222,6 +222,13 @@ Pick the first row that fits:
   `handler-case`, `handler-bind`, `catch`, `multiple-value-prog1`, a
   `let` that binds a special variable, or any `with-…` macro that
   expands into one of these (for example `with-open-file`).
+- A declared return type can cost a tail call too. A function whose
+  return type is declared checks its own result, so its last call is not
+  a tail call unless the callee's declared return type already satisfies
+  the check. This holds under every compiler policy. So, in a group of
+  functions that tail-call each other: declare a return type on all of
+  them or on none, and never wrap a tail call in `the`. Serapeum's `->`
+  declares a return type. `nlet` is not affected.
 - Prefer a transducer pipeline over chained `mapcar` / `remove-if`
   passes when there are two or more steps over a large collection.
 - On a measured hot path, replace a transducer pipeline with `nlet`.
@@ -237,7 +244,9 @@ Pick the first row that fits:
   `(declaim (optimize …))` in source files.
 - The test suite must include a deep-recursion test (one million
   iterations) for both `nlet` and a cross-function tail call, so a
-  policy change that breaks tail calls fails the build.
+  policy change that breaks tail calls fails the build. It must also pin
+  the declared-return-type cases of "Recursion and iteration", so an SBCL
+  upgrade that changes them fails the build.
 - `make lint` must fail on any keyword `loop`.
 
 ### Collection performance

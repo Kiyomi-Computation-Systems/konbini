@@ -11,11 +11,8 @@
 ;;; tail position into a jump, whatever the compiler does. It guards that
 ;;; property of the library instead.
 ;;;
-;;; Declaring the callee's FTYPE with a return type makes SBCL check the
-;;; returned value in the caller, which takes the call out of tail position:
-;;; with such a declaration on COUNT-ODD-STEP the second test fails. Do not
-;;; declaim a return type on a function that is tail-called a number of
-;;; times proportional to its input.
+;;; The last three tests pin a way to lose a tail call that no policy
+;;; setting restores; see "Declared return types" below.
 
 (defun count-down-with-nlet (count)
   "COUNT, counted down to zero by a self-call in tail position."
@@ -55,3 +52,78 @@
 
 (define-test deep-recursion-across-functions
   (is = 1000000 (count-even-step 1000000 0)))
+
+;;; Declared return types
+;;;
+;;; A function whose return type is declared checks its own result. Its last
+;;; call is then not a tail call, unless the callee's declared return type
+;;; already satisfies the check. The same goes for a call wrapped in THE.
+;;; This holds under the development, production and default policies alike.
+;;; So, in a group of functions that tail-call each other (AGENTS.md,
+;;; "Recursion and iteration"): declare a return type on all of them or on
+;;; none, and never wrap a tail call in THE.
+;;;
+;;; The tests below run each case a million calls deep. Two must exhaust the
+;;; control stack and one must not. If an SBCL upgrade changes any of them,
+;;; the rule in AGENTS.md is out of date.
+
+(defun exhausts-the-stack? (function)
+  "True when calling FUNCTION, a function of no arguments, runs out of
+control stack; false when it returns."
+  (handler-case (progn (funcall function) nil)
+    (storage-condition () t)))
+
+;; Only one of the pair has a declared return type.
+(declaim (ftype (function (integer integer) integer) one-declared-odd-step))
+
+(defun one-declared-even-step (remaining steps)
+  "Tail-calls ONE-DECLARED-ODD-STEP. Its own return type is not declared."
+  (if (zerop remaining)
+      steps
+      (one-declared-odd-step (1- remaining) (1+ steps))))
+
+(defun one-declared-odd-step (remaining steps)
+  "Calls ONE-DECLARED-EVEN-STEP last, then checks that result against its
+own declared return type: not a tail call."
+  (if (zerop remaining)
+      steps
+      (one-declared-even-step (1- remaining) (1+ steps))))
+
+;; Both have the same declared return type.
+(declaim (ftype (function (integer integer) integer)
+                both-declared-even-step both-declared-odd-step))
+
+(defun both-declared-even-step (remaining steps)
+  "Tail-calls BOTH-DECLARED-ODD-STEP, whose declared return type is its own."
+  (if (zerop remaining)
+      steps
+      (both-declared-odd-step (1- remaining) (1+ steps))))
+
+(defun both-declared-odd-step (remaining steps)
+  "Tail-calls BOTH-DECLARED-EVEN-STEP, whose declared return type is its
+own."
+  (if (zerop remaining)
+      steps
+      (both-declared-even-step (1- remaining) (1+ steps))))
+
+;; Neither is declared, but one wraps its last call in THE.
+(defun the-wrapped-even-step (remaining steps)
+  "Calls THE-WRAPPED-ODD-STEP last, inside THE: not a tail call."
+  (if (zerop remaining)
+      steps
+      (the integer (the-wrapped-odd-step (1- remaining) (1+ steps)))))
+
+(defun the-wrapped-odd-step (remaining steps)
+  "Tail-calls THE-WRAPPED-EVEN-STEP."
+  (if (zerop remaining)
+      steps
+      (the-wrapped-even-step (1- remaining) (1+ steps))))
+
+(define-test a-return-type-declared-on-one-function-loses-the-tail-call
+  (true (exhausts-the-stack? (lambda () (one-declared-even-step 1000000 0)))))
+
+(define-test a-return-type-declared-on-every-function-keeps-the-tail-call
+  (is = 1000000 (both-declared-even-step 1000000 0)))
+
+(define-test a-tail-call-wrapped-in-the-is-not-a-tail-call
+  (true (exhausts-the-stack? (lambda () (the-wrapped-even-step 1000000 0)))))
