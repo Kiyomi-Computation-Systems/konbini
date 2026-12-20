@@ -117,5 +117,17 @@ check "T9 fasls ignore inherited output translations" out_is USER-CACHE
 lisp '(progn (require "sb-cltl2") (let ((qualities (funcall (intern "DECLARATION-INFORMATION" "SB-CLTL2") (quote optimize)))) (mapcar (lambda (quality) (second (assoc quality qualities))) (quote (safety debug speed)))))'
 check "T10 policy is safety 3, debug 2, speed 0" out_is "(3 2 0)"
 
+# T11: SBCL is started without the system and user init files, and the
+# caller's options come last. A stand-in for SBCL prints its arguments, one
+# per line: no real SBCL has a system init file this test could plant.
+printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' >"$tmp/fake-sbcl"
+chmod +x "$tmp/fake-sbcl"
+( cd "$root" && SBCL="$tmp/fake-sbcl" "$wrapper" --non-interactive --load 'a file.lisp' ) \
+  >"$tmp/out" 2>"$tmp/err"
+check "T11 passes --no-sysinit" grep -Fxq -- --no-sysinit "$tmp/out"
+check "T11 passes --no-userinit" grep -Fxq -- --no-userinit "$tmp/out"
+check "T11 the caller's options come last, unsplit" \
+  [ "$(tail -n 3 "$tmp/out" | tr '\n' '|')" = "--non-interactive|--load|a file.lisp|" ]
+
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

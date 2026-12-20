@@ -1,0 +1,76 @@
+# Continuous integration (ADR 0015): `make check` on both supported
+# architectures, each on a native runner. No job uses emulation.
+#
+# `make docker-smoke` joins when there is an application to build an image
+# of. `make doctor` is not run here: it requires the SQLite release of
+# ADR 0005, and the runner's is Ubuntu's. Nothing `make check` runs today
+# loads SQLite or libargon2.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: make check (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      SBCL_PREFIX: ${{ github.workspace }}/.ci/sbcl
+      # Where `make ocicl` installs ocicl and its runtime, as
+      # scripts/guix-env-enter sets them in the development container.
+      OCICL_PREFIX: ${{ github.workspace }}/.guix-env/
+      XDG_DATA_HOME: ${{ github.workspace }}/.guix-env/share
+      XDG_CONFIG_HOME: ${{ github.workspace }}/.guix-env/config
+      XDG_CACHE_HOME: ${{ github.workspace }}/.guix-env/cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore the pinned SBCL
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/sbcl
+          key: sbcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/install-sbcl.sh', 'ci/checksums.sha256', 'Makefile') }}
+          restore-keys: |
+            sbcl-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the pinned SBCL unless restored
+        run: sh ci/install-sbcl.sh "$SBCL_PREFIX"
+
+      - name: Put SBCL and ocicl on PATH
+        run: |
+          echo "$SBCL_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$GITHUB_WORKSPACE/.guix-env/bin" >> "$GITHUB_PATH"
+
+      - name: Build the pinned ocicl
+        run: make ocicl
+
+      - name: Restore the libraries pinned in ocicl.csv
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ocicl
+          key: ocicl-${{ hashFiles('ocicl.csv') }}
+
+      - name: make deps
+        run: make deps
+
+      - name: make check
+        run: make check
