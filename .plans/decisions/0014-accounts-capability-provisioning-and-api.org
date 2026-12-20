@@ -1,0 +1,473 @@
+#+title: ADR 0014: Accounts Capability, Provisioning, and API
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-19
+#+startup: overview
+
+* Status
+
+Proposed on 2026-12-19.
+
+This record is the Accounts capability contract that ADR 0012 requires before
+Phase 3 implementation. ADR 0004 remains authoritative for credential forms,
+password hashing, cookie and CSRF rules, and the request context. ADR 0012
+remains authoritative for the account, credential, and deletion lifecycles.
+This record decides what those two left open: how accounts and passwords come
+to exist, how long sessions and API tokens live, the public and administration
+resource inventory, and the transport assumptions the Accounts API depends on.
+
+It adds application-owned configuration declarations under ADR 0009 for the
+reverse proxy in front of Konbini. It clarifies, without changing, ADR 0004's
+password-length rule.
+
+* Decision
+
+** Provisioning model
+
+Konbini has no self-registration, no invitation by email, and no outbound mail.
+Only two things create an account:
+
+- an authenticated administrator, through the administration API; and
+- an operator with access to the deployment, through the =create-admin=
+  command.
+
+Both apply KAC-01 from =characterization/koseki-account-state-model.org=. An
+account created by an administrator starts =active= and credentialless, as ADR
+0012 allows. Nothing creates a default, anonymous, first-request, or imported
+account. A legacy import names an existing subject (ADR 0006's
+=--bootstrap-subject=); it never creates one.
+
+** First administrator
+
+The binary has an operator command:
+
+#+begin_example
+konbini create-admin --login-name NAME --password-ref REFERENCE
+#+end_example
+
+=REFERENCE= is an ADR 0009 secret reference (=file:/absolute/path= or
+=env:NAME=). The command never accepts a literal password argument, never
+prompts, and never reads standard input.
+
+The command:
+
+1. builds configuration as =serve= does, but constructs only Koseki's store;
+2. requires a valid, fully migrated Koseki database, and does not migrate;
+3. resolves the reference and applies the ADR 0004 password policy;
+4. in one Koseki transaction, creates an =active= subject holding the =admin=
+   permission (KAC-01) and enrolls the password (PWD-01), and appends one
+   sanitized audit event; and
+5. prints the new =subject-id= and exits zero.
+
+It fails without writing when the login name is already claimed, the password
+fails policy, or the reference cannot be resolved. It never changes an existing
+account, so it cannot be used to overwrite a password. It does not need a
+running server and does not bind a listener.
+
+The command may be run at any time, not only on an empty database. This is the
+recovery path when every administrator is locked out: an operator who can run
+the binary against the Koseki database is already fully trusted.
+
+No environment variable seeds an administrator at =serve= start. A seeded
+password would be reapplied or left in the environment on every start.
+
+** Password setup tokens
+
+Enrollment and reset use one mechanism, a *password setup token*. There is no
+email address, recovery question, or recovery provider.
+
+An administrator issues a setup token for a subject. Koseki returns the raw
+token exactly once, in that response, and the administrator hands it to the
+account holder out of band. The holder redeems it, without being signed in, by
+sending the token and a new password.
+
+| Property | Rule |
+|----------+------|
+| Form | Opaque random value with at least 256 bits of entropy, plus a public UUIDv7 identifier |
+| Storage | Keyed HMAC verifier only, under the API-token verifier key with a distinct domain-separation label; never the raw value |
+| Lifetime | =koseki.password-setup.ttl-seconds=, default 86400, range 300 through 604800 |
+| Use | Single use; redemption and consumption are one transaction |
+| Supersession | Issuing a token for a subject revokes that subject's outstanding tokens |
+| Account state | Usable only while the account is =active=; disablement and deletion admission revoke it |
+
+Redemption applies PWD-01 when the subject has no password and PWD-04 when it
+has one. Under ADR 0012 it therefore revokes every browser session of the
+subject. It does not revoke API tokens. Issuing a token changes nothing about
+the current password: the old password works until the token is redeemed.
+
+A missing, malformed, expired, consumed, superseded, or revoked token, and a
+token for an account that is not active, all return the same generic
+=401 unauthorized= response. Redemption is rate-limited by the authentication
+budget below. A password that fails policy is =422 validation_error= and does
+not consume the token.
+
+A subject who knows their current password changes it themselves without a
+token. An administrator cannot set or read a password; the only administrative
+password action is issuing a setup token.
+
+** Password length
+
+ADR 0004 says passwords are permitted "from 15 through 64 or more characters".
+The exact bounds are: minimum 15 characters, maximum 256 characters, counted in
+Unicode code points after NFC normalization. The maximum exists only to bound
+hashing cost.
+
+** Session lifetime
+
+| Key | Meaning | Default | Range |
+|-----+---------+---------+-------|
+| =koseki.session.absolute-ttl-seconds= | Longest life of a session from issue | 2592000 (30 days) | 300 through 7776000 |
+| =koseki.session.idle-ttl-seconds= | Longest gap between uses | 604800 (7 days) | 60 through the absolute value |
+
+A session is effective until the earlier of its issue time plus the absolute
+value and its last-used time plus the idle value. Both are derived at
+authentication, as ADR 0012 requires; no scheduler has to run for a session to
+expire.
+
+To avoid a write on every request, Koseki advances a session's last-used time
+only when the stored value is more than 60 seconds old. The effective idle
+window can therefore be up to 60 seconds shorter than configured.
+
+The cookie's =Max-Age= is the absolute lifetime remaining. A session is not
+extended past its absolute lifetime and is not silently rotated; a client that
+wants a fresh session signs in again or calls the rotation operation.
+
+** API token lifetime and limits
+
+An API token has no expiry unless its creator supplies =expires_at=, which must
+be in the future. Rotation carries over the label, grant, and remaining expiry
+of the replaced token. A subject may hold at most
+=koseki.api-tokens.max-per-subject= active tokens, default 25, range 1 through
+100; creating one beyond the limit is =409 api_token_limit_reached=.
+
+A token's grant is a subset of the permissions its creator holds at creation.
+Requesting a permission the creator lacks is =422 validation_error=.
+
+** Operations that require a session
+
+A request authenticated by an API token cannot:
+
+- create, rotate, or revoke an API token;
+- change the password;
+- request account deletion; or
+- call any administration operation that issues a credential or setup token.
+
+Each of these returns =403 forbidden= for an API-token principal. A leaked
+token therefore cannot mint further credentials or lock the owner out.
+
+** Authentication budget
+
+Koseki limits failed password verifications and failed setup-token redemptions:
+
+| Key | Default | Range |
+|-----+---------+-------|
+| =koseki.auth.max-failures-per-login= | 10 | 3 through 100 |
+| =koseki.auth.max-failures-per-client= | 50 | 3 through 1000 |
+| =koseki.auth.window-seconds= | 900 | 60 through 86400 |
+
+A login name or client address that reaches its limit inside the window gets
+=429 rate_limited= until the window passes, whether or not the next attempt
+would have succeeded. The response does not say which limit was reached. A
+successful login does not clear the per-client count.
+
+The budget is in-process state of the Koseki service instance. It is not
+persisted and resets on restart. It never locks an account: no failure count
+changes account or credential state. The client address comes from the proxy
+rules below.
+
+** Public API
+
+Paths are relative to the Accounts mount, =/api/v1/accounts= by default under
+ADR 0003.
+
+| Method and path | Auth | Result |
+|-----------------+------+--------|
+| =POST /sessions= | none | Sign in with =login_name= and =password=. =201= with =Session=, the session cookie, and =csrf_token= |
+| =GET /sessions= | any | The subject's sessions, cursor envelope, safe metadata only |
+| =GET /sessions/current= | session | The current session and its =csrf_token= |
+| =POST /sessions/current/rotation= | session | =201= with a new session and cookie; the replaced session is revoked |
+| =DELETE /sessions/{session_id}= | session | Sign out or revoke one of the subject's sessions. =204= |
+| =GET /me= | any | The subject's =Account= with strong =ETag= |
+| =PATCH /me= | any | JSON Merge Patch of =display_name= only; requires =If-Match= |
+| =PUT /me/password= | session | =current_password= and =new_password=. =204=; every session is revoked |
+| =POST /me/deletion= | session | =current_password=. =202= with the deletion operation identifier |
+| =POST /password-setups/redemption= | none | =token= and =new_password=. =204= |
+| =GET /api-tokens= | any | The subject's tokens, cursor envelope, safe metadata only |
+| =POST /api-tokens= | session | =201= with =ApiToken= and the raw =token= once |
+| =GET /api-tokens/{token_id}= | any | Safe metadata |
+| =POST /api-tokens/{token_id}/rotation= | session | =201= with the new token and raw =token= once |
+| =DELETE /api-tokens/{token_id}= | session | =204= |
+
+=Account= has =id=, =login_name=, =display_name=, =permissions=, =state=,
+=created_at=, and =updated_at=. A subject cannot change its own login name or
+permissions.
+
+The CSRF token is derived from the session value, so Koseki can return it again
+at =GET /sessions/current= without storing anything recoverable.
+
+=POST /sessions= with a wrong password, an unknown login name, a credentialless
+account, or an account that is not active returns the same =401 unauthorized=,
+as ADR 0012 requires. A successful sign-in while a session cookie is already
+present creates a new session and does not reuse the presented one.
+
+Signing out revokes the session and clears the cookie. Revoking the current
+session and revoking another of the subject's sessions are the same operation.
+
+=POST /sessions=, =POST /sessions/current/rotation=, =POST /api-tokens=, and
+=POST /api-tokens/{token_id}/rotation= accept =Idempotency-Key=. Under ADR
+0012 a retry of a committed success cannot replay the secret. It returns
+=409= with code =credential_secret_not_replayable= and the safe metadata of the
+artifact that was created, so the client can revoke or rotate it.
+
+After =POST /me/deletion= the subject can no longer authenticate, so the
+deletion operation is not readable by its owner. Its progress is visible only
+through the administration API.
+
+** Administration API
+
+Paths are relative to =/api/v1/admin/accounts= under ADR 0003's administration
+namespace. Every operation requires the =admin= permission.
+
+| Method and path | Result |
+|-----------------+--------|
+| =GET /subjects= | Accounts in every state, cursor envelope; filter by =state= and =login_name= |
+| =POST /subjects= | Create an =active= credentialless account. =201= with =Account= |
+| =GET /subjects/{subject_id}= | =Account= with strong =ETag= |
+| =PATCH /subjects/{subject_id}= | JSON Merge Patch of =login_name=, =display_name=, =permissions=; requires =If-Match= |
+| =PUT /subjects/{subject_id}/state= | =active= or =disabled=; requires =If-Match=. Applies ADR 0012 disablement or re-enablement |
+| =POST /subjects/{subject_id}/password-setups= | =201= with the raw setup token once. Session principal only |
+| =POST /subjects/{subject_id}/deletion= | =202= with the deletion operation identifier |
+| =GET /subjects/{subject_id}/sessions= | Safe session metadata |
+| =DELETE /subjects/{subject_id}/sessions/{session_id}= | =204= |
+| =GET /subjects/{subject_id}/api-tokens= | Safe token metadata |
+| =DELETE /subjects/{subject_id}/api-tokens/{token_id}= | =204= |
+| =GET /deletion-operations= | Deletion operations, cursor envelope; filter by =state= |
+| =GET /deletion-operations/{operation_id}= | State, per-participant acknowledgement, safe blocking reason |
+| =POST /deletion-operations/{operation_id}/resumption= | Resume a =blocked= operation. =202= |
+| =GET /audit-events= | Sanitized audit events, cursor envelope; filter by =subject_id=, =kind=, and time range |
+
+=POST /subjects= creates no password and no setup token. Giving a new account
+its first password is a second, explicit call to =password-setups=.
+
+An administrator has no operation that reads a password, a raw session, a raw
+API token, or a verifier, and none that creates a session or API token for
+another subject. There is no impersonation.
+
+*Last administrator.* An operation that would leave no =active= account holding
+=admin= (disabling, deleting, or removing =admin= from the last one) is
+=409= with code =last_admin=. The check and the write are one transaction.
+=create-admin= remains the recovery path if the last administrator loses their
+password.
+
+** Audit access and retention
+
+Audit events are readable only through =GET /audit-events=. A subject cannot
+read audit events, including their own, in the initial target. Events are
+append-only: no operation edits or deletes one.
+
+Koseki removes events older than =koseki.audit.retention-days=, default 365,
+range 30 through 3650. After an account's deletion finalizes, its events keep
+the opaque subject identifier and no login name, as ADR 0012's tombstone rule
+requires.
+
+** Reverse proxy and transport
+
+Konbini is deployed behind a reverse proxy such as Caddy or nginx. The proxy
+terminates TLS; Konbini's listener speaks plain HTTP and is not exposed to
+clients directly. Konbini does not terminate TLS, manage certificates, or send
+=Strict-Transport-Security=; those are the proxy's job.
+
+This is transport metadata only. It is not the "reverse-proxy assertion" that
+ADR 0004 rejects: the proxy never tells Konbini who the user is.
+
+The application owns these declarations:
+
+| Key | Meaning | Default |
+|-----+---------+---------|
+| =application.proxy.trusted-addresses= | Comma-separated IP addresses and CIDR ranges of proxies allowed to supply forwarding headers | empty |
+| =application.public-origin= | The single =https= origin clients use, for example =https://konbini.example= | required |
+| =application.transport.allow-insecure?= | Accept requests that did not arrive over HTTPS; local development only | false |
+
+The rules are:
+
+- Forwarding headers are read only when the TCP peer address is in the trusted
+  list. Otherwise =X-Forwarded-For= and =X-Forwarded-Proto= are ignored.
+- The client address is the rightmost entry of =X-Forwarded-For= that is not
+  itself a trusted proxy address. With no trusted peer, it is the TCP peer.
+- The request scheme is =X-Forwarded-Proto= from a trusted peer, otherwise
+  =http=. The RFC 7239 =Forwarded= header is not read.
+- A request under =/api/v1= whose scheme is not =https= is refused with
+  =403= and code =insecure_transport= before authentication, unless
+  =application.transport.allow-insecure?= is true. This is how ADR 0004's
+  "protected transport" rule is enforced. =/health=, =/health/ready=, and
+  =/openapi.json= are exempt so an orchestrator can probe the listener
+  directly.
+- ADR 0004's =Origin= check for unsafe session requests compares against
+  =application.public-origin=. As ADR 0003 requires, no origin, =Location=, or
+  link is ever derived from =Host= or a forwarding header.
+- With =allow-insecure?= true, the session cookie still carries =Secure=;
+  browsers accept that on =localhost=. Startup logs one warning event.
+
+An empty trusted list with =allow-insecure?= false means every =/api/v1=
+request is refused. That is the safe failure for a deployment that forgot to
+configure its proxy.
+
+** Persistence and deletion
+
+Koseki's database under ADR 0005 additionally holds password setup tokens. On
+deletion admission Koseki revokes the subject's setup tokens together with its
+sessions and API tokens; finalization removes them.
+
+* Context
+
+ADR 0004 defined credentials and ADR 0012 defined lifecycles, and both
+deliberately left provisioning open. ADR 0012 lists what this contract must
+supply: the resource inventory, enrollment and reset authority, deletion-
+operation visibility, the safe credential-retry wire outcome, and sanitized
+audit access. The plans also said nothing about how the first administrator
+comes to exist, how long sessions and tokens live, or where TLS terminates,
+although ADR 0004's cookie and password rules depend on a protected transport.
+
+Konbini is a small self-hosted service for a known set of people. The
+predecessor had one account and no registration flow.
+
+* Decision drivers
+
+- Keep the deployment free of an outbound mail dependency.
+- Leave no default credential, seeded password, or open registration endpoint.
+- Give a locked-out deployment a recovery path that needs no back door in the
+  HTTP API.
+- Never let an administrator, a log, or a database row hold another person's
+  password or usable bearer.
+- Keep a leaked API token from minting further credentials.
+- Make session expiry a pure function of stored times.
+- Trust forwarding headers only from a configured proxy.
+
+* Consequences
+
+** Positive
+
+- The only unauthenticated write operations are sign-in and setup-token
+  redemption, and both are rate-limited.
+- An administrator can restore access for a user without ever knowing their
+  password.
+- A fresh deployment has no account until an operator creates one.
+- A misconfigured proxy fails closed.
+
+** Costs
+
+- A person who forgets their password must ask an administrator.
+- A setup token travels out of band; its safety depends on how the
+  administrator delivers it. Its short life and single use bound the exposure.
+- The authentication budget is per process and resets on restart.
+- Deployments must set =application.public-origin= and the trusted proxy list.
+- A user cannot watch their own account deletion progress.
+
+* Alternatives considered
+
+** Self-registration
+
+Rejected. It needs abuse controls, email verification, and a policy for who may
+join, none of which this product needs.
+
+** Email-delivered password reset
+
+Rejected for the initial target. It adds an outbound mail provider, its
+credentials, and deliverability as a dependency of account recovery.
+
+** Seed an administrator from the environment at start
+
+Rejected. The password would stay in the environment, and every start would
+have to decide whether to reapply it.
+
+** =create-admin= prints a setup token instead of taking a password
+
+Rejected for the initial target. It avoids a password file, but the token would
+appear in terminal scrollback and container logs. A =file:= reference is
+already the project's secret channel.
+
+** Administrator sets a user's password directly
+
+Rejected. The administrator would know the password, and the account holder
+could not tell.
+
+** Permit =create-admin= only when no administrator exists
+
+Rejected. It removes the recovery path for a locked-out deployment and adds no
+protection against an operator who already controls the database file.
+
+** Account lockout after repeated failures
+
+Rejected. It lets anyone lock a known login name out. The budget throttles
+without changing account state.
+
+** Terminate TLS in Konbini
+
+Rejected. Certificate management belongs to the proxy, and the same image must
+run unchanged in every environment.
+
+** Trust forwarding headers from any peer
+
+Rejected. Any client could then forge its address and scheme.
+
+* Acceptance criteria
+
+- [ ] No HTTP operation creates an account for an unauthenticated caller.
+- [ ] =create-admin= creates one active =admin= subject with a password, fails
+  without writing on a claimed login name or a policy failure, and never
+  alters an existing account.
+- [ ] =create-admin= rejects a literal password argument and reads nothing
+  from standard input.
+- [ ] A setup token is returned once, stored only as a verifier, single-use,
+  expired after its configured life, and revoked by a newer token,
+  disablement, or deletion admission.
+- [ ] Redeeming a setup token revokes the subject's sessions and leaves its API
+  tokens; a policy-failing password leaves the token usable.
+- [ ] Every failed redemption and every failed sign-in returns the same generic
+  =401=, with no difference that reveals account or credential state.
+- [ ] A session is refused after its absolute life and after its idle life, with
+  no scheduler having run.
+- [ ] A session's last-used time is written at most once per 60 seconds.
+- [ ] An API token without =expires_at= does not expire; one with a past
+  =expires_at= is refused at creation.
+- [ ] An API-token principal gets =403= from every operation listed under
+  "Operations that require a session".
+- [ ] Reaching either failure limit returns =429= for the rest of the window
+  and changes no account or credential state.
+- [ ] A retried secret-issuing request returns =409
+  credential_secret_not_replayable= with safe metadata and no secret.
+- [ ] Disabling, deleting, or demoting the last active administrator is
+  =409 last_admin=, including when two such requests race.
+- [ ] No administration response contains a password, PHC string, raw bearer,
+  verifier, or setup-token value other than the one issued by that response.
+- [ ] Forwarding headers from an untrusted peer change neither the client
+  address nor the scheme.
+- [ ] A non-HTTPS =/api/v1= request is =403 insecure_transport= before
+  authentication; the health routes and =/openapi.json= are still served.
+- [ ] No response derives an origin or =Location= from =Host= or a forwarding
+  header.
+- [ ] The Accounts OpenAPI fragment under ADR 0008 contains exactly the
+  operations in this record.
+
+* Evidence and follow-up
+
+- ADR 0012's "Evidence and follow-up" section lists the five items this record
+  supplies.
+- =characterization/koseki-account-state-model.org= names the KAC, PWD, SES,
+  and deletion transitions these operations apply. It needs transitions for
+  the password setup token before Phase 3.
+- ADR 0003 defines the mounts, problem codes, cursor envelope, =ETag=, and
+  =Idempotency-Key= rules used here.
+- =create-admin= joins =serve= (ADR 0007) and =migrate= and =verify-db= (ADR
+  0005) in the binary's command surface.
+- ADR 0009's declaration registry gains the =koseki.*= and =application.*=
+  keys above.
+
+* Deferred decisions
+
+- Self-registration, invitations, and email of any kind.
+- Multi-factor authentication, passkeys, and federated identity.
+- Self-service audit history and self-service deletion progress.
+- Session or device labels, and a per-subject session limit.
+- A persisted or cross-process authentication budget.
+- Impersonation or support access.
+- The RFC 7239 =Forwarded= header and PROXY protocol.
