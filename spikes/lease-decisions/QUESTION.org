@@ -1,0 +1,44 @@
+#+title: Spike 3: lease decisions
+
+* Question
+
+Can the leased-work rule of ADR 0007 be written as pure functions that every
+listed consumer can use, as ADR 0018 claims?
+
+This is spike 3 of =.plans/spike-plan.org=. Its time box is 4 days.
+
+* Plan text that depends on the answer
+
+| Text | Where |
+|------+-------|
+| The leased-work rule | ADR 0007, "Process generation", "Leased work", "Drain and leased work" |
+| The library and its two groups of functions | ADR 0018, "=konbini.lib.leases=" and the lease groups of "Conformance suites" |
+| Akaibu refresh | =.plans/characterization/akaibu-bookmark-state-model.org=, "Refresh transition table", "Lease and retry policy" |
+| Shimbun fetch | =.plans/characterization/shimbun-feed-state-model.org=, "Fetch-work transition table" |
+| Shimbun retention | the same file, "Retention transition table" |
+| Koseki deletion | =.plans/characterization/koseki-account-state-model.org=, "Deletion worker and policy", "Deletion transition rules" |
+
+* What is built
+
+- =lib/leases.lisp=: the decision functions over plain values.
+- =lib/sim.lisp=: a simulated worker with a fake clock, process generations,
+  crashes, clean shutdowns and stalls.
+- =lib/properties.lisp=: the five properties of the spike plan, run against
+  every caller.
+- =callers/=: each consumer's table as a caller. =CALLERS.org= says how one
+  is written.
+
+* Done when
+
+The properties pass or a counterexample is filed, and the four callers exist
+or the misfit is described.
+
+* How it is run
+
+#+begin_example
+scripts/guix-env make spike NAME=lease-decisions
+scripts/guix-env sh -c 'CALLER=shimbun-fetch make spike NAME=lease-decisions'
+#+end_example
+
+The first writes =out/report.org=. The second runs one caller's examples and
+smoke run.

@@ -1,0 +1,358 @@
+#+title: Spike 3 result: lease decisions
+
+* Status
+
+Run on 2026-12-20, inside the 4-day time box. The decision functions, the
+simulated worker, the properties and the four callers exist and run. The
+report is =out/report.org=. Eighteen defects in the plan text are filed in
+=.plans/characterization/failure-ledger.org=, "Model defects found after the
+freeze". No model, ADR or other plan text was changed.
+
+Three results contradict sentences of ADR 0007, an accepted record. The
+spike plan says such a result is reported and the record is amended by
+decision. They are under "Refuted" below, and nothing was built on them.
+
+* Question
+
+Can the leased-work rule of ADR 0007 be written as pure functions that every
+listed consumer can use, as ADR 0018 claims?
+
+* Answer
+
+Yes, for all four consumers, but not with the library ADR 0018 describes.
+With that library two consumers fit and two do not. With one change, tested
+here after the first result, all four fit.
+
+- The rule can be written as pure functions. =lib/leases.lisp= is about 200
+  lines, and the five properties of the spike plan hold for it with every
+  caller, when the free-recovery limit is 1 or more and no work outlives
+  its lease.
+- Akaibu refresh and Shimbun retention, the two consumers of both function
+  groups, are written wholly on the functions.
+- Shimbun fetch and Koseki deletion, the two consumers of the "token, expiry
+  and drain" group only, could not be. That group has no function for the
+  lease after a failure or after a charged expiry. Both callers built those
+  leases by hand, and both wrote the "below / at or above" guard a second
+  time. That is the drift ADR 0018 was written to end.
+- The change: the lease value carries the failure count for a consumer
+  that charges one, and the library counts, compares and backs off. Then
+  fetch and Koseki are written on the same functions as the other two, and
+  the guard and the backoff are written once. See "The count in the
+  lease". Fetch fits for active sources only; probes are not modelled.
+- ADR 0018's description of the library is wrong in four places: what the
+  functions take, the missing checkpoint function, the missing plain token
+  check, and a claim that needs the waiting leases too.
+- The rule itself, ADR 0007, has three holes that the properties show (see
+  "Refuted").
+
+* What was run
+
+#+begin_example
+scripts/guix-env make spike NAME=lease-decisions
+#+end_example
+
+- =lib/leases.lisp=: the lease and policy values and the decision functions.
+- =callers/=: each consumer's lease rows as code that calls the functions,
+  with examples for its rows and a list of /misfits/. =CALLERS.org= says how
+  a caller is written and what the misfit classes mean.
+- =lib/sim.lisp=: one worker that claims from every thing in its world, with
+  a fake clock, process generations, crashes, clean shutdowns and stalls. It
+  calls only the callers' event functions.
+- =lib/properties.lisp=: the properties, each run with 300 generated cases
+  for each caller alone and for Shimbun's two work tables together, which
+  one worker claims from.
+
+* What was observed
+
+** Callers
+
+| Caller | Rows | Examples | Rows a simulation applied | Rows covered by examples only | Misfits, first result | Misfits, count in the lease |
+|--------+------+----------+---------------------------+-------------------------------+-----------------------+----------------------------|
+| Akaibu refresh | 9 | 12 | 8 | MR-07 | 3 | 3 |
+| Shimbun fetch | 9 | 13 | 6 | FW-05, FW-06, FW-09 | 12 | 14 |
+| Shimbun retention | 11 | 13 | 10 | RT-07 | 9 | 9 |
+| Koseki deletion | 8 | 23 | 7 | DEL-05 | 12 | 11 |
+
+All examples pass: 60 in the first result, and the same 60 with the same
+expected values after each change, plus one added for the charging mode.
+The misfits by class:
+
+| Class | First result | Count in the lease | Meaning |
+|-------+--------------+--------------------+---------|
+| =adr-0018-text= | 9 | 10 | The functions fit the row, but only with something ADR 0018's description lacks or states differently |
+| =decided-outside-library= | 11 | 10 | The caller computes a lease field or makes a lease decision itself |
+| =function-must-change= | 2 | 0 | The row cannot be written unless a function changes (FW-04, DEL-04: the lease after a charged event) |
+| =library-part-unused= | 5 | 7 | The caller discards or undoes part of what a function returns |
+| =model-text= | 9 | 10 | The row and ADR 0007 disagree, or the row cannot be read one way |
+| Total | 36 | 37 | |
+
+The total rose because the second review found four misfits that neither
+earlier state had recorded. Both rows that could not be written are gone.
+=out/report.org= and the callers show the last state.
+
+** Properties
+
+| Property | Result |
+|----------+--------|
+| 0a. A holder's step and a recovery never both apply; a step with an invalid token writes nothing | pass, 5000 cases |
+| 0b. Every expired lease has exactly one recovery, under any policy | pass, 5000 cases |
+| 1. No item is retried without bound | pass for all five pools |
+| 2. A lowered limit leaves no item stuck | pass for all five pools |
+| 3. A clean shutdown never spends an attempt | pass for all five pools; 741 to 827 releases applied in each |
+| 4. An item that ends the process every time is terminal after exactly free limit + attempt limit process deaths | pass for all four callers |
+| 5. An innocent item leased beside it is not, free limit 1 to 3 | pass for all five pools |
+| 6. Suspect work is leased alone, and no ordinary item is claimed while a suspect one is due | pass for all five pools |
+
+Property 1 asserts a computed bound on the claims of one thing:
+=(free + 1) * charges + free * checkpoints=, where =charges= is the number of
+charged events a thing can take (the attempt limit; for Koseki four counts
+of limit - 1 each, plus one) and =checkpoints= the checkpoints it can pass in
+its life. Property 6 is not in the spike plan; it is ADR 0007's isolation
+rule, judged by the simulator from the stored fields.
+
+** Probes that found a counterexample
+
+| Probe | Found for | Smallest case |
+|-------+-----------+---------------|
+| Property 5 with the free limit at 0 | Akaibu, fetch, fetch + retention | two items, two slots, attempt limit 1 |
+| Property 5 with a killer that outlives its lease, free limit 1 | Akaibu, fetch, fetch + retention | two items, two slots, attempt limit 1 |
+| Property 3 with the lease expired before the release, recovered by the next process | all five pools | free limit 0 |
+| Property 3 with the lease expired and recovered before the drain | all five pools | free limit 1, =process-recoveries= 0 |
+
+The first two do not occur for retention or Koseki alone, because each
+leases one item at a time. With the outliving killer and a free limit of 2
+to 4, property 5 held in 300 cases for every pool.
+
+* Confirmed
+
+- The rule of ADR 0007 is one set of pure decisions: claim, the holder's
+  steps, expiry recovery free or charged, and drain release. Akaibu's
+  MR rows and Shimbun's RT rows follow from the functions with no lease
+  arithmetic of their own.
+- "The two guards are 'below' and 'at or above', never 'equal'": with a
+  lowered limit every item still ends (property 2).
+- "No leased work is retried without bound" holds in a run without clean
+  shutdowns, with the bound above. A drain release costs nothing, so the
+  sentence holds across shutdowns only while shutdowns are finite.
+- The Akaibu model's "at most =max-free-recoveries= plus the attempt limit
+  lost leases" is exact for an operation that ends the process at its first
+  step (property 4). The same number holds for fetch (threshold), retention
+  and Koseki.
+- The isolation rule does what it says while the free limit is 1 or more
+  and a holder stops when its lease is gone.
+- =process-recoveries= on the durable thing, not the work item, works for
+  fetch work that is completed and replaced.
+
+* Refuted
+
+Each of these is a sentence of an accepted record that a run contradicts.
+
+1. *ADR 0007, "So an item that ends the process ends it alone ... The
+   innocent items ... each get a turn alone, complete, and reset to 0."*
+   False with =application.worker.max-free-recoveries= at 0, a value the
+   ADR allows. No recovery is free, so nothing ever becomes suspect and
+   nothing is isolated. An innocent item leased beside the killer is
+   charged at every death and ends terminal. (MD-LIF-07)
+2. *The same sentence, with the limit at 1.* A lease counts as held "while
+   it has not expired". Work that outlives its lease and then ends the
+   process does so after recovery has cleared its lease and the worker has
+   claimed the next suspect item. That item is then recovered at its limit
+   of free recoveries and charged. With an attempt limit of 1 the innocent
+   item is terminal after two deaths. (MD-LIF-08)
+3. *ADR 0007, "or the lease expires before the drain comes ... the lease is
+   recovered by the next process under the earlier-generation rule above, as
+   a free recovery while the bound allows one."* The same record says
+   recovery runs whether the gate is open or closed, and from a second
+   runner. So a lease that expires while its service waits to drain is
+   recovered by the process that is shutting down, as a current-generation
+   expiry: the attempt is spent, also with every free recovery left. A
+   clean shutdown then spends an attempt. (MD-LIF-09)
+4. *ADR 0018, "Each function takes the lease, the policy and the current
+   time".* No function can. The claim needs the token, the generation and
+   the leases of all other items; every holder's step needs the presented
+   token; recovery needs the generation. (MD-LIF-12)
+5. *ADR 0018, "one decision function for each event in ADR 0007's lease
+   rules".* Its list has no checkpoint, which ADR 0007 names among the
+   holder's steps and which RT-03, RT-04 and DEL-03 need, and no plain token
+   check, which DEL-05 needs. (MD-LIF-12)
+6. *ADR 0018's two groups.* A consumer of "token, expiry and drain" only
+   cannot get the lease after a failure or a charged expiry from the
+   library. Fetch and Koseki build it by hand and repeat the guard.
+   Koseki's guard and backoff were copies of the library's, on its own
+   count. Fetch's backoff, SH-04, is the library's rule with the base set
+   to twice the refresh interval. (MD-LIF-13)
+
+* The count in the lease
+
+Two changes were tested on 2026-12-20 after the first result, by decisions
+4 and 6 below. The code shows the second.
+
+** First: the count as a parameter
+
+=fail=, =charged-recovery= and =recover= took a required count, the count the
+event is charged to with the event in it. Both rows that could not be
+written went away, and the guard and backoff were written once. A review
+found what it left open:
+
+1. ADR 0018's conformance suite reads only the stored lease, so it could
+   not see the count and could not compute fetch's or Koseki's expected
+   lease after a charged event.
+2. The "plus one" was each caller's. The library could not tell a count
+   passed before its increment from one passed after.
+3. Fetch's guard on a failed fetch (FW-03) showed in no lease.
+
+The same review found that SH-04's delay, =min(backoff-cap,
+refresh-interval * 2^n)=, is the library's backoff with the base set to
+twice the refresh interval. Fetch needs no backoff of its own.
+
+** Second: the count as a slot
+
+- The lease value has two more slots. =charges= is =:attempt= or =:failures=
+  and has no default. =failures= is the count the next charged event goes
+  to, before that event, for a consumer that charges failures.
+- The adapter reads the count from where the service keeps it: the source
+  for fetch; the first unsettled participant, or finalization, for Koseki.
+  It writes the returned count back to the same place.
+- =fail=, =charged-recovery= and =recover= count the failure, compare it with
+  the limit and give the backoff. No caller increments, compares or
+  computes a delay.
+- A lease that charges failures and has no count, or charges the attempt
+  and has one, signals a typed error. It never falls back to the attempt.
+- Fetch's failed fetch calls =fail= too. Koseki chooses the charge target
+  once for each event.
+
+** What the slot gave
+
+- All properties pass for all five pools, and every example passes with its
+  expected values unchanged.
+- Points 1 and 2 above are closed for FW-04, FW-12, FW-03 at the threshold,
+  DEL-04, DEL-07 and DEL-10, also with a stored count above a lowered
+  limit: the count is in what the suite reads, and the increment is the
+  library's.
+- Nine deliberate defects are each caught: the guard as "equal" and as
+  "above"; one doubling too many; the count read before its increment; the
+  increment not written back; a missing count falling back to the attempt;
+  the fetch adapter leaving the count out; Koseki charging the wrong
+  target. The first five fail checks of more than one caller, and the
+  function-level property 0b, which now draws leases of both kinds.
+
+** What the slot did not give
+
+1. *The slot is the library's only after a charged event.* A successful
+   fetch resets the count (SRC-02) and =complete= cannot know that. An
+   acknowledgement (DEL-03), a participant not in the build (DEL-05), the
+   claim's reset (DEL-02) and a resume (DEL-06) move or reset Koseki's
+   charge target. After those the returned count is stale and the service
+   writes its own. A suite that compared the whole lease there would fail
+   a correct service. The amendment has to list, for each consumer, the
+   events after which the suite compares the count.
+2. *FW-03 below the threshold stays outside a lease comparison.* =fail=
+   answers "retry, waiting"; fetch ends the item and retries the source.
+   The guard is now the library's, but the stored item is =completed= in
+   both branches.
+3. *Probes of a deactivated source do not fit.* SRC-09 leaves the count
+   unchanged where the library counts one, and FW-12 applies to a probe
+   whatever the count. The fetch caller leaves probes out.
+4. *Which count is charged stays the service's*, and the suite trusts the
+   adapter's read for it.
+5. *The attempt is still incremented and given back* for the two consumers
+   that charge failures, where nothing reads it.
+6. The spike puts the charging mode in the lease value, because one worker
+   with one policy claims from fetch and retention together. The reviewer
+   would put it in the policy or in the suite's assignment table.
+
+** Trust
+
+Each change was read once by a reviewer in its first form. The first
+review led to the slot. The second review asked for three changes to the
+slot: no silent mode, one choice of the charge target, and a statement of
+when the count is the library's. The first two are made and checked by
+rerun and by the nine defects above; nobody has read them a second time.
+The third is point 1 above and is text for the amendment.
+
+* Not determined
+
+- Whether the second counterexample needs a limit of exactly 1. A reviewer
+  argues it also occurs at 2 or more when the killer's expiry falls between
+  a pass's recovery and its claim. The simulator has no such timing and
+  found none in 300 cases.
+- Claim order step 1 ("While a suspect item is due, the worker claims no
+  ordinary item") is checked directly by property 6. What it is for, a
+  bounded wait for the suspect item under a steady supply of ordinary work,
+  is not measured.
+- Two workers of one service, and two services. The simulator has one
+  worker. ADR 0007 states the cross-worker limit itself.
+- Whether =shimbun.retention.lease-seconds= greater than the tick plus 60
+  seconds is enough. A reviewer's count gives the tick plus about 180
+  seconds from claim to last step. That is spike 5's question (MD-SHB-13).
+- The rows that only examples cover (MR-07, FW-05, FW-06, FW-09, RT-07,
+  DEL-05): no property run reaches them.
+
+* How far to trust this
+
+- *Method.* I wrote the functions, the simulator, the properties and the
+  Akaibu caller. Three builders wrote the other callers. Three reviewers
+  then read everything once: one the core, one the Akaibu and Shimbun
+  callers, one the Koseki caller.
+- *What the review changed.* It found the three contradictions of ADR 0007
+  above by reading; my first simulator could produce only the first. It
+  found my retry bound about three times too loose, that no run exercised a
+  death after a checkpoint, that property 3 could pass with no release, and
+  that property 6 judged the library with the library's own predicates. It
+  found that the fetch caller bent its rows by borrowing functions with the
+  wrong backoff, that four of Koseki's eight misfits were wrongly classed,
+  and that many examples checked too little. All of that is corrected.
+- *What was not reviewed again.* The corrections were verified by rerunning
+  every caller and property, by reading the changed rows, and by breaking
+  the functions on purpose. They were not read by a second reviewer.
+- *Mutation checks.* In the first result, ten deliberate
+  defects in =lib/leases.lisp= were each caught. Eight fail a property. Two (a checkpoint that does not reset
+  =process-recoveries=, and "held" that ignores the generation) fail only
+  row examples.
+- *The simulator is a model, not a worker.* It has no threads, no database
+  and no real timing. A pass under it shows that the rule as written has
+  the property, not that an implementation will.
+- *Cases.* 300 per property and pool, from one seed.
+
+* Plan text that must change
+
+These are proposals. None is made.
+
+| Text | Change | Ledger |
+|------+--------+--------|
+| ADR 0018, the function list | State the real inputs. Add the checkpoint, with optional renewal, and the plain token check. Say that the claim reads the leases of all items on the worker's tables | MD-LIF-12 |
+| ADR 0018, the lease value and the two groups | The lease value carries the charging mode and, for a consumer that charges failures, the count. All four consumers use the failure and recovery functions. The table of groups and the suite assignment change with it, and the text lists the events after which the suite compares the count | MD-LIF-13 |
+| ADR 0007, the key's range or the isolation sentence | Either the minimum of =max-free-recoveries= is 1, or the text says that at 0 nothing is isolated | MD-LIF-07 |
+| ADR 0007, "held" | Decide what holds a slot when work outlives its lease | MD-LIF-08 |
+| ADR 0007, "Drain and leased work" | Say which process recovers a lease that expires before the drain, and what it costs | MD-LIF-09 |
+| ADR 0007, lease renewal | Koseki's renewal is a lease rule that only ADR 0012 has | MD-LIF-10 |
+| ADR 0007 and Koseki, DEL-05 | Does a durable step that is not progress reset =process-recoveries=? | MD-KOS-13 |
+| The four state models | Their lease rows, where the ledger lists them | MD-KOS-14 to 16, MD-SHB-08 to 14, MD-LIF-11 |
+
+* Decisions taken on 2026-12-20
+
+1. *Free limit of 0 (MD-LIF-07).* The minimum of
+   =application.worker.max-free-recoveries= becomes 1.
+2. *A lease that expires before the drain (MD-LIF-09).* The expiry is
+   charged, as any expiry in the running process is, and ADR 0007's sentence
+   about the next process is corrected. "A clean shutdown never spends an
+   attempt" holds for a lease that is still valid at the release.
+3. *Work that outlives its lease (MD-LIF-08).* Held for spike 5, which is to
+   report under which key ranges, and how often, work is still running when
+   its lease expires. =.plans/spike-plan.org= says so under spike 5.
+4. *The library's shape for fetch and Koseki (MD-LIF-13).* Test first: give
+   the failure and charged-recovery functions the count as a parameter and
+   rewrite the two callers on them. The outcome is under "The count as a
+   lease" above. Approved for the amendment batch.
+6. *Parameter or slot.* Test the slot. The outcome is in the same section.
+   Which of the two goes into the amendment is not decided.
+5. The text of the records changes in the one amendment batch after the six
+   spikes, as decided for spike 2.
+
+* What was not done
+
+- No change to any model, ADR or the verification plan.
+- No second worker, no second service, no database.
+- The parts each caller left out are listed at the top of its file.
+- Manual fetch operations, retention runs and probes of a deactivated
+  source are not modelled.
