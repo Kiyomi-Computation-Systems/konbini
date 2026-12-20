@@ -41,7 +41,7 @@ connection. =GET /health/ready= is bounded by a dedicated short readiness
 budget and reports success only when the service is running, migration state is
 valid, pool capacity is usable, and the readiness-critical scheduler is healthy.
 It may use a bounded non-waiting/reserved maintenance probe and trivial local
-query. A thread inside a SQLite call cannot be interrupted (ADR 0007), so the
+query. A thread inside a SQLite call is never interrupted (ADR 0007), so the
 probe bounds itself in advance by setting its connection's busy timeout to the
 remaining readiness budget. It must never join the ordinary request checkout queue, borrow an
 in-flight request lease, call a remote feed, or wait beyond its readiness

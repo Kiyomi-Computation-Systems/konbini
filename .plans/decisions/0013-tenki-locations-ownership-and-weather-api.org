@@ -28,6 +28,15 @@ form use only a fresh geocoding answer; adds the non-waiting cache read and
 the waiter timeout; and protects held entries from eviction. Start-up
 reconciliation is described in ADR 0012's order.
 
+Amended on 2026-12-20, after spike 1 (=spikes/platform-facts/RESULT.org=): a
+coordinate is judged and written by its value, not by its text. The JSON
+library, Jzon, returns a number as a double-precision float and writes one
+in shortest form; it gives no access to a number's text. A client
+coordinate is therefore accepted when its value is a decimal of at most six
+fractional digits, however it is written; a response writes the number in
+the library's shortest form; and a provider coordinate is rounded from its
+double value. Storage, equality, uniqueness and the cache key are unchanged.
+
 Amended on 2026-12-20, together with the Tenki state model. The deletion
 fence is checked directly after authentication, before validation and before
 the =If-Match= checks, so a purged subject gets =401= and never =422=, =428=,
@@ -107,13 +116,28 @@ multiplied by 1,000,000). Equality and uniqueness use those integers, and the
 cache key is computed from them, so no rule depends on a binary floating-point
 round trip.
 
-A client coordinate must be a JSON number written as a plain decimal: an
-optional minus sign, digits, and optionally a point followed by one through
-six digits. Tenki reads the digits of the number's text exactly. More than six
-digits after the point (trailing zeros included), an exponent form, a
-non-number, or an out-of-range value is a =422 validation_error=. Tenki does
-not round or truncate client input. A representation writes a coordinate from
-the stored integer with exactly six digits after the point.
+A client coordinate must be a JSON number. Tenki takes the value the JSON
+library returns, an integer or a double-precision float, and accepts it only
+if that value is a decimal of at most six fractional digits. The test is:
+take the microdegree integer nearest to the value; the coordinate is accepted
+when that integer, divided by 1,000,000 and converted to a double, is the
+same number. How the number is written does not matter: =35.0115640= and
+=3.5e1= are accepted, as 35.011564 and 35. A value with a seventh
+significant fractional digit, such as =35.0115645=, a non-number, or an
+out-of-range value is a =422 validation_error=. Tenki does not round or
+truncate client input.
+
+A double holds 15 to 17 significant digits and a coordinate needs at most
+nine, so every valid coordinate converts to its microdegree integer and back
+without loss. Digits beyond a double's precision are not seen:
+=35.01156400000000001= is read as 35.011564 and accepted. The difference is
+far below a microdegree.
+
+A representation writes a coordinate from the stored integer as a JSON
+number in the library's shortest form that reads back to the same value:
+=35.011564=, =35.5=, =135=. A value smaller than 0.001 in magnitude is
+written with an exponent (=5.0e-6=). A client must read a coordinate as a
+number, not compare its text.
 
 The predecessor's free-form =metadata= column has no target field. A postal
 code is accepted as a geocoding input but is not stored: once resolved, a
@@ -155,8 +179,12 @@ geocoding operation, as the predecessor did:
 location takes the provider's canonical place name.
 
 Tenki uses the provider's first match. It reads the returned coordinates as
-exact decimals and rounds them to the nearest microdegree; a tie rounds away
-from zero. The no-rounding rule above applies to client input only. A rounded
+the JSON library returns them, as doubles, and rounds each value to the
+nearest microdegree; a value exactly halfway rounds away from zero. A double
+is rarely exactly halfway, so a provider number whose text is a decimal tie
+(=35.0115645=) rounds by the double nearest to it and can go either way.
+The result differs by at most one microdegree, about 0.1 metres. The
+no-rounding rule above applies to client input only. A rounded
 value outside the valid range is an invalid provider response. The stored location then has the same shape as one created from
 coordinates, and the place query itself is not retained.
 
@@ -689,7 +717,10 @@ weather preferences, provider integration, projections, and caches to Tenki.
   to an unintended place. The subject can correct it with the coordinates form.
 - A subject-entered place query is sent to the external provider.
 - Six fractional digits is a fixed precision; a finer input is rejected rather
-  than rounded.
+  than rounded, as far as a double can tell the two apart.
+- A coordinate in a response has no fixed number of digits and can use an
+  exponent. A client that compares coordinate text, or parses it without a
+  JSON number reader, will be wrong.
 - An in-process cache is lost on restart and is not shared between processes.
 - A forecast is for the 0.01-degree cell around a location, not its exact
   point.
@@ -782,8 +813,9 @@ weather preferences to Tenki.
   another subject holds given coordinates.
 - [ ] A second location at coordinates the subject already holds is
   =409 duplicate_location=, on both create and replace.
-- [ ] A client-supplied coordinate with more than six fractional digits, or out
-  of range, is =422 validation_error=; nothing is rounded.
+- [ ] A client-supplied coordinate whose value is not a decimal of at most
+  six fractional digits (=35.0115645=), or out of range, is
+  =422 validation_error=; nothing is rounded.
 - [ ] A request with both forms, neither form, or both =city_name= and
   =postal_code= is =422 validation_error= and makes no provider call.
 - [ ] A place-form create stores the provider's first match rounded to
@@ -816,11 +848,12 @@ weather preferences to Tenki.
   operation identifier. A subject never has two receipts.
 - [ ] The Tenki OpenAPI fragment under ADR 0008 has no overview operation and
   no predecessor path.
-- [ ] A coordinate written with an exponent, as a string, or with seven
-  fractional digits (trailing zeros included) is =422 validation_error=.
-- [ ] A provider coordinate exactly halfway between two microdegrees rounds
-  away from zero, for positive and negative values; the same holds for the
-  two-decimal cache key.
+- [ ] A coordinate written as a string is =422 validation_error=. One
+  written with an exponent (=3.5e1=) or with trailing zeros (=35.0115640=)
+  is accepted and stored as the same microdegree integer as its plain form.
+- [ ] A provider coordinate is rounded from its double value to the nearest
+  microdegree, for positive and negative values. The two-decimal cache key
+  is rounded from the stored integer, and a tie there rounds away from zero.
 - [ ] Two locations in one 0.01-degree cell with the same units cause one
   weather call, and that call carries two-decimal coordinates.
 - [ ] Two concurrent creates with one slot left yield one =201= and one
@@ -906,8 +939,8 @@ weather preferences to Tenki.
 - [ ] A Tenki database restored from a backup taken before a purge is purged
   by start-up reconciliation before Tenki serves a request; a failed
   reconciliation fails startup.
-- [ ] A coordinate in a response is a JSON number with exactly six digits
-  after the point.
+- [ ] A coordinate in a response is a JSON number that a JSON reader parses
+  to exactly the stored value, for every microdegree value in range.
 - [ ] With Tenki compiled in but disabled, the participant purges through the
   deletion-only opening; with the database file absent it reports the success
   =acknowledged-no-data= and creates no file and no receipt; with a pending migration it reports a retryable failure.

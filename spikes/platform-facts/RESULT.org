@@ -124,6 +124,20 @@ needs the file open for writing, although nothing is written. Evidence:
 
 Evidence: =out/hunchentoot.x86-64.txt=, =out/image.x86-64.txt=.
 
+* Decisions taken on 2026-12-20
+
+The owner decided findings 1 and 4 and deferred finding 3:
+
+- *Finding 1:* coordinates are judged and written by value, with Jzon's
+  numbers. ADR 0013 and the Tenki state model are amended.
+- *Finding 2:* wording only. ADR 0007 and the passages that restate it now
+  say such a thread is never interrupted, and why.
+- *Finding 3:* deferred to Phase 1. ADR 0015's follow-up list records it.
+- *Finding 4:* the lock is taken with =flock(2)= through =sb-alien=. ADR
+  0005 is amended.
+- *Finding 5:* wording only. ADR 0015 describes what the limits count; no
+  key, default or limit changed.
+
 * Every item
 
 | Item | amd64 | arm64 | Evidence |

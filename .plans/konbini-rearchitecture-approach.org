@@ -813,7 +813,7 @@ lease of the running process spends the attempt and backs off (ADR 0007).
 Shutdown is bounded by
 =application.shutdown.grace-ms= (default 30000); =serve= exits nonzero if a
 resource cannot stop by the deadline. A thread blocked inside SQLite or an
-Argon2 hash cannot be interrupted; it is bounded by the busy timeout or the
+Argon2 hash is never interrupted; it is bounded by the busy timeout or the
 hash duration instead.
 
 The following predecessor invariants are retained:

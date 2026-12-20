@@ -93,6 +93,11 @@ Akaibu and the Shimbun supervisor is a service resource.
 This record governs the lifecycle, supervision, health, and bounded-shutdown
 policies below.
 
+Amended on 2026-12-20, after spike 1 (=spikes/platform-facts/RESULT.org=): a
+thread inside a SQLite call or an Argon2 hash is described as never
+interrupted, not as unable to be. SBCL can interrupt both; the spike shows
+why the runtime must not. No rule changed.
+
 * Decision
 
 Konbini's application shell owns process lifecycle: startup sequencing, the
@@ -1029,9 +1034,15 @@ have stopped. A worker's dedicated connection is never forcibly closed beneath
 an alive worker, and an in-flight request's pool connection is never forcibly
 closed beneath that request.
 
-Cancellation is cooperative, and two kinds of blocked thread cannot observe it.
-A thread inside a SQLite call, and a thread inside an Argon2 hash, cannot be
-interrupted. Each is bounded instead: a SQLite lock wait ends at the ADR 0005
+Cancellation is cooperative, and two kinds of blocked thread do not act on it
+until their call returns. A thread inside a SQLite call, and a thread inside
+an Argon2 hash, is never interrupted. SBCL can do it: an interruption runs
+inside either call, and =terminate-thread= ends the thread at once. The
+runtime never uses either on such a thread, because spike 1 observed what
+follows. A SQLite connection whose thread was terminated inside a call hung
+on every later use, its close included. A hash whose thread was terminated
+kept its 64 MiB of memory on amd64 and ended the whole process on arm64. Each call is
+bounded instead: a SQLite lock wait ends at the ADR 0005
 busy timeout, and a hash ends after its hash duration (ADR 0014 bounds how many
 run at once). Such a thread sees the cancellation request only when its call
 returns. If it is still blocked when the shutdown deadline passes, nothing
@@ -1167,7 +1178,7 @@ construction and prohibits runtime configuration reload.
   perform final termination rather than attempting unsafe in-process recovery.
 - Readiness is deliberately local and bounded; external upstream reachability is
   observed as capability degradation, not as a blocking process probe.
-- A thread blocked in SQLite or Argon2 cannot be cancelled. Shutdown waits for
+- A thread blocked in SQLite or Argon2 is never cancelled. Shutdown waits for
   it only to the deadline and then exits nonzero.
 - Slow or silent connections that are not yet admitted can still occupy every
   request thread until the connection timeout; only the reverse proxy prevents
@@ -1175,7 +1186,7 @@ construction and prohibits runtime configuration reload.
 - Startup does work proportional to the number of deleted subjects for each
   participant database, and a disabled participant's database must be migrated
   for =serve= to start.
-- A readiness-critical worker blocked in a call that cannot be cancelled costs
+- A readiness-critical worker blocked in a call that is never cancelled costs
   one process restart after the cancellation wait.
 - A worker =error= that repeats until the restart budget is spent costs one
   process restart. Heap or stack exhaustion in any thread ends the process at

@@ -1133,7 +1133,7 @@ database connection, never a request-pool connection.
 - Each participant call has a deadline of half the lease duration, and DEL-03
   renews the lease. The validation rule is: the lease must be greater than
   the participant-call deadline. It holds for every value in the range.
-- The deadline is advisory. A SQLite call cannot be interrupted, so a call can
+- The deadline is advisory. A SQLite call is never interrupted (ADR 0007), so a call can
   overrun the deadline and the lease. Its late result is then =stale-lease=,
   DEL-07 recovers the lease, and the next call of that participant answers
   =already-purged=.
@@ -2025,7 +2025,7 @@ each KAC-12, and each purge is its own transaction in its own database.
 | Deletion worker and maintenance worker both recover one expired lease | Both writes are conditional on the expired token; one applies DEL-07, the other finds the token gone and does nothing. One recovery is counted. |
 | Deletion worker stalled or out of restart budget while a lease expires | The maintenance worker applies DEL-07. The operation shows =retry= or =blocked=; nothing claims it until a deletion worker runs. |
 | Operation with =process-recoveries= above 0 is claimed | The worker holds no other lease and claims nothing else while it is leased (ADR 0007). |
-| Drain starts while a participant call is in flight | The call cannot be interrupted. The participant's drain waits for it. When it returns its result is recorded if the token is still current, then DEL-09 releases. No further call starts. |
+| Drain starts while a participant call is in flight | The call is never interrupted. The participant's drain waits for it. When it returns its result is recorded if the token is still current, then DEL-09 releases. No further call starts. |
 | The shutdown grace ends while a participant call is in flight | The stop is forced and the purge transaction rolls back. Nothing is recorded and the lease stays; the next process recovers it with DEL-07 as a lease of an earlier generation. |
 | Stall cancellation between the closing of the claim gate and the drain's request | Not a drain release: the lease stays and DEL-07 recovers it. |
 | Drain versus claim | The gate closes when the application starts to shut down (ADR 0007, "Drain and leased work"). A claim that committed before it is released by DEL-09; none commits after it. |

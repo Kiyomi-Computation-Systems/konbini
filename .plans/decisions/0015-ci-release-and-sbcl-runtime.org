@@ -19,6 +19,13 @@ what it guarantees and what it does not; and the process generation of ADR
 0007 is listed among the values taken from the operating system's random
 source.
 
+Amended on 2026-12-20, after spike 1 (=spikes/platform-facts/RESULT.org=): the
+listener section says what Hunchentoot's two limits count, how unequal
+timeouts fail, and what Clack's stop costs; "Heap size" says how the default
+is baked; and the follow-up list records that the image's base distribution
+does not supply a SQLite release ADR 0005 allows. No key, default or limit
+changed.
+
 This record decides how Konbini is checked, built, and released, on which CPU
 architectures, and how the SBCL runtime is sized and made to fail safely in a
 container. ADR 0002 remains authoritative for the build profile, the sealed
@@ -100,7 +107,10 @@ bakes a default heap size into the executable and still lets the runtime accept
 Konbini's own command parser, so =konbini --help= is Konbini's help and no
 caller can pass =--core= or =--eval=.
 
-The baked default heap is 1024 MiB. The application declares one key:
+The baked default heap is 1024 MiB. =:save-runtime-options= saves the
+options of the image that is running when the binary is saved, so the build
+starts SBCL with =--dynamic-space-size 1024=. Spike 1 saw a binary carry the
+3072 MiB of the SBCL that built it. The application declares one key:
 
 | Key | Meaning | Default | Range |
 |-----+---------+---------+-------|
@@ -174,12 +184,22 @@ binary has no OpenSSL dependency; the reverse proxy terminates TLS (ADR 0014).
 | Key | Meaning | Default | Range |
 |-----+---------+---------+-------|
 | =application.listener.address= | Address the listener binds | =0.0.0.0= | an IP address |
-| =application.listener.max-threads= | Most request threads at once | 64 | 4 through 512 |
+| =application.listener.max-threads= | Most request handlers running at once | 64 | 4 through 512 |
 | =application.listener.io-timeout-seconds= | Longest wait for one read from, or one write to, a client connection | 20 | 1 through 300 |
 
 The application always passes Hunchentoot an explicit thread limit and an
 accept limit of the thread limit plus 32. Hunchentoot's own defaults (100 and
 120) and Clack's default bind address (=127.0.0.1=) are never relied on.
+Clack passes the two limits on only when both are given.
+
+Hunchentoot counts a new connection before it compares the count with the
+accept limit, so one fewer connection than the limit can be open: with the
+defaults, 64 handlers run and up to 31 more connections wait. Hunchentoot
+also starts a thread for every connection it accepts and applies both limits
+inside that thread. A waiting connection therefore holds a thread, and a
+refused one holds a thread for as long as its =503= takes to send. The
+thread limit bounds the handlers that run at once; the threads alive can
+number the accept limit minus one, and briefly more.
 
 *One request per connection.* The application turns Hunchentoot's persistent
 connections off (the acceptor option =:persistent-connections-p=, which
@@ -194,9 +214,12 @@ timeouts explicitly from =application.listener.io-timeout-seconds= and does
 not rely on Hunchentoot's default (20 seconds, from
 =*default-connection-timeout*=). There is one key, not two, because
 Hunchentoot 1.3.1 on SBCL refuses unequal read and write timeouts: SBCL has a
-single timeout per socket stream. Clack's handler has no argument for these
+single timeout per socket stream. It refuses them late: the acceptor starts,
+and the first connection signals the error in the listener thread, where
+nothing handles it, which ends a process that has the debugger disabled. Clack's handler has no argument for these
 two acceptor options, so the application sets them itself; Phase 1 fixes how
-and proves it with a test. The timeout bounds each single wait for bytes, not
+and proves it with a test. Setting =hunchentoot:*default-connection-timeout*=
+before Clack creates the acceptor worked in spike 1. The timeout bounds each single wait for bytes, not
 a whole request: a client that sends one byte just inside each timeout is not
 cut off by it. The body-size limit of ADR 0003 and the reverse proxy bound
 that case. A
@@ -228,7 +251,13 @@ left to the library:
 - *Shutdown.* Clack's handler stops Hunchentoot without its =:soft= option, so
   the library does not wait for requests in flight. ADR 0007's coordinator
   already counts admitted requests and waits for them before it stops the
-  listener; that count, not the library, is what bounds shutdown.
+  listener; that count, not the library, is what bounds shutdown. The
+  listener accepts and serves new connections until it is stopped, so
+  refusing requests during the drain is the admission gate's work. Clack's
+  stop itself takes half a second, a fixed sleep, which the shutdown grace
+  must allow for. With no signal handler of its own, SBCL exits at once on
+  =SIGTERM= and a request in flight gets no reply; ADR 0007's signal adapter
+  is what prevents that.
 - *Body size.* Hunchentoot has no request-body limit. Clack hands the handler
   the body as a stream with the declared length. The application enforces ADR
   0003's limits itself: it rejects an over-limit =Content-Length= before
@@ -420,6 +449,12 @@ Rejected. A deployment should name the version it runs.
   (=0~20171227=) and trixie (=0~20190702=). The image pins one version.
 - Phase 1 must prove with a test that a request in flight completes during
   shutdown and that a body over the limit is refused while streaming.
+- Spike 1 (=spikes/platform-facts/RESULT.org=, 2026-12-20) ran the
+  listener, shutdown, image and Argon2 facts of this record on =linux/amd64=
+  and =linux/arm64=.
+- =debian:trixie-slim= supplies SQLite 3.46.1 and =ubuntu-24.04= supplies
+  3.45.1. Neither is a release ADR 0005 allows. Phase 1 must decide where
+  the image, and CI once a test opens a database, get the pinned SQLite.
 
 * Deferred decisions
 
