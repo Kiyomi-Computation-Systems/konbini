@@ -937,6 +937,8 @@ following:
 - Every project =.asd= basename matches a primary system it defines.
 - Every slash-qualified system is defined in its primary system's =.asd= file.
 - Every primary project system lives under the owner implied by its name.
+  A fixture system under an owner's =tests/fixtures/= directory is exempt
+  from this rule and from no other (Phase 1 plan, decision 6).
 - No ASDF component escapes the directory of its owning primary system.
 - Root aggregation systems contain no domain source.
 - Package names and exports follow the ownership convention.

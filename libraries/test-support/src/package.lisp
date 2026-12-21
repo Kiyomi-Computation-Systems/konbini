@@ -192,6 +192,7 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:system-family
    #:layout-findings
    #:dependency-findings
+   #:aggregation-findings
    #:load-plan
    #:load-findings
    #:definition-files

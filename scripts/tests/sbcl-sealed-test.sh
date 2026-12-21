@@ -36,8 +36,27 @@ printf '(:tree "%s/")\n' "$rogue" \
   >"$home/.config/common-lisp/source-registry.conf.d/10-rogue.conf"
 printf '(t "%s/")\n' "$evil" \
   >"$home/.config/common-lisp/asdf-output-translations.conf.d/10-evil.conf"
-printf '(with-open-file (s "%s/userinit-ran" :direction :output) (print 1 s))\n' "$tmp" \
+printf '(with-open-file (s "%s/userinit-ran" :direction :output :if-exists :append :if-does-not-exist :create) (print 1 s))\n' "$tmp" \
   >"$home/.sbclrc"
+
+# And a Quicklisp where its installer puts one, with the lines its
+# installer adds to ~/.sbclrc. Its setup.lisp, if it ever ran, would make
+# the QL package, put its system on ASDF's central registry and leave a
+# marker.
+mkdir -p "$home/quicklisp/quicklisp"
+printf '(defsystem "quicklisp")\n' >"$home/quicklisp/quicklisp/quicklisp.asd"
+printf '(require "asdf")
+(defpackage "QUICKLISP-CLIENT" (:nicknames "QL") (:use "COMMON-LISP"))
+(push #p"%s/quicklisp/quicklisp/" asdf:*central-registry*)
+(with-open-file (s "%s/quicklisp-ran" :direction :output :if-exists :append :if-does-not-exist :create) (print 1 s))\n' "$home" "$tmp" \
+  >"$home/quicklisp/setup.lisp"
+cat >>"$home/.sbclrc" <<'EOF'
+;;; The following lines added by ql:add-to-init-file:
+#-quicklisp
+(let ((quicklisp-init (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
+  (when (probe-file quicklisp-init)
+    (load quicklisp-init)))
+EOF
 
 # lisp FORM: evaluate FORM in the sealed SBCL from the hostile environment
 # and print its value with PRINC. stdout -> $tmp/out, stderr -> $tmp/err,
@@ -128,6 +147,43 @@ check "T11 passes --no-sysinit" grep -Fxq -- --no-sysinit "$tmp/out"
 check "T11 passes --no-userinit" grep -Fxq -- --no-userinit "$tmp/out"
 check "T11 the caller's options come last, unsplit" \
   [ "$(tail -n 3 "$tmp/out" | tr '\n' '|')" = "--non-interactive|--load|a file.lisp|" ]
+
+# T12 (ADR 0002, "Seal checks", bullet 2): a system that depends on rogue, a
+# library installed only on the host and named both by the inherited
+# CL_SOURCE_REGISTRY and by ASDF's user configuration, does not load. ASDF
+# reports the library missing.
+mkdir -p "$tmp/needs-rogue"
+printf '(defsystem "needs-rogue" :depends-on ("rogue"))\n' >"$tmp/needs-rogue/needs-rogue.asd"
+SEALED_TEST_ASD="$tmp/needs-rogue/needs-rogue.asd"
+export SEALED_TEST_ASD
+lisp '(handler-case (progn (asdf:load-asd (uiop:parse-native-namestring (uiop:getenv "SEALED_TEST_ASD"))) (asdf:load-system "needs-rogue") :loaded) (asdf:missing-dependency (condition) (asdf/find-component:missing-requires condition)))'
+check "T12 exits 0" [ "$status" -eq 0 ]
+check "T12 a host-only dependency is missing" out_is rogue
+
+# T13 (bullet 4): a negative rehearsal of `make verify-sealed`. An
+# unexpected source root, holding a copy of a vendored library that the
+# project's systems need, is put ahead of the seal's roots on ASDF's central
+# registry. verify-sealed must fail and name that library. The copy is
+# compiled into the user cache; its fasls are removed afterwards.
+unexpected="$tmp/unexpected"
+mkdir -p "$unexpected"
+cp -R "$root"/ocicl/documentation-utils-*/. "$unexpected/"
+( cd "$root" && env SEALED_TEST_UNEXPECTED="$unexpected/" "$wrapper" --non-interactive \
+    --eval '(push (uiop:ensure-directory-pathname (uiop:getenv "SEALED_TEST_UNEXPECTED")) asdf:*central-registry*)' \
+    --load "$root/scripts/verify-sealed.lisp" </dev/null ) >"$tmp/out" 2>"$tmp/err"
+status=$?
+rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}"/common-lisp/*"$tmp"
+check "T13 verify-sealed fails when an unexpected root is introduced" [ "$status" -ne 0 ]
+check "T13 it names the library that resolved from that root" \
+  grep -Fq 'verify-sealed: documentation-utils: outside-allowed-roots' "$tmp/err"
+
+# T14 (bullet 5): Quicklisp is not reachable. The planted ~/.sbclrc would
+# load the planted ~/quicklisp/setup.lisp; neither runs, so there is no
+# Quicklisp package and no quicklisp system.
+lisp '(list (find-package "QL") (asdf:find-system "quicklisp" nil))'
+check "T14 exits 0" [ "$status" -eq 0 ]
+check "T14 no Quicklisp package and no quicklisp system" out_is "(NIL NIL)"
+check "T14 the planted Quicklisp setup did not run" [ ! -e "$tmp/quicklisp-ran" ]
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
