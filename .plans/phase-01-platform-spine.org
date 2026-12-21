@@ -347,6 +347,27 @@ May run in parallel with WP1: the files are disjoint.
   values around each range bound.
 - *Watched failure:* the drain-budget rule reports only one of its two keys.
 
+Left for later packages by this one (2026-12-21):
+
+- WP5: the library has no enumeration type. A log-level key needs one, or a
+  string with a validator.
+- WP6 and WP7: an =:absolute-pathname= value may hold =*=, =?=, =[= or a
+  backslash, which =pathname= reads specially. Turn the text into a
+  pathname with =sb-ext:parse-native-namestring=.
+- WP7: the process-edge reader and resolver are not built. The reader
+  should pass on only =KONBINI_= variables, and pass a name on twice when
+  the environment holds it twice. The =file:= resolver removes exactly one
+  trailing newline from what it read, because a secret file written from a
+  shell ends in one; the library still refuses any other surrounding
+  whitespace (owner decision, 2026-12-21).
+- WP8: a process test must start its child with an environment of its own.
+  =KONBINI_PROPERTY_SEED= in the child is an unknown variable and stops the
+  start; the rule stays strict and is not relaxed for that name (owner
+  decision, 2026-12-21).
+- WP9: a rule is fixed before the activation is known and is skipped when a
+  key of it does not apply, so the restart-window rule takes the largest
+  stall threshold as a number from the application.
+
 ** WP5. Structured logging
 
 - *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the
@@ -738,7 +759,12 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
      rule only: "lives under the owner implied by its name".
    - Recommendation: yes. =konbini.lib.unwired= is the precedent, and a
      fifth directory under =services/= would read as a real service.
-7. *Undeclared keys (before WP4).* *Proposal.*
+7. *Undeclared keys (before WP4).* Decided on 2026-12-21: the port as
+   proposed; the enable key is =application.service.<name>.enabled=, not
+   =<service>.enabled=. ADR 0009 gives capability selection to the
+   application, and a disabled service rejects every key it owns but its
+   database path, so a key under the service's own prefix would need a
+   second exception. The proposal was:
    - =application.listener.port=: integer 1 to 65535, default 5000. ADR
      0009 line 78 names it only as an example; all three predecessors used
      5000 (=configuration-inventory.tsv=).

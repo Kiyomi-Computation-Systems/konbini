@@ -807,6 +807,21 @@ four that the first suite did not catch (FL-LIF-TABLE-02).
 | Source behavior references | ADR 0002, "Load-side-effect checks". |
 | Reviewer | The same review. The measurement is a tripwire for the commonest mistake and is not the proof of bullets 2 and 3: no router and no registry exists until the packages that build them. The owner moved the proof on 2026-12-21: bullet 3 to work package 7, bullet 2 to Phase 2. |
 
+** FL-CFG-01: an unknown KONBINI_ variable passes validation
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-21, Phase 1 work package 4. |
+| Contract IDs | ADR 0009, "Decision" and acceptance criteria 1, 2, 3, 6, 9 (the =application.worker= keys), 11, 12, 14, 15; ADR 0007 AC 15, AC 29 (validation half), AC 33 (key range) |
+| Claimed invariant | =konbini.lib.config= refuses an unknown, duplicate, malformed, inapplicable, missing or conflicting declaration with a problem that names keys and never a value, and no secret reaches a report or a print form. The application's keys have the recorded types, ranges and defaults, and its cross-key rules name every key they compare. |
+| Intentional defect | The package's named defect: the drain-budget rule reports only one of its two keys. Beside it, 41 defects of the library and 32 of the application's declarations, one at a time, and 13 more after review. |
+| Negative fixture | Literal declarations and injected readers and resolvers in =libraries/config/tests/= and =apps/konbini/tests/configuration-tests.lisp=. |
+| Expected failure | The test of the rule or parser fails. |
+| Observed failure command and excerpt | =scripts/guix-env make test-system SYSTEM=konbini.lib.config= against the stub: the assembly returned a configuration where =invalid-configuration= with =(:unknown-variable "KONBINI_APPLICATION_LISTNER_PORT")= was expected. =make test-system SYSTEM=konbini.app= against the stub gave =:assembled= where =((:conflict "application.shutdown.request-drain-ms" "application.shutdown.grace-ms"))= was expected. With the named defect planted in the library, 6 tests failed (first: =A-RULE-THAT-FAILS-NAMES-EVERY-ONE-OF-ITS-KEYS-IN-ORDER=); planted in the application's rule, 5 failed (first: =DRAIN-TOO-CLOSE-TO-GRACE-IS-A-CONFLICT-NAMING-BOTH-KEYS=). |
+| Restored passing command | =scripts/guix-env make check= from a cleared fasl cache: "check: ALL GATES PASSED". |
+| Source behavior references | ADR 0009; ADR 0007, "Bounded shutdown" and "Workers and supervision"; ADR 0015; ADR 0005. |
+| Reviewer | A read-only review of the library on 2026-12-21, with 22 mutants. It showed that an error in a function the application supplies (a validator, a default function, a rule check, the resolver) escaped with the supplied value in its text and lost the collected problems; that the leak property never assembled a configuration, so half of it could not fail; that the report's scan missed credentialed URLs away from the start of a value and every connection string; and that a configuration shared strings with its reader. All were corrected test-first. A key now has no default applicability: a declaration must say when it applies. |
+
 * Model defects found after the freeze
 
 =.plans/spike-plan.org= froze the state models, the verification plan and the
