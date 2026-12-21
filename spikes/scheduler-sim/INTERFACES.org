@@ -1,0 +1,103 @@
+#+title: Spike 5: decided interfaces
+
+These are decided. Builders do not reopen them; a builder who finds one
+unworkable stops and reports.
+
+* Files
+
+| File | Owner | Holds |
+|------+-------+-------|
+| =lib/core.lisp= | foreman | package =scheduler-sim=, =keys= with ADR 0017's validation, =rng=, =timeline=, =histogram=, =define-example=, =expect= |
+| =lib/fetch.lisp= | builder | one source and its fetch work as pure functions (SRC and FW rows) |
+| =lib/pass.lisp= | builder | the pass work of a timer tick as pure functions (RT rows, collection, maintenance) |
+| =lib/scheduler.lisp= | foreman | the tick loop, the transport slots, the fake clock, the measurements |
+| =lib/experiments.lisp= | later | the sweeps and the report |
+
+* Ground rules
+
+- Package =scheduler-sim=. No new package, no new dependency. =serapeum:nlet=
+  is imported.
+- AGENTS.md's style applies: no keyword =loop=; predicates end in =?=;
+  functions whose purpose is a side effect end in =!=; typed conditions;
+  never =ignore-errors=.
+- =lib/fetch.lisp= and =lib/pass.lisp= are *pure*: no clock, no random
+  source, no global state, no mutation of an argument. Every function takes
+  the time as =now= (a double-float of seconds) and returns new values.
+  Structures have =:read-only t= slots. Where a rule needs a random number,
+  the function takes =&key (random 0.5d0)=, a number in [0, 1).
+- All times are double-floats of seconds since the start of the simulation.
+- A choice the records do not settle gets a comment that starts
+  =;; JUDGEMENT:= and a line in the hand-back.
+- Left out everywhere: process death, generations, free recoveries
+  (FW-13, RT-16), drain (FW-07, RT-11), subscriptions and their loss (FW-05,
+  FW-06, FW-09), manual operations (FW-08), subject purge (FW-11, RT-12),
+  housekeeping of old rows as separate rows (FW-10, RT-13, RT-17 are just
+  "maintenance rows"), redirects, validators, article content. A source
+  always has an enabled subscription.
+
+* =lib/fetch.lisp=
+
+Structures:
+
+- =source=: =id= (integer), =health= (=:active=, =:deactivated= for
+  consecutive failures, or =:gone=), =failures=, =next-eligible-at= (time or
+  NIL), =next-probe-at= (time or NIL), =work= (NIL or a =work=).
+- =work=: =state= (=:pending= or =:leased=), =eligible-at=, =probe?=,
+  =lease-expiry= and =token= (NIL unless leased). A completed work item is
+  not kept: the source's =work= becomes NIL.
+
+| Function | Returns | Rows |
+|----------+---------+------|
+| =(new-source id)= | a source the next scan finds due | SRC-01 |
+| =(source-due-at source)= | the time from which the source is fetch-due if it has no work, or NIL if it never is | fetch-permitted |
+| =(source-due? source now)= | true when =fetch-due= holds | fetch-due |
+| =(scan-source source now)= | the source with =:pending= work; the caller has checked =source-due?= | FW-01 |
+| =(claim-source source now keys token)= | the source with =:leased= work, or NIL when FW-02's guards fail | FW-02 |
+| =(apply-observation source observation now keys token &key random)= | =(values source outcome)= | FW-03 with SRC-02, 03, 04, 08, 09 |
+| =(recover-source source now keys &key random)= | =(values source outcome)= | FW-04, FW-12 with SRC-03, 04, 09 |
+| =(source-lease-expiry source)= | the expiry of its leased work, or NIL | |
+
+- =observation= is =:success= (a 200 or a 304), =:failure= (any retryable
+  observation) or =:gone=.
+- =apply-observation= outcomes: =:applied=, or =:stale-lease= when the token
+  is not the work's token or =now= is past the expiry. A stale lease changes
+  nothing (ADR 0017, "Fetch lease").
+- =recover-source= outcomes: =:not-expired= (nothing changes), =:charged=
+  (FW-04), =:deactivated= (FW-12 at the threshold), =:probe-moved= (FW-12 for
+  a probe).
+- The scan's limit of 100 rows and the due order across sources belong to
+  the scheduler, not to this file.
+
+* =lib/pass.lisp=
+
+| Function | Returns |
+|----------+---------|
+| =(make-pass-load &key ...)= | a =pass-load=: arrivals per hour of retention-eligible articles, archive-expiry rows, marker rows, collectable orphan rows, maintenance rows; and a probability that a retention step fails |
+| =(make-pass-state load)= | an opaque immutable state with empty backlogs |
+| =(pass-arrive state now)= | the state with the arrivals up to =now= added to its backlogs |
+| =(pass-recover state now keys &key random)= | =(values state outcome)=: =:nothing=, =:charged= (RT-08), =:failed= (RT-10) |
+| =(new-pass-budget)= | the budget of one timer tick (ADR 0017: 100 retention rows, 100 collection rows, 100 maintenance rows) |
+| =(pass-next-step state budget now keys token &key random)= | =(values state budget step)= |
+| =(pass-lease state)= | NIL, or =(values claimed-at expiry)= of the retention lease |
+| =(pass-backlog state)= | a plist of the backlog counts |
+
+- =pass-next-step= does one local transaction, checked at =now=, and returns
+  what it did as =step=: =:retention-claim= (RT-02), =:archive-write=
+  (RT-03), =:archive-verify= (RT-04), =:purge= (RT-05), =:retention-retry=
+  (RT-06, RT-09), =:retention-failed= (RT-10), =:retention-stale-lease= (a
+  step whose lease had expired: nothing changes), =:retention-selection=
+  (RT-01), =:archive-expiry= (RT-14), =:marker-cleanup= (RT-15),
+  =:orphan-collection= (SRC-12 to 14), =:maintenance=. It returns NIL as
+  =step= when the budget is spent or nothing is due.
+- The scheduler calls =pass-next-step= again and again in one timer tick,
+  moving its clock forward by the cost of each step between calls, until
+  the step is NIL. So a retention item's lease can expire part-way through
+  a tick, and the order in which the budget is spent (ADR 0017, "Scheduler
+  tick") is this file's to encode.
+- The scheduler calls =pass-recover= in the recovery phase of every tick.
+
+* Examples
+
+Every file ends with examples: =(define-example "<file>" "<row>" "<what it
+shows>" ...)=, with =expect=. At least one per row encoded, and one refusal
+per guard. =FILE=<name> make spike NAME=scheduler-sim= runs one file's.
