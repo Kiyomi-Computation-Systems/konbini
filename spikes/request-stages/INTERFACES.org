@@ -1,0 +1,55 @@
+#+title: Spike 6: decided interfaces
+
+These are decided. Builders do not reopen them and do not edit
+=lib/core.lisp=. The spike's question is whether the one function fits, so a
+misfit is a result: describe it, do not work around it in the core.
+
+* Files
+
+| File | Owner | Holds |
+|------+-------+-------|
+| =lib/core.lisp= | foreman | package =request-stages=; =request=, =response=, =world=, =principal=; =run-request=; =make-operation=; the helpers for stages 7 to 10; =define-example=, =expect=, =answers?= |
+| =lib/note.lisp= | foreman | the worked example; copy its layout |
+| =lib/revision.lisp= | builder | an operation with a revision check |
+| =lib/two-transactions.lisp= | builder | an operation with two transactions and an outside call between them |
+| =lib/unauthenticated.lisp= | builder | an unauthenticated operation |
+
+* Ground rules
+
+- Package =request-stages=. No new package, no dependency.
+- AGENTS.md's style applies: no keyword =loop=; predicates end in =?=;
+  side-effect functions end in =!=; typed conditions; never =ignore-errors=.
+- An operation is made with =make-operation= and called only through
+  =run-request=. Its handler owns its transactions: it calls
+  =with-transaction= itself, and inside each one keeps the order of stages
+  7 to 10 with =fence-check=, =lookup=, =revision-check=,
+  =idempotency-recheck=, =idempotency-store!=, =store-put!=. Each helper
+  notes its stage in the world's trace.
+- Prefix every name you define with your operation's name, so three files
+  do not collide.
+- What another process does between the stages and a transaction is a
+  function pushed on =world-before-transaction=.
+
+* Misfits
+
+When the record asks for something =run-request= or =make-operation= cannot
+express, do not edit the core. Do this instead:
+
+1. Write the closest thing the interface allows.
+2. Write an example that states what the record requires and what happens
+   instead, and name it with the prefix =MISFIT:= in its title. Make it
+   assert what really happens, so it passes.
+3. Report the misfit with one of two classes:
+   - =function=: the function or the operation declaration must change, and
+     how;
+   - =record=: the record's own text is contradictory or silent, with the
+     quoted lines.
+
+* Examples
+
+One per adjacent pair of stages the operation has: a request that both
+stages would refuse, and an assertion of which refusal comes back and that
+the later stage did not run (=ran?=, =world-body-reads=, =limiter-count=,
+=world-transactions=). The PAIR argument of =define-example= names the
+pair, such as "4 < 5". Then examples for the rules that are special to the
+operation.

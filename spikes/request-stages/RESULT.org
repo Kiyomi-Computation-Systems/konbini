@@ -1,0 +1,252 @@
+#+title: Spike 6: request stages, result
+
+* Status
+
+Finished on 2026-12-20. Time box: 2 days. Used: under one.
+
+* Question
+
+Can one function fix the order of the request stages for every operation,
+with the service owning its transaction (ADR 0018, ADR 0001)?
+
+* Answer
+
+Yes for stages A to 6, and no further. That is what ADR 0018 says it does,
+and the spike found no operation that needs another order among those
+stages.
+
+- One function, =run-request=, runs stages A, B, 1, 2, 3, 4, 5 and 6 in
+  that order and then calls the operation. Four operations are written
+  against it without a change to it: an ordinary create, one with a
+  revision check and a body-member authorization rule, one with two
+  transactions and an outside call between them, and one unauthenticated.
+- The function opens no transaction. Stages 7 to 10 are kept by each
+  operation inside its own transactions. The function cannot enforce them,
+  and an operation that forgets one is caught only by a test of behaviour.
+- The misfits found are in the records, not in the function. Two of them
+  are contradictions between records. One is a limit of the conformance
+  suite that no record states.
+
+* What was run
+
+=scripts/guix-env make spike NAME=request-stages= runs 79 examples and
+writes =out/report.org=. An example sends one request, or a short sequence,
+to an operation through the function and asserts the answer and which
+stages ran.
+
+| File | Holds | Examples |
+|------+-------+----------|
+| =lib/core.lisp= | the function, a fake world, the helpers for stages 7 to 10 | |
+| =lib/note.lisp= | an ordinary create | 16 |
+| =lib/revision.lisp= | administrator update with =If-Match= and a body-member rule | 24 |
+| =lib/two-transactions.lisp= | read, provider call, write (Tenki's place-form create) | 23 |
+| =lib/unauthenticated.lisp= | sign-in with an attempt budget | 16 |
+
+Left out on purpose: HTTP, JSON, routing, real storage, real concurrency.
+"Another request acts in between" is a function that runs before the next
+transaction.
+
+* What was observed
+
+** The order of stages A to 6
+
+For each adjacent pair of stages an operation has, one request that both
+would refuse gets the earlier refusal, and the later stage is shown not to
+have run (no body read, nothing counted by the limiter, no transaction).
+
+| Pair | Told apart by |
+|------+---------------|
+| A, B | full in-flight limit and a wrong media type: 503 |
+| B, 1 | wrong media type and no credential: 415 |
+| 1, 2 | no permission and a receipt: 403. Only for an operation that has a request-only authorization rule; see "Pairs no request tells apart" |
+| 2, 3 | a receipt and a spent limit: =subject-deleted=, and the limiter counted nothing |
+| 3, 4 | a spent limit and no =If-Match=: 429 |
+| 4, 5 | no =If-Match= and an invalid body: 428, and no body was read |
+| 5, 6 | an invalid body and a key already used: =validation-failed= |
+| inside 5 (sign-in) | parse, then the budget, then other validation: 400, 429, 422 |
+| 1 before 4 and 5 | a token whose body grants =admin=: 403 before 428 and 422, body read once |
+
+** Inside the transaction
+
+| Pair | Told apart by |
+|------+---------------|
+| 2, 7 | a receipt that appears after stage 2 is found by stage 7; nothing is written |
+| 7, 8 | a receipt and an absent target: =subject-deleted= |
+| 8, 9 | an absent target and a stale validator: 404. Depends on what stage 9 answers when there is no stored revision; see MD-LIF-23 |
+| within 9 | a protected target and a stale validator: 403, not 412 |
+| 9, 10 | a stale validator and a key stored meanwhile: 412 |
+| 10, the handler's guards | a key stored meanwhile and a duplicate: the stored response |
+
+** Pairs no request tells apart
+
+- 6 and 7. ADR 0018 says so itself: a purge removes the subject's records
+  with the receipt.
+- 1 and 2 for an operation with no request-only authorization. Stage 1 can
+  then only answer 401, which leaves no subject for stage 2 to refuse. The
+  spike's ordinary create and its Tenki-like create were given a permission
+  that the real operations do not have, so that the pair could be shown.
+  This covers most fenced operations: all of Tenki, Akaibu's mutating
+  operations, Shimbun's subject operations.
+- 7 and 10 for a fenced create with no lookup. A purge deletes the
+  subject's rows and records, so nothing else in the transaction can refuse
+  next to a receipt. The spike's examples for this pair plant a state the
+  system does not reach.
+
+The suite's description asks for a request "for each adjacent pair of
+stages that an operation has". For these pairs there is none (MD-LIF-21).
+
+** The operation with two transactions
+
+- The provider call runs with no transaction open, between a read and a
+  write, each of which starts with the fence check.
+- ADR 0018's stage rule puts the idempotency re-check before the handler's
+  own guards. In that order the second of two concurrent first uses of one
+  key replays the first, as ADR 0013 requires. One sentence of ADR 0018
+  lists the guards first. In that order the second request gets
+  =duplicate-location=. The spike ran both orders (MD-TNK-02).
+- One path gives the second request a refusal in either order. The read
+  checks the limit and has no re-check. A retry whose read runs after the
+  first request committed, for a subject then at its limit, gets the limit
+  refusal (MD-TNK-03).
+- An operation whose write transaction forgets the fence check writes a
+  location for a purged subject. Nothing in the function prevents it
+  (MD-LIF-20).
+
+** The unauthenticated operation
+
+- Stages 1, 2, 3, 6 and 7 do not run. A credential header changes nothing.
+- The budget fits inside stage 5: it is in-process state (ADR 0014), so
+  "no stored state" holds, and no transaction is needed.
+- A unit reserved in stage 5 is settled by the operation. The function does
+  not tie the two: a handler that forgets to settle keeps the unit after a
+  successful sign-in (MD-KOS-19).
+
+* Confirmed
+
+- One function can fix the order of stages A to 6 for every operation
+  shape tried, and for every shape a reviewer could find in the records.
+- The function needs no transaction, as ADR 0001 requires.
+- Request-only authorization by a member of the body works as ADR 0018
+  describes it: one read of the body, 403 before 428 and 422, and no body
+  read in stage 1 for a principal the rule cannot refuse.
+- The two halves of a precondition: 428, then 422, then 412.
+
+* Refuted
+
+Nothing in the stage order.
+
+* Not determined
+
+- What stage 9 answers when the target has no stored revision, and so the
+  order MD-KOS-09 asks about.
+- The status and code of a failed CSRF or origin check (MD-KOS-06).
+- The order of RR-01's two guards (MD-SHB-05).
+- The per-client sign-in budget. The spike has only the per-login budget,
+  so its "parse before budget" example cannot fail for a body that names no
+  login.
+
+* How far to trust this
+
+- Twelve deliberate breaks of the function were run in a copy. Eleven were
+  caught by examples. The twelfth, a refused transaction that commits, was
+  caught by nothing; an example was then added and watched to fail.
+- Each builder broke its own operation twice, and each fixer once. All were
+  caught. One fixer reported that its break did not fail the new refund
+  example; rerun by hand, it does.
+- One read-only review of the whole spike, including the function. It found
+  that three of the builders' four misfits were misplaced or wrong, a
+  defect in the function (stage B looked at the body), and a rollback
+  example that proved nothing. All were corrected. The corrections were
+  rerun but not reviewed again.
+- The fake world is small. It shows what the order is, not that the real
+  functions keep it.
+- In the function the fence is per service, not per operation; an operation
+  with no body has no stage 5; authentication can only answer 401. None of
+  these changed an answer here.
+
+* Plan text that must change
+
+Sorted by evidence, as in spikes 4 and 5.
+
+** Records that contradict each other
+
+| Text | Change | Evidence | Ledger |
+|------+--------+----------+--------|
+| ADR 0018, "An operation of several transactions": "repeats the checks it depends on (the location limit, the duplicate) and makes the idempotency re-check before it inserts" | Put the re-check first, as the stage table and ADR 0013 have it | Run: both orders | MD-TNK-02 |
+| ADR 0013: "the second replays it; Tenki has no other outcome for the second request" | Name the outcome in the sentence (decision 1) | Run | MD-TNK-03 |
+| Koseki KAC-02, the clause for a non-administrator | Remove: every such route is refused by stage 1 before any lookup | Reading; the revision operation shows the 403 | MD-KOS-10 |
+| ADR 0018 "The table gives the whole order"; ADR 0014's two refusals "before authentication" | Name them in the table as part of stage B (decision 3) | Reading | MD-LIF-22 |
+| ADR 0003 "the import report as it stands at the time of the replay"; ADR 0016 "It is fixed when the report is created" | One of the two sentences | Reading | MD-AKB-05 |
+
+** Gaps filled by decision
+
+| Text | Gap | Ledger |
+|------+-----+--------|
+| Koseki SES-02 | A failed CSRF or origin check: its place is stage 1; its status and code are not named (decision 4) | MD-KOS-06 |
+| ADR 0003, stage 9 | No stored revision (decision 5) | MD-LIF-23, MD-KOS-09 |
+| Shimbun RR-01 | Order of two guards (decision 6) | MD-SHB-05 |
+
+** Limits to state
+
+| Text | Limit | Ledger |
+|------+-------+--------|
+| ADR 0018, what the suite cannot prove | A missing fence check in a second or later transaction (decision 2) | MD-LIF-20 |
+| ADR 0018, =request-stage-order= | Pairs for which no request exists | MD-LIF-21 |
+
+** Observations, no change queued
+
+MD-KOS-19 (budget units and the two operations whose budget key is stored),
+MD-LIF-24 (what the request digest covers; a malformed key; wording about
+the fence "directly after authentication").
+
+* Decisions
+
+Each says how rare the case is. All six were decided on 2026-12-21: the
+recommended option in each. The text changes are made in the amendment
+batch after the spikes; options marked deferred are not queued.
+
+1. *A retry that meets the limit its twin just reached* (MD-TNK-03).
+   How rare: a client sends the same create twice with one key, the second
+   while the first is still in its provider call (a few seconds), and the
+   subject is exactly one location below its limit. The second answer is
+   then "limit reached" though the location was created. A third try with
+   the key replays correctly.
+   - A. Reword ADR 0013's sentence to name this outcome. (Decided.)
+   - B. Add a lookup of the idempotency record to the read. Deferred at
+     most: it is a new step for a case only a toy has shown.
+2. *The suite cannot see a missing fence check in a later transaction*
+   (MD-LIF-20). How rare: it takes a coding mistake in one of two
+   operations (Tenki's place-form write, Akaibu's import batches) and then
+   a purge that lands during that request's outside work.
+   - A. Add it to ADR 0018's list of what the suite cannot prove.
+     (Decided.)
+   - B. A probe the service supplies between its transactions. Deferred
+     until product code meets it.
+3. *Refusals before authentication that the table omits* (MD-LIF-22).
+   Not rare: every request passes them. What is open is only which error a
+   request with two faults gets.
+   - A. Name them in the stage table as part of stage B, before the
+     framing checks. (Decided.)
+   - B. Leave the table and drop "the whole order".
+4. *The failed CSRF or origin check* (MD-KOS-06). Not rare: every unsafe
+   session request is checked. Decided: a stage-1 refusal with 403;
+   the code is chosen in the amendment batch. Whether the Origin check
+   belongs to the edge (before stage 1) is part of decision 3.
+5. *Stage 9 with no stored revision* (MD-LIF-23, MD-KOS-09). How rare: an
+   administrator patches an account that was deleted, using a validator
+   from before the deletion.
+   - A. No stored revision never matches: 412. =account-state-conflict= is
+     then reached only for a deletion-pending account. (Decided: one
+     rule, no special case.)
+   - B. Stage 9 skips, and the handler answers =account-state-conflict=.
+6. *RR-01's two guards* (MD-SHB-05). How rare: an administrator asks for a
+   retention run while one is active and the service is shutting down.
+   Decided: the order as written, admission first, so the request is
+   refused and stores nothing.
+
+* What was not done
+
+- No second review after the corrections.
+- No per-client budget, no time windows.
+- No probe that makes a receipt appear between stage 2 and stage 6.
+- The suite's cases in the verification plan were not rewritten.

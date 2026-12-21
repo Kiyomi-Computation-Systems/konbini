@@ -1,0 +1,87 @@
+#+title: Request stages: report
+
+Written by =make spike NAME=request-stages=.
+
+| File | Stages | Example | Result |
+|-
+| note | all | a good request passes A, B, 1, 2, 3, 5, 6, then 7 and 10 in its transaction | pass |
+| note | A < B | the in-flight limit answers before the framing check | pass |
+| note | B < 1 | a wrong media type answers before authentication | pass |
+| note | B < 5 | a declared length over the limit is refused and no body is read | pass |
+| note | 1 < 2 | a fenced subject without the permission gets 403, not subject-deleted | pass |
+| note | 2 < 3 | a fenced subject over its limit gets subject-deleted and is not counted | pass |
+| note | 3 < 5 | a limited subject with a bad body gets 429 and no body is read | pass |
+| note | 5 < 6 | an invalid body with a key already used gets validation-failed, not the stored response | pass |
+| note | 6 | a repeat is replayed at the gate and the operation is not called | pass |
+| note | 6 | the same key with another body is idempotency-key-reused | pass |
+| note | 2, 7 | a receipt that appears between stage 2 and the transaction is found by stage 7 | pass |
+| note | 7 < 10 | a fenced subject whose key was stored meanwhile gets subject-deleted, not the stored response | pass |
+| note | 10 | of two first uses of one key the second finds the record in its transaction and replays it | pass |
+| note | transaction | a refusal after a write rolls the write back | pass |
+| note | B < 5 | a body over the limit with no declared length passes stage B and is 413 when it is read | pass |
+| note | 1 < 5 | that body with a bad credential is 401: stage B did not look at the body | pass |
+| revision | all | a good request passes A, B, 1, 2, 3, 4, 5, 6, then 7, 8, 9 and 10 | pass |
+| revision | A < B | the in-flight limit answers before the framing check | pass |
+| revision | B < 1 | a wrong media type answers before authentication | pass |
+| revision | 1 < 2 | a fenced subject without the permission gets 403, not subject-deleted | pass |
+| revision | 2 < 3 | a fenced subject over its limit gets subject-deleted and is not counted | pass |
+| revision | 3 < 4 | a limited subject without a validator gets 429, not 428 | pass |
+| revision | 4 < 5 | a missing validator with a bad body gets 428 and no body is read | pass |
+| revision | 5 < 6 | an invalid body with a key already used gets validation-failed, not a replay | pass |
+| revision | 6 < 7 | CANNOT BE TOLD APART: a replay at stage 6 opens no transaction, so no fence check runs | pass |
+| revision | 7 < 8 | a fence receipt found in the transaction answers before the lookup | pass |
+| revision | 8 < 9 | an absent target with a stale validator gets 404, not 412 | pass |
+| revision | 9 | stored-state authorization answers 403 before the revision comparison | pass |
+| revision | 9 < 10 | a stale validator whose key was stored meanwhile gets 412, not the stored response | pass |
+| revision | 10 | with a current validator a key stored meanwhile is replayed and nothing is written | pass |
+| revision | body rule | a token granting admin gets 403 before 428 and before 422 | pass |
+| revision | body rule | a token whose body does not name admin passes stage 1 and the body is read once | pass |
+| revision | body rule | a session administrator may grant admin | pass |
+| revision | body rule | a body that cannot be parsed is 400 at stage 1 for a token | pass |
+| revision | body rule | a token without the permission gets 403 and its body is not read | pass |
+| revision | body rule | for a session principal no body is read before stage 5 | pass |
+| revision | 428 < 422 < 412 | a missing validator beats an invalid body, which beats a stale validator | pass |
+| revision | key and validator | the second of two concurrent requests gets 412 and its retry is replayed at stage 6 | pass |
+| revision | transaction | a refusal inside the transaction leaves nothing written | pass |
+| revision | MISFIT: fingerprint | MISFIT: the idempotency fingerprint omits If-Match, so a retry with another validator is replayed | pass |
+| two-transactions | all | a good request runs the read, the provider call and the write, in two transactions, the call outside both | pass |
+| two-transactions | A < B | the in-flight limit answers before the framing check | pass |
+| two-transactions | B < 1 | a wrong media type answers before authentication | pass |
+| two-transactions | 1 < 2 | a fenced subject without the permission gets 403, not subject-deleted | pass |
+| two-transactions | 2 < 3 | a fenced subject over its rate limit gets subject-deleted and is not counted | pass |
+| two-transactions | 3 < 5 | a limited subject with a bad body gets 429 and no body is read | pass |
+| two-transactions | 5 < 6 | a malformed body with a key already used gets 400, not the stored response | pass |
+| two-transactions | read: 7 | a receipt present before the read is found by the read; no provider call | pass |
+| two-transactions | write: 7 | a receipt that appears after the provider call is found by the write and nothing is written | pass |
+| two-transactions | write: guards | a duplicate that appears between the read and the write is refused by the write | pass |
+| two-transactions | write: guards | a location that takes the subject to its limit between the read and the write is refused by the write | pass |
+| two-transactions | write: 10 | of two first uses of one key the second finds the record in the write transaction and replays it, inserting nothing more | pass |
+| two-transactions | 6 | a replay at the gate makes no provider call and opens no transaction | pass |
+| two-transactions | read: refusal | a request over the limit is refused by the read with no provider call | pass |
+| two-transactions | read: refusal | the read does not check for a duplicate: it is by resolved coordinates, known after the provider call | pass |
+| two-transactions | provider | a place the provider does not know is 404 after the read, with nothing written | pass |
+| two-transactions | provider | the provider call runs while no transaction is open | pass |
+| two-transactions | provider | a provider call after a transaction is refused: the client gets the bare refusal and the call is not undone | pass |
+| two-transactions | write: 7 < 10 | a fenced subject whose limit is also reached gets subject-deleted, and neither the re-check nor the guards run | pass |
+| two-transactions | write: 10 < guards | a request whose key was stored meanwhile and which would also meet a duplicate gets the stored response | pass |
+| two-transactions | LIMIT | LIMIT: stages 7 to 10 are not ordered by the function: an operation that forgets stage 7 in its write is accepted and writes for a purged subject; only a behaviour test catches it | pass |
+| two-transactions | write: 10 | two first uses of one key both call the provider; the second replays and one location exists (ADR 0013 accepts the second call) | pass |
+| two-transactions | MISFIT | MISFIT: record: a retry whose read meets the limit its twin's insert reached gets location-limit, not the replay (ADR 0018 puts the re-check only in the write) | pass |
+| unauthenticated | all | a good sign-in passes A, B, 5, then the operation; its transaction looks up the account | pass |
+| unauthenticated | A < B | the in-flight limit answers before the framing check | pass |
+| unauthenticated | B < 5 | a declared length over the limit is refused and the body is not read, so nothing is counted | pass |
+| unauthenticated | 5: parse < budget | an unparseable body is 400 even when every login is over budget, and counts nothing | pass |
+| unauthenticated | 5: budget < other validation | a request over budget with no password is 429, not 422 | pass |
+| unauthenticated | 5 < operation | a request with no password under budget is 422 and no transaction runs | pass |
+| unauthenticated | rule: malformed | a body that cannot be parsed is not counted against any budget | pass |
+| unauthenticated | rule: no login name | a body with no login name, or an empty one, is 400 and not counted | pass |
+| unauthenticated | rule: budget before password | after three failures the right password is refused with 429, before any lookup, in no transaction | pass |
+| unauthenticated | rule: budget is per login name | one login over budget does not refuse another | pass |
+| unauthenticated | rule: outcomes | wrong password and unknown login are the same 401 and keep their unit; success leaves none | pass |
+| unauthenticated | rule: no principal | stages 1, 2, 3, 6 and 7 do not run, and no rate limiter is touched | pass |
+| unauthenticated | rule: credential header | a request with a credential and an idempotency key is treated as one without | pass |
+| unauthenticated | 5: budget in stage 5, no transaction | the budget is checked and reserved in stage 5 with no transaction open, and nothing is written to the world's store | pass |
+| unauthenticated | rule: refund on no verification | a request admitted by the budget and then refused 422 gives its unit back; three of them do not lock the login out | pass |
+| unauthenticated | MISFIT: function: reservation and settlement are not tied | MISFIT: a unit reserved in stage 5 must be settled by the operation, and nothing in run-request ties the two; a handler that forgets to settle keeps the unit after a successful sign-in | pass |
+
+Example failures: 0
