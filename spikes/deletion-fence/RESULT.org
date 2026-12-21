@@ -254,6 +254,15 @@ These are proposals. None is made.
    0009 gives such a service no configuration key, so the build does not
    know the file), and holding the re-admission for an operator.
 
+2. *The finalization guard has one wording (MD-KOS-17).* In the amendment
+   batch:
+   - Koseki DEL-08 and "Participants" take the wording of ADR 0012's
+     acceptance criteria: the operation waits for every participant that the
+     running build contains, whether or not the snapshot holds it.
+   - "A participant recorded =not-in-build= never blocks an operation"
+     becomes "never blocks while the build does not contain it".
+   Left as an observation: no row says what a refused guard leads to.
+
 ** Rule for the amendment batch
 
 Decided on 2026-12-20, to keep the plans from being fitted to a toy: the
@@ -262,11 +271,6 @@ instruction waits until a run shows the problem or the product code meets
 it. In the table above, only MD-LIF-14 was shown by a run. MD-LIF-15,
 MD-LIF-16, MD-LIF-17 and MD-KOS-18 come from reading and are observations.
 MD-KOS-17 is a contradiction between records.
-
-** Open
-
-2. *The finalization guard (MD-KOS-17).* Recommended: ADR 0012's acceptance
-   criteria as the one wording, which is what the spike encodes.
 
 * What was not done
 
