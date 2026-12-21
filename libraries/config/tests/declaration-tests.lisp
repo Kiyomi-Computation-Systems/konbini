@@ -243,3 +243,43 @@ ARGUMENTS, or :ACCEPTED."
        (list (plain-declaration "m.n") (plain-declaration "b.k") (plain-declaration "m-n")
              (plain-declaration "b.k"))
        (list (make-rule '("z.gone") #'identity)))))
+
+;;; enumerations
+
+(define-test an-enumeration-type-lists-distinct-plain-texts
+  (is eq :accepted (declaration-refusal "a.x" :owner "a" :type '(:enumeration "one")))
+  (is eq :accepted (declaration-refusal "a.x" :owner "a" :type '(:enumeration "one" "two")
+                                              :default "two"))
+  (dolist (type (list '(:enumeration)
+                      '(:enumeration "one" "one")
+                      '(:enumeration "")
+                      '(:enumeration "one" :two)
+                      '(:enumeration "one" 2)
+                      (list :enumeration (format nil "o~%ne"))
+                      '(:enumeration " one")
+                      '(:enumeration "one ")
+                      (list :enumeration (format nil "one~C" (code-char #xA0)))
+                      '(:enumeration "one" . "two")))
+    (is eq :invalid-type (declaration-refusal "a.x" :owner "a" :type type))))
+
+(define-test an-enumeration-default-must-be-listed
+  (is eq :default-out-of-type
+      (declaration-refusal "a.x" :owner "a" :type '(:enumeration "one" "two")
+                                 :default "three"))
+  (is eq :default-out-of-type
+      (declaration-refusal "a.x" :owner "a" :type '(:enumeration "one" "two")
+                                 :default :one))
+  ;; A character is a string designator, and STRING= would take it.
+  (is eq :default-out-of-type
+      (declaration-refusal "a.x" :owner "a" :type '(:enumeration "a" "b")
+                                 :default #\a)))
+
+(define-test a-declaration-does-not-share-its-enumeration-with-the-caller
+  (let* ((type (list :enumeration "one" "two"))
+         (declaration (decl "a.x" :owner "a" :type type)))
+    (false (eq type (declaration-type declaration)))
+    (is equal type (declaration-type declaration))
+    (false (eq (second type) (second (declaration-type declaration))))))
+
+(define-test an-enumeration-choice-may-hold-a-space-inside
+  (is eq :accepted (declaration-refusal "a.x" :owner "a" :type '(:enumeration "one two"))))
