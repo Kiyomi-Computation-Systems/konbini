@@ -22,7 +22,7 @@ an executable worker configuration.
 | SHB-SCH-08 | =wake= and =lease_validation= | Ten one-second fetches on one slot are applied within 15 seconds with a 60-second tick; a finish during a tick is applied at the start of the next; with no finish the ticks are 60 seconds apart. The lease and tick validation cases pass and fail as listed. |
 | SHB-SCH-09 | =failure_cases.supervisor_recovery= | The supervisor recovers the expired lease on its own connection while the scheduler is stalled; a double recovery applies one write. |
 
-Expected fixture checksum: =4b2a5b962b5567d18316319b2ba053d2afb1a2bcba857155f257a75a34594525=.
+Expected fixture checksum: =6c7ea1f99e0d27a4117289a531099430a266b6aa0a00459224e7a35005e76335=.
 
 The eventual test substitutes a worker and connection spy; it must not depend
 on scheduler timing or a real feed.

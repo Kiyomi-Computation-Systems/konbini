@@ -31,6 +31,14 @@ before request validation; the =304= answer is in the HTTP mapping; the
 lookup of the idempotency record inside the insert transaction cites ADR
 0003. No transition was removed or renumbered.
 
+Revised on 2026-12-21. TDEL-02 and TDEL-03 no longer overlap: TDEL-02 needs
+an open database whose migration history is current, and TDEL-03 starts
+from an existing file and covers a storage error that stops the purge before
+it finds a receipt or commits. The location, preferences, and deletion
+participant machines have a state and event matrix, and every machine with a
+matrix names its terminal states. No transition was added, removed, or
+renumbered.
+
 ADR 0013 remains authoritative for location ownership, the public API, and the
 forecast representation. This document composes its rules into executable
 state machines. Where the two disagree, that is a defect: amend both in the
@@ -251,7 +259,7 @@ an integer revision that starts at 1 and backs the strong =ETag=.
 | LOC-07 | =replace-location=, place form: admit | =saved= | the entry fence check passed; valid request with =If-Match=; then, in one read, in this order: no deletion receipt (checked again); owner; expected revision matches | no durable change; the request goes on to resolve the place, as in LOC-02 |
 | LOC-08 | =replace-location=, place form: commit | =saved= | resolve returned a match from a =fresh= geocoding entry; then every LOC-05 guard is checked again, in the same order, in the write transaction against the resolved values | as LOC-05; when nothing differs, LOC-06 applies instead |
 | LOC-09 | =delete-location= | =saved= | the entry fence check passed; =If-Match= present; then, in one transaction, in this order: no deletion receipt (checked again); owner; expected revision matches | absent; delete the row |
-| LOC-10 | idempotent replay of =POST /locations= | any | the entry fence check passed; valid request; no deletion receipt, checked again before the record is read; an unexpired stored record exists for (subject, operation, key), found at the idempotency gate or by the look inside the LOC-01 or LOC-03 insert transaction | the replay gate's answer (see "Shared rules"): =replayed= with the stored original response, or =idempotency-key-reused=. No provider call and no write |
+| LOC-10 | idempotent replay of =POST /locations= | any | the entry fence check passed; valid request; no deletion receipt, checked again before the record is read; an unexpired stored record exists for (subject, operation, key), found at the idempotency gate, by the LOC-02 read, or by the look inside the LOC-01 or LOC-03 insert transaction | the replay gate's answer (see "Shared rules"): =replayed= with the stored original response, or =idempotency-key-reused=. No provider call and no write |
 | LOC-11 | idempotency cleanup | any | runs inside the LOC-01 or LOC-03 insert transaction, before the new record is inserted | delete the expired record for the request's own (subject, operation, key), if there is one; then delete at most 100 other expired idempotency records, of any subject |
 
 Rules that apply to several rows:
@@ -295,6 +303,29 @@ Rules that apply to several rows:
   name, because =PUT= is a full replacement.
 - Reading, listing, and deleting never call the provider.
 
+** State and event matrix
+
+Each cell gives the row or the outcome for one state of a location and one
+event. Where a cell names more than one, the words in parentheses say which
+applies; "otherwise" lists, in the order of the row's guards, the outcome of
+each guard that can fail. The entry fence check, the =If-Match= presence
+check, and request validation come first and do not depend on the location's
+state, so their refusals are left out of the cells. A create makes a new
+location. Between the admit and the commit of a place form the request
+resolves the place (ADM-05, ADM-06); a resolve that gives no =fresh= match
+ends the request with its outcome and no location event. "Keyed create,
+record at the gate" is a =POST /locations= whose unexpired record the
+idempotency gate finds; "idempotency cleanup" runs inside a create's insert
+transaction.
+
+| State | =create-location=, coordinates form | =create-location=, place form: admit | =create-location=, place form: commit | keyed create, record at the gate | idempotency cleanup | =read-location=, =list-locations= | =replace-location=, coordinates form | =replace-location=, place form: admit | =replace-location=, place form: commit | =delete-location= | subject purge |
+|-------+-------------------------------------+--------------------------------------+---------------------------------------+----------------------------------+---------------------+-----------------------------------+--------------------------------------+---------------------------------------+----------------------------------------+-------------------+---------------|
+| absent | LOC-01; otherwise =subject-deleted=, LOC-10 (an unexpired record for the key), =location-limit-reached=, or =duplicate-location= | LOC-02; otherwise =subject-deleted=, LOC-10 (an unexpired record for the key), or =location-limit-reached= | LOC-03; otherwise, in LOC-01's order, =subject-deleted=, LOC-10, =location-limit-reached=, or =duplicate-location= | LOC-10 | LOC-11, inside the LOC-01 or LOC-03 transaction that inserts this location | =location-not-found= for a read of one; a list does not include it | =subject-deleted= (a receipt exists), else =location-not-found= | =subject-deleted= (a receipt exists), else =location-not-found= | =subject-deleted= (a receipt exists), else =location-not-found= (deleted during the resolve) | =subject-deleted= (a receipt exists), else =location-not-found= | nothing to delete: no row |
+| =saved= | cannot occur: a create makes a new location with a new UUIDv7 | cannot occur: a create makes a new location with a new UUIDv7 | cannot occur: a create makes a new location with a new UUIDv7 | LOC-10 | LOC-11, inside another create's transaction; this location does not change | LOC-04 (the request subject owns it); =location-not-found= (another subject's) | LOC-05 (a field differs) or LOC-06 (identical); otherwise =location-not-found= (another subject's), =revision-precondition-failed=, or =duplicate-location= | LOC-07; otherwise =location-not-found= (another subject's) or =revision-precondition-failed= | LOC-08 (a field differs) or LOC-06 (identical); otherwise =revision-precondition-failed= or =duplicate-location= | LOC-09; otherwise =location-not-found= (another subject's) or =revision-precondition-failed= | TDEL-01 deletes the row |
+
+Terminal states: none. LOC-09 and TDEL-01 remove the row, and the
+identifier is never used again.
+
 * Preferences machine
 
 #+begin_example
@@ -327,6 +358,19 @@ participant removes the row.
 
 The *effective units* of a subject are the stored =units= when =set= and
 =tenki.units= when =unset=. A forecast read takes them once, at its start.
+
+** State and event matrix
+
+As for locations, the cells leave out the refusals that come before the
+second fence check: the entry fence check, the =If-Match= presence check,
+and request validation.
+
+| State | =read-preferences= | =replace-preferences= | subject purge |
+|-------+--------------------+-----------------------+---------------|
+| =unset= | PREF-01 | PREF-03; otherwise =subject-deleted= (a receipt exists) or =revision-precondition-failed= (the expected revision is not 0) | nothing to delete: no row |
+| =set= | PREF-02 | PREF-04 (=units= differ) or PREF-05 (identical); otherwise =revision-precondition-failed= | TDEL-01 deletes the row |
+
+Terminal states: none. TDEL-01 removes the row.
 
 * Provider call admission
 
@@ -560,19 +604,21 @@ derivation"). Only a forecast collection makes non-waiting reads.
 Every (state, event) pair has exactly one row. "Hold over" and "hold in
 force" split =stale=; a =refreshing= entry has no hold in force.
 
-| Event | =absent= | =fresh= | =refreshing= | =stale=, hold over | =stale=, hold in force | =failed-until= |
-|-------+----------+---------+--------------+--------------------+------------------------+----------------|
-| read (the request can still wait) | CACHE-02 (admitted) or CACHE-09 (refused) | CACHE-01 | CACHE-03 (call within the timeout) or CACHE-13 (call past it) | CACHE-02 (admitted) or CACHE-09 (refused) | CACHE-08 | CACHE-07 |
-| non-waiting read | CACHE-12 | CACHE-12 | CACHE-12 | CACHE-12 | CACHE-12 | CACHE-12 |
-| result of the fetch the entry tracks | cannot occur: no call is tracked | cannot occur | CACHE-04 (success); CACHE-05 or CACHE-06 (failure, by the value) | cannot occur | cannot occur | cannot occur |
-| a waiter's wait ends without a result | cannot occur: no one waits | cannot occur | CACHE-13 | cannot occur | cannot occur | cannot occur |
-| eviction check with the count above the maximum | CACHE-10, first step | CACHE-10, second step | not evictable | CACHE-10, second step | CACHE-10, second step | CACHE-10, second step |
-| instance stop | CACHE-11 | CACHE-11 | CACHE-11 | CACHE-11 | CACHE-11 | CACHE-11 |
+| State | read (the request can still wait) | non-waiting read | result of the fetch the entry tracks | a waiter's wait ends without a result | eviction check with the count above the maximum | instance stop |
+|-------+-----------------------------------+------------------+--------------------------------------+---------------------------------------+-------------------------------------------------+---------------|
+| =absent= | CACHE-02 (admitted) or CACHE-09 (refused) | CACHE-12 | cannot occur: no call is tracked | cannot occur: no one waits | CACHE-10, first step | CACHE-11 |
+| =fresh= | CACHE-01 | CACHE-12 | cannot occur | cannot occur | CACHE-10, second step | CACHE-11 |
+| =refreshing= | CACHE-03 (call within the timeout) or CACHE-13 (call past it) | CACHE-12 | CACHE-04 (success); CACHE-05 or CACHE-06 (failure, by the value) | CACHE-13 | not evictable | CACHE-11 |
+| =stale=, hold over | CACHE-02 (admitted) or CACHE-09 (refused) | CACHE-12 | cannot occur | cannot occur | CACHE-10, second step | CACHE-11 |
+| =stale=, hold in force | CACHE-08 | CACHE-12 | cannot occur | cannot occur | CACHE-10, second step | CACHE-11 |
+| =failed-until= | CACHE-07 | CACHE-12 | cannot occur | cannot occur | CACHE-10, second step | CACHE-11 |
 
 A result of a fetch that the entry no longer tracks is not an event of the
-entry: it is discarded (see the rules below). In the =absent= column,
+entry: it is discarded (see the rules below). In the =absent= row,
 "CACHE-10, first step" applies to an entry that still exists but whose
 derived state is =absent=.
+
+Terminal states: none.
 
 Rules:
 
@@ -744,19 +790,19 @@ monotonic clock.
 
 Every (state, event) pair has exactly one row:
 
-| Event | =closed= | =open= | =half-open= |
-|-------+----------+--------+-------------|
-| call requested | BRK-01 | BRK-05 (period not ended), BRK-06 (ended, budgets admit), or BRK-13 (ended, a budget refuses) | BRK-07 (probe within the timeout) or BRK-12 (probe past it) |
-| result of a call admitted while =closed= | BRK-02 (success); BRK-03 or BRK-04 (failure, by the count) | BRK-10 | BRK-10 |
-| result of the tracked probe | cannot occur: no probe is tracked | cannot occur: no probe is tracked | BRK-08 (success) or BRK-09 (failure or cancel) |
-| result of an abandoned probe | BRK-14 | BRK-14 | BRK-14 |
-| instance stop | BRK-11 | BRK-11 | BRK-11 |
+| State | call requested | result of a call admitted while =closed= | result of the tracked probe | result of an abandoned probe | instance stop |
+|-------+----------------+------------------------------------------+-----------------------------+------------------------------+---------------|
+| =closed= | BRK-01 | BRK-02 (success); BRK-03 or BRK-04 (failure, by the count) | cannot occur: no probe is tracked | BRK-14 | BRK-11 |
+| =open= | BRK-05 (period not ended), BRK-06 (ended, budgets admit), or BRK-13 (ended, a budget refuses) | BRK-10 | cannot occur: no probe is tracked | BRK-14 | BRK-11 |
+| =half-open= | BRK-07 (probe within the timeout) or BRK-12 (probe past it) | BRK-10 | BRK-08 (success) or BRK-09 (failure or cancel) | BRK-14 | BRK-11 |
 
 The breaker is =half-open= exactly while it tracks a probe. Every call is
 admitted while the breaker is =closed= or is a probe, so the rows above cover
 every result. A call admitted while =closed= whose result arrives after the
 breaker has opened and closed again is an ordinary result in =closed=
 (BRK-02 through BRK-04).
+
+Terminal states: none.
 
 The probe is an ordinary call for whichever key asked first. It normally ends
 within =tenki.provider.timeout-seconds=, by success, failure, or unwinding
@@ -852,12 +898,28 @@ participants").
 | ID | Event | Source | Guard | Target and effects |
 |----+-------+--------+-------+--------------------|
 | TDEL-01 | =purge-subject= | no receipt for the subject | the Tenki database opens and its migration history is current | in one transaction: delete every location, the preferences row, and every idempotency record of the subject, and insert the receipt with the calling operation's identifier; return =purged= with the receipt |
-| TDEL-02 | =purge-subject= replay | receipt present for the subject | none | no change; return =already-purged= with the stored receipt, whichever operation identifier the call carries |
-| TDEL-03 | =purge-subject= | any | the database cannot be opened, is busy past its timeout, or has a pending migration or invalid history | no change (the transaction rolls back); return a retryable failure with a safe reason; the operator runs =migrate= when that is the cause |
+| TDEL-02 | =purge-subject= replay | receipt present for the subject | the Tenki database opens and its migration history is current | no change; return =already-purged= with the stored receipt, whichever operation identifier the call carries |
+| TDEL-03 | =purge-subject= | any | the Tenki database file exists, and the database cannot be opened, has a pending migration or invalid history, or a storage error, the database being busy past its timeout among them, stops the purge before it finds a receipt or commits | no change (the transaction rolls back); return a retryable failure with a safe reason; the operator runs =migrate= when that is the cause |
 | TDEL-04 | =purge-subject= | any | the Tenki database file is absent | nothing opened, no file created, no receipt written; return =acknowledged-no-data= (there is nothing to delete) |
 
 For =list-data-subjects=, the rows that make a subject a data subject in the
 Tenki database are a location, a preferences row, and an idempotency record.
+
+** State and event matrix
+
+The receipt is a row of the Tenki database. The event =purge-subject= is
+split by the state of the database, in the order in which ADR 0012 decides
+it: the file is absent; the file exists, and the database cannot be opened,
+or has a pending migration or invalid history; or the database opens and its
+migration history is current. A storage error includes the database being
+busy past its timeout.
+
+| State | =purge-subject=, file absent | =purge-subject=, database not open or not current | =purge-subject=, database open and current |
+|-------+------------------------------+---------------------------------------------------+--------------------------------------------|
+| receipt absent | TDEL-04 | TDEL-03 | TDEL-01 (the purge commits); TDEL-03 (a storage error stops it first) |
+| receipt present | cannot occur: the receipt is a row of that file | TDEL-03 | TDEL-02 (the purge finds the receipt); TDEL-03 (a storage error stops the purge before it finds the receipt) |
+
+Terminal states: receipt present. TDEL-02 leaves it unchanged.
 
 ** Reconciliation with Koseki
 
@@ -1142,7 +1204,7 @@ three budgets, and their lock. None of them is a package-global.
 | Koseki is restored from a backup taken before an account was created, and Tenki holds that subject's rows | Reconciliation purges nothing for it. Start logs =unknown_subject_data= with the count and continues. The rows stay, unreachable, until the operator runs =purge-unknown-subjects=, which purges them through TDEL-01. |
 | An operator command that writes subject data runs while the Tenki database lacks a receipt for a tombstoned subject | The command's reconciliation pass runs TDEL-01 for =weather= before the command writes anything. A TDEL-03 failure fails the command. |
 | The Tenki database is restored from a backup taken before a purge, or its file is created after =acknowledged-no-data= | Start-up reconciliation finds the Koseki tombstone without a receipt and runs TDEL-01 before Tenki serves a request. No request sees the restored rows. |
-| Koseki is restored from a backup taken before a deletion that Tenki holds a receipt for | Reconciliation gives Koseki the receipt and Koseki admits the deletion again. Until then Tenki's fence still refuses every write for the subject. A later purge call for the new operation is TDEL-02 and returns the stored receipt. |
+| Koseki is restored from a backup taken before a deletion that Tenki holds a receipt for | Reconciliation gives Koseki the receipt, when the running build contains Tenki, and Koseki admits the deletion again. Until then Tenki's fence still refuses every write for the subject. A later purge call for the new operation is TDEL-02 and returns the stored receipt. |
 | Reconciliation purge fails (failpoint: storage error or pending migration in TDEL-01 at start) | TDEL-03: start fails with a safe reason; Tenki serves nothing. The next start runs reconciliation again. |
 | A create with a key whose stored record is 24 hours old or older | The record is ignored. The create is evaluated as new, and LOC-11 replaces the expired record in the insert transaction. |
 | One subject sends many distinct place queries | After =tenki.geocoding.max-calls-per-subject-per-minute= calls in the window the next is =geocoding-rate-limited=, before the outbound call budget is consulted. Other subjects' forecasts still get calls. |

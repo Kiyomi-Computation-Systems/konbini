@@ -60,6 +60,10 @@ operation's budget is checked and names the one authorization rule that
 reads the body; and "Idempotency and retries" names the
 replay of =POST /imports= as an exception.
 
+Amended on 2026-12-21 (after spike 6, =spikes/request-stages/RESULT.org=):
+"Validators" says that a target with no stored revision never matches a
+validator, so the precondition fails with =412=.
+
 * Decision
 
 Konbini will expose one application-owned HTTP API beneath the major-version
@@ -864,7 +868,9 @@ require =If-Match= with a validator previously returned for that resource:
 - a validator that does not match the stored revision returns =412
   precondition_failed=. This is decided inside the transaction, after the
   request has passed validation, so an invalid request with a stale
-  validator gets =422= and not =412=; and
+  validator gets =422= and not =412=. A target that has no stored revision,
+  such as a deleted account, never matches a validator, so it returns =412=
+  as well; and
 - a matching validator lets the transaction go on to the operation's own
   guards.
 

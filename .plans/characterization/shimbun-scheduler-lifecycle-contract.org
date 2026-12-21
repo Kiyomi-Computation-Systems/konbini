@@ -12,14 +12,22 @@ eligibility policy and SH-12's retention work but does not define global-state
 retirement mechanics (SH-15). The source-fetch and retention-work transition
 IDs are fixed by =shimbun-feed-state-model.org=.
 
+Revised on 2026-12-21, after spikes 3 and 5
+(=spikes/lease-decisions/RESULT.org=, =spikes/scheduler-sim/RESULT.org=):
+transport threads also parse and sanitize the response, the retention lease
+must exceed the tick plus 180 seconds, and at drain the holder of
+=leased-invalidated= fetch work discards it (FW-06).
+
 * Scheduler ownership and work protocol
 
 The Shimbun service owns one scheduler worker instance per running service
 generation. That one worker claims work and applies every result on its
 dedicated connection. It may hand network fetches to at most
 =shimbun.fetch.max-concurrent= transport threads (ADR 0017); those threads do
-network I/O only, hold no database connection, and belong to the same
-generation and cancellation cell. It has an explicit generation ID,
+the network I/O of a fetch and then parse and sanitize the response before
+they hand the result back (the model's fetch pipeline, step 3), hold no
+database connection, and belong to the same generation and cancellation
+cell. It has an explicit generation ID,
 cancellation cell, dedicated database connection, bounded wake deadline, last-progress observation, safe
 reason code, and durable work lease. It never borrows a request-pool connection
 and is never a package-global thread. Construction performs no I/O. Preflight
@@ -86,7 +94,12 @@ that and for the apply transaction, and adds one
 =shimbun.scheduler.tick-seconds= so that it does not rest on the wake:
 =shimbun.fetch.lease-seconds= must be greater than the tick plus six request
 timeouts plus 60 seconds, and =shimbun.retention.lease-seconds= must be
-greater than the tick plus 60 seconds (ADR 0017). The 60 seconds are an
+greater than the tick plus 180 seconds (ADR 0017). The retention rule counts
+the idle wait and three ticks, because a retention item that the batch
+limit stops between two steps waits for the next tick that does pass work:
+the rest of the claiming tick, a tick that a wake began and that is still
+running when the timer comes due, and the part of the next timer tick
+before the item's steps. The 60 seconds allowed for each tick are an
 assumption about the database, not a proof; a tick that takes longer can let
 a lease expire, and that expiry is counted.
 
@@ -188,7 +201,9 @@ retention work, and creates or resumes no retention run. =drain-service=
 then closes work admission and requests cancellation; it does not wait (ADR
 0007). A cancelled lease holder releases its leased work back to its waiting
 state before it exits, and =stop-service= waits for it up to the stop
-deadline. Drain ends no work and cancels nothing a client can see. Fetch
+deadline. Drain ends no active work and cancels nothing a client can see.
+The holder of =leased-invalidated= work, whose result could no longer be
+applied, discards it with its valid token instead (FW-06). Fetch
 work: =pending= work stays =pending=. =leased= work returns to =pending=,
 due at once, when its holder stops the fetch and releases with its valid
 token (FW-07); the attempt is given back and no source failure is counted. A
@@ -245,7 +260,7 @@ no URL, content, provider, thread, or database.
 | SHB-SCH-05 | Source fetch work and retention work obey their separate transition tables, one-active constraints, the =leased-invalidated= hold on new claims, terminal identity, and checkpoint-specific recovery. |
 | SHB-SCH-06 | A worker =error= restarts the scheduler as a new generation; exhausting the restart budget starts coordinated shutdown with a nonzero exit; an initial failure report fails the start. |
 | SHB-SCH-07 | An expired lease that an earlier process generation took is recovered at once with no source failure and no spent attempt (FW-13, RT-16), and =process-recoveries= rises by one; at =application.worker.max-free-recoveries= the next such lease is counted like one of the current process; the count is the source's or the article's and is not reset by a new work item; a completion with a current but expired token is =stale-lease=. |
-| SHB-SCH-08 | A finished fetch wakes the scheduler: its result is applied and its slot is claimed for the next due source without an idle wait. With no finished fetch the scheduler ticks after =shimbun.scheduler.tick-seconds= at the latest. A =shimbun.fetch.lease-seconds= not greater than the tick plus six request timeouts plus 60, a =shimbun.retention.lease-seconds= not greater than the tick plus 60, and a tick outside 1 through 60 each fail validation. |
+| SHB-SCH-08 | A finished fetch wakes the scheduler: its result is applied and its slot is claimed for the next due source without an idle wait. With no finished fetch the scheduler ticks after =shimbun.scheduler.tick-seconds= at the latest. A =shimbun.fetch.lease-seconds= not greater than the tick plus six request timeouts plus 60, a =shimbun.retention.lease-seconds= not greater than the tick plus 180, and a tick outside 1 through 60 each fail validation. |
 | SHB-SCH-09 | An expired lease is recovered by the supervisor's tick while the scheduler is stalled; when both recover one lease, one write applies. |
 
 Tests use fake worker, clock, lease store, and connection-close spy. The defect

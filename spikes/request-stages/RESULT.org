@@ -214,6 +214,10 @@ batch after the spikes; options marked deferred are not queued.
    - A. Reword ADR 0013's sentence to name this outcome. (Decided.)
    - B. Add a lookup of the idempotency record to the read. Deferred at
      most: it is a new step for a case only a toy has shown.
+   Decided again on 2026-12-21, in the amendment batch: the Tenki state
+   model's read (LOC-02) already looks the idempotency record up, which
+   this spike did not model. The model wins. ADR 0013 and ADR 0018 gain
+   the lookup, the outcome cannot occur, and option A is withdrawn.
 2. *The suite cannot see a missing fence check in a later transaction*
    (MD-LIF-20). How rare: it takes a coding mistake in one of two
    operations (Tenki's place-form write, Akaibu's import batches) and then

@@ -57,6 +57,12 @@ consumer's registry lacks a published version. (4) "Connection and
 transaction contract" names the recovery connection of a service supervisor
 (ADR 0007) beside the worker connection.
 
+Amended on 2026-12-21: in "Restore and account deletion", a receipt counts
+only when it is in a participant database of the running build. A receipt in
+a capability the running build does not contain is a stated limit: the
+account is back until that capability is compiled in again, and the next
+start then re-admits the deletion.
+
 * Decision
 
 Each enabled service owns exactly one SQLite database file, its connection
@@ -480,12 +486,17 @@ Koseki has started and before any participant starts.
 
 1. In the first case it purges the subject again and writes the receipt.
 2. In the second case Koseki re-admits the deletion when at least one
-   participant database still holds a receipt for the subject, because a
-   receipt proves the deletion was carried out and deletion is irreversible.
-   When no participant database holds a receipt (the build has no data-owning
-   capability, every participant had no database file, or the participant
-   databases were restored from before the deletion too), nothing records the
-   deletion and the account is back. This is a known limit. The operator
+   participant database of the running build still holds a receipt for the
+   subject, because a receipt proves the deletion was carried out and
+   deletion is irreversible. When no participant database of the running
+   build holds a receipt (the build has no data-owning capability, every
+   participant had no database file, the only receipts are in a capability
+   that the running build does not contain, or the participant databases
+   were restored from before the deletion too), nothing records the
+   deletion and the account is back. When a capability that holds a receipt
+   is compiled in again, the next start re-admits the deletion from that
+   receipt, and what the account wrote in between is purged. This is a known
+   limit. The operator
    procedure is: after restoring Koseki, repeat every deletion made since the
    backup was taken. =restore= prints this instruction when the service is
    Koseki.
@@ -696,9 +707,9 @@ Implementation is complete only after watched-failure demonstrations establish:
   before the participant serves a request or runs a worker.
 - [ ] After a Koseki database is restored from a backup taken before a
   deletion, the next start moves that account back to deletion-pending
-  before any participant starts when a participant database holds a receipt
-  for the subject, and leaves the account as the backup held it when none
-  does. =restore= of Koseki prints the instruction to repeat later deletions.
+  before any participant starts when a participant database of the running
+  build holds a receipt for the subject, and leaves the account as the backup
+  held it when none does. =restore= of Koseki prints the instruction to repeat later deletions.
 - [ ] After a Koseki database is restored from a backup taken before an
   account was created, the next start logs =unknown_subject_data= and purges
   nothing; =purge-unknown-subjects= then removes that subject's data from

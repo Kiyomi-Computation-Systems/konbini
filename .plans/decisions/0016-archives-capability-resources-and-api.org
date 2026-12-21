@@ -96,6 +96,18 @@ Amended on 2026-12-20:
 - The place of the fence among the stages of a request is given by
   reference to ADR 0018.
 
+Amended on 2026-12-21:
+
+- =application.worker.max-free-recoveries= has the range 1 through 10, so the
+  key at 0 and its sentence are gone (ADR 0007, ADR 0009).
+- Purge rows SP-02 and SP-03 are disjoint: SP-02 needs an open database with
+  a current migration history, and SP-03 starts from an existing file.
+- The replay of =POST /imports= returns =201= with the report as it stands at
+  the time of the replay; what is fixed is that the stored response is that
+  success (ADR 0003).
+- The statement that a recovered refresh is claimed alone is qualified by
+  ADR 0007's stated limit for work that outlives its lease.
+
 This record is the Archives capability contract: the public resource inventory,
 route table, representations, and subject-deletion acknowledgement that ADR
 0003 and ADR 0012 require before the Akaibu OpenAPI fragment and Phase 4
@@ -499,7 +511,7 @@ classification" sections are the contract. In short:
   recoveries of a refresh lease for it. The count is kept on the bookmark
   and not on the refresh (ADR 0007), so it carries over to the next refresh
   of the same bookmark. Once it reaches =application.worker.max-free-recoveries=
-  (ADR 0007 and ADR 0009; default 2, range 0 through 10), a lease left by an
+  (ADR 0007 and ADR 0009; default 2, range 1 through 10), a lease left by an
   earlier generation is handled exactly like one that expired in the running
   process: the attempt is used up, the backoff applies, and the last allowed
   attempt ends =failed= with =lease_expired=. A result reported by a live
@@ -509,7 +521,8 @@ classification" sections are the contract. In short:
 - A refresh of a bookmark whose =process-recoveries= is above 0 is claimed
   alone, under ADR 0007's rule for the isolation of recovered work. So a
   page that ends the process does not take other refreshes with it a second
-  time.
+  time, except for the stated limit of ADR 0007: work that outlives its lease
+  is no longer counted as held.
 - The worker claims no refresh after the claim gate closes (ADR 0007). A
   fetch stopped because the worker's drain has requested cancellation uses
   up no attempt and is due again immediately (MR-09). Shutdown never
@@ -686,12 +699,13 @@ and the report stays =incomplete= with the counts so far and a =null=
 - Sending the request again with the same =Idempotency-Key= is always
   answered =201= with the same =BookmarkImport= and =Location=, and
   processes no record. The stored response for the key is this success
-  response. It is fixed when the report is created, and nothing that
-  happens in a later batch changes it: the replay is not the problem that
-  the first request returned, and it is the same whether the batches
-  completed, one failed, or the process stopped. The report's own =state=
-  and counts show how far the import got: =incomplete= with the counts of
-  the committed batches, or =completed=. No later request changes a report.
+  response, that success with that report and its =Location=. It is fixed
+  when the report is created that the stored response is this success and
+  never the problem that the first request returned, whether the batches
+  completed, one failed, or the process stopped. The record identifies the
+  report and the replay reads it, so its body is the report as it stands at
+  the time of the replay: =incomplete= with the counts of the committed
+  batches, or =completed=. No later request changes a report.
 - Sending the document with a new =Idempotency-Key= starts a new import with
   its own report. Mapped records are =matched=; the rest are evaluated. This
   is how an interrupted import is resumed.
@@ -915,9 +929,9 @@ the purge four rows:
 
 | Row | When | Result |
 |-----+------+--------|
-| SP-01 | No receipt for the subject | Purge in one transaction, write the receipt, return =purged= with the receipt |
-| SP-02 | A receipt exists for the subject | Write nothing, return =already-purged= with the stored receipt |
-| SP-03 | Pending migration, invalid migration history, or storage error | Write nothing, return a retryable failure with a safe reason |
+| SP-01 | The database opens and its migration history is current, and the purge finds no receipt for the subject | Purge in one transaction, write the receipt, return =purged= with the receipt |
+| SP-02 | The database opens and its migration history is current, and the purge finds a receipt for the subject | Write nothing, return =already-purged= with the stored receipt |
+| SP-03 | The database file exists, and it does not open, its migration history is pending or invalid, or a storage error stops the purge before it finds a receipt or commits | Write nothing, return a retryable failure with a safe reason |
 | SP-04 | The database file is absent | Open and create nothing, write no receipt, return =acknowledged-no-data= |
 
 =purged= and =already-purged= are both ADR 0012's =acknowledged(receipt)=.
@@ -1293,8 +1307,7 @@ Rejected by the project owner for the initial target.
 - [ ] A refresh that loses its lease to a process restart every time is free
   for =application.worker.max-free-recoveries= restarts, then uses up one
   attempt per restart with the backoff, and becomes =failed= with
-  =lease_expired=. With the key at 0 the first restart already uses up an
-  attempt.
+  =lease_expired=.
 - [ ] A retryable failure, and an expired lease, of a refresh whose attempt
   count is above a lowered =akaibu.metadata.max-attempts= makes it =failed=.
 - [ ] After the claim gate closes (ADR 0007) the worker leases no refresh.

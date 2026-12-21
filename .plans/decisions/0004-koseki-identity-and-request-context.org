@@ -31,6 +31,10 @@ hash slot is bounded and ends in =503= (ADR 0014); and an API-token
 principal cannot grant =admin=, re-enable a subject, or change its own
 subject's login name, permissions, or state (ADR 0014).
 
+Amended on 2026-12-21: a session request that fails the CSRF or origin check
+on an unsafe request is refused in stage 1 with the existing outcome =403
+forbidden=; no new error code is added.
+
 * Decision
 
 Koseki is the only target component that authenticates external credentials and
@@ -98,6 +102,8 @@ the =X-CSRF-Token= request header. The token is scoped to its session and is
 compared in constant time. The public HTTP edge also validates the browser
 =Origin= for unsafe requests. Token-authenticated API requests are not subject
 to CSRF checks, but retain ordinary authorization, audit, and rate-limit checks.
+A session request that fails the CSRF or origin check on an unsafe request is
+refused in stage 1 with =403 forbidden= (ADR 0018).
 
 Koseki API tokens are opaque 256-bit random bearer values with a public token
 identifier. The token value is returned exactly once when created. Koseki stores
@@ -259,8 +265,9 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] A session cookie has every required =__Host-= attribute; a cookie with a
   =Domain= attribute or absent =Secure= attribute is rejected by construction.
 - [ ] A valid session with missing, cross-session, or wrong-origin CSRF evidence
-  cannot perform an unsafe operation; the same authorized API-token request
-  follows the non-browser policy.
+  cannot perform an unsafe operation and is refused in stage 1 with =403
+  forbidden=; the same authorized API-token request follows the non-browser
+  policy.
 - [ ] Password verification rejects a blocked or too-short password and a wrong
   password, while a successful accepted-profile login does not rehash and an
   obsolete-profile login rehashes exactly once.

@@ -49,6 +49,10 @@ conformance lint requires of each service exactly the runs that ADR 0018's
 table "Which service runs which group" assigns to it, no fewer and no more.
 (5) A =/conformance= system may depend on =konbini.lib.sqlite=.
 
+Amended on 2026-12-21: the example of a service that runs only some of a
+library's groups no longer says that Koseki runs one of the two lease groups;
+every service that consumes =konbini.lib.leases= runs both (ADR 0018).
+
 This record governs the system-naming rules, source-registry seal, profile model,
 and runtime enablement rules below. It refines the provisional layout in
 =.plans/konbini-rearchitecture-approach.org= and implements the dependency
@@ -892,8 +896,8 @@ runs, by name:
   that the service runs none of its groups.
 
 The rule is not "every test that a suite exports". Koseki, for example,
-consumes =konbini.lib.leases= and runs one of its two groups, and it does
-not run the deletion group, because it is not a participant (ADR 0018). =make check= runs =make lint=.
+consumes =konbini.lib.http= and runs =request-stage-order= but not
+=request-stage-fence=, because it has no fence (ADR 0018). =make check= runs =make lint=.
 
 * Make and developer entry points
 
