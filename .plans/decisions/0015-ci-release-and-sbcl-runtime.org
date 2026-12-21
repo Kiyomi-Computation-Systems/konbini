@@ -7,6 +7,11 @@
 
 Accepted on 2026-12-19.
 
+Amended on 2026-12-21 for the Phase 1 plan (=phase-01-platform-spine.org=):
+the test that a body over the limit is refused while streaming moves to
+Phase 2, with ADR 0003's request limits. The test that a request in flight
+completes during shutdown stays in Phase 1.
+
 Amended on 2026-12-19: "Failing safely" now separates an =error= in a worker
 (handled at the worker boundary of ADR 0007, which does not end the process)
 from a non-error serious condition (never handled, ends the process); the
@@ -448,7 +453,8 @@ Rejected. A deployment should name the version it runs.
 - =libargon2= is packaged for both architectures in Debian bookworm
   (=0~20171227=) and trixie (=0~20190702=). The image pins one version.
 - Phase 1 must prove with a test that a request in flight completes during
-  shutdown and that a body over the limit is refused while streaming.
+  shutdown. Phase 2 must prove with a test that a body over the limit is
+  refused while streaming.
 - Spike 1 (=spikes/platform-facts/RESULT.org=, 2026-12-20) ran the
   listener, shutdown, image and Argon2 facts of this record on =linux/amd64=
   and =linux/arm64=.
