@@ -1,0 +1,229 @@
+;;;; The application's configuration (ADR 0009): the keys the application
+;;;; owns, the database keys every service with a database declares, the
+;;;; cross-key rules, and the assembly. Nothing here reads the environment:
+;;;; the caller supplies the reader and the resolver. See the docstrings
+;;;; for the contract.
+
+(in-package #:konbini.app)
+
+(defstruct (configured-service (:copier nil))
+  "What configuration needs to know of one compiled-in service: its NAME,
+which is its configuration owner and the first segment of its keys; whether
+the profile marks it REQUIRED?; whether it is DEFAULT-ENABLED?; and whether
+it owns a DATABASE? and so declares the database keys of ADR 0005."
+  (name "" :read-only t :type string)
+  (required? nil :read-only t :type boolean)
+  (default-enabled? t :read-only t :type boolean)
+  (database? nil :read-only t :type boolean))
+
+(defun service-enabled-key (name)
+  "The key that enables or disables the service NAME:
+application.service.<name>.enabled (Phase 1 plan, decision 7)."
+  (check-type name string)
+  (concatenate 'string "application.service." name ".enabled"))
+
+(defun application-integer (key minimum maximum &key (default nil default?) default-function)
+  "The declaration of KEY, owned by the application, an integer from MINIMUM
+to MAXIMUM with DEFAULT or DEFAULT-FUNCTION."
+  (if default?
+      (make-declaration key :owner "application" :type (list :integer minimum maximum)
+                            :default default :applicable? (constantly t))
+      (make-declaration key :owner "application" :type (list :integer minimum maximum)
+                            :default-function default-function :applicable? (constantly t))))
+
+(defun default-max-in-flight (lookup)
+  "The default of application.request.max-in-flight, given LOOKUP: eight
+below application.listener.max-threads and at least 1 (ADR 0015)."
+  (max 1 (- (funcall lookup "application.listener.max-threads") 8)))
+
+(defun application-declarations (services)
+  "The declarations the application owns, for a profile that compiles in
+SERVICES, a list of CONFIGURED-SERVICEs. Every one has owner
+\"application\" and always applies. They are the keys of ADR 0007 and ADR
+0015 and of the Phase 1 plan's decision 7:
+
+| Key | Type | Default |
+| application.listener.address | IP address | 0.0.0.0 |
+| application.listener.port | integer 1 to 65535 | 5000 |
+| application.listener.max-threads | integer 4 to 512 | 64 |
+| application.listener.io-timeout-seconds | integer 1 to 300 | 20 |
+| application.runtime.heap-mb | integer 256 to 16384 | 1024 |
+| application.startup.deadline-ms | integer 1000 to 600000 | 60000 |
+| application.shutdown.grace-ms | integer 1000 to 120000 | 30000 |
+| application.shutdown.request-drain-ms | integer 0 to 119000 | 20000 |
+| application.request.max-in-flight | integer 1 to 511 | max-threads minus 8, at least 1 |
+| application.worker.cancel-wait-ms | integer 1000 to 60000 | 10000 |
+| application.worker.max-free-recoveries | integer 1 to 10 | 2 |
+| application.worker.restart-max | integer 1 to 100 | 5 |
+| application.worker.restart-window-seconds | integer 60 to 86400 | 3600 |
+
+and, for each of SERVICES, the boolean key SERVICE-ENABLED-KEY of its name,
+whose default is the service's DEFAULT-ENABLED? flag."
+  (check-type services list)
+  (append
+   (list
+    (application-integer "application.listener.port" 1 65535 :default 5000)
+    (application-integer "application.listener.max-threads" 4 512 :default 64)
+    (application-integer "application.listener.io-timeout-seconds" 1 300 :default 20)
+    (application-integer "application.runtime.heap-mb" 256 16384 :default 1024)
+    (application-integer "application.startup.deadline-ms" 1000 600000 :default 60000)
+    (application-integer "application.shutdown.grace-ms" 1000 120000 :default 30000)
+    (application-integer "application.shutdown.request-drain-ms" 0 119000 :default 20000)
+    (application-integer "application.request.max-in-flight" 1 511
+                         :default-function #'default-max-in-flight)
+    (application-integer "application.worker.cancel-wait-ms" 1000 60000 :default 10000)
+    (application-integer "application.worker.max-free-recoveries" 1 10 :default 2)
+    (application-integer "application.worker.restart-max" 1 100 :default 5)
+    (application-integer "application.worker.restart-window-seconds" 60 86400 :default 3600)
+    (make-declaration "application.listener.address" :owner "application"
+                                                     :type :ip-address :default "0.0.0.0"
+                                                     :applicable? (constantly t)))
+   (mapcar (lambda (service)
+             (make-declaration (service-enabled-key (configured-service-name service))
+                               :owner "application" :type :boolean
+                               :default (if (configured-service-default-enabled? service)
+                                            :true
+                                            :false)
+                               :applicable? (constantly t)))
+           services)))
+
+(defun database-declarations (service)
+  "The four database declarations of SERVICE, a CONFIGURED-SERVICE with a
+database (ADR 0005), owned by the service and keyed under its name:
+
+| Key | Type | Default | Applies |
+| <name>.database.path | absolute pathname | none | whenever compiled in |
+| <name>.database.pool-size | integer 1 to 64 | 6 | when the service is enabled |
+| <name>.database.checkout-timeout-ms | integer 1 to 30000 | 10000 | when enabled |
+| <name>.database.readiness-timeout-ms | integer 1 to 5000 | 2000 | when enabled |
+
+The context their APPLICABLE? functions receive is an ACTIVATION. The path
+applies while the service is disabled (ADR 0009, \"Ownership and
+applicability\"); the empty list for a service without a database."
+  (check-type service configured-service)
+  (if (configured-service-database? service)
+      (let ((name (configured-service-name service)))
+        (flet ((declare-key (suffix type default applies-when-enabled?)
+                 (apply #'make-declaration (concatenate 'string name ".database." suffix)
+                        :owner name :type type
+                        :applicable? (if applies-when-enabled?
+                                         (lambda (activation) (service-enabled? activation name))
+                                         (constantly t))
+                        (if default (list :default default) '()))))
+          (list (declare-key "path" :absolute-pathname nil nil)
+                (declare-key "pool-size" '(:integer 1 64) 6 t)
+                (declare-key "checkout-timeout-ms" '(:integer 1 30000) 10000 t)
+                (declare-key "readiness-timeout-ms" '(:integer 1 5000) 2000 t))))
+      '()))
+
+(defun application-rules (services &key (stall-threshold-seconds 0) stall-threshold-name)
+  "The cross-key rules of the application's own keys, for a profile that
+compiles in SERVICES:
+
+- application.shutdown.request-drain-ms is at least 1000 below
+  application.shutdown.grace-ms; a failure names both, the drain key first
+  (ADR 0007, AC 15);
+- application.request.max-in-flight is below
+  application.listener.max-threads; a failure names both, the in-flight key
+  first;
+- application.worker.restart-window-seconds is greater than
+  application.worker.restart-max times the sum of STALL-THRESHOLD-SECONDS,
+  application.worker.cancel-wait-ms rounded up to whole seconds, and 60; a
+  failure names the window key, the restart-max key and the cancel-wait
+  key, then STALL-THRESHOLD-NAME when it is given (ADR 0007, AC 29).
+  STALL-THRESHOLD-SECONDS is the largest stall threshold any worker of an
+  enabled service declares, 0 when there is no worker;
+- for each required service, its enable key is not false; a failure names
+  that key (ADR 0002, activation rule 4)."
+  (check-type services list)
+  (check-type stall-threshold-seconds (integer 0))
+  (check-type stall-threshold-name (or null string))
+  (append
+   (list
+    (make-rule '("application.shutdown.request-drain-ms" "application.shutdown.grace-ms")
+               (lambda (drain grace) (<= drain (- grace 1000))))
+    (make-rule '("application.request.max-in-flight" "application.listener.max-threads")
+               (lambda (in-flight max-threads) (< in-flight max-threads)))
+    (make-rule '("application.worker.restart-window-seconds"
+                 "application.worker.restart-max"
+                 "application.worker.cancel-wait-ms")
+               (lambda (window restart-max cancel-wait-ms)
+                 (> window (* restart-max (+ stall-threshold-seconds
+                                             (ceiling cancel-wait-ms 1000)
+                                             60))))
+               :names (append '("application.worker.restart-window-seconds"
+                                "application.worker.restart-max"
+                                "application.worker.cancel-wait-ms")
+                              (if stall-threshold-name (list stall-threshold-name) '()))))
+   (mapcar (lambda (service)
+             (let ((key (service-enabled-key (configured-service-name service))))
+               (make-rule (list key) (lambda (enabled) (not (eq enabled :false))))))
+           (remove-if-not #'configured-service-required? services))))
+
+(defun database-rules (service)
+  "The cross-key rule of SERVICE's database keys: the readiness timeout is
+no greater than the checkout timeout; a failure names both, the readiness
+key first (ADR 0005). The empty list for a service without a database."
+  (check-type service configured-service)
+  (if (configured-service-database? service)
+      (let ((name (configured-service-name service)))
+        (list (make-rule (list (concatenate 'string name ".database.readiness-timeout-ms")
+                               (concatenate 'string name ".database.checkout-timeout-ms"))
+                         #'<=)))
+      '()))
+
+(defstruct (activation (:copier nil))
+  "The activation plan as configuration sees it (ADR 0002, \"Activation
+rules\"): the names of the services COMPILED-IN and of those ENABLED, each
+a list of strings in the profile's order."
+  (compiled-in '() :read-only t :type list)
+  (enabled '() :read-only t :type list))
+
+(defun service-enabled? (activation name)
+  "True when the service NAME is enabled in ACTIVATION."
+  (check-type activation activation)
+  (check-type name string)
+  (and (member name (activation-enabled activation) :test #'string=) t))
+
+(defun activation-context (services lookup)
+  "The ACTIVATION of SERVICES, given LOOKUP, the lookup function that
+ASSEMBLE-CONFIGURATION passes to a context function: a service is enabled
+when its enable key's value is :TRUE. A required service whose key is false
+is still listed as disabled here; the rule of APPLICATION-RULES refuses the
+configuration."
+  (check-type services list)
+  (check-type lookup function)
+  (make-activation
+   :compiled-in (mapcar #'configured-service-name services)
+   :enabled (mapcar #'configured-service-name
+                    (remove-if-not (lambda (service)
+                                     (eq :true (funcall lookup (service-enabled-key
+                                                                (configured-service-name
+                                                                 service)))))
+                                   services))))
+
+(defun assemble-application-configuration
+    (services &key reader resolver (service-declarations '()) (service-rules '())
+                (stall-threshold-seconds 0) stall-threshold-name)
+  "The effective configuration of the application and of SERVICES, a list of
+CONFIGURED-SERVICEs: APPLICATION-DECLARATIONS, the DATABASE-DECLARATIONS of
+each service, and SERVICE-DECLARATIONS, the other declarations the services
+own; APPLICATION-RULES, each service's DATABASE-RULES, and SERVICE-RULES;
+with ACTIVATION-CONTEXT as the context. READER and RESOLVER are as
+ASSEMBLE-CONFIGURATION takes them. Signals what ASSEMBLE-CONFIGURATION
+signals."
+  (check-type services list)
+  (check-type service-declarations list)
+  (check-type service-rules list)
+  (assemble-configuration
+   (append (application-declarations services)
+           (mappend #'database-declarations services)
+           service-declarations)
+   :reader reader
+   :resolver resolver
+   :rules (append (application-rules services
+                                     :stall-threshold-seconds stall-threshold-seconds
+                                     :stall-threshold-name stall-threshold-name)
+                  (mappend #'database-rules services)
+                  service-rules)
+   :context-function (lambda (lookup) (activation-context services lookup))))
