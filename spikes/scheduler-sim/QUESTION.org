@@ -1,0 +1,52 @@
+#+title: Spike 5: scheduler simulation
+
+* Question
+
+With the keys of ADR 0017, how many feeds can the Shimbun scheduler keep
+current, and do leases stay valid under a healthy worker?
+
+Also, for spike 3's held finding (MD-LIF-08): under which key ranges, and
+how often, is work still running when its lease expires?
+
+* Plan text this depends on
+
+- ADR 0017, "Operating values": the keys, the two lease rules, the tick, the
+  bounds on pass work, the capacity figures.
+- =.plans/characterization/shimbun-feed-state-model.org=: the source machine
+  (SRC rows), the fetch-work machine (FW rows), "Fetch pipeline and
+  transaction boundary", the retention-work machine (RT rows).
+- ADR 0007, "Leased work", for what an expired lease costs.
+
+* What is built
+
+A discrete-event simulation with a fake clock. No network, no database, no
+threads. One scheduler, =shimbun.fetch.max-concurrent= transport slots, a
+set of sources, and the pass work of a timer tick. Three things the plans do
+not fix are inputs:
+
+- the /workload/: how many sources, how long their fetches take, how often
+  they fail, how much retention and collection work arrives;
+- the /cost model/: how long each local transaction of a tick takes, and how
+  often one waits for the write lock;
+- whether a wake is ever lost.
+
+* What is left out on purpose
+
+- Process death, restarts, drain, process generations, free recoveries and
+  the isolation of suspect work: spike 3.
+- Subscriptions, subjects, manual fetch operations, redirects, validators,
+  article content. A source always has an enabled subscription.
+- The supervisor as a second runner of recovery.
+
+* Done when
+
+A table of capacity and of lease margin against the keys is filed, with the
+key ranges under which a healthy fetch is ever charged a failure, and the
+ranges and rates at which work is still running when its lease expires.
+
+* Run
+
+#+begin_example
+scripts/guix-env make spike NAME=scheduler-sim
+scripts/guix-env sh -c 'FILE=fetch make spike NAME=scheduler-sim'
+#+end_example
