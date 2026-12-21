@@ -11,6 +11,11 @@ The test runner behind `make test`: RUN-PACKAGE-TESTS! and TEST-COMMAND!.
 The structural checks behind `make lint` and `make verify-sealed`:
 KEYWORD-LOOP-LINES and SEAL-VIOLATIONS.
 
+The boundary checks behind `make check-boundaries` (ADR 0002, \"Enforcement
+and verification\"): the pure decisions LAYOUT-FINDINGS, DEPENDENCY-FINDINGS
+and LOAD-FINDINGS, and SYSTEM-FACTS, OBSERVE-LOAD! and BOUNDARY-COMMAND!,
+which read the facts they judge.
+
 The model and traceability lint behind `make lint` (verification plan,
 \"Layer 0\"): READ-ORG-DOCUMENT, the checks TRANSITION-ID-FINDINGS,
 MATRIX-FINDINGS, SHARED-RULE-CITATION-FINDINGS, COVERAGE-MANIFEST-FINDINGS
@@ -154,4 +159,43 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:dependency-names
    #:system-closure
    #:project-system-names
-   #:verify-sealed-command!))
+   #:verify-sealed-command!
+   ;; The boundary checks
+   #:system-fact
+   #:make-system-fact
+   #:system-fact-name
+   #:system-fact-file
+   #:system-fact-depends-on
+   #:system-fact-component-files
+   #:package-fact
+   #:make-package-fact
+   #:package-fact-name
+   #:package-fact-uses
+   #:package-fact-imports-from
+   #:package-fact-exports-from
+   #:load-observation
+   #:make-load-observation
+   #:load-observation-system
+   #:load-observation-mode
+   #:load-observation-status
+   #:load-observation-loaded-systems
+   #:load-observation-packages
+   #:load-observation-threads
+   #:load-observation-descriptors
+   #:load-observation-changed-globals
+   #:boundary-finding
+   #:make-boundary-finding
+   #:boundary-finding-rule
+   #:boundary-finding-subject
+   #:boundary-finding-detail
+   #:boundary-finding-text
+   #:system-family
+   #:layout-findings
+   #:dependency-findings
+   #:aggregation-findings
+   #:load-plan
+   #:load-findings
+   #:definition-files
+   #:system-facts
+   #:observe-load!
+   #:boundary-command!))

@@ -1,8 +1,8 @@
 (defsystem "konbini.lib.test-support"
   :description "Test support for every Konbini system: the property-test
 harness, the test runner behind `make test`, and the structural checks behind
-`make lint` and `make verify-sealed`, the model and traceability lint among
-them. Test code: no application, service or other library system depends on
+`make lint`, `make verify-sealed` and `make check-boundaries`, the model and
+traceability lint among them. Test code: no application, service or other library system depends on
 it outside a /tests or /conformance system."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "parachute" "serapeum" "trivia")
@@ -17,7 +17,9 @@ it outside a /tests or /conformance system."
                (:file "shared-rules")
                (:file "coverage-manifest")
                (:file "model-lint-command")
-               (:file "seal"))
+               (:file "seal")
+               (:file "boundary")
+               (:file "boundary-probe"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
 
 (defsystem "konbini.lib.test-support/tests"
@@ -34,6 +36,8 @@ tests that fail the build if the compiler policy stops merging tail calls."
                (:file "runner-tests")
                (:file "loop-lint-tests")
                (:file "seal-tests")
+               (:file "boundary-tests")
+               (:file "boundary-probe-tests")
                (:file "model-lint-tests")
                (:file "tail-call-tests"))
   :perform (test-op (operation component)

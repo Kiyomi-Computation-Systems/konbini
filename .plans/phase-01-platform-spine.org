@@ -119,6 +119,7 @@ The records and plans put these items in later phases:
 | Item | Phase | Source |
 |------+-------+--------|
 | Mounts and mount validation; ADR 0007 AC 2's route-mount case; ADR 0001 EV 13 to 15; ADR 0002 AC 12 | 2 | ADR 0003, follow-up 3; approach, "Phase 2" |
+| ADR 0002 "Load-side-effect checks", bullet 2: loading =/http= does not mutate a router | 2 | owner decision, 2026-12-21; failure ledger FL-BND-02 |
 | Request stages and =konbini.lib.http=; ADR 0014 transport rules; ADR 0003 request limits, including the body limit | 2 | ADR 0018, "Order of work"; decision 17a |
 | JSON, Problem, pagination and identifier conventions, including the body of the =503= | 2 | approach, "Phase 2" |
 | OpenAPI, =GET /openapi.json=, and that part of ADR 0007 AC 43 | 2 | decision 17b |
@@ -296,11 +297,20 @@ May run in parallel with WP1: the files are disjoint.
 - *Contract:*
   - ADR 0002 "Layout and naming checks", all six;
   - "Dependency-boundary checks", bullets 1, 2, 3, 6 and 7;
-  - "Load-side-effect checks", bullets 1 to 3;
+  - "Load-side-effect checks", bullet 1. Bullets 2 and 3 were assigned
+    here and moved on 2026-12-21, an owner decision: this package's check
+    sees only a changed global variable of another project package, and no
+    router or registry exists yet (failure ledger, FL-BND-02). Bullet 3 is
+    proved in WP7, with the registry. Bullet 2 is proved in Phase 2, with
+    the router;
   - "Seal checks": map each bullet to an existing check and add any that is
     missing;
   - "Test systems and aggregation": =test-op= signals failure, and a
-    service's tests run without =konbini.app=;
+    service's tests run without =konbini.app=. Every =/tests= system is in
+    =konbini.product/tests=, or the check fails. A library's tests are not
+    run a second time in a fresh process: a library may not depend on the
+    application, and the check already refuses that (owner decision,
+    2026-12-21);
   - ADR 0002 AC 1 to 7 and 10;
   - ADR 0001 EV 1 to 5;
   - ADR 0002 migration step 3: "Watch seal and dependency checks fail
@@ -393,7 +403,9 @@ May run in parallel with WP1: the files are disjoint.
   - ADR 0002: "Activation rules" 1 to 6, "Disabled-service semantics"
     without the deletion-only opening, "Instance-local registration",
     "Profile and activation checks" bullets 1 to 6, and "Load-side-effect
-    checks" bullet 4; ADR 0002 AC 9, 10 and the first sentence of AC 11;
+    checks" bullets 3 and 4: for bullet 3, a test loads the smoke profile
+    and then finds the registry of a fresh instance empty and no service
+    reachable without an instance; ADR 0002 AC 9, 10 and the first sentence of AC 11;
   - ADR 0007, "Startup and partial-failure ordering", without Koseki first
     and without reconciliation; APP-01 to APP-09 and APP-11 to APP-16
     through the coordinator;
@@ -716,7 +728,10 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
    model edit never ran the lint in CI. Recommendation: stop ignoring the files the
    lint reads: the four state models, ADR 0007 and the manifest. They are
    frozen and rarely change, so the CI cost is small.
-6. *Fixture layout (before WP3).* *Proposal.*
+6. *Fixture layout (before WP3).* Decided on 2026-12-21: yes. The two
+   systems are =konbini.service.spine-store= and
+   =konbini.service.spine-echo=, each in its own directory under
+   =apps/konbini/tests/fixtures/=. The proposal was:
    - Put the fixtures under =apps/konbini/tests/fixtures/=, with names in
      the service grammar.
    - A primary system under an owner's =tests/fixtures/= is exempt from one

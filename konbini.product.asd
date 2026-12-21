@@ -11,4 +11,7 @@
   :description "Every product test system. `make test` runs this."
   :license "BSD-3-Clause"
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"
-                                  "konbini.lib.lifecycle/tests"))))
+                                  "konbini.lib.lifecycle/tests"
+                                  "konbini.app/tests"
+                                  "konbini.service.spine-store/tests"
+                                  "konbini.service.spine-echo/tests"))))

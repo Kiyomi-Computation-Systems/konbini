@@ -777,6 +777,36 @@ four that the first suite did not catch (FL-LIF-TABLE-02).
 | Source behavior references | Verification plan, "Layer 0: model and traceability lint". |
 | Reviewer | A read-only review of the lint on 2026-12-21. It planted 514 further defects in the real documents: 430 were reported, and 84 were not (a cell holding only a dash or a no-break space counted as filled). It also showed that an ID defined in two documents passed. Both were then corrected test-first, with a check that no test names a retired ID, and each new check was broken on purpose and caught. |
 
+** FL-BND-01: a fixture service that depends on its sibling is accepted
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-21, Phase 1 work package 3. |
+| Contract IDs | ADR 0002, "Layout and naming checks", "Dependency-boundary checks" 1 to 3, "Load-side-effect checks" 1; ADR 0001, "Enforcement and verification" 1 to 5 |
+| Claimed invariant | =make check-boundaries= fails when a project system breaks a layout, naming or dependency rule, or when loading it in a fresh sealed process fails, loads the application or a sibling service, leaves a thread or a descriptor, changes a global of another project package, or makes a package outside its owner's name. |
+| Intentional defect | Each decision and each measurement of the probe made to report nothing or the wrong thing, in turn (24 defects of the decisions, 34 of the reading side, 6 more after review). |
+| Negative fixture | Literal facts in =libraries/test-support/tests/boundary-tests.lisp=; fixture systems that =boundary-probe-tests.lisp= writes into a temporary directory, because a fixture =.asd= inside the repository would be inside the source registry. |
+| Expected failure | The test of the decision or measurement fails. |
+| Observed failure command and excerpt | =scripts/guix-env make test-system SYSTEM=konbini.lib.test-support=. First failures, against the stubs: =(rules-of findings)= gave =()= where =(:sibling-service)= was expected; =(load-observation-threads observation)= gave =()= where =("probe sleeper")= was expected. Separately, eleven defects planted in the real fixtures were each reported by the command: a sibling dependency, a thread started at load, a misnamed test package, a component that escapes, a slash system in another primary's file, a service that uses the application, a fixture outside =tests/fixtures/=, a source file that loads the application, a load that signals, the application taking a fixture's file, and a second definition of a system that sorts first. |
+| Restored passing command | =scripts/guix-env make check= from an empty fasl cache: "check: ALL GATES PASSED". |
+| Source behavior references | ADR 0002, "Enforcement and verification". |
+| Reviewer | A read-only review on 2026-12-21. It ran 32 mutants, of which six survived, and about forty attempted escapes. It showed a false finding on a cold fasl cache in three runs of five: serapeum gives two of its systems the same source file, so one fasl is written twice, and ASDF then loaded the dependencies again after the snapshot. The probe now runs its step with =:force-not t=. It also showed that a system defined in two files was judged by directory order, and that the application could take a fixture's file; both are now reported. All six survivors now fail a test. It also showed that a =/tests= system left out of the product aggregate never runs and nothing says so; the check now reports one, and a test system removed from the real aggregate was reported. |
+
+** FL-BND-02: what the load checks do not see
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-21, Phase 1 work package 3. Not a planned failing test: a record of limits a review showed by running them. |
+| Contract IDs | ADR 0002, "Load-side-effect checks" 2 and 3; acceptance criterion 10 |
+| Claimed invariant | Loading a service =/http= system does not mutate a router, and loading a profile does not populate a mutable global service registry. |
+| Intentional defect | A fixture that registers itself at load in each of nine ways. |
+| Negative fixture | The reviewer's scratch tree; not kept. |
+| Expected failure | =make check-boundaries= reports each. |
+| Observed failure command and excerpt | It reported one: a =push= onto a =defvar= of another project package. It reported none of: a registry held in a closure, a symbol's property list, a hash table in a struct slot, a slot of a CLOS object, a method added to another system's generic function, a key overwritten in a hash table, a new variable in an existing package, a registry in the registering system's own package, or a third-party global such as Hunchentoot's dispatch table. A database file opened and closed again during the load is not seen either. |
+| Restored passing command | None: the limits stand. |
+| Source behavior references | ADR 0002, "Load-side-effect checks". |
+| Reviewer | The same review. The measurement is a tripwire for the commonest mistake and is not the proof of bullets 2 and 3: no router and no registry exists until the packages that build them. The owner moved the proof on 2026-12-21: bullet 3 to work package 7, bullet 2 to Phase 2. |
+
 * Model defects found after the freeze
 
 =.plans/spike-plan.org= froze the state models, the verification plan and the
