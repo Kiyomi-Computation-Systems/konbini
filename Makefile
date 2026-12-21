@@ -39,7 +39,7 @@ SYSTEM ?=
 NAME   ?=
 export SYSTEM NAME
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system lint verify-sealed check-scripts check-test-fails check check-guix check-guix-inside spike
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -106,6 +106,9 @@ verify-sealed: ## Prove SBCL starts sealed and every dependency resolves inside 
 	@sh scripts/tests/sbcl-sealed-test.sh
 	@$(LISP) --load scripts/verify-sealed.lisp </dev/null
 
+check-boundaries: ## Fail on a system that breaks a layout, dependency or load rule of ADR 0002
+	@$(LISP) --load scripts/check-boundaries.lisp </dev/null
+
 check-scripts: ## Run the tests of the shell scripts that need no SBCL
 	@sh scripts/tests/guix-env-launcher.sh
 	@sh scripts/tests/doctor-test.sh
@@ -114,7 +117,7 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 check-test-fails: ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: lint check-scripts test check-test-fails verify-sealed ## Run every gate required before a commit
+check: lint check-scripts test check-test-fails verify-sealed check-boundaries ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 check-guix: ## Test scripts/guix-env on the host, then run the checks inside the container
