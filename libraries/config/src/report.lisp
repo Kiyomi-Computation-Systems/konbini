@@ -59,7 +59,8 @@ credential in."
       (ematch (declaration-type declaration)
         ((list :integer _ _) (format nil "~D" value))
         (:boolean (ecase value (:true "true") (:false "false")))
-        ((or :string :absolute-pathname :ip-address) (fresh-value value)))))
+        ((or :string :absolute-pathname :ip-address (list* :enumeration _))
+         (fresh-value value)))))
 
 (defun %entry-row (entry)
   "The REPORT-ROW of ENTRY, a CONFIG-ENTRY."

@@ -164,3 +164,9 @@
     (setf (char (report-row-value row) 0) #\Z)
     (is string= "abc" (config-value config "a.x"))
     (is string= "abc" (report-row-value (first (effective-config-report config))))))
+
+(define-test report-shows-an-enumeration-value-as-its-text
+  (let ((rows (report-of (list (decl "a.mode" :owner "a" :type '(:enumeration "one" "two")
+                                              :default "one"))
+                         :reader (constantly '(("KONBINI_A_MODE" . "two"))))))
+    (is string= "two" (report-row-value (row-of rows "a.mode")))))

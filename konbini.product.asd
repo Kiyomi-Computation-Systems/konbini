@@ -13,6 +13,7 @@
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"
                                   "konbini.lib.lifecycle/tests"
                                   "konbini.lib.config/tests"
+                                  "konbini.lib.logging/tests"
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"
                                   "konbini.service.spine-echo/tests"))))

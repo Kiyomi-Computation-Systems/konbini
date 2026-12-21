@@ -822,6 +822,21 @@ four that the first suite did not catch (FL-LIF-TABLE-02).
 | Source behavior references | ADR 0009; ADR 0007, "Bounded shutdown" and "Workers and supervision"; ADR 0015; ADR 0005. |
 | Reviewer | A read-only review of the library on 2026-12-21, with 22 mutants. It showed that an error in a function the application supplies (a validator, a default function, a rule check, the resolver) escaped with the supplied value in its text and lost the collected problems; that the leak property never assembled a configuration, so half of it could not fail; that the report's scan missed credentialed URLs away from the start of a value and every connection string; and that a configuration shared strings with its reader. All were corrected test-first. A key now has no default applicability: a declaration must say when it applies. |
 
+** FL-LOG-01: a newline inside a log value, and a secret handle as a log value
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-21, Phase 1 work package 5. |
+| Contract IDs | AGENTS.md, "Logs"; ADR 0009, "Secret handling and inspection" and AC 15 (the log surface); ADR 0015, "Garbage collection" (the event and its threshold; the hook is work package 11) |
+| Claimed invariant | =konbini.lib.logging= turns one event into exactly one line of valid JSON: no line break of any kind can end the line early, and a field value that is not a string, an integer, a boolean or null is written as a fixed marker without its print method being run. The stream writer writes whole lines under concurrency and keeps writing after a stream error. |
+| Intentional defect | The package's named defect: the encoder path writes a handle's resolved value. Beside it, 78 defects by the builder, 45 by the reviewer and 18 after the review, one at a time. |
+| Negative fixture | Literal events in =libraries/logging/tests/=, with a stand-in handle that holds its secret in a closure and Gray streams that fail on demand. |
+| Expected failure | The test of the encoder, the event or the writer fails. |
+| Observed failure command and excerpt | =scripts/guix-env make test-system SYSTEM=konbini.lib.logging= against the stub: =encode-event= gave =""= where the one line with =\n= inside the value was expected. With the named defect planted, 7 tests failed; =THE-LINE-NEVER-HOLDS-A-SECRET=: "The test form (contains? secret line) evaluated to t". With every error swallowed in the writer, =AN-ERROR-THAT-IS-NOT-A-STREAM-ERROR-PROPAGATES-AND-FREES-THE-LOCK= failed 4 of 7. |
+| Restored passing command | =scripts/guix-env make check= from a cleared fasl cache: "check: ALL GATES PASSED". |
+| Source behavior references | AGENTS.md; ADR 0009; ADR 0015; the Phase 1 plan, decision 8. |
+| Reviewer | A read-only review on 2026-12-21, with 45 mutants, 4 of which survived. An exhaustive run over every code point and every day to the year 9999 found no fault in the encoder. The faults were in the first backend, log4cl: after one write error it printed text that is not JSON, disabled the output and dropped every later line without an error; two writers on one stream gave broken lines (reproduced: 1083 of 8000); a thread interrupted or terminated inside a line cut it in two; clearing log4cl's configuration silenced the library. The owner decided to drop log4cl and to drop, count and keep trying on a stream error. Against the project's own writer the same probes gave three lines written with one dropped line counted, and 8000 whole lines of 8000. Also corrected: the C1 controls, U+0085 among them, were written raw though line-splitting tools break on it; a log call below the minimum level did not check its fields; the tests depended on =konbini.lib.config=, which ADR 0002 does not allow a test system. Not changed: a =check-type= report names the wrong argument it was given, and =event-fields= returns the event's own list. |
+
 * Model defects found after the freeze
 
 =.plans/spike-plan.org= froze the state models, the verification plan and the

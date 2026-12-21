@@ -151,8 +151,6 @@ into the repository by `make ocicl`, and Lisp libraries come only from
   - Ironclad: HMAC-SHA-256 and `constant-time-equal` only. Do not use
     its random generator or its Argon2
   - CFFI: bindings to pinned native libraries (SQLite, `libargon2`)
-  - log4cl: logging backend, used only behind the project-owned
-    logging interface
   - Parachute: tests only
 - A library named in an accepted decision record is also approved (for
   example `cl-sqlite` in ADR 0005).

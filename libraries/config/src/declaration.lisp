@@ -47,12 +47,34 @@ hyphen."
                 (not (search "--" segment))))
          (split-on #\. key)))
 
+(defun enumeration-choices? (choices)
+  "True when CHOICES can be the choices of an :ENUMERATION type: a proper
+list of one or more strings, each non-empty, without a control character
+and without whitespace at either end, no two the same. A declaration lists
+a handful of choices."
+  (and (consp choices)
+       (alexandria:proper-list-p choices)
+       (every (lambda (choice)
+                (and (stringp choice)
+                     (plusp (length choice))
+                     (notany #'control-character? choice)
+                     (not (whitespace? (char choice 0)))
+                     (not (whitespace? (char choice (1- (length choice)))))))
+              choices)
+       (= (length choices) (length (remove-duplicates choices :test #'string=)))))
+
+(defun fresh-type (type)
+  "TYPE, which satisfies VALID-TYPE?, sharing no list and no string with the
+caller."
+  (if (consp type) (mapcar #'fresh-value type) type))
+
 (defun valid-type? (type)
   "True when TYPE is a type that PARSE-CONFIG-VALUE takes."
   (ematch type
     ((list :integer (and minimum (type integer)) (and maximum (type integer)))
      (<= minimum maximum))
     ((or :boolean :string :absolute-pathname :ip-address :secret-reference) t)
+    ((list* :enumeration choices) (enumeration-choices? choices))
     (_ nil)))
 
 (defun value-conforms-to-type? (type value)
@@ -64,7 +86,9 @@ for the textual types. TYPE must satisfy VALID-TYPE?."
     (:boolean (and (member value '(:true :false)) t))
     ((or :string :absolute-pathname :ip-address)
      (and (stringp value) (parse-config-value type value) t))
-    (:secret-reference (typep value 'secret-reference))))
+    (:secret-reference (typep value 'secret-reference))
+    ((list* :enumeration choices)
+     (and (stringp value) (find value choices :test #'string=) t))))
 
 (defun make-declaration (key &key owner type validator (default nil default?)
                                default-function (sensitivity :public sensitivity?) applicable?)
@@ -122,7 +146,7 @@ break any of this: :MISSING-APPLICABLE when APPLICABLE? is not given, and
         (unless (value-conforms-to-type? type default) (refuse :default-out-of-type))
         (when (and validator (not (funcall validator default)))
           (refuse :default-fails-validator)))
-      (%make-declaration :key key :owner owner :type (if (consp type) (copy-list type) type)
+      (%make-declaration :key key :owner owner :type (fresh-type type)
                          :validator validator
                          :default (fresh-value default) :default? (and default? t)
                          :default-function default-function

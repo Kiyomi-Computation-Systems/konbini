@@ -213,7 +213,7 @@ reach early:
 | Reserved paths | ADR 0003, "API and operational planes" | none |
 | Verification method | =state-machine-verification.org= | Acceptance: decision 2; deferred choices: decision 4 |
 | OS random source for the process generation | ADR 0015, "Randomness and encoding"; ADR 0007, "Process generation" | Home: decision 11 |
-| Libraries | =ocicl.csv=: Clack, Hunchentoot, cl-sqlite, CFFI, log4cl, Jzon, Parachute, Alexandria, Serapeum, Trivia, cl-transducers | Test HTTP client: decision 15 |
+| Libraries | =ocicl.csv=: Clack, Hunchentoot, cl-sqlite, CFFI, Jzon, Parachute, Alexandria, Serapeum, Trivia, cl-transducers | Test HTTP client: decision 15 |
 | Evidence for listener, signals and image | Spike 1, =spikes/platform-facts/RESULT.org= | none |
 
 * Work packages
@@ -350,7 +350,7 @@ May run in parallel with WP1: the files are disjoint.
 Left for later packages by this one (2026-12-21):
 
 - WP5: the library has no enumeration type. A log-level key needs one, or a
-  string with a validator.
+  string with a validator. (Done in WP5: the type =(:enumeration ...)=.)
 - WP6 and WP7: an =:absolute-pathname= value may hold =*=, =?=, =[= or a
   backslash, which =pathname= reads specially. Turn the text into a
   pathname with =sb-ext:parse-native-namestring=.
@@ -367,11 +367,24 @@ Left for later packages by this one (2026-12-21):
 - WP9: a rule is fixed before the activation is known and is skipped when a
   key of it does not apply, so the restart-window rule takes the largest
   stall threshold as a number from the application.
+- From WP5, for WP7, WP9, WP10 and WP11:
+  - make one stream writer on standard output when the process starts,
+    never at build time, and share it; two writers on one stream interleave;
+  - never log from an interrupt or signal handler, and never terminate a
+    thread that may be writing a line: a run cut one line in two each way.
+    The signal handler should hand the event to an ordinary thread;
+  - WP7 turns =application.log.level= into a level with =parse-level= and
+    checks that the key's four choices are the library's four level names;
+  - WP11 exposes the writer's count of dropped lines with the internal
+    observations, and wires =gc-event= to the collector hook;
+  - the HTTP libraries can load log4cl only under a debug feature that the
+    build does not set. If one ever does, its root logger prints text that
+    is not JSON to the terminal.
 
 ** WP5. Structured logging
 
 - *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the
-  project-owned interface over log4cl (AGENTS.md).
+  project-owned logging interface. It does not use log4cl (decision 8).
 - *Contract:*
   - AGENTS.md "Logs": JSON, one event per line, standard output or error,
     no files;
@@ -772,12 +785,29 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
      to the profile's default-enabled flag. =false= on a required service
      fails boot. ADR 0002, "Activation rules", step 2 names no key.
    - Recommendation: yes to both.
-8. *Logging details (before WP5).* *Proposal.*
-   - Every event has =time= (UTC, RFC 3339), =level=, =event= (a stable
-     code) and a flat object of safe fields.
+8. *Logging details (before WP5).* Decided on 2026-12-21:
+   - Every event has =time= (UTC, RFC 3339, with milliseconds), =level=,
+     =event= (a stable code) and its fields beside them at the top level of
+     the object, not under a key of their own. A field named =time=, =level=
+     or =event= is refused. A field value is a string, an integer, a boolean
+     or null; any other object is written as a fixed marker and never
+     printed.
    - The GC event (ADR 0015, "Garbage collection") fires above a fixed
      100 ms, with no key.
-   - Recommendation: yes. The records fix neither.
+   - A key the proposal did not have: =application.log.level=, one of
+     =debug=, =info=, =warn= and =error=, default =info=. No record names a
+     logging key; ADR 0009 gives logging to the application.
+   - The library writes each finished line itself and does not use log4cl,
+     which AGENTS.md named as the backend until this decision. The first
+     build wrote through log4cl, and runs showed three faults: after one
+     write error it printed text that is not JSON, disabled the output for
+     good and dropped every later line without an error; two writers on one
+     stream gave 1083 broken lines in 8000; and clearing log4cl's global
+     configuration silenced the library. log4cl is removed from AGENTS.md
+     and =ocicl.csv=.
+   - A write that fails with a stream error does not reach the caller: the
+     line is dropped, a count of dropped lines goes up, and the next line is
+     tried afresh. A broken log pipe must not stop requests or workers.
 9. *SQLite runtime pin (before WP6 runs in CI).* ADR 0015 lines 455 to 457
    leave the source open. Recommendation:
    - build the Guix container's version, 3.53.1, from the checksummed

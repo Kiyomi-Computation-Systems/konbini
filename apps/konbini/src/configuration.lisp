@@ -40,11 +40,12 @@ below application.listener.max-threads and at least 1 (ADR 0015)."
   "The declarations the application owns, for a profile that compiles in
 SERVICES, a list of CONFIGURED-SERVICEs. Every one has owner
 \"application\" and always applies. They are the keys of ADR 0007 and ADR
-0015 and of the Phase 1 plan's decision 7:
+0015 and of the Phase 1 plan's decisions 7 and 8:
 
 | Key | Type | Default |
 | application.listener.address | IP address | 0.0.0.0 |
 | application.listener.port | integer 1 to 65535 | 5000 |
+| application.log.level | debug, info, warn or error | info |
 | application.listener.max-threads | integer 4 to 512 | 64 |
 | application.listener.io-timeout-seconds | integer 1 to 300 | 20 |
 | application.runtime.heap-mb | integer 256 to 16384 | 1024 |
@@ -75,6 +76,10 @@ whose default is the service's DEFAULT-ENABLED? flag."
     (application-integer "application.worker.max-free-recoveries" 1 10 :default 2)
     (application-integer "application.worker.restart-max" 1 100 :default 5)
     (application-integer "application.worker.restart-window-seconds" 60 86400 :default 3600)
+    (make-declaration "application.log.level" :owner "application"
+                                              :type '(:enumeration "debug" "info" "warn" "error")
+                                              :default "info"
+                                              :applicable? (constantly t))
     (make-declaration "application.listener.address" :owner "application"
                                                      :type :ip-address :default "0.0.0.0"
                                                      :applicable? (constantly t)))

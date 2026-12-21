@@ -156,7 +156,9 @@ TYPE is one of:
   one to four hex digits, at most one :: standing for one or more zero
   groups, no embedded IPv4, no zone); the value is the text;
 - :SECRET-REFERENCE: a well-formed secret reference; the value is the
-  SECRET-REFERENCE that PARSE-SECRET-REFERENCE returns."
+  SECRET-REFERENCE that PARSE-SECRET-REFERENCE returns;
+- (:ENUMERATION CHOICE...): exactly one of the listed strings, compared
+  with case; the value is the text."
   (check-type text string)
   (ematch type
     ((list :integer minimum maximum) (parse-integer-text text minimum maximum))
@@ -173,7 +175,10 @@ TYPE is one of:
                      (values (copy-seq text) t)
                      (values nil nil)))
     (:secret-reference (let ((reference (parse-secret-reference text)))
-                         (if reference (values reference t) (values nil nil))))))
+                         (if reference (values reference t) (values nil nil))))
+    ((list* :enumeration choices) (if (find text choices :test #'string=)
+                                      (values (copy-seq text) t)
+                                      (values nil nil)))))
 
 (defstruct (secret-reference (:copier nil) (:constructor %make-secret-reference))
   "A parsed secret reference (ADR 0009): its SCHEME, :ENV or :FILE, and its

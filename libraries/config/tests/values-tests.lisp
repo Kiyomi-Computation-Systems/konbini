@@ -252,3 +252,22 @@ give :APPLICABLE?."
     (setf (char first-copy 0) #\Z)
     (is string= "abcdef" (reveal-secret handle))
     (false (eq (reveal-secret handle) (reveal-secret handle)))))
+
+;;; enumerations
+
+(defparameter +test-enumeration+ '(:enumeration "debug" "info" "warn"))
+
+(define-test an-enumeration-takes-exactly-its-listed-texts
+  (dolist (text '("debug" "info" "warn"))
+    (is equal (list text t)
+        (multiple-value-list (parse-config-value +test-enumeration+ text))))
+  (dolist (text '("" "INFO" "Info" " info" "info " "inf" "infos" "error" "debug,info"))
+    (is equal '(nil nil)
+        (multiple-value-list (parse-config-value +test-enumeration+ text)))))
+
+(define-test an-enumeration-value-is-a-fresh-string
+  (let* ((type (list :enumeration (copy-seq "debug") (copy-seq "info")))
+         (text (copy-seq "info"))
+         (value (parse-config-value type text)))
+    (false (eq value text))
+    (false (eq value (third type)))))

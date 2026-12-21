@@ -75,6 +75,7 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
     "application.listener.io-timeout-seconds"
     "application.listener.max-threads"
     "application.listener.port"
+    "application.log.level"
     "application.request.max-in-flight"
     "application.runtime.heap-mb"
     "application.shutdown.grace-ms"
@@ -120,6 +121,7 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
                 ("application.listener.io-timeout-seconds" . 20)
                 ("application.listener.max-threads" . 64)
                 ("application.listener.port" . 5000)
+                ("application.log.level" . "info")
                 ("application.request.max-in-flight" . 56)
                 ("application.runtime.heap-mb" . 1024)
                 ("application.service.spine-echo.enabled" . :true)
@@ -203,6 +205,16 @@ is malformed or anything else."
   (dolist (bad '("" " 5000" "5000 " "+5000" "05000" "5e3" "five"))
     (is equal '((:malformed "application.listener.port"))
         (problems-with (cons "KONBINI_APPLICATION_LISTENER_PORT" bad)))))
+
+;; The four names are those of konbini.lib.logging:level-name; work package 7,
+;; which gives the application its sink, checks the two lists against each other.
+(define-test the-log-level-is-one-of-four-names
+  (dolist (level '("debug" "info" "warn" "error"))
+    (is string= level (value-with "application.log.level"
+                                  (cons "KONBINI_APPLICATION_LOG_LEVEL" level))))
+  (dolist (bad '("" "INFO" "warning" "trace" "info " "0"))
+    (is equal '((:malformed "application.log.level"))
+        (problems-with (cons "KONBINI_APPLICATION_LOG_LEVEL" bad)))))
 
 (define-test the-listener-address-is-an-ip-address
   (is string= "::1" (value-with "application.listener.address"
@@ -464,7 +476,7 @@ WINDOW and the cancel wait CANCEL-WAIT-MS, and ARGUMENTS for the assembly."
 (define-test the-application-slice-holds-only-application-keys
   (let ((slice (config-slice (config-of (list (echo) (store)) :reader (with-store))
                              "application")))
-    (is equal 15 (length slice))
+    (is equal 16 (length slice))
     (true (every (lambda (pair) (eql 0 (search "application." (car pair)))) slice))))
 
 (define-test an-unknown-owner-has-an-empty-slice
