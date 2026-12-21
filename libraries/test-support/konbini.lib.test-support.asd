@@ -1,8 +1,9 @@
 (defsystem "konbini.lib.test-support"
   :description "Test support for every Konbini system: the property-test
 harness, the test runner behind `make test`, and the structural checks behind
-`make lint` and `make verify-sealed`. Test code: no application, service or
-other library system depends on it outside a /tests or /conformance system."
+`make lint` and `make verify-sealed`, the model and traceability lint among
+them. Test code: no application, service or other library system depends on
+it outside a /tests or /conformance system."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "parachute" "serapeum" "trivia")
   :pathname "src/"
@@ -11,6 +12,11 @@ other library system depends on it outside a /tests or /conformance system."
                (:file "property")
                (:file "runner")
                (:file "loop-lint")
+               (:file "org-reader")
+               (:file "model-lint")
+               (:file "shared-rules")
+               (:file "coverage-manifest")
+               (:file "model-lint-command")
                (:file "seal"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
 
@@ -28,6 +34,7 @@ tests that fail the build if the compiler policy stops merging tail calls."
                (:file "runner-tests")
                (:file "loop-lint-tests")
                (:file "seal-tests")
+               (:file "model-lint-tests")
                (:file "tail-call-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

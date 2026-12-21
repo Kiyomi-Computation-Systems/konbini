@@ -710,8 +710,10 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
 
 ** Can wait until a named package
 
-5. *Lint and CI filter (before WP2).* CI ignores =**/*.org=, so a model edit
-   never runs the lint in CI. Recommendation: stop ignoring the files the
+5. *Lint and CI filter (before WP2).* Decided on 2026-12-21: yes, and the
+   list also takes the verification plan, ADR 0018 and
+   =.plans/verification/=, which the lint and its tests read as well. CI ignored =**/*.org=, so a
+   model edit never ran the lint in CI. Recommendation: stop ignoring the files the
    lint reads: the four state models, ADR 0007 and the manifest. They are
    frozen and rarely change, so the CI cost is small.
 6. *Fixture layout (before WP3).* *Proposal.*

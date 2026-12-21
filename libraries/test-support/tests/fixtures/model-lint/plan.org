@@ -1,0 +1,17 @@
+#+title: Model lint fixture: the verification plan's table of shared rules
+
+* Layer 0: model and traceability lint
+
+** Shared rules in the state models
+
+The rule keys, the citation strings and the marker terms, as the
+verification plan gives them on 2026-12-21:
+
+| Rule key | Shared rule | Owning record | Citation the model must give | Marker terms |
+|----------+-------------+---------------+------------------------------+--------------|
+| =lease-handling= | Claim, the lease holder's valid-token check, retry and the attempt limit, free and charged expiry recovery, giving the attempt back, drain release, the claim gate, and the four worker completion names | ADR 0007 "Process generation", "Leased work", and "Drain and leased work"; ADR 0018 "=konbini.lib.leases=" | =ADR 0007= and =konbini.lib.leases= | =stale-lease=, =process-recoveries= |
+| =deletion-fence= | No write for a subject that has a receipt; where the fence is checked | ADR 0012 "Participant purge, receipt, and fence"; ADR 0018 "=konbini.lib.deletion=" | =ADR 0012= and =konbini.lib.deletion= | =subject-deleted= |
+| =participant-port= | The purge, its replay, its failure answers, who decides each answer, and the two listings | ADR 0012 "Participants" and "Participant purge, receipt, and fence"; ADR 0002 "Deletion participants" | =ADR 0012= and =ADR 0002= | =already-purged=, =acknowledged-no-data= |
+| =idempotency-cleanup= | The record and its scope, the replay gate, the window and its boundary, where the record is written, and removal after the window | ADR 0003 "Idempotency and retries"; ADR 0018 "=konbini.lib.idempotency=" | =ADR 0003= and =konbini.lib.idempotency= | =idempotency-key-reused= |
+| =stage-order= | The order of the stages of a request, before and inside the transaction, and the shared outcome mapping | ADR 0018 "Request stages in =konbini.lib.http=" | =ADR 0018= and =konbini.lib.http= | =validation-failed=, =revision-precondition-failed= |
+| =fetch-safety= | Safety rules for fetching a URL that a user supplied | ADR 0018 "=konbini.lib.fetch=" | =ADR 0018= and =konbini.lib.fetch= | the word =redirect=, in any letter case |

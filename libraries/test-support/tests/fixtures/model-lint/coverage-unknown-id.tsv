@@ -1,0 +1,8 @@
+model	model_revision	transition_id	positive_test	guard_tests	repository_test	race_test	recovery_test	mutation_id	formal_action	status
+akaibu	2026-12-21	LMP-01	lamp-switches-on	lamp-switch-on-guards	not-applicable: the lamp has no durable state	not-applicable: the lamp has no race	not-applicable: nothing to recover	FL-LMP-01		complete
+akaibu	2026-12-21	LMP-02								planned
+akaibu	2026-12-21	LMP-03								retired
+akaibu	2026-12-21	LMP-04	lamp-breaks							planned
+akaibu	2026-12-21	BLB-01								planned
+akaibu	2026-12-21	BLB-02								planned
+akaibu	2026-12-21	LMP-09								planned

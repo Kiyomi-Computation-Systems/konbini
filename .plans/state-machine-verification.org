@@ -315,6 +315,12 @@ Tenki cache, breaker, and admission transitions have no repository test
 because they have no durable state. =planned= is valid while a slice is pending; no transition in
 an accepted implementation slice may remain merely planned.
 
+A row whose slice is finished has status =complete=. The lint requires the
+evidence cells of a =complete= row: its positive test, and each other cell
+filled or marked =not-applicable= with a reason. It requires nothing of a
+=planned= row, so a row that names tests may stay =planned= while later
+slices still owe evidence for it.
+
 A retired ID keeps one row with status =retired= and no evidence, so that the
 lint can refuse its reuse. Today the retired IDs are SES-08 in the Koseki
 model and MO-05 in the Shimbun model. Both are marked "withdrawn" in their
@@ -364,6 +370,17 @@ kept. Whether the guards of a machine are complete and disjoint is for the
 reference model of layers 1 and 2, which must answer every command in every
 state. The lint is built in Phase 1.
 
+Three points were settled when the lint was built, on 2026-12-21. A cell
+that holds only whitespace or only dashes is empty. A table whose first
+header cell is =ID= is a transition table, and each of its rows must begin
+with an ID. And three checks of the list above are not built, because no
+record yet says what they read: a race row or cross-machine invariant with
+no assigned proof (nothing records the assignment); a test that names no
+model revision (no form for naming one, and none for the manifest's
+=model_revision=, is defined); and a transition of an accepted slice that
+is still =planned= (nothing records which slices are accepted). Each is
+decided with the first work package whose tests need it.
+
 The lint has its own negative tests, each watched failing: a fixture machine
 with one empty cell, one with a row ID that stands in no cell, one with a
 terminal state that is not a row of its matrix, and one with no "Terminal
@@ -392,7 +409,9 @@ ADR 0018 ("Changes to the plans") lists six rules that the state models
 cite and do not restate. The lint rule is named =shared-rule-citation=. It
 reads the four state-model files, this file, and the checked-in copy of
 ADR 0018's table "Which service runs which group" that =make lint= also
-reads (ADR 0002, "Conformance checks"). It does not parse an ADR. It uses
+reads (ADR 0002, "Conformance checks"). The copy is
+=.plans/verification/conformance-groups.tsv=, and a test fails when it
+differs from the table. It does not parse an ADR. It uses
 these fixed keys:
 
 | Rule key | Shared rule | Owning record | Citation the model must give | Marker terms |

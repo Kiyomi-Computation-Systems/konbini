@@ -9,19 +9,35 @@ name: CI
 
 # A push to a branch with an open pull request would otherwise run twice.
 # CI is not free here: a change to documents or to a spike's recorded output
-# alone does not start it. Nothing `make check` runs reads those files.
+# alone does not start it. The exceptions are the documents that `make check`
+# reads: the model lint reads the four state models, the lifecycle tables of
+# ADR 0007, the verification plan and the files under .plans/verification,
+# and a test compares one of those files with a table of ADR 0018. A later
+# pattern overrides an earlier one, so those are listed last.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.org'
-      - '**/*.md'
-      - 'spikes/*/out/**'
+    paths:
+      - '**'
+      - '!**/*.org'
+      - '!**/*.md'
+      - '!spikes/*/out/**'
+      - '.plans/characterization/*-state-model.org'
+      - '.plans/decisions/0007-*.org'
+      - '.plans/decisions/0018-*.org'
+      - '.plans/state-machine-verification.org'
+      - '.plans/verification/**'
   pull_request:
-    paths-ignore:
-      - '**/*.org'
-      - '**/*.md'
-      - 'spikes/*/out/**'
+    paths:
+      - '**'
+      - '!**/*.org'
+      - '!**/*.md'
+      - '!spikes/*/out/**'
+      - '.plans/characterization/*-state-model.org'
+      - '.plans/decisions/0007-*.org'
+      - '.plans/decisions/0018-*.org'
+      - '.plans/state-machine-verification.org'
+      - '.plans/verification/**'
 
 permissions:
   contents: read

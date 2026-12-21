@@ -10,4 +10,5 @@
 (defsystem "konbini.product/tests"
   :description "Every product test system. `make test` runs this."
   :license "BSD-3-Clause"
-  :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
+  :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"
+                                  "konbini.lib.lifecycle/tests"))))

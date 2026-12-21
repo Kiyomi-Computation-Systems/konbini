@@ -1,0 +1,81 @@
+#+title: Model lint fixture: no for stage-order, and its marker term in the model
+#+date: 2026-12-21
+
+* Status
+
+A fixture of konbini.lib.test-support, read by tests/model-lint-tests.lisp.
+It passes every check of the model lint. Each negative fixture beside it is
+this text with one defect.
+
+* Shared rules
+
+| Rule | Owning record | Used | Service-specific part |
+|------+---------------+------+-----------------------|
+| =lease-handling= | ADR 0007 ("Leased work"); =konbini.lib.leases= | yes | "Lamp transition table": a lit lamp holds a lease |
+| =deletion-fence= | ADR 0012 ("Participant purge, receipt, and fence"); =konbini.lib.deletion= | yes | "Lamp machine" |
+| =participant-port= | ADR 0012 ("Participants"); ADR 0002 ("Deletion participants") | yes | "Bulb machine": the purge removes the bulb |
+| =idempotency-cleanup= | ADR 0003 ("Idempotency and retries"); =konbini.lib.idempotency= | yes | "Lamp transition table" and "LMP-01: switch on" |
+| =stage-order= | ADR 0018; =konbini.lib.http= | no | the lamp takes no request |
+| =fetch-safety= | ADR 0018 ("=konbini.lib.fetch="); =konbini.lib.fetch= | no | the lamp fetches nothing and follows no redirect |
+
+* Lamp machine
+
+The states of the lamp. A state table before any transition table is not a
+matrix, so its empty cell is no finding:
+
+| State | Meaning |
+|-------+---------|
+| off | dark |
+| on | lit |
+| broken | |
+
+** Lamp transition table
+
+| ID | Event | Source | Target |
+|----+-------+--------+--------|
+| LMP-01 | switch on | off | on |
+| LMP-02 | switch off | on | off |
+| LMP-03 | withdrawn (was: dim) | none | none |
+| LMP-04 | break | off, on | broken |
+
+*** LMP-01: switch on
+
+A rule heading cites LMP-01 and defines nothing. A bad switch gets =validation-failed=.
+
+** State and event matrix
+
+| State | switch on | switch off | break |
+|-------+-----------+------------+-------|
+| =off= | LMP-01 | =already-off= | LMP-04 |
+| =on= | =already-on= | LMP-02 | LMP-04, and BLB-02 for its bulb |
+| =broken= | cannot occur: broken | cannot occur: broken | cannot occur: already broken |
+
+Terminal states: =broken=. A broken lamp stays broken.
+
+#+begin_example
+| ID | Event |
+| LMP-01 | an example block holds no table |
+#+end_example
+
+* Bulb machine
+
+| ID | Event | Source | Target |
+|----+-------+--------+--------|
+| BLB-01 | fit | loose | fitted |
+| BLB-02 | drop | fitted | loose |
+
+** State and event matrix
+
+| State | fit | drop |
+|-------+-----+------|
+| loose | BLB-01 | cannot occur: not fitted |
+| fitted | cannot occur: already fitted | the lamp's break |
+
+Terminal states: none.
+
+* Traceability
+
+| Model area | Transitions |
+|------------+-------------|
+| lamp | LMP-01, LMP-02, LMP-04 |
+| bulb | BLB-01, BLB-02 |

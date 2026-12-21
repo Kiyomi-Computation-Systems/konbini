@@ -1,0 +1,275 @@
+model	model_revision	transition_id	positive_test	guard_tests	repository_test	race_test	recovery_test	mutation_id	formal_action	status
+koseki	2026-12-21	KAC-01								planned
+koseki	2026-12-21	KAC-02								planned
+koseki	2026-12-21	KAC-03								planned
+koseki	2026-12-21	KAC-04								planned
+koseki	2026-12-21	KAC-05								planned
+koseki	2026-12-21	KAC-06								planned
+koseki	2026-12-21	KAC-07								planned
+koseki	2026-12-21	KAC-08								planned
+koseki	2026-12-21	KAC-09								planned
+koseki	2026-12-21	KAC-10								planned
+koseki	2026-12-21	KAC-11								planned
+koseki	2026-12-21	KAC-12								planned
+koseki	2026-12-21	PWD-01								planned
+koseki	2026-12-21	PWD-02								planned
+koseki	2026-12-21	PWD-03								planned
+koseki	2026-12-21	PWD-04								planned
+koseki	2026-12-21	PWD-05								planned
+koseki	2026-12-21	PWD-06								planned
+koseki	2026-12-21	PWD-07								planned
+koseki	2026-12-21	PST-01								planned
+koseki	2026-12-21	PST-02								planned
+koseki	2026-12-21	PST-03								planned
+koseki	2026-12-21	PST-04								planned
+koseki	2026-12-21	PST-05								planned
+koseki	2026-12-21	PST-06								planned
+koseki	2026-12-21	SES-01								planned
+koseki	2026-12-21	SES-02								planned
+koseki	2026-12-21	SES-03								planned
+koseki	2026-12-21	SES-04								planned
+koseki	2026-12-21	SES-05								planned
+koseki	2026-12-21	SES-06								planned
+koseki	2026-12-21	SES-07								planned
+koseki	2026-12-21	SES-08								retired
+koseki	2026-12-21	SES-09								planned
+koseki	2026-12-21	SES-10								planned
+koseki	2026-12-21	TOK-01								planned
+koseki	2026-12-21	TOK-02								planned
+koseki	2026-12-21	TOK-03								planned
+koseki	2026-12-21	TOK-04								planned
+koseki	2026-12-21	TOK-05								planned
+koseki	2026-12-21	TOK-06								planned
+koseki	2026-12-21	TOK-07								planned
+koseki	2026-12-21	TOK-08								planned
+koseki	2026-12-21	TOK-09								planned
+koseki	2026-12-21	TOK-10								planned
+koseki	2026-12-21	KEY-01								planned
+koseki	2026-12-21	KEY-02								planned
+koseki	2026-12-21	KEY-03								planned
+koseki	2026-12-21	KEY-04								planned
+koseki	2026-12-21	DEL-01								planned
+koseki	2026-12-21	DEL-02								planned
+koseki	2026-12-21	DEL-03								planned
+koseki	2026-12-21	DEL-04								planned
+koseki	2026-12-21	DEL-05								planned
+koseki	2026-12-21	DEL-06								planned
+koseki	2026-12-21	DEL-07								planned
+koseki	2026-12-21	DEL-08								planned
+koseki	2026-12-21	DEL-09								planned
+koseki	2026-12-21	DEL-10								planned
+koseki	2026-12-21	REC-01								planned
+koseki	2026-12-21	REC-02								planned
+koseki	2026-12-21	REC-03								planned
+koseki	2026-12-21	REC-04								planned
+koseki	2026-12-21	REC-05								planned
+koseki	2026-12-21	AUD-01								planned
+koseki	2026-12-21	AUD-02								planned
+koseki	2026-12-21	IDM-01								planned
+koseki	2026-12-21	IDM-02								planned
+akaibu	2026-12-21	BM-01								planned
+akaibu	2026-12-21	BM-02								planned
+akaibu	2026-12-21	BM-03								planned
+akaibu	2026-12-21	BM-04								planned
+akaibu	2026-12-21	BM-05								planned
+akaibu	2026-12-21	BM-06								planned
+akaibu	2026-12-21	BM-07								planned
+akaibu	2026-12-21	BM-08								planned
+akaibu	2026-12-21	BM-09								planned
+akaibu	2026-12-21	BM-10								planned
+akaibu	2026-12-21	BM-11								planned
+akaibu	2026-12-21	MR-01								planned
+akaibu	2026-12-21	MR-02								planned
+akaibu	2026-12-21	MR-03								planned
+akaibu	2026-12-21	MR-04								planned
+akaibu	2026-12-21	MR-05								planned
+akaibu	2026-12-21	MR-06								planned
+akaibu	2026-12-21	MR-07								planned
+akaibu	2026-12-21	MR-08								planned
+akaibu	2026-12-21	MR-09								planned
+akaibu	2026-12-21	MR-10								planned
+akaibu	2026-12-21	MR-11								planned
+akaibu	2026-12-21	MR-12								planned
+akaibu	2026-12-21	IR-01								planned
+akaibu	2026-12-21	SP-01								planned
+akaibu	2026-12-21	SP-02								planned
+akaibu	2026-12-21	SP-03								planned
+akaibu	2026-12-21	SP-04								planned
+shimbun	2026-12-21	SUB-01								planned
+shimbun	2026-12-21	SUB-02								planned
+shimbun	2026-12-21	SUB-03								planned
+shimbun	2026-12-21	SUB-04								planned
+shimbun	2026-12-21	SUB-05								planned
+shimbun	2026-12-21	SUB-06								planned
+shimbun	2026-12-21	SUB-07								planned
+shimbun	2026-12-21	SUB-08								planned
+shimbun	2026-12-21	SUB-09								planned
+shimbun	2026-12-21	SUB-10								planned
+shimbun	2026-12-21	SUB-11								planned
+shimbun	2026-12-21	SRC-01								planned
+shimbun	2026-12-21	SRC-02								planned
+shimbun	2026-12-21	SRC-03								planned
+shimbun	2026-12-21	SRC-04								planned
+shimbun	2026-12-21	SRC-05								planned
+shimbun	2026-12-21	SRC-06								planned
+shimbun	2026-12-21	SRC-07								planned
+shimbun	2026-12-21	SRC-08								planned
+shimbun	2026-12-21	SRC-09								planned
+shimbun	2026-12-21	SRC-10								planned
+shimbun	2026-12-21	SRC-11								planned
+shimbun	2026-12-21	SRC-12								planned
+shimbun	2026-12-21	SRC-13								planned
+shimbun	2026-12-21	SRC-14								planned
+shimbun	2026-12-21	FW-01								planned
+shimbun	2026-12-21	FW-02								planned
+shimbun	2026-12-21	FW-03								planned
+shimbun	2026-12-21	FW-04								planned
+shimbun	2026-12-21	FW-05								planned
+shimbun	2026-12-21	FW-06								planned
+shimbun	2026-12-21	FW-07								planned
+shimbun	2026-12-21	FW-08								planned
+shimbun	2026-12-21	FW-09								planned
+shimbun	2026-12-21	FW-10								planned
+shimbun	2026-12-21	FW-11								planned
+shimbun	2026-12-21	FW-12								planned
+shimbun	2026-12-21	FW-13								planned
+shimbun	2026-12-21	MO-01								planned
+shimbun	2026-12-21	MO-02								planned
+shimbun	2026-12-21	MO-03								planned
+shimbun	2026-12-21	MO-04								planned
+shimbun	2026-12-21	MO-05								retired
+shimbun	2026-12-21	MO-06								planned
+shimbun	2026-12-21	MO-07								planned
+shimbun	2026-12-21	MO-08								planned
+shimbun	2026-12-21	ART-01								planned
+shimbun	2026-12-21	ART-02								planned
+shimbun	2026-12-21	ART-03								planned
+shimbun	2026-12-21	ART-04								planned
+shimbun	2026-12-21	ART-05								planned
+shimbun	2026-12-21	ART-06								planned
+shimbun	2026-12-21	ART-07								planned
+shimbun	2026-12-21	ART-08								planned
+shimbun	2026-12-21	ART-09								planned
+shimbun	2026-12-21	ART-10								planned
+shimbun	2026-12-21	ART-11								planned
+shimbun	2026-12-21	ART-12								planned
+shimbun	2026-12-21	RT-01								planned
+shimbun	2026-12-21	RT-02								planned
+shimbun	2026-12-21	RT-03								planned
+shimbun	2026-12-21	RT-04								planned
+shimbun	2026-12-21	RT-05								planned
+shimbun	2026-12-21	RT-06								planned
+shimbun	2026-12-21	RT-07								planned
+shimbun	2026-12-21	RT-08								planned
+shimbun	2026-12-21	RT-09								planned
+shimbun	2026-12-21	RT-10								planned
+shimbun	2026-12-21	RT-11								planned
+shimbun	2026-12-21	RT-12								planned
+shimbun	2026-12-21	RT-13								planned
+shimbun	2026-12-21	RT-14								planned
+shimbun	2026-12-21	RT-15								planned
+shimbun	2026-12-21	RT-16								planned
+shimbun	2026-12-21	RT-17								planned
+shimbun	2026-12-21	RR-01								planned
+shimbun	2026-12-21	RR-02								planned
+shimbun	2026-12-21	RR-03								planned
+shimbun	2026-12-21	RR-04								planned
+shimbun	2026-12-21	RR-05								planned
+shimbun	2026-12-21	RR-06								planned
+shimbun	2026-12-21	SD-01								planned
+shimbun	2026-12-21	SD-02								planned
+shimbun	2026-12-21	SD-04								planned
+shimbun	2026-12-21	SD-03								planned
+shimbun	2026-12-21	SD-05								planned
+tenki	2026-12-21	LOC-01								planned
+tenki	2026-12-21	LOC-02								planned
+tenki	2026-12-21	LOC-03								planned
+tenki	2026-12-21	LOC-04								planned
+tenki	2026-12-21	LOC-05								planned
+tenki	2026-12-21	LOC-06								planned
+tenki	2026-12-21	LOC-07								planned
+tenki	2026-12-21	LOC-08								planned
+tenki	2026-12-21	LOC-09								planned
+tenki	2026-12-21	LOC-10								planned
+tenki	2026-12-21	LOC-11								planned
+tenki	2026-12-21	PREF-01								planned
+tenki	2026-12-21	PREF-02								planned
+tenki	2026-12-21	PREF-03								planned
+tenki	2026-12-21	PREF-04								planned
+tenki	2026-12-21	PREF-05								planned
+tenki	2026-12-21	ADM-01								planned
+tenki	2026-12-21	ADM-02								planned
+tenki	2026-12-21	ADM-03								planned
+tenki	2026-12-21	ADM-04								planned
+tenki	2026-12-21	ADM-07								planned
+tenki	2026-12-21	ADM-05								planned
+tenki	2026-12-21	ADM-06								planned
+tenki	2026-12-21	CACHE-01								planned
+tenki	2026-12-21	CACHE-02								planned
+tenki	2026-12-21	CACHE-03								planned
+tenki	2026-12-21	CACHE-04								planned
+tenki	2026-12-21	CACHE-05								planned
+tenki	2026-12-21	CACHE-06								planned
+tenki	2026-12-21	CACHE-07								planned
+tenki	2026-12-21	CACHE-08								planned
+tenki	2026-12-21	CACHE-09								planned
+tenki	2026-12-21	CACHE-10								planned
+tenki	2026-12-21	CACHE-11								planned
+tenki	2026-12-21	CACHE-12								planned
+tenki	2026-12-21	CACHE-13								planned
+tenki	2026-12-21	BRK-01								planned
+tenki	2026-12-21	BRK-02								planned
+tenki	2026-12-21	BRK-03								planned
+tenki	2026-12-21	BRK-04								planned
+tenki	2026-12-21	BRK-05								planned
+tenki	2026-12-21	BRK-06								planned
+tenki	2026-12-21	BRK-07								planned
+tenki	2026-12-21	BRK-08								planned
+tenki	2026-12-21	BRK-09								planned
+tenki	2026-12-21	BRK-10								planned
+tenki	2026-12-21	BRK-11								planned
+tenki	2026-12-21	BRK-12								planned
+tenki	2026-12-21	BRK-13								planned
+tenki	2026-12-21	BRK-14								planned
+tenki	2026-12-21	TDEL-01								planned
+tenki	2026-12-21	TDEL-02								planned
+tenki	2026-12-21	TDEL-03								planned
+tenki	2026-12-21	TDEL-04								planned
+lifecycle	2026-12-21	APP-01	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-02	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-03	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-04	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-05	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-06	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-07	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-08	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-09	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-10	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-11	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-12	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-13	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-14	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-15	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-16	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-17	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-18	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	APP-19	konbini.lib.lifecycle/tests:application-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-01	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-02	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-03	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-04	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix				FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-05	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-06	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix; konbini.lib.lifecycle/tests:a-release-error-before-running-needs-its-context				FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-07	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix; konbini.lib.lifecycle/tests:a-release-error-before-running-needs-its-context				FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-08	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-09	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-10	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-11	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-12	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-13	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-14	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-15	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-16	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-17	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-18	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned
+lifecycle	2026-12-21	SVC-19	konbini.lib.lifecycle/tests:service-transitions-match-the-matrix					FL-LIF-TABLE-01		planned

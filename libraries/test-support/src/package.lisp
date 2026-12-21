@@ -9,7 +9,13 @@ CHECK-PROPERTY. Assert on it from a Parachute test:
 The test runner behind `make test`: RUN-PACKAGE-TESTS! and TEST-COMMAND!.
 
 The structural checks behind `make lint` and `make verify-sealed`:
-KEYWORD-LOOP-LINES and SEAL-VIOLATIONS.")
+KEYWORD-LOOP-LINES and SEAL-VIOLATIONS.
+
+The model and traceability lint behind `make lint` (verification plan,
+\"Layer 0\"): READ-ORG-DOCUMENT, the checks TRANSITION-ID-FINDINGS,
+MATRIX-FINDINGS, SHARED-RULE-CITATION-FINDINGS, COVERAGE-MANIFEST-FINDINGS
+and SHARED-RULE-TABLE-FINDINGS, all pure, and MODEL-LINT-FINDINGS and
+MODEL-LINT-COMMAND!, which run them all.")
   (:use #:common-lisp)
   (:import-from #:alexandria #:iota #:mappend)
   (:import-from #:serapeum #:nlet)
@@ -64,6 +70,70 @@ KEYWORD-LOOP-LINES and SEAL-VIOLATIONS.")
    #:loop-finding-file
    #:loop-finding-line
    #:lint-command!
+   ;; The Org reader of the model lint
+   #:org-document
+   #:org-document?
+   #:org-document-name
+   #:org-document-lines
+   #:org-document-elements
+   #:org-heading
+   #:org-heading?
+   #:org-heading-level
+   #:org-heading-text
+   #:org-heading-line
+   #:org-table
+   #:org-table?
+   #:org-table-line
+   #:org-table-heading
+   #:org-table-header
+   #:org-table-rows
+   #:org-row
+   #:org-row-line
+   #:org-row-cells
+   #:org-terminal-line
+   #:org-terminal-line?
+   #:org-terminal-line-line
+   #:org-terminal-line-heading
+   #:org-terminal-line-states
+   #:read-org-document
+   #:document-headings
+   #:document-tables
+   #:plain-text
+   ;; The model and traceability lint
+   #:lint-finding
+   #:lint-finding-file
+   #:lint-finding-line
+   #:lint-finding-heading
+   #:lint-finding-rule
+   #:lint-finding-subject
+   #:lint-finding-message
+   #:lint-finding-text
+   #:transition-row
+   #:transition-row-id
+   #:transition-row-line
+   #:transition-row-withdrawn?
+   #:transition-rows
+   #:cited-transition-ids
+   #:matrix-exempt?
+   #:transition-id-findings
+   #:cross-document-id-findings
+   #:retired-ids
+   #:retired-id-in-test-findings
+   #:matrix-findings
+   #:shared-rule-citation-findings
+   #:shared-rule-table-findings
+   #:coverage-manifest-findings
+   #:conformance-assignment
+   #:conformance-assignment-service
+   #:conformance-assignment-group
+   #:conformance-assignment-adapter
+   #:read-conformance-groups
+   #:+model-documents+
+   #:+coverage-manifest-path+
+   #:+conformance-groups-path+
+   #:+verification-plan-path+
+   #:model-lint-findings
+   #:model-lint-command!
    ;; The seal check
    #:seal-roots
    #:make-seal-roots
