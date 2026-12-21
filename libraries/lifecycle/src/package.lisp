@@ -7,7 +7,22 @@ and returns the target state and the ID of the table row that applies.
 An event in a state that the tables do not list for it signals
 INVALID-LIFECYCLE-TRANSITION, as the record requires. The decisions do not
 tell a pair that the record calls a programming error from one it says cannot
-occur: both are unlisted, and both signal.")
+occur: both are unlisted, and both signal.
+
+A decision names a row; it does not run it. Three things follow for the
+shell that calls it:
+
+- A release error before :RUNNING is asked in the state the service was in
+  when its failing or aborted step began (:PREFLIGHTING or :STARTING), with
+  its RELEASE-CONTEXT. The answer names the row whose release it was (SVC-06
+  or SVC-07): it records the error with that row, and is not a second
+  application of the row's effects.
+- :STOP-SERVICE in :STARTING answers SVC-13 and :STOPPING. The record's
+  start ends first as SVC-07, in :FAILED with reason startup_aborted, and
+  the shell reports that before it goes on.
+- The application rows APP-05, APP-06 and APP-17 are each followed at once
+  by APP-07. A failure or a worker terminal condition has no row in
+  :FAILED, so the shell applies the pair as one step.")
   (:use #:common-lisp)
   (:import-from #:alexandria #:ensure-list)
   (:import-from #:serapeum #:nlet)
@@ -27,6 +42,10 @@ occur: both are unlisted, and both signal.")
    #:invalid-lifecycle-transition-machine
    #:invalid-lifecycle-transition-state
    #:invalid-lifecycle-transition-event
+   #:unknown-lifecycle-row
+   #:unknown-lifecycle-row-id
+   #:ambiguous-lifecycle-table
+   #:ambiguous-lifecycle-table-rows
    ;; Decisions
    #:application-transition
    #:service-transition

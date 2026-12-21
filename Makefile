@@ -98,7 +98,8 @@ test-system: ## Run one system's tests (make test-system SYSTEM=konbini.lib.test
 	@sh scripts/checked-name.sh system "$$SYSTEM"
 	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options concise "$$SYSTEM" </dev/null
 
-lint: check-help ## Fail on any keyword loop in the project's Lisp, and on a Makefile target without help
+lint: check-help ## Fail on a keyword loop, a Makefile target without help, or a finding of the model and traceability lint
+	@sh scripts/tests/model-lint-test.sh
 	@$(LISP) --load scripts/lint.lisp </dev/null
 
 verify-sealed: ## Prove SBCL starts sealed and every dependency resolves inside the allowed roots

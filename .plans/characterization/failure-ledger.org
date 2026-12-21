@@ -710,6 +710,73 @@ separately. An aggregate resource count may conceal a cross-instance close.
 The eventual test must assert completion time, waiter count, and query count.
 A 503-only readiness assertion passes for the defective full-timeout path.
 
+** FL-LIF-TABLE-01: a lifecycle row gains a source state it does not have
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-21, Phase 1 work package 1. |
+| Contract IDs | ADR 0007 APP-01 to APP-19 and SVC-01 to SVC-19; acceptance criteria 9 and 14 |
+| Claimed invariant | For every state and event, =konbini.lib.lifecycle= gives the answer of ADR 0007's matrix: the row and its target, or =invalid-lifecycle-transition= with the state unchanged. |
+| Intentional defect | SVC-10's source list gains =:starting=, so =drain-service= is accepted during a start. |
+| Negative fixture | None: the defect is an edit of =libraries/lifecycle/src/tables.lisp=. |
+| Expected failure | The matrix test fails at (=:starting=, =drain-service=) and at no other cell. |
+| Observed failure command and excerpt | =scripts/guix-env make test-system SYSTEM=konbini.lib.lifecycle=, on a cleared fasl cache: "Passed: 43, Failed: 2", in =service-transitions-match-the-matrix= (one mismatch, state =:starting=, event =:drain-service=, expected =:invalid=, actual row SVC-10) and =drain-service-in-starting-signals=. |
+| Restored passing command | The same command after restoring the file and clearing the cache: "Passed: 48, Failed: 0". |
+| Source behavior references | ADR 0007, "Service transitions" and its matrix; the paragraph after the table ("SVC-10 therefore does not list =:starting="). |
+| Reviewer | A read-only review of the library on 2026-12-21. |
+
+Fifteen further defects of the tables and decisions were run the same day,
+each on a cleared cache and each caught: a source state removed (APP-13,
+APP-18, SVC-17) or added (SVC-12); a wrong target (APP-09); a guard removed
+(SVC-04) or widened (SVC-07); a failure flag removed (APP-12) or added
+(APP-19); the abort flag ignored; "unchanged" not resolved to the state; and
+four that the first suite did not catch (FL-LIF-TABLE-02).
+
+** FL-LIF-TABLE-02: a guarded row accepts an event the matrix refuses
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-21, Phase 1 work package 1. |
+| Contract IDs | ADR 0007 SVC-04; "A stopped or failed component is never started again" |
+| Claimed invariant | A cell with one answer gives that answer under every guard input. |
+| Intentional defect | SVC-04's source list gains =:failed=, keeping its guard, so a failed service starts again when "preflight passed" is recorded. Three more of the same kind: SVC-04 from =:running= and =:draining=; a guarded =preflight-service= from =:failed=; a guarded stop deadline from =:draining=. |
+| Negative fixture | None: the defect is an edit of =libraries/lifecycle/src/tables.lisp=. |
+| Expected failure | The matrix test fails at the widened cell. |
+| Observed failure command and excerpt | First run: all 42 assertions passed with each of the four defects in place, because the test drove a one-answer cell with empty guard inputs only. After the test was changed to drive every such cell under all eight guard inputs, and =no-row-leads-back-to-an-earlier-state= was added: "Failed: 2" for the first three defects and "Failed: 1" for the fourth, in =service-transitions-match-the-matrix=. |
+| Restored passing command | =scripts/guix-env make test-system SYSTEM=konbini.lib.lifecycle=: "Passed: 48, Failed: 0". |
+| Source behavior references | ADR 0007, "Lifecycle protocol and states". |
+| Reviewer | Found by a read-only review of the library on 2026-12-21. |
+
+** FL-LIF-TABLE-03: a row lists an event where the matrix says it cannot occur
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-21, Phase 1 work package 1. This was a defect of the first transcription, not a planted one. |
+| Contract IDs | ADR 0007 SVC-14 |
+| Claimed invariant | The tables list no row for a pair that the matrix says cannot occur. |
+| Intentional defect | SVC-14 listed a step error as well as a release error in =:draining= and =:stopping=. The matrix: "cannot occur: no check or acquisition runs". The transition table's guard, "A drain or release step reported an =error=", was read as covering both kinds. |
+| Negative fixture | None. |
+| Expected failure | A test that drives every "cannot occur" cell under every guard input finds a row. |
+| Observed failure command and excerpt | No test failed until =no-service-row-is-listed-where-the-event-cannot-occur= was added; then "Passed: 41, Failed: 1" in that test. |
+| Restored passing command | After the row was corrected: "Passed: 42, Failed: 0". |
+| Source behavior references | ADR 0007, the service matrix and the definitions of a step error and a release error above it. |
+| Reviewer | The foreman of the build, 2026-12-21. |
+
+** FL-LINT-MATRIX-01: the model lint accepts a matrix with an empty cell
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-21, Phase 1 work package 2. |
+| Contract IDs | Verification plan, "Layer 0", "State and event matrices" |
+| Claimed invariant | =make lint= fails when a matrix has an empty cell, a live row ID stands in no cell, a terminal state is not a row, or a matrix has no "Terminal states" line. |
+| Intentional defect | Each check made to report nothing, in turn (37 defects over the reader, the matrix, ID, shared-rule and manifest checks and the command). |
+| Negative fixture | =libraries/test-support/tests/fixtures/model-lint/matrix-empty-cell.org= and its siblings, one for each failure the plan lists. |
+| Expected failure | The test of the check fails; for the command, the process test sees exit 0 where it requires 1. |
+| Observed failure command and excerpt | =scripts/guix-env make test-system SYSTEM=konbini.lib.test-support=. First failure, against a check that reported nothing: =(finding-rules findings)= gave =()= where =("matrix/empty-cell")= was expected. The builder reports each of the 37 defects caught by a named test. Separately, five defects planted in a copy of the real plans (an emptied cell and a terminal state that is no row in ADR 0007, a removed and an unknown manifest row, a removed shared-rules row) were each reported by the command, with file and line. |
+| Restored passing command | =scripts/guix-env make check=: "check: ALL GATES PASSED". |
+| Source behavior references | Verification plan, "Layer 0: model and traceability lint". |
+| Reviewer | A read-only review of the lint on 2026-12-21. It planted 514 further defects in the real documents: 430 were reported, and 84 were not (a cell holding only a dash or a no-break space counted as filled). It also showed that an ID defined in two documents passed. Both were then corrected test-first, with a check that no test names a retired ID, and each new check was broken on purpose and caught. |
+
 * Model defects found after the freeze
 
 =.plans/spike-plan.org= froze the state models, the verification plan and the
@@ -815,3 +882,4 @@ with what the checker can and cannot show, is
 | MD-AKB-05 | ADR 0003 "Idempotency and retries"; ADR 0016 =POST /imports= | ADR 0003: a replay is "the import report as it stands at the time of the replay". ADR 0016: "The stored response for the key is this success response. It is fixed when the report is created". Under the first, stage 6 cannot produce the replay from what it stored. | Spike 6 review (likely) | The two texts contradict. Proposed: one sentence, in the amendment batch. Amended 2026-12-21: ADR 0003 wins. The replay is the report as it stands; what is fixed at creation is that the stored response is that success (ADR 0016 and the model) |
 | MD-LIF-25 | ADR 0009 "Follow-up" | The configuration library "must provide declarations, applicability validation, immutable slicing, secret handles, and a redacted renderer before Phase 1". The same record says "Phase 1 turns the acceptance criteria into failing tests", and AGENTS.md allows no library code before its phase. | Phase 1 plan, 2026-12-21 | Decided 2026-12-21: read as "in Phase 1, before any service constructor uses it". The sentence is unchanged. |
 | MD-LIF-26 | ADR 0008, ADR 0010 and ADR 0015 follow-ups; approach plan "Phase 1"; import rehearsal plan "Status" | Five sentences give Phase 1 work that a platform spine with no API provider, no real service and no remote adapter cannot carry: =konbini.lib.openapi= (ADR 0008); the TP1 tag vectors (ADR 0010); "a body over the limit is refused while streaming" (ADR 0015); "Prove local and remote adapters can satisfy one contract" (approach plan); and target migrations with an import runner (rehearsal plan). | Phase 1 plan, 2026-12-21 | Decided 2026-12-21 (Phase 1 plan, decision 17): OpenAPI and the body limit move to Phase 2; the tag vectors and adapter parity to Phase 4; the importer follows the target migrations of Phases 3, 4 and 6, and Phase 1 supplies only the migration runner. Amended 2026-12-21: each of the five sentences now names its phase. |
+| MD-LIF-27 | ADR 0007 service matrix, (=:preflighting=, release error) | Observation from reading. When an aborted preflight closes its bootstrap resource and the close reports an error, two answers of the cell apply: "SVC-06 (closing the bootstrap resource)" and SVC-07 "inside their release". The exit status is nonzero either way; only the recorded row and reason differ. | Review of =konbini.lib.lifecycle=, 2026-12-21 | Observation: no change. The library takes the caller's release context as given. |

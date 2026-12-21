@@ -18,7 +18,7 @@ two state and event matrices, the construct-before-preflight order, and the
 exit-status rule."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "konbini.lib.lifecycle" "konbini.lib.test-support"
-               "parachute" "serapeum")
+               "parachute")
   :pathname "tests/"
   :serial t
   :components ((:file "package")

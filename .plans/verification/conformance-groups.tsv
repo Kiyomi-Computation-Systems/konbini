@@ -1,0 +1,25 @@
+service	group	adapter
+koseki	lease-token-expiry-drain	deletion operation
+koseki	lease-attempts-backoff	deletion operation
+koseki	idempotency-gate	service
+koseki	request-stage-order	service
+akaibu	lease-token-expiry-drain	metadata refresh
+akaibu	lease-attempts-backoff	metadata refresh
+akaibu	deletion-participant	service
+akaibu	idempotency-gate	service
+akaibu	request-stage-order	service
+akaibu	request-stage-fence	service
+akaibu	fetch-targets	page fetch
+shimbun	lease-token-expiry-drain	fetch work
+shimbun	lease-token-expiry-drain	retention work
+shimbun	lease-attempts-backoff	fetch work
+shimbun	lease-attempts-backoff	retention work
+shimbun	deletion-participant	service
+shimbun	idempotency-gate	service
+shimbun	request-stage-order	service
+shimbun	request-stage-fence	service
+shimbun	fetch-targets	feed fetch
+tenki	deletion-participant	service
+tenki	idempotency-gate	service
+tenki	request-stage-order	service
+tenki	request-stage-fence	service

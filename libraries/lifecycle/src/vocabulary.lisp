@@ -77,9 +77,11 @@ resource. :FAILURE-RELEASE is the release that SVC-06 makes.
    (state :initarg :state :reader invalid-lifecycle-transition-state)
    (event :initarg :event :reader invalid-lifecycle-transition-event))
   (:documentation "An event arrived in a state that the machine's table does
-not list for it. It is a programming error; the state does not change.")
+not list for it, or lists only under a guard that the inputs did not meet.
+It is a programming error; the state does not change.")
   (:report (lambda (condition stream)
-             (format stream "The ~(~A~) lifecycle table lists no ~S in state ~S."
+             (format stream "The ~(~A~) lifecycle table has no row for ~S in ~
+                             state ~S with the guard inputs given."
                      (invalid-lifecycle-transition-machine condition)
                      (invalid-lifecycle-transition-event condition)
                      (invalid-lifecycle-transition-state condition)))))

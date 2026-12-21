@@ -1,0 +1,194 @@
+(in-package #:konbini.lib.test-support)
+
+;;;; The model lint as a whole: the files it reads, MODEL-LINT-FINDINGS,
+;;;; which runs every check on their texts, and MODEL-LINT-COMMAND!, which
+;;;; reads the files and prints the findings for `make lint`.
+
+(alexandria:define-constant +model-documents+
+    '(("koseki" . ".plans/characterization/koseki-account-state-model.org")
+      ("akaibu" . ".plans/characterization/akaibu-bookmark-state-model.org")
+      ("shimbun" . ".plans/characterization/shimbun-feed-state-model.org")
+      ("tenki" . ".plans/characterization/tenki-weather-state-model.org")
+      ("lifecycle" . ".plans/decisions/0007-service-lifecycle-worker-supervision-and-health.org"))
+  :test #'equal
+  :documentation "The source documents of the verification plan, each a
+cons of its model and its path from the repository root.")
+
+(alexandria:define-constant +coverage-manifest-path+
+    ".plans/verification/state-machine-coverage.tsv"
+  :test #'string=
+  :documentation "The path of the coverage manifest from the repository root.")
+
+(alexandria:define-constant +conformance-groups-path+
+    ".plans/verification/conformance-groups.tsv"
+  :test #'string=
+  :documentation "The path of the checked-in copy of ADR 0018's table \"Which
+service runs which group\" from the repository root.")
+
+(alexandria:define-constant +verification-plan-path+
+    ".plans/state-machine-verification.org"
+  :test #'string=
+  :documentation "The path of the verification plan from the repository root.")
+
+(defstruct (conformance-assignment (:copier nil) (:predicate conformance-assignment?))
+  "A row of the checked-in copy of ADR 0018's assignment, on LINE: the
+SERVICE runs GROUP once for ADAPTER."
+  (line 1 :read-only t :type (integer 1))
+  (service "" :read-only t :type string)
+  (group "" :read-only t :type string)
+  (adapter "" :read-only t :type string))
+
+(defun read-conformance-groups (name text)
+  "The CONFORMANCE-ASSIGNMENTs of NAME, the checked-in copy of ADR 0018's
+table \"Which service runs which group\", whose text is TEXT, and the
+findings on its form, as two values. The copy is tab-separated: a header
+line service, group, adapter, then one line for each service, group and
+adapter (ADR 0018; verification plan, \"Checks around the groups\"). A
+line with a finding gives no assignment.
+
+- conformance-groups/header: the first line is not the header;
+- conformance-groups/shape: a line does not have three fields, or has an
+  empty one;
+- conformance-groups/service: the service is not koseki, akaibu, shimbun
+  or tenki.
+
+Whether a group is one that a shared rule maps to is not judged here: ADR
+0018 may gain a group, and the copy is held to ADR 0018 by a test."
+  (check-type name string)
+  (check-type text string)
+  (let ((lines (%tab-separated-lines text)))
+    (if (not (equal '("service" "group" "adapter") (rest (first lines))))
+        (values '()
+                (list (%manifest-finding name "conformance-groups/header" (car (first lines)) nil
+                                         "the header is not service, group and adapter, separated by tabs")))
+        (let ((checked
+                (mapcar (lambda (line)
+                          (flet ((finding (rule control &rest arguments)
+                                   (apply #'%manifest-finding name rule (car line) nil control arguments)))
+                            (ematch line
+                              ((list number service group adapter)
+                               (cond ((some (lambda (field) (string= "" field)) (rest line))
+                                      (finding "conformance-groups/shape" "a field is empty"))
+                                     ((not (%member-string? service (remove "lifecycle" +coverage-models+
+                                                                            :test #'string=)))
+                                      (finding "conformance-groups/service"
+                                               "\"~A\" is not a service with a state model" service))
+                                     (t (make-conformance-assignment :line number :service service
+                                                                     :group group :adapter adapter))))
+                              (_ (finding "conformance-groups/shape" "the line has ~D field~:P, not 3"
+                                          (length (rest line)))))))
+                        (rest lines))))
+          (values (remove-if-not #'conformance-assignment? checked)
+                  (remove-if-not #'lint-finding? checked))))))
+
+(defun %model-lint-paths ()
+  "The paths, from the repository root, of the files the model lint reads."
+  (append (mapcar #'cdr +model-documents+)
+          (list +coverage-manifest-path+ +conformance-groups-path+ +verification-plan-path+)))
+
+(defun model-lint-findings (sources &optional (test-sources '()))
+  "The findings of the model and traceability lint (verification plan,
+\"Layer 0\") on SOURCES, a list of (PATH . TEXT) conses: the texts of the
+files it reads, keyed by their paths from the repository root, and on
+TEST-SOURCES, a list of (PATH . TEXT) conses: the project's Lisp test
+sources, from the repository root. It is pure. It runs:
+
+- on each source document of +MODEL-DOCUMENTS+: TRANSITION-ID-FINDINGS and
+  MATRIX-FINDINGS; on the four state models among them, not on ADR 0007,
+  SHARED-RULE-CITATION-FINDINGS with the groups that the copy at
+  +CONFORMANCE-GROUPS-PATH+ gives the model's service;
+- COVERAGE-MANIFEST-FINDINGS on the manifest at +COVERAGE-MANIFEST-PATH+
+  against the source documents;
+- CROSS-DOCUMENT-ID-FINDINGS on the source documents;
+- READ-CONFORMANCE-GROUPS' findings on the copy;
+- SHARED-RULE-TABLE-FINDINGS on the plan at +VERIFICATION-PLAN-PATH+;
+- RETIRED-ID-IN-TEST-FINDINGS on TEST-SOURCES, with the retired IDs of the
+  manifest. The files under libraries/test-support/tests/ are exempt: the
+  lint's own tests and fixtures name SES-08 and MO-05 on purpose.
+
+A file that SOURCES lacks is a finding, source/missing."
+  (check-type sources list)
+  (check-type test-sources list)
+  (flet ((source-text (path) (cdr (assoc path sources :test #'string=))))
+    (multiple-value-bind (assignments copy-findings)
+        (let ((copy (source-text +conformance-groups-path+)))
+          (if copy (read-conformance-groups +conformance-groups-path+ copy) (values '() '())))
+      (let ((documents (remove nil (mapcar (lambda (entry)
+                                             (let ((text (source-text (cdr entry))))
+                                               (and text (cons (car entry)
+                                                               (read-org-document (cdr entry) text)))))
+                                           +model-documents+)))
+            (manifest (source-text +coverage-manifest-path+))
+            (plan (source-text +verification-plan-path+)))
+        (append
+         (mapcar (lambda (path)
+                   (make-lint-finding :file path :rule "source/missing"
+                                      :message "the model lint reads this file, and it is absent"))
+                 (remove-if #'source-text (%model-lint-paths)))
+         (mappend (lambda (entry)
+                    (let ((model (car entry)) (document (cdr entry)))
+                      (append (transition-id-findings document)
+                              (matrix-findings document model)
+                              (and (string/= model "lifecycle")
+                                   (shared-rule-citation-findings
+                                    document
+                                    (mapcar #'conformance-assignment-group
+                                            (remove-if-not (lambda (assignment)
+                                                             (string= model (conformance-assignment-service
+                                                                             assignment)))
+                                                           assignments)))))))
+                  documents)
+         (and manifest (coverage-manifest-findings +coverage-manifest-path+ manifest documents))
+         (cross-document-id-findings documents)
+         copy-findings
+         (and plan (shared-rule-table-findings (read-org-document +verification-plan-path+ plan)))
+         (and manifest (retired-id-in-test-findings (retired-ids manifest) test-sources)))))))
+
+(defun %test-lisp-files (root)
+  "The pathnames of the Lisp test sources of the repository at ROOT, a
+directory pathname: every .lisp file under a tests/ directory of libraries/,
+services/ and apps/, at any depth."
+  (mappend (lambda (directory)
+             (directory (merge-pathnames (format nil "~A/**/tests/**/*.lisp" directory) root)))
+           '("libraries" "services" "apps")))
+
+(defun %read-test-sources! (root)
+  "The (PATH . TEXT) conses of the files of %TEST-LISP-FILES under ROOT, PATH
+from ROOT."
+  (mapcar (lambda (file)
+            (cons (enough-namestring file root) (uiop:read-file-string file)))
+          (%test-lisp-files root)))
+
+(defun %read-model-lint-sources! (root)
+  "The (PATH . TEXT) conses of the files of %MODEL-LINT-PATHS that exist
+under ROOT, a directory pathname."
+  (remove nil (mapcar (lambda (path)
+                        (let ((file (probe-file (merge-pathnames path root))))
+                          (and file (cons path (uiop:read-file-string file)))))
+                      (%model-lint-paths))))
+
+(defun model-lint-command! (root)
+  "Run the model and traceability lint on the files under ROOT, a directory
+pathname, and return the process exit status: 0 when MODEL-LINT-FINDINGS
+finds nothing; otherwise 1, after printing each finding, one line each, to
+*ERROR-OUTPUT*.
+
+It also reads the Lisp test sources under every tests/ directory of
+libraries/, services/ and apps/ (%TEST-LISP-FILES), except the files under
+libraries/test-support/tests/, which name retired IDs on purpose.
+
+The lint does not check these bullets of the verification plan's
+\"Layer 0\", because no file it reads records them: \"a race row or
+cross-machine invariant has no assigned proof\", and \"an implementation
+test names no model revision\"."
+  (check-type root pathname)
+  (let ((findings (model-lint-findings (%read-model-lint-sources! root)
+                                          (%read-test-sources! root))))
+    (dolist (finding findings)
+      (format *error-output* "~&~A~%" (lint-finding-text finding)))
+    (cond (findings
+           (format *error-output* "~&model lint: ~D finding~:P~%" (length findings))
+           1)
+          (t
+           (format t "~&model lint: no finding in ~D files~%" (length (%model-lint-paths)))
+           0))))

@@ -1,0 +1,4 @@
+service	group	adapter
+koseki	idempotency-gate	service
+akaibu	deletion-participant	service
+akaibu	lease-token-expiry-drain	metadata refresh
