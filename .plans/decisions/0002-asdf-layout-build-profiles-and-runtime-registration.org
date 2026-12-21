@@ -53,6 +53,12 @@ Amended on 2026-12-21: the example of a service that runs only some of a
 library's groups no longer says that Koseki runs one of the two lease groups;
 every service that consumes =konbini.lib.leases= runs both (ADR 0018).
 
+Also amended on 2026-12-21, for the Phase 1 plan
+(=phase-01-platform-spine.org=): build commands also accept =spine=, a
+test-artifact profile of two fixture services that is never released; and
+the first source-independent smoke executable is that profile's, with the
+=full= smoke executable following in Phase 2.
+
 This record governs the system-naming rules, source-registry seal, profile model,
 and runtime enablement rules below. It refines the provisional layout in
 =.plans/konbini-rearchitecture-approach.org= and implements the dependency
@@ -647,7 +653,9 @@ creating artificial one-service Konbini profiles.
 
 ** Profile selection
 
-Build commands accept an allowlisted profile identifier, initially only =full=.
+Build commands accept an allowlisted profile identifier, initially =full= and
+=spine=. =spine= is the test-artifact profile of the Phase 1 plan: two fixture
+services, built to test the platform and never released.
 For example, =make build PROFILE=full= maps =full= to the exact ASDF system,
 profile factory, image entry point, and artifact name in maintained build code.
 
@@ -1054,8 +1062,9 @@ The platform spine should implement this decision before domain code is copied:
 3. Watch seal and dependency checks fail against deliberate leaks, then pass.
 4. Add empty but executable profile composition with fake service providers.
 5. Watch activation checks reject unknown, absent, and required-service changes.
-6. Build a source-independent =full= smoke executable before migrating a real
-   service.
+6. Build a source-independent smoke executable before migrating a real
+   service: first the =spine= profile's in Phase 1, then the =full= profile's
+   with fake providers in Phase 2.
 7. Move predecessor behavior into the owning system in characterization-backed
    slices; do not retain pathname links into predecessor repositories.
 
@@ -1228,5 +1237,6 @@ This ADR deliberately does not settle:
    complete source tree.
 4. Implement the sealed wrapper by adapting the proven predecessor pattern to the
    four explicit repository roots.
-5. Build and boot a minimal source-independent =full= image with fake providers
-   before migrating domain implementations.
+5. Build and boot a minimal source-independent image before migrating domain
+   implementations: the =spine= profile's in Phase 1, and the =full= profile's
+   with fake providers in Phase 2.

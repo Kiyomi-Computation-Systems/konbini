@@ -1,0 +1,828 @@
+#+title: Phase 01: Platform Spine
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-21
+#+startup: overview
+
+* Status
+
+Approved by the owner on 2026-12-21, with the Phase 0 exit gate
+(=phase-00-characterization.org=, "Review record").
+
+Decisions 1 to 4 and 17 under "Open decisions" were decided that day as
+recommended; each is marked there. Decisions 5 to 16 are open, and each is
+decided when the package it names starts. A *Proposal* in one of those is
+not binding until then.
+
+* Purpose
+
+Phase 1 proves the modular-monolith mechanics before any domain code
+(=konbini-rearchitecture-approach.org=, "Phase 1"). Its exit: the
+architecture works end to end without migrated business logic.
+
+The phase turns into watched-failing tests what the records give it:
+
+- ADR 0001 follow-up 3: the boundary checks.
+- ADR 0002 acceptance 13 and follow-up 3: the enforcement checks.
+- ADR 0005, ADR 0007, ADR 0009 and ADR 0015, "Evidence and follow-up": their
+  acceptance criteria, before a production slice relies on them.
+- The verification plan, Layer 0: "The lint is built in Phase 1."
+
+Citations: "ADR 0007 AC 9" is the ninth checkbox of that record's
+"Acceptance criteria" section. "ADR 0001 EV 3" is the third bullet of its
+"Enforcement and verification" section. Lifecycle rows are cited by ID.
+
+* What already exists, verified
+
+Checked on 2026-12-21 by reading the files. Nothing was run for this plan.
+
+- *Toolchain.* It was built before the gate (=spike-plan.org=,
+  "Prerequisite: the toolchain").
+  - =Makefile=: =help=, =doctor=, =ocicl=, =deps=, =test=, =test-verbose=,
+    =test-system=, =lint=, =verify-sealed=, =check-scripts=,
+    =check-test-fails=, =check=, =check-guix=, =spike=.
+  - Missing: =repl PROFILE== and =build PROFILE== (ADR 0002, "Make and
+    developer entry points") and =docker-smoke= (ADR 0015).
+  - =scripts/sbcl-sealed.sh= seals the registry to five roots and proclaims
+    the development policy. Its comment says a production policy and cache
+    do not exist yet.
+  - =scripts/tests/sbcl-sealed-test.sh= (T1 to T11) and
+    =scripts/seal-tests.lisp= cover most of ADR 0002, "Seal checks".
+- *SBCL pin.* =SBCL_VERSION := 2.6.4= in the =Makefile=.
+  =scripts/doctor.sh= checks the running SBCL against it, and
+  =ci/install-sbcl.sh= builds that version from checksummed source in CI.
+  =channels.scm= pins the Guix container.
+- *SQLite floor.* =scripts/doctor.sh= checks ADR 0005's floor. The Guix
+  container has 3.53.1. Ubuntu 24.04 (3.45.1) and Debian trixie (3.46.1) are
+  below it (spike 1, finding 3), so CI does not run =make doctor=.
+- *Libraries.* =ocicl.csv= pins the AGENTS.md libraries, cl-sqlite
+  (=sqlite=) and their dependencies. It has no YAML reader and no HTTP client.
+- *Test support.* =libraries/test-support= (=konbini.lib.test-support=)
+  holds:
+  - the property harness and the test runner;
+  - the keyword-=loop= lint and the seal checks;
+  - the tail-call tests under the development policy;
+  - a failing-fixture system;
+  - the fixture =konbini.lib.unwired=, a precedent for fixture systems
+    inside the registry.
+- *Product aggregate.* =konbini.product/tests= aggregates only
+  =konbini.lib.test-support/tests=.
+- *CI.*
+  - =.github/workflows/ci.yml= runs =make check= on =ubuntu-24.04= and
+    =ubuntu-24.04-arm=. Actions are pinned by SHA and the token is
+    read-only. It ignores =**/*.org= and =**/*.md=.
+  - =spike-platform-facts.yml= is manual-only. Its header says to delete it
+    once spike 1's result is accepted.
+- *Not yet present.* =apps/=, =services/=, every =konbini.lib.*= except
+  test support, a Dockerfile, and =.plans/verification/=.
+- *Records.*
+  - ADRs 0001 to 0018 are accepted. ADR 0007's tables were amended on
+    2026-12-21 for MD-LIF-01 to MD-LIF-06.
+  - The verification plan is frozen (AGENTS.md), but its status is still
+    "Proposed implementation-handoff strategy" (line 8).
+- *Spike evidence that Phase 1 uses.*
+  - Spike 1 established:
+    - setting Hunchentoot's default connection timeout before Clack makes
+      the acceptor works;
+    - =clack:stop= takes about 0.5 s;
+    - a signal handler installed with =sb-sys:enable-interrupt= works;
+    - a thread terminated inside a SQLite call or a hash is unsafe;
+    - the image sizes.
+  - Spike 2 established the matrix form.
+
+* Phase boundary
+
+** In scope
+
+- The twelve work packages below, in order.
+- New systems:
+  - =konbini.app= and =konbini.app/tests=, plus one smoke profile system
+    (decision 1);
+  - =konbini.lib.lifecycle=, =konbini.lib.config=, =konbini.lib.logging=
+    and =konbini.lib.sqlite=, each with =/tests=;
+  - two fixture services (decision 1).
+- The model lint, added to =konbini.lib.test-support=.
+- New make targets: =build PROFILE==, =repl PROFILE== and =docker-smoke=.
+- The commands =serve=, =migrate=, =verify-db=, =backup= and =restore=.
+- The image, its launcher, and the CI job of ADR 0015.
+
+** Out of scope
+
+The owner's non-goals:
+
+- No Koseki.
+- No migrated behavior.
+- No public capability routes.
+
+Phase 1 also creates no real service system and no =services/= directory.
+The records and plans put these items in later phases:
+
+| Item | Phase | Source |
+|------+-------+--------|
+| Mounts and mount validation; ADR 0007 AC 2's route-mount case; ADR 0001 EV 13 to 15; ADR 0002 AC 12 | 2 | ADR 0003, follow-up 3; approach, "Phase 2" |
+| Request stages and =konbini.lib.http=; ADR 0014 transport rules; ADR 0003 request limits, including the body limit | 2 | ADR 0018, "Order of work"; decision 17a |
+| JSON, Problem, pagination and identifier conventions, including the body of the =503= | 2 | approach, "Phase 2" |
+| OpenAPI, =GET /openapi.json=, and that part of ADR 0007 AC 43 | 2 | decision 17b |
+| The first =/conformance= system and the conformance lint; ADR 0002 dependency-boundary bullets 4 and 5 (first half) | 2 | ADR 0018, "Order of work" |
+| The =full= profile with fake providers, and its smoke executable; ADR 0002 AC 8 | 2 | decision 1 |
+| Koseki first at startup, and deletion reconciliation (ADR 0007, step 5) | 3 | ADR 0007; ADR 0012 |
+| Authentication before admission (the rest of ADR 0007 AC 43) | 3 | approach, "Phase 3" |
+| Leases, claim gates and recovery: ADR 0007 AC 17 to 23, 25 to 28, 31, 32, 33 (all but the key range), the lease half of 16, and the second sentence of 36 | 3 | ADR 0018, "Order of work" |
+| Participants: ADR 0007 AC 37 to 42; every ADR 0002 participant bullet; ADR 0005 AC 4, 9 and 18 to 21; migration fragments | 3 | ADR 0012; ADR 0018 |
+| =create-admin= and the operator commands that write subject data | 3 | ADR 0014; ADR 0005 |
+| Session secrets and UUIDv7 bits (ADR 0015 AC 13); =libargon2= in the image; the hash half of ADR 0007 AC 46 | 3 | ADR 0014 |
+| ADR 0009 AC 7 and 8 | 3 | ADR 0009 |
+| ADR 0001 EV 12 (cross-service workflows) | 3 | ADR 0012 |
+| Tags library | 4 | decision 17c |
+| Local and remote adapters against one contract (ADR 0001 EV 10) | 4 | decision 17d |
+| Remote-seam degradation (the remote half of ADR 0007 AC 50); ADR 0009 AC 4 | 4, 6 | ADR 0007 |
+| The service keys of ADR 0009 AC 9; ADR 0009 AC 5 and 10 | 3, 5, 6 | ADR 0009 |
+| MD-LIF-19, second half: a worker write that waits out the busy timeout | 3 | first worker that writes |
+| The ledger entries FL-AKB-LIFE-01, FL-AKB-POOL-01, FL-SHB-SCH-01, FL-SHB-LIFE-01 and FL-SHB-POOL-01 (Phase 1 reuses their defect patterns only) | 4, 6 | failure ledger |
+| The import runner, the first import rehearsal, and ADR 0009 AC 13 | 3, 4, 6 | decision 17e |
+| Release workflow, =CHANGELOG.md=, multi-arch manifest (ADR 0015 AC 3, 4) | 7 | approach, "Phase 7" |
+
+Spike code is never copied into the product. A spike result is cited only as
+evidence.
+
+* The slice and why it reduces the most risk
+
+*The slice.* Two fixture services are composed into one smoke profile. The
+profile is built into a source-independent executable and an image. The
+executable is started, health-checked and stopped under ADR 0007's tables,
+with failures injected at each step, on both architectures.
+
+*The two services.* This is a *Proposal*, owner decision 1. The records name
+no minimal pair.
+
+- *Store fixture.* It is required and owns one SQLite database with one
+  migration. It has a request pool, a preflight, a readiness check, and one
+  worker. Its configuration sets whether the worker is readiness-critical.
+  It carries the whole readiness-critical set of ADR 0007: database, pool,
+  migration history and worker.
+- *Echo fixture.* It is optional and default-enabled, and has no database.
+  It supplies one relative route under =/api= that a test can hold open. It
+  carries activation and disabled-service semantics (ADR 0002), admission
+  and the in-flight limit, and request drain.
+
+Each has a primary, an =/http= and a =/tests= system, so the ADR 0001 and
+ADR 0002 boundary checks have real systems to inspect. ADR 0002 already uses
+"a fixture service" in its negative rehearsals ("Conformance checks"). The
+approach plan's Phase 3 uses "a small protected test service" (line 990).
+
+*Why no real service.* No real service is minimal:
+
+- every one owns a database (ADR 0005; ADR 0009, lines 173 to 176);
+- every one but Koseki is a deletion participant (ADR 0012,
+  "Participants");
+- a compiled-in participant needs Koseki, the deletion descriptor and
+  startup reconciliation (ADR 0002, "Deletion participants"; ADR 0007,
+  step 5), which is Phase 3 work.
+
+An empty real skeleton would also break ADR 0002, "Initial system families":
+"Only systems that have concrete components or aggregation value should
+exist."
+
+*Why this slice reduces the most risk.* Every later phase plugs into this
+shell, and every service and worker obeys the lifecycle tables, so a fault
+here is copied four times. Spike 2 found four holes in exactly these tables
+(MD-LIF-01 to MD-LIF-04).
+
+The slice also retires the technical unknowns that no domain slice would
+reach early:
+
+- a production-policy executable that keeps tail calls and boots without
+  source;
+- =flock= database locks;
+- the SQLite floor on both architectures;
+- Hunchentoot's timeouts set around Clack;
+- signal handling in a saved core;
+- bounded shutdown when a thread cannot be interrupted.
+
+* Dependencies
+
+| Need | Resolved by | Open item |
+|------+-------------+-----------|
+| Lifecycle states, tables, rules, startup order, health, admission, shutdown, supervision | ADR 0007 | Supervisor owner and tick: decision 14 |
+| Layout, names, profiles, activation, registry, make targets | ADR 0002 | Smoke profile: decision 1; fixture layout: decision 6 |
+| Boundary checks | ADR 0001, "Enforcement and verification" | none |
+| Configuration and secrets | ADR 0009 | Timing: decision 3; undeclared keys: decision 7 |
+| SQLite binding, pool, migrations, lock, commands | ADR 0005 | Runtime pin: decision 9; fixture lock: decision 10 |
+| Logging | AGENTS.md, "Logs"; ADR 0009 (no secret in output); ADR 0015, "Garbage collection" | Event fields and GC threshold: decision 8 |
+| Listener, runtime safety, image, CI | ADR 0015 | SBCL pin: decision 16; process tests: decision 13 |
+| Reserved paths | ADR 0003, "API and operational planes" | none |
+| Verification method | =state-machine-verification.org= | Acceptance: decision 2; deferred choices: decision 4 |
+| OS random source for the process generation | ADR 0015, "Randomness and encoding"; ADR 0007, "Process generation" | Home: decision 11 |
+| Libraries | =ocicl.csv=: Clack, Hunchentoot, cl-sqlite, CFFI, log4cl, Jzon, Parachute, Alexandria, Serapeum, Trivia, cl-transducers | Test HTTP client: decision 15 |
+| Evidence for listener, signals and image | Spike 1, =spikes/platform-facts/RESULT.org= | none |
+
+* Work packages
+
+** Rules for every package
+
+- Follow the verification plan, "Per-slice TDD workflow". The first test
+  fails on its assertion, not on a missing function or system (step 4).
+  Commit the skeleton first.
+- Each package names a deliberate defect. Watch the test fail on it,
+  restore the code, and watch the test pass. Record each run as a new
+  failure-ledger entry, with command and excerpt (verification plan,
+  Layer 6).
+- Before and after each watched-failure run, clear the fasl cache:
+  =.guix-env/cache/common-lisp/*/<repo>/{libraries,apps,services}=. A stale
+  fasl can hide the defect.
+- Tests come in three kinds:
+  - *pure*: no I/O, with a fake clock;
+  - *repository*: real SQLite files in temporary directories, real separate
+    connections, deterministic barriers;
+  - *process*: a fresh sealed SBCL or the built executable, driven from
+    outside.
+- Every test system joins =konbini.product/tests=, so =make check= runs it.
+
+** WP1. Lifecycle state tables
+
+- *Creates:* =libraries/lifecycle/konbini.lib.lifecycle.asd=, which defines
+  =konbini.lib.lifecycle= and =konbini.lib.lifecycle/tests=. It holds the
+  state vocabulary, the condition =invalid-lifecycle-transition=, and a
+  pure decision for each of the two tables.
+- *Contract:*
+  - ADR 0007, "Lifecycle protocol and states": the five rules and the two
+    tables with their matrices (APP-01 to APP-19, SVC-01 to SVC-19);
+  - the exit-status rule after the application table;
+  - ADR 0007 AC 9 and AC 14;
+  - verification plan, "Lifecycle tables": "Exhaustive check" and "Order".
+- *Starts with:* the first failing contract (next section).
+- *Tests, all pure:*
+  - the service matrix, every cell;
+  - the application matrix, every cell;
+  - every accepted path constructs before it preflights;
+  - a property over generated final reports: the exit status is nonzero
+    exactly for APP-05, 06, 10, 12, 15, 17 or 18, or a release error during
+    an abort; an abort alone and APP-19 leave it unchanged.
+- *Watched failure:* SVC-10's source list gains =:starting=.
+- *Done when:* WP2's lint passes with the 38 lifecycle rows of the coverage
+  manifest naming these tests.
+
+** WP2. Model and traceability lint
+
+May run in parallel with WP1: the files are disjoint.
+
+- *Creates:*
+  - the lint in =konbini.lib.test-support=, run by =make lint=;
+  - =.plans/verification/state-machine-coverage.tsv=, with one row for each
+    live ID (272 at the 2026-12-21 inventory) marked =planned=, and
+    =retired= rows for SES-08 and MO-05;
+  - negative fixtures under =libraries/test-support/tests/fixtures/=.
+- *Contract:* verification plan, "Layer 0":
+  - IDs and manifest rows;
+  - "State and event matrices": no empty cell, every live row in a cell,
+    terminal states are rows;
+  - =shared-rule-citation=;
+  - the negative fixtures that section lists.
+
+  It reads the four state models in =.plans/characterization/= and ADR
+  0007.
+- *Starts with:* the fixture machine with one empty cell is not rejected.
+- *Tests:* pure (fixture text in, findings out), plus one process test:
+  =make lint= exits nonzero on a fixture.
+- *Watched failure:* each listed negative fixture. Also a manifest that
+  lacks one live ID, and one that names an ID no table defines.
+
+** WP3. Skeletons and boundary checks
+
+- *Creates:*
+  - =apps/konbini/konbini.app.asd= (=konbini.app=, =konbini.app/tests=);
+  - the two fixture services (decisions 1 and 6), each with a primary, an
+    =/http= and a =/tests= system and package definitions only;
+  - one negative fixture for each check.
+- *Contract:*
+  - ADR 0002 "Layout and naming checks", all six;
+  - "Dependency-boundary checks", bullets 1, 2, 3, 6 and 7;
+  - "Load-side-effect checks", bullets 1 to 3;
+  - "Seal checks": map each bullet to an existing check and add any that is
+    missing;
+  - "Test systems and aggregation": =test-op= signals failure, and a
+    service's tests run without =konbini.app=;
+  - ADR 0002 AC 1 to 7 and 10;
+  - ADR 0001 EV 1 to 5;
+  - ADR 0002 migration step 3: "Watch seal and dependency checks fail
+    against deliberate leaks, then pass."
+- *Starts with:* a fixture service that depends on its sibling is accepted.
+- *Tests:* checks over ASDF and package metadata in one image; process
+  tests, one fresh sealed SBCL per system, for the independent load and the
+  =test-op= without the application.
+- *Watched failure:* each negative fixture:
+  - a sibling dependency;
+  - a slash system defined in another primary's =.asd=;
+  - a component path that escapes its owner;
+  - a load that starts a thread.
+
+** WP4. Configuration
+
+- *Creates:* =libraries/config/konbini.lib.config.asd= (+ =/tests=). The
+  application's declarations go in =konbini.app=:
+  - the ADR 0007 keys;
+  - the ADR 0015 listener and heap keys;
+  - the per-service =database.*= keys of ADR 0005, declared by suffix;
+  - decision 7's keys.
+- *Contract:*
+  - ADR 0009, "Decision": declarations, =KONBINI_= binding, =env:= and
+    =file:= references, secret handles, the seven-step assembly,
+    applicability, cross-key rules, the redacted =effective-config=;
+  - ADR 0009 AC 1, 2, 3, 6, 9 (the three =application.worker= keys), 11,
+    12, 14 and 15;
+  - ADR 0007 AC 15, AC 29's validation half, and AC 33's key range.
+  - AC 6 is tested on a fixture declaration set, because the echo fixture
+    has no database.
+- *Starts with:* an unknown =KONBINI_= variable passes validation.
+- *Tests:* pure, with an injected reader and resolver. Property tests over
+  values around each range bound.
+- *Watched failure:* the drain-budget rule reports only one of its two keys.
+
+** WP5. Structured logging
+
+- *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the
+  project-owned interface over log4cl (AGENTS.md).
+- *Contract:*
+  - AGENTS.md "Logs": JSON, one event per line, standard output or error,
+    no files;
+  - ADR 0009 AC 15: no output surface contains a resolved secret;
+  - ADR 0015 AC 14 and AC 15 (completed in WP11).
+- *Starts with:* an event whose value holds a newline prints as two lines.
+- *Tests:* pure (an event in, one line of JSON out; a newline inside a value
+  stays escaped). The process test for =LANG= unset is in WP11.
+- *Watched failure:* the encoder prints a handle's resolved value.
+
+** WP6. SQLite and the database lock
+
+- *Creates:* =libraries/sqlite/konbini.lib.sqlite.asd= (+ =/tests=).
+- *Contract:*
+  - ADR 0005: "Connection and transaction contract", "Migration registry
+    and boot lock", "Database lock", "Verification, backup, and recovery",
+    and the runtime floor;
+  - ADR 0005 AC 2, 3, 10 to 15 and 22 to 25;
+  - the library half of AC 1, 5 and 8 (WP11 adds the commands).
+- *Starts with:* a worker connection the library opens does not report
+  =synchronous=FULL= (AC 11).
+- *Tests:*
+  - repository: pragmas on every connection type; pool bounds;
+    =BEGIN IMMEDIATE= under a competing writer; history mismatches; a
+    migration that fails mid-statement; online backup with work committed
+    in the WAL;
+  - process: a lock held by a second OS process, because =flock= is per
+    open file.
+- *Watched failure:* the FL-AKB-POOL-01 pattern: readiness calls the
+  ordinary blocking checkout. That entry stays with Akaibu; this package
+  records its own.
+- *Needs:* decision 9 before these tests run in CI.
+
+** WP7. Composition and the startup coordinator
+
+- *Creates:*
+  - in =konbini.app=: the profile value (=make-profile=,
+    =make-service-spec= with =:required?=, =:default-enabled?=,
+    =:constructor=, =:route-provider=); the activation plan; the
+    instance-local registry; =application-runtime= and =service-runtime=;
+  - the lifecycle operations, named as in ADR 0007 with the AGENTS.md =!=
+    suffix where they have effects (=start-service!=, =drain-service!=,
+    =stop-service!=);
+  - the coordinator for startup steps 1 to 6 and teardown;
+  - the process generation;
+  - the smoke profile system (decision 1);
+  - in the store fixture: its migration, pool, preflight and readiness
+    check.
+- *Contract:*
+  - ADR 0002: "Activation rules" 1 to 6, "Disabled-service semantics"
+    without the deletion-only opening, "Instance-local registration",
+    "Profile and activation checks" bullets 1 to 6, and "Load-side-effect
+    checks" bullet 4; ADR 0002 AC 9, 10 and the first sentence of AC 11;
+  - ADR 0007, "Startup and partial-failure ordering", without Koseki first
+    and without reconciliation; APP-01 to APP-09 and APP-11 to APP-16
+    through the coordinator;
+  - ADR 0007 AC 1, 2 (all but the mount case), 3, 10, 12, 13 (with an
+    in-process stop; the real signal is in WP10), the generation half of
+    16, 24 for an enabled service, and 45;
+  - ADR 0001 EV 6 to 9 and 11;
+  - verification plan, "Lifecycle tables": "Generated histories" and
+    "Database lock step".
+- *Starts with:* configuration that disables the required store fixture
+  still yields an activation plan (ADR 0002, activation rule 4).
+- *Tests:*
+  - pure: the activation plan, and the dependency order with its stable tie
+    breaker and cycle rejection;
+  - repository: the store fixture on temporary databases, and two instances
+    side by side;
+  - generated histories: a failure, stop or deadline injected at a random
+    step, after which the path reaches =:stopped=, each recorded handle is
+    released once, and the exit status matches WP1's rule.
+- *Watched failure:* the FL-AKB-LIFE-01 pattern: a package-global slot for
+  the store fixture's pool, which two instances share.
+
+** WP8. Build and standalone executable
+
+- *Creates:*
+  - =make build PROFILE== and =make repl PROFILE==, with an allowlist that
+    holds only the smoke profile (decision 1);
+  - a build entry point that sets the production policy once (AGENTS.md)
+    and uses its own fasl cache;
+  - the build starts SBCL with =--dynamic-space-size 1024= and saves with
+    =:save-runtime-options :accept-runtime-options= (ADR 0015, "Heap
+    size");
+  - the tail-call tests, run again under the production policy;
+  - the command parser with =--help= and the version and profile
+    diagnostics.
+- *Contract:*
+  - ADR 0002, "Profile selection" and "Standalone image";
+  - "Standalone checks", all four, for the smoke executable;
+  - "Dependency-boundary checks", bullet 5: no Parachute in the profile's
+    closure;
+  - ADR 0002 AC 6 and 9;
+  - ADR 0015 AC 6 and "Compiler policy and core options";
+  - AGENTS.md "Compiler policy": the deep-recursion tests.
+- *Starts with:* the built executable, run from an empty directory with no
+  source or =ocicl/= tree, fails to report its profile.
+- *Tests:* process tests against the executable. A make-level test: an
+  unknown profile fails before compilation.
+- *Watched failure:* a build under =(debug 3)=: the cross-function
+  deep-recursion test exhausts the stack.
+
+** WP9. Workers and supervision
+
+- *Creates:* the supervisor (decision 14) and the store fixture's worker,
+  with its own connection, a heartbeat, a declared stall threshold, and
+  test controls (decision 12).
+- *Contract:*
+  - ADR 0007, "Workers and supervision": the initial-report rule, heartbeat
+    and stall, backoff capped at 60 s, a budget per worker, the cancel
+    wait, and a boundary that handles =error= only;
+  - SVC-05, 06, 08, 18 and 19; APP-10, 17, 18 and 19;
+  - ADR 0007 AC 4, 5, 6, 7, 8, 11, AC 29's behavior half, 30, 34, 35, the
+    first sentence of 36, 47, and the worker half of 50;
+  - ADR 0015 AC 9, and the worker-thread half of AC 8;
+  - verification plan, "Lifecycle tables": the worker failure rule, the
+    terminal condition outside =:running=, the restart budget, heartbeat
+    and stall.
+- *Starts with:* a start returns before its readiness-critical worker's
+  initial report (the FL-SHB-SCH-01 pattern).
+- *Tests:*
+  - pure: budget, backoff and stall decisions on a fake clock;
+  - in-image: threads with barriers;
+  - process: a forced =storage-condition= in a worker thread ends the built
+    executable nonzero, with no prompt.
+- *Watched failure:* the worker boundary handles =serious-condition=; the
+  process survives.
+
+** WP10. Listener, health, admission and shutdown
+
+- *Creates,* in =konbini.app=:
+  - the Hunchentoot listener through Clack, configured as ADR 0015, "HTTP
+    server" requires: address, port, thread limit, accept limit (threads
+    plus 32), one read-and-write timeout, persistent connections off;
+  - =GET /health= and =GET /health/ready=;
+  - the admission gate;
+  - the signal adapter for =SIGTERM= and =SIGINT=;
+  - request drain and bounded shutdown;
+  - the echo fixture's route, supplied through =:route-provider=.
+- *Contract:*
+  - ADR 0007, "Liveness, readiness, and degradation" and "Request admission
+    and bounded shutdown"; APP-04, 09, 11, 13 and 15;
+  - ADR 0007 AC 13 with a real signal, 43 (without authentication and
+    =/openapi.json=, which do not exist yet), 44, the SQLite half of 46,
+    48, 49, 51, 52 and 53;
+  - ADR 0015 AC 10, 11, 12 and the request-thread half of 8;
+  - ADR 0015, line 220: how the timeouts are set, proved by a test (spike 1
+    found the default-timeout variable works);
+  - ADR 0015, line 450, first half: a request in flight completes during
+    shutdown;
+  - ADR 0002 AC 5.
+  - The =503= is tested by status and =Retry-After= only; its Problem body
+    is Phase 2.
+- *Starts with:* with =application.request.max-in-flight= requests held,
+  =GET /health= is refused.
+- *Tests:*
+  - in-image: a listener on an ephemeral port, and a raw-socket client
+    (decision 15);
+  - process: the built executable gets a real =SIGTERM= with an active
+    request and an active worker, then a second signal, then a request held
+    past the grace period, which gives an incomplete report and exit
+    nonzero.
+- *Watched failure:* the gate counts =/health=.
+
+** WP11. Operator commands and runtime safety
+
+- *Creates,* in =konbini.app=:
+  - =serve=, =migrate SERVICE --backup DEST=, =verify-db SERVICE=,
+    =backup SERVICE DESTINATION= and =restore SERVICE SOURCE --backup DEST
+    --confirm=;
+  - =disable-debugger= first;
+  - UTF-8 streams and default external format;
+  - =*random-state*= reseeded at start;
+  - the heap check;
+  - the GC hook and its event;
+  - the =README.org= sections ADR 0015, "Documentation" names, with the
+    variable list generated from the declarations and a test that fails
+    when the two differ.
+- *Contract:*
+  - ADR 0005, "Upgrade, rollback, and restore" and "Operator command lock";
+  - ADR 0005 AC 1, 5, 6 (the enabled-service case), 7 (all but
+    =create-admin= and the subject commands), the first sentence of 8, 16,
+    17, 22, 23 and 24;
+  - ADR 0007 AC 24 and AC 16 as process tests;
+  - ADR 0015, "Failing safely" and "Randomness and encoding";
+  - ADR 0015 AC 7, 8, 14 and 15.
+- *Starts with:* a configured heap size different from the running heap
+  does not stop the start.
+- *Tests:*
+  - process: commands, exit codes, lock contention between two processes,
+    =LANG= unset;
+  - repository: backup and restore of temporary databases.
+- *Watched failure:* =disable-debugger= removed: forced heap exhaustion
+  waits at a prompt and the test times out.
+
+** WP12. Image, docker-smoke and CI
+
+- *Creates:*
+  - a Dockerfile: multi-stage; base images pinned by tag and digest;
+    non-root with a fixed UID; runtime paths under =/app=; a volume for the
+    databases; =LANG=C.UTF-8=; =HEALTHCHECK= on =/health=;
+  - the launcher =/app/bin/konbini=;
+  - =make docker-smoke=;
+  - the pinned SQLite in the image and in CI (decision 9);
+  - CI running =make check= and =make docker-smoke= on both runners;
+  - deletion of =spike-platform-facts.yml=, as its header asks.
+
+  Docker runs on the host, not in the Guix container. arm64 is checked only
+  in CI.
+- *Contract:*
+  - ADR 0015, "Continuous integration", "Supported architectures", "Image
+    rules", and the launcher of "Heap size";
+  - ADR 0015 AC 1, 2 and 5, and AC 7 through the launcher;
+  - ADR 0015, lines 441 and 455 to 457: the SBCL and SQLite pins;
+  - ADR 0005, line 746: SQLite pinned in the runtime image.
+- *Starts with:* the final image holds the source tree.
+- *Tests:* process tests against the image: no compiler, source or vendor
+  tree; a non-root user; the launcher passes the heap size;
+  =/health/ready= answers.
+- *Watched failure:* the final stage copies =apps/=; the no-source test
+  fails.
+
+* The first failing contract
+
+- *Test:* =service-transitions-match-the-matrix= in
+  =konbini.lib.lifecycle/tests=, package =konbini.lib.lifecycle.tests=.
+- *Asserts:* the test drives each of the 135 cells (9 states by 15 events)
+  of ADR 0007's service matrix ("Service transitions", "State and event
+  matrix"). The library's pure decision must give that cell's answer:
+  - the named row and its target state; or
+  - =invalid-lifecycle-transition=, with the state unchanged.
+
+  Where a cell names two answers, both guard values are driven. A "cannot
+  occur" cell is listed with its reason and not driven. So =stop-service= is
+  accepted from =:constructed= on, and =drain-service= in =:starting=
+  signals. (Events carry the ADR's names; the operations that raise them
+  carry the AGENTS.md =!=.)
+- *Criterion:*
+  - ADR 0007 AC 9: "A test drives every row ... and an event in a state the
+    tables do not list signals =invalid-lifecycle-transition= without a
+    state change";
+  - ADR 0007 AC 14;
+  - verification plan, "Lifecycle tables (ADR 0007)", "Exhaustive check".
+- *How it first fails:* the system, the condition and an empty table are
+  committed first, so every cell answers =invalid-lifecycle-transition= and
+  the assertions fail.
+- *Watched failure:* SVC-10's sources gain =:starting=. The test must fail
+  at (=:starting=, =drain-service=) and nowhere else.
+- *Why first:* every later package asks this table whether an event is
+  allowed: the coordinator, the fixtures, the supervisor and shutdown. The
+  test is pure and needs no open decision or other package. Spike 2 found
+  four holes in exactly this table (MD-LIF-01 to MD-LIF-04), so a wrong
+  answer is likeliest, and costliest, here.
+
+* Exit criteria
+
+Each box cites the criterion it proves. Each test was watched failing
+(ADR 0007 AC 54; verification plan, Layer 6).
+
+** Lifecycle (ADR 0007)
+
+- [ ] AC 9 and 14: every APP and SVC row is driven, and every unlisted event
+  signals without a state change (WP1, WP7).
+- [ ] AC 1 and 10: construction has no side effects and finishes before the
+  first preflight (WP7).
+- [ ] AC 2 (all but the mount case), 3, 12 and 13: startup failure,
+  release of a partial start, the startup deadline, and a signal during
+  startup (WP7, WP10).
+- [ ] AC 4, 5, 6, 7, 8, 11, 30, 34, 35 and 47; the behavior half of 29; the
+  first sentence of 36; the worker half of 50: workers and supervision
+  (WP9).
+- [ ] AC 15 and the validation half of 29: cross-key validation (WP4).
+- [ ] AC 16, generation half; AC 24 for an enabled service (WP7, WP11).
+- [ ] AC 43 without authentication and =/openapi.json=; AC 44, 48 and 49:
+  admission and health (WP10).
+- [ ] AC 45, 51, 52 and 53, and the SQLite half of 46: shutdown (WP7,
+  WP10).
+- [ ] AC 54: lifecycle, health and shutdown tests also run against the built
+  executable (WP8 to WP11).
+
+** Layout, profiles and boundaries (ADR 0002, ADR 0001)
+
+- [ ] ADR 0002 "Layout and naming checks"; dependency-boundary bullets 1 to
+  3, 5 (Parachute half), 6 and 7; "Seal checks"; "Load-side-effect
+  checks"; profile and activation bullets 1 to 6; "Standalone checks" for
+  the smoke executable (WP3, WP7, WP8).
+- [ ] ADR 0002 AC 1 to 7, 9, 10, the first sentence of 11, and 13 (WP3, WP7,
+  WP8, and this plan).
+- [ ] ADR 0002's required make targets all exist and go through the sealed
+  wrapper, including =repl PROFILE== and =build PROFILE== (WP8).
+- [ ] ADR 0001 EV 1 to 9 and 11 (WP3, WP7).
+
+** Configuration (ADR 0009)
+
+- [ ] AC 1, 2, 3, 6, 9 (=application.worker= keys), 11, 12, 14 and 15
+  (WP4, WP5).
+
+** SQLite (ADR 0005)
+
+- [ ] AC 1, 2, 3, 5, 6 (enabled service), 7 (all but =create-admin= and
+  the subject commands), 8 (first sentence), 10 to 17, and 22 to 25 (WP6,
+  WP11).
+
+** Runtime, image and CI (ADR 0015)
+
+- [ ] AC 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 14 and 15 (WP5, WP8 to WP12).
+- [ ] The SBCL and SQLite pins sit where decisions 9 and 16 put them, and
+  =make doctor= checks the container against them.
+
+** Verification (=state-machine-verification.org=)
+
+- [ ] Layer 0 lint runs in =make lint=, and each of its negative fixtures
+  was watched failing (WP2).
+- [ ] The coverage manifest has a row for every live ID. Each lifecycle row
+  names its Phase 1 tests. APP-03 and APP-09 also name the Phase 3 tests for
+  their Koseki effects (WP1, WP2).
+- [ ] Each package's watched failure is in the failure ledger, with command
+  and excerpt (Layer 6).
+- [ ] The tail-call tests pass under both policies (AGENTS.md, "Compiler
+  policy"; WP8).
+
+* Open decisions
+
+Each has a recommendation; "yes" accepts it.
+
+** Needed before work starts
+
+Decided on 2026-12-21: all four as recommended. ADR 0002 and the
+verification plan carry the changes that decisions 1, 2 and 4 call for.
+
+1. *The two services and the smoke profile.* *Proposal.*
+   - Two fixture services, store and echo, as described above.
+   - They compose into a test-artifact profile, =konbini.app/spine=, that is
+     never released. It meets the five requirements of ADR 0002, "Initial
+     profile policy", for additional profiles.
+   - =make build= accepts =spine=. ADR 0002, "Profile selection" says
+     "initially only =full=".
+   - ADR 0002's =full= smoke executable with fake providers (migration step
+     6; follow-up 5) moves to Phase 2. That is still before any real
+     service is migrated, which is all step 6 requires. Phase 2 needs fake
+     providers for mounts and OpenAPI anyway (ADR 0003: "Replacing a fake
+     archives provider...").
+   - Recommendation: yes. No real service can be minimal (see "Why no real
+     service"). The owner's slice excludes Koseki, and =full= requires it.
+     If accepted, ADR 0002's "Profile selection" and migration step 6 each
+     need a one-line amendment, which this decision authorizes.
+2. *Accept the verification plan.* Its status is "Proposed" (line 8), and
+   WP1, WP2 and WP7 build against it. Recommendation: accept it as it
+   stands. It is already frozen, and every later phase needs it.
+3. *ADR 0009's "before Phase 1".* Line 335 says the configuration library
+   comes "before Phase 1". Line 415 says "Phase 1 turns the acceptance
+   criteria into failing tests". AGENTS.md allows no library code before
+   its phase. Recommendation: read it as "in Phase 1, before any service
+   constructor uses it": WP4 precedes WP7. Record the wording in the
+   failure ledger.
+4. *The verification plan's deferred choices* (lines 2016 to 2029).
+   Recommendations:
+   - names follow the ADR 0002 grammar;
+   - the lint parses the Org tables directly, because an export is a second
+     copy that can drift;
+   - generated histories use the =konbini.lib.test-support= harness, and a
+     trace is the printed list of events with its seed;
+   - no TLA+ in Phase 1;
+   - the longer seeded suite and the audit command wait for Phase 3, the
+     first durable machine.
+
+** Can wait until a named package
+
+5. *Lint and CI filter (before WP2).* CI ignores =**/*.org=, so a model edit
+   never runs the lint in CI. Recommendation: stop ignoring the files the
+   lint reads: the four state models, ADR 0007 and the manifest. They are
+   frozen and rarely change, so the CI cost is small.
+6. *Fixture layout (before WP3).* *Proposal.*
+   - Put the fixtures under =apps/konbini/tests/fixtures/=, with names in
+     the service grammar.
+   - A primary system under an owner's =tests/fixtures/= is exempt from one
+     rule only: "lives under the owner implied by its name".
+   - Recommendation: yes. =konbini.lib.unwired= is the precedent, and a
+     fifth directory under =services/= would read as a real service.
+7. *Undeclared keys (before WP4).* *Proposal.*
+   - =application.listener.port=: integer 1 to 65535, default 5000. ADR
+     0009 line 78 names it only as an example; all three predecessors used
+     5000 (=configuration-inventory.tsv=).
+   - =<service>.enabled=: a boolean for each compiled-in service, defaulting
+     to the profile's default-enabled flag. =false= on a required service
+     fails boot. ADR 0002, "Activation rules", step 2 names no key.
+   - Recommendation: yes to both.
+8. *Logging details (before WP5).* *Proposal.*
+   - Every event has =time= (UTC, RFC 3339), =level=, =event= (a stable
+     code) and a flat object of safe fields.
+   - The GC event (ADR 0015, "Garbage collection") fires above a fixed
+     100 ms, with no key.
+   - Recommendation: yes. The records fix neither.
+9. *SQLite runtime pin (before WP6 runs in CI).* ADR 0015 lines 455 to 457
+   leave the source open. Recommendation:
+   - build the Guix container's version, 3.53.1, from the checksummed
+     amalgamation in a =ci/= script that CI and the image's build stage
+     share, as =ci/install-sbcl.sh= does for SBCL;
+   - pin it in the =Makefile= beside =SBCL_VERSION=;
+   - =make doctor= checks that the container agrees.
+10. *Lock for a database that is neither Koseki's nor a participant's
+    (before WP7).* ADR 0005, "Who takes the lock" and ADR 0007 step 2 name
+    only those two kinds. Recommendation: lock every enabled service's
+    database and every compiled-in participant's. For =full= this is the
+    same set; for =spine= it locks the store fixture. Record the wording in
+    the failure ledger.
+11. *Home of the OS random source (before WP7).* ADR 0015 wants "a small
+    project-owned function", and Phase 1's only consumer is the process
+    generation. Recommendation: keep it in =konbini.app= for now. Move it to
+    a library when a service needs it (Phase 3), as ADR 0018 builds
+    libraries "in the phase of their first consumer".
+12. *Fault controls in the smoke executable (before WP7).* *Proposal.* ADR
+    0007 AC 54 wants the tests run against a built executable, and they
+    need faults: a stalled worker, a held request, a failing step.
+    Recommendation: the fixtures declare their own test-control keys. They
+    are validated like any key and exist only in the =spine= profile, so
+    no production image can contain them.
+13. *Where process tests run (before WP8).* ADR 0015 fixes CI to two
+    commands, =make check= and =make docker-smoke=. Recommendation: =make
+    check= builds the smoke executable once and runs the process tests
+    against it. Revisit if that makes the local loop too slow.
+14. *Supervisor owner and tick (before WP9).*
+    - ADR 0007, line 940: "Each service owns one supervisor for its worker
+      set."
+    - ADR 0018, line 665: "Worker supervision. ADR 0007 already gives it to
+      the application."
+    - MD-LIF-19: no record gives the tick period.
+    - Recommendation:
+      - the supervisor code goes in =konbini.lib.lifecycle=, the owner of
+        the protocol (ADR 0007, line 142), with one instance owned by each
+        service;
+      - record ADR 0018's wording in the failure ledger;
+      - the tick is fixed at one tenth of the smallest declared stall
+        threshold or less, with no key.
+15. *HTTP client for tests (before WP10).* =ocicl.csv= has none. Raw bytes
+    are needed anyway: ADR 0007 AC 44 needs a partial header, and ADR 0015
+    AC 11 a second request on one connection. Recommendation: tests use the
+    SBCL contrib =sb-bsd-sockets=, so there is no new dependency.
+16. *SBCL pin (before WP12).* ADR 0015, line 441 leaves it to this plan.
+    Recommendation:
+    - the pin is =SBCL_VERSION= in the =Makefile=;
+    - =channels.scm= must give the same version, and =make doctor= checks
+      it;
+    - =ci/install-sbcl.sh= builds it in CI and in the image's build stage.
+17. *Items a record or plan gives to Phase 1 that this plan moves (before
+    the exit review).* Decided on 2026-12-21: all five as recommended. The
+    sentences named below stand in their records unchanged; the failure
+    ledger lists them (MD-LIF-26).
+    - a. ADR 0015, line 450: "a body over the limit is refused while
+      streaming". The approach plan puts ADR 0003's request limits in
+      Phase 2. Recommendation: Phase 2; the in-flight half stays in WP10.
+    - b. ADR 0008, line 482: =konbini.lib.openapi= in Phase 1 "before an API
+      provider depends on it". Phase 1 has no API provider, the approach
+      plan puts OpenAPI in Phase 2, and its YAML reader is not yet an
+      approved dependency. Recommendation: Phase 2.
+    - c. ADR 0010, line 408: "Phase 1 first implements the pure TP1 vectors
+      ...". Recommendation: Phase 4, before Akaibu adopts the library,
+      which is the ADR's own guard.
+    - d. The approach plan, "Phase 1": "Prove local and remote adapters can
+      satisfy one contract". No remote adapter exists. Recommendation:
+      Phase 4, with ADR 0003 follow-up 5 (the archives reference).
+    - e. =import-rehearsal-plan.org=, line 9: the rehearsal starts "once
+      Phase 1 supplies target migrations and a sealed import runner". The
+      target migrations come in Phases 3, 4 and 6. Recommendation: Phase 1
+      supplies only the migration runner, and the importer follows the
+      migrations.
+
+* Risks
+
+- *The lint may fail on a frozen document.* Then stop, record it in the
+  failure ledger, and ask the owner. The lint does not change the text.
+- *Phase 3 changes the coordinator.* It inserts Koseki first and
+  reconciliation into the startup order. The generated-history tests of WP7
+  are the guard.
+- *Fixtures can hide what real services show.* The =full= executable with
+  fake providers in Phase 2 narrows the gap.
+- *Build time.* Building the executable inside =make check= (decision 13),
+  and =docker-smoke= on two architectures for every push, cost time and CI
+  minutes. Batch pushes.
+- *Version-bound facts.* Spike 1's listener and signal facts hold for SBCL
+  2.6.4 and Hunchentoot 1.3.1. The process tests are what catch a change
+  after an upgrade.
+- *Timing tests.* Real-time process tests can flake. Use barriers and fake
+  clocks wherever a test can, and generous bounds where it cannot.

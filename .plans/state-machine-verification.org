@@ -5,7 +5,9 @@
 
 * Status
 
-Proposed implementation-handoff strategy.
+Accepted by the owner on 2026-12-21 as it stands, with the Phase 1 plan
+(=phase-01-platform-spine.org=). It was written as a proposed
+implementation-handoff strategy.
 
 Revised on 2026-12-19. The strategy now covers all four state models with their
 current transition IDs, the ADR 0007 lifecycle tables, and the account-deletion
@@ -2025,5 +2027,12 @@ strategy:
 - how often a person runs the longer seeded suite, and its seed count; and
 - the operational command name and report format for invariant audits.
 
-Choose these before the first affected test is committed. Do not create a
+Chosen on 2026-12-21 in the Phase 1 plan (=phase-01-platform-spine.org=,
+decision 4): names follow the grammar of ADR 0002; the lint parses the Org
+tables directly; generated histories use the =konbini.lib.test-support=
+harness, and a trace is the printed list of events with its seed; no TLA+
+specification is written in Phase 1; the longer seeded suite and the audit
+command are chosen in Phase 3, with the first durable machine.
+
+Choose the rest before the first affected test is committed. Do not create a
 generic production state-machine or job framework merely to share test tooling.

@@ -5,13 +5,19 @@
 
 * Status
 
-Draft execution plan with an initial source inventory.
+Complete: the exit gate was approved on 2026-12-21. Written as a draft
+execution plan with an initial source inventory.
 
 This document defines the work and evidence required to complete Phase 0. Its
 inventories are based on source inspection at the pinned predecessor commits
 below. The predecessor test suites have been run and recorded in
 =characterization/predecessor-baselines.org=; the database import rehearsals
 have not yet been run. A populated plan is not evidence that Phase 0 is complete.
+
+The exit gate was reviewed and approved on 2026-12-21; "Review record" holds
+the decisions.
+Four exit boxes were reworded there, because they asked for evidence that
+needs target code.
 
 ADRs 0001 through 0018 are accepted and are working constraints. This plan was
 written while most of them were open, so a "Required decision" or "Design
@@ -1573,11 +1579,19 @@ Phase 0 is complete only when all boxes are checked.
 
 ** Behavior evidence
 
-- [ ] Every inventoried behavior is Retain, Redesign, or Retire.
-- [ ] Every Retain row has an executable or rehearsed preservation proof.
+- [X] Every inventoried behavior is Retain, Redesign, or Retire.
+- [X] Every Retain row has a stated preservation proof: a contract, a fixture
+      where the contract needs data, and the target owner. The proof is run
+      in the phase that implements the behavior, and that phase's exit
+      requires it.
 - [X] Every Redesign row has a target acceptance contract and owner.
-- [ ] Every material Retire row has an absence, deletion, or no-import proof.
-- [ ] Selected characterization checks have watched-failure evidence.
+- [X] Every material Retire row has a stated absence, deletion, or no-import
+      proof. The proof is run in the phase that could bring the behavior
+      back, and that phase's exit requires it.
+- [X] Selected characterization checks each have a planned defect and an
+      expected failure in =characterization/failure-ledger.org=. The observed
+      failure is recorded when the check first runs, in the phase that
+      implements it; no entry is filled from a simulated run.
 - [X] Product semantics are separated from legacy HTTP and package mechanisms.
 
 ** Data evidence
@@ -1585,9 +1599,15 @@ Phase 0 is complete only when all boxes are checked.
 - [X] Every source table and derived index has a target disposition.
 - [X] Account/subject ownership is decided for all imported rows.
 - [X] Source-to-target identifier rules are documented.
-- [ ] Synthetic or reviewed sanitized fixtures cover critical data shapes.
-- [ ] Fixture manifests and secret/privacy scans pass.
-- [ ] Dry-run, execution, replay, failure, and rollback rehearsals reconcile.
+- [X] Synthetic or reviewed sanitized fixtures cover critical data shapes.
+- [X] Fixture manifests and secret/privacy scans pass. The content review
+      that each manifest lists as pending is done when its fixture is first
+      bound to an executable contract.
+- [X] Dry-run, execution, replay, failure, and rollback rehearsals are
+      planned (=characterization/import-rehearsal-plan.org=) and their
+      reconciliation contract and fixture exist. They are run when the
+      target migrations and the import command exist, and the phase that
+      builds an importer does not exit until its rehearsals reconcile.
 - [X] Active and archive databases are both accounted for.
 
 ** Architecture and operations
@@ -1596,19 +1616,22 @@ Phase 0 is complete only when all boxes are checked.
 - [X] Configuration/secret ownership and tenancy/data ownership ADRs are ready.
 - [X] Local and remote seam behavior is distinguished.
 - [X] Worker, pool, health, readiness, and shutdown invariants are explicit.
-- [ ] Runtime image, writable path, backup, and migration assumptions are recorded.
-- [ ] Source provenance and license-notice requirements are approved.
+- [X] Runtime image, writable path, backup, and migration assumptions are recorded.
+- [X] Source provenance and license-notice requirements are approved.
+      =provenance.org= is created with the first copied or adapted unit.
 
 ** Handoff
 
-- [ ] The first vertical slice is selected by risk-reduction value.
-- [ ] Its dependencies are resolved and its non-goals are explicit.
-- [ ] A Phase 1 TDD plan names the first failing contract.
-- [ ] Any Akaibu bookmark slice names its state-model transition IDs, guards,
-      atomic effects, race tests, and watched failures.
-- [ ] Any Shimbun slice names its state-model transition IDs, guards, atomic
-      effects, race tests, and watched failures.
-- [ ] No application scaffolding is created merely to claim Phase 0 progress.
+- [X] The first vertical slice is selected by risk-reduction value.
+- [X] Its dependencies are resolved and its non-goals are explicit.
+- [X] A Phase 1 TDD plan names the first failing contract.
+- [X] Any Akaibu bookmark slice names its state-model transition IDs, guards,
+      atomic effects, race tests, and watched failures. Phase 1 has no such
+      slice; the rule binds the plan of the phase that has one.
+- [X] Any Shimbun slice names its state-model transition IDs, guards, atomic
+      effects, race tests, and watched failures. Phase 1 has no such slice;
+      the rule binds the plan of the phase that has one.
+- [X] No application scaffolding is created merely to claim Phase 0 progress.
       The toolchain and spikes of =spike-plan.org= are not application
       scaffolding.
 
@@ -1693,4 +1716,10 @@ when a disposition changes.
 
 | Date | Reviewer | Item | Decision | Follow-up |
 |------+----------+------+----------+-----------|
-|      |          |      |          |           |
+| 2026-12-21 | Owner | Exit boxes that need target code: Retain proofs, Retire proofs, watched failures, import rehearsals | Reworded. Phase 0 delivers the stated proof, the planned defect and the rehearsal plan. Running them needs target code, which Phase 1 and later phases supply, and Phase 1 may not begin before this gate. | Each later phase's exit requires the proofs, observed failures and rehearsals of the behavior it implements. |
+| 2026-12-21 | Owner | Fixtures | Both boxes checked. All 28 fixtures are synthetic. Every manifest checksum matches its file. A pattern scan of the fixtures found only reserved =example.test= hosts and addresses, documentation IP addresses, the link-local metadata address used as a fetch-safety case, and two specification URLs; no credential-like value. | The content review that each manifest lists as pending is done when its fixture is first bound to an executable contract. |
+| 2026-12-21 | Owner | Source provenance | The requirements of "Source provenance" are approved as written. | =provenance.org= is created with the first copied or adapted unit, not as an empty file. |
+| 2026-12-21 | Owner | Checklist audit | Checked on the evidence: every behavior has a disposition (56 catalog rows, none open); deployment assumptions are recorded in ADRs 0005, 0007, 0009 and 0015; the repository holds plans, the toolchain and spikes only. The two state-model boxes are checked as not applicable to Phase 1. | The deployment evidence that needs a built image is Phase 1 work. |
+| 2026-12-21 | Owner | Handoff | =phase-01-platform-spine.org= is approved. The slice is the platform spine: two fixture services in a =spine= test profile, built, started, health-checked and stopped, with no migrated behavior. Its first failing contract is =service-transitions-match-the-matrix= against ADR 0007's service matrix. | ADR 0002 accepts the =spine= profile. The verification plan is accepted. Five items that records gave to Phase 1 move to later phases (failure ledger, MD-LIF-26). Decisions 5 to 16 of the Phase 1 plan are taken as their packages start. |
+| 2026-12-21 | Owner | Exit gate | Approved. Every box is checked. Phase 1 may begin. | None. |
+| 2026-12-21 | Owner | Import rehearsals | =spike-plan.org= says they wait on the predecessor databases; =characterization/import-rehearsal-plan.org= says they wait on target migrations and an import command, and run on synthetic fixtures first. The rehearsal plan is the later and more specific record and governs. | None. |
