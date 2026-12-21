@@ -1,0 +1,343 @@
+#+title: Deletion-fence spike: report
+
+Written by =make spike NAME=deletion-fence=. Event groups: core, partial-start, flight, build, file, operator, disable.
+
+* Examples
+
+| File | Rule | Example | Result |
+|-
+| participant | purged | a purge removes the subject's rows, keeps others, writes the receipt | pass |
+| participant | already-purged | a second purge returns the stored receipt unchanged, also for another operation | pass |
+| participant | fence | after the receipt both checks refuse, and nothing is written | pass |
+| participant | acknowledged-no-data | an absent file is acknowledged and nothing is created | pass |
+| participant | not-in-build | a participant outside the build is not called, file or no file | pass |
+| koseki | KAC-01 | a subject is provisioned once; a deleted subject's ID cannot be provisioned again | pass |
+| koseki | KAC-05 | only an active account is disabled, and a disabled account does not authenticate | pass |
+| koseki | KAC-07 | admission of an active account: deletion-pending, one pending operation, all unacknowledged | pass |
+| koseki | KAC-07 | a disabled account is admitted, with an empty participant list | pass |
+| koseki | KAC-07 | refusal: no account in any state is admitted nowhere, and nothing is written | pass |
+| koseki | KAC-10 | a repeat while deletion-pending writes nothing and returns the one operation ID | pass |
+| koseki | KAC-10 | a repeat for a deleted subject returns the tombstone's operation and writes nothing | pass |
+| koseki | KAC-10 | a repeat for a tombstone that KAC-12 wrote returns the receipt's operation, readable as a row | pass |
+| koseki | DEL-02 | a claim adds the build's participants the snapshot lacks and removes none | pass |
+| koseki | DEL-02 | a claim sets a not-in-build participant that the build contains back to unacknowledged | pass |
+| koseki | DEL-02 | a claim keeps an acknowledgement of a participant the build dropped | pass |
+| koseki | DEL-02 | refusal: a completed operation is not claimed, and nothing changes | pass |
+| koseki | DEL-03 | a purge with a receipt is recorded once; a duplicate is a no-op | pass |
+| koseki | DEL-03 | an already-purged receipt may name an earlier operation | pass |
+| koseki | DEL-03 | an acknowledged-no-data result needs no receipt | pass |
+| koseki | DEL-03 | refusal: a purge without a receipt, or with another subject's, records nothing | pass |
+| koseki | DEL-03 | refusal: a participant outside the snapshot, an unknown result, a completed operation | pass |
+| koseki | DEL-05 | not-in-build is recorded for an unacknowledged participant, once | pass |
+| koseki | DEL-05 | refusal: an acknowledgement is never turned into not-in-build | pass |
+| koseki | DEL-03 | a not-in-build participant that is called after the build regained it can acknowledge | pass |
+| koseki | DEL-08 | finalization: the accounts row goes, the tombstone and a completed operation stay | pass |
+| koseki | DEL-08 | an empty snapshot passes, and so does one that is entirely not-in-build | pass |
+| koseki | DEL-08 | refusal: an unacknowledged participant blocks finalization, and nothing is written | pass |
+| koseki | DEL-08 | refusal: a completed operation is not finalized again | pass |
+| koseki | DEL-08 | a participant dropped from the build after acknowledging stays acknowledged through claim and finalize | pass |
+| koseki | DEL-08 | a not-in-build participant that the build lacks does not block finalization | pass |
+| koseki | DEL-08 | a not-in-build participant that the build contains again blocks finalization until claimed and acknowledged | pass |
+| koseki | KAC-11 | re-admission of an active account: a new pending operation, trigger reconciliation, all unacknowledged | pass |
+| koseki | KAC-11 | a disabled account is re-admitted too | pass |
+| koseki | KAC-11 | refusal: a deletion-pending, deleted or unknown subject is not re-admitted, and nothing is written | pass |
+| koseki | KAC-12 | a tombstone for an unknown subject comes with a completed operation row of the same ID | pass |
+| koseki | KAC-12 | refusal: an account in any state, or an existing tombstone, blocks it, and nothing is written | pass |
+| koseki | KAC-12 | a second record for the same subject finds the tombstone and does nothing | pass |
+| koseki | REC-05 | unknown subjects: no account in any state and no tombstone, in the order given | pass |
+| worker | DEL-08 | a full deletion with two participants, step by step | pass |
+| worker | DEL-03 | one step is one transaction: after :called the receipt exists and Koseki does not know | pass |
+| worker | DEL-03 | a crash after :called loses the result; the next call gives already-purged and the deletion completes | pass |
+| worker | DEL-03 | the repeated call after a crash is already-purged and the receipt keeps its operation | pass |
+| worker | DEL-08 | a crash after every step, at every point, still ends in a completed deletion | pass |
+| worker | DEL-03 | a participant whose file is absent is acknowledged with no data, and nothing is created | pass |
+| worker | DEL-05 | a participant dropped from the build before the call is recorded not-in-build, the deletion finalizes, its rows stay | pass |
+| worker | DEL-02 | dropped, then added back while pending: the next claim resets it and it is purged before finalization | pass |
+| worker | DEL-02 | two pending operations: the lowest ID first | pass |
+| worker | DEL-02 | nothing pending: :idle, memory stays NIL, nothing is written | pass |
+| worker | DEL-03 | a result that Koseki refuses is dropped, and the deletion still completes | pass |
+| reconcile | REC-01 | a receipt of an active subject re-admits the deletion with a new operation | pass |
+| reconcile | REC-01 | a disabled account is re-admitted too | pass |
+| reconcile | KAC-11 | receipts of one subject in two participants give one operation | pass |
+| reconcile | REC-02 | a receipt of a subject Koseki does not know writes a tombstone and its completed operation | pass |
+| reconcile | REC-01/02 | a receipt of a deletion-pending or deleted subject, and an unacknowledged or not-in-build participant, need nothing | pass |
+| reconcile | REC-03 | a tombstone with no receipt is purged with the tombstone's operation, and Koseki is not changed | pass |
+| reconcile | REC-04 | an acknowledgement with no receipt is purged with the operation's ID; the acknowledgement stays | pass |
+| reconcile | REC-02/03 | order: a tombstone written in step 1 is purged from the other participant, with its operation ID, and not before | pass |
+| reconcile | REC-01/03 | order: a REC-01 finding in a later participant comes before a REC-03 purge in an earlier one | pass |
+| reconcile | step | one step is one transaction: three findings take three steps and no step writes two databases | pass |
+| reconcile | idempotence | after :done another step is :done and changes nothing | pass |
+| reconcile | scope | a participant outside the build is not touched | pass |
+| reconcile | scope | a participant whose file is absent is skipped and no file is created | pass |
+| reconcile | REC-05 | unknown subjects are counted per participant; a disabled or deletion-pending subject is not unknown; nothing is written | pass |
+| reconcile | purge-unknown | purge-unknown-subjects! tombstones each unknown subject with a new ID and purges every participant; a second run does nothing | pass |
+| reconcile | purge-unknown | the full pass runs first: a receipt's subject gets the receipt's operation ID, not a new one | pass |
+
+* Exploration
+
+** Both participant files present
+
+- Subjects whose deletion may be requested: a.
+- Starting points: 63, the world after each beginning of the 6 scripted deletions in =*prefixes*=.
+- From each: every sequence of up to 5 more events.
+- Sequences of that length or less that were followed: 113748 (113685 event applications).
+- Distinct states reached and checked: 25868.
+- Time: 413.2 s.
+
+| Class | Kind | Findings | Distinct details |
+|-
+| limit-admission-no-receipt | stated limit | 3216 | 1 |
+| limit-completed-deletion-no-receipt | stated limit | 1481 | 20 |
+| receipt-outside-the-build | records disagree | 1815 | 22 |
+
+*** limit-admission-no-receipt
+
+- a's admitted deletion is forgotten after a Koseki restore and no receipt is left
+  (:drop "reader") (:start) (:delete "a") (:crash) (:restore "koseki" 0)
+
+*** limit-completed-deletion-no-receipt
+
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives, reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 0) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives, reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 0) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:restore "archives" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:restore "archives" 0)
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "disabled"; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:start) (:disable "a")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "disabled"; rows in archives, reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:restore "archives" 0) (:start) (:disable "a")
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in reader
+  (:restore "koseki" 0) (:drop "archives") (:purge-unknown) (:restore "koseki" 0) (:restore "reader" 0)
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in reader
+  (:restore "koseki" 0) (:drop "archives") (:purge-unknown) (:restore "koseki" 2) (:restore "reader" 0)
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives, reader
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:restore "archives" 0) (:restore "reader" 0)
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives, reader
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:restore "archives" 0) (:restore "reader" 0)
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:restore "archives" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "disabled"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "archives") (:start) (:disable "a")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "disabled"; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:restore "archives" 0) (:drop "archives") (:start) (:disable "a")
+
+*** receipt-outside-the-build
+
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in reader
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in reader
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 1) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0) (:drop "reader")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "reader")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0) (:drop "reader")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "reader")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"; rows in reader
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in archives
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:restore "archives" 0) (:drop "reader")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in reader
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:restore "reader" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in archives
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:restore "archives" 0) (:drop "reader")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in reader
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:restore "reader" 0) (:drop "archives")
+
+** The reader file absent at first
+
+- Subjects whose deletion may be requested: a.
+- Starting points: 56, the world after each beginning of the 6 scripted deletions in =*prefixes*=.
+- From each: every sequence of up to 5 more events.
+- Sequences of that length or less that were followed: 85815 (85759 event applications).
+- Distinct states reached and checked: 18739.
+- Time: 253.1 s.
+
+| Class | Kind | Findings | Distinct details |
+|-
+| limit-admission-no-receipt | stated limit | 2355 | 1 |
+| limit-completed-deletion-no-receipt | stated limit | 2172 | 11 |
+| receipt-outside-the-build | records disagree | 1521 | 10 |
+
+*** limit-admission-no-receipt
+
+- a's admitted deletion is forgotten after a Koseki restore and no receipt is left
+  (:drop "reader") (:start) (:delete "a") (:crash) (:restore "koseki" 0)
+
+*** limit-completed-deletion-no-receipt
+
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:restore "archives" 0)
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "disabled"; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:start) (:disable "a")
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:restore "archives" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives, reader
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:work) (:work) (:create-file "reader") (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:import "a" "reader")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "disabled"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "archives") (:start) (:disable "a")
+
+*** receipt-outside-the-build
+
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in reader
+  (:start) (:delete "a") (:work) (:work) (:create-file "reader") (:crash) (:restore "koseki" 1) (:drop "archives") (:import "a" "reader")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in reader
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:work) (:work) (:create-file "reader") (:crash) (:restore "koseki" 1) (:drop "archives") (:import "a" "reader")
+
+** Both subjects may be deleted
+
+- Subjects whose deletion may be requested: a, b.
+- Starting points: 63, the world after each beginning of the 6 scripted deletions in =*prefixes*=.
+- From each: every sequence of up to 4 more events.
+- Sequences of that length or less that were followed: 97905 (97842 event applications).
+- Distinct states reached and checked: 28436.
+- Time: 375.2 s.
+
+| Class | Kind | Findings | Distinct details |
+|-
+| limit-admission-no-receipt | stated limit | 3673 | 2 |
+| limit-completed-deletion-no-receipt | stated limit | 321 | 12 |
+| receipt-outside-the-build | records disagree | 700 | 18 |
+
+*** limit-admission-no-receipt
+
+- a's admitted deletion is forgotten after a Koseki restore and no receipt is left
+  (:drop "reader") (:start) (:delete "a") (:crash) (:restore "koseki" 0)
+- b's admitted deletion is forgotten after a Koseki restore and no receipt is left
+  (:start) (:delete "b") (:crash) (:restore "koseki" 0)
+
+*** limit-completed-deletion-no-receipt
+
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives, reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 0) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives, reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 0) (:restore "archives" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:restore "archives" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is NIL; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:restore "archives" 0)
+- b's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "active"; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:restore "archives" 0)
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "disabled"; rows in archives
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:start) (:disable "a")
+- a's completed deletion is forgotten after a Koseki restore and no receipt is left; the account is "disabled"; rows in archives, reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:restore "archives" 0) (:start) (:disable "a")
+
+*** receipt-outside-the-build
+
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in reader
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in reader
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 1) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 0) (:drop "archives")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0) (:drop "reader")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "reader")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 0) (:restore "archives" 0) (:drop "reader")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"; rows in archives
+  (:start) (:delete "a") (:work) (:work) (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:restore "archives" 0) (:drop "reader")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"; rows in reader
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is NIL
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 0) (:drop "archives")
+- b's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "active"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 0) (:purge-unknown) (:restore "koseki" 2) (:drop "archives")
+- a's admission is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash) (:drop "reader") (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+- a's completed deletion is forgotten after a Koseki restore; its only receipt is in a participant the start does not reconcile; the account is "disabled"; rows in reader
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work) (:crash) (:add "reader") (:restore "koseki" 1) (:drop "archives") (:start) (:disable "a")
+

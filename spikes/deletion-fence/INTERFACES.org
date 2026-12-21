@@ -1,0 +1,128 @@
+#+title: Deletion-fence spike: the decided interfaces
+
+Everything here is decided. A file that needs something different reports it;
+it does not change another file or this one.
+
+* Files
+
+| File | Holds | Depends on |
+|------+-------+------------|
+| =lib/db.lisp= | Package, environment, SQLite helpers, both schemas, examples | |
+| =lib/participant.lisp= | A participant's operations and the application's port | db |
+| =lib/koseki.lisp= | Koseki's accounts, operations and tombstones | db |
+| =lib/worker.lisp= | The deletion worker, one transaction per step | db, participant, koseki |
+| =lib/reconcile.lisp= | Reconciliation, one transaction per step; =purge-unknown-subjects= | db, participant, koseki |
+| =lib/driver.lisp= | Events, exploration, the checks, the report | all |
+
+=run.lisp= loads them in that order. =FILE=<name>= loads up to that file and
+runs its examples only.
+
+* Ground rules
+
+- Package =deletion-fence=; no new package, no new dependency. Use the
+  helpers of =lib/db.lisp=: =with-db=, =with-transaction=, =rows=, =one=,
+  =run!=, =create-file!=, =koseki-path=, =participant-path=, =in-build?=,
+  =next-operation-id!=, =define-example=, =expect=.
+- AGENTS.md applies: no keyword =loop=; predicates end in =?=, functions
+  with a side effect in =!=; typed conditions, never =(error "string")=;
+  never handle =t= or =serious-condition=; no =ignore-errors=.
+- *One transaction is one step.* Every function that writes does so in
+  exactly one =with-transaction= on one database, and reads what it decides
+  on inside that transaction. No function writes two databases. This is
+  what makes "crash at every step boundary" mean something.
+- A rule that the model states is written as the model states it, with the
+  row ID in a comment. Where the model is silent or two readings exist,
+  choose one, write =;; JUDGEMENT:= with the reason at that place, and list
+  it in your report.
+- Operation IDs come only from =(next-operation-id! env)=, called by the
+  code that starts an admission. Never derive an ID from database content.
+- Tables are those of =*koseki-schema*= and =*participant-schema*=. A
+  deleted account has no =accounts= row; its tombstone is the record.
+- Participant IDs are strings, ="archives"= and ="reader"=, in ascending
+  order. A participant list is a list of those strings.
+- Left out everywhere: leases, tokens, attempt counts, failure counts,
+  backoff, =blocked=, =process-recoveries=, audit events, idempotency
+  records, credentials, the last-administrator guard, revisions.
+
+* =lib/participant.lisp= (written; the worked example)
+
+Read it. The port functions take the environment: =port-purge=,
+=port-receipts=, =port-data-subjects=, =reconciled-participants=.
+
+* =lib/koseki.lisp=
+
+Each function takes =db=, an open connection to Koseki's file, and is at
+most one transaction.
+
+| Function | Returns | Model |
+|----------+---------+-------|
+| =(koseki-create-file! env)= | the path | |
+| =(koseki-provision! db subject)= | =:provisioned=, or =:exists= when an account or a tombstone has that ID | KAC-01 |
+| =(koseki-disable! db subject)= | =:disabled= or =:not-active= | KAC-05 |
+| =(koseki-account-state db subject)= | =:active=, =:disabled=, =:deletion-pending=, =:deleted= (a tombstone), or NIL | |
+| =(koseki-authenticates? db subject)= | true only for =:active= | |
+| =(koseki-admit-deletion! db subject operation participants trigger)= | =:admitted=; or =(values :existing-operation id)= for a subject that is deletion-pending or deleted; or =:no-account= | KAC-07, KAC-09, KAC-10, DEL-01 |
+| =(koseki-operation db operation)= | =(id subject state trigger ((participant status) ...))= with the participants in ascending order, state and status as keywords; or NIL | |
+| =(koseki-pending-operations db)= | every pending operation in that shape, by ID | port operation 2 |
+| =(koseki-tombstones db)= | =((subject operation) ...)= by subject | port operation 1 |
+| =(koseki-claim! db operation build)= | =:claimed= or =:not-pending= | DEL-02, the snapshot effects only |
+| =(koseki-record-result! db operation participant result &optional receipt)= | =:recorded=, =:no-op= (already settled that way), or =:refused= | DEL-03, DEL-05 |
+| =(koseki-finalize! db operation build)= | =:completed=, =:not-ready= (the finalization guard fails), or =:not-pending= | DEL-08 with KAC-08 |
+| =(koseki-readmit! db subject operation participants)= | =:readmitted= or =:nothing-to-do= | port operation 3, KAC-11 |
+| =(koseki-record-tombstone! db subject operation)= | =:recorded= or =:nothing-to-do= | port operation 4, KAC-12 |
+| =(koseki-unknown-subjects db subjects)= | the subjects with no account in any state and no tombstone, in the order given | port operation 5 |
+
+=result= in =koseki-record-result!= is a port result: =:purged= or
+=:already-purged= (with =receipt= as =(subject operation)=),
+=:acknowledged-no-data=, or =:not-in-build=. =trigger= is a string of the
+schema: ="administrator"=, ="owner"= or ="reconciliation"=.
+
+* =lib/worker.lisp=
+
+#+begin_src lisp
+(worker-step! env memory)  ; => (values new-memory did)
+#+end_src
+
+=memory= is what the worker holds between steps, and only the worker reads
+it. It is an immutable value made of lists, strings, keywords and numbers
+(no struct, no hash table): the driver prints it to compare states, and
+keeps old ones. =worker-step!= returns a new value and never changes one. NIL means it holds nothing; the driver passes NIL after a crash. =did=
+is one of =:idle= (nothing is due; memory stays NIL), =:claimed=, =:called=
+(one purge call through the port), =:recorded=, =:finalized=.
+
+- Each call does at most one transaction on one database: a claim, or one
+  participant call, or recording one result, or finalization.
+- Order: the pending operation with the lowest ID; claim it (DEL-02); then
+  its unsettled participants one at a time in ascending ID order, a call and
+  then the recording of its result; then finalization when the guard holds.
+- A result that was obtained and not yet recorded is in =memory= and is lost
+  with it.
+- The driver calls the worker only while the application is running.
+
+* =lib/reconcile.lisp=
+
+| Function | Returns | Model |
+|----------+---------+-------|
+| =(reconcile-step! env)= | =:more= after doing one thing, =:done= when nothing is left to do | ADR 0012 steps 1 and 2; REC-01 to REC-04 |
+| =(reconcile! env)= | =:done=, after calling the step until it says so | |
+| =(unknown-subject-counts env)= | =((participant count) ...)= for the reconciled participants | REC-05 |
+| =(purge-unknown-subjects! env)= | =((participant count) ...)=, the subjects purged per participant | ADR 0012, "Limits after restoring Koseki" |
+
+- Each =reconcile-step!= does at most one transaction on one database, and
+  decides what to do from the databases as they are at that call.
+- No REC-03 or REC-04 purge is made while any REC-01 or REC-02 finding is
+  left, in any participant.
+- A re-admission's snapshot is the full participant set of the running
+  build.
+
+* Examples
+
+Each file ends with examples for its own rules:
+
+#+begin_src lisp
+(define-example "koseki" "DEL-03" "an acknowledgement is recorded once"
+  ...)   ; ENV is bound to a fresh environment; no file exists yet
+#+end_src
+
+An example checks the stored rows, not only the returned keyword, and at
+least one refusal for every guard. It must fail when the rule is broken.

@@ -1,0 +1,58 @@
+#+title: Spike 4: deletion fence and reconciliation
+
+* Question
+
+Does the fence, with receipts and startup reconciliation, keep deleted data
+deleted across crashes and restores?
+
+* Plan text that depends on the answer
+
+- ADR 0012, "Account deletion coordination": participants, the purge and its
+  receipt, the fence, tombstone authority and reconciliation, and "Limits
+  after restoring Koseki".
+- ADR 0007, "Deletion reconciliation at startup".
+- ADR 0005, what a restore of one database does and what the next start
+  repairs.
+- The Koseki state model: KAC-07, KAC-08, KAC-10 to KAC-12, the deletion work
+  machine (DEL-01 to DEL-10) and REC-01 to REC-05.
+
+* What is built
+
+- A toy Koseki (accounts, deletion operations, tombstones) and two toy
+  participants, =archives= and =reader=, each in its own SQLite file.
+- The deletion worker and startup reconciliation, each written so that it
+  does one transaction per step. A crash is "no further step".
+- A driver that explores every sequence of events up to a stated length:
+  deletion requests, worker steps, writes that began before a purge, crashes,
+  starts that crash part-way, restores of any one database to any earlier
+  content, and builds that drop or regain a participant.
+- After every sequence the driver makes one completed start and checks:
+  1. no row of a tombstoned subject is left in a participant database of the
+     running build;
+  2. no live account lost data;
+  3. every deletion operation reaches a final state.
+
+=INTERFACES.org= fixes the functions and the tables.
+
+* What is left out, on purpose
+
+Leases, retries, backoff and blocking (spike 3 covered them): the worker
+retries until it finishes, and no participant call fails. Migrations and
+storage errors. Authentication beyond "the account is active". Real process
+death: a crash here is the end of the step sequence between two SQLite
+transactions. That rests on SQLite's own promise that a committed
+transaction survives and an uncommitted one leaves nothing, under ADR 0005's
+WAL and =synchronous=FULL=. No spike has tested that promise by killing a
+process.
+
+* Done when
+
+The driver has run every sequence up to a stated length, and each violation
+is filed with its sequence.
+
+* How to run
+
+#+begin_example
+scripts/guix-env make spike NAME=deletion-fence
+scripts/guix-env sh -c 'FILE=koseki make spike NAME=deletion-fence'
+#+end_example
