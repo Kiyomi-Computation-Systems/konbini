@@ -16,6 +16,10 @@ requested cancellation; a stall that ends in a process exit is recovered by
 the next process; and the loser of two concurrent first uses of one
 idempotency key gets the winner's response.
 
+Revised on 2026-12-21: the range of =application.worker.max-free-recoveries=
+is 1 through 10, and AKB-META-17 tests the key at its minimum of 1 in place
+of 0.
+
 * Scope
 
 Akaibu owns one durable metadata refresh operation per requested fetch and
@@ -129,7 +133,7 @@ count is on the bookmark, so it carries from one operation to the next.
   kept (MR-06). At or above the maximum it becomes =terminal-failed= with
   the safe class =lease_expired= (MR-08).
 - *Earlier generation, =process-recoveries= below
-  =application.worker.max-free-recoveries=* (ADR 0007; default 2, range 0
+  =application.worker.max-free-recoveries=* (ADR 0007; default 2, range 1
   through 10): the process died or was stopped, so the work is probably not
   at fault. The operation becomes =retry=, due at once, with its attempt
   count decremented and =process-recoveries= incremented (MR-12). No failure
@@ -256,7 +260,7 @@ metadata projection.
 | AKB-META-14 | Pure and repository | A fetched response with no valid candidate completes as =terminal-failed= with =unusable_content= in the completion call and leaves the published page unchanged. | =unusable-content= vector |
 | AKB-META-15 | Repository | No conditional request is planned without a published page and stored validators; a full successful fetch replaces the stored validators without advancing the revision. | Synthetic extension |
 | AKB-META-16 | Repository | The periodic pass removes idempotency records 24 hours old or older and keeps newer ones; a replay of an expired record is handled as a new request. | Fake clock |
-| AKB-META-17 | Pure and repository | An expired lease of an earlier process generation with =process-recoveries= at or above the key is charged: =retry= with the backoff and the attempt kept, or =terminal-failed= with =lease_expired= at or above the maximum attempt. A live worker's completion resets the counter to 0; a drain release leaves it. With the key at 0 no recovery is free. The counter is the bookmark's: it survives the end of an operation, and a new operation of the same bookmark starts with it. | =process_recoveries= vectors; synthetic two-operation extension |
+| AKB-META-17 | Pure and repository | An expired lease of an earlier process generation with =process-recoveries= at or above the key is charged: =retry= with the backoff and the attempt kept, or =terminal-failed= with =lease_expired= at or above the maximum attempt. A live worker's completion resets the counter to 0; a drain release leaves it. With the key at 1, its minimum, only the first recovery in a row is free. The counter is the bookmark's: it survives the end of an operation, and a new operation of the same bookmark starts with it. | =process_recoveries= vectors; synthetic two-operation extension |
 | AKB-META-18 | Repository | A failed refresh of a bookmark with a published page sets the last refresh disposition =failed= and leaves the page, "page published", and the validators; the next fetch is conditional. | Synthetic extension |
 | AKB-META-19 | Repository | No claim succeeds once the claim gate is closed; a fetch interrupted by a stall cancellation leaves its lease held and no release is applied, outside shutdown and also between the closing of the claim gate and the service's drain; recovered in the same process the attempt is spent, and recovered by the next process it takes MR-12 while free recoveries remain. | Fake supervisor extension |
 | AKB-META-20 | Repository | A refresh of a bookmark whose =process-recoveries= is above 0 is claimed only while no other refresh lease of the current process generation is held, and nothing else is claimed while it is leased. | Synthetic extension |

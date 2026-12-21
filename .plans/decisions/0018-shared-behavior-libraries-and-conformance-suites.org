@@ -43,6 +43,22 @@ budgets of the unauthenticated operations are checked after the body is
 parsed and before any other validation; and the lint reads a checked-in
 copy of the assignment table (ADR 0002), not this record.
 
+Amended on 2026-12-21: after spike 3 (=spikes/lease-decisions/RESULT.org=)
+the lease library section lists the functions as the spike tested them: a
+failure count in the lease value, the charging mode in the policy, a
+checkpoint with optional renewal and exported helpers;
+giving the attempt back applies only under an attempt policy (ADR 0007). All
+four work tables now use both lease groups, the assignment gains Koseki's
+=lease-attempts-backoff= run, and no service is the first full consumer of
+the lease library. After spike 6 (=spikes/request-stages/RESULT.org=) the
+stage table puts the two refusals of ADR 0014 in stage B; the several-
+transaction rule names what Tenki's read and write check; stage 9 answers
+=412= for a target with no stored revision; stage 1 refuses a failed CSRF or
+origin check with =403 forbidden=; the =request-stage-order= description says
+which pairs have no request that both refuse; and the list of what the
+request-stage suites cannot prove gains a missing stage 7 check in a later
+transaction.
+
 * Decision
 
 Five behaviors that several services must perform identically move into shared
@@ -53,7 +69,7 @@ against its own adapter.
 
 | Library | Holds | Consumers |
 |---------+-------+-----------|
-| =konbini.lib.leases= | Leased-work decisions | Akaibu, Shimbun; Koseki in part |
+| =konbini.lib.leases= | Leased-work decisions | Akaibu, Shimbun, Koseki |
 | =konbini.lib.deletion= | Deletion participant: receipt, fence, purge wrapper, listings | Akaibu, Shimbun, Tenki |
 | =konbini.lib.idempotency= | Idempotency record store, replay gate, cleanup | All four |
 | =konbini.lib.http= (existing candidate) | The order of the request stages before the transaction, the rule for the order inside it, and the shared outcome-to-problem mapping | All four |
@@ -94,55 +110,85 @@ those rules to the behaviors the reviews showed to be shared.
 
 Pure functions only. No database access, no clock, no threads.
 
-The library defines an immutable lease value (state, attempt, token, expiry,
-process generation, process recoveries, next-due time) and a policy value
-(lease seconds, attempt limit, backoff base and cap, free-recovery limit). It
-exports one decision function for each event in ADR 0007's lease rules:
+The library defines two immutable values.
 
-- claim: is the item due, may it be claimed beside the leases the worker
-  already holds (the isolation rule of ADR 0007 for an item whose
-  =process-recoveries= is above 0), and what lease does a successful claim
-  produce;
-- completion: is the presented token current and unexpired, else =stale-lease=;
-- retryable failure: =retry= with the next-due time, or terminal at or above
-  the limit;
-- expiry recovery: free recovery, charged retry, or terminal, from the lease's
-  generation, the current generation and the =process-recoveries= count;
-- drain release: the released lease, with no attempt spent.
+- /The lease value./ State (waiting, leased or ended), attempt count, token,
+  expiry, process generation, process recoveries, failure count and next-due
+  time. The failure count is present only under a policy that charges
+  failures. It is the count the next charged event goes to, before that
+  event.
+- /The policy value./ Lease seconds; the charging mode (attempt or failures,
+  with no default); the limit (the attempt limit or the failure threshold);
+  backoff base and cap; and the free-recovery limit.
 
-Each function takes the lease, the policy and the current time, and returns the
-outcome and the new lease value with =values=. The caller reads and writes its
-own row inside its own transaction.
+It exports one decision function for each event in ADR 0007's lease rules.
+Each returns the outcome and the new lease with =values=. The caller reads and
+writes its own row inside its own transaction.
+
+| Function | Inputs | Outcomes and new lease |
+|----------+--------+------------------------|
+| =claim= | lease, policy, now, new token, current generation, the leases of every other item on every work table the worker claims from, waiting ones included | =claimed=: leased, attempt +1, the token, expiry = now + lease seconds, the generation, next-due cleared. =not-waiting=, =not-due= or =isolated=: lease unchanged |
+| =complete= | lease, presented token, now | =completed=: ended, token and expiry cleared, process recoveries 0. =stale-lease=: unchanged |
+| =checkpoint= | lease, policy, presented token, now, =renew?= | =checkpointed=: still leased, process recoveries 0, and with =renew?= an expiry of now + lease seconds. =stale-lease= |
+| =fail= | lease, policy, presented token, now | =retry=: waiting, one charge, next-due = now + backoff, process recoveries 0, token cleared. =terminal=: ended, one charge, process recoveries 0, token cleared. =stale-lease= |
+| =recover= | lease, policy, now, current generation | =free=: waiting, due now, attempt given back under an attempt policy, process recoveries +1, token cleared, no charge. =charged-retry=: waiting, one charge, next-due = now + backoff, process recoveries unchanged, token cleared. =charged-terminal=: ended, one charge, token cleared. =not-leased= or =not-expired=: unchanged |
+| =release= | lease, presented token, now | =released=: waiting, due now, attempt given back under an attempt policy, process recoveries and failure count unchanged, token cleared. =stale-lease= |
+
+- /What "one charge" means./ Under an attempt policy, the attempt the claim
+  spent stays spent and is the count compared. Under a failures policy, the
+  failure count rises by one and the new count is compared. The guard is "at
+  or above the limit", written once. The backoff is base × 2^(count − 1),
+  capped.
+- /Giving the attempt back./ A free recovery and a release give the attempt
+  back only under an attempt policy. Under a failures policy they give back
+  nothing, because no attempt was charged (ADR 0007, "Giving the attempt
+  back").
+- /Mode mismatch./ A lease whose failure count does not fit the policy's mode
+  signals a typed condition. It never falls back to the attempt.
+- /Helpers./ The predicates the decisions use (expired, held, suspect, due,
+  and free-or-charged for an expired lease) are exported for service guards.
+  =token-valid?= (lease, presented token, now) is true when the token is
+  current and the lease has not expired. The other functions use it, and a
+  service guard may call it.
+- /Order of claims./ =claim= decides whether a given item may be claimed.
+  The order in which due suspect items are tried (due longest, then by ID) is
+  the service's query, because the lease value has no ID. The suite checks
+  that order.
 
 =process-recoveries= is part of the lease value, but ADR 0007 ("Leased
 work") stores it on the durable thing the work is about, not on a work item
 that is replaced. The caller reads it from there and writes it back there.
+The failure count follows the same rule: the caller reads it from where the
+service keeps it (the source; the first unacknowledged participant of the
+running build, or finalization) and writes the returned count back there.
 
 The functions form two groups. The conformance suite has one group of tests
 for each (see "Conformance suites").
 
-- /Token, expiry and drain./ Claim, the valid-token check of a completion,
-  the classification of an expired lease as free or charged, and drain
-  release. None of these depends on how a consumer counts failures.
-- /Attempts and backoff./ The retryable failure, the attempt limit, the
-  backoff, and what a charged expiry does to the attempt count.
+- /Token, expiry and drain./ Claim, the valid-token check of a completion or
+  of a holder's step, the checkpoint, the classification of an expired lease
+  as free or charged, and drain release. None of these depends on how a
+  consumer counts failures.
+- /The charged count and backoff./ The retryable failure, the charged count
+  (the attempt, or the failure count under a failures policy), the limit and
+  the backoff, and what a charged expiry does to the count.
 
 A service keeps its own work tables, and each work table is a consumer of
-its own:
+its own. Every table uses both groups:
 
-| Work table | Groups it uses | Failure counting that stays in the service |
-|------------+----------------+--------------------------------------------|
+| Work table | Groups it uses | What stays in the service |
+|------------+----------------+---------------------------|
 | Akaibu metadata refresh | Both | None |
 | Shimbun retention work | Both | None |
-| Shimbun fetch work | Token, expiry and drain | A failure charges the source, and the retry is a new work item that the scheduler makes (the variant ADR 0007 names) |
-| Koseki deletion operation | Token, expiry and drain | Failures are counted per participant and for finalization (ADR 0012) |
+| Shimbun fetch work | Both | Which count is charged (the source's), its reset after a success, probes of a deactivated source, and the retry as a new work item that the scheduler makes (the variant ADR 0007 names) |
+| Koseki deletion operation | Both | Which count is charged, and the moves and resets made by DEL-02, DEL-03, DEL-05 and DEL-06 (ADR 0012) |
 
 Shimbun's fetch work, where a manual operation joins leased work on a shared
-source, stays Shimbun's; only the lease arithmetic is shared. Koseki's
-counting rules stay in Koseki. An expired lease is classified by the same
-rule at every step of a deletion operation, finalization included: the
-final step has no free retry of its own (ADR 0012). Akaibu's metadata refresh and Shimbun's
-retention work use both groups, so the library has two full consumers.
+source, stays Shimbun's. Which count a charged event goes to stays in the
+service; the increment, the guard and the backoff are the library's. An
+expired lease is classified by the same rule at every step of a deletion
+operation, finalization included: the final step has no free retry of its
+own (ADR 0012). All four tables use both groups.
 
 ** =konbini.lib.deletion=
 
@@ -260,8 +306,8 @@ order. Two different things keep it:
 | # | Stage | Where | Refusal |
 |---+-------+-------+---------|
 | A | In-flight limit (ADR 0007, ADR 0003) | Application, before authentication | =503 service_unavailable= |
-| B | Request framing: declared size and media type (ADR 0003) | Before the body is read | =413=, =415= |
-| 1 | Authentication and request-only authorization (ADR 0004) | Before any service call | =401=, =403= |
+| B | The two refusals of ADR 0014 (no usable =X-Forwarded-For=; an insecure scheme), then request framing: declared size and media type (ADR 0003) | Before the body is read, and before authentication | =400 malformed_request=, =403 insecure_transport=; then =413=, =415= |
+| 1 | Authentication and request-only authorization (ADR 0004); for a session request that is unsafe, the CSRF and origin check | Before any service call | =401=, =403= |
 | 2 | Deletion fence, entry check (ADR 0012) | The first check for an authenticated subject | =subject-deleted= |
 | 3 | Rate limit (ADR 0003) | Keyed by subject | =429 rate_limited= |
 | 4 | Required validator present (ADR 0003) | Request headers only | =428 precondition_required= |
@@ -269,18 +315,25 @@ order. Two different things keep it:
 | 6 | Idempotency gate (ADR 0003) | Before the operation | The stored response, or =idempotency-key-reused= |
 | 7 | Deletion fence, second check (ADR 0012) | The first step of every read or transaction the operation makes | =subject-deleted= |
 | 8 | Lookup and visibility | In the transaction | =404 not_found= |
-| 9 | Stored-state authorization, then revision comparison (ADR 0003) | In the transaction | =403 forbidden=, =revision-precondition-failed= |
+| 9 | Stored-state authorization, then revision comparison (ADR 0003); a target with no stored revision never matches a validator | In the transaction | =403 forbidden=, =revision-precondition-failed= |
 | 10 | Idempotency re-check, then the handler | In the transaction | The stored response; service outcomes |
 
 The stages apply to a request that matched a route. ADR 0003 ("Method
 errors and unknown paths") owns the answer for one that did not.
 
-/Stage B and the body./ Stage B reads headers only: a declared
+/Stage B and the body./ Stage B first makes the two refusals that ADR 0014
+makes before authentication: a request with no usable =X-Forwarded-For= is
+=400 malformed_request=, and a request on an insecure scheme is =403
+insecure_transport=. The framing checks come after them. Stage B reads
+headers only: a declared
 =Content-Length= over the operation's limit is =413=, and a missing or
 wrong media type is =415=. The body itself is read in stage 5, under the
 same limit, and a body that grows past the limit while it is read is =413=
 there (ADR 0003, "Request limits"). So no body is read for a request that
 stages A to 4 refuse, with the one exception named next.
+
+/CSRF and origin./ A session request that fails the CSRF or origin check on
+an unsafe method is refused in stage 1 with =403 forbidden=.
 
 /Request-only authorization./ Stage 1 makes every authorization decision
 that needs only the principal and the request: the permission the operation
@@ -311,6 +364,10 @@ forbidden=. It is still authorization and not a handler outcome.
 stage 1 or stage 2 refuses does not reach the limiter and is not counted,
 and a purged subject gets =401=, never =429= (ADR 0003, "Request limits").
 
+/A target with no stored revision./ Stage 9 answers
+=revision-precondition-failed= (=412=) for a target that has no stored
+revision: such a target never matches a validator.
+
 /The two halves of a precondition./ Stages 4 and 9 are the two halves of an
 =If-Match= precondition. Its presence is checked from the headers, before
 the body is parsed. Its value is compared with the stored revision only
@@ -340,9 +397,11 @@ call, runs outside all of them. Stage 10's re-check runs in the transaction
 that writes the idempotency record (ADR 0003 says which one that is).
 
 - Tenki's place-form create is a read, a provider call, and a write. The
-  read and the write each start with the fence check. The write transaction
-  then repeats the checks it depends on (the location limit, the duplicate)
-  and makes the idempotency re-check before it inserts (ADR 0013).
+  read checks the fence, then the idempotency record (a stored record
+  replays), then the limit. The write transaction checks the fence, makes the
+  idempotency re-check, then repeats the limit and the duplicate check, and
+  then inserts (ADR 0013). The read's lookup is an early look; the re-check in
+  the write transaction is the one that holds.
 - Akaibu's import commits the import report first and then one transaction
   for each batch. The first transaction makes the idempotency re-check and
   writes the record with the report. Every batch transaction starts with
@@ -397,11 +456,11 @@ large. They add no other dependency.
 
 | Library | Group | Asserts |
 |---------+-------+---------|
-| =konbini.lib.leases= | =lease-token-expiry-drain= | Claim, the isolation rule for an item with =process-recoveries= above 0, completion with a current, a stale, and an expired token, the classification of an expired lease as free or charged, where =process-recoveries= is stored and when it is reset, and drain release, each on the service's real table |
-| =konbini.lib.leases= | =lease-attempts-backoff= | The retryable failure below the limit, at it, and with a stored count above a lowered limit; the backoff; the attempt a charged expiry spends |
+| =konbini.lib.leases= | =lease-token-expiry-drain= | Claim, the isolation rule for an item with =process-recoveries= above 0, the order in which two due suspect items are tried, completion with a current, a stale, and an expired token, the checkpoint with and without renewal, the classification of an expired lease as free or charged, where =process-recoveries= is stored and when it is reset, and drain release, each on the service's real table |
+| =konbini.lib.leases= | =lease-attempts-backoff= | The retryable failure below the limit, at it, and with a stored count above a lowered limit; the backoff; the charge of an expiry, on the attempt or on the failure count. Under a failures policy the suite compares the count after a retryable failure (both outcomes), after an expiry recovery (free or charged), after a drain release, and after any =stale-lease=; not after a claim, a completion or a checkpoint, where the count is the service's. For fetch work below the threshold it compares the count and not the item's state, because the item is completed and replaced. Probes and DEL-06 are outside the suite. Under an attempt policy the whole lease is compared after every event |
 | =konbini.lib.deletion= | =deletion-participant= | The purge removes every row of the subject from every subject-owned table and removes its idempotency records; a replay returns the stored receipt; both listings are complete; after the receipt no write path writes; the receipt fragment's versions are all present and in order |
 | =konbini.lib.idempotency= | =idempotency-gate= | Replay of the stored response; a keyed no-op success replays; a reused key with a different request is refused; a refused request stores nothing; the window boundary; removal of expired records; two concurrent first uses of one key store one record; the record fragment's versions are all present and in order |
-| =konbini.lib.http= | =request-stage-order= | For each adjacent pair of stages that an operation has, the fence stages left out, a request that both would refuse gets the earlier stage's refusal; the shared outcomes map to the library's status and code |
+| =konbini.lib.http= | =request-stage-order= | For each adjacent pair of stages that an operation has, the fence stages left out, a request that both would refuse gets the earlier stage's refusal. Some adjacent pairs have no request that both refuse: stages 1 and 2 for a request by API token to an operation with no request-only authorization (for an unsafe request by session, the CSRF refusal gives the case), and stages 7 and 10 for a fenced create with no lookup. The suite has a case only where one exists. The shared outcomes map to the library's status and code |
 | =konbini.lib.http= | =request-stage-fence= | The same for the pairs that include stage 2 or stage 7; a receipt that appears between stage 2 and the transaction is found by stage 7 |
 | =konbini.lib.fetch= | =fetch-targets= | Every forbidden address class is refused as the first target, as a redirect target, and as the address actually connected to; the redirect, size, and time limits hold |
 
@@ -420,6 +479,7 @@ change here is made in both places. The verification plan's rule
 | Service | Group | One run for each of |
 |---------+-------+---------------------|
 | Koseki | =lease-token-expiry-drain= | deletion operation |
+| Koseki | =lease-attempts-backoff= | deletion operation |
 | Koseki | =idempotency-gate= | service |
 | Koseki | =request-stage-order= | service |
 | Akaibu | =lease-token-expiry-drain= | metadata refresh |
@@ -430,7 +490,7 @@ change here is made in both places. The verification plan's rule
 | Akaibu | =request-stage-fence= | service |
 | Akaibu | =fetch-targets= | page fetch |
 | Shimbun | =lease-token-expiry-drain= | fetch work; retention work |
-| Shimbun | =lease-attempts-backoff= | retention work |
+| Shimbun | =lease-attempts-backoff= | fetch work; retention work |
 | Shimbun | =deletion-participant= | service |
 | Shimbun | =idempotency-gate= | service |
 | Shimbun | =request-stage-order= | service |
@@ -441,13 +501,13 @@ change here is made in both places. The verification plan's rule
 | Tenki | =request-stage-order= | service |
 | Tenki | =request-stage-fence= | service |
 
-Koseki runs the lease group for token, expiry and drain on its deletion
-operation, and not the group for attempts and backoff, because it counts
-failures per participant and for finalization. It runs the request-stage
-group without the fence stages and the idempotency group. It does not run
-the deletion group: it is not a participant. Shimbun's fetch work runs the
-first lease group only, because a fetch failure charges the source. Tenki
-has no leased work and fetches no URL that a user supplied.
+Koseki runs both lease groups on its deletion operation, under a failures
+policy: it counts failures per participant and for finalization. It runs the
+request-stage group without the fence stages and the idempotency group. It
+does not run the deletion group: it is not a participant. Shimbun's fetch
+work runs both lease groups, under a failures policy, because a fetch
+failure charges the source. Tenki has no leased work and fetches no URL that
+a user supplied.
 
 ** Adapter contracts
 
@@ -464,12 +524,13 @@ The service supplies:
 - its migration registry;
 - a function that creates one due work item and returns its identifier;
 - its own function for each lease event of the groups it runs: claim,
-  complete, fail with a retryable failure, recover expired leases, and
-  drain-release. Each takes a connection, the current time, and the process
-  generation;
+  complete, checkpoint where its table has one, fail with a retryable
+  failure, recover expired leases, and drain-release. Each takes a
+  connection, the current time, and the process generation, and a holder's
+  step also takes the presented token;
 - a function that reads an item's stored lease as the library's lease
-  value, =process-recoveries= included; and
-- the policy value it uses.
+  value, =process-recoveries= and the failure count included; and
+- the policy value it uses, which carries the charging mode.
 
 The suite derives the events, the times, the process generations, the
 tokens it presents, and the expected outcome and lease, which it computes
@@ -478,7 +539,8 @@ with the library's decision functions.
 It cannot prove that every code path that touches the work table goes
 through the supplied functions, that the read function reports the stored
 lease truthfully in a column the suite does not know, or anything about
-what else a transition writes. It forces no race between two workers.
+what else a transition writes, or which count a charged event goes to: it
+trusts the adapter's read. It forces no race between two workers.
 
 *** Deletion participant
 
@@ -570,8 +632,10 @@ their order and says so.
 It cannot prove the order of the application's real functions for stage A,
 stage B, authentication and stage 3; the application's own tests do that
 once. It cannot prove the order of two checks inside the transaction for
-an operation where no request fails both. It tests one request per defect,
-not every invalid request.
+an operation where no request fails both. It cannot prove that a second or
+later transaction of an operation makes the stage 7 check: both probes act
+before the first transaction. It tests one request per defect, not every
+invalid request.
 
 *** Fetch
 
@@ -639,12 +703,18 @@ is written. The next consumer must use it unchanged; if it cannot, the
 interface is revised in this record before any service-specific copy is
 written.
 
-A consumer in part can be built before the full one. Koseki's deletion
-operation uses one group of =konbini.lib.leases= and is built before
-Akaibu, and Koseki runs the request stages without a fence. Such a consumer
-uses the functions as they then stand and is changed with the library if
-the first full consumer needs a different interface. The first full
-consumers are: Akaibu for =konbini.lib.leases=, =konbini.lib.deletion=,
+=konbini.lib.leases= has no first full consumer. No service uses every
+function: Akaibu has no checkpoint and no failures policy, Koseki and
+Shimbun's fetch work have no attempt policy, and Shimbun never renews. Its
+interface is the function list above, which spike 3
+(=spikes/lease-decisions/RESULT.org=) tested against all four consumers.
+Koseki, which is built first, uses it as listed. A later misfit revises this
+record first, before any service-specific copy is written.
+
+A consumer in part can be built before the full one. Koseki runs the
+request stages without a fence and is built before Akaibu. Such a consumer
+uses the library as it then stands and is changed with it if the first full
+consumer needs a different interface. The first full consumers are: Akaibu for =konbini.lib.deletion=,
 =konbini.lib.fetch= and the request stages; Koseki for
 =konbini.lib.idempotency=.
 

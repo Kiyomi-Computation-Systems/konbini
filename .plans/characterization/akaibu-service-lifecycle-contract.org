@@ -16,6 +16,11 @@ shutdown release needs the service's drain to have requested the fetcher's
 cancellation; a stall that ends in a process exit is recovered by the next
 process; and ADR 0007's rows SVC-18 and SVC-19 are applied.
 
+Revised on 2026-12-21, with ADR 0007: SVC-06 also covers an error closing
+the bootstrap connection, and a release that fails during SVC-06 or SVC-07
+is recorded while every remaining release is still attempted; during an
+abort it makes the exit status nonzero.
+
 * Scope and boundary
 
 An Akaibu service is an explicit, single-use runtime value. It owns its request
@@ -75,8 +80,8 @@ value exists there.
 | SVC-03 preflight passes | =:preflighting= | =:preflighting= | Record =preflight passed=. |
 | SVC-04 =start-service= | =:preflighting= (passed) | =:starting= | Acquire the six resources of "Ownership and startup ordering" in order. |
 | SVC-05 start completes | =:starting= | =:running= | The metadata fetcher reported healthy idle (empty queue) or healthy running. |
-| SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check or acquisition failed, or the fetcher's initial report is a safe failure observation. Release recorded handles in reverse order. |
-| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
+| SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check, the closing of the bootstrap connection, or an acquisition failed, or the fetcher's initial report is a safe failure observation. Release recorded handles in reverse order. A release that fails is recorded with the failure, and every remaining release is still attempted (as SVC-14). The target is still =:failed=. |
+| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). A release that fails during an abort is recorded as a failure and makes the exit status nonzero; the reason stays =startup_aborted=. |
 | SVC-08 failure | =:running= | =:running= | Fetcher crash, stall, or exhausted restart budget, or a failed pool or store check, changes only the health observation. A fetcher cancelled for a stall keeps its leases ("Worker declaration"). |
 | SVC-09 =drain-service= | =:running= | =:draining= | Close the work-admission gate, close the metadata-claim gate if it is still open, request cancellation, inhibit replacement. |
 | SVC-10 =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | unchanged | No effect. |

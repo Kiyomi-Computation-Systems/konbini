@@ -140,6 +140,23 @@ this note holds:
   "Public API" says what the loser of two concurrent first uses of one
   =Idempotency-Key= gets.
 
+Amended on 2026-12-21, after spike 5 (=spikes/scheduler-sim/RESULT.org=) and
+the review of spike 3 (=spikes/lease-decisions/RESULT.org=):
+
+- the retention lease must be greater than =shimbun.scheduler.tick-seconds=
+  plus 180 seconds, not plus 60, because counting the phases of a tick gives
+  that long from the claim of an item to its last step; this replaces the
+  retention rule in the note above;
+- "Fetch lease" says that parsing and sanitizing run on the transport thread,
+  before the hand-off to the scheduler;
+- "Scheduler wake and capacity" no longer says that a fetch slot is never
+  idle while work is due: nothing begins a tick when a source becomes due, so
+  while no fetch is in flight a newly due source waits for the timer; the
+  design does not change; and
+- "Process generation": work that ends the process ends it alone, except
+  once after each retention checkpoint the item passes, and except for work
+  that outlives its lease, a stated limit (ADR 0007).
+
 * Decision
 
 Reader is implemented by Shimbun and mounted at =/api/v1/reader= by default
@@ -934,7 +951,7 @@ Shimbun owns these ADR 0009 declarations. Names follow
 | =shimbun.fetch.deactivated-probe-hours= | Hours between probes of a source deactivated by repeated failures | 24 | 1 through 168 |
 | =shimbun.fetch.lease-seconds= | Seconds a claimed fetch work item stays leased | 360 | 60 through 86400; the lease must be greater than =shimbun.scheduler.tick-seconds= plus six times =shimbun.http.timeout-seconds= plus 60 |
 | =shimbun.source.orphan-retention-days= | Days a source with no subscription is kept before collection | 30 | 1 through 365 |
-| =shimbun.retention.lease-seconds= | Seconds a claimed retention work item stays leased | 300 | 60 through 3600; the lease must be greater than =shimbun.scheduler.tick-seconds= plus 60 |
+| =shimbun.retention.lease-seconds= | Seconds a claimed retention work item stays leased | 300 | 60 through 3600; the lease must be greater than =shimbun.scheduler.tick-seconds= plus 180 |
 | =shimbun.retention.max-attempts= | Claims of one retention work item before it becomes =failed= | 5 | 1 through 20 |
 | =shimbun.scheduler.tick-seconds= | Longest idle wait of the scheduler: the time between two ticks when no fetch finishes, and between two batches of pass work | 60 | 1 through 60 |
 
@@ -954,7 +971,10 @@ Each key is an integer.
 - *Scheduler wake and capacity.* A transport thread that finishes a fetch
   wakes the scheduler. The scheduler applies the result and claims the next
   due source in the same tick, so a fetch slot is not left idle for a tick
-  while work is due. Throughput is therefore
+  while work was already due when a fetch finished. Nothing begins a tick when
+  a source becomes due: while no fetch is in flight, a newly due source waits
+  for the timer, up to =shimbun.scheduler.tick-seconds= plus a tick. The
+  design does not change. Throughput is therefore
   =shimbun.fetch.max-concurrent= divided by the mean time of one fetch. The
   tick does not limit it. The figures below use the default keys and assume
   a mean fetch time; they also assume that applying a result takes little
@@ -1006,6 +1026,10 @@ Each key is an integer.
   by =shimbun.http.timeout-seconds=. The finished fetch wakes the scheduler,
   and its result is applied at the start of the next tick; 60 seconds are
   the allowance for a tick that is in progress and for applying the result.
+  Parsing and sanitizing the response run on the transport thread, before the
+  hand-off to the scheduler (step 3 of the fetch pipeline in
+  =shimbun-feed-state-model.org=), not on the scheduler; no separate time
+  bound is set for them.
   The tick itself is added so that the rule does not rest on the wake: a
   result whose wake was missed is applied after one idle wait. Validation
   fails boot when the lease is not greater than
@@ -1040,7 +1064,7 @@ Each key is an integer.
   =shimbun.fetch.max-concurrent= fetches (FW-02) and one retention item
   (RT-02). Nothing is leased into a queue, so no lease runs out while its
   work waits. One tick is thus a bounded number of short local
-  transactions. The 60 seconds in the two lease rules assume that one tick
+  transactions. The allowances in the two lease rules assume that one tick
   finishes within 60 seconds. That is an assumption about the database, not
   a proof, because each transaction can wait for the write lock up to the
   ADR 0005 busy timeout. If a tick takes longer, a lease can expire, and
@@ -1076,7 +1100,13 @@ Each key is an integer.
   recovered work"); Shimbun's fetch leases and its retention lease count
   together for that rule, because one scheduler claims both.
   So work that ends the process ends it alone, and other sources and
-  articles are not charged for it.
+  articles are not charged for it, with two exceptions (ADR 0007). A
+  retention item that passes a checkpoint and then ends the process may have
+  had fetch work leased beside it: each such item is recovered free once more
+  and gets its turn alone, which can happen once after each retention
+  checkpoint. And work that outlives its lease is no longer counted as held,
+  so an item claimed beside it is charged once its free recoveries are used up
+  (a stated limit).
 - *Expired fetch lease.* A lease can still expire when a worker hangs or
   fails inside a running process. That includes a worker the supervisor
   cancelled because it stalled: unless the service's drain requested the
@@ -1118,11 +1148,17 @@ Each key is an integer.
 - *Retention lease and attempts.* A retention step is one bounded local
   transaction. One item is leased at a time, because the steps run on the
   scheduler's one connection. An item that the batch limit stops between
-  two steps is continued first in the next tick that does pass work, one
-  =shimbun.scheduler.tick-seconds= later. The work bound of a retention item is 60
-  seconds, the allowance for one tick. Validation therefore fails
+  two steps is continued first in the next tick that does pass work. That tick
+  begins when the timer comes due, or when a tick that a wake began ends, if
+  that is later. One step of a retention item is a short
+  local transaction. From its claim to its last step an item can wait through
+  the rest of the claiming tick, an idle wait, a wake tick that is running
+  when the timer comes due, and the start of the next timer tick. With each
+  tick finishing within 60 seconds that is up to
+  =shimbun.scheduler.tick-seconds= plus 180 seconds, which is 240 with the
+  defaults. Validation therefore fails
   boot when =shimbun.retention.lease-seconds= is not greater than
-  =shimbun.scheduler.tick-seconds= plus 60 (ADR 0009). Retries back off from 60 seconds, doubling, capped at 3600 seconds;
+  =shimbun.scheduler.tick-seconds= plus 180 (ADR 0009). Retries back off from 60 seconds, doubling, capped at 3600 seconds;
   this includes the recovery of a lease that expired in the running process
   (RT-08). After the last
   attempt the work is =failed=, the article stays active, and a later run may
@@ -1626,7 +1662,7 @@ already configured the interval and retention period.
   =shimbun.scheduler.tick-seconds= plus six times
   =shimbun.http.timeout-seconds= plus 60 fails boot, and so does
   =shimbun.retention.lease-seconds= not greater than
-  =shimbun.scheduler.tick-seconds= plus 60; the defaults pass; a
+  =shimbun.scheduler.tick-seconds= plus 180; the defaults pass; a
   =shimbun.scheduler.tick-seconds= of 0 or 61 fails boot; a fetch or
   retention step presenting a stale lease token writes nothing.
 - [ ] With =shimbun.scheduler.tick-seconds= at 60 and more sources due than

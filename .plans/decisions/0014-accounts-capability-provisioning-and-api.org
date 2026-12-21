@@ -77,6 +77,15 @@ deletion operation that can be read; an operation can also block on its
 finalization step; and the maintenance worker recovers expired deletion
 leases (ADR 0007).
 
+Amended on 2026-12-21 (after spike 6, =spikes/request-stages/RESULT.org=):
+changing the profile or state of a deleted account is =412=, because an
+account with no stored revision never matches a validator, while setup tokens
+and deletion-pending accounts stay =409=; the settlement row for the current
+password check covers every PWD-05 guard of a password change or own deletion,
+including a session or account that is no longer active when the request's
+final transaction runs; and a setup-token redemption whose hash was computed
+for versions no longer current gives the generic =401= and keeps the token.
+
 * Decision
 
 ** Provisioning model
@@ -178,8 +187,9 @@ subject. It does not revoke API tokens. Issuing a token changes nothing about
 the current password: the old password works until the token is redeemed.
 
 A missing, malformed, expired, consumed, superseded, or revoked token, and a
-token for an account that is not active, all return the same generic
-=401 unauthorized= response. Redemption is rate-limited by the per-client
+token for an account that is not active, and a redemption whose password hash
+was computed for versions that are no longer current (the token stays
+active), all return the same generic =401 unauthorized= response. Redemption is rate-limited by the per-client
 authentication budget below. A password that fails policy is
 =422 validation_error= and does not consume the token.
 
@@ -419,7 +429,7 @@ admission and reserves nothing.
 | Storage failure (=503=) after a verification that matched | refunded | refunded |
 | The client disconnects | no effect: the attempt runs on and is settled by its own outcome | the same |
 | Password change or own deletion succeeds | refunded; kept failures stay | refunded |
-| Wrong current password at =PUT /me/password= or =POST /me/deletion= | kept, under the subject's login name | kept |
+| Any PWD-05 guard at =PUT /me/password= or =POST /me/deletion=: a wrong current password, or an authorizing session or account that is no longer active | kept, under the subject's login name | kept |
 | Redemption succeeds | no unit | refunded |
 | Redemption fails on the token | no unit | kept |
 | Redemption fails on password policy | no unit | refunded |
@@ -633,7 +643,10 @@ every state. An active, disabled, or deletion-pending account is an =Account=.
 A deleted account is a tombstone with only =id=, =state=, and =deleted_at=. It
 never shows the login name, display name, or permissions, has no =ETag=, and
 never matches the =login_name= filter. Changing the profile, state, or setup
-tokens of a deletion-pending or deleted account is =409 conflict=.
+tokens of a deletion-pending account is =409 conflict=. A deleted account has
+no stored revision, so a change of its profile or state fails the
+precondition with =412 precondition_failed=; its setup tokens are still
+=409 conflict=.
 
 *Repeated deletion.* =POST /subjects/{subject_id}/deletion= needs no
 =If-Match=: a subject can have only one deletion operation. For an account
@@ -647,7 +660,7 @@ in its finalization step (ADR 0012), becomes =blocked= with a safe reason.
 Those are the only ways to =blocked=. A
 participant that the operation names and the running build does not contain
 is shown as =not-in-build=; it does not block, and the operation finalizes
-once no participant that the build contains is unacknowledged (ADR 0012).
+under the finalization guard of ADR 0012.
 Resumption applies only to a =blocked=
 operation; for any other state it is =409 conflict=. A deletion that
 reconciliation re-admitted from a participant receipt (ADR 0012) appears here

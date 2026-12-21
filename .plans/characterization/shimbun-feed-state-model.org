@@ -71,6 +71,21 @@ guards of the request rows are listed in the stage order of ADR 0018, and
 idempotency key gets. The new IDs are SRC-13 and SRC-14. No existing
 transition ID was renumbered.
 
+Revised on 2026-12-21, after spikes 2, 3, 5 and 6
+(=spikes/transition-tables/RESULT.org=, =spikes/lease-decisions/RESULT.org=,
+=spikes/scheduler-sim/RESULT.org=, =spikes/request-stages/RESULT.org=). Each
+machine ends with a state and event matrix and a list of its terminal
+states. ART-12 covers the detached retained articles that SD-01 deletes, and
+SD-02 has SD-01's guard. A release that finds its work row gone returns
+=discarded=, and the holder of =leased-invalidated= fetch work applies FW-06
+at drain. FW-09 raises =process-recoveries= when the expired lease is free.
+RT-07 is tested before the claim and the other step rows, and the retention
+attempt count is the one the claim incremented. RR-01 tests admission before
+the active run. A lease that expires before its drain release is counted by
+the running process. The retention lease must exceed the tick plus 180
+seconds, and the transport thread parses and sanitizes before it hands its
+result over. No transition was added, removed, or renumbered.
+
 Implementation may not begin until this model is reviewed with the applicable
 TDD plan. A later Shimbun implementation slice must cite the transition IDs
 below and name the first failing test for each transition it introduces.
@@ -207,6 +222,15 @@ retained for audit, idempotency, or recovery without becoming normally visible.
 No transition leaves a terminal state; a terminal row can only be deleted by a
 housekeeping, subject-purge, or source-collection transition named below.
 
+Each machine with a transition table ends with a state and event matrix: one
+row for each state and one column for each event. A cell names the
+transition that applies; where it names several, the words after each say
+which. Otherwise it names an outcome with no transition, or says "cannot
+occur" and why. A request column gives the transition for a request that
+has passed the stages before the row's own guards (=stage-order= in "Shared
+rules"); a stage that refuses gives its own outcome and changes nothing. A
+line after each matrix lists the machine's terminal states.
+
 * Subscription aggregate machine
 
 The public resource commonly presented as a feed is the caller's subscription,
@@ -315,6 +339,17 @@ without a live subscription is collected later (SRC-12 through SRC-14). The
 only operation
 that deletes subscription rows is subject purge (SUB-09).
 
+** State and event matrix
+
+| State | subscribe | read | replace | unsubscribe | subject purge | tag write | category or OPML write |
+|-------+-----------+------+---------+-------------+---------------+-----------+------------------------|
+| absent | SUB-01 (=subscription-limit-reached= at the limit) | =subscription-not-found= | =subscription-not-found= | =subscription-not-found= | cannot occur: no row | cannot occur: no row | cannot occur: no row |
+| =enabled= | SUB-08 | SUB-02 | SUB-03 (the representation differs), SUB-04 (identical), or SUB-05 (it disables) | SUB-07 | SUB-09 | SUB-10 | SUB-11 |
+| =disabled= | SUB-08 | SUB-02 | SUB-03 (the representation differs), SUB-04 (identical), or SUB-06 (it enables) | SUB-07 | SUB-09 | SUB-10 | SUB-11 |
+| =removed= | cannot occur: =removed= is terminal for its ID; SUB-01 creates a new subscription | =subscription-not-found= | =subscription-not-found= | =subscription-not-found= | SUB-09 | cannot occur: SUB-07 removed its tag links | cannot occur: SUB-07 removed its category links |
+
+Terminal states: =removed=.
+
 * Source identity, health, and scheduling machine
 
 A source has immutable UUIDv7 identity, visibility, anonymous retrieval policy,
@@ -387,7 +422,7 @@ the source has at least one enabled subscription.
 | SRC-02 | accepted =representation-applied= or valid =not-modified= | =active= | current-work guards | remain =active=; reset failures; update accepted retrieval fields; for =representation-applied= set =latest-accepted-batch-at= to the transaction's time, the same time ART-08 and ART-10 give =last-seen-at=; schedule no earlier than refresh interval/server floor |
 | SRC-03 | retryable fetch observation (=redirect-target-conflict= included), or a counted expired fetch lease (FW-04) | =active= | current-work guards, or the FW-04 guard for an expired lease; the incremented failure count is below the threshold | remain =active=; increment failures once and schedule bounded backoff/server floor |
 | SRC-04 | =source-gone=, or a retryable observation or a counted expired fetch lease (FW-12) that brings the failure count to or above the failure threshold | =active=; for =source-gone= also =deactivated(consecutive_fetch_failures)= | current-work guards, or the FW-12 guard for an expired lease | become =deactivated= and record the safe reason; clear next eligibility; preserve subscriptions, articles, stars, and archives. Reason =consecutive_fetch_failures=: set =next-probe-at= to now plus =shimbun.fetch.deactivated-probe-hours=. Reason =upstream_gone=: clear =next-probe-at=; the health is terminal |
-| SRC-05 | =discarded-not-eligible= | =active= or =deactivated= | stale source version, lost eligibility, or invalidated work | change no validator, health, failure, timestamp, content, or scheduling field. =process-recoveries= is not one of these: the completion that reports the discard (FW-06) resets it |
+| SRC-05 | =discarded-not-eligible= | =active= or =deactivated= | stale source version, lost eligibility, or invalidated work | change no validator, health, failure, timestamp, content, or scheduling field. =process-recoveries= is not one of these: the completion that reports the discard (FW-06) resets it, and FW-09 raises it when the expired lease is free |
 | SRC-06 | accepted permanent redirect move | =active= or =deactivated(consecutive_fetch_failures)= | all hops permanent; accepted 200; target natural key unclaimed for this visibility/policy; applied with SRC-02 or SRC-08 | retain source ID; replace normalized URL and validator representation binding in the accepted-ingestion transaction |
 | SRC-07 | =redirect-target-conflict= | =active= or =deactivated(consecutive_fetch_failures)= | current-work guards; target key belongs to another source | do not rename, merge, ingest, or replace validators. The conflict is an ordinary retryable failure: in the same transaction exactly one of SRC-03, SRC-04, or SRC-09 applies, so the failure count rises, the backoff applies, and the threshold can deactivate the source. It has no observation class and no schedule of its own: the safe last-observation class is =redirect-refused= |
 | SRC-08 | successful probe: accepted =representation-applied= or valid =not-modified= | =deactivated(consecutive_fetch_failures)= | current-work guards | become =active=; reset failures; clear the deactivation reason and =next-probe-at=; apply the SRC-02 retrieval and scheduling effects |
@@ -455,6 +490,20 @@ SRC-10 through SRC-14 apply to shared and private sources alike (ADR 0006).
 A private source of a deleted subject is not orphaned: SD-01 deletes it at
 once, also while it is =collecting=.
 
+** State and event matrix
+
+| State | new source (SUB-01) | fetch result, or counted expired lease | accepted permanent move | redirect-target conflict | last live subscription removed | orphaned source selected (SUB-01) | collection start | collection batch | subject purge of a private source |
+|-------+---------------------+----------------------------------------+-------------------------+--------------------------+--------------------------------+-----------------------------------+------------------+------------------+-----------------------------------|
+| absent | SRC-01 | =discarded=: the work row is gone too (FW-11) | cannot occur: the result is discarded (FW-11) | cannot occur: the result is discarded (FW-11) | cannot occur: no row | cannot occur: no row | cannot occur: no row | cannot occur: no row | cannot occur: no row |
+| =active= | cannot occur: the source exists | SRC-02 (success), SRC-03 (failure below the threshold), SRC-04 (=source-gone=, or a failure at the threshold), or SRC-05 (stale or no longer eligible) | SRC-06, with SRC-02 | SRC-07, with SRC-03 or SRC-04 | SRC-10 | SRC-11 | SRC-12 | cannot occur: only a =collecting= source is batched | SD-01 deletes the row |
+| =deactivated(consecutive_fetch_failures)= | cannot occur: the source exists | SRC-08 (success), SRC-09 (failure), SRC-04 (=source-gone= only), or SRC-05 (stale or no longer eligible) | SRC-06, with SRC-08 | SRC-07, with SRC-09 | SRC-10 | SRC-11 | SRC-12 | cannot occur: only a =collecting= source is batched | SD-01 deletes the row |
+| =deactivated(upstream_gone)= | cannot occur: the source exists | SRC-05 (FW-09) | cannot occur: never fetched | cannot occur: never fetched | SRC-10 | SRC-11 | SRC-12 | cannot occur: only a =collecting= source is batched | SD-01 deletes the row |
+| =collecting= | cannot occur: the source exists | =discarded=: SRC-12 deleted the work row (FW-11) | cannot occur: the result is discarded (FW-11) | cannot occur: the result is discarded (FW-11) | cannot occur: it has no live subscription | cannot occur: it holds no natural key, so SUB-01 creates a new source (SRC-01) | cannot occur: the state is one-way | SRC-13 (rows remain beyond the budget) or SRC-14 (the last batch) | SD-01 deletes the row |
+
+Terminal states: none. =deactivated(upstream_gone)= is terminal only as
+fetch health: SRC-10, SRC-11, and SRC-12 still apply to it, and SD-01
+deletes it.
+
 * Durable source-fetch work machine
 
 One source work item represents one scheduled, probing, or manually requested
@@ -491,10 +540,10 @@ instead.
 | FW-03 | apply typed observation | =leased= | lease token valid; source version equals the snapshot; source has an enabled subscription | =completed= atomically with exactly one of SRC-02, SRC-03, SRC-04, SRC-08, or SRC-09 (SRC-06 may accompany SRC-02 or SRC-08; SRC-07 accompanies SRC-03, SRC-04, or SRC-09 for a conflict) and with MO-03 or MO-04 for each attached nonterminal operation. The source's =process-recoveries= becomes 0 |
 | FW-04 | recover a counted expired lease | =leased= | lease expiry passed; the lease is counted; the source has an enabled subscription; its health is =active=; the failure count incremented by one is below the threshold | =pending= with =eligible-at= unchanged and attempt history kept; invalidate the old token; in the same transaction apply SRC-03 with the observation class =lease-expired=, so the source's failure count rises by one and its =next-eligible-at= moves to the backoff time. FW-02 therefore does not claim the work again before that time. The source's =process-recoveries= is unchanged. Attached operations stay attached and keep their state |
 | FW-05 | final enabled subscription lost (SUB-05, SUB-07, SUB-09) | =pending= or =leased= | the source has no enabled subscription after the subscription transaction | =pending= becomes =cancelled=; =leased= becomes =leased-invalidated=, keeping its token and expiry so the holder can acknowledge. Attached operations were already cancelled by MO-06 or deleted by MO-08 |
-| FW-06 | no-longer-eligible completion | =leased= or =leased-invalidated= | lease token valid; and either the state is =leased-invalidated=, or the FW-03 source-version or enabled-subscription guard fails | =discarded=; apply SRC-05. The source's =process-recoveries= becomes 0: a live holder reported. No nonterminal operation is attached in the =leased-invalidated= case (FW-05). In the =leased= case, which no transition of this model produces, apply MO-04 to any attached nonterminal operation |
-| FW-07 | drain release | =leased= | the application is shutting down and the service drain has requested the lease holder's cancellation (ADR 0007, "Drain and leased work"); the holder stops its fetch and releases with its valid token before it exits. Drain itself does not wait (ADR 0007); =stop-service= waits for the holder up to the stop deadline | drain release (ADR 0007, "Drain and leased work"): =pending=, due at once, with =eligible-at= and the source's schedule unchanged, so the next claim after restart may take it. The work attempt is given back, the token is cleared, and the source's =process-recoveries= is unchanged. Apply no source transition: no failure is counted. Attached operations stay attached and keep their state. =pending= work is not touched by drain. A =leased= item whose holder has not released when the process ends makes no transition: its lease expires and the next process applies FW-13, or FW-04 or FW-12 when the lease is counted. This row applies only when the service's drain requested the cancellation. It does not apply to a stall, at any time (see the rules below) |
+| FW-06 | no-longer-eligible completion, or a drain release of =leased-invalidated= work | =leased= or =leased-invalidated= | lease token valid; and either the state is =leased-invalidated=, or the FW-03 source-version or enabled-subscription guard fails | =discarded=; apply SRC-05. The source's =process-recoveries= becomes 0: a live holder reported. No nonterminal operation is attached in the =leased-invalidated= case (FW-05). In the =leased= case, which no transition of this model produces, apply MO-04 to any attached nonterminal operation |
+| FW-07 | drain release | =leased= | the application is shutting down and the service drain has requested the lease holder's cancellation (ADR 0007, "Drain and leased work"); the holder stops its fetch and releases with its valid token before it exits. Drain itself does not wait (ADR 0007); =stop-service= waits for the holder up to the stop deadline | drain release (ADR 0007, "Drain and leased work"): =pending=, due at once, with =eligible-at= and the source's schedule unchanged, so the next claim after restart may take it. The work attempt is given back, the token is cleared, and the source's =process-recoveries= is unchanged. Apply no source transition: no failure is counted. Attached operations stay attached and keep their state. =pending= work is not touched by drain. =leased-invalidated= work is not released: its holder applies FW-06, because the state is one-way. A =leased= item whose holder has not released when the process ends makes no transition: its lease expires and the next process applies FW-13, or FW-04 or FW-12 when the lease is counted. This row applies only when the service's drain requested the cancellation. It does not apply to a stall, at any time (see the rules below) |
 | FW-08 | manual admission (MO-01) | absent | source =active=; the requesting subject's subscription is enabled; the source has no active work | create =pending= work with =eligible-at= equal to the source's =next-eligible-at=, or now when that is absent; attach the new operation |
-| FW-09 | expired lease that cannot be recovered | =leased-invalidated=, or =leased= when the source has no enabled subscription or its health is =deactivated(upstream_gone)= | lease expiry passed, whichever process generation took the lease | =discarded=; invalidate the token; apply SRC-05. As in FW-06, no nonterminal operation is attached in the =leased-invalidated= case; in the =leased= case apply MO-04 to any that is |
+| FW-09 | expired lease that cannot be recovered | =leased-invalidated=, or =leased= when the source has no enabled subscription or its health is =deactivated(upstream_gone)= | lease expiry passed, whichever process generation took the lease | =discarded=; invalidate the token; apply SRC-05. When the lease is free (ADR 0007, "Process generation"), the source's =process-recoveries= rises by one; otherwise it is unchanged. As in FW-06, no nonterminal operation is attached in the =leased-invalidated= case; in the =leased= case apply MO-04 to any that is |
 | FW-10 | housekeeping, a retention-run step | =completed=, =discarded=, or =cancelled= | the row became terminal more than =shimbun.fetch-operations.retention-hours= ago and no remaining manual operation references it | delete the row |
 | FW-11 | subject purge of a private source (SD-01) or source collection (SRC-12, SRC-13, SRC-14) | any | SD-01: the owning source row is deleted in the same transaction. SRC-12: the row is nonterminal and its source becomes =collecting=. SRC-13 and SRC-14: the row is terminal, its source is =collecting=, and the batch takes it | delete the row. A worker that still holds its lease later finds no row and discards its result. A terminal manual operation that referenced the row keeps its outcome and loses only the reference |
 | FW-12 | counted expired lease at the failure threshold, or of a probe | =leased= | lease expiry passed; the lease is counted; the source has an enabled subscription; and either its health is =active= and the failure count incremented by one is at or above the threshold, or its health is =deactivated(consecutive_fetch_failures)= | =completed=; invalidate the token; in the same transaction apply SRC-04 with reason =consecutive_fetch_failures= when the source was =active=, or SRC-09 when the expired fetch was a probe, each with the observation class =lease-expired=; apply MO-04 to each attached nonterminal operation (reason =feed_unreachable=) |
@@ -533,9 +582,10 @@ Rules that hold for every row:
   because the recovered work is next leased by the current process, and
   ADR 0007's limit on free recoveries bounds it per source.
 - =process-recoveries= changes as ADR 0007 states ("Process generation").
-  For fetch work it is the source's counter. FW-13 raises it. A step that a
-  live lease holder reports (FW-03, FW-06) sets it to 0. FW-04, FW-07,
-  FW-09, and FW-12 leave it unchanged. Fetch work has no checkpoint. The
+  For fetch work it is the source's counter. FW-13 raises it, and so does
+  FW-09 when the expired lease is free. A step that a live lease holder
+  reports (FW-03, FW-06) sets it to 0. FW-04, FW-07, FW-12, and FW-09 for a
+  counted lease leave it unchanged. Fetch work has no checkpoint. The
   counter is on the source because an applied failure ends the work item
   and a later item replaces it: new work for a source whose fetch ended the
   process must not start with fresh free recoveries.
@@ -598,8 +648,9 @@ Rules that hold for every row:
   =shimbun.fetch.max-concurrent= applied results, one recovery for each
   lease (at most =shimbun.fetch.max-concurrent= plus one), 100 scan rows,
   =shimbun.fetch.max-concurrent= claims, and three pass batches of at most
-  100 rows each. The 60 seconds in the two lease rules assume that such a
-  tick finishes within 60 seconds. That is an assumption about the
+  100 rows each. The two lease rules allow 60 seconds for each tick they
+  count, and assume that such a tick finishes within 60 seconds. That is
+  an assumption about the
   database, not a proof: each transaction can wait for the write lock up
   to the busy timeout of ADR 0005. If a tick takes longer, a lease can
   expire, and that expiry is counted (FW-04 or FW-12; RT-08 or RT-10).
@@ -638,6 +689,20 @@ expiries that follow are counted. FW-07
 happens at most once per work item in one process, at a clean shutdown, and
 nothing is leased after it, so the system cannot drive it in a loop.
 
+** State and event matrix
+
+| State | scan (FW-01) | claim (FW-02) | holder completion | expiry recovery | final enabled subscription lost (FW-05) | drain release | manual admission (MO-01) | housekeeping (FW-10) | subject purge or collection (FW-11) |
+|-------+--------------+---------------+-------------------+-----------------+-----------------------------------------+---------------+--------------------------+----------------------+-------------------------------------|
+| absent | FW-01 | cannot occur: no row | =discarded=: the row is gone (FW-11), and nothing is written | cannot occur: no row | cannot occur: no row | =discarded=: the row is gone (FW-11), and nothing is written | FW-08 | cannot occur: no row | cannot occur: no row |
+| =pending= | cannot occur: the source has active work, so it is not due | FW-02 | =stale-lease=: the token was invalidated | cannot occur: no lease is held | FW-05 (to =cancelled=) | =stale-lease=: the lease expired and was recovered first | MO-01 attaches the operation; no fetch-work transition | unchanged: FW-10 takes only terminal rows | FW-11 |
+| =leased= | cannot occur: the source has active work, so it is not due | cannot occur: only =pending= work is claimed | FW-03 (its guards hold) or FW-06 (the source-version or enabled-subscription guard fails); =stale-lease= without a valid token | FW-09 (no enabled subscription, or =upstream_gone=), else FW-13 (free), else FW-04 (counted, below the threshold) or FW-12 (counted, at the threshold, or a probe) | FW-05 (to =leased-invalidated=) | FW-07; =stale-lease= without a valid token | MO-01 attaches the operation and MO-02 makes it =running=; no fetch-work transition | unchanged: FW-10 takes only terminal rows | FW-11 |
+| =leased-invalidated= | unchanged: FW-01 only creates a row | cannot occur: only =pending= work is claimed | FW-06; =stale-lease= without a valid token | FW-09 | unchanged: FW-05 takes only =pending= or =leased= work, and the state is one-way | FW-06, outcome =discarded=; =stale-lease= without a valid token | unchanged: FW-08 only creates a row | unchanged: FW-10 takes only terminal rows | FW-11 |
+| =completed= | unchanged: FW-01 only creates a row | cannot occur: only =pending= work is claimed | =stale-lease= | cannot occur: no lease is held | unchanged: FW-05 takes only =pending= or =leased= work | =stale-lease= | unchanged: FW-08 only creates a row | FW-10 | FW-11 |
+| =discarded= | unchanged: FW-01 only creates a row | cannot occur: only =pending= work is claimed | =stale-lease= | cannot occur: no lease is held | unchanged: FW-05 takes only =pending= or =leased= work | =stale-lease= | unchanged: FW-08 only creates a row | FW-10 | FW-11 |
+| =cancelled= | unchanged: FW-01 only creates a row | cannot occur: only =pending= work is claimed | =stale-lease= | cannot occur: no lease is held | unchanged: FW-05 takes only =pending= or =leased= work | =stale-lease= | unchanged: FW-08 only creates a row | FW-10 | FW-11 |
+
+Terminal states: =completed=, =discarded=, =cancelled=.
+
 * Fetch pipeline and transaction boundary
 
 The imperative shell executes one fetch as:
@@ -649,6 +714,7 @@ The imperative shell executes one fetch as:
 5. atomically recheck that the lease token is valid, then source version,
    health, and enabled subscription presence, and apply FW-03 or FW-06.
 
+Steps 3 and 4 run on a transport thread, parsing and sanitization included.
 Between steps 4 and 5 the transport thread hands its result to the scheduler
 and wakes it. Step 5 runs on the scheduler's connection at the start of the
 tick that the wake begins.
@@ -664,7 +730,8 @@ If step 5 finds no work row, subject purge deleted the source, or collection
 began and deleted the work (SRC-12), while the fetch was in transit. The
 worker discards the result and
 writes nothing (outcome =discarded=). When drain stops the fetch during step
-3, the worker skips steps 4 and 5 and releases the work (FW-07). When the
+3, the worker skips steps 4 and 5 and releases the work (FW-07), or
+discards it when it is =leased-invalidated= (FW-06). When the
 supervisor cancels a stalled worker and the service's drain did not request
 it, the worker skips steps 4 and 5 and exits. It releases nothing: the work
 stays =leased= until the lease expires. The expiry is counted (FW-04 or
@@ -713,14 +780,18 @@ redirect target.
 An operation becomes terminal only in the transaction that ends its work
 (FW-03, FW-12, and defensively FW-06 or FW-09), in its own subscription's
 transaction (MO-06), or never, because its row is deleted (MO-08). Drain
-never makes an operation terminal. If the lease holder releases before the
-process ends (FW-07), the work returns to =pending= and the operations stay
-attached. If it does not, nothing changes at once: the lease expires and the
-next process recovers the work through FW-13. In both cases no failure is
-counted, the operations keep their state (=running= stays =running=), and
-they finish with the work after restart. The exception is work of a source
-that has used up its free recoveries: its expired lease is counted, and at
-the failure threshold FW-12 fails the operations (=feed_unreachable=).
+never makes an operation terminal. If the lease holder releases while its
+lease is valid (FW-07), the work returns to =pending= and the operations stay
+attached. If the process ends before it releases, nothing changes at once:
+the lease expires and the next process recovers the work through FW-13. In
+both cases no failure is counted, the operations keep their state
+(=running= stays =running=), and they finish with the work after restart.
+Two cases are counted. A lease that expires before its holder releases is
+recovered by the running process like any expired lease (FW-04 or FW-12),
+and the release is then =stale-lease=. After restart, work of a source that
+has used up its free recoveries has its expired lease counted. In either
+case FW-12 fails the operations at the failure threshold
+(=feed_unreachable=).
 
 The cancellation reasons are therefore =subscription_disabled= and
 =subscription_removed= only.
@@ -741,6 +812,22 @@ A terminal operation stays readable for at least
 =shimbun.fetch-operations.retention-hours=, which is never shorter than the
 ADR 0003 idempotency window; MO-07 removes it at the next retention run after
 that.
+
+** State and event matrix
+
+| State | request (MO-01) | attached work leased | attached work ends | own subscription disabled or removed (MO-06) | housekeeping (MO-07) | subject purge (MO-08) |
+|-------+-----------------+----------------------+--------------------+----------------------------------------------+----------------------+-----------------------|
+| absent | MO-01 | cannot occur: no row | cannot occur: no row | cannot occur: no row | cannot occur: no row | cannot occur: no row |
+| =pending= | a replay returns the stored =accepted= response (MO-01) | MO-02 | MO-03 (success) or MO-04 (failure) | MO-06 | unchanged: MO-07 takes only terminal rows | MO-08 |
+| =running= | a replay returns the stored =accepted= response (MO-01) | no transition: the operation stays =running= | MO-03 (success) or MO-04 (failure) | MO-06 | unchanged: MO-07 takes only terminal rows | MO-08 |
+| =completed= | a replay returns the stored =accepted= response (MO-01) | cannot occur: its work ended with it | cannot occur: its work ended with it | unchanged: MO-06 takes only nonterminal operations | MO-07 | MO-08 |
+| =failed= | a replay returns the stored =accepted= response (MO-01) | cannot occur: its work ended with it | cannot occur: its work ended with it | unchanged: MO-06 takes only nonterminal operations | MO-07 | MO-08 |
+| =cancelled= | a replay returns the stored =accepted= response (MO-01) | cannot occur: MO-06 detached it | cannot occur: MO-06 detached it | unchanged: MO-06 takes only nonterminal operations | MO-07 | MO-08 |
+
+Terminal states: =completed=, =failed=, =cancelled=.
+
+MO-05 is withdrawn and has no cell: drain is not an event of this machine
+(FW-07).
 
 * Article ingestion machine
 
@@ -804,7 +891,7 @@ from which no subject's star has referenced it.
 | ART-09 | accepted changed reappearance of an expired entry | =expired= | same source-entry key; canonical digest differs from the marker's digest | delete the marker and create a new =active= article with a new UUIDv7 at revision 1, with source tags and index projection, as ART-01 does |
 | ART-10 | accepted unchanged reappearance of an expired entry | =expired= | same source-entry key; canonical digest equals the marker's digest | remain =expired=; set the marker's =last-seen-at= to now; create nothing |
 | ART-11 | marker removal (run step RT-15) | =expired= | both hold, rechecked in the removal transaction: the source's =latest-accepted-batch-at= is later than the marker's =last-seen-at=, so an accepted batch has omitted the entry; and =last-seen-at= plus =shimbun.archive.expiry-days= is at or before now | delete the marker. If the publisher lists the entry again later, ART-01 creates it as new. Elapsed time alone never removes a marker: while the source has no later accepted batch, because it is deactivated, has no enabled subscription, or answers only 304, the marker stays |
-| ART-12 | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | any | SD-01: the owning source row is deleted in the same transaction. A collection batch: the source is =collecting=, the batch takes the row, and no subject has starred the article | delete the article or marker with its tags, index entry, archive payload, and state rows |
+| ART-12 | subject purge of a private source (SD-01) or a collection batch (SRC-13, SRC-14) | any | SD-01: the owning source row is deleted in the same transaction, or the article is a detached retained article whose recorded owner is the purged subject. A collection batch: the source is =collecting=, the batch takes the row, and no subject has starred the article | delete the article or marker with its tags, index entry, archive payload, and state rows |
 
 Active visibility is always derived through an enabled owned subscription.
 Star visibility belongs to the subject that starred the article and holds
@@ -837,6 +924,23 @@ of the entries its feed still lists, which is at most the entries of one
 batch, whose size the fetch's response limit bounds (see "Shared rules",
 =fetch-safety=), and the markers of entries omitted for less than
 =shimbun.archive.expiry-days=.
+
+** State and event matrix
+
+| State | accepted entry | retention verification (RT-04) | retention purge (RT-05) | archive expiry (RT-14) | marker removal (RT-15) | subject purge of a private source (SD-01) | collection batch (SRC-13, SRC-14) |
+|-------+----------------+---------------------------------+-------------------------+------------------------+------------------------+-------------------------------------------+-----------------------------------|
+| absent | ART-01 | cannot occur: no row | cannot occur: no row | cannot occur: no row | cannot occur: no row | cannot occur: no row | cannot occur: no row |
+| =active= | ART-02 (changed) or ART-03 (identical) | ART-04 | cannot occur: the purge needs the verified archive of the current revision, so RT-07 applies instead | unchanged: RT-14 takes only =retained= articles | unchanged: RT-15 takes only markers | ART-12, with its source row | ART-12 |
+| =active+verified-archive= | ART-02 (changed) or ART-03 (identical) | cannot occur: its work starts at checkpoint =verified= (RT-01) | ART-05 | unchanged: RT-14 takes only =retained= articles | unchanged: RT-15 takes only markers | ART-12, with its source row | ART-12 |
+| =retained= | ART-06 (changed) or ART-08 (unchanged) | cannot occur: a =retained= article is not retention-eligible, so RT-07 applies instead | cannot occur: a =retained= article is not retention-eligible, so RT-07 applies instead | ART-07 | unchanged: RT-15 takes only markers | ART-12, with its source row, or as a detached article whose recorded owner is the subject | ART-12 when no subject has starred it; otherwise SRC-13 detaches it and it stays =retained= |
+| =expired= | ART-09 (changed) or ART-10 (unchanged) | cannot occur: a marker has no content | cannot occur: a marker has no content | unchanged: RT-14 takes only =retained= articles | ART-11 | ART-12, with its source row | ART-12 |
+
+Terminal states: none.
+
+A detached article is always =retained=: only SRC-13 detaches an article,
+and only a retained, starred one; a detached article never reappears; and
+its expiry keeps no marker (ART-07). So SD-01 reaches an article in any
+other state only together with its source row.
 
 * Retention-work machine
 
@@ -901,7 +1005,7 @@ later run replaces failed work with a new item.
 | RT-04 | archive verification | =archive-written= | lease token valid; payload, format, bounds, identity, and digest verify | =archive-verified=, checkpoint =verified=; commit the candidate as the article's verified archive, replacing any non-current one; apply ART-04 without removing active content |
 | RT-05 | purge transaction | =archive-verified= | lease token valid; article still matches pinned revision/digest; =retention-eligible= still holds | =completed= atomically with ART-05 |
 | RT-06 | archive write failure or verification failure | =leased= or =archive-written= | lease token valid; attempt count below =shimbun.retention.max-attempts= | =retry= with checkpoint =none= and =next-at= from the backoff below; delete the unverified candidate; active content/index remain unchanged |
-| RT-07 | stale revision, reactivation, or lost eligibility | =pending=, =retry=, or any lease-held state | the article no longer matches the pinned revision/digest, or =retention-eligible= no longer holds. In a lease-held state the holder of the valid token makes the transition at its next step; in =pending= or =retry= the claim (RT-02) makes it instead of leasing | =discarded=; delete any unverified candidate; do not purge or replace current active state |
+| RT-07 | stale revision, reactivation, or lost eligibility | =pending=, =retry=, or any lease-held state | the article no longer matches the pinned revision/digest, or =retention-eligible= no longer holds. In a lease-held state the holder of the valid token makes the transition at its next step; in =pending= or =retry= the claim (RT-02) makes it instead of leasing, when RT-02's other guards hold | =discarded=; delete any unverified candidate; do not purge or replace current active state |
 | RT-08 | recover a counted expired lease | =leased=, =archive-written=, or =archive-verified= | lease expiry passed; the lease is counted; attempt count below =shimbun.retention.max-attempts= | =retry= with =next-at= from the backoff below, checkpoint kept; the attempt stays spent; the article's =process-recoveries= is unchanged; invalidate the old token. The next claim resumes from the checkpoint, so a purge is never repeated |
 | RT-09 | purge transaction failure | =archive-verified= | lease token valid; the RT-05 transaction rolled back on a storage error; attempt count below =shimbun.retention.max-attempts= | =retry= with checkpoint =verified= and backoff =next-at=; the article stays =active+verified-archive= |
 | RT-10 | retries exhausted | =leased=, =archive-written=, or =archive-verified= | the RT-06, RT-08, or RT-09 event occurs (for RT-06 and RT-09 with a valid token; for RT-08 the expired lease is counted) and the attempt count is at or above =shimbun.retention.max-attempts= | =failed= with a safe reason; delete any unverified candidate; active content/index remain unchanged. The run that created the work does not select the article again (RT-01). A later run may select it again with new work |
@@ -923,13 +1027,24 @@ Rules that hold for every row:
   when the lease is free, otherwise RT-08 below the attempt limit and RT-10
   at or above it. ADR 0007's limit on free recoveries bounds RT-16; after
   it the lease is counted, so RT-10 can end the work.
+- RT-07 is tested first. A claim that would lease the item, because RT-02's
+  other guards hold, discards it instead when the article no longer matches
+  the pinned revision and digest or is no longer retention-eligible. A
+  holder's step tests RT-07 before RT-03, RT-04, RT-05, RT-06, RT-09, and
+  RT-10. Recovery (RT-08, RT-16, and the RT-10 that follows an expired
+  lease) and the drain release (RT-11) do not test it.
+- The attempt count that RT-06, RT-08, RT-09, and RT-10 compare with
+  =shimbun.retention.max-attempts= is the stored count, which RT-02
+  incremented at the claim. So the key is the number of claims before
+  =failed=.
 - =process-recoveries= changes as ADR 0007 states ("Process generation").
   For retention work it is the article's counter, so new work for an
   article whose earlier work failed starts with the count that work left.
   RT-16 raises it. A durable step that a live lease holder reports sets it
   to 0: the checkpoints RT-03 and RT-04, the failures RT-06 and RT-09, and
-  the terminal RT-05, RT-07, and RT-10 after RT-06 or RT-09. RT-08, RT-11,
-  and the RT-10 that follows an expired lease leave it unchanged.
+  the terminal RT-05, the holder's RT-07, and RT-10 after RT-06 or RT-09.
+  RT-08, RT-11, an RT-07 that a claim makes, and the RT-10 that follows an
+  expired lease leave it unchanged.
 - Lease recovery also runs from the supervisor, and a stall is not drain,
   as the fetch-work rules state for both kinds of work.
 - The retention concurrency is one. Retention steps run on the scheduler's
@@ -945,14 +1060,20 @@ Rules that hold for every row:
 - The lease must be greater than the worst-case time from the claim to the
   item's last step. Configuration validation rejects a
   =shimbun.retention.lease-seconds= that is not greater than
-  =shimbun.scheduler.tick-seconds= plus 60 seconds. Each step is one bounded
-  local transaction with no network I/O. An item that the tick's batch
-  limit stops between two steps keeps its lease. The next tick that does
-  pass work begins one =tick-seconds= after this one ended, and it continues that
-  item first, before any other retention row (see the tick rules), with the
-  whole budget of 100 rows in front of it. So an item finishes in the tick
-  that claimed it or in the next one, and the 60 seconds are the same
-  allowance for one tick as in the fetch lease rule.
+  =shimbun.scheduler.tick-seconds= plus 180 seconds. Each step is one
+  bounded local transaction with no network I/O. An item that the tick's
+  batch limit stops between two steps keeps its lease. The next tick that
+  does pass work begins when the timer comes due, one =tick-seconds= after
+  this one ended, or, when a tick that a wake began is then running, as
+  soon as that tick ends. It continues that item first, before any other
+  retention row (see the tick rules), with the whole budget of 100 rows in
+  front of it. So an item finishes in the tick that claimed it or in the
+  next tick that does pass work. Between its claim and its last step lie at
+  most the rest of the claiming tick, the idle wait of =tick-seconds=, a
+  tick that a wake began and that is still running when the timer comes
+  due, and the part of the next timer tick that comes before the item's
+  steps. That is =tick-seconds= plus three ticks, each with the same
+  allowance of 60 seconds as in the fetch lease rule.
 - =failed= and =discarded= never leave the article without content: both
   keep the active representation.
 
@@ -966,6 +1087,26 @@ payload.
 An =archive-written= checkpoint is an isolated candidate. It cannot overwrite
 or invalidate an earlier verified archive until the new candidate verifies and
 the database commits its replacement metadata (RT-04).
+
+** State and event matrix
+
+| State | selection (RT-01) | claim (RT-02) | holder step | expiry recovery | drain release (RT-11) | owning article deleted (RT-12) | housekeeping (RT-13) |
+|-------+-------------------+---------------+-------------+-----------------+-----------------------+--------------------------------+----------------------|
+| absent | RT-01 | cannot occur: no row | =discarded=: the row is gone (RT-12), and nothing is written | cannot occur: no row | =discarded=: the row is gone (RT-12), and nothing is written | cannot occur: no row | cannot occur: no row |
+| =pending= | unchanged: RT-01 only creates a row | RT-07 (no longer matches or eligible), else RT-02 | cannot occur: the work has never been leased | cannot occur: no lease is held | cannot occur: the work has never been leased | RT-12 | unchanged: RT-13 takes only terminal rows |
+| =leased= | unchanged: RT-01 only creates a row | cannot occur: only =pending= or =retry= work is claimed | RT-07 first; else RT-03 (written), RT-06 (failure below the limit), or RT-10 (failure at the limit); =stale-lease= without a valid token | RT-16 (free), else RT-08 (counted, below the limit) or RT-10 (counted, at the limit) | RT-11; =stale-lease= without a valid token | RT-12 | unchanged: RT-13 takes only terminal rows |
+| =archive-written= | unchanged: RT-01 only creates a row | cannot occur: only =pending= or =retry= work is claimed | RT-07 first; else RT-04 (verified), RT-06 (failure below the limit), or RT-10 (failure at the limit); =stale-lease= without a valid token | RT-16 (free), else RT-08 (counted, below the limit) or RT-10 (counted, at the limit) | RT-11; =stale-lease= without a valid token | RT-12 | unchanged: RT-13 takes only terminal rows |
+| =archive-verified= | unchanged: RT-01 only creates a row | cannot occur: only =pending= or =retry= work is claimed | RT-07 first; else RT-05 (purged), RT-09 (purge failure below the limit), or RT-10 (purge failure at the limit); =stale-lease= without a valid token | RT-16 (free), else RT-08 (counted, below the limit) or RT-10 (counted, at the limit) | RT-11; =stale-lease= without a valid token | RT-12 | unchanged: RT-13 takes only terminal rows |
+| =retry= | unchanged: RT-01 only creates a row | RT-07 (no longer matches or eligible), else RT-02 (once =next-at= has passed) | =stale-lease=: the lease was recovered | cannot occur: no lease is held | =stale-lease=: the lease expired and was recovered first | RT-12 | unchanged: RT-13 takes only terminal rows |
+| =completed= | unchanged: RT-01 only creates a row | cannot occur: only =pending= or =retry= work is claimed | =stale-lease= | cannot occur: no lease is held | =stale-lease= | RT-12 | RT-13 |
+| =discarded= | unchanged: RT-01 only creates a row | cannot occur: only =pending= or =retry= work is claimed | =stale-lease= | cannot occur: no lease is held | =stale-lease= | RT-12 | RT-13 |
+| =failed= | unchanged: RT-01 only creates a row | cannot occur: only =pending= or =retry= work is claimed | =stale-lease= | cannot occur: no lease is held | =stale-lease= | RT-12 | RT-13 |
+
+Terminal states: =completed=, =discarded=, =failed=.
+
+RT-14 and RT-15 have no work row and stand under the article machine's
+archive expiry and marker removal events, and RT-17 deletes expired
+idempotency records, which belong to no machine of this model.
 
 * Retention-run machine
 
@@ -984,7 +1125,7 @@ pending or running -- RR-06 drain --------> same state; RR-03 resumes it
 
 | ID | Command or event | Source | Guard | Target and effects |
 |----+------------------+--------+-------+--------------------|
-| RR-01 | =request-retention-run= (administrator) | absent | in the stage order (see "Shared rules"): fence for the requesting administrator's subject; idempotency gate permits; then, in the transaction and after the idempotency re-check, scheduler admission open (otherwise =admission-closed=) and no run is =pending= or =running= | create =pending= run with trigger =requested=. When a run is already =pending= or =running=, make no transition and return that run. In both cases a request that carries a key stores its idempotency record with the response (ADR 0003) |
+| RR-01 | =request-retention-run= (administrator) | absent | in the stage order (see "Shared rules"): fence for the requesting administrator's subject; idempotency gate permits; then, in the transaction and after the idempotency re-check, two guards tested in the order written: scheduler admission open (otherwise =admission-closed=, which stores no idempotency record, also when a run is =pending= or =running=); then no run is =pending= or =running= | create =pending= run with trigger =requested=. When a run is already =pending= or =running=, make no transition and return that run. In both cases a request that carries a key stores its idempotency record with the response (ADR 0003) |
 | RR-02 | scheduler tick | absent | the claim gate is open; no run is =pending= or =running=; and no run exists, or the latest run was created at least 24 hours ago | create =pending= run with trigger =scheduled= |
 | RR-03 | scheduler starts or resumes the pass | =pending=, or =running= left by a drain, an earlier scheduler generation, or an earlier process | scheduler running and the claim gate open | =running=; a run that starts records its start time, and a resumed run keeps its start time and counts. The start time fixes the run's selection (see "The selection of a run" below). Perform the pass as a series of short transactions, spread over ticks in the bounded batches and the order of the tick rules (at most 100 rows per step and tick): RT-01 for each article of the selection, including starred articles of orphan-due sources; RT-14; RT-15; SRC-12 for each orphan-due source whose guard holds, and SRC-13 and SRC-14 for each =collecting= source; and the housekeeping steps MO-07, FW-10, RT-13, and RT-17. Every step is idempotent, so repeating a pass is harmless |
 | RR-04 | pass and work finished | =running= | the selection is exhausted, which is when a tick finds no article that RT-01's guard admits; the same tick finds no row left for any other step of the pass and no source =collecting=; and every retention work item this run created is terminal | =completed= with the final counts and completion time |
@@ -1045,6 +1186,18 @@ are =completed= and =failed=.
 Retention work is claimed by the scheduler whether or not a run is active, so
 work in =retry= from an earlier run still makes progress.
 
+** State and event matrix
+
+| State | request (RR-01) | scheduled creation (RR-02) | start or resume (RR-03) | pass and work finished (RR-04) | pass failure (RR-05) | drain (RR-06) |
+|-------+-----------------+----------------------------+-------------------------+--------------------------------+----------------------+---------------|
+| absent | RR-01, which creates a =pending= run (=accepted=); =admission-closed= when admission is closed | RR-02 | cannot occur: no row | cannot occur: no row | cannot occur: no row | cannot occur: no row |
+| =pending= | RR-01, which returns this run (=existing=) with no transition; =admission-closed= first when admission is closed | cannot occur: RR-02 creates no run while one is =pending= or =running= | RR-03 | cannot occur: the pass has not started | cannot occur: the pass has not started | RR-06 |
+| =running= | RR-01, which returns this run (=existing=) with no transition; =admission-closed= first when admission is closed | cannot occur: RR-02 creates no run while one is =pending= or =running= | RR-03, which resumes it | RR-04 | RR-05 | RR-06 |
+| =completed= | a replay returns the stored response (RR-01); any other request is RR-01 from absent | unchanged: RR-02 only creates a run | unchanged: RR-03 takes only a =pending= or =running= run | cannot occur: the run has ended | cannot occur: the run has ended | unchanged: drain changes only a =pending= or =running= run |
+| =failed= | a replay returns the stored response (RR-01); any other request is RR-01 from absent | unchanged: RR-02 only creates a run | unchanged: RR-03 takes only a =pending= or =running= run | cannot occur: the run has ended | cannot occur: the run has ended | unchanged: drain changes only a =pending= or =running= run |
+
+Terminal states: =completed=, =failed=.
+
 * Subject deletion and the deletion fence
 
 Shimbun is the ADR 0012 deletion participant =reader=. The receipt, the
@@ -1072,7 +1225,7 @@ deletes exactly these rows, so a subject with a receipt is never listed.
 | ID | Command or event | Source | Guard | Target and effects |
 |----+------------------+--------+-------+--------------------|
 | SD-01 | =purge-subject(deletion-operation-id, subject-id)= | no receipt for the subject | the Shimbun database is open and its schema is current | in one transaction: delete every subscription of the subject, tombstones included (SUB-09, with FW-05 and SRC-10 where their conditions hold); delete the subject's read and star rows, and set =unreferenced-since= on each retained article that thereby loses its last star; delete the subject's categories, category order, organization tags, and associations; delete its manual operations (MO-08), OPML import results, and idempotency records; delete its private sources, in any state and =collecting= included, with whatever articles, markers, tags, index entries, archive payloads, and work they still have (FW-11, ART-12, RT-12); delete detached retained articles that came from its private sources; write the receipt. Outcome =purged=, carrying the receipt |
-| SD-02 | =purge-subject= replay | receipt exists for the subject | none; the deletion operation ID of the call may differ from the stored one | write nothing; outcome =already-purged=, carrying the stored receipt |
+| SD-02 | =purge-subject= replay | receipt exists for the subject | the Shimbun database is open and its schema is current, and the receipt is read; the deletion operation ID of the call may differ from the stored one. A storage error before the receipt is read is SD-05 | write nothing; outcome =already-purged=, carrying the stored receipt |
 | SD-04 | =purge-subject= | any | the Shimbun database file is absent | open nothing, create no file, write no receipt; outcome =acknowledged-no-data=, reported to the coordinator as success |
 | SD-03 | any request that mutates subject-scoped state, including one that would write nothing, and any worker transaction that writes a row owned by or attributed to a subject | receipt exists for that subject | the fence checks of ADR 0012, at the stage ADR 0018 fixes (see "Shared rules"); a request repeats the check as the first step of its write transaction, and a worker checks as the first step of its transaction | write nothing. A request returns =subject-deleted= (shared mapping). A worker discards its result (outcome =discarded=) |
 | SD-05 | =purge-subject= | any | the database file exists, and a migration is pending, or the migration history is invalid, or a storage error occurs | write nothing: the transaction rolls back and no receipt exists. Outcome =retryable-failure= with a safe reason; the coordinator retries, and the operator runs =migrate= when the reason says so |
@@ -1139,6 +1292,15 @@ collected later (SRC-12 through SRC-14). A shared source that is already
 the subject's stars as everywhere: a retained article that thereby loses its
 last star is deleted, not detached, by the batch that reaches it (SRC-13).
 
+** State and event matrix
+
+| State | =purge-subject= | fenced write for the subject |
+|-------+-----------------+------------------------------|
+| receipt absent | SD-01 (the database is open and current), SD-04 (the file is absent), or SD-05 (a migration is pending, the history is invalid, or a storage error occurs) | the write's own row applies: the fence finds no receipt |
+| receipt present | SD-02 (the database is open and current, and the receipt is read) or SD-05 (otherwise) | SD-03 |
+
+Terminal states: receipt present.
+
 * Cross-machine invariants
 
 1. Subscription CRUD never mutates source URL, visibility, validators, health,
@@ -1187,9 +1349,10 @@ last star is deleted, not detached, by the batch that reaches it (SRC-13).
 16. An article is never deleted while a star references it. Subject purge
     deletes the subject's stars in the same transaction as any article it
     deletes.
-17. Drain ends no fetch work, manual operation, retention work, or retention
-    run. It releases leases as ADR 0007 states (FW-07, RT-11), and
-    everything nonterminal finishes after restart.
+17. Drain ends no active fetch work, manual operation, retention work, or
+    retention run. It releases leases as ADR 0007 states (FW-07, RT-11),
+    and the holder of =leased-invalidated= fetch work discards it (FW-06).
+    Everything else that is nonterminal finishes after restart.
 18. Free recovery of an expired lease, and its bound, are ADR 0007's (FW-13,
     RT-16; see "Shared rules").
 19. Before Shimbun serves a request or runs a worker, every subject that
@@ -1244,7 +1407,7 @@ last star is deleted, not detached, by the batch that reaches it (SRC-13).
 | Supervisor cancels a stalled scheduler or transport thread, and the service's drain did not request it | Nothing is released, also when shutdown has already begun. The work stays =leased=; its late completion, if any, needs a valid token. If the process keeps running, the expired lease is counted (FW-04 or FW-12; RT-08 or RT-10 for retention work). If the stall ends in a process exit, the next process recovers the lease as one of an earlier generation: free while the bound allows (FW-13, RT-16), counted after that. |
 | Claim and the start of drain | The claim gate closes when the application starts to shut down (ADR 0007, "Drain and leased work"). A claim that committed before is released by FW-07 or RT-11, or left to expire; no claim commits after. |
 | Source version change (permanent move or health change) during transport | Only work holding the current source version may apply; stale work follows SRC-05/FW-06. |
-| Drain while a fetch is in transit | Released before the process ends: FW-07 returns the work to =pending=, due at once. Not released: nothing changes until the lease expires and the next process applies FW-13. Either way no failure is counted, no attempt is spent, and no operation is cancelled, unless the source has no free recovery left. |
+| Drain while a fetch is in transit | Released while the lease is valid: FW-07 returns the work to =pending=, due at once. Not released when the process ends: nothing changes until the lease expires and the next process applies FW-13. Either way no failure is counted, no attempt is spent, and no operation is cancelled, unless the source has no free recovery left. A lease that expires before the release is recovered by the running process as a counted expiry (FW-04 or FW-12), and the release is =stale-lease=; no operation is cancelled then either. Work that is =leased-invalidated= is discarded by its holder (FW-06). |
 | Request write and subject purge | The write commits first and SD-01 deletes it, or SD-01 commits first and the write returns =subject-deleted=. No row survives for the subject. |
 | Fetch of a private source in transit during subject purge | SD-01 deletes the source and work (FW-11). The worker finds no row and discards its result. |
 | Retention step for a private article during subject purge | SD-01 deletes the article and work (RT-12). The worker finds no row and discards its result. |
@@ -1312,13 +1475,13 @@ complete-source-fetch
   -> completed | discarded | stale-lease
 
 release-source-fetch
-  -> released | stale-lease
+  -> released | discarded | stale-lease
 
 complete-retention-step
   -> advanced | retried | discarded | failed | stale-lease
 
 release-retention-step
-  -> released | stale-lease
+  -> released | discarded | stale-lease
 
 request-retention-run
   -> accepted(run) | existing(run) | validation-failed | admission-closed
@@ -1363,6 +1526,11 @@ FW-09, FW-12, FW-13) return no worker outcome.
 =complete-retention-step= outcomes: =advanced= is RT-03, RT-04, or RT-05;
 =retried= is RT-06 or RT-09; =discarded= is RT-07, or a missing work row;
 =failed= is RT-10.
+
+=release-source-fetch= outcomes: =released= is FW-07; =discarded= is FW-06
+for =leased-invalidated= work, or a missing work row (FW-11).
+=release-retention-step= outcomes: =released= is RT-11; =discarded= is a
+missing work row (RT-12). A missing work row writes nothing.
 
 =purge-subject= outcomes are the port results of ADR 0012: =purged= is
 SD-01, =already-purged= is SD-02, =acknowledged-no-data= is SD-04, and

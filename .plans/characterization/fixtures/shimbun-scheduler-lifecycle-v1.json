@@ -74,8 +74,8 @@
     ],
     "retention": [
       {"tick_seconds": 60, "retention_lease_seconds": 300, "expected": "valid"},
-      {"tick_seconds": 60, "retention_lease_seconds": 120, "expected": "invalid"},
-      {"tick_seconds": 60, "retention_lease_seconds": 121, "expected": "valid"}
+      {"tick_seconds": 60, "retention_lease_seconds": 240, "expected": "invalid"},
+      {"tick_seconds": 60, "retention_lease_seconds": 241, "expected": "valid"}
     ],
     "tick": [
       {"tick_seconds": 0, "expected": "invalid"},

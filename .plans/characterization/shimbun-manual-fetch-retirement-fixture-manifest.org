@@ -9,6 +9,10 @@ Draft. =shimbun-manual-fetch-retirement-v1= is synthetic command/router data:
 opaque IDs, fixed fingerprints, source-work/operation states, and no URL or
 transport action.
 
+Revised on 2026-12-21: the =drain= evidence for SHB-MFETCH-08 is a lease
+still held when the process ends. The fixture has no case yet for a lease
+that expires before its release, which the running process counts.
+
 * Required evidence
 
 | Contract ID | Fixture evidence | Assertion |
@@ -20,7 +24,7 @@ transport action.
 | SHB-MFETCH-05 | =cooldown= and =deactivated= sources, and the =disabled= command | Cooldown leaves work pending at the existing floor; deactivation creates neither operation nor work; the caller's own disabled subscription is =subscription_disabled= with no operation, work, or idempotency record. |
 | SHB-MFETCH-06 | =coalescing= and =join_leased= | Two subjects retain separate operation views while joining one shared leased source-work item; the joining operation is =running= at once. |
 | SHB-MFETCH-07 | =subscription_cancellation= | A's disable or removal cancels only A's operation with the matching reason; B's operation stays attached and completes. |
-| SHB-MFETCH-08 | =drain= | A released fetch returns to =pending= with its attempt given back; an unreleased one is recovered after restart as an earlier process's lease. No failure is counted and no operation is cancelled in either case. =not_released.after_restart_at_recovery_limit= counts one failure instead. |
+| SHB-MFETCH-08 | =drain= | A released fetch returns to =pending= with its attempt given back; one not released when the process ends is recovered after restart as an earlier process's lease. No failure is counted and no operation is cancelled in either case. =not_released.after_restart_at_recovery_limit= counts one failure instead. |
 | SHB-MFETCH-09 | =deletion_fence= | With a receipt, the command is =subject-deleted= before validation and any lookup, whatever subscription it names. |
 
 Expected fixture checksum: =0ade11d113436129869da87c86175f7c0b2419079fdf777d8a5d21277e3972be=.

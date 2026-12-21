@@ -10,6 +10,11 @@ ADR 0007's explicit application/service runtime ownership and ADR 0005's
 resource/pool rules. SH-11 specifies scheduler work behavior; this artifact
 specifies the service object and isolation boundary that owns it.
 
+Revised on 2026-12-21, with ADR 0007: SVC-06 also covers an error closing the
+bootstrap connection, and a release error during a failed or aborted start
+is recorded while every remaining release is still attempted; during an
+abort it makes the exit status nonzero.
+
 * Service value and lifecycle ownership
 
 =make-shimbun-service(config, dependencies)= returns a constructed, side-effect
@@ -42,8 +47,8 @@ value exists there.
 | SVC-03 preflight passes | =:preflighting= | =:preflighting= | Record =preflight passed=. |
 | SVC-04 =start-service= | =:preflighting= (passed) | =:starting= | Open and verify the request pool, then the scheduler's dedicated connection and the supervisor's recovery connection (ADR 0007, "Leased work"), then the scheduler and its supervisor, recording each handle. |
 | SVC-05 start completes | =:starting= | =:running= | The scheduler reported healthy idle or healthy running. |
-| SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check or acquisition failed, or the scheduler's initial report is a safe failure observation. Release recorded handles in reverse order. |
-| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
+| SVC-06 failure | =:preflighting=, =:starting= | =:failed= | A check, the closing of the bootstrap connection, or an acquisition failed, or the scheduler's initial report is a safe failure observation. Release recorded handles in reverse order. A release that reports an =error= is recorded with the failure, and every remaining release is still attempted (as SVC-14); the target is still =:failed=. |
+| SVC-07 deadline or shutdown request | =:preflighting=, =:starting= | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). A release error during an abort is recorded and makes the exit status nonzero; the abort stays an abort. |
 | SVC-08 failure | =:running= | =:running= | Scheduler crash, stall, or exhausted restart budget, or a failed pool or store check, changes only the health observation. |
 | SVC-09 =drain-service= | =:running= | =:draining= | Close request and work admission, stop new claims, request cancellation, inhibit replacement. |
 | SVC-10 =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | unchanged | No effect. |

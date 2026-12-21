@@ -23,9 +23,11 @@
 
 (defun inventory ()
   "The live-ID count the verification plan's dated snapshot gives each source."
-  (let ((table (find "Transition inventory on 2026-12-20"
-                     (org-file-tables (org-file *verification-plan*))
-                     :key #'org-table-heading :test #'string=)))
+  (let ((table (find-if (lambda (heading)
+                          ;; The heading carries the snapshot's date.
+                          (eql 0 (search "Transition inventory on " heading)))
+                        (org-file-tables (org-file *verification-plan*))
+                        :key #'org-table-heading)))
     (mapcar (lambda (row)
               (destructuring-bind (model series live) (rest row)
                 (declare (ignore series))

@@ -98,6 +98,27 @@ thread inside a SQLite call or an Argon2 hash is described as never
 interrupted, not as unable to be. SBCL can interrupt both; the spike shows
 why the runtime must not. No rule changed.
 
+Amended on 2026-12-21, after spikes 2, 3 and 5
+(=spikes/transition-tables/RESULT.org=, =spikes/lease-decisions/RESULT.org=,
+=spikes/scheduler-sim/RESULT.org=): (1) an error from a release inside
+SVC-06 or SVC-07, or from closing the bootstrap resource, is recorded with
+the failure, and a release error during an aborted start makes the exit
+status nonzero while the abort stays an abort; (2) a service's =:failed= no
+longer mentions construction, and a =make-service= that signals an =error=
+leaves the service in =:new=; (3) the record states what =start-service=
+does before =preflight passed= is recorded, and that a step or release
+error cannot occur in =:running=; (4)
+APP-17 covers a readiness-critical worker of a service that is still
+starting, and APP-10's event is "Failure, or worker terminal condition";
+(5) a checkpoint may renew a lease, and only Koseki's acknowledgement does;
+the bounded-time argument counts from the last claim or renewal; (6) an item
+that passes a checkpoint and then ends the process is the stated exception
+to "ends it alone"; (7) the minimum of
+=application.worker.max-free-recoveries= is 1; (8) a lease that expires
+before its drain release is charged by the running process; (9) work that
+outlives its lease is a stated limit, to be looked at again when real fetch
+times exist; (10) each transition table has a state and event matrix.
+
 * Decision
 
 Konbini's application shell owns process lifecycle: startup sequencing, the
@@ -144,7 +165,7 @@ An application and a service both use the same state vocabulary:
 | =:running= | The component may accept its declared work and can produce a current health observation. |
 | =:draining= | New work is refused while admitted work and cooperative cancellation are resolved. Readiness is false. |
 | =:stopping= | Teardown is in progress. No new work is admitted. |
-| =:failed= | The component did not reach =:running= and never will. Either construction, preflight, or startup failed, or the startup deadline passed; or, for a service only, the shutdown request aborted its preflight or start (reason =startup_aborted=). An abort is recorded as an abort, not as a failure, and does not change the exit status. Stop remains required. |
+| =:failed= | The component did not reach =:running= and never will. For the application, construction, preflight, or startup failed, or the startup deadline passed. For a service, its preflight or start failed, or its deadline passed, or the shutdown request aborted its preflight or start (reason =startup_aborted=). An abort is recorded as an abort, not as a failure, and does not change the exit status; a release error during it does (SVC-07). Stop remains required. |
 | =:stopped= | No further application lifecycle action can run. The final report records either complete release or the resource kinds that could not be safely released before process exit. |
 
 The normal path for both is =:new=, =:constructed=, =:preflighting=,
@@ -162,14 +183,17 @@ Five rules hold in both tables:
   state. The service table lists =stop-service= in every state except =:new=:
   a service in =:new= has no service value yet, so there is nothing to call
   =stop-service= on.
-- A failure before =:running= enters =:failed=; stop then runs through
+- A failure of a constructed component before =:running= enters =:failed=
+  (a =make-service= that signals an =error= leaves the service =:new=); stop
+  then runs through
   =:stopping= to =:stopped= and the final report keeps the failure.
 - An abort is not a failure. When a signal or stop arrives before =:running=,
   the application goes straight to =:stopping= (APP-08) and records no
   failure. A service whose preflight or start was in progress ends in
   =:failed= with reason =startup_aborted= (SVC-07). That reason is recorded as
   an abort: it is not a failure in the final report and does not make the exit
-  status nonzero.
+  status nonzero. A release that reports an =error= while the start is
+  aborted is a failure all the same (SVC-07); the abort stays an abort.
 - A failure during =:draining= or =:stopping= is recorded and does not change
   the path: the remaining steps still run and the component still reaches
   =:stopped=.
@@ -197,16 +221,16 @@ request.
 | APP-05 | Failure | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:failed= | Record a safe reason. The listener was never bound, or is closed before it accepts work. APP-07 follows at once. |
 | APP-06 | Startup deadline passes | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:failed= | As APP-05, with reason =startup_deadline_exceeded=. |
 | APP-07 | Cleanup begins | =:failed= | none | =:stopping= | Set the shutdown deadline. Close every work-claim gate. Drain and stop every constructed service in reverse order. |
-| APP-08 | Signal or stop | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:stopping= | Abort startup: the step in progress ends with reason =startup_aborted= and no later step begins. A service whose preflight or start was in progress ends in =:failed= with that reason (SVC-07), recorded as an abort. Close the listener if it was bound. Set the shutdown deadline. Close every work-claim gate. Drain and stop every constructed service in reverse order. No failure is recorded. |
+| APP-08 | Signal or stop | =:new=, =:constructed=, =:preflighting=, =:starting= | none | =:stopping= | Abort startup: the step in progress ends with reason =startup_aborted= and no later step begins. A service whose preflight or start was in progress ends in =:failed= with that reason (SVC-07), recorded as an abort. Close the listener if it was bound. Set the shutdown deadline. Close every work-claim gate. Drain and stop every constructed service in reverse order. The abort records no failure; a release error during it does (SVC-07). |
 | APP-09 | Signal or stop | =:running= | none | =:draining= | Set the shutdown deadline, make readiness false, and close the admission gate. Close every worker's work-claim gate in every service, before any service drains. Koseki's deletion worker starts no further participant call (see "Drain and leased work"). |
-| APP-10 | Terminal failure | =:running= | The lifecycle coordinator reported an =error=; or a readiness-critical worker exhausted its restart budget; or a readiness-critical worker stayed stalled for =application.worker.cancel-wait-ms= after its cancellation was requested, which counts as an exhausted budget | =:draining= | As APP-09, and record the failure, so the exit status is nonzero. |
+| APP-10 | Failure, or worker terminal condition | =:running= | The lifecycle coordinator reported an =error=; or a readiness-critical worker exhausted its restart budget; or a readiness-critical worker stayed stalled for =application.worker.cancel-wait-ms= after its cancellation was requested, which counts as an exhausted budget | =:draining= | As APP-09, and record the failure, so the exit status is nonzero. |
 | APP-11 | Admitted requests finish, or the request-drain budget passes | =:draining= | none | =:stopping= | Stop accepting connections, cancel remaining request work, then drain and stop services in reverse order. |
 | APP-12 | Failure | =:draining=, =:stopping= | none | unchanged | Record a safe reason and continue with the remaining steps. |
 | APP-13 | Signal or stop | =:failed=, =:draining=, =:stopping= | none | unchanged | Record the request. Teardown is not reentered and the deadline is not reset. |
 | APP-14 | Every resource is released | =:stopping= | none | =:stopped= | Write the complete final report. |
 | APP-15 | Shutdown deadline passes | =:draining=, =:stopping= | none | =:stopped= | Write an incomplete final report with safe resource kinds. Nothing is force-closed and no thread is destroyed. |
 | APP-16 | Signal or stop | =:stopped= | none | =:stopped= | No effect. |
-| APP-17 | Worker terminal condition | =:starting= | A readiness-critical worker of a service that has already started exhausted its restart budget, or stayed stalled for =application.worker.cancel-wait-ms= after its cancellation was requested | =:failed= | As APP-05, with reason =worker_restart_budget_exhausted=. APP-07 follows at once. |
+| APP-17 | Worker terminal condition | =:starting= | A readiness-critical worker exhausted its restart budget, or stayed stalled for =application.worker.cancel-wait-ms= after its cancellation was requested | =:failed= | As APP-05, with reason =worker_restart_budget_exhausted=. APP-07 follows at once. |
 | APP-18 | Worker terminal condition | =:draining=, =:stopping= | As APP-17 | unchanged | Record the failure, so the exit status is nonzero. Teardown continues and no replacement is started. |
 | APP-19 | Worker terminal condition | =:stopped= | As APP-17 | =:stopped= | Ignored. The final report is already written and is not changed, and the exit status is not changed. |
 
@@ -225,9 +249,41 @@ changes (SVC-08, SVC-18, SVC-19).
 failure. So a clean signal shutdown and a signal that aborts startup both exit
 zero when cleanup finishes in time. A service left in =:failed= with reason
 =startup_aborted= (SVC-07) is an abort, not a failure, and does not change
-that. APP-05, APP-06, APP-10, APP-12, APP-15, APP-17, and APP-18 each make
+that; a release error during the abort is a failure and makes the exit
+status nonzero.
+APP-05, APP-06, APP-10, APP-12, APP-15, APP-17, and APP-18 each make
 the exit status nonzero. APP-19 does not change it. A service's SVC-07 with reason =deadline_exceeded= reaches the
 application as APP-05 or APP-06.
+
+**** State and event matrix
+
+One row for each state and one column for each event. A cell names the row
+that applies; where more than one applies, a word tells them apart. Where no row
+applies, the cell gives =invalid-lifecycle-transition= (an event in a state
+not listed for it, the rule above) or says why the event cannot occur.
+
+| State | =serve= starts | Construction completes | Preflight completes | Startup completes | Failure | Startup deadline passes | Cleanup begins | Signal or stop | Admitted requests finish, or the request-drain budget passes | Every resource is released | Shutdown deadline passes | Worker terminal condition |
+|-------+----------------+------------------------+---------------------+-------------------+---------+-------------------------+----------------+----------------+---------------------------------------------------------------+----------------------------+--------------------------+---------------------------|
+| =:new= | APP-01 (steps 1 and 2 pass), else a Failure: APP-05 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | APP-05 | APP-06 | =invalid-lifecycle-transition= | APP-08 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: not yet set | cannot occur: no worker exists |
+| =:constructed= | =invalid-lifecycle-transition= | APP-02 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | APP-05 | APP-06 | =invalid-lifecycle-transition= | APP-08 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: not yet set | cannot occur: no worker exists |
+| =:preflighting= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | APP-03 | =invalid-lifecycle-transition= | APP-05 | APP-06 | =invalid-lifecycle-transition= | APP-08 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: not yet set | cannot occur: no worker exists |
+| =:starting= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | APP-04 | APP-05 | APP-06 | =invalid-lifecycle-transition= | APP-08 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: not yet set | APP-17 |
+| =:running= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | APP-10 | cannot occur: it no longer applies | =invalid-lifecycle-transition= | APP-09 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: not yet set | APP-10 |
+| =:draining= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | APP-12 | cannot occur: it no longer applies | =invalid-lifecycle-transition= | APP-13 | APP-11 | =invalid-lifecycle-transition= | APP-15 | APP-18 |
+| =:stopping= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | APP-12 | cannot occur: it no longer applies | =invalid-lifecycle-transition= | APP-13 | =invalid-lifecycle-transition= | APP-14 | APP-15 | APP-18 |
+| =:failed= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: no lifecycle step runs | cannot occur: it no longer applies | APP-07 | APP-13 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: not yet set | cannot occur: APP-07 leaves =:failed= at once, and the condition is APP-18 in =:stopping= |
+| =:stopped= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: no lifecycle step runs | cannot occur: it no longer applies | =invalid-lifecycle-transition= | APP-16 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | APP-19 |
+
+In the =:new= row, a failed step 1 or 2 (invalid configuration, a held
+database lock, an invalid graph or mount) is the Failure event, APP-05.
+The startup deadline applies only until the application leaves =:starting=,
+and the shutdown deadline is set by the first transition that enters
+=:draining= or =:stopping=. The worker terminal condition is that of a
+readiness-critical worker; a noncritical worker's is not an application
+event in any state.
+
+Terminal states: =:stopped=. =:failed= is not terminal: APP-07 leaves it at
+once.
 
 *** Service transitions
 
@@ -243,8 +299,8 @@ application's shutdown request.
 | SVC-03 | Preflight passes | =:preflighting= | Every check passed and the bootstrap resource is closed | =:preflighting= | Record =preflight passed=. |
 | SVC-04 | =start-service= | =:preflighting= | =preflight passed= is recorded | =:starting= | Acquire the request pool, then clients and caches, then workers, recording each handle before the next. |
 | SVC-05 | Start completes | =:starting= | Every readiness-critical worker reported healthy idle or running | =:running= | Open the service's work admission. |
-| SVC-06 | Failure | =:preflighting=, =:starting= | A check or acquisition reported an =error=, or a readiness-critical worker's initial report is a safe failure observation | =:failed= | Record a safe reason, admit no work, and release every recorded handle in reverse order. |
-| SVC-07 | Deadline passes, or the shutdown request is observed | =:preflighting=, =:starting= | none | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). |
+| SVC-06 | Failure | =:preflighting=, =:starting= | A check, the closing of the bootstrap resource, or an acquisition reported an =error=, or a readiness-critical worker's initial report is a safe failure observation | =:failed= | Record a safe reason, admit no work, and release every recorded handle in reverse order. A release that reports an =error= is recorded with the failure, and every remaining release is still attempted (as SVC-14). The target is still =:failed=. |
+| SVC-07 | Deadline passes, or the shutdown request is observed | =:preflighting=, =:starting= | none | =:failed= | As SVC-06, with reason =deadline_exceeded= (a failure) or =startup_aborted= (an abort: recorded, but not a failure for the exit status). A release error during an abort is recorded as a failure and makes the exit status nonzero; the reason stays =startup_aborted=. |
 | SVC-08 | Failure | =:running= | A worker crashed, stalled, exhausted its restart budget, or stayed stalled past the cancellation wait, or a local readiness check failed | =:running= | Only the health observation changes: unready for a readiness-critical cause, degraded otherwise. The supervisor restarts the worker under the restart budget. The application decides what follows a terminal condition (APP-10, APP-17, or APP-18, by its own state). |
 | SVC-09 | =drain-service= | =:running= | none | =:draining= | Close work admission and any work-claim gate not already closed by the application (APP-07, APP-08, APP-09, APP-10), request cancellation, and inhibit worker replacement. A worker that this drain cancels releases its leased work; a worker cancelled for a stall before this drain releases nothing (see "Drain and leased work"). |
 | SVC-10 | =drain-service= | =:constructed=, =:preflighting=, =:failed=, =:draining=, =:stopping=, =:stopped= | none | unchanged | No effect. |
@@ -265,6 +321,15 @@ cancellation, so it does not wait. =drain-service= is never called in
 does not list =:starting=: a =drain-service= call in =:starting= signals
 =invalid-lifecycle-transition=, like any other unlisted event. It does not
 list =:new= either, because no service value exists there.
+=start-service= in =:preflighting= before =preflight passed= is recorded is a
+programming error. It signals =invalid-lifecycle-transition= without changing
+state, like an unlisted event; the application calls it only after APP-03's
+guard holds.
+
+SVC-01's guard cannot be false: configuration is validated before any
+service is constructed (startup step 1). A =make-service= that signals an
+=error= anyway returns no service value. The service stays =:new=, there is
+nothing to stop, and the application records APP-05.
 
 A worker failure has a row in every state where a worker thread can exist:
 SVC-08 in =:running=, SVC-18 in =:starting=, and SVC-19 in =:draining=,
@@ -275,7 +340,11 @@ every other worker failure is SVC-18. In =:failed= and =:stopped= the event
 comes only from a thread that is still exiting, or that outlived an
 incomplete stop (SVC-16). In =:draining= and =:stopping= the two failure
 rows do not overlap either: SVC-14 is an =error= from a drain or release
-step, and SVC-19 is a worker failure. A local readiness check is made only
+step, and SVC-19 is a worker failure. A step or release error cannot occur
+in =:running=: no preflight, start, drain, or release step runs there. A
+drain or release error occurs once SVC-09 or SVC-11 has moved the service on
+(SVC-14). No check or acquisition runs in =:draining= or =:stopping= either.
+A local readiness check is made only
 for a service that is =:running=; in every other state =service-health=
 answers from the lifecycle state alone, so a failed check is an event only
 in SVC-08.
@@ -297,6 +366,41 @@ and counts as one. In =:running= it starts coordinated shutdown (APP-10). In
 =:starting= it fails the start (APP-17). In =:draining= or =:stopping= it is
 recorded and changes no state (APP-18). In =:stopped= it is ignored
 (APP-19).
+
+**** State and event matrix
+
+One row for each state and one column for each event, read as the
+application's matrix is. The Failure event is split by its kind. A /step
+error/ is an =error= from a check or an acquisition. A /release error/ is an
+=error= from a drain step, or from closing or releasing a resource, the
+bootstrap resource included. A /worker/ failure is a worker that crashed,
+stalled, exhausted its restart budget, or stayed stalled past the
+cancellation wait, except the initial report of a readiness-critical worker.
+An /initial report/ failure is that report as a safe failure observation. A
+/readiness check/ failure is a failed local readiness check.
+
+| State | =make-service= | =preflight-service= | Preflight passes | =start-service= | Start completes | Failure: step error | Failure: release error | Failure: worker | Failure: initial report | Failure: readiness check | Deadline passes, or the shutdown request is observed | =drain-service= | =stop-service= | Every owned resource is released | Stop deadline passes |
+|-------+----------------+---------------------+------------------+-----------------+-----------------+---------------------+------------------------+-----------------+-------------------------+--------------------------+------------------------------------------------------+-----------------+----------------+----------------------------------+----------------------|
+| =:new= | SVC-01 (an =error= instead: stays =:new=, APP-05) | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value | cannot occur: no service value |
+| =:constructed= | =invalid-lifecycle-transition= | SVC-02 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: no lifecycle step runs in this state | cannot occur: no lifecycle step runs in this state | cannot occur: no worker exists | cannot occur: no worker exists | cannot occur: checked only in =:running= | =invalid-lifecycle-transition= | SVC-10 | SVC-12 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= |
+| =:preflighting= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | SVC-03 | SVC-04 (=preflight passed= is recorded), else =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | SVC-06 | SVC-06 (closing the bootstrap resource); SVC-06 or SVC-07 (inside their release) | cannot occur: no worker exists | cannot occur: no worker exists | cannot occur: checked only in =:running= | SVC-07 | SVC-10 | SVC-12 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= |
+| =:starting= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | SVC-05 | SVC-06 | SVC-06 or SVC-07 (inside their release) | SVC-18 | SVC-06 | cannot occur: checked only in =:running= | SVC-07 | =invalid-lifecycle-transition= | SVC-13 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= |
+| =:running= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: no step runs | cannot occur: no step runs | SVC-08 | cannot occur: made only in =:starting= | SVC-08 | =invalid-lifecycle-transition= | SVC-09 | SVC-11 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= |
+| =:draining= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: no check or acquisition runs | SVC-14 | SVC-19 | cannot occur: made only in =:starting= | cannot occur: checked only in =:running= | =invalid-lifecycle-transition= | SVC-10 | SVC-11 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= |
+| =:stopping= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: no check or acquisition runs | SVC-14 | SVC-19 | cannot occur: made only in =:starting= | cannot occur: checked only in =:running= | =invalid-lifecycle-transition= | SVC-10 | SVC-17 | SVC-15 | SVC-16 |
+| =:failed= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: no lifecycle step runs in this state | cannot occur: no lifecycle step runs in this state | SVC-19 | cannot occur: made only in =:starting= | cannot occur: checked only in =:running= | =invalid-lifecycle-transition= | SVC-10 | SVC-12 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= |
+| =:stopped= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= | cannot occur: no lifecycle step runs in this state | cannot occur: no lifecycle step runs in this state | SVC-19 | cannot occur: made only in =:starting= | cannot occur: checked only in =:running= | =invalid-lifecycle-transition= | SVC-10 | SVC-17 | =invalid-lifecycle-transition= | =invalid-lifecycle-transition= |
+
+In =:new= no service value exists, so =make-service= is its only event; a
+=make-service= that signals an =error= is described after the service
+table. In =:preflighting= and =:starting= a release error arises only
+inside the release that SVC-06 or SVC-07 makes, and it is recorded with
+that row's failure; an error closing the bootstrap resource during
+preflight is itself SVC-06. =drain-service= is never called in
+=:starting=.
+
+Terminal states: =:stopped=. =:failed= is not terminal: stop remains
+required (SVC-12).
 
 *** Process generation
 
@@ -329,7 +433,11 @@ restart and would never reach its attempt limit.
 
 | Key | Validation | Default |
 |-----+------------+---------|
-| =application.worker.max-free-recoveries= | integer 0 through 10 | 2 |
+| =application.worker.max-free-recoveries= | integer 1 through 10 | 2 |
+
+The key is at least 1. At 0 no recovery would be free, so no work would
+become suspect and none would be worked on alone: an item leased beside
+work that ends the process would be charged each time.
 
 =process-recoveries= is the number of consecutive recoveries, from an earlier
 process generation, of leases on work about one durable thing. It is
@@ -359,8 +467,8 @@ one for the same thing:
 - A charged recovery does not change it either.
 
 Work whose =process-recoveries= is above 0 is worked on alone (see
-"Isolation of recovered work" in "Leased work"). With the key at 0 no
-recovery is free. Each service's state model applies
+"Isolation of recovered work" in "Leased work").
+Each service's state model applies
 this rule to its own leases: Akaibu's metadata refresh operations, Shimbun's
 fetch work and retention work, and Koseki's deletion operations (ADR 0012).
 A Shimbun retention run holds no lease; the retention work it creates does.
@@ -391,7 +499,10 @@ checkpoint, a reported failure, and a drain release. If the check fails, the
 outcome is =stale-lease= and nothing is written. The check does not depend
 on recovery: a holder that presents an expired token gets =stale-lease= even
 when recovery has not yet processed the lease. A late completion and a
-recovery of the same lease therefore never both apply.
+recovery of the same lease therefore never both apply. A checkpoint may
+also renew the lease: its expiry becomes the checkpoint time plus the lease
+duration. The service's state model names each renewing checkpoint. Only
+Koseki's acknowledgement (DEL-03, ADR 0012) renews.
 
 /Retryable failure./ A service charges a failure to a count and compares
 that count with a limit. The count is the item's attempt count, or the
@@ -459,6 +570,12 @@ and it is charged once the free recoveries are used up. The innocent items
 that were leased beside it the first time each get a turn alone, complete,
 and reset to 0.
 
+The exception is an item that passes a checkpoint and then ends the
+process. The checkpoint reset its count, so other items may have been
+leased beside it. Each of them is recovered free once more, becomes
+suspect, and gets its turn alone; none is charged for it. This happens at
+most once for each checkpoint the item passes.
+
 "The worker" is the unit that claims: the one loop that takes leases,
 together with every slot or thread it hands leased work to. A pool with
 several concurrent slots is one worker. "Holds no other lease" therefore
@@ -476,6 +593,13 @@ of a worker generation that was cancelled for a stall therefore still
 counts until it expires. A lease left by an earlier process generation does
 not count: no thread of this process works on it.
 
+A stated limit: work that outlives its lease is still running when recovery
+clears the lease, and the lease no longer counts as held. If that work then
+ends the process, an item claimed beside it is recovered with it and is
+charged once its free recoveries are used up. Under valid keys this needs a
+transport that ignores its timeouts, or works for minutes after its last
+request (spike 5).
+
 The claim order gives every suspect item its turn:
 
 1. While a suspect item is due, the worker claims no ordinary item. The
@@ -487,11 +611,15 @@ The claim order gives every suspect item its turn:
 
 The rule cannot deadlock. A worker waits only for leases of its own, never
 for another worker or another service. Each of those leases ends in bounded
-time: its holder completes, fails, or releases it, or it expires after at
-most one lease duration and recovery clears it, and recovery does not need
-the holder (above). Under step 1 no lease is added, so the worker holds none
-after at most one lease duration and one recovery pass, and step 2 claims
-the suspect item. Ordinary work is not held up without bound either. A
+time: its holder completes, fails, or releases it, or it expires at most
+one lease duration after its claim or its last renewal and recovery clears
+it, and recovery does not need the holder (above). Only a checkpoint
+renews, and work has a bounded number of checkpoints (Koseki: one for each
+participant), so every lease still ends in bounded time. Under step 1 no
+lease is added, so the worker holds none once one lease duration has passed
+since the last claim or renewal of a lease it holds and one recovery pass
+has run; step 2 then claims the suspect item.
+Ordinary work is not held up without bound either. A
 suspect item stops being suspect at the first durable step of a live
 holder. One that never gets that far is charged at each expiry and reaches
 its service's limit. While it waits for a backoff it is not due and holds
@@ -585,10 +713,14 @@ so it needs a valid token, and its outcome is =released=.
 This is the same in every service. Drain never cancels a client-visible
 operation (a metadata refresh, a manual fetch, a retention run, or a deletion
 operation): the operation stays nonterminal and finishes after the next
-start. If the process ends before a release commits, or the lease expires
-before the drain comes (the release is then =stale-lease=), the lease is
-recovered by the next process under the earlier-generation rule above, as a
-free recovery while the bound allows one.
+start. If the process ends before a release commits, the next process
+recovers the lease under the earlier-generation rule, free while the bound
+allows one. A lease that expires before its release (the release is then
+=stale-lease=) is recovered like any expired lease: while this process
+runs, as a current-generation expiry, which is charged; only if the process
+ends before a recovery pass reaches it, by the next process as above. A
+clean shutdown spends no attempt for a lease that is still valid when it is
+released.
 
 A stall is not drain. A worker that the supervisor cancels because it stalled
 (see "Workers and supervision") before its service's drain has requested its
@@ -1126,13 +1258,16 @@ construction and prohibits runtime configuration reload.
   subject's data back into service: reconciliation purges it before the
   participant starts.
 - A process that was killed or stopped does not use up the attempts of the
-  work it held, up to =application.worker.max-free-recoveries= times in a
+  work it still held when it ended, up to
+  =application.worker.max-free-recoveries= times in a
   row for one work item. Work that ends the process every time is charged
   after that and reaches its attempt limit.
 - No work is leased once shutdown has begun, and the deletion worker never
   starts a call to a participant service that is draining.
-- Work that ends the process every time ends it alone after the first time:
-  the items leased beside it are not charged again for its fault.
+- Work that ends the process every time ends it alone after the first time,
+  except once after each checkpoint it passes: the items leased beside it
+  are not charged again for its fault. Work that outlives its lease is the
+  stated limit (see "Costs and constraints").
 - An expired lease is recovered even when the worker that held it is stalled
   or can no longer be restarted.
 - A second =serve= against the same databases fails at once on the database
@@ -1160,7 +1295,8 @@ construction and prohibits runtime configuration reload.
   pool runs one item at a time until its suspect items have had their turn.
   The isolation holds per worker: work of another worker that was leased
   when the process ended can still be charged once its free recoveries are
-  used up.
+  used up, and so can an item claimed beside work that outlived its lease
+  and then ended the process.
 - Each service runs lease recovery from a second place, with a connection
   of its own.
 - A participant call in progress when shutdown begins is waited for within
@@ -1295,7 +1431,10 @@ Implementation is complete only after watched-failure demonstrations establish:
   once closes the listener, stops every constructed service, and exits zero
   when cleanup completes in time. The service whose step was in progress
   reports =:failed= with reason =startup_aborted=, and the final report
-  records that as an abort and records no failure.
+  records that as an abort and records no failure. With a release made to
+  report an =error= during the abort, the reason is still
+  =startup_aborted=, the failure is recorded, and the exit status is
+  nonzero.
 - [ ] =stop-service= is accepted in every state from =:constructed= on, and a
   =drain-service= call in =:starting= signals =invalid-lifecycle-transition=.
 - [ ] Configuration with =application.shutdown.request-drain-ms= less than
@@ -1306,6 +1445,9 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] Drain makes a worker release its leased work with no attempt spent and
   due at once, leaves =process-recoveries= unchanged, and leaves a
   client-visible operation nonterminal.
+- [ ] A lease that expires before its service drains is recovered by the
+  running process as a current-generation expiry and charged, and the
+  drain release that follows is =stale-lease=.
 - [ ] When the claim gates close ("Drain and leased work"), in each row
   that section names, every worker's claim gate is closed before any
   =drain-service= call, and no work is leased afterwards in any service.
@@ -1336,10 +1478,12 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] After a process ends with several items leased, each recovered item
   is claimed only while its worker holds no other lease, nothing else is
   claimed while it is leased, and a pool with several slots works on one
-  item. A due suspect item is claimed within one lease duration and one
-  recovery pass although ordinary work is due, and ordinary work resumes
-  when no suspect item is due.
-- [ ] An item that ends the process each time it is worked on is the only
+  item. A due suspect item is claimed within one lease duration after the
+  last claim or renewal of a lease the worker holds, and one recovery pass,
+  although ordinary work is due, and ordinary work resumes when no suspect
+  item is due.
+- [ ] An item that ends the process before its first checkpoint, and within
+  its lease, each time it is worked on is the only
   item whose =process-recoveries= rises after the first time, and it
   reaches its service's limit; the items first leased beside it complete
   and reset to 0.
@@ -1362,8 +1506,8 @@ Implementation is complete only after watched-failure demonstrations establish:
   nothing and makes no external call.
 - [ ] A lease from an earlier process generation is recovered free while
   =process-recoveries= is below =application.worker.max-free-recoveries= and
-  is charged one attempt once it is not; with the key at 0 the first such
-  recovery is charged. A completion by a live worker resets the count.
+  is charged one attempt once it is not; configuration with the key at 0
+  fails validation. A completion by a live worker resets the count.
 - [ ] A worker restarted =application.worker.restart-max= times within
   =application.worker.restart-window-seconds= is not restarted again; the
   same number of restarts spread over a longer time does not exhaust the
@@ -1453,3 +1597,8 @@ Implementation is complete only after watched-failure demonstrations establish:
 - Phase 1 must turn this record's acceptance criteria into test-first service
   lifecycle, process, and health contracts before a production service slice
   relies on them.
+- What counts as a held lease ("Isolation of recovered work") is looked at
+  again when real fetch times exist. Work that outlives its lease is a
+  stated limit until then: spike 5 (=spikes/scheduler-sim/RESULT.org=) found
+  that it needs a transport that ignores its timeouts or works for minutes
+  after its last request, and could not find how often that happens.

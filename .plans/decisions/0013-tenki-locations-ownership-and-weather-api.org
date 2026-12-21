@@ -69,6 +69,13 @@ body is validated. The look for an idempotency record inside the insert
 transaction is stated by reference to ADR 0003. No ownership,
 authorization, or route decision changed.
 
+Amended on 2026-12-21, together with the Tenki state model: the short read of
+a place-form create looks up the idempotency record between the fence and the
+limit, as the state model's admission already does, so a stored record
+replays before any limit is applied; and the write transaction checks the
+fence, then the idempotency record (create only), then the limit or revision,
+then uniqueness.
+
 This record is the Tenki capability decision that ADR 0011 requires before
 Tenki city CRUD or persistence is implemented. It decides location ownership,
 authorization, uniqueness, and the public API contract. It does not select a
@@ -200,11 +207,13 @@ coordinates, and the place query itself is not retained.
 
 A place-form request runs in two phases, after the deletion fence check
 that every mutating request makes on arrival (see "Subject deletion"). First
-Tenki checks, in one short read, the deletion fence again and either the per-subject limit (create) or the
-=If-Match= revision (replace), so a request that cannot succeed causes no
-provider call. Then it makes the provider call outside any database
-transaction and holding no pool connection. Last, in one write transaction, it
-checks the fence, the limit or revision, and uniqueness again, and writes.
+Tenki checks, in one short read, the deletion fence again and then, for a
+create, the idempotency record (a stored record replays) and the per-subject
+limit, or, for a replace, the =If-Match= revision, so a request that cannot
+succeed causes no provider call. Then it makes the provider call outside any
+database transaction and holding no pool connection. Last, in one write
+transaction, it checks the fence, the idempotency record (create only), the
+limit or revision, and uniqueness again, and writes.
 Nothing durable exists between the phases, so a failed or cancelled request
 leaves nothing behind.
 

@@ -94,9 +94,11 @@ becomes =failed= with a safe reason and the article stays active (RT-10); a
 later retention run may select it again. The run that created the work does
 not (see "Retention runs" below). The lease lasts
 =shimbun.retention.lease-seconds=, which validation requires to be greater
-than =shimbun.scheduler.tick-seconds= plus 60 seconds: a step is one bounded
+than =shimbun.scheduler.tick-seconds= plus 180 seconds: a step is one bounded
 local transaction, and an item that a tick's batch limit stops between two
-steps is continued first in the next tick that does pass work.
+steps is continued first in the next tick that does pass work. Between its
+claim and its last step lie one idle wait and the parts of three ticks, each
+with an allowance of 60 seconds.
 
 * Retention runs
 
