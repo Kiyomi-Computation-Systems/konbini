@@ -1,0 +1,45 @@
+#+title: Spike 6: request stages
+
+* Question
+
+Can one function fix the order of the request stages for every operation,
+with the service owning its transaction (ADR 0018, ADR 0001)?
+
+* Plan text this depends on
+
+- ADR 0018, "Request stages in =konbini.lib.http=": the table of stages A to
+  10, and the paragraphs under it.
+- ADR 0001, "Transaction ownership".
+- ADR 0003 for what each refusal is; ADR 0014 for the request-only
+  authorization rules; ADR 0013 for Tenki's place-form create.
+
+* What is built
+
+- =lib/core.lisp=: the one function, =run-request=, which runs a request
+  through stages A to 6 and then calls the operation; a fake world for the
+  stages to act on; the helpers an operation calls inside its own
+  transaction for stages 7 to 10.
+- =lib/note.lisp=: an ordinary operation, as the worked example.
+- Three operations chosen to be awkward: one with a revision check, one
+  with two transactions and an outside call between them, one
+  unauthenticated. For each adjacent pair of stages an operation has, one
+  request that both would refuse, which tells their order apart.
+
+* What is left out on purpose
+
+- HTTP itself, JSON, routing, real storage, real concurrency. A body is a
+  string of =name=value;name=value=. "Another process acts between the
+  stages and the transaction" is a hook that runs before a transaction.
+- The mapping of outcomes to problem documents.
+
+* Done when
+
+The three operations are written against the function, or the misfit is
+described.
+
+* Run
+
+#+begin_example
+scripts/guix-env make spike NAME=request-stages
+scripts/guix-env sh -c 'FILE=note make spike NAME=request-stages'
+#+end_example
