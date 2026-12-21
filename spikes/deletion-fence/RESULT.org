@@ -1,0 +1,286 @@
+#+title: Spike 4 result: deletion fence and reconciliation
+
+* Status
+
+Run on 2026-12-20, inside the 5-day time box. The toy Koseki, two toy
+participants, the deletion worker, reconciliation and the driver exist and
+run. The report is =out/report.org=. Six defects in the plan text are filed
+in =.plans/characterization/failure-ledger.org=. No model, ADR or other plan
+text was changed.
+
+One result is a disagreement between accepted records, shown by a run. It
+is under "Refuted". The spike took no side: the driver reports the case in
+a class of its own.
+
+* Question
+
+Does the fence, with receipts and startup reconciliation, keep deleted data
+deleted across crashes and restores?
+
+* Answer
+
+Yes, with the two exceptions ADR 0012 already states and one it does not.
+
+- In every sequence explored, a completed start left no row of a tombstoned
+  subject in a participant of the running build, no live account lost data,
+  and every deletion operation finished.
+- The two stated limits occur as written: after Koseki is restored to
+  before a deletion and no receipt is left, the deletion is forgotten.
+- A third case is not stated in the decision records. When the only receipt
+  is in a participant that the running build does not contain, the restored
+  account comes back and can be used. When that participant is compiled in
+  again, the account is deleted, with everything it wrote in between.
+- The rule that receipts are handled before purges changes no outcome in
+  this spike. It matters only for an implementation that reads its lists
+  once, and for that one the records leave a step unstated.
+
+* What was run
+
+#+begin_example
+scripts/guix-env sh -c 'DEPTH=5 make spike NAME=deletion-fence'
+#+end_example
+
+- =lib/koseki.lisp=, =lib/participant.lisp=: the stores, each in its own
+  SQLite file. Every function that writes is one transaction on one file.
+- =lib/worker.lisp=, =lib/reconcile.lisp=: the deletion worker and startup
+  reconciliation, one transaction per step. A crash is "no further step".
+- =lib/driver.lisp=: the events, the exploration and the checks.
+
+** Events
+
+| While running | While stopped |
+|---------------+---------------|
+| request a deletion; disable an account | a completed start |
+| one worker step | a start that crashes after 1, 2 or 3 reconciliation steps |
+| a write; a write that passed the first fence check earlier and runs its transaction now | restore any one database to any content it had earlier in the sequence |
+| a service creates its database file | drop a participant from the build, or add it |
+| crash | =purge-unknown-subjects=; an import for one subject |
+
+** Starting points and depth
+
+An exploration starts from the world after each beginning of six scripted
+deletions (=*prefixes*=): the full build; a write in flight to each
+participant before the admission; a participant dropped part-way and added
+back while the operation is pending; a participant outside the build at the
+admission; and one outside it for the whole deletion. From each starting
+point the driver follows every sequence of up to 5 more events. Koseki has a
+backup from before each account existed.
+
+| Run | Starting points | Depth | Sequences followed | Distinct states checked | Time |
+|-----+-----------------+-------+--------------------+-------------------------+------|
+| Both participant files present | 63 | 5 | 113748 | 25868 | 413 s |
+| The reader file absent at first | 56 | 5 | 85815 | 18739 | 253 s |
+| Both subjects may be deleted | 63 | 4 | 97905 | 28436 | 375 s |
+
+A sequence that reaches a state seen before, with at least as many events
+left, is not continued. "Sequences followed" counts those that were.
+
+** Checks
+
+The driver keeps its own ledger of which deletions it asked for and which
+restores of Koseki took one away. It reads the tables with its own SQL.
+
+At every distinct state, as it stands:
+- no subject is deletion-pending, tombstoned or holds a receipt unless its
+  deletion was requested;
+- while running: no row of a tombstoned subject in a participant of the
+  build; no receipt for an active or disabled account; no row of a subject
+  in a participant that its pending operation records as acknowledged.
+
+After every event: no subject whose deletion was not requested lost a row
+or its account, except in a database that was just restored.
+
+Then a completed start is made from that state and the worker runs until it
+is idle:
+1. no row of a tombstoned subject in a participant of the running build,
+   after the start and after the worker;
+2. no receipt for an active or disabled account;
+3. the start counts exactly the unknown subjects with data (REC-05);
+4. every operation is completed and no account is deletion-pending;
+5. a requested deletion that Koseki no longer knows is a violation unless a
+   restore of Koseki took it and no reconciled participant holds a receipt;
+6. a write for a subject with a receipt is refused.
+
+* What was observed
+
+No violation in any run. Three classes of finding:
+
+| Class | Kind | Both files | Reader absent | Both subjects |
+|-------+------+------------+---------------+---------------|
+| An admitted deletion forgotten after a Koseki restore, no receipt left | stated limit | 3216 | 2355 | 3673 |
+| A completed deletion forgotten after a Koseki restore, no receipt left | stated limit | 1481 | 2172 | 321 |
+| The same, with the only receipt in a participant outside the build | records disagree | 1815 | 1521 | 700 |
+
+Shortest sequences (the number after a restore is which earlier content: 0
+is the empty Koseki, 1 has account a, 2 has both accounts):
+
+#+begin_example
+stated limit, admission:
+  (:drop "reader") (:start) (:delete "a") (:crash) (:restore "koseki" 0)
+
+stated limit, completed deletion, the account is back and so are its rows:
+  (:drop "reader") (:start) (:delete "a") (:work) (:work) (:work) (:work)
+  (:crash) (:restore "koseki" 1) (:restore "archives" 0)
+
+records disagree: archives holds the receipt and is dropped from the build;
+the account is active again and reader still holds its rows:
+  (:start) (:delete "a") (:work) (:work) (:work) (:crash)
+  (:restore "koseki" 1) (:drop "archives")
+#+end_example
+
+* Confirmed
+
+- ADR 0012, "A write that commits before the purge is removed by the purge.
+  A write after it is refused. No ordering leaves an orphan row": holds,
+  including for a write that passed the first check before the deletion was
+  admitted.
+- "A replay after the participant committed but before Koseki recorded its
+  acknowledgement is =already-purged=": a crash at each step boundary of the
+  worker leaves an operation that the next start and the worker finish.
+- REC-01 to REC-04 repair each disagreement the records list: a participant
+  database restored from before a purge; a file created after
+  =acknowledged-no-data=; a capability dropped and added back, while the
+  operation is pending and after it finalized; Koseki restored to before a
+  deletion with a receipt left in a reconciled participant.
+- A start that crashes part-way is finished by the next start.
+- "Reconciliation does not purge it automatically": data of a subject
+  Koseki does not know stays, and the start counts it.
+- The two limits of "Limits after restoring Koseki" are real and are the
+  only losses of a deletion found, apart from the case under "Refuted".
+
+* Refuted
+
+1. *ADR 0012, "Koseki never treats the subject of a receipt as a live
+   account", and "brings the account back ... unless at least one
+   participant database still holds a receipt for that subject". ADR 0005
+   says the same.* Reconciliation "covers every participant of the running
+   build", so a receipt in a participant outside the build is not read. The
+   account comes back as active. Only the Koseki state model says "no
+   participant database of the running build holds a receipt", and its list
+   of causes leaves this one out. When the capability is compiled in again,
+   REC-01 deletes the account and the worker purges what it wrote since.
+   (MD-LIF-14)
+
+* Not determined
+
+- *Real process death.* A crash here falls between two SQLite transactions.
+  That a committed transaction survives and an uncommitted one leaves
+  nothing is SQLite's promise under WAL and =synchronous=FULL=; no spike has
+  killed a process to test it. A power loss that rolls one file back would
+  look like a restore to this driver.
+- *Reconciliation as one pass.* The spike's reconciliation looks at the
+  databases again before every step. A reviewer's argument, which I checked
+  by reading, is that the order of the two steps then changes no final
+  state and no crash state. An implementation that lists receipts,
+  tombstones and operations once must read Koseki again after step 1, or a
+  tombstone written in step 1 is not purged from the other participants in
+  that start. ADR 0007 does not say so. Not shown by a run. (MD-LIF-15)
+- *A crash inside =purge-unknown-subjects= or an import.* Each is one event
+  here. By reading, REC-03 finishes an interrupted purge.
+- *Depth.* Five events from each starting point. A violation that needs
+  more than that after the scripted beginnings is not excluded.
+- *Three participants.* Tenki is not in the toy.
+
+* How far to trust this
+
+- *Method.* I wrote the shared core, the toy participant and the driver.
+  Three builders wrote the Koseki store, the worker and reconciliation.
+  Three reviewers then read everything once.
+- *What the review changed in my part.* The first driver read "what really
+  happened" back from Koseki's tables, so a bug that recorded a loss as a
+  deletion was invisible. It filed every forgotten deletion as a stated
+  limit without checking that a restore had caused it. It checked nothing
+  while the application ran, and it did not check the REC-05 count. Its
+  starting points never changed the build part-way through a deletion. All
+  of that is changed. A statement in =QUESTION.org= about spike 1 was wrong
+  and is corrected.
+- *What the review changed in the builders' parts.* Finalization did not
+  wait for a participant that the build contains and the snapshot lacks;
+  ADR 0012's acceptance criteria require it. Corrected, and two examples
+  that relied on it.
+- *What was not reviewed again.* The reworked driver and that correction
+  were verified by rerun and by deliberate defects, not by a second review.
+- *Deliberate defects.* Eleven are each reported by the reworked driver: a
+  write without the receipt check; a purge that keeps the rows; a purge
+  that removes every subject; reconciliation without each of REC-01 to
+  REC-04; a claim that does not reset =not-in-build=; a claim that does not
+  add participants; an admission that answers "admitted" and writes
+  nothing; a REC-05 that counts nothing. A purge that writes no receipt
+  gave no result: the run did not end, twice, and was stopped. A
+  reconciliation that never finishes is not reported as a finding by this
+  driver; it hangs.
+- *Defects no run can show here.* Removing either clause of the
+  finalization guard, or the new clause, is caught by examples only: the
+  worker always claims under the build it finalizes under, so the guard
+  never decides. Purges before receipts is caught by one example and
+  changes no outcome (see "Not determined").
+- *Nothing checks that a function is one transaction.* That premise rests
+  on reading the code. Two reviewers read every writer.
+- *Examples.* 66 pass. Reviewers named rules no example would catch; they
+  are listed in the ledger entries or under "What was not done".
+
+* Plan text that must change
+
+These are proposals. None is made.
+
+| Text | Change | Ledger |
+|------+--------+--------|
+| ADR 0012 "Limits after restoring Koseki", ADR 0005 restore case 2 | State the receipt outside the running build as a limit, with its consequence (decision 1) | MD-LIF-14 |
+| ADR 0012 finalization guard; Koseki DEL-08, "Participants" | One wording. Say what "unacknowledged" means for a participant recorded =not-in-build= that the build contains, and for one the snapshot lacks; say what a guard failure leads to | MD-KOS-17 |
+| ADR 0007 "Deletion reconciliation at startup" | Observation from reading. Say that Koseki's tombstones and pending operations are read after step 1 | MD-LIF-15 |
+| ADR 0005 restore case 3; Koseki "Data of subjects Koseki does not know" | Observation from reading. Say that =purge-unknown-subjects= followed by a newer Koseki restore deletes those accounts | MD-LIF-16 |
+| ADR 0005, backups older than a deletion | Observation from reading. The rule goes by the age of the content, not of the file | MD-LIF-17 |
+| Koseki DEL-02, DEL-03, DEL-05; ADR 0012 =purge-unknown-subjects= | Observation from reading. Outcomes the rows leave open | MD-KOS-18 |
+
+* Decisions
+
+** Made on 2026-12-20
+
+1. *A receipt outside the running build (MD-LIF-14) is a stated limit.* It
+   is not closed. In the amendment batch after the six spikes:
+   - ADR 0012 and ADR 0005 take the Koseki model's wording, "no participant
+     database of the running build holds a receipt", and all three name this
+     cause: the capability that holds the receipt is not in the running
+     build.
+   - They state the consequence: when that capability is compiled in again,
+     REC-01 re-admits the deletion, and what the account wrote in between is
+     purged.
+   Deferred, to be considered in that batch and not decided: =restore=, when
+   the service is Koseki, also prints "start once with every capability
+   that has held data, before changing the build". It is a new operator
+   procedure for a case that needs three unusual operator actions, found in
+   a toy with two participants.
+   Not chosen: reading the databases of capabilities the build lacks (ADR
+   0009 gives such a service no configuration key, so the build does not
+   know the file), and holding the re-admission for an operator.
+
+2. *The finalization guard has one wording (MD-KOS-17).* In the amendment
+   batch:
+   - Koseki DEL-08 and "Participants" take the wording of ADR 0012's
+     acceptance criteria: the operation waits for every participant that the
+     running build contains, whether or not the snapshot holds it.
+   - "A participant recorded =not-in-build= never blocks an operation"
+     becomes "never blocks while the build does not contain it".
+   Left as an observation: no row says what a refused guard leads to.
+
+** Rule for the amendment batch
+
+Decided on 2026-12-20, to keep the plans from being fitted to a toy: the
+batch fixes contradictions between records. A new rule, procedure or printed
+instruction waits until a run shows the problem or the product code meets
+it. In the table above, only MD-LIF-14 was shown by a run. MD-LIF-15,
+MD-LIF-16, MD-LIF-17 and MD-KOS-18 come from reading and are observations.
+MD-KOS-17 is a contradiction between records.
+
+* What was not done
+
+- No lease, retry, backoff or block: spike 3 covered them. No participant
+  call fails.
+- No migration, no storage error, no real process death.
+- No crash inside an operator command.
+- No second review of the corrections.
+- Not corrected, by choice: an owner's request can delete a disabled
+  account in the toy (KAC-09 requires an active one; the driver only sends
+  administrator requests); the worker keeps a refused result's operation
+  where DEL-03 leads to a new claim (no toy participant returns a refusable
+  result).
