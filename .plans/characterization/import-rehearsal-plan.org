@@ -6,7 +6,9 @@
 * Status
 
 Draft. This is Workstream 4 step 4. It defines the first dry-run/execution
-rehearsal once Phase 1 supplies target migrations and a sealed import runner.
+rehearsal once the target migrations and a sealed import runner exist. Phase 1
+supplies the migration runner; each service's migrations come with the phase
+that builds it (Phases 3, 4 and 6), and the importer follows them.
 No rehearsal has been run: the target systems and importer do not yet exist.
 
 * Purpose and non-negotiable isolation

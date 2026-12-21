@@ -7,6 +7,10 @@
 
 Accepted on 2026-09-20.
 
+Amended on 2026-12-21 for the Phase 1 plan (=phase-01-platform-spine.org=):
+the TP1 vectors and their tests are written in Phase 4, before Akaibu
+adopts the library, not in Phase 1.
+
 This record governs the tag value profile, kind distinctions, ownership boundary,
 public filtering form, and import/export rules below.
 
@@ -405,6 +409,6 @@ Implementation is complete only after watched-failure demonstrations establish:
   and transaction boundary independent. ADR 0006 owns reader tag kinds and
   subject isolation. ADR 0003 owns paths, UUIDv7 resources, query validation,
   and ETag preconditions. ADR 0008 owns publication of the resulting schemas.
-- Phase 1 first implements the pure TP1 vectors and deliberately failing parser,
+- Phase 4 first implements the pure TP1 vectors and deliberately failing parser,
   collision, scope-isolation, import-quarantine, and no-cross-database tests.
   Akaibu and Shimbun may adopt the library only after those tests exist.

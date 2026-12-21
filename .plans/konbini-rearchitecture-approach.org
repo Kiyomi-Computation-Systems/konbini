@@ -951,7 +951,10 @@ Purpose: prove the modular-monolith mechanics before migrating domain code.
   0005).
 - Build two minimal service systems that can be loaded independently, composed
   into one app, started, health-checked, and stopped.
-- Prove local and remote adapters can satisfy one contract.
+- Local and remote adapters are proved against one contract in Phase 4, with
+  the first remote adapter. The OpenAPI library and the request body limit
+  come in Phase 2, and the tag vectors in Phase 4
+  (=phase-01-platform-spine.org=, decision 17).
 
 Exit: architecture mechanics work end to end without depending on migrated
 business logic.

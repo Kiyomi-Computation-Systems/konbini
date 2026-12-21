@@ -7,6 +7,10 @@
 
 Accepted on 2026-09-20.
 
+Amended on 2026-12-21 for the Phase 1 plan (=phase-01-platform-spine.org=):
+=konbini.lib.openapi= is built in Phase 2, with the front door, not in
+Phase 1, which has no API provider.
+
 This record governs the fragment, composition, publication, and route-contract
 policies below.
 
@@ -479,7 +483,7 @@ Implementation is complete only after watched-failure demonstrations establish:
 - ADR 0003 supplies the public mount, wire, Problem Details, compatibility, and
   coverage invariants that this record mechanizes. Accepted ADR 0007 supplies
   the health endpoint bodies and lifecycle point at which composition must fail.
-- Phase 1 must first implement =konbini.lib.openapi= with deliberately failing
+- Phase 2 must first implement =konbini.lib.openapi= with deliberately failing
   fragment, collision, route/spec, and source-free publication tests before an
   API provider depends on it. ADR 0010 owns later cross-service tag semantics;
   this record does not invent shared tag schemas or a tag registry.

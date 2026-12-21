@@ -787,9 +787,9 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
       it;
     - =ci/install-sbcl.sh= builds it in CI and in the image's build stage.
 17. *Items a record or plan gives to Phase 1 that this plan moves (before
-    the exit review).* Decided on 2026-12-21: all five as recommended. The
-    sentences named below stand in their records unchanged; the failure
-    ledger lists them (MD-LIF-26).
+    the exit review).* Decided on 2026-12-21: all five as recommended, and the
+    five sentences were amended that day (failure ledger, MD-LIF-26). The
+    quotations below show them as they stood.
     - a. ADR 0015, line 450: "a body over the limit is refused while
       streaming". The approach plan puts ADR 0003's request limits in
       Phase 2. Recommendation: Phase 2; the in-flight half stays in WP10.
