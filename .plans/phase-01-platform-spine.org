@@ -438,9 +438,36 @@ Left for later packages by this one (2026-12-21):
   - the pool open and the first health check are not bounded by what is left
     of the startup deadline; the next check between steps finds an overrun;
   - the cross-process case of the "Database lock step" (a second process
-    holding the lock) needs the built executable: WP8;
+    holding the lock) needs an executable that can serve: WP10 or WP11,
+    not WP8, whose executable has no command but its diagnostics;
   - =random-octets= reads through a buffered stream. Measure it before a
     request path draws tokens with it (Phase 3).
+
+- From WP8, for WP10 to WP12:
+  - the executable's toplevel is =konbini.app:make-toplevel=, made from the
+    build's facts; =command-outcome= is the pure parser. =serve= and the
+    operator commands join it there, and the profile factory joins the
+    facts when =serve= needs it;
+  - the executable needs the native libraries on the loader's path even for
+    =--version=: SBCL reopens them before the toplevel runs, and a missing
+    one ends the process with status 1 and a backtrace. The image (WP12)
+    supplies them;
+  - the runtime takes five options anywhere on the command line, and they
+    never reach the parser: =--dynamic-space-size=, =--control-stack-size=,
+    =--tls-limit=, =--merge-core-pages= and =--no-merge-core-pages=
+    (MD-LIF-36). The image's launcher (WP12) starts the executable with
+    standard input from =/dev/null=: a fatal error before Lisp starts
+    otherwise stops at SBCL's =ldb= prompt;
+  - an argument that is not valid UTF-8 empties the whole command line. No
+    command may be the default for an empty command line;
+  - a signal during a command is SBCL's default handling until WP10: an
+    early SIGTERM ended =--help= with status 0 and no output;
+  - a process test gives its child an environment of its own
+    (=scripts/tests/executable-test.sh=: only the loader's path);
+  - =scripts/sbcl-sealed.sh --production= is the one way to compile under
+    the production policy; its fasls are in =build/cache/<policy>/=. When
+    breaking production code on purpose, clear =build/cache/= as well as
+    the development cache.
 
 ** WP5. Structured logging
 
@@ -898,10 +925,14 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
     2026-12-22, as recommended: the fixtures declare their own test-control
     keys. They are validated like any key and exist only in the =spine=
     profile, so no production image can contain them.
-13. *Where process tests run (before WP8).* ADR 0015 fixes CI to two
-    commands, =make check= and =make docker-smoke=. Recommendation: =make
-    check= builds the smoke executable once and runs the process tests
-    against it. Revisit if that makes the local loop too slow.
+13. *Where process tests run (before WP8).* Decided on 2026-12-22: =make
+    check= builds the spine executable once and runs the process tests
+    against it (=make check-executable=), and runs the deep-recursion tests
+    under the production policy (=make test-production=). ADR 0015 fixes CI
+    to two commands, =make check= and =make docker-smoke=. A clean build
+    took 13 seconds. Also decided then: the executable reports its version
+    and profile; the source revision that ADR 0015 asks for comes with the
+    image (WP12), where the image build passes it in.
 14. *Supervisor owner and tick (before WP9).*
     - ADR 0007, line 940: "Each service owns one supervisor for its worker
       set."

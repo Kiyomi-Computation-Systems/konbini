@@ -3,6 +3,7 @@
 #
 #   sh scripts/checked-name.sh system VALUE   a konbini.* ASDF system name
 #   sh scripts/checked-name.sh spike VALUE    a directory name under spikes/
+#   sh scripts/checked-name.sh profile VALUE  a build profile on the allowlist
 #
 # Exit 0 when VALUE is acceptable; otherwise print why and exit 2. The whole
 # value is matched, a newline included: `case` does not work line by line.
@@ -33,6 +34,14 @@ case $kind in
     case $value in
       ''|-*|*[!a-z0-9-]*)
         refuse "spike: NAME must be a spike's directory name: lower-case letters, digits and hyphens (make spike NAME=platform-facts)" ;;
+    esac
+    ;;
+  profile)
+    # The allowlist of ADR 0002, "Profile selection". scripts/profiles.lisp
+    # holds the same names; `full` joins both when its system exists.
+    case $value in
+      spine) ;;
+      *) refuse "PROFILE must be one of: spine (make build PROFILE=spine)" ;;
     esac
     ;;
   *)

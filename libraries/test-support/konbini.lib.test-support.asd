@@ -23,11 +23,10 @@ it outside a /tests or /conformance system."
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
 
 (defsystem "konbini.lib.test-support/tests"
-  :description "The tests of konbini.lib.test-support, and the deep-recursion
-tests that fail the build if the compiler policy stops merging tail calls."
+  :description "The tests of konbini.lib.test-support. Its test operation
+also runs the deep-recursion tests of konbini.lib.test-support/tail-calls."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "konbini.lib.test-support" "parachute" "serapeum"
-               (:require "sb-cltl2"))
+  :depends-on ("alexandria" "konbini.lib.test-support" "parachute" "serapeum")
   :pathname "tests/"
   :serial t
   :components ((:file "package")
@@ -38,11 +37,27 @@ tests that fail the build if the compiler policy stops merging tail calls."
                (:file "seal-tests")
                (:file "boundary-tests")
                (:file "boundary-probe-tests")
-               (:file "model-lint-tests")
-               (:file "tail-call-tests"))
+               (:file "model-lint-tests"))
+  :in-order-to ((test-op (test-op "konbini.lib.test-support/tail-calls")))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.TEST-SUPPORT.TESTS")))
+
+(defsystem "konbini.lib.test-support/tail-calls"
+  :description "The deep-recursion tests that fail the build if the compiler
+policy stops merging tail calls (AGENTS.md, \"Compiler policy\"). `make test`
+runs them under the development policy and `make test-production` under
+the production policy."
+  :license "BSD-3-Clause"
+  :depends-on ("konbini.lib.test-support" "parachute" "serapeum"
+               (:require "sb-cltl2"))
+  :pathname "tests/tail-calls/"
+  :serial t
+  :components ((:file "package")
+               (:file "tail-call-tests"))
+  :perform (test-op (operation component)
+             (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
+                               "KONBINI.LIB.TEST-SUPPORT.TAIL-CALLS")))
 
 (defsystem "konbini.lib.test-support/failing-fixture"
   :description "A system whose test operation always fails. It is in no

@@ -28,9 +28,21 @@
 # file declaims one, and every fasl in the cache is compiled under it. It is
 # an --eval and not a loaded file because LOAD restores the policy when the
 # file ends. DEBUG stays at 2: above it SBCL stops merging tail calls.
-# tests/tail-call-tests.lisp in konbini.lib.test-support fails if this is
-# not the policy in force. A production build will need its own policy and
-# its own cache; none exists yet.
+# The tail-call tests of konbini.lib.test-support fail if the policy in
+# force is not the one this file announces.
+#
+#   scripts/sbcl-sealed.sh --production [SBCL toplevel option...]
+#
+# With --production as the first argument, this is the build entry point of
+# `make build`: it sets the production policy instead, (speed 3) (safety 1)
+# (debug 0); it compiles into build/cache/<policy>/ and never into the user
+# cache, so no fasl of one policy is loaded under another, a production
+# policy that was since changed included; and it starts SBCL
+# with a heap of 1024 MiB, which is the size a saved executable keeps
+# (ADR 0015, "Heap size").
+#
+# SEALED_POLICY is exported as "development" or "production" for the child.
+# Only test code reads it.
 #
 # SBCL names the binary to run; it defaults to the sbcl on PATH.
 set -eu
@@ -45,8 +57,29 @@ esac
 CL_SOURCE_REGISTRY="$root/ocicl//:$root/:$root/apps//:$root/services//:$root/libraries//"
 export CL_SOURCE_REGISTRY
 
+if [ "${1:-}" = --production ]; then
+  shift
+  case $root in
+    *[\"\\]*) printf 'sbcl-sealed: the repository path contains a quote or a backslash, which the build cache setting cannot hold: %s\n' "$root" >&2
+              exit 2 ;;
+  esac
+  # The policy is written once: the cache directory is named after it.
+  production_policy='(speed 3) (safety 1) (debug 0)'
+  policy_name=$(printf '%s' "$production_policy" | tr -d '()' | tr ' ' '-')
+  SEALED_POLICY=production
+  ASDF_OUTPUT_TRANSLATIONS="(:output-translations (t (\"$root/build/cache/$policy_name/\" :implementation)) :ignore-inherited-configuration)"
+  export SEALED_POLICY ASDF_OUTPUT_TRANSLATIONS
+  exec "${SBCL:-sbcl}" --dynamic-space-size 1024 --noinform --no-sysinit --no-userinit \
+    --eval '(require "asdf")' \
+    --eval '(asdf:initialize-source-registry)' \
+    --eval '(asdf:initialize-output-translations)' \
+    --eval "(proclaim (quote (optimize $production_policy)))" \
+    "$@"
+fi
+
+SEALED_POLICY=development
 ASDF_OUTPUT_TRANSLATIONS='(:output-translations :enable-user-cache :ignore-inherited-configuration)'
-export ASDF_OUTPUT_TRANSLATIONS
+export SEALED_POLICY ASDF_OUTPUT_TRANSLATIONS
 
 exec "${SBCL:-sbcl}" --noinform --no-sysinit --no-userinit \
   --eval '(require "asdf")' \

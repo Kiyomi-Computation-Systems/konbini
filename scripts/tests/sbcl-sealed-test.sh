@@ -185,5 +185,63 @@ check "T14 exits 0" [ "$status" -eq 0 ]
 check "T14 no Quicklisp package and no quicklisp system" out_is "(NIL NIL)"
 check "T14 the planted Quicklisp setup did not run" [ ! -e "$tmp/quicklisp-ran" ]
 
+# The production mode, the build entry point of `make build`.
+#
+# production FORM: as lisp, with --production as the first argument.
+production() {
+  status=999
+  ( cd "$cwd" && env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+      XDG_DATA_HOME="$home/.local/share" \
+      CL_SOURCE_REGISTRY="$rogue//:" SEALED_TEST_FORM="$1" \
+      ASDF_OUTPUT_TRANSLATIONS="(:output-translations (t \"$evil/\") :inherit-configuration)" \
+      SEALED_TEST_EVIL="$evil/" SEALED_TEST_BUILD="$root/build/cache/speed-3-safety-1-debug-0/" \
+      "$wrapper" --production --non-interactive \
+      --eval '(princ (eval (read-from-string (uiop:getenv "SEALED_TEST_FORM"))))' \
+      </dev/null ) >"$tmp/out" 2>"$tmp/err"
+  status=$?
+}
+
+# T15: the production policy is in force, and announced; without the
+# option the development policy is announced, whatever was inherited.
+production '(progn (require "sb-cltl2") (let ((qualities (funcall (intern "DECLARATION-INFORMATION" "SB-CLTL2") (quote optimize)))) (mapcar (lambda (quality) (second (assoc quality qualities))) (quote (safety debug speed)))))'
+check "T15 exits 0" [ "$status" -eq 0 ]
+check "T15 policy is safety 1, debug 0, speed 3" out_is "(1 0 3)"
+production '(uiop:getenv "SEALED_POLICY")'
+check "T15 production is announced" out_is production
+( cd "$root" && env SEALED_POLICY=production "$wrapper" --non-interactive \
+    --eval '(princ (posix-getenv "SEALED_POLICY"))' </dev/null ) >"$tmp/out" 2>"$tmp/err"
+check "T15 development is announced without the option" out_is development
+
+# T16: production fasls go to build/cache/ under the repository, in a
+# directory named after the policy, so a build never loads a fasl compiled
+# under another production policy. They never go to the user cache, where
+# the development fasls are, nor where an inherited configuration says.
+production '(let ((fasl (namestring (asdf:apply-output-translations (asdf:system-relative-pathname "konbini.lib.test-support" "src/package.fasl"))))) (cond ((search (uiop:getenv "SEALED_TEST_EVIL") fasl) :redirected) ((uiop:string-prefix-p (uiop:getenv "SEALED_TEST_BUILD") fasl) :build-cache) (t fasl)))'
+check "T16 production fasls go to build/cache/speed-3-safety-1-debug-0/" out_is BUILD-CACHE
+
+# T17: the seal is the same: the registry, and no inherited system.
+production '(uiop:getenv "CL_SOURCE_REGISTRY")'
+check "T17 the same registry" out_is "$registry"
+production '(list (asdf:find-system "rogue" nil) asdf:*central-registry*)'
+check "T17 no inherited system" out_is "(NIL NIL)"
+
+# T18: the heap is the 1024 MiB a saved executable keeps (ADR 0015), and
+# the runtime option comes before every toplevel option.
+production '(floor (sb-ext:dynamic-space-size) (* 1024 1024))'
+check "T18 the heap is 1024 MiB" out_is 1024
+( cd "$root" && SBCL="$tmp/fake-sbcl" "$wrapper" --production --non-interactive --load 'a file.lisp' ) \
+  >"$tmp/out" 2>"$tmp/err"
+check "T18 the heap option comes first" \
+  [ "$(head -n 3 "$tmp/out" | tr '\n' '|')" = "--dynamic-space-size|1024|--noinform|" ]
+check "T18 the caller's options come last, without --production" \
+  [ "$(tail -n 3 "$tmp/out" | tr '\n' '|')" = "--non-interactive|--load|a file.lisp|" ]
+check "T18 --production does not reach SBCL" sh -c "! grep -Fxq -- --production '$tmp/out'"
+
+# T19: --production is the option only as the first argument.
+( cd "$root" && SBCL="$tmp/fake-sbcl" "$wrapper" --non-interactive --production ) \
+  >"$tmp/out" 2>"$tmp/err"
+check "T19 elsewhere it is passed on, and the mode is development" \
+  sh -c "grep -Fxq -- --production '$tmp/out' && ! grep -Fxq -- --dynamic-space-size '$tmp/out'"
+
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -26,6 +26,16 @@ refuses() {
   fi
 }
 
+accepts profile spine
+refuses profile ''
+refuses profile full
+refuses profile Spine
+refuses profile 'spine '
+refuses profile "spine${newline}"
+refuses profile "${newline}spine"
+refuses profile 'spine"; touch pwned; echo "'
+refuses profile 'konbini.app/spine'
+refuses profile '../spine'
 accepts system konbini.product
 accepts system konbini.lib.test-support
 accepts system konbini.lib.test-support/tests
