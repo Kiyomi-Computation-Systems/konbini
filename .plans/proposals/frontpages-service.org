@@ -18,6 +18,11 @@ Revised on 2026-12-21 after an adversarial review. The review and the
 decisions that followed removed the database, the read marks, and the
 deletion participant of earlier drafts.
 
+Revised on 2026-12-22: the check of a service with no database against the
+accepted records is done. It does not fit them as written, and the amendment
+that makes it fit was decided the same day; see "The database rule of
+ADR 0005".
+
 * Problem
 
 A subject wants to read the Hacker News and Lobsters front pages in the
@@ -52,8 +57,8 @@ Of the shared libraries (ADR 0018) it uses only =konbini.lib.http=, for the
 request stages. It has no fence stage, because it holds nothing a deleted
 subject could own.
 
-Banzuke would be the first service with no database. See "What acceptance
-requires".
+Banzuke would be the first service with no database. The accepted records
+do not allow that as written; see "The database rule of ADR 0005".
 
 * Model
 
@@ -216,6 +221,50 @@ Decided on 2026-12-21: ADR 0003 is to be amended so that a =GET= may fill a
 service-owned cache that holds no subject data. The amendment is part of
 accepting this proposal and is not yet made.
 
+** The database rule of ADR 0005
+
+Checked on 2026-12-22. A service with no database does not fit the accepted
+records as written.
+
+Records that require a database:
+
+- ADR 0005, "Decision": "Each enabled service owns exactly one SQLite
+  database file, its connection factory and pool, its migration registry,
+  its repositories, and its database health observation." Its "Database
+  location and filesystem contract" makes =database.path= a required key
+  with no default for each service.
+- ADR 0001, "Data ownership" and summary item 6: "Each service owns a
+  separate SQLite database file and migration registry."
+- ADR 0009: "Tenki owns a database like every other service."
+
+Records that assume a database but are not broken without one:
+
+- ADR 0007: =preflight-service= checks "target database availability and
+  current migration history", and an enabled service's database is
+  readiness-critical. Both are empty for a service that has none; the text
+  does not say so.
+- =new-service-checklist.org=: its "Database" section is not marked "if
+  used".
+
+Records that fit:
+
+- ADR 0002. No rule was found that a service must have a database. Its
+  database rules (the lock, the deletion-only opening, reconciliation)
+  attach to deletion participants, and Banzuke is not one. The record was
+  searched for these rules, not read end to end.
+- ADR 0003's idempotency rules and ADR 0018's migration fragments apply to
+  mutations and to tables a service uses. Banzuke has neither.
+
+Decided on 2026-12-22: ADR 0005 is to be amended so its rule applies to a
+service that persists data, with matching one-line changes in ADR 0001 and
+ADR 0009, a note in ADR 0007 that the database checks are empty for a
+service with none, and an "if used" mark in the checklist. The amendment is
+made in the same batch as the =GET= amendment and is not yet made.
+
+The alternative, not chosen, was to give Banzuke an empty database so the
+wording holds. That adds a required path key, a database lock, a migration
+step and a readiness check that protect nothing.
+
 ** Lifecycle
 
 The service has no worker and no database. It is ready once started, and an
@@ -361,7 +410,7 @@ clocks. Fixtures are recorded from the live endpoints when the work starts.
 
 * Decisions made
 
-All on 2026-12-21.
+All on 2026-12-21, except the database rule, on 2026-12-22.
 
 | Decision | Answer |
 |----------+--------|
@@ -371,6 +420,7 @@ All on 2026-12-21.
 | The =GET= rule | ADR 0003 is to be amended: a =GET= may fill a service-owned cache that holds no subject data |
 | Read marks | Not kept. The client keeps read state, keyed on =external_id=. The service is not a deletion participant |
 | Storage | In memory, as Tenki's provider cache. No database |
+| The database rule | ADR 0005 is to be amended so its rule applies to a service that persists data; ADR 0001, ADR 0009, ADR 0007 and the checklist follow |
 | Entries per source | The site's first page: 30 for HN, 25 for Lobsters, fixed by the adapter. The lists stay separate |
 | Lobsters | Enabled by default. Its =robots.txt= disallows unnamed automated clients; the service fetches only when a subject reads |
 | Cache lifetime | 600 seconds by default |
@@ -391,10 +441,9 @@ All on 2026-12-21.
 * What acceptance requires
 
 - The amendment to ADR 0003's =GET= rule.
-- A check that a service with no database fits ADR 0002 and ADR 0005. Every
-  service so far has one, =new-service-checklist.org= assumes one, and no
-  record was found that says a service may have none. This has not been
-  verified.
+- An amendment to the database rule: ADR 0005, with ADR 0001, ADR 0009,
+  ADR 0007 and =new-service-checklist.org= following it (see "The database
+  rule of ADR 0005").
 - A capability decision record (ADR 0019) for the resources, routes and
   keys above.
 - A state model for the cache entry, with the shared-rules table, transition
@@ -430,6 +479,8 @@ been used by four services by then and may have changed, and the facts in
   finishes its refresh.
 - A request thread does the fetching a worker would have done.
 - =GET= gains a stated exception in ADR 0003.
+- "Every service owns a database" stops being true. ADR 0005, ADR 0001 and
+  ADR 0009 each need a changed sentence.
 
 * Out of scope
 
