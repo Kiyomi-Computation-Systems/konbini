@@ -5,21 +5,18 @@
 
 * Status
 
-Draft for discussion. Not accepted and not binding. Nothing here may be
-implemented until the open decisions are answered and the result is written
-as a decision record and a state model (see "What acceptance requires").
+Draft. Not accepted and not binding. Nothing here may be implemented until
+it is written as a decision record and a state model (see "What acceptance
+requires"). No decision is open; "Decisions made" lists them.
 
-Three decisions made on 2026-12-21 shape this draft:
+In short: Banzuke is a separate service that serves the Hacker News and
+Lobsters front pages in the sites' own order. It fetches when a subject
+reads, keeps the latest list of each site in memory, and holds no database
+and no subject data.
 
-- it is a separate service, not part of Shimbun;
-- it has no "saved" or "starred" state. A client that wants to keep a story
-  sends its URL to Archives (Akaibu), as the existing client already does
-  for feed headlines;
-- it fetches on view, with a cache lifetime, and has no background worker.
-  Tenki is the precedent (ADR 0013).
-
-The other decisions of that day are listed in "Decisions made". None is
-open.
+Revised on 2026-12-21 after an adversarial review. The review and the
+decisions that followed removed the database, the read marks, and the
+deletion participant of earlier drafts.
 
 * Problem
 
@@ -35,8 +32,8 @@ replaced as a whole many times a day.
 - Inside Shimbun it would need exceptions to rules written for feeds: a
   source is fetched only while it has an enabled subscription, no source
   catalogue exists (ADR 0006), and no =GET= causes a fetch (SH-13b).
-- It has the shape of Tenki: it calls fixed provider hosts on demand, keeps
-  the latest result, and serves it.
+- It has the shape of Tenki's provider cache: it calls fixed provider hosts
+  on demand, keeps the latest result in memory, and serves it.
 - A build profile can leave it out (ADR 0002), and it stays out of the
   Shimbun cutover, the riskiest phase.
 
@@ -45,66 +42,50 @@ replaced as a whole many times a day.
 | | |
 |-+-|
 | Capability | =frontpages=, mounted at =/api/v1/frontpages= (ADR 0003) |
-| Database | One service-owned SQLite database (ADR 0005) |
+| Database | None |
 | Workers | None |
-| Shared data | Sources, entries and snapshots: public data, the same for every subject |
-| Subject data | Read marks only |
+| State | One in-memory cache entry per enabled source, owned by the service instance and lost on restart |
+| Subject data | None. The service is not a deletion participant (ADR 0012) |
 | Other services | None. It calls no service and none calls it |
 
-Shared libraries (ADR 0018): =konbini.lib.http= for the request stages and
-=konbini.lib.deletion= for the read marks. It does not use
-=konbini.lib.fetch= (its hosts are configured, not user-supplied),
-=konbini.lib.idempotency= (no operation takes a key), or
-=konbini.lib.leases= (it has no worker and no leased work; ADR 0007 already
-lists Tenki the same way).
+Of the shared libraries (ADR 0018) it uses only =konbini.lib.http=, for the
+request stages. It has no fence stage, because it holds nothing a deleted
+subject could own.
 
-* Data model
+Banzuke would be the first service with no database. See "What acceptance
+requires".
 
-Names are descriptive; the schema belongs to the implementation phase.
+* Model
 
 ** Source
 
-One row per adapter that configuration enables.
+One per adapter that configuration enables. Its =key= is the adapter's
+stable name, for example =hacker-news= or =lobsters=. The set is fixed for
+the life of the process.
 
-- =key=: the adapter's stable name, for example =hacker-news=, =lobsters=.
-- =generation=: integer, advanced by each accepted refresh.
-- =snapshot-at=: when the current snapshot was fetched; absent before the
-  first accepted refresh.
-- =last-attempt-at=, =consecutive-failures=, =hold-until=, and a safe
-  last-observation class.
+** Snapshot
 
-Unlike Tenki's cache, the snapshot is stored in the database, not in
-process memory. An entry needs a durable identity for its read marks, and
-the last good snapshot must survive a restart.
+An immutable value: the time it was fetched and an ordered list of entries,
+rank 1 upward with no gaps. A source's cache entry holds at most one
+snapshot, and a refresh replaces it in one step. So a reader always sees a
+whole snapshot, never part of two.
 
 ** Entry
-
-One row per =(source key, external ID)=. This pair is the identity and it
-survives every refresh. Each entry also has a UUIDv7 =id= for the API.
 
 - =external-id=: the site's own ID, as text (HN item number, Lobsters
   =short_id=).
 - =title=: plain text.
 - =url=: the external link, or absent for a text post. Only =http= and
-  =https= URLs are stored; any other scheme is treated as absent.
+  =https= URLs are kept; any other scheme is treated as absent.
 - =discussion-url=: the site's comment page.
-- =score=, =comment-count=: integers, or absent when the site gives none
-  (an HN job post has neither).
+- =score=, =comment-count=: integers, or absent when the site gives none.
 - =submitted-at=: UTC.
-- =first-seen-at=, =last-seen-at=: first and latest accepted snapshot that
-  listed the entry.
 
-The stored fields are the last ones seen. No score or rank history is kept.
-
-** Snapshot
-
-The current order of one source: rows of =(source key, rank, entry)=, rank
-1 upward with no gaps. Only the current snapshot is stored.
-
-** Read mark
-
-One row per =(subject, entry)= with =read-at=. It is the only subject-owned
-data. =subject-id= is an opaque value with no foreign key into Koseki.
+An entry's identity is =(source key, external ID)=. The service keeps
+nothing about an entry between snapshots, but the pair is the same in every
+snapshot the story appears in, so a client can key its own state on it
+(which stories were read, for example) as a story moves, leaves and
+returns.
 
 * Adapter interface
 
@@ -118,19 +99,24 @@ An adapter is pure. The shell performs the requests the adapter asks for.
 | =first-requests= | pure | The requests that start a refresh |
 | =next-step= | pure | Given every response so far: more requests, a snapshot, or a typed failure |
 
-A snapshot is an ordered list of entry values. A failure is one of
-=transport=, =http-status=, =malformed=, =empty=. =next-step= makes the
-two-stage HN fetch and the one-request Lobsters fetch the same protocol, so
-every test runs from recorded responses with no network. A third site is a
-new adapter and a configuration value, with no schema or route change.
+A failure is one of =transport=, =http-status=, =malformed=, =empty=.
+=next-step= makes the two-stage HN fetch and the one-request Lobsters fetch
+the same protocol, so every test runs from recorded responses with no
+network. A third site that offers an anonymous JSON endpoint and fits the
+entry shape is a new adapter and a configuration value, with no route
+change. A site that needs credentials, or whose stories do not fit the
+entry, is outside this design.
 
 The shell part, shared by all adapters:
 
 - sends the configured =User-Agent= and accepts only =application/json=;
 - connects only to the adapter's declared hosts over HTTPS and follows no
-  redirect to another host;
+  redirect to another host. The hosts are configured, not user-supplied, so
+  this is Tenki's case in ADR 0018 and not =konbini.lib.fetch=;
 - bounds each response in size, each request in time, and the whole refresh
   by a deadline;
+- tries a request that failed by transport or timeout once more, inside the
+  deadline;
 - limits concurrent requests to one host.
 
 ** Verified on 2026-12-21
@@ -139,78 +125,67 @@ The shell part, shared by all adapters:
 |--------+---------|
 | Lobsters =hottest.json= | 25 stories in site order. Fields: =short_id=, =created_at= (with a UTC offset), =title=, =url= (=null= for a text post; 2 of 25), =score=, =comment_count=, =comments_url= |
 | Lobsters | The response carries an =ETag=, but a request repeating it got =200=. Conditional requests are not relied on |
-| Lobsters =robots.txt= | Seven named search crawlers are allowed. =User-agent: *= is =Disallow: /= with =Crawl-delay: 1=. A comment asking for the standard to be followed honestly sits on the separate =Brave= rule (see "Decisions made") |
+| Lobsters =robots.txt= | Seven named search crawlers are allowed. =User-agent: *= is =Disallow: /= with =Crawl-delay: 1= |
 | HN =topstories.json= | 500 IDs in rank order. =item/<id>.json= gives =title=, =url= (absent for a text post), =score=, =descendants=, =time= (Unix seconds), =type= |
 | HN Algolia =front_page= | The same 30 stories as the top 30, in a different order, with points that lag. Not usable for order |
 
 So HN uses =topstories.json= plus one request per entry: 31 requests for a
 30-entry snapshot. The discussion URL is built from the ID.
 
+Not observed, taken from the HN API documentation: a job post has no =score=
+and no =descendants=, and an item can be =null=, =deleted= or =dead=. No
+such item was in the sample. The fixtures must include each case, recorded
+or, failing that, written by hand and marked as such.
+
 * Fetch on view
 
 Only =GET /sources/{source_key}/entries= can cause a refresh, and it does so
-in the request that reads. =GET /sources= and the read actions never do.
+in the request that reads. =GET /sources= never does.
 
-** Source states
+** Cache entry states
 
 | State | Meaning | A read |
 |-------+---------+--------|
 | =fresh= | The snapshot is younger than =banzuke.cache.fresh-seconds= | Returns it as =current=; no call |
 | =due= | No snapshot, or one past its freshness, and no hold | Starts a refresh and waits for it |
-| =refreshing= | One refresh of this source is in flight | Waits for that refresh and shares its result |
-| =held= | The last refresh failed and =hold-until= has not passed | Makes no call; returns the last snapshot as =stale=, or =503= when there is none |
+| =refreshing= | One refresh of this source is in flight | Returns the existing snapshot as =stale= at once. Waits for the refresh only when there is no snapshot |
+| =held= | The last refresh failed and the hold has not ended | Makes no call; returns the last snapshot as =stale=, or =503= when there is none |
 
-=refreshing= is in-process state; the rest is derived from the source row
-and the clock. One process serves the database (ADR 0005), so at most one
-refresh of a source runs at a time.
+At most one refresh of a source runs at a time. Ages and holds are measured
+on the monotonic clock, so a step of the wall clock changes neither; the
+wall-clock fetch time is kept only to show the reader.
 
 So a source is refreshed at most once per =banzuke.cache.fresh-seconds=
-however many subjects read, and not at all while nobody reads. No budget
-per subject is needed.
+however many subjects read, and not at all while nobody reads. No budget of
+outbound calls per subject is needed.
 
 ** One refresh
 
-1. /Record the attempt./ One transaction sets =last-attempt-at=, adds one to
-   =consecutive-failures=, and sets =hold-until= to now plus the hold: the
-   base hold doubled per consecutive failure, capped at 60 minutes. The
-   source becomes =refreshing=. The attempt is counted as a failure before
-   any network I/O, so a refresh that ends the process is not repeated
-   until the hold has passed.
-2. /Fetch and parse./ The request thread runs the adapter protocol. It holds
-   no transaction and no pool connection while it does.
-3. /Apply./ When the result is a snapshot, one transaction:
-   - upserts each entry by =(source key, external ID)=, updating its fields
-     and =last-seen-at=;
-   - replaces the source's snapshot rows;
-   - advances =generation=, sets =snapshot-at=, clears =hold-until= and the
-     failure count;
-   - deletes at most 100 entries that left the snapshot more than
-     =banzuke.entries.dropped-retention-days= ago, with their read marks.
-     There is no worker to do this.
-4. /Failure./ A transaction records the observation class. The count and
-   the hold were already written in step 1, and the snapshot is not touched.
+1. The entry becomes =refreshing=.
+2. The request thread runs the adapter protocol.
+3. On a snapshot, the entry's snapshot is replaced, the failure count is
+   cleared, and the entry is =fresh=.
+4. On a failure, the snapshot is left alone, the failure count goes up by
+   one, and the entry is =held= for the base hold doubled per consecutive
+   failure, capped at =banzuke.cache.fresh-seconds=.
 
-The source leaves =refreshing= when step 3 or 4 commits, and also when the
+The entry leaves =refreshing= when step 3 or 4 is done, and also when the
 refreshing request ends in any other way; that case is a failure.
-
-A list is read in one read transaction, so a reader sees the whole earlier
-snapshot or the whole new one, never a mixture.
 
 ** Waiting
 
-The request that starts a refresh, and every request that joins it, waits at
-most =banzuke.refresh.deadline-seconds=. The refresh itself is bounded by
-the same deadline. A reader whose wait ends without a new snapshot gets the
-answer of the =held= state: the last snapshot as =stale=, or =503=.
+Every admitted request holds one of the application's in-flight slots, which
+all capabilities share (ADR 0007). So as few requests as possible wait:
 
-** A =GET= that writes
+- the request that starts a refresh waits for it, at most
+  =banzuke.refresh.deadline-seconds=, which also bounds the refresh itself;
+- a request that finds the source =refreshing= does not wait when a
+  snapshot exists: it returns that snapshot as =stale=;
+- only when there is no snapshot at all does such a request wait, at most
+  the same deadline, and share the result.
 
-A refresh writes source, entry and snapshot rows from a =GET=. These are
-shared cache rows. The request writes no subject row, no idempotency record
-and no operation, so the deletion fence does not apply to it and a repeated
-=GET= is still safe. The capability record must state this, because
-Reader forbids the equivalent (SH-13b) and Tenki's cache, the precedent, is
-in memory.
+A request whose wait ends without a new snapshot gets the answer of the
+=held= state: the last snapshot as =stale=, or =503=.
 
 ** Validation of a snapshot
 
@@ -223,35 +198,43 @@ fails as =malformed= or =empty= and the last good snapshot stays.
 - At least =minimum-entries= entries remain.
 
 For HN, an ID whose item is =null=, deleted or dead is left out and the
-ranks close up, as on the site. Any item request that fails makes the whole
-refresh fail; a partly fetched list is never applied.
+ranks close up, as on the site. The adapter then asks for the next IDs in
+order until it has =entry-limit= entries, asking for at most ten extra items
+in one refresh. An item request that fails twice makes the whole refresh
+fail; a partly fetched list is never used.
 
-** Entries that leave the list
+** The =GET= rule of ADR 0003
 
-An entry that is not in the current snapshot keeps its row and its read
-marks until cleanup removes it. If it returns before then, it is the same
-entry and is still read.
+ADR 0003's method table says of =GET=: "Safe retrieval only; never initiates
+fetch, retention, import, or mutation." This design's =GET= starts a fetch.
+It writes nothing durable: the result goes to an in-memory cache that holds
+no subject data, and repeating the =GET= is safe. That is exactly what
+Tenki's forecast =GET= already does (ADR 0013), so the two accepted records
+are in tension today.
+
+Decided on 2026-12-21: ADR 0003 is to be amended so that a =GET= may fill a
+service-owned cache that holds no subject data. The amendment is part of
+accepting this proposal and is not yet made.
 
 ** Lifecycle
 
-The service has no worker, so it declares none (ADR 0007) and is ready when
-its database is. During drain, a request that is refreshing is an admitted
-request like any other: it finishes or the shutdown deadline ends it, and an
-unfinished refresh has applied nothing.
+The service has no worker and no database. It is ready once started, and an
+unreachable site does not make it unready (ADR 0007 keeps provider outages
+out of readiness). During drain, a request that is refreshing is an admitted
+request like any other: it finishes or the shutdown deadline ends it.
 
 * API
 
-Paths are relative to =/api/v1/frontpages=. Every operation needs an active
-subject (ADR 0004) and no permission. There is no administration surface.
+Paths are relative to =/api/v1/frontpages=. Every operation is a =GET=,
+needs an active subject (ADR 0004), and needs no permission. There is no
+administration surface.
 
 | Method and path | Result |
 |-----------------+--------|
 | =GET /sources= | =200= with every enabled source; never refreshes |
 | =GET /sources/{source_key}/entries= | =200= with the whole snapshot in rank order, or =503= |
-| =POST /entries/{entry_id}/actions/mark-read= | =200= with ={entry_id, read}= |
-| =POST /entries/{entry_id}/actions/mark-unread= | =200= with ={entry_id, read}= |
 
-An unknown or disabled =source_key= and an unknown =entry_id= are =404=.
+An unknown or disabled =source_key= is =404=.
 
 #+begin_example
 GET /sources/hacker-news/entries
@@ -266,7 +249,6 @@ GET /sources/hacker-news/entries
   },
   "entries": [
     {
-      "id": "01993d60-0000-7000-8000-000000000001",
       "external_id": "50999227",
       "rank": 1,
       "title": "Example story",
@@ -274,9 +256,7 @@ GET /sources/hacker-news/entries
       "discussion_url": "https://news.ycombinator.com/item?id=50999227",
       "score": 503,
       "comment_count": 154,
-      "submitted_at": "2026-12-21T04:14:20.000Z",
-      "first_seen_at": "2026-12-21T05:00:00.000Z",
-      "read": false
+      "submitted_at": "2026-12-21T04:14:20.000Z"
     }
   ]
 }
@@ -289,56 +269,48 @@ GET /sources/hacker-news/entries
 - =rank= is the 1-based position and equals the entry's place in the array.
   It is never computed from score or age.
 - =status= is =current= (a fresh snapshot, or one just fetched) or =stale=
-  (an older snapshot, returned because the refresh failed, is held, or did
-  not finish within the wait). The client shows the age from =snapshot_at=.
-- When no snapshot has ever been accepted and none can be fetched now, the
-  response is =503 service_unavailable= with =Retry-After= at the end of
-  the hold, as Tenki answers when it has no usable data.
-- In =GET /sources=, =snapshot_at= is =null= for a source never fetched.
+  (an older snapshot, returned because a refresh is in flight, failed, or
+  is held). The client shows the age from =snapshot_at=.
+- When there is no snapshot and none can be fetched now, the response is
+  =503 service_unavailable= with =Retry-After=, as Tenki answers when it
+  has no usable data.
+- In =GET /sources=, =snapshot_at= is =null= for a source with no snapshot.
 - =url=, =score= and =comment_count= may each be =null=.
+- An entry has no Konbini identifier. =external_id= is unique within its
+  source and stable across snapshots.
 - No failure class, upstream status or hold time is exposed in a =200=.
 - Each source is its own list. Nothing merges or compares them.
 
-The read actions are ADR 0003 action operations: idempotent desired state,
-no =If-Match=, no =Idempotency-Key=, deletion fence first. Both accept any
-entry that still exists.
+/Saving a story./ The client creates a bookmark in Archives from the entry's
+=url=, or from =discussion_url= for a text post.
 
-/Saving a story./ The service has no such operation. The client creates a
-bookmark in Archives from the entry's =url=, or from =discussion_url= for a
-text post.
-
-* Subject deletion
-
-With read marks the service is a data-owning participant under ADR 0012,
-capability =frontpages=: the purge deletes the subject's read marks and
-writes a receipt, the receipt fences later read actions (=401=), the
-deletion-only opening and reconciliation at start apply, and
-=list-data-subjects= counts read marks. Sources, entries and snapshots are
-not subject data.
+/Read state./ The client keeps it, keyed on the source key and
+=external_id=.
 
 * Configuration
 
 | Key | Meaning | Default | Range |
 |-----+---------+---------+-------|
-| =banzuke.database.*= | The ADR 0005 keys | | |
 | =banzuke.sources= | Adapter keys to enable | =hacker-news=, =lobsters= | known keys; may be empty |
 | =banzuke.cache.fresh-seconds= | Age up to which a snapshot is served without a call | 600 | 60 through 86400 |
-| =banzuke.cache.failure-hold-seconds= | Base hold after a failed refresh; doubled per consecutive failure, capped at 3600 | 60 | 10 through 3600 |
+| =banzuke.cache.failure-hold-seconds= | Base hold after a failed refresh; doubled per consecutive failure, capped at =banzuke.cache.fresh-seconds= | 60 | 10 through 3600; not above =banzuke.cache.fresh-seconds= |
 | =banzuke.refresh.deadline-seconds= | Bound on one whole refresh and on a reader's wait | 20 | 5 through 60 |
 | =banzuke.refresh.max-requests-in-flight= | Concurrent requests to one host | 4 | 1 through 8 |
-| =banzuke.http.timeout-seconds= | Bound on one request | 10 | 1 through 60; not above the deadline |
-| =banzuke.http.user-agent= | Sent on every request | The software name and version | non-empty; an operator should add a contact |
-| =banzuke.entries.dropped-retention-days= | Days an entry is kept after leaving the snapshot | 30 | 1 through 365 |
+| =banzuke.http.timeout-seconds= | Bound on one request | 5 | 1 through 30; not above half the deadline, so that one retry fits |
+| =banzuke.http.user-agent= | Sent on every request | =Konbini/<version> (frontpages)= | non-empty |
+
+The repository is private, so the default =User-Agent= carries no URL. An
+operator who wants the sites to be able to reach them sets the key.
 
 At the defaults a source is refreshed at most 144 times a day: at most 144
-requests to Lobsters and 4464 to HN, and only on days when someone reads
-all day. A reader who opens the lists ten times a day causes about 10 and
-310.
+requests to Lobsters and about 4500 to HN, and only on days when someone
+reads all day. A reader who opens the lists ten times a day causes about 10
+and 310.
 
 * Acceptance criteria
 
-Each is tested from recorded responses through a fake transport and a fake
-clock. Fixtures are recorded from the live endpoints when the work starts.
+Each is tested from recorded responses through a fake transport and fake
+clocks. Fixtures are recorded from the live endpoints when the work starts.
 
 - [ ] A recorded Lobsters response yields 25 entries whose order is the
   order of the response; the same for a recorded HN ID list and its items.
@@ -349,101 +321,119 @@ clock. Fixtures are recorded from the live endpoints when the work starts.
 - [ ] A read of a fresh snapshot makes no request to the site. The first
   read after =banzuke.cache.fresh-seconds= makes one refresh and returns the
   new snapshot as =current=.
-- [ ] Ten concurrent reads of a due source cause one refresh, and all ten
-  return the same snapshot.
-- [ ] =GET /sources=, a read action, and any request for a fresh source
-  make no request to the site and write no source, entry or snapshot row.
-- [ ] Two refreshes in which a story moves from rank 3 to rank 9 keep its
-  =id=, =first_seen_at=, and each subject's =read=.
-- [ ] A story that is absent from one snapshot and present in the next has
-  the same =id= and is still read.
-- [ ] A reader that lists during an apply gets all of the old snapshot or
-  all of the new one: a failpoint inside the apply transaction never yields
-  a list with entries of both, a duplicate rank, or a gap.
+- [ ] Ten concurrent reads of a due source that has a snapshot cause one
+  refresh: the request that started it returns the new snapshot as
+  =current=, and the other nine return the old one as =stale= without
+  waiting. With no snapshot, all ten wait and return the same new snapshot.
+- [ ] No response ever contains entries of two snapshots, a duplicate rank,
+  or a gap, with readers running while a refresh replaces the snapshot.
+- [ ] =GET /sources= and any request for a fresh source make no request to
+  the site.
+- [ ] A story that appears in two snapshots at different ranks has the same
+  =external_id= in both.
 - [ ] A transport failure, a non-=200= status, an empty array, a body that
   is not JSON, an entry without an ID, a duplicated ID, and fewer than
   =minimum-entries= entries each leave the snapshot and =snapshot_at=
   unchanged, and the read returns the old snapshot as =stale=.
-- [ ] One failed HN item request among 30 fails the whole refresh; an HN
-  item that is =null=, deleted or dead is left out and the ranks have no gap.
+- [ ] An HN item request that fails once and then succeeds does not fail
+  the refresh; one that fails twice fails the whole refresh.
+- [ ] An HN item that is =null=, deleted or dead is left out, the next ID
+  takes its place, the list has =entry-limit= entries, and the ranks have
+  no gap. With more than ten such items the list is shorter.
 - [ ] During the hold a read makes no request and returns the last snapshot
-  as =stale=; the hold doubles with each consecutive failure up to 3600
-  seconds; the first accepted refresh clears it.
+  as =stale=; the hold doubles with each consecutive failure up to
+  =banzuke.cache.fresh-seconds=; the first accepted refresh clears it.
 - [ ] With no snapshot, a failed refresh and every read during the hold are
   =503= with =Retry-After=.
 - [ ] A refresh that does not finish within
-  =banzuke.refresh.deadline-seconds= ends as a failure, and its waiters get
-  the last snapshot as =stale=.
-- [ ] After a refresh is interrupted between recording the attempt and
-  applying, a restarted service makes no request for that source until the
-  hold has passed, and the earlier snapshot is intact.
-- [ ] During a refresh the request holds no transaction and no pool
-  connection while it waits on the network.
+  =banzuke.refresh.deadline-seconds= ends as a failure.
+- [ ] A step of the wall clock, forward or backward, changes neither the
+  freshness of a snapshot nor the end of a hold.
 - [ ] The HN list never contains a Lobsters entry, and the reverse.
 - [ ] =limit= or =cursor= on the entries route is =422=.
-- [ ] An apply deletes entries that left the snapshot more than
-  =banzuke.entries.dropped-retention-days= ago, with their read marks, at
-  most 100 at a time, and no entry that left more recently.
-- [ ] One subject's read action never changes what another subject sees.
-- [ ] The deletion participant removes the subject's read marks and leaves
-  sources, entries and snapshots unchanged; a read action for a deleted
-  subject is =401=.
 - [ ] Every request goes to a declared host with the configured
   =User-Agent=; a redirect to another host fails the refresh.
 - [ ] With =banzuke.sources= empty, no request is made and =GET /sources=
   is empty.
+- [ ] The service opens no database file and writes no file.
 - [ ] A third adapter added in a test, with its own recorded responses,
   passes the same suite with no change outside the adapter.
 
 * Decisions made
 
-All on 2026-12-21. None is open.
+All on 2026-12-21.
 
 | Decision | Answer |
 |----------+--------|
 | Where it lives | A separate service, not Shimbun |
 | Saving a story | Not in this service; the client creates a bookmark in Archives |
 | Refresh | Fetch on view with a cache lifetime; no worker |
-| Read marks | Kept; the service is a deletion participant |
+| The =GET= rule | ADR 0003 is to be amended: a =GET= may fill a service-owned cache that holds no subject data |
+| Read marks | Not kept. The client keeps read state, keyed on =external_id=. The service is not a deletion participant |
+| Storage | In memory, as Tenki's provider cache. No database |
 | Entries per source | The site's first page: 30 for HN, 25 for Lobsters, fixed by the adapter. The lists stay separate |
 | Lobsters | Enabled by default. Its =robots.txt= disallows unnamed automated clients; the service fetches only when a subject reads |
 | Cache lifetime | 600 seconds by default |
+| =User-Agent= | =Konbini/<version> (frontpages)= by default; the key is per service |
 | Names | Service Banzuke, capability =frontpages= |
 | Build profile | The =full= profile includes Banzuke |
 | When | After the Shimbun cutover (Phase 6) |
 
+* Where this differs from the original brief
+
+- Read and saved state do not persist in the service. Saving is a bookmark
+  in Archives, and read state is the client's. Entry identity still
+  survives refreshes, as =external_id=.
+- The last good snapshot is kept only while the process runs.
+- Score and comment count can be absent.
+- The service is Banzuke, not part of Shimbun.
+
 * What acceptance requires
 
-Nothing in an accepted record or in another service's model changes, except
-the lists that name every service. Acceptance adds:
-
-- a capability decision record (ADR 0019) for the resources, routes, keys,
-  the =GET= that writes cache rows, and the deletion semantics above;
-- a state model for the service, with the shared-rules table, transition
-  IDs and matrices, and its rows in =state-machine-coverage.tsv= and
+- The amendment to ADR 0003's =GET= rule.
+- A check that a service with no database fits ADR 0002 and ADR 0005. Every
+  service so far has one, =new-service-checklist.org= assumes one, and no
+  record was found that says a service may have none. This has not been
+  verified.
+- A capability decision record (ADR 0019) for the resources, routes and
+  keys above.
+- A state model for the cache entry, with the shared-rules table, transition
+  IDs and a matrix, and its rows in =state-machine-coverage.tsv= and
   =conformance-groups.tsv= in the same change, or the model lint fails
-  =make check=;
-- entries in the lists of services and participants: ADR 0002 (systems and
-  build profiles), ADR 0012 (participants), ADR 0018 (which service runs
-  which group), and the model lint's list of models;
-- an OpenAPI fragment (ADR 0008) and the configuration declarations
-  (ADR 0009);
-- a phase in the rearchitecture plan.
+  =make check=.
+- Entries in the lists that name every service: ADR 0002 (systems and build
+  profiles), ADR 0018 (which service runs which group), and the model lint's
+  list of models. ADR 0012's list of participants does not change.
+- An OpenAPI fragment (ADR 0008) and the configuration declarations
+  (ADR 0009).
+- A phase in the rearchitecture plan.
 
 Nothing in Phase 1, the current work, is affected.
 
-* Costs of fetching on view
+The capability record and the state model should not be written before the
+Shimbun cutover ends. The shared libraries this design leans on will have
+been used by four services by then and may have changed, and the facts in
+"Verified on 2026-12-21" must be checked again.
+
+* Costs
 
 - The first read after the lifetime waits for the refresh: one request for
-  Lobsters, 31 for HN, up to =banzuke.refresh.deadline-seconds=.
-- A request thread and, for the two short transactions, a pool connection
-  do the work a worker would have done.
+  Lobsters, 31 for HN, up to =banzuke.refresh.deadline-seconds=. Readers
+  that arrive during it get the old list, marked =stale=.
+- After a restart there is no list until the first successful fetch. If the
+  site is down then, the answer is =503=.
+- A hold does not survive a restart either. A response that ended the
+  process would be fetched again by the first read after the restart;
+  nothing bounds that but the response size limit and the restart itself.
+- Read state does not follow a subject between devices.
 - A list nobody has opened for a day is a day old until the first read
   finishes its refresh.
-- A =GET= writes cache rows.
+- A request thread does the fetching a worker would have done.
+- =GET= gains a stated exception in ADR 0003.
 
 * Out of scope
 
-Saving or starring, a background refresh or prefetch, digests, "best of"
-views, score or rank history, merging the lists, comment threads, story
-text, Lobsters tags, search, and any change to Reader or Archives.
+Saving, starring or read marks in the service, a background refresh or
+prefetch, a stored snapshot, digests, "best of" views, score or rank
+history, merging the lists, comment threads, story text, Lobsters tags,
+search, and any change to Reader or Archives.
