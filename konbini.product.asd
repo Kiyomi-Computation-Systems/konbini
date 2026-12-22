@@ -14,6 +14,7 @@
                                   "konbini.lib.lifecycle/tests"
                                   "konbini.lib.config/tests"
                                   "konbini.lib.logging/tests"
+                                  "konbini.lib.sqlite/tests"
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"
                                   "konbini.service.spine-echo/tests"))))

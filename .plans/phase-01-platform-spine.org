@@ -381,6 +381,41 @@ Left for later packages by this one (2026-12-21):
     build does not set. If one ever does, its root logger prints text that
     is not JSON to the terminal.
 
+- From WP6, for WP7, WP11 and WP12:
+  - =migrate-database!= takes the held database lock as its argument; the
+    command takes the lock first (WP11) and the coordinator takes every lock
+    before anything opens a database (WP7);
+  - a database path whose last component is a symbolic link is refused when
+    its lock is taken, so that two spellings of one file cannot have two
+    lock files (owner decision, 2026-12-21). A symbolic link in the
+    directory part is resolved;
+  - every connection carries an SQLite authorizer that refuses calling code
+    transaction statements, pragmas in any form, =ATTACH= and temporary
+    tables, views, indexes and triggers; a text filter in front of it also
+    refuses =VACUUM= and =EXPLAIN=. Migration statements are calling code.
+    A maintenance command that needs one of these needs a new role;
+  - a parameter is refused when it is a NaN or an infinity, or a string
+    holding a NUL or a surrogate; a service validates such input before
+    it reaches the store;
+  - a pool does not replace a connection its borrower closed or broke: it
+    shrinks, and readiness ends at =pool-saturated= (owner decision,
+    2026-12-21). The store fixture's readiness test should show that a
+    shrunken pool is reported, not hidden;
+  - the readiness answer =:database-busy= has no test: in WAL a read does not
+    wait for a lock, and no run reached the branch;
+  - =verify-database= and =backup-database!= refuse a read-only file or
+    directory, as ADR 0005 says of =verify-db=. Verification may leave an
+    empty =-wal= and =-shm= beside the database;
+  - the backup manifest of ADR 0005 is the =backup= command's (WP11). The
+    record does not define "source database fingerprint"; that is a
+    decision for WP11;
+  - the image build reuses =ci/install-sqlite.sh= and must put its =lib=
+    directory where the dynamic loader finds it before Debian's own
+    =libsqlite3= (WP12);
+  - cl-sqlite 0.2.1 leaks a handle when an open fails, never finalizes a
+    statement whose text holds two statements, and truncates a string at a
+    NUL. The adapter works around the first two and refuses the third.
+
 ** WP5. Structured logging
 
 - *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the
@@ -808,13 +843,20 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
    - A write that fails with a stream error does not reach the caller: the
      line is dropped, a count of dropped lines goes up, and the next line is
      tried afresh. A broken log pipe must not stop requests or workers.
-9. *SQLite runtime pin (before WP6 runs in CI).* ADR 0015 lines 455 to 457
-   leave the source open. Recommendation:
-   - build the Guix container's version, 3.53.1, from the checksummed
-     amalgamation in a =ci/= script that CI and the image's build stage
-     share, as =ci/install-sbcl.sh= does for SBCL;
-   - pin it in the =Makefile= beside =SBCL_VERSION=;
-   - =make doctor= checks that the container agrees.
+9. *SQLite runtime pin (before WP6 runs in CI).* Decided on 2026-12-21, as
+   proposed. ADR 0015 lines 455 to 457 left the source open.
+   - =ci/install-sqlite.sh= builds the Guix container's version, 3.53.1,
+     from the official source tarball, checked against the hash of the
+     tarball Guix builds from (=ci/checksums.sha256=), with the Guix
+     package's compile options. CI caches it as it caches SBCL; the image's
+     build stage reuses the script (WP12).
+   - =SQLITE_VERSION= sits in the =Makefile= beside =SBCL_VERSION=.
+   - =make doctor= fails unless the loaded library is exactly that version,
+     and CI now runs =make doctor=.
+   - Decided with it: the migration digest of ADR 0005 is computed with
+     Ironclad's SHA-256, loaded as the subsystem =ironclad/digest/sha256=
+     alone. AGENTS.md allowed Ironclad for HMAC-SHA-256 and
+     =constant-time-equal= only and now names SHA-256 digests too.
 10. *Lock for a database that is neither Koseki's nor a participant's
     (before WP7).* ADR 0005, "Who takes the lock" and ADR 0007 step 2 name
     only those two kinds. Recommendation: lock every enabled service's
