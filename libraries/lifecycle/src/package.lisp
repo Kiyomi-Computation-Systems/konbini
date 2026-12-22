@@ -1,8 +1,14 @@
 (defpackage #:konbini.lib.lifecycle
   (:documentation "The lifecycle state tables of ADR 0007 (\"Lifecycle protocol
-and states\") as pure decisions. Nothing here performs I/O, reads a clock or
-holds state: a decision takes a state, an event and the event's guard inputs,
-and returns the target state and the ID of the table row that applies.
+and states\") as pure decisions, with the shell protocol and the handle ledger
+that the startup coordinator uses.
+
+The decisions perform no I/O, read no clock and hold no state: a decision
+takes a state, an event and the event's guard inputs, and returns the target
+state and the ID of the table row that applies. The protocol (the generic
+functions and the operation context) and the ledger are shell code, not
+pure: the ledger is mutable and locked, and the context carries a clock and
+a request function. Each says so where it is exported.
 
 An event in a state that the tables do not list for it signals
 INVALID-LIFECYCLE-TRANSITION, as the record requires. The decisions do not
@@ -49,4 +55,33 @@ shell that calls it:
    ;; Decisions
    #:application-transition
    #:service-transition
-   #:exit-status))
+   #:exit-status
+   ;; The shell protocol (protocol.lisp). Unlike the decisions above, this
+   ;; part is shell code: its operations have effects.
+   #:operation-context
+   #:make-operation-context
+   #:operation-context-deadline-ms
+   #:operation-context-clock
+   #:operation-context-stop-requested?
+   #:operation-remaining-ms
+   #:check-operation!
+   #:operation-deadline-exceeded
+   #:operation-aborted
+   #:health
+   #:make-health
+   #:health-ready?
+   #:health-degraded?
+   #:health-reasons
+   #:preflight-service!
+   #:start-service!
+   #:service-health
+   #:drain-service!
+   #:stop-service!
+   ;; The handle ledger (ledger.lisp)
+   #:handle-ledger
+   #:handle-ledger?
+   #:make-handle-ledger
+   #:record-handle!
+   #:ledger-held-kinds
+   #:release-handles!
+   #:handle-still-held))

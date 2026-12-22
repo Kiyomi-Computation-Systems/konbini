@@ -1,7 +1,8 @@
 (defsystem "konbini.lib.lifecycle"
   :description "The lifecycle state tables of ADR 0007 as pure decisions: the
 state vocabulary, the application and service transition tables, the condition
-for an event in a state the tables do not list, and the exit-status rule."
+for an event in a state the tables do not list, and the exit-status rule; and
+the shell protocol a service implements, with the ledger of its handles."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "serapeum" "trivia")
   :pathname "src/"
@@ -9,7 +10,9 @@ for an event in a state the tables do not list, and the exit-status rule."
   :components ((:file "package")
                (:file "vocabulary")
                (:file "tables")
-               (:file "decisions"))
+               (:file "decisions")
+               (:file "protocol")
+               (:file "ledger"))
   :in-order-to ((test-op (test-op "konbini.lib.lifecycle/tests"))))
 
 (defsystem "konbini.lib.lifecycle/tests"
@@ -24,7 +27,9 @@ exit-status rule."
   :components ((:file "package")
                (:file "matrix-tests")
                (:file "order-tests")
-               (:file "exit-status-tests"))
+               (:file "exit-status-tests")
+               (:file "protocol-tests")
+               (:file "ledger-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.LIFECYCLE.TESTS")))

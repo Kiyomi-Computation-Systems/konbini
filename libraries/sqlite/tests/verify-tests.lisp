@@ -188,6 +188,26 @@ the octets of REPLACEMENT, which have the same length. Return the offset."
         (let ((report (check-verification-leaves-file-alone path (items-registry))))
           (true (verification-ok? report)))))))
 
+;; Found by the first consumer (the store fixture's preflight, work package
+;; 7): a :VERIFIER or :BACKUP connection opened by calling code, not by
+;; VERIFY-DATABASE, checkpointed on close and changed the main file.
+(define-test a-reading-role-opened-by-calling-code-does-not-checkpoint-on-close
+  (dolist (role '(:verifier :backup))
+    (with-temporary-directory (directory)
+      (let ((path (filled-items-database directory :rows 20)))
+        (let ((writer (open-connection! path :worker)))
+          (konbini.lib.sqlite::%forbid-checkpoint-on-close! writer)
+          (execute! writer "INSERT INTO items (label, qty) VALUES ('extra', 1)")
+          (close-connection! writer))
+        (let ((wal (concatenate 'string path "-wal"))
+              (before (read-octets path)))
+          (true (plusp (length (read-octets wal))) "frames were left in the WAL")
+          (let ((reader (open-connection! path role)))
+            (is = 21 (query-value reader "SELECT count(*) FROM items"))
+            (close-connection! reader))
+          (true (equalp before (read-octets path)) "~S changed the main file" role)
+          (true (plusp (length (read-octets wal))) "~S removed the WAL" role))))))
+
 (define-test the-arguments-of-verify-database-are-checked
   (fail (verify-database 'path (fixture-registry 1)) 'type-error)
   (fail (verify-database "/tmp/x.db" '()) 'type-error)

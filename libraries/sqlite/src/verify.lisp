@@ -12,38 +12,10 @@ row or a value of the database."
   (integrity :ok :read-only t :type (member :ok :failed))
   (foreign-key-tables '() :read-only t :type list))
 
-;;; Native functions cl-sqlite does not bind.
-
-;; sqlite3_db_config is variadic: with SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE the
-;; call is (db, 1006, int on, int *result).
-(cffi:defcfun ("sqlite3_db_config" %sqlite3-db-config-int) :int
-  (db :pointer) (op :int) &rest)
-
-(defconstant +dbconfig-no-ckpt-on-close+ 1006
-  "SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE.")
-
-(defun %forbid-checkpoint-on-close! (connection)
-  "Tell SQLite not to checkpoint when CONNECTION closes. Without it, the
-last connection to close a WAL database moves the WAL into the main file,
-and a verification or a backup source would change the main file's octets
-(ADR 0005: verification never checkpoints)."
-  (with-sqlite-floats
-    (cffi:with-foreign-object (result :int)
-      (%sqlite3-db-config-int (%db-pointer connection) +dbconfig-no-ckpt-on-close+
-                              :int 1 :pointer result)))
-  (values))
-
 (defun %open-reader! (path role)
-  "Open PATH with ROLE, a role that only reads, and forbid the checkpoint on
-close. The connection is closed again when that fails."
-  (let ((connection (open-connection! path role))
-        (ready? nil))
-    (unwind-protect
-         (progn (%forbid-checkpoint-on-close! connection)
-                (setf ready? t)
-                connection)
-      (unless ready?
-        (close-connection! connection)))))
+  "Open PATH with ROLE, :VERIFIER or :BACKUP. OPEN-CONNECTION! itself forbids
+the checkpoint on close for those roles."
+  (open-connection! path role))
 
 (defun %integrity (connection)
   "PRAGMA integrity_check as :OK or :FAILED."

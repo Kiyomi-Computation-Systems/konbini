@@ -7,5 +7,5 @@ Model revision: ADR 0007 as amended on 2026-12-21.")
   (:use #:common-lisp #:konbini.lib.lifecycle)
   (:import-from #:alexandria #:mappend)
   (:import-from #:konbini.lib.test-support
-                #:check-property #:gen-choice #:gen-list #:gen-tuple)
-  (:import-from #:parachute #:define-test #:is #:true))
+                #:check-property #:gen-choice #:gen-integer #:gen-list #:gen-tuple)
+  (:import-from #:parachute #:define-test #:is #:true #:false #:fail))
