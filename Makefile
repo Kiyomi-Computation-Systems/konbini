@@ -37,17 +37,23 @@ OCICL_SRC    := $(STATE_DIR)/src/ocicl-$(OCICL_TAG)
 SEALED := scripts/sbcl-sealed.sh
 LISP   := $(SEALED) --non-interactive
 
-# `make test-system SYSTEM=...` and `make spike NAME=...` never paste their
+# `make test-system SYSTEM=...`, `make spike NAME=...`, `make build
+# PROFILE=...` and `make repl PROFILE=...` never paste their
 # value into a recipe: Make would expand it before the shell parsed the
 # line, and a quote in it would end the quoting. The recipes read it from
 # the environment instead, and scripts/checked-name.sh refuses anything
 # that is not a plain name before it is used. It reaches Lisp as a
 # command-line argument, never inside a Lisp form.
-SYSTEM ?=
-NAME   ?=
-export SYSTEM NAME
+SYSTEM  ?=
+NAME    ?=
+PROFILE ?=
+export SYSTEM NAME PROFILE
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
+# One SBCL at a time compiles into a fasl cache: two at once fail, loudly,
+# on each other's half-written files.
+.NOTPARALLEL:
+
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -56,7 +62,7 @@ help: ## Show this help message
 	  END { format = "  \033[36m%-" width "s\033[0m %s\n"; \
 	        for (i = 1; i <= n; i++) printf format, name[i], text[i]; \
 	        print ""; \
-	        print "  Variables: SYSTEM (test-system), NAME (spike), SBCL (the binary to run)" }' $(MAKEFILE_LIST)
+	        print "  Variables: SYSTEM (test-system), PROFILE (build, repl), NAME (spike), SBCL (the binary to run)" }' $(MAKEFILE_LIST)
 
 check-help: ## Fail if a .PHONY target has no help text, or a target with help text is not in .PHONY
 	@missing=0; \
@@ -106,6 +112,22 @@ test-system: ## Run one system's tests (make test-system SYSTEM=konbini.lib.test
 	@sh scripts/checked-name.sh system "$$SYSTEM"
 	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options concise "$$SYSTEM" </dev/null
 
+test-production: ## Run the deep-recursion tests compiled under the production policy
+	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.test-support/tail-calls </dev/null
+
+repl: ## Start a sealed REPL with a profile loaded (make repl PROFILE=spine)
+	@sh scripts/checked-name.sh profile "$$PROFILE"
+	@$(SEALED) --load scripts/repl.lisp --end-toplevel-options "$$PROFILE"
+
+build: ## Build a profile's standalone executable into build/ (make build PROFILE=spine)
+	@sh scripts/checked-name.sh profile "$$PROFILE"
+	@$(SEALED) --production --non-interactive --load scripts/build.lisp --end-toplevel-options "$$PROFILE" </dev/null
+
+check-executable: ## Build the spine executable and run the process tests against it
+	@rm -f build/konbini-spine
+	@PROFILE=spine $(MAKE) --no-print-directory build
+	@MAKE="$(MAKE)" SEALED="$(SEALED)" sh scripts/tests/executable-test.sh build/konbini-spine
+
 lint: check-help ## Fail on a keyword loop, a Makefile target without help, or a finding of the model and traceability lint
 	@sh scripts/tests/model-lint-test.sh
 	@$(LISP) --load scripts/lint.lisp </dev/null
@@ -125,7 +147,7 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 check-test-fails: ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: lint check-scripts test check-test-fails verify-sealed check-boundaries ## Run every gate required before a commit
+check: lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 check-guix: ## Test scripts/guix-env on the host, then run the checks inside the container

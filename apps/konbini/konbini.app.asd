@@ -3,6 +3,7 @@
 \"Konbini application systems\"). It holds the application's
 configuration declarations (ADR 0009), the profile value and the activation
 plan (ADR 0002), and the startup coordinator (ADR 0007)."
+  :version "0.0.0"
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "konbini.lib.config" "konbini.lib.lifecycle"
                "konbini.lib.logging" "konbini.lib.random" "konbini.lib.sqlite"
@@ -16,7 +17,9 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
                (:file "activation")
                (:file "generation")
                (:file "runtime")
-               (:file "coordinator"))
+               (:file "coordinator")
+               (:file "command")
+               (:file "main"))
   :in-order-to ((test-op (test-op "konbini.app/tests"))))
 
 (defsystem "konbini.app/spine"
@@ -47,7 +50,8 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "generation-tests")
                (:file "coordinator-tests")
                (:file "history-tests")
-               (:file "spine-tests"))
+               (:file "spine-tests")
+               (:file "command-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

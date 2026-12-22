@@ -1,0 +1,66 @@
+;;; The build entry point: `make build PROFILE=...` loads this file through
+;;; `scripts/sbcl-sealed.sh --production`, which sets the production
+;;; compiler policy, the build's own fasl cache and the heap size that the
+;;; executable keeps (ADR 0015, "Heap size" and "Compiler policy and core
+;;; options"). The one argument after --end-toplevel-options is the profile
+;;; name.
+;;;
+;;; It loads the profile's system, checks what it loaded, and saves a
+;;; standalone executable whose toplevel is Konbini's own command line (ADR
+;;; 0002, "Standalone image"). The executable needs no source, no ASDF
+;;; configuration and no compiler to start; the native libraries are the
+;;; packaging's part.
+(load (merge-pathnames "profiles.lisp" (or *load-truename* *default-pathname-defaults*)))
+
+(in-package #:konbini.build)
+
+(defun fail! (control &rest arguments)
+  "Say why the build stops and exit with status 1."
+  (format *error-output* "~&build: ~?~%" control arguments)
+  (uiop:quit 1))
+
+(defun loaded-test-systems ()
+  "The names of the loaded systems that only test code may load (ADR 0002,
+\"Dependency-boundary checks\")."
+  (remove-if-not (lambda (name)
+                   (or (string= name "parachute")
+                       (uiop:string-prefix-p "konbini.lib.test-support" name)
+                       (uiop:string-suffix-p name "/tests")))
+                 (asdf:already-loaded-systems)))
+
+(multiple-value-bind (name entry) (selected-profile-entry "build")
+  (destructuring-bind (&key system factory artifact) entry
+    (unless (equal (uiop:getenv "SEALED_POLICY") "production")
+      (fail! "not started by scripts/sbcl-sealed.sh --production"))
+    (unless (= 1024 (floor (sb-ext:dynamic-space-size) (* 1024 1024)))
+      (fail! "the heap is ~D MiB, not the 1024 MiB the executable must keep"
+             (floor (sb-ext:dynamic-space-size) (* 1024 1024))))
+    ;; speed 3 makes SBCL explain every optimization it could not do.
+    (handler-bind ((sb-ext:compiler-note #'muffle-warning))
+      (asdf:load-system system))
+    (let ((test-systems (loaded-test-systems)))
+      (when (or test-systems (find-package "PARACHUTE"))
+        (fail! "the closure of ~A holds test code: ~{~A~^, ~}" system
+               (or test-systems '("the PARACHUTE package")))))
+    ;; The executable reports the name the profile that was built gives
+    ;; itself, and that is the name the table has for it.
+    (let* ((built-name (string-downcase
+                        (uiop:symbol-call "KONBINI.APP" "PROFILE-ID"
+                                          (uiop:symbol-call (first factory) (second factory)))))
+           (facts (uiop:symbol-call "KONBINI.APP" "MAKE-BUILD-FACTS"
+                                    :version (asdf:component-version
+                                              (asdf:find-system "konbini.app"))
+                                    :profile built-name))
+           (path (merge-pathnames artifact (repository-root))))
+      (unless (string= name built-name)
+        (fail! "the factory of ~A makes the profile ~A" name built-name))
+      (ensure-directories-exist path)
+      ;; The executable starts without ASDF's configuration: nothing in it
+      ;; can go looking for a system.
+      (asdf:clear-configuration)
+      (format t "~&build: ~A (profile ~A)~%" (namestring path) name)
+      (finish-output)
+      (sb-ext:save-lisp-and-die path
+                                :executable t
+                                :save-runtime-options :accept-runtime-options
+                                :toplevel (uiop:symbol-call "KONBINI.APP" "MAKE-TOPLEVEL" facts)))))

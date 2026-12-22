@@ -1,4 +1,4 @@
-(in-package #:konbini.lib.test-support.tests)
+(in-package #:konbini.lib.test-support.tail-calls)
 
 ;;; AGENTS.md, "Compiler policy": a policy change that stops SBCL merging
 ;;; tail calls must fail the build.
@@ -43,9 +43,20 @@
        ,(second (assoc 'debug qualities))
        ,(second (assoc 'speed qualities)))))
 
-(define-test development-policy-is-in-force
-  ;; safety 3, debug 2, speed 0: the Makefile's DEV_POLICY.
-  (is equal '(3 2 0) (compiled-policy)))
+(define-test the-announced-policy-is-in-force
+  ;; scripts/sbcl-sealed.sh sets the policy and announces which in
+  ;; SEALED_POLICY. This file must have been compiled under that one: a
+  ;; fasl of the other policy, or a wrapper that sets a third, fails here.
+  (let ((announced (uiop:getenv "SEALED_POLICY"))
+        (expected (uiop:getenv "SEALED_EXPECTED_POLICY")))
+    ;; `make test-production` says which policy it means to run under.
+    (when expected
+      (is equal expected announced))
+    (is equal
+        (cond ((equal announced "development") '(3 2 0))
+              ((equal announced "production") '(1 0 3))
+              (t (list :no-known-policy-announced announced)))
+        (compiled-policy))))
 
 (define-test deep-recursion-with-nlet
   (is = 1000000 (count-down-with-nlet 1000000)))

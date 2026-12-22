@@ -58,4 +58,8 @@ the commands.")
    #:application-plan #:application-services #:application-final-report
    #:application-exit-status
    ;; The coordinator
-   #:request-stop! #:start-application! #:stop-application!))
+   #:request-stop! #:start-application! #:stop-application!
+   ;; The command line and the toplevel of the executable
+   #:build-facts #:build-facts? #:make-build-facts
+   #:build-facts-version #:build-facts-profile
+   #:command-outcome #:make-toplevel))
