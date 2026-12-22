@@ -24,7 +24,15 @@
   (generation-counter 0)
   (entered (sb-thread:make-semaphore))
   (context nil)
-  (contexts '()))
+  (contexts '())
+  ;; The report functions the constructors were given, as (NAME . FUNCTION),
+  ;; the keyword arguments of every constructor call, the errors that a
+  ;; report signalled (pushed atomically: reports come from many threads) and
+  ;; how many reports were made.
+  (reporters '())
+  (constructor-calls '())
+  (report-errors '())
+  (report-calls 0 :type sb-ext:word))
 
 (defstruct (fk-handle (:copier nil))
   "One recorded handle and how often its release function ran."
@@ -59,6 +67,16 @@
   "The service id of NAME."
   (intern (string-upcase name) :keyword))
 
+(defun fk-report! (world name event worker critical?)
+  "Call the report function that the constructor of the service NAME was
+given. An ERROR it signals is kept in WORLD and returned; otherwise NIL."
+  (sb-ext:atomic-incf (fk-world-report-calls world))
+  (let ((function (cdr (assoc name (fk-world-reporters world) :test #'string=))))
+    (handler-case (progn (funcall function event worker critical?) nil)
+      (error (condition)
+        (sb-ext:atomic-push condition (fk-world-report-errors world))
+        condition))))
+
 (defun fk-act! (world action context)
   "Perform ACTION, a script entry, for a fake of WORLD. CONTEXT is the
 operation context of the call, or NIL."
@@ -76,6 +94,22 @@ operation context of the call, or NIL."
          (fk-advance! world)
          (check-operation! context))
         ((eq action :overrun) (fk-advance! world))
+        ((eq action :check) (check-operation! context))
+        ((and (consp action) (eq (first action) :all))
+         (dolist (each (rest action))
+           (fk-act! world each context)))
+        ((and (consp action) (eq (first action) :signal))
+         (sb-thread:signal-semaphore (second action)))
+        ((and (consp action) (eq (first action) :report))
+         (destructuring-bind (name event critical?) (rest action)
+           (fk-report! world name event "worker-1" critical?)))
+        ((and (consp action) (eq (first action) :report-in-thread))
+         (destructuring-bind (name event critical?) (rest action)
+           (let ((thread (sb-thread:make-thread
+                          (lambda () (fk-report! world name event "worker-1" critical?))
+                          :name "fake reporter")))
+             (when (eq :timeout (fk-join thread))
+               (error 'fk-error)))))
         ((and (consp action) (eq (first action) :block))
          (setf (fk-world-context world) context)
          (sb-thread:signal-semaphore (fk-world-entered world))
@@ -85,6 +119,7 @@ operation context of the call, or NIL."
 
 (defclass fk-service ()
   ((name :initarg :name :reader fk-service-name)
+   (report :initarg :report :reader fk-service-report)
    (world :initarg :world :reader fk-service-world)
    (script :initarg :script :reader fk-service-script)))
 
@@ -166,12 +201,16 @@ operation context of the call, or NIL."
      :id (fk-id name) :database? t :required? required?
      :default-enabled? default-enabled?
      :depends-on (mapcar #'fk-id depends)
-     :constructor (lambda (&key name configuration process-generation)
+     :constructor (lambda (&rest arguments &key name configuration process-generation
+                                             report-worker-event &allow-other-keys)
                     (fk-log! world name :construct)
+                    (push arguments (fk-world-constructor-calls world))
                     (push (list name configuration process-generation)
                           (fk-world-constructions world))
+                    (push (cons name report-worker-event) (fk-world-reporters world))
                     (fk-act! world (getf script :construct :ok) nil)
-                    (make-instance 'fk-service :name name :world world :script script)))))
+                    (make-instance 'fk-service :name name :world world :script script
+                                               :report report-worker-event)))))
 
 (defun fk-chain-profile (world scripts &key (names +fk-names+) required-names)
   "A profile of the fakes NAMES, each depending on the one before."
@@ -207,23 +246,25 @@ operation context of the call, or NIL."
     (make-array count :element-type '(unsigned-byte 8)
                       :initial-element (incf (fk-world-generation-counter world)))))
 
-(defun fk-application (world profile &optional pairs)
+(defun fk-application (world profile &optional pairs clock jitter)
   "A new application of PROFILE over the fakes of WORLD; PAIRS are further
-environment pairs."
+environment pairs, CLOCK and JITTER replace the fake clock and the default
+jitter."
   (let* ((configuration (assemble-profile-configuration
                          profile :reader (lambda () (append (fk-database-pairs profile) pairs))))
          (application (make-application profile configuration
-                                        :clock (fk-clock world)
+                                        :clock (or clock (fk-clock world))
+                                        :jitter jitter
                                         :random-octets (fk-random world)
                                         :lock-function (fk-lock-function world))))
     (setf (fk-world-application world) application)
     application))
 
-(defun fk-setup (&key scripts lock-script pairs (names +fk-names+) required-names)
+(defun fk-setup (&key scripts lock-script pairs (names +fk-names+) required-names clock jitter)
   "A world, the chain profile and an application over them, as three values."
   (let* ((world (make-fk-world :lock-script lock-script))
          (profile (fk-chain-profile world scripts :names names :required-names required-names)))
-    (values world profile (fk-application world profile pairs))))
+    (values world profile (fk-application world profile pairs clock jitter))))
 
 (defun fk-entry (application name)
   "The registry entry of NAME in APPLICATION."
@@ -276,6 +317,8 @@ environment pairs."
       (fail (make-application profile configuration :clock 3) type-error)
       (fail (make-application profile configuration :random-octets "x") type-error)
       (fail (make-application profile configuration :lock-function 'identity) type-error)
+      (fail (make-application profile configuration :jitter 'identity) type-error)
+      (fail (make-application profile configuration :jitter 0) type-error)
       (true (application-runtime?
              (make-application profile configuration :clock (fk-clock world)))))))
 
@@ -1297,3 +1340,745 @@ the condition arises in STOP-APPLICATION!."
     (is equal '("APP-01" "APP-02" "APP-03" "APP-08" "APP-14") (application-rows application))
     (is = 0 (application-exit-status application))
     (true (fk-handles-released-once? world))))
+
+;;; Work package 9: worker events (ADR 0007, "Workers and supervision")
+
+(defparameter +fk-worker-reason+ "worker_restart_budget_exhausted")
+
+(defparameter +fk-worker-pairs+
+  '(("KONBINI_APPLICATION_WORKER_RESTART_MAX" . "7")
+    ("KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS" . "7777")
+    ("KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS" . "12345"))
+  "Distinctive values for the three worker keys.")
+
+(defun fk-terminal-report (name &optional (critical? t))
+  "The script action: report a terminal condition for the service NAME."
+  (list :report name :worker-terminal critical?))
+
+(defun fk-service-rows (application name)
+  "The rows of the service NAME of APPLICATION."
+  (service-runtime-rows (fk-entry application name)))
+
+(defun fk-count (row application)
+  "How often the application row ROW was applied."
+  (count row (application-rows application) :test #'string=))
+
+(define-test coordinator-constructors-receive-the-seven-arguments
+  (let* ((world (make-fk-world))
+         (profile (fk-chain-profile world '()))
+         (clock (lambda () (fk-world-now world)))
+         (jitter (constantly 0))
+         (application (fk-application world profile +fk-worker-pairs+ clock jitter)))
+    (is eq :running (start-application! application))
+    (let ((calls (reverse (fk-world-constructor-calls world))))
+      (is = 3 (length calls))
+      (mapc (lambda (call name)
+              (is equal '(:name :configuration :process-generation :clock :worker-settings
+                          :jitter :report-worker-event)
+                  (mapcar #'car (alexandria:plist-alist call)))
+              (is string= name (getf call :name))
+              (is eq clock (getf call :clock))
+              (is eq jitter (getf call :jitter))
+              (is equal '(:restart-max 7 :restart-window-seconds 7777 :cancel-wait-ms 12345)
+                  (getf call :worker-settings))
+              (is eq (cdr (assoc name (fk-world-reporters world) :test #'string=))
+                  (getf call :report-worker-event))
+              (true (functionp (getf call :report-worker-event))))
+            calls +fk-names+)
+      ;; each service gets a fresh property list of its own
+      (let ((first (getf (first calls) :worker-settings))
+            (second (getf (second calls) :worker-settings)))
+        (false (eq first second))
+        (setf (second first) 0)
+        (is = 7 (getf second :restart-max))))
+    (stop-application! application)))
+
+(define-test coordinator-the-worker-settings-follow-their-keys-and-defaults
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (is equal '(:restart-max 5 :restart-window-seconds 3600 :cancel-wait-ms 10000)
+        (getf (first (fk-world-constructor-calls world)) :worker-settings))
+    (stop-application! application)))
+
+(define-test coordinator-the-default-clock-reaches-the-constructors
+  (let* ((world (make-fk-world))
+         (profile (fk-chain-profile world '()))
+         (configuration (assemble-profile-configuration
+                         profile :reader (lambda () (fk-database-pairs profile))))
+         (application (make-application profile configuration
+                                        :random-octets (fk-random world)
+                                        :lock-function (fk-lock-function world))))
+    (start-application! application)
+    (is eq #'monotonic-ms (getf (first (fk-world-constructor-calls world)) :clock))
+    (stop-application! application)))
+
+(defun fk-octets (&rest octets)
+  "A vector of OCTETS."
+  (make-array (length octets) :element-type '(unsigned-byte 8) :initial-contents octets))
+
+(defun fk-default-jitter (octets)
+  "The jitter that an application whose random source gives OCTETS to a draw
+of four passes its constructors, and the counts the source was asked for."
+  (let* ((counts '())
+         (world (make-fk-world))
+         (profile (fk-chain-profile world '() :names '("alpha")))
+         (configuration (assemble-profile-configuration
+                         profile :reader (lambda () (fk-database-pairs profile))))
+         (application (make-application
+                       profile configuration :clock (fk-clock world)
+                       :lock-function (fk-lock-function world)
+                       :random-octets (lambda (count)
+                                        (push count counts)
+                                        (if (= count 16)
+                                            (make-array 16 :element-type '(unsigned-byte 8)
+                                                           :initial-element 0)
+                                            (apply #'fk-octets octets))))))
+    (start-application! application)
+    (let ((jitter (getf (first (fk-world-constructor-calls world)) :jitter)))
+      (is equal '(16) counts)
+      (values (funcall jitter) (funcall jitter) counts))))
+
+(define-test coordinator-the-default-jitter-is-four-octets-over-two-to-the-32
+  (multiple-value-bind (first second counts) (fk-default-jitter '(1 2 3 4))
+    (is = (/ #x01020304 (expt 2 32)) first)
+    (is = first second)
+    (is equal '(4 4 16) counts))
+  (multiple-value-bind (value) (fk-default-jitter '(255 255 255 255))
+    (is = (/ #xFFFFFFFF (expt 2 32)) value)
+    (true (< value 1)))
+  (is = 0 (fk-default-jitter '(0 0 0 0))))
+
+(define-test coordinator-the-default-jitter-draws-nothing-before-it-is-called
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (is = 1 (fk-world-generation-counter world))
+    (let ((value (funcall (getf (first (fk-world-constructor-calls world)) :jitter))))
+      (is = 2 (fk-world-generation-counter world))
+      (is = (/ (* 2 #x01010101) (expt 2 32)) value))
+    (stop-application! application)))
+
+(define-test coordinator-report-worker-event-refuses-what-it-does-not-know
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore world profile))
+    (start-application! application)
+    (flet ((reason-of (service event)
+             (handler-case (progn (report-worker-event! application service event "w" nil) :none)
+               (worker-report-invalid (condition) (worker-report-invalid-reason condition)))))
+      (is eq :unknown-service (reason-of "nope" :worker-failure))
+      (is eq :unknown-service (reason-of "nope" :worker-terminal))
+      (is eq :unknown-event (reason-of "alpha" :worker-bogus)))
+    (fail (report-worker-event! "application" "alpha" :worker-failure "w" nil) type-error)
+    (fail (report-worker-event! application :alpha :worker-failure "w" nil) type-error)
+    (fail (report-worker-event! application "alpha" "worker-failure" "w" nil) type-error)
+    (fail (report-worker-event! application "alpha" :worker-failure :w nil) type-error)
+    (fail (report-worker-event! application "alpha" :worker-terminal "w" 3) type-error)
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04") (application-rows application))
+    (is equal +fk-clean-rows+ (fk-service-rows application "alpha"))
+    (true (null (multiple-value-list
+                 (report-worker-event! application "alpha" :worker-failure "w" nil))))))
+
+(define-test coordinator-report-worker-event-before-any-service-exists-is-refused
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore world profile))
+    (fail (report-worker-event! application "alpha" :worker-terminal "w" t) worker-report-invalid)
+    (is eq :new (application-state application))
+    (is equal '() (application-rows application))))
+
+;;; :worker-failure, in each service state (SVC-08, SVC-18, SVC-19)
+
+(define-test coordinator-a-worker-failure-in-starting-is-svc-18
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :start (list :report "beta" :worker-failure nil)))
+    (declare (ignore profile))
+    (is eq :running (start-application! application))
+    (is equal '() (fk-world-report-errors world))
+    (is equal '("SVC-01" "SVC-02" "SVC-03" "SVC-04" "SVC-18" "SVC-05")
+        (fk-service-rows application "beta"))
+    (is equal +fk-clean-rows+ (fk-service-rows application "alpha"))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04") (application-rows application))
+    (stop-application! application)))
+
+(define-test coordinator-a-worker-failure-in-running-is-svc-08-and-changes-no-state
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (is eq nil (fk-report! world "alpha" :worker-failure "w" nil))
+    (is equal (append +fk-clean-rows+ '("SVC-08")) (fk-service-rows application "alpha"))
+    (is eq :running (service-runtime-state (fk-entry application "alpha")))
+    (is eq :running (application-state application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04") (application-rows application))
+    ;; a critical worker's failure is the same event
+    (fk-report! world "alpha" :worker-failure "w" t)
+    (is equal (append +fk-clean-rows+ '("SVC-08" "SVC-08")) (fk-service-rows application "alpha"))
+    (stop-application! application)
+    (is = 0 (application-exit-status application))))
+
+(define-test coordinator-a-worker-failure-in-draining-is-svc-19
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "alpha" :drain (list :report "alpha" :worker-failure nil)))
+    (declare (ignore profile))
+    (start-application! application)
+    (stop-application! application)
+    (is equal '() (fk-world-report-errors world))
+    (is equal (append +fk-clean-rows+ '("SVC-09" "SVC-19" "SVC-11" "SVC-15"))
+        (fk-service-rows application "alpha"))
+    (is = 0 (application-exit-status application))))
+
+(define-test coordinator-a-worker-failure-in-stopping-is-svc-19
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "alpha" :stop (list :report "alpha" :worker-failure nil)))
+    (declare (ignore profile))
+    (start-application! application)
+    (stop-application! application)
+    (is equal '() (fk-world-report-errors world))
+    (is equal (append +fk-clean-rows+ '("SVC-09" "SVC-11" "SVC-19" "SVC-15"))
+        (fk-service-rows application "alpha"))))
+
+(define-test coordinator-a-worker-failure-in-failed-is-svc-19
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (list (cons "beta" '(:start :error))
+                               (cons "gamma" (list :drain (list :report "beta" :worker-failure
+                                                                nil)))))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (is equal '() (fk-world-report-errors world))
+    (is equal '("SVC-01" "SVC-02" "SVC-03" "SVC-04" "SVC-06" "SVC-19" "SVC-10" "SVC-12" "SVC-15")
+        (fk-service-rows application "beta"))))
+
+(define-test coordinator-a-worker-failure-in-stopped-is-svc-19
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (stop-application! application)
+    (fk-report! world "alpha" :worker-failure "w" nil)
+    (is equal (append +fk-clean-rows+ +fk-stop-rows+ '("SVC-19"))
+        (fk-service-rows application "alpha"))
+    (is eq :stopped (service-runtime-state (fk-entry application "alpha")))
+    (is = 0 (application-exit-status application))))
+
+(define-test coordinator-a-worker-failure-where-the-table-has-no-row-is-refused
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :preflight (list :report "gamma" :worker-failure nil)))
+    (declare (ignore profile))
+    (is eq :running (start-application! application))
+    (let ((errors (fk-world-report-errors world)))
+      (is = 1 (length errors))
+      (true (typep (first errors) 'invalid-lifecycle-transition)))
+    (is equal '("SVC-01" "SVC-02" "SVC-03" "SVC-04" "SVC-05") (fk-service-rows application "gamma"))
+    (stop-application! application)))
+
+;;; A terminal condition of a noncritical worker is no application event
+
+(defun fk-outcome (scripts &key while-running after-stopped)
+  "Start the chain with SCRIPTS, call WHILE-RUNNING with the world and the
+application, stop it, call AFTER-STOPPED, and return everything observable
+as a list, then the number of reports and of report errors."
+  (multiple-value-bind (world profile application) (fk-setup :scripts scripts)
+    (declare (ignore profile))
+    (start-application! application)
+    (when while-running (funcall while-running world application))
+    (stop-application! application)
+    (when after-stopped (funcall after-stopped world application))
+    (let ((report (application-final-report application)))
+      (values (list :rows (application-rows application)
+                    :services (fk-rows-by-name application)
+                    :exit (application-exit-status application)
+                    :complete (final-report-complete? report)
+                    :failures (final-report-failures report)
+                    :aborts (final-report-aborts report)
+                    :unreleased (final-report-unreleased report)
+                    :events (fk-events world))
+              (fk-world-report-calls world)
+              (length (fk-world-report-errors world))))))
+
+(defun fk-noncritical-stages ()
+  "Each application state a terminal condition of a noncritical worker of
+alpha can be reported in, as (LABEL SCRIPTS WHILE-RUNNING AFTER-STOPPED).
+Neither :NEW, where no service exists, nor :FAILED, which APP-07 leaves at
+once, can be observed."
+  (let ((report (fk-terminal-report "alpha" nil)))
+    (list (list :constructed (fk-one-service-scripts "gamma" :construct report) nil nil)
+          (list :preflighting (fk-one-service-scripts "beta" :preflight report) nil nil)
+          (list :starting (fk-one-service-scripts "beta" :start report) nil nil)
+          (list :starting-health (fk-one-service-scripts "gamma" :health report) nil nil)
+          (list :running '()
+                (lambda (world application)
+                  (declare (ignore application))
+                  (fk-report! world "alpha" :worker-terminal "w" nil))
+                nil)
+          (list :stopping-drain (fk-one-service-scripts "beta" :drain report) nil nil)
+          (list :stopping-stop (fk-one-service-scripts "beta" :stop report) nil nil)
+          (list :stopped '() nil
+                (lambda (world application)
+                  (declare (ignore application))
+                  (fk-report! world "alpha" :worker-terminal "w" nil))))))
+
+(define-test coordinator-a-noncritical-terminal-condition-changes-nothing-in-any-state
+  (let ((baseline (fk-outcome '())))
+    (mapc (lambda (stage)
+            (destructuring-bind (label scripts while-running after-stopped) stage
+              (multiple-value-bind (outcome calls errors)
+                  (fk-outcome scripts :while-running while-running :after-stopped after-stopped)
+                (is = 1 calls "~(~A~): the report was not made" label)
+                (is = 0 errors "~(~A~): the report was refused" label)
+                (is equal baseline outcome "~(~A~): something changed" label))))
+          (fk-noncritical-stages))))
+
+(define-test coordinator-a-noncritical-terminal-condition-changes-nothing-in-draining
+  (flet ((run (extra?)
+           (fk-outcome '() :while-running
+                       (lambda (world application)
+                         (declare (ignore application))
+                         (fk-report! world "alpha" :worker-terminal "w" t)
+                         (when extra?
+                           (fk-report! world "beta" :worker-terminal "w" nil))))))
+    (is equal (run nil) (run t))))
+
+;;; A critical terminal condition in :running (APP-10)
+
+(defun fk-stop-requested? (application)
+  "The shutdown request flag of APPLICATION."
+  (konbini.app::application-runtime-stop-requested? application))
+
+(define-test coordinator-a-critical-terminal-condition-in-running-is-app-10
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (false (fk-stop-requested? application))
+    (is eq nil (fk-report! world "beta" :worker-terminal "w" t))
+    (is eq :draining (application-state application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10") (application-rows application))
+    (true (fk-stop-requested? application))
+    ;; it runs no teardown
+    (is equal (fk-clean-startup-events +fk-names+) (fk-events world))
+    (is equal (mapcar (lambda (name) (cons name +fk-clean-rows+)) +fk-names+)
+        (fk-rows-by-name application))
+    (is eq :stopped (stop-application! application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-11" "APP-14")
+        (application-rows application))
+    (is = 0 (fk-count "APP-09" application))
+    (is = 1 (application-exit-status application))
+    (let ((report (application-final-report application)))
+      (is equal (list (cons "beta" +fk-worker-reason+)) (final-report-failures report))
+      (true (final-report-complete? report))
+      (is equal '() (final-report-aborts report)))
+    (is equal (mapcar (lambda (name) (cons name (append +fk-clean-rows+ +fk-stop-rows+)))
+                      +fk-names+)
+        (fk-rows-by-name application))
+    (is equal (append (fk-clean-startup-events +fk-names+)
+                      (mapcan (lambda (name)
+                                (list (list name :drain) (list name :stop)
+                                      (list name :release-worker) (list name :release-pool)))
+                              (reverse +fk-names+)))
+        (fk-events world))
+    (is = 6 (length (fk-world-handles world)))
+    (true (fk-handles-released-once? world))))
+
+(define-test coordinator-a-critical-terminal-condition-from-another-thread-is-app-10
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (is eq nil (fk-join (sb-thread:make-thread
+                         (lambda () (fk-report! world "gamma" :worker-terminal "w" t)))))
+    (is eq :draining (application-state application))
+    (true (fk-stop-requested? application))
+    (stop-application! application)
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-11" "APP-14")
+        (application-rows application))
+    (is = 1 (application-exit-status application))))
+
+(define-test coordinator-a-request-after-app-10-is-app-13-and-the-stop-continues
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (fk-report! world "alpha" :worker-terminal "w" t)
+    (request-stop! application)
+    (is eq :draining (application-state application))
+    (stop-application! application)
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-13" "APP-11" "APP-14")
+        (application-rows application))
+    (is = 1 (application-exit-status application))
+    (true (fk-handles-released-once? world))))
+
+(define-test coordinator-a-second-stop-after-app-10-repeats-nothing
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (fk-report! world "alpha" :worker-terminal "w" t)
+    (stop-application! application)
+    (stop-application! application)
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-11" "APP-14" "APP-16")
+        (application-rows application))
+    (is = 1 (count '("alpha" :stop) (fk-events world) :test #'equal))
+    (true (fk-handles-released-once? world))))
+
+(define-test coordinator-two-critical-terminal-conditions-in-running-are-app-10-then-app-18
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (fk-report! world "alpha" :worker-terminal "w" t)
+    (fk-report! world "beta" :worker-terminal "w" t)
+    (is eq :draining (application-state application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-18") (application-rows application))
+    (stop-application! application)
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-18" "APP-11" "APP-14")
+        (application-rows application))
+    (is equal (list (cons "alpha" +fk-worker-reason+) (cons "beta" +fk-worker-reason+))
+        (final-report-failures (application-final-report application)))
+    (is = 1 (application-exit-status application))))
+
+;;; A critical terminal condition while :starting (APP-17)
+
+(defun fk-check-terminal-startup (world application &key (reason-count 1))
+  "Check what every startup ended by a terminal condition of alpha has in
+common: :stopped, APP-17 then APP-07, never :running, the reason against
+alpha, exit 1 and every handle released once."
+  (is eq :stopped (application-state application))
+  (is equal '("APP-01" "APP-02" "APP-03" "APP-17" "APP-07" "APP-14") (application-rows application))
+  (is = 0 (fk-count "APP-04" application))
+  (is = 0 (fk-count "APP-08" application))
+  (is = 0 (fk-count "APP-06" application))
+  (is = 1 (application-exit-status application))
+  (let ((report (application-final-report application)))
+    (is equal (make-list reason-count :initial-element (cons "alpha" +fk-worker-reason+))
+        (final-report-failures report))
+    (is equal '() (final-report-aborts report))
+    (true (final-report-complete? report)))
+  (true (notany (lambda (entry) (eq :running (service-runtime-state entry)))
+                (application-services application)))
+  (is = (length +fk-names+)
+      (count :construct (fk-events world) :key #'second))
+  (is = (length +fk-names+) (count :drain (fk-events world) :key #'second))
+  (is = (length +fk-names+) (count :stop (fk-events world) :key #'second))
+  (true (fk-handles-released-once? world)))
+
+(define-test coordinator-a-terminal-condition-during-a-start-fails-the-startup
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts "beta" :start (fk-terminal-report "alpha")))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)
+    (is equal '() (fk-world-report-errors world))
+    ;; the step in progress was not interrupted, and no later one began
+    (is equal (append +fk-clean-rows+ +fk-stop-rows+) (fk-service-rows application "beta"))
+    (is equal (append +fk-clean-rows+ +fk-stop-rows+) (fk-service-rows application "alpha"))
+    (is equal '("SVC-01" "SVC-02" "SVC-03" "SVC-10" "SVC-12" "SVC-15")
+        (fk-service-rows application "gamma"))
+    (is eq nil (fk-position (fk-events world) '("gamma" :start)))
+    (is = 0 (count :health (fk-events world) :key #'second))))
+
+(define-test coordinator-a-terminal-condition-during-the-initial-readiness-report-fails-the-startup
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts "gamma" :health (fk-terminal-report "alpha")))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)
+    ;; the last service's health was the last step: only the look before
+    ;; APP-04 can find it
+    (is = 3 (count :health (fk-events world) :key #'second))
+    (is equal (mapcar (lambda (name) (cons name (append +fk-clean-rows+ +fk-stop-rows+)))
+                      +fk-names+)
+        (fk-rows-by-name application))))
+
+(define-test coordinator-a-terminal-condition-during-an-early-health-stops-the-readiness-report
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts "alpha" :health (fk-terminal-report "alpha")))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)
+    (is = 1 (count :health (fk-events world) :key #'second))))
+
+(define-test coordinator-a-terminal-condition-reported-from-another-thread-in-a-start-fails-it
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :start (list :report-in-thread "alpha" :worker-terminal t)))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)))
+
+(define-test coordinator-the-reporting-thread-never-applies-app-17
+  (let ((gate (sb-thread:make-semaphore)))
+    (multiple-value-bind (world profile application)
+        (fk-setup :scripts (fk-one-service-scripts "beta" :start (list :block gate)))
+      (declare (ignore profile))
+      (let ((starter (sb-thread:make-thread (lambda () (start-application! application))
+                                            :name "test starter")))
+        (true (sb-thread:wait-on-semaphore (fk-world-entered world) :timeout 10))
+        (is eq nil (fk-report! world "alpha" :worker-terminal "w" t))
+        ;; reported, and the start has not found it yet
+        (is eq :starting (application-state application))
+        (is equal '("APP-01" "APP-02" "APP-03") (application-rows application))
+        (false (fk-stop-requested? application))
+        (sb-thread:signal-semaphore gate)
+        (is eq :stopped (fk-join starter)))
+      (is equal '("APP-01" "APP-02" "APP-03" "APP-17" "APP-07" "APP-14")
+          (application-rows application))
+      (is = 1 (application-exit-status application))
+      (let ((report (application-final-report application)))
+        (is equal (list (cons "alpha" +fk-worker-reason+)) (final-report-failures report))
+        ;; the step in progress found the condition at its own next check
+        (is equal '("beta") (final-report-aborts report))
+        (true (final-report-complete? report)))
+      (is equal '("SVC-01" "SVC-02" "SVC-03" "SVC-04" "SVC-07" "SVC-10" "SVC-12" "SVC-15")
+          (fk-service-rows application "beta"))
+      (true (fk-handles-released-once? world)))))
+
+(define-test coordinator-a-terminal-condition-before-the-start-steps-is-refused
+  (dolist (stage (list (list "gamma" :construct) (list "beta" :preflight)))
+    (multiple-value-bind (world profile application)
+        (fk-setup :scripts (fk-one-service-scripts (first stage) (second stage)
+                                                   (fk-terminal-report "alpha")))
+      (declare (ignore profile))
+      (is eq :running (start-application! application))
+      (let ((errors (fk-world-report-errors world)))
+        (is = 1 (length errors) "~(~A~)" stage)
+        (true (typep (first errors) 'invalid-lifecycle-transition)))
+      (is equal '("APP-01" "APP-02" "APP-03" "APP-04") (application-rows application))
+      (stop-application! application)
+      (is = 0 (application-exit-status application))
+      (is equal '() (final-report-failures (application-final-report application))))))
+
+(define-test coordinator-the-terminal-condition-wins-over-a-request-found-at-the-same-check
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :start (list :all (fk-terminal-report "alpha")
+                                              :request-stop-silent)))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)))
+
+(define-test coordinator-the-terminal-condition-wins-over-a-passed-deadline-found-at-the-same-check
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :start (list :all (fk-terminal-report "alpha") :overrun)))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)))
+
+(define-test coordinator-the-terminal-condition-wins-over-a-request-and-a-deadline-together
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :start (list :all (fk-terminal-report "alpha")
+                                              :request-stop-silent :overrun)))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)))
+
+(define-test coordinator-a-terminal-condition-in-the-last-step-wins-over-a-request-and-a-deadline
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "gamma" :health (list :all (fk-terminal-report "alpha")
+                                                :request-stop-silent :overrun)))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)))
+
+(define-test coordinator-a-terminal-condition-racing-app-04-is-app-17-or-app-10-never-both
+  (let ((startup-won 0)
+        (running-won 0))
+    (dotimes (round 200)
+      (let ((gate (sb-thread:make-semaphore)))
+        (multiple-value-bind (world profile application)
+            (fk-setup :names '("alpha") :scripts (fk-one-service-scripts
+                                                  "alpha" :health (list :signal gate)))
+          (declare (ignore profile))
+          (let* ((reporter (sb-thread:make-thread
+                            (lambda ()
+                              (sb-thread:wait-on-semaphore gate :timeout 10)
+                              (fk-report! world "alpha" :worker-terminal "w" t))
+                            :name "test reporter"))
+                 (result (start-application! application)))
+            (is eq nil (fk-join reporter))
+            (ecase result
+              (:stopped
+               (incf startup-won)
+               (is equal '("APP-01" "APP-02" "APP-03" "APP-17" "APP-07" "APP-14")
+                   (application-rows application) "round ~D" round)
+               (is = 1 (application-exit-status application)))
+              (:running
+               (incf running-won)
+               (is eq :draining (application-state application) "round ~D" round)
+               (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10")
+                   (application-rows application) "round ~D" round)
+               (stop-application! application)
+               (is = 1 (application-exit-status application))))
+            (is = 1 (count-if (lambda (row) (member row '("APP-10" "APP-17") :test #'string=))
+                              (application-rows application)))
+            (true (fk-handles-released-once? world))))))
+    (is = 200 (+ startup-won running-won))))
+
+;;; A critical terminal condition while tearing down (APP-18) and after (APP-19)
+
+(define-test coordinator-a-critical-terminal-condition-in-teardown-is-app-18
+  (dolist (operation '(:drain :stop))
+    (multiple-value-bind (world profile application)
+        (fk-setup :scripts (fk-one-service-scripts "beta" operation (fk-terminal-report "alpha")))
+      (declare (ignore profile))
+      (start-application! application)
+      (is eq :stopped (stop-application! application))
+      (is equal '() (fk-world-report-errors world))
+      (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-09" "APP-11" "APP-18" "APP-14")
+          (application-rows application) "~(~A~)" operation)
+      (is = 1 (application-exit-status application))
+      (let ((report (application-final-report application)))
+        (is equal (list (cons "alpha" +fk-worker-reason+)) (final-report-failures report))
+        (true (final-report-complete? report)))
+      (is equal (mapcar (lambda (name) (cons name (append +fk-clean-rows+ +fk-stop-rows+)))
+                        +fk-names+)
+          (fk-rows-by-name application))
+      (true (fk-handles-released-once? world)))))
+
+(define-test coordinator-a-critical-terminal-condition-in-a-cleanup-is-app-18
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (list (cons "beta" '(:start :error))
+                               (cons "gamma" (list :drain (fk-terminal-report "alpha")))))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-05" "APP-07" "APP-18" "APP-14")
+        (application-rows application))
+    (is equal '(("beta" . "start_failed") ("alpha" . "worker_restart_budget_exhausted"))
+        (final-report-failures (application-final-report application)))
+    (is = 1 (application-exit-status application))
+    (true (fk-handles-released-once? world))))
+
+(define-test coordinator-a-critical-terminal-condition-after-stopped-is-app-19-and-changes-nothing
+  (dolist (scripts (list '() (fk-one-service-scripts "beta" :drain :error)))
+    (multiple-value-bind (world profile application) (fk-setup :scripts scripts)
+      (declare (ignore profile))
+      (start-application! application)
+      (stop-application! application)
+      (let* ((before (application-final-report application))
+             (failures (copy-tree (final-report-failures before)))
+             (exit (application-exit-status application))
+             (rows (application-rows application))
+             (service-rows (fk-rows-by-name application)))
+        (is eq nil (fk-report! world "alpha" :worker-terminal "w" t))
+        (is equal (append rows '("APP-19")) (application-rows application))
+        (let ((after (application-final-report application)))
+          (is equal failures (final-report-failures after))
+          (is eq (final-report-complete? before) (final-report-complete? after))
+          (is equal (final-report-aborts before) (final-report-aborts after))
+          (is equal (final-report-unreleased before) (final-report-unreleased after)))
+        (is = exit (application-exit-status application))
+        (is equal service-rows (fk-rows-by-name application))
+        (is eq :stopped (application-state application))))))
+
+;;; Many threads
+
+(define-test coordinator-worker-failures-reported-from-eight-threads-are-all-recorded
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (let* ((go (sb-thread:make-semaphore))
+           (threads (mapcar (lambda (index)
+                              (sb-thread:make-thread
+                               (lambda ()
+                                 (sb-thread:wait-on-semaphore go :timeout 10)
+                                 (dotimes (count 200)
+                                   (fk-report! world "alpha" :worker-failure "w" nil))
+                                 index)
+                               :name "test failure reporter"))
+                            (alexandria:iota 8))))
+      (sb-thread:signal-semaphore go 8)
+      (is equal (alexandria:iota 8) (mapcar #'fk-join threads)))
+    (is = 1600 (fk-world-report-calls world))
+    (is equal '() (fk-world-report-errors world))
+    (let ((rows (fk-service-rows application "alpha")))
+      (is = 1605 (length rows))
+      (is = 1600 (count "SVC-08" rows :test #'string=))
+      (is equal +fk-clean-rows+ (subseq rows 0 5)))
+    (is eq :running (service-runtime-state (fk-entry application "alpha")))
+    (stop-application! application)))
+
+(define-test coordinator-failures-reported-while-the-coordinator-works-are-all-recorded
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (let* ((go (sb-thread:make-semaphore))
+           (threads (mapcar (lambda (index)
+                              (sb-thread:make-thread
+                               (lambda ()
+                                 (sb-thread:wait-on-semaphore go :timeout 10)
+                                 (dotimes (count 500)
+                                   (fk-report! world (nth (mod (+ index count) 3) +fk-names+)
+                                               :worker-failure "w" nil))
+                                 index)
+                               :name "test failure reporter"))
+                            (alexandria:iota 4))))
+      (sb-thread:signal-semaphore go 4)
+      ;; the coordinator tears down while they report
+      (stop-application! application)
+      (mapc #'fk-join threads))
+    (is = 2000 (fk-world-report-calls world))
+    (is equal '() (fk-world-report-errors world))
+    (is = (+ (* 3 8) 2000)
+        (reduce #'+ (mapcar (lambda (entry) (length (service-runtime-rows entry)))
+                            (application-services application))))))
+
+(define-test coordinator-a-step-aborted-while-a-terminal-condition-is-pending-is-app-17
+  ;; the abort comes from the step (OPERATION-ABORTED), not from a check
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :start (list :all (fk-terminal-report "alpha") :request-stop)))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-17" "APP-07" "APP-14") (application-rows application))
+    (is = 1 (application-exit-status application))
+    (let ((report (application-final-report application)))
+      (is equal (list (cons "alpha" +fk-worker-reason+)) (final-report-failures report))
+      (is equal '("beta") (final-report-aborts report)))
+    (true (fk-handles-released-once? world))))
+
+;;; After the review of 2026-12-22
+
+(define-test coordinator-a-terminal-condition-ends-the-step-in-progress-at-its-next-check
+  ;; The step's context answers the condition as it answers a request, so a
+  ;; long start does not run on to the startup deadline.
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :start (list :all (fk-terminal-report "alpha") :check)))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-17" "APP-07" "APP-14") (application-rows application))
+    (false (fk-stop-requested? application))
+    (is = 1 (application-exit-status application))
+    (let ((report (application-final-report application)))
+      (is equal (list (cons "alpha" +fk-worker-reason+)) (final-report-failures report))
+      (is equal '("beta") (final-report-aborts report)))
+    (true (fk-handles-released-once? world))))
+
+(define-test coordinator-a-step-that-fails-while-a-terminal-condition-is-pending-is-app-17
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts
+                          "beta" :start (list :all (fk-terminal-report "alpha") :error)))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-17" "APP-07" "APP-14") (application-rows application))
+    (is = 0 (fk-count "APP-05" application))
+    (is = 1 (application-exit-status application))
+    (true (member (cons "alpha" +fk-worker-reason+)
+                  (final-report-failures (application-final-report application))
+                  :test #'equal))
+    (true (fk-handles-released-once? world))))
+
+(define-test coordinator-app-10-sets-the-shutdown-deadline
+  ;; ADR 0007: the deadline is set once, by the first transition that enters
+  ;; :draining. A stop that comes after it has passed releases nothing.
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (is eq nil (fk-report! world "beta" :worker-terminal "w" t))
+    (fk-advance! world)
+    (is eq :stopped (stop-application! application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-11" "APP-15")
+        (application-rows application))
+    (true (member '("application" . "shutdown_deadline_exceeded")
+                  (final-report-failures (application-final-report application))
+                  :test #'equal))
+    (is = 1 (application-exit-status application))))

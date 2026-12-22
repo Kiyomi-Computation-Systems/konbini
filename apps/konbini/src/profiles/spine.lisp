@@ -30,6 +30,8 @@ profile is named for it and is never released.")
           :default-enabled? t
           :database? t
           :constructor #'konbini.service.spine-store:make-spine-store
+          :stall-thresholds-seconds
+          (konbini.service.spine-store:spine-store-stall-thresholds-seconds)
           :route-provider #'konbini.service.spine-store.http:make-spine-store-routes
           :declarations (konbini.service.spine-store:spine-store-declarations "spine-store"))
          (make-service-spec

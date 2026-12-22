@@ -14,7 +14,8 @@
   (database? nil :read-only t :type boolean)
   (depends-on '() :read-only t :type list)
   (declarations '() :read-only t :type list)
-  (rules '() :read-only t :type list))
+  (rules '() :read-only t :type list)
+  (stall-thresholds-seconds '() :read-only t :type list))
 
 ;;; The name grammar
 
@@ -50,8 +51,17 @@ and single hyphens, begins with a letter and does not end in a hyphen."
                ((and (consp rest) (keywordp (car rest))) (scan (cdr rest)))
                (t nil)))))
 
+(defun %positive-integer-list? (object)
+  "True when OBJECT is a proper list of positive integers."
+  (and (listp object)
+       (nlet scan ((rest object))
+         (cond ((null rest) t)
+               ((and (consp rest) (typep (car rest) '(integer 1))) (scan (cdr rest)))
+               (t nil)))))
+
 (defun make-service-spec (&key id required? (default-enabled? t) constructor route-provider
-                            database? (depends-on '()) (declarations '()) (rules '()))
+                            database? (depends-on '()) (declarations '()) (rules '())
+                            (stall-thresholds-seconds '()))
   "The specification of one compiled-in service.
 
 - ID: a keyword whose name, downcased, is the service's name: lowercase
@@ -61,12 +71,31 @@ and single hyphens, begins with a letter and does not end in a hyphen."
 - REQUIRED?: the service cannot be disabled (activation rule 4).
 - DEFAULT-ENABLED?: it is enabled unless a setting says otherwise.
 - CONSTRUCTOR: a function called as
-  (funcall constructor :name NAME :configuration SLICE :process-generation G)
-  with the service's name, its CONFIG-SLICE and the process generation. It
-  returns the service value, on which the methods of the lifecycle protocol
-  are defined, and has no side effect (ADR 0007, MAKE-SERVICE). It must
-  accept other keyword arguments (&allow-other-keys): later work packages
-  pass more.
+  (funcall constructor :name NAME :configuration SLICE :process-generation G
+                       :clock CLOCK :worker-settings SETTINGS :jitter JITTER
+                       :report-worker-event REPORT)
+  where
+  - NAME is the service's name, SLICE its CONFIG-SLICE and G the process
+    generation;
+  - CLOCK is the application's clock: the function MAKE-APPLICATION was
+    given, a function of no arguments returning monotonic milliseconds;
+  - SETTINGS is a fresh property list (:RESTART-MAX N :RESTART-WINDOW-SECONDS N
+    :CANCEL-WAIT-MS N) of the configuration keys
+    application.worker.restart-max, application.worker.restart-window-seconds
+    and application.worker.cancel-wait-ms, for the service's supervisor;
+  - JITTER is a function of no arguments returning a real number from 0
+    up to but not including 1, for restart backoff;
+  - REPORT is a function of three arguments, (EVENT WORKER-NAME CRITICAL?),
+    safe to call from any thread, that reports a worker event of this
+    service to the application. EVENT is :WORKER-FAILURE or :WORKER-TERMINAL
+    (a worker that exhausted its restart budget, or stayed stalled for the
+    cancel wait); WORKER-NAME is a string and CRITICAL? is true when the
+    worker is readiness-critical. It calls REPORT-WORKER-EVENT! for this
+    application and service, and returns no value.
+  It returns the service value, on which the methods of the lifecycle
+  protocol are defined, and has no side effect (ADR 0007, MAKE-SERVICE). It
+  must accept other keyword arguments (&allow-other-keys): later work
+  packages pass more.
 - ROUTE-PROVIDER: a function or NIL. It is held and not called in this work
   package; the listener's package calls it.
 - DATABASE?: the service owns a database and so declares the database keys.
@@ -74,6 +103,11 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   An ordering edge only (ADR 0007, startup step 2).
 - DECLARATIONS and RULES: the key declarations and cross-key rules the
   service owns besides the database keys, as lists; both are copied.
+- STALL-THRESHOLDS-SECONDS: a list of positive integers, one for each worker
+  the service declares: the number of seconds without a heartbeat after which
+  that worker counts as stalled. The list is copied. The largest one over
+  all the services of a profile is what the restart-window rule takes
+  (ASSEMBLE-PROFILE-CONFIGURATION); the default is the empty list.
 
 Anything of another type is a TYPE-ERROR, a DEPENDS-ON that is not a list of
 keywords included. The booleans are taken as generalized booleans."
@@ -83,6 +117,7 @@ keywords included. The booleans are taken as generalized booleans."
   (check-type depends-on (satisfies %keyword-list?))
   (check-type declarations list)
   (check-type rules list)
+  (check-type stall-thresholds-seconds (satisfies %positive-integer-list?))
   (%make-service-spec :id id
                       :required? (and required? t)
                       :default-enabled? (and default-enabled? t)
@@ -91,7 +126,8 @@ keywords included. The booleans are taken as generalized booleans."
                       :database? (and database? t)
                       :depends-on (copy-list depends-on)
                       :declarations (copy-list declarations)
-                      :rules (copy-list rules)))
+                      :rules (copy-list rules)
+                      :stall-thresholds-seconds (copy-list stall-thresholds-seconds)))
 
 (defun service-spec-name (spec)
   "The name of SPEC's service: the name of its id, downcased."
@@ -218,8 +254,10 @@ assembly takes, in profile order."
 (defun assemble-profile-configuration (profile &key reader resolver)
   "ASSEMBLE-APPLICATION-CONFIGURATION for PROFILE: its configured services,
 with the DECLARATIONS and RULES of every service spec as the service
-declarations and rules. READER and RESOLVER are passed on. Signals what that
-function signals."
+declarations and rules. The restart-window rule takes the largest of
+the stall thresholds that the profile's services declare, 0 when there is
+none. READER and RESOLVER are passed on. Signals what that function
+signals."
   (check-type profile profile)
   (let ((services (profile-services profile)))
     (assemble-application-configuration
@@ -227,4 +265,7 @@ function signals."
      :reader reader
      :resolver resolver
      :service-declarations (mappend #'service-spec-declarations services)
-     :service-rules (mappend #'service-spec-rules services))))
+     :service-rules (mappend #'service-spec-rules services)
+     :stall-threshold-seconds (reduce #'max (mappend #'service-spec-stall-thresholds-seconds
+                                                      services)
+                                      :initial-value 0))))

@@ -84,4 +84,46 @@ shell that calls it:
    #:record-handle!
    #:ledger-held-kinds
    #:release-handles!
-   #:handle-still-held))
+   #:handle-still-held
+   ;; Worker supervision: the pure decisions (supervision.lisp)
+   #:+restart-backoff-cap-ms+
+   #:restart-backoff-ms
+   #:restart-budget-exhausted?
+   #:heartbeat-stalled?
+   #:supervisor-tick-ms
+   #:supervision-step
+   ;; Worker supervision: the supervisor (supervisor.lisp), shell code
+   #:worker-initial-report-failed
+   #:worker-initial-report-failed-worker
+   #:worker-declaration
+   #:make-worker-declaration
+   #:worker-declaration-name
+   #:worker-declaration-critical?
+   #:worker-declaration-stall-threshold-ms
+   #:worker-declaration-function
+   #:worker-context
+   #:worker-context-name
+   #:worker-context-generation
+   #:worker-cancelled?
+   #:worker-report!
+   #:worker-heartbeat!
+   #:worker-progress!
+   #:worker-observation
+   #:worker-observation-name
+   #:worker-observation-critical?
+   #:worker-observation-state
+   #:worker-observation-generation
+   #:worker-observation-restarts
+   #:worker-observation-reason
+   #:worker-observation-thread-alive?
+   #:worker-observation-heartbeat-age-ms
+   #:worker-observation-progress-age-ms
+   #:supervisor
+   #:supervisor?
+   #:make-supervisor
+   #:start-supervisor!
+   #:supervisor-tick!
+   #:drain-supervisor!
+   #:stop-supervisor!
+   #:supervisor-observations
+   #:supervisor-health))

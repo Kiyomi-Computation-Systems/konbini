@@ -9,7 +9,11 @@ released, so no two tests may share a path.")
                 #:make-handle-ledger #:ledger-held-kinds #:release-handles!
                 #:health-ready? #:health-reasons
                 #:preflight-service! #:start-service! #:service-health
-                #:drain-service! #:stop-service!)
+                #:drain-service! #:stop-service!
+                #:worker-initial-report-failed
+                #:worker-observation-name #:worker-observation-critical?
+                #:worker-observation-state #:worker-observation-generation
+                #:worker-observation-thread-alive?)
   (:import-from #:konbini.lib.sqlite
                 #:acquire-database-lock! #:migrate-database! #:make-registry
                 #:open-connection! #:close-connection! #:execute!
@@ -21,6 +25,8 @@ released, so no two tests may share a path.")
                 #:spine-store-declarations #:spine-store-name
                 #:spine-store-process-generation
                 #:add-note! #:count-notes
+                #:spine-store-worker-observations #:spine-store-worker-seen-count
+                #:release-stuck-worker!
                 #:spine-store-fault #:spine-store-fault-step
                 #:spine-store-not-started #:spine-store-draining
                 #:spine-store-history-not-current

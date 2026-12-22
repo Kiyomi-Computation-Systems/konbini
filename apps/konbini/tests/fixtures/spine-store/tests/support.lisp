@@ -37,7 +37,9 @@ afterwards."
     path))
 
 (defun slice-for (path &key (name "spine-store") (pool-size 2) (checkout-timeout-ms 500)
-                         (readiness-timeout-ms 500) (fail-step "none") (hold-start-ms 0))
+                         (readiness-timeout-ms 500) (fail-step "none") (hold-start-ms 0)
+                         (worker-fault "none") (worker-fault-generations 0)
+                         (worker-critical :true) (worker-fault-armed :true))
   "The slice of NAME for the database at PATH, as CONFIG-SLICE returns it."
   (flet ((key (suffix) (concatenate 'string name suffix)))
     (list (cons (key ".database.checkout-timeout-ms") checkout-timeout-ms)
@@ -45,7 +47,11 @@ afterwards."
           (cons (key ".database.pool-size") pool-size)
           (cons (key ".database.readiness-timeout-ms") readiness-timeout-ms)
           (cons (key ".test.fail-step") fail-step)
-          (cons (key ".test.hold-start-ms") hold-start-ms))))
+          (cons (key ".test.hold-start-ms") hold-start-ms)
+          (cons (key ".test.worker-critical") worker-critical)
+          (cons (key ".test.worker-fault") worker-fault)
+          (cons (key ".test.worker-fault-armed") worker-fault-armed)
+          (cons (key ".test.worker-fault-generations") worker-fault-generations))))
 
 (defun store-at (path &rest options &key (name "spine-store") &allow-other-keys)
   "A store of NAME on PATH; OPTIONS are those of SLICE-FOR."
@@ -103,3 +109,11 @@ file; SQLite then leaves an empty -wal and a -shm when it closes."
              (zerop (with-open-file (stream (sb-ext:parse-native-namestring wal)
                                             :element-type '(unsigned-byte 8))
                       (file-length stream)))))))
+
+(defun settle! (store)
+  "Drain and stop STORE so its worker ends, as the coordinator does before it
+releases the handles. A fault the test asked for at either step is passed
+over: the store stops its worker before it signals one."
+  (handler-case (drain-service! store) (spine-store-fault () nil))
+  (handler-case (stop-service! store (open-context)) (spine-store-fault () nil))
+  (values))

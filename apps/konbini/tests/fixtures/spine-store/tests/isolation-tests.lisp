@@ -19,12 +19,14 @@
       (add-note! a "only in a")
       (is = 1 (count-notes a))
       (is = 0 (count-notes b))
+      (settle! a)
       (release-handles! ledger-a)
       (is eq nil (spine-store-pool a))
       (true (spine-store-pool b))
       (true (health-ready? (service-health b)))
       (add-note! b "still works")
       (is = 1 (count-notes b))
+      (settle! b)
       (release-handles! ledger-b))))
 
 (define-test a-saturated-pool-is-reported-promptly
@@ -52,4 +54,5 @@
           (sb-thread:signal-semaphore leave)
           (true (join-or-fail holder))))
       (true (health-ready? (service-health store)))
+      (settle! store)
       (release-handles! ledger))))

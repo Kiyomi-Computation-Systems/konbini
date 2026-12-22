@@ -218,3 +218,115 @@ and PAIRS, (KEY . TEXT), set besides."
            (final-report-failures (application-final-report application)))
        (is equal '() (application-services application))
        (is = 1 (application-exit-status application))))))
+
+;;;; The store's real worker through the real coordinator (Phase 1 plan,
+;;;; WP9). These rest on real time: the supervisor ticks by itself.
+
+(defun spine-konbini-threads ()
+  "The number of live threads the supervisors and workers of this image own."
+  (count-if (lambda (thread) (search "konbini" (sb-thread:thread-name thread)))
+            (sb-thread:list-all-threads)))
+
+(define-test spine-a-worker-that-exhausts-its-budget-shuts-the-application-down
+  ;; ADR 0007, APP-10: a readiness-critical worker's terminal condition in
+  ;; :running begins a coordinated shutdown and the exit status is nonzero.
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "app.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application path
+                                             '("spine-store.test.worker-fault" . "exit")
+                                             '("spine-store.test.worker-fault-armed" . "false")
+                                             '("application.worker.restart-max" . "1"))))
+         (is eq :running (start-application! application))
+         (konbini.service.spine-store:arm-worker-fault!
+          (spine-service application "spine-store"))
+         ;; One restart after a backoff of one to two seconds, then the
+         ;; second failure is terminal.
+         (true (fk-wait-until (lambda () (eq :draining (application-state application))))
+               "the terminal condition did not begin the shutdown")
+         (is eq :stopped (stop-application! application))
+         (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-11" "APP-14")
+             (application-rows application))
+         (is equal '(("spine-store" . "worker_restart_budget_exhausted"))
+             (final-report-failures (application-final-report application)))
+         (true (final-report-complete? (application-final-report application)))
+         (is = 1 (application-exit-status application))
+         (false (konbini.service.spine-store:spine-store-pool
+                 (spine-service application "spine-store"))))))))
+
+(define-test spine-a-critical-worker-failing-before-its-report-fails-the-start
+  ;; SVC-06: the initial report is a failure, so the start fails.
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "app.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application
+                           path '("spine-store.test.worker-fault" . "error-before-report")))
+             (threads (spine-konbini-threads)))
+         (is eq :stopped (start-application! application))
+         ;; No supervisor or worker thread outlives the stopped application.
+         (true (fk-wait-until (lambda () (= threads (spine-konbini-threads))))
+               "a thread outlived the failed start")
+         (false (member "APP-04" (application-rows application) :test #'string=))
+         (is equal '(("spine-store" . "start_failed"))
+             (final-report-failures (application-final-report application)))
+         (true (final-report-complete? (application-final-report application)))
+         (is = 1 (application-exit-status application)))))))
+
+(define-test spine-a-noncritical-worker-failure-leaves-the-application-running
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "app.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application
+                           path '("spine-store.test.worker-fault" . "error-before-report")
+                           '("spine-store.test.worker-critical" . "false")
+                           '("application.worker.restart-max" . "1"))))
+         (is eq :running (start-application! application))
+         (true (fk-wait-until
+                (lambda ()
+                  (eq :terminal
+                      (konbini.lib.lifecycle:worker-observation-state
+                       (first (konbini.service.spine-store:spine-store-worker-observations
+                               (spine-service application "spine-store")))))))
+               "the noncritical worker did not reach its terminal condition")
+         (is eq :running (application-state application))
+         (is eq :stopped (stop-application! application))
+         (is equal '() (final-report-failures (application-final-report application)))
+         (is = 0 (application-exit-status application)))))))
+
+(define-test spine-a-worker-that-outlives-the-stop-keeps-its-handle-and-fails-the-exit
+  ;; SVC-16: the stop waits to the deadline, interrupts nothing, and the
+  ;; exit status is nonzero.
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "app.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application
+                           path '("spine-store.test.worker-fault" . "stall-ignoring-cancel")
+                           '("application.shutdown.request-drain-ms" . "0")
+                           '("application.shutdown.grace-ms" . "1000"))))
+         (is eq :running (start-application! application))
+         (let ((store (spine-service application "spine-store")))
+           (unwind-protect
+                (progn
+                  (is eq :stopped (stop-application! application))
+                  (true (member '("application" . "shutdown_deadline_exceeded")
+                                (final-report-failures (application-final-report application))
+                                :test #'equal))
+                  (false (final-report-complete? (application-final-report application)))
+                  ;; The stop waited for the worker to the shutdown deadline,
+                  ;; so nothing of the store was released (MD-LIF-33).
+                  (true (member :worker
+                                (cdr (assoc "spine-store"
+                                            (final-report-unreleased
+                                             (application-final-report application))
+                                            :test #'string=))))
+                  (is = 1 (application-exit-status application)))
+             (konbini.service.spine-store:release-stuck-worker! store))
+           (true (fk-wait-until
+                  (lambda ()
+                    (notany #'konbini.lib.lifecycle:worker-observation-thread-alive?
+                            (konbini.service.spine-store:spine-store-worker-observations
+                             store)))))))))))

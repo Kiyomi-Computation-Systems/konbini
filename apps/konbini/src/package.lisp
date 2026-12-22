@@ -33,12 +33,15 @@ the commands.")
    #:profile-invalid #:profile-invalid-reason #:profile-invalid-service
    #:activation-invalid #:activation-invalid-reason #:activation-invalid-name
    #:application-not-stopped #:application-not-stopped-state
+   #:worker-report-invalid #:worker-report-invalid-reason
+   #:worker-report-invalid-service #:worker-report-invalid-event
    ;; The profile value
    #:service-spec #:make-service-spec #:service-spec-id #:service-spec-name
    #:service-spec-required? #:service-spec-default-enabled?
    #:service-spec-constructor #:service-spec-route-provider
    #:service-spec-database? #:service-spec-depends-on
    #:service-spec-declarations #:service-spec-rules
+   #:service-spec-stall-thresholds-seconds
    #:profile #:make-profile #:profile-id #:profile-services #:profile-service
    #:profile-configured-services #:assemble-profile-configuration
    ;; The activation plan
@@ -59,6 +62,7 @@ the commands.")
    #:application-exit-status
    ;; The coordinator
    #:request-stop! #:start-application! #:stop-application!
+   #:report-worker-event!
    ;; The command line and the toplevel of the executable
    #:build-facts #:build-facts? #:make-build-facts
    #:build-facts-version #:build-facts-profile

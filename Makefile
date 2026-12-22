@@ -53,7 +53,7 @@ export SYSTEM NAME PROFILE
 # on each other's half-written files.
 .NOTPARALLEL:
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-worker-storage lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -128,6 +128,9 @@ check-executable: ## Build the spine executable and run the process tests agains
 	@PROFILE=spine $(MAKE) --no-print-directory build
 	@MAKE="$(MAKE)" SEALED="$(SEALED)" sh scripts/tests/executable-test.sh build/konbini-spine
 
+check-worker-storage: ## Prove a storage condition in a worker thread ends the process, nonzero and with no prompt
+	@SEALED="$(SEALED)" sh scripts/tests/worker-storage-test.sh
+
 lint: check-help ## Fail on a keyword loop, a Makefile target without help, or a finding of the model and traceability lint
 	@sh scripts/tests/model-lint-test.sh
 	@$(LISP) --load scripts/lint.lisp </dev/null
@@ -147,7 +150,7 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 check-test-fails: ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable ## Run every gate required before a commit
+check: lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 check-guix: ## Test scripts/guix-env on the host, then run the checks inside the container

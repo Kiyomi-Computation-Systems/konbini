@@ -14,10 +14,12 @@
     ("APP-03" . :preflight-completes) ("APP-04" . :startup-completes)
     ("APP-05" . :failure) ("APP-06" . :startup-deadline-passes)
     ("APP-07" . :cleanup-begins) ("APP-08" . :signal-or-stop)
-    ("APP-09" . :signal-or-stop) ("APP-11" . :requests-drained)
+    ("APP-09" . :signal-or-stop) ("APP-10" . :worker-terminal-condition)
+    ("APP-11" . :requests-drained)
     ("APP-12" . :failure) ("APP-13" . :signal-or-stop)
     ("APP-14" . :resources-released) ("APP-15" . :shutdown-deadline-passes)
-    ("APP-16" . :signal-or-stop))
+    ("APP-16" . :signal-or-stop) ("APP-17" . :worker-terminal-condition)
+    ("APP-18" . :worker-terminal-condition) ("APP-19" . :worker-terminal-condition))
   "The event of each application row the coordinator can apply.")
 
 (defparameter +hx-service-events+
@@ -25,6 +27,7 @@
     ("SVC-03" . :preflight-passes) ("SVC-04" . :start-service)
     ("SVC-05" . :start-completes) ("SVC-06" . :step-error)
     ("SVC-07" . :deadline-or-shutdown-request) ("SVC-08" . :readiness-check-failure)
+    ("SVC-18" . :worker-failure) ("SVC-19" . :worker-failure)
     ("SVC-09" . :drain-service) ("SVC-10" . :drain-service)
     ("SVC-11" . :stop-service) ("SVC-12" . :stop-service)
     ("SVC-14" . :release-error) ("SVC-15" . :resources-released)
@@ -62,10 +65,11 @@ when the table answers another row somewhere."
 (defparameter +hx-operations+ '(:lock :construct :preflight :start :health))
 
 (defun gen-history-case ()
-  "A tuple of nineteen draws: the service count, five ranking keys, the pair
+  "A tuple of twenty-two draws: the service count, five ranking keys, the pair
 mask of the dependencies, five handle counts, the startup injection (kind,
-service, operation), the teardown injection (kind, service, handle) and the
-second stop."
+service, operation), the teardown injection (kind, service, handle), the
+second stop and the worker injection (kind, reporting service, service it
+reports for)."
   (apply #'gen-tuple
          (gen-integer 0 4)
          (append (make-list 5 :initial-element (gen-integer 0 9))
@@ -73,7 +77,8 @@ second stop."
                  (make-list 5 :initial-element (gen-integer 0 3))
                  (list (gen-integer 0 9) (gen-integer 0 4) (gen-integer 0 4)
                        (gen-integer 0 4) (gen-integer 0 4) (gen-integer 0 2)
-                       (gen-integer 0 1)))))
+                       (gen-integer 0 1)
+                       (gen-integer 0 7) (gen-integer 0 4) (gen-integer 0 4)))))
 
 (defstruct (hx-case (:copier nil))
   "A decoded case."
@@ -88,7 +93,10 @@ second stop."
   teardown-kind
   teardown-service
   teardown-handle
-  second-stop?)
+  second-stop?
+  worker-kind
+  worker-service
+  worker-target)
 
 (defun hx-name (index)
   "The name of the generated service INDEX."
@@ -122,7 +130,8 @@ bit set in MASK, the one of higher rank depends on the other, so no cycle."
 (defun hx-decode (items)
   "The HX-CASE of the draws ITEMS."
   (destructuring-bind (count-draw k0 k1 k2 k3 k4 mask h0 h1 h2 h3 h4 kind service operation
-                       teardown-kind teardown-service teardown-handle second)
+                       teardown-kind teardown-service teardown-handle second
+                       worker-kind worker-service worker-target)
       items
     (let* ((count (1+ (mod count-draw 5)))
            (kind (mod kind 10))
@@ -140,7 +149,37 @@ bit set in MASK, the one of higher rank depends on the other, so no cycle."
                     :teardown-kind (mod teardown-kind 5)
                     :teardown-service (mod teardown-service count)
                     :teardown-handle teardown-handle
-                    :second-stop? (= 1 (mod second 2))))))
+                    :second-stop? (= 1 (mod second 2))
+                    :worker-kind (mod worker-kind 8)
+                    :worker-service (mod worker-service count)
+                    :worker-target (mod worker-target count)))))
+
+(defun hx-worker-point (case)
+  "Where CASE has a critical worker report a terminal condition, or NIL. It
+is injected only into a run with no startup injection:
+
+- :PREFLIGHT, in a service's preflight: no worker can exist, so the report
+  is refused and changes nothing;
+- :START and :HEALTH, in a service's start and in its health report: APP-17;
+- :RUNNING, between :RUNNING and the stop: APP-10;
+- :DRAIN and :STOP, in a service's drain and stop: APP-18 (no :STOP when
+  the teardown injection is :DEADLINE-BITES: that stop may not be reached);
+- :STOPPED, after the stop: APP-19."
+  (and (eq :none (hx-case-startup-category case))
+       (ecase (hx-case-worker-kind case)
+         (0 nil)
+         (1 :preflight)
+         (2 :start)
+         (3 :health)
+         (4 :running)
+         (5 :drain)
+         ;; a stop is not reached once the shutdown deadline has passed
+         (6 (and (not (eq :deadline-bites (hx-teardown-category case))) :stop))
+         (7 :stopped))))
+
+(defun hx-worker-target-name (case)
+  "The name of the service whose worker reports in CASE."
+  (hx-name (hx-case-worker-target case)))
 
 (defun hx-startup-action (case)
   "The script action of the startup injection of CASE."
@@ -195,8 +234,25 @@ profile order whose dependencies are all taken."
                               remaining)))
           (next (remove ready remaining :test #'string=) (cons ready taken))))))
 
+(defun hx-with-worker (case index script)
+  "SCRIPT, the script of the service INDEX of CASE, with the worker report
+added to the operation that the worker injection names, before what the
+operation already does."
+  (let ((point (hx-worker-point case)))
+    (if (and (member point '(:preflight :start :health :drain :stop))
+             (= index (hx-case-worker-service case)))
+        (list* point
+               (list :all (list :report (hx-worker-target-name case) :worker-terminal t)
+                     (getf script point :ok))
+               script)
+        script)))
+
 (defun hx-service-script (case index)
   "The script of the service INDEX of CASE."
+  (hx-with-worker case index (hx-base-service-script case index)))
+
+(defun hx-base-service-script (case index)
+  "The script of the service INDEX of CASE without the worker injection."
   (let* ((name (hx-name index))
          (handles (nth index (hx-case-handle-counts case)))
          (category (hx-teardown-category case))
@@ -237,7 +293,11 @@ profile order whose dependencies are all taken."
                                      (hx-case-names case) (hx-case-dependencies case))))
          (application (fk-application world profile)))
     (when (eq :running (start-application! application))
+      (when (eq :running (hx-worker-point case))
+        (fk-report! world (hx-worker-target-name case) :worker-terminal "w" t))
       (stop-application! application))
+    (when (eq :stopped (hx-worker-point case))
+      (fk-report! world (hx-worker-target-name case) :worker-terminal "w" t))
     (when (hx-case-second-stop? case)
       (stop-application! application))
     (values world application)))
@@ -249,7 +309,52 @@ profile order whose dependencies are all taken."
   (ecase (hx-case-startup-category case)
     ((:stop-checked :stop-silent) 0)
     ((:error :deadline-checked :deadline-silent :lock-held) 1)
-    (:none (if (eq :none (hx-teardown-category case)) 0 1))))
+    (:none (if (and (eq :none (hx-teardown-category case))
+                    (not (member (hx-worker-point case) '(:start :health :running :drain :stop))))
+               0
+               1))))
+
+(defun hx-worker-ok? (case world rows failures)
+  "True when the worker injection of CASE did what the injection alone says
+to the rows, the failures and the report errors."
+  (let ((point (hx-worker-point case))
+        (errors (fk-world-report-errors world))
+        (own (cons (hx-worker-target-name case) "worker_restart_budget_exhausted"))
+        (terminal '("APP-10" "APP-17" "APP-18" "APP-19")))
+    (flet ((once? (row) (= 1 (count row rows :test #'string=)))
+           (none? (row) (zerop (count row rows :test #'string=)))
+           (followed-by? (row next)
+             (let ((position (position row rows :test #'string=)))
+               (and position (equal next (nth (1+ position) rows))))))
+      (and
+       (eq (and point t) (plusp (fk-world-report-calls world)))
+       (if (eq point :preflight)
+           (and (= 1 (length errors))
+                (typep (first errors) 'invalid-lifecycle-transition))
+           (null errors))
+       (every #'none? (if point
+                          (set-difference terminal
+                                          (list (ecase point
+                                                  ((:preflight) "APP-00")
+                                                  ((:start :health) "APP-17")
+                                                  (:running "APP-10")
+                                                  ((:drain :stop) "APP-18")
+                                                  (:stopped "APP-19")))
+                                          :test #'string=)
+                          terminal))
+       (if (member point '(:start :health :running :drain :stop))
+           (= 1 (count own failures :test #'equal))
+           (null (member own failures :test #'equal)))
+       (ecase point
+         ((nil :preflight) t)
+         ((:start :health) (and (once? "APP-17") (followed-by? "APP-17" "APP-07")
+                                (none? "APP-04") (none? "APP-09") (none? "APP-08")))
+         (:running (and (once? "APP-10") (none? "APP-09")
+                        (followed-by? "APP-04" "APP-10") (followed-by? "APP-10" "APP-11")))
+         ((:drain :stop) (and (once? "APP-18") (once? "APP-09") (once? "APP-11")
+                              (< (position "APP-11" rows :test #'string=)
+                                 (position "APP-18" rows :test #'string=))))
+         (:stopped (once? "APP-19")))))))
 
 (defun hx-handles-ok? (world report)
   "Every handle ran once, but those the report says are unreleased, which
@@ -317,7 +422,8 @@ ran never."
   "A line of words for CASE: the services and their dependencies, the startup
 injection and where it lands, and the teardown injection."
   (format nil "~D service~:P ~{~A~^, ~} (start order ~{~A~^ ~}); startup injection ~(~A~) ~
-at ~A of ~A (kind ~D); teardown injection ~(~A~) at ~A (handle ~D); ~:[one stop~;a second stop~]"
+at ~A of ~A (kind ~D); teardown injection ~(~A~) at ~A (handle ~D); ~:[one stop~;a second stop~]; ~
+worker injection ~(~A~) of ~A for ~A"
           (hx-case-count case)
           (mapcar (lambda (name dependencies)
                     (format nil "~A~@[ after ~{~A~^ ~}~]" name dependencies))
@@ -330,7 +436,17 @@ at ~A of ~A (kind ~D); teardown injection ~(~A~) at ~A (handle ~D); ~:[one stop~
           (hx-teardown-category case)
           (hx-name (hx-case-teardown-service case))
           (hx-case-teardown-handle case)
-          (hx-case-second-stop? case)))
+          (hx-case-second-stop? case)
+          (hx-worker-point case)
+          (hx-name (hx-case-worker-service case))
+          (hx-worker-target-name case)))
+
+(defun hx-worker-tally-key (point)
+  "The key under which the cases with the worker injection POINT are counted."
+  (ecase point
+    (:preflight :worker-preflight) (:start :worker-start) (:health :worker-health)
+    (:running :worker-running) (:drain :worker-drain) (:stop :worker-stop)
+    (:stopped :worker-stopped)))
 
 (defun hx-check (case tallies)
   "True when everything about the run of CASE holds. TALLIES is a hash table
@@ -345,8 +461,11 @@ that counts the categories seen."
              (list
               (cons :state (eq :stopped (application-state application)))
               (cons :handles (hx-handles-ok? world report))
-              (cons :complete (eq (not (eq teardown :deadline-bites))
-                                  (and (final-report-complete? report) t)))
+              ;; a startup that APP-17 ends early leaves later services with
+              ;; no handle for the injection to act on
+              (cons :complete (or (eq :start (hx-worker-point case))
+                                  (eq (not (eq teardown :deadline-bites))
+                                      (and (final-report-complete? report) t))))
               (cons :exit (and (= expected-exit (application-exit-status application))
                                (= expected-exit (exit-status rows))))
               (cons :key-row
@@ -354,13 +473,17 @@ that counts the categories seen."
                               ((:stop-checked :stop-silent) "APP-08")
                               ((:deadline-checked :deadline-silent) "APP-06")
                               ((:error :lock-held) "APP-05")
-                              (:none "APP-09"))
+                              (:none (case (hx-worker-point case)
+                                       ((:start :health) "APP-17")
+                                       (:running "APP-10")
+                                       (t "APP-09"))))
                             rows :test #'string=))
               (cons :aborts
                     (eq (and (member category '(:stop-checked)) t)
                         (and (final-report-aborts report) t)))
               (cons :failures
                     (eq (zerop expected-exit) (null (final-report-failures report))))
+              (cons :worker (hx-worker-ok? case world rows (final-report-failures report)))
               (cons :application-rows (eq :stopped (hx-replay-application rows)))
               (cons :service-rows
                     (every (lambda (entry)
@@ -368,6 +491,8 @@ that counts the categories seen."
                            (application-services application)))
               (cons :order (hx-order-ok? case application (fk-events world))))))
       (incf (gethash (if (eq category :none) teardown category) tallies 0))
+      (when (hx-worker-point case)
+        (incf (gethash (hx-worker-tally-key (hx-worker-point case)) tallies 0)))
       (let ((failed (find nil checks :key #'cdr)))
         (when failed
           (error "history check ~(~A~) failed for category ~(~A~), rows ~S~%  case: ~A"
@@ -381,7 +506,7 @@ that counts the categories seen."
          "every history reaches :stopped, releases each handle once and exits as the tables say"
          (gen-history-case)
          (lambda (items) (hx-check (hx-decode items) tallies))
-         :cases 600)
+         :cases 1500)
       (when failure
         (format *error-output* "~&  decoded shrunk case: ~A~%"
                 (hx-describe (hx-decode (konbini.lib.test-support:property-failure-shrunk
@@ -389,6 +514,8 @@ that counts the categories seen."
       (true passed? "the property failed"))
     (dolist (category '(:none :error :stop-silent :stop-checked :deadline-checked
                         :deadline-silent :lock-held :drain-error :stop-error
-                        :release-error :deadline-bites))
+                        :release-error :deadline-bites :worker-preflight :worker-start
+                        :worker-health :worker-running :worker-drain :worker-stop
+                        :worker-stopped))
       (true (>= (gethash category tallies 0) 10)
             "only ~D cases of ~(~A~)" (gethash category tallies 0) category))))

@@ -17,7 +17,11 @@
   service was not stopped though no handle is left.
 - FAILURES: a list of (COMPONENT . REASON) pairs in the order they were
   recorded. COMPONENT is \"application\" or a service name; REASON is one of
-  the safe reason strings listed at START-APPLICATION!.
+  the safe reason strings listed at START-APPLICATION!, among them
+  \"worker_restart_budget_exhausted\", recorded against the service whose
+  critical worker reported a terminal condition (APP-10, APP-17, APP-18). A
+  terminal condition reported after :STOPPED (APP-19) is not recorded: the
+  report is final and does not change.
 - ABORTS: the names of the services whose preflight or start the shutdown
   request aborted (SVC-07, startup_aborted), in the order recorded. An abort
   is not a failure and is never in FAILURES.
@@ -37,6 +41,9 @@ names, reason strings and kind keywords: no path, no value, no condition."
 constructed, with its lifecycle state. Use the exported readers; the slots
 change only inside the coordinator."
   (spec nil :read-only t)
+  ;; The application's record mutex: state and rows are written by the
+  ;; coordinator's thread and by threads that report worker events.
+  (record-mutex nil :read-only t)
   (service nil)
   (ledger nil :read-only t)
   (state :new :type keyword)
@@ -54,7 +61,8 @@ change only inside the coordinator."
 fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
 \"SVC-05\")."
   (check-type entry service-runtime)
-  (reverse (service-runtime-applied-rows entry)))
+  (sb-thread:with-mutex ((service-runtime-record-mutex entry))
+    (reverse (service-runtime-applied-rows entry))))
 
 (defstruct (application-runtime (:constructor %make-application-runtime) (:copier nil)
                                 (:predicate application-runtime?))
@@ -67,6 +75,14 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   (mutex (sb-thread:make-mutex :name "application lifecycle") :read-only t)
   (record-mutex (sb-thread:make-mutex :name "application record") :read-only t)
   (stop-requested? nil)
+  ;; A readiness-critical worker reported a terminal condition while the
+  ;; application was :STARTING; the starting thread applies APP-17 when it
+  ;; next looks. Changed only under RECORD-MUTEX.
+  (worker-terminal? nil)
+  ;; APP-10 left the application :DRAINING and no STOP-APPLICATION! has taken
+  ;; the shutdown over yet. Changed only under RECORD-MUTEX.
+  (worker-shutdown-pending? nil)
+  (jitter nil :read-only t)
   (state :new :type keyword)
   (plan nil)
   (generation nil)
@@ -86,8 +102,23 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   "Monotonic milliseconds: the default clock of an application."
   (floor (* 1000 (get-internal-real-time)) internal-time-units-per-second))
 
+(defun %four-octets? (object)
+  "True when OBJECT is a vector of exactly four octets of any element type."
+  (and (vectorp object)
+       (= 4 (length object))
+       (every (lambda (element) (typep element '(unsigned-byte 8))) object)))
+
+(defun %default-jitter (random-octets)
+  "A jitter function over RANDOM-OCTETS: four octets as a big-endian integer
+over 2^32, so a real number from 0 up to but not including 1."
+  (lambda ()
+    (let ((octets (funcall random-octets 4)))
+      (check-type octets (satisfies %four-octets?))
+      (/ (reduce (lambda (sum octet) (+ (* 256 sum) octet)) octets :initial-value 0)
+         (expt 2 32)))))
+
 (defun make-application (profile configuration &key (clock #'monotonic-ms) random-octets
-                                                 lock-function)
+                                                 lock-function jitter)
   "A fresh APPLICATION-RUNTIME in :NEW for PROFILE and CONFIGURATION, an
 EFFECTIVE-CONFIG assembled for that profile. It has no side effect: nothing
 is read, opened, locked or constructed, and no random octet is drawn.
@@ -100,6 +131,11 @@ is read, opened, locked or constructed, and no random octet is drawn.
   database lock without waiting and returns it, or signals
   KONBINI.LIB.SQLITE:DATABASE-LOCK-HELD or another ERROR; the default is
   KONBINI.LIB.SQLITE:ACQUIRE-DATABASE-LOCK!.
+- JITTER: a function of no arguments returning a real number from 0 up to
+  but not including 1; every service constructor receives it (see
+  MAKE-SERVICE-SPEC). The default draws four octets from RANDOM-OCTETS, as a
+  big-endian integer, and divides by 2^32; it draws nothing until it is
+  called.
 
 TYPE-ERROR for an argument of another type."
   (check-type profile profile)
@@ -107,10 +143,12 @@ TYPE-ERROR for an argument of another type."
   (check-type clock function)
   (check-type random-octets (or null function))
   (check-type lock-function (or null function))
+  (check-type jitter (or null function))
   (%make-application-runtime
    :profile profile :configuration configuration :clock clock
    :random-octets (or random-octets #'konbini.lib.random:random-octets)
-   :lock-function (or lock-function #'konbini.lib.sqlite:acquire-database-lock!)))
+   :lock-function (or lock-function #'konbini.lib.sqlite:acquire-database-lock!)
+   :jitter (or jitter (%default-jitter (or random-octets #'konbini.lib.random:random-octets)))))
 
 (defun application-state (application)
   "The lifecycle state of APPLICATION. Safe to call from any thread."
