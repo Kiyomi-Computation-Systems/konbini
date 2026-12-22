@@ -1,0 +1,356 @@
+#+title: Proposal: Retain Shimbun Articles in Place, Without an Archive Copy
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-21
+#+startup: overview
+
+* Status
+
+Draft for discussion. Not accepted and not binding. It changes no record.
+The state models, the verification plan and the accepted decision records
+are frozen against review-and-fix rounds, and change only when a spike
+result or a decision requires it. This proposal asks for a decision.
+
+Revised on 2026-12-21 after an adversarial review by two independent
+readers. The review left the central claim standing and found the first
+draft wrong or incomplete elsewhere. The changes:
+
+- Proposal A no longer deletes an unstarred article at once. Every eligible
+  article is retained in place and expires as it does today. The first
+  draft's form lost article identity for regularly edited entries, left
+  marker removal undefined, and deleted imported archive articles at the
+  first run. It is kept below as a variant that is not recommended.
+- Proposal A keeps a retention work row per article and run, without a
+  lease. The first draft removed the rows and with them the run's fixed
+  selection and its handling of an article that keeps failing.
+- Proposal B says that ADR 0006 already rejected the alternative, and cites
+  ADR 0014's statement of scale.
+- Proposal C's argument was wrong and is corrected. Its recommendation is
+  unchanged.
+- The observation about the model's revision rate is withdrawn.
+- The timing recommendation, the state counts, the list of records to
+  amend and the statement of scope are corrected.
+
+* Problem
+
+Shimbun subscribes accounts to RSS feeds. Its state model
+(=.plans/characterization/shimbun-feed-state-model.org=) has eight
+cooperating machines with 35 states between them, by the model's own count.
+The question is whether that is more than the job needs.
+
+The answer here is narrow. One step, the archive copy and its verification,
+costs more than it returns and can be removed without changing what any
+subject sees. Two other candidates, shared sources and the lease rules,
+should stay. The rest was not examined closely enough to judge (see "What
+was and was not examined").
+
+* Evidence
+
+One finding rests on a run. Spike 5 showed that the retention lease rule as
+written was too short: a lease at the floor was charged while every tick
+stayed under 60 seconds (=failure-ledger.org=, MD-SHB-13). The rule was
+amended. It is the rule that proposal A removes.
+
+Everything else comes from reading the records. No run showed it.
+
+Read in full by the author: ADR 0006 and the archive-retention contract.
+Read in part: the state model, ADR 0017, ADR 0007, ADR 0018, ADR 0014, the
+data import map and the import-ownership decision register. The two
+reviewers read further and are the source of the statements marked
+"reported by review" below; the author checked the citations that the
+recommendations rest on and not every line reference.
+
+* What was and was not examined
+
+| Machine | States | Examined | Result |
+|---------+--------+----------+--------|
+| Subscription | 3 | Whole section | Nothing to remove |
+| Source | 3 | Sketch and matrix | Nothing found; transition table not read in full |
+| Source fetch work | 6 | Sketch, matrix, lease rules | See proposal C; not otherwise assessed |
+| Manual fetch operation | 5 | Sketch and matrix | Nothing found; its Shimbun-specific rules (joining shared work, cancellation per subject) not assessed |
+| Article | 4 | Sketch, matrix, selected rows | Proposal A removes one state |
+| Retention work | 8 | Sketch, matrix, selected rows | Proposal A removes four states |
+| Retention run | 4 | Sketch, matrix, table | Stays |
+| Subject deletion | 2 | Whole section | Nothing to remove; the fence is ADR 0012's |
+
+The source machine has three states by the model's count: =deactivated= is
+one state with two reasons.
+
+* Proposal A: retain in place
+
+** What the records say now
+
+An article older than =shimbun.retention.days= (default 90) is copied into
+an archive record, the copy is verified by digest, and then the active
+content and index are removed (ADR 0006, "Retention and archive
+ownership"). The three steps are checkpointed under a lease. The records
+give the reason: so that "no write transaction holds the database for a
+whole batch" (ADR 0006), because "one long transaction would hold the write
+lock against ingestion" (state model, "Retention-work machine"). The rule
+that an article never has neither form follows from having two forms.
+
+** Why the copy returns little
+
+1. The archive is in the same SQLite database as the active content (ADR
+   0006). The predecessor copied articles to separate archive database
+   files, where a copy could be lost on its own. A copy beside its original
+   in one database is protected by the same transaction as the original.
+2. Verification compares the copy with a digest of the content it was just
+   copied from, in that same database.
+3. The purge itself is already one short transaction for one article
+   (RT-05). The long-transaction concern is met by one transaction per
+   article; the copy and the check are not needed for it.
+
+The review confirmed a related fact, which matters for the variant below
+and not for this proposal: no request can reach a retained article that
+nobody starred. Its detail route is =404=, it is in no list, count or
+search, OPML carries no article content, and no administrator route names
+an article (ADR 0017). It also cannot gain a star.
+
+** The change
+
+A retention-eligible article becomes =retained= in one transaction, without
+a copy: its index entry is removed, it leaves the active lists, counts and
+search, and its content row stays where it is. Everything after that is
+unchanged:
+
+- a starred retained article is read through starred history;
+- an unstarred one expires after =shimbun.archive.expiry-days= and leaves a
+  marker (ART-07);
+- a changed reappearance reactivates it under the same identifier (ART-06);
+- markers, their removal rule (ART-11), =last-seen-at=,
+  =unreferenced-since=, orphan collection and detached articles keep their
+  rules.
+
+The transaction rechecks what RT-05 and RT-07 recheck today: the article is
+still retention-eligible, and the star condition is read inside it. An
+article that is no longer eligible is left active and its work is
+discarded. Nothing is pinned to a revision or digest, because no copy
+exists that could be older than the article.
+
+The retained row holds what the archive record holds for a detached
+article: the article ID, the former source ID, the identity inputs, the
+digest and, for a private source, the owner's subject ID (state model,
+"Source identity, health, and scheduling machine").
+
+** Work rows and failure
+
+The run's fixed selection is its work rows: "there is no snapshot table"
+(state model, "The selection of a run"). They also confine a failing
+article to itself, and ADR 0017 requires that a run with one such article
+"completes with =work_failed= 1". So the rows stay, in a smaller form:
+
+| State | Meaning |
+|-------+---------|
+| =pending= | Selected by this run; carries an attempt count and a =next-at= time |
+| =completed= | The article was retained |
+| =discarded= | The article was no longer eligible |
+| =failed= | The attempt count reached =shimbun.retention.max-attempts= |
+
+There is no lease. An attempt is one transaction, which commits or rolls
+back, so drain has nothing to release and nothing can expire.
+
+One rule replaces the lease's protection against an article that kills the
+process each time it is handled (ADR 0007 bounds free recoveries for that
+reason): the attempt count is raised and committed before the transaction
+is tried. Such an article then reaches the limit after
+=shimbun.retention.max-attempts= restarts. The cost is that a restart for
+any other reason charges one attempt to the one article in hand. This rule
+is a sketch. No run has shown it, and the amendment must settle it.
+
+** What goes and what stays
+
+Goes:
+
+- the article state =active+verified-archive= and ART-04;
+- the work states =leased=, =archive-written=, =archive-verified= and
+  =retry=, with the write, verification, expiry and drain rows (RT-03,
+  RT-04, RT-06, RT-08, RT-11, RT-16);
+- the retention lease, =shimbun.retention.lease-seconds= and its floor
+  rule, and =process-recoveries= on the article;
+- archive candidates, non-current archives, and the pinned revision and
+  digest.
+
+Stays: selection (RT-01), the retaining transaction (RT-05 with RT-02),
+discard (RT-07), failure and the attempt limit (RT-09, RT-10), deletion
+with the article (RT-12), housekeeping (RT-13), expiry and marker removal
+(RT-14, RT-15) and idempotency cleanup (RT-17). RT-17 must keep its ID:
+the Phase 1 model lint names it.
+
+The model goes from 35 states to 30. All of fetch work's lease rules, the
+process generation and supervisor recovery remain for fetch work.
+
+** What is lost
+
+- The archive record's own fields: format version, byte and count bounds,
+  verification time. The review found no later reader of them.
+- A digest check of old content at retention time.
+- Some counts of the public =RetentionRun= resource lose their meaning.
+  =archived= has none, and =purged=, =retried= and =discarded= need new
+  definitions (ADR 0017). This is a change to a published contract.
+
+Article identity, read state, the 30 days, the markers and the legacy
+import's target all keep their present behavior.
+
+** What must be checked before deciding
+
+- That the index entry of one article can be removed without rewriting its
+  content row. This is a schema question; the records leave the index
+  details to Phase 6. It may need a short spike.
+- The count-before-try rule above.
+
+** Records an acceptance would amend
+
+From the author's reading and the review's search. The line references the
+review gave were not all rechecked, so they are left out here.
+
+- ADR 0006 ("Retention and archive ownership", acceptance criteria) and
+  ADR 0017 (retention, =RetentionRun=, =RetentionStatus=, the retention
+  lease key).
+- ADR 0007 and ADR 0018, in each passage that names Shimbun retention work
+  as a holder of leases: the table of what a count is recorded on, the
+  recovery table, the definition of "holds no other lease", the consumer
+  tables, and the account of the four consumers the lease interface was
+  tested against. ADR 0009 (the lease rule and one acceptance criterion).
+- The state model, and =state-machine-verification.org=, which holds the
+  formal retention specification and is frozen too.
+- =state-machine-coverage.tsv= and =conformance-groups.tsv=. The Phase 1
+  lint compares them with the model, so they change in the same commit as
+  the model or =make check= fails.
+- The archive-retention contract and its fixture manifest; the listing,
+  reading-state, scheduler-lifecycle, feed-parsing and source-subscription
+  contracts, where they speak of a verified retained payload.
+- =FL-SHB-RET-01= and =FL-SHB-RET-02= in the failure ledger; the behavior
+  catalog entry SH-12; the retained invariant in
+  =phase-00-characterization.org=.
+- The import records: the archive rows of the data import map, the
+  reconciliation contract's archive payload digest, IMP-03 in the
+  decision register, and the rehearsal plan.
+- =konbini-rearchitecture-approach.org= (Phase 6, "one lease adapter for
+  fetch work and one for retention work"), =konbini-monolith.org=, and
+  =configuration-inventory.tsv=.
+
+** Variant, not recommended: delete an unstarred article at once
+
+The first draft deleted an unstarred article at retention age and left only
+the marker, on the ground that nobody can read it. That removes the
+=retained= state for unstarred articles and =unreferenced-since=. The
+review showed what it costs:
+
+- /Identity, every retention period./ Retention age runs from ingestion,
+  and an ordinary edit does not reset it. An unstarred entry that its
+  publisher edits each month is today retained at 90 days and reactivated
+  by the next edit with the same identifier and read state. Under the
+  variant it is deleted, and the next edit creates a new unread article.
+  This repeats every retention period. ADR 0006 and ADR 0017 promise the
+  same identifier on a changed reappearance.
+- /The marker period./ ART-11 removes a marker by
+  =shimbun.archive.expiry-days=. The key cannot be dropped, as the first
+  draft recommended, without a new period for markers.
+- /A direct step from active to marker./ It needs its own =last-seen-at=
+  rule, and its own rule for articles that must leave no marker.
+- /The legacy import./ The first run would delete every imported unstarred
+  archive article, which today last 30 days.
+
+* Proposal B: keep shared sources
+
+Recommended: no change.
+
+- =private= is the default; =shared= is a subject's choice (ADR 0006).
+- Orphan collection, the =collecting= state and detached starred articles
+  apply to private sources too: "A private source with its only
+  subscription removed follows the same path" (ADR 0006).
+  =leased-invalidated= fetch work comes from FW-05 in the state model and
+  arises whenever the last enabled subscription goes during a fetch,
+  shared or not.
+- ADR 0006 already rejected the alternative, "Duplicate every source and
+  article for each subject", because it "magnifies storage and retention
+  costs, and makes parser and scheduler correctness depend on per-subject
+  copies". Deduplication is one of that record's decision drivers, and
+  Phase 6's stated purpose is "multi-user subscriptions without
+  duplicating fetched content".
+- On scale, ADR 0014 says: "Konbini is a small self-hosted service for a
+  known set of people." No record gives a number.
+
+Removing =shared= would duplicate fetches, article rows, index entries and
+retention work for each subscribing account, and would reverse a rejected
+alternative. What it would remove was not worked out: certainly guards and
+tests (the second natural key, the visibility choice, the non-inference
+rule, the sharing manifest, the split between fenced and unfenced worker
+writes), and possibly more, since a subscription and its source would then
+be one to one. This proposal did not examine whether the two machines
+could merge.
+
+* Proposal C: leave the lease rules alone
+
+Recommended: no change.
+
+The first draft said that returning all leased work to pending at startup
+would cover a restart. That is wrong. ADR 0007 bounds free recoveries
+"because a work item can itself be the reason the process dies", and
+without a bound "such an item would be retried at once after every restart
+and would never reach its attempt limit". A feed that crashes the process
+would never be deactivated. The process generation and the count exist for
+that case, and the isolation of suspect work depends on the same count.
+
+The rules are ADR 0007's and the same for every service, and
+=konbini.lib.leases= implements them once.
+
+* Observation: the legacy archive import
+
+Recorded only. No decision is asked, and IMP-03 (accepted 2026-09-27: "An
+archive-only article becomes a retained-only target graph") is not
+reopened.
+
+The predecessor exempted starred articles from its purge, so its archive
+holds articles that were unstarred when they were archived. Imported as
+retained articles, no subject can read them. They are still useful: while
+a feed lists such an entry unchanged, the retained row, and later its
+marker, stops the entry from being ingested again as a new unread article.
+
+Two points for whoever plans the Phase 6 import, both reported by review
+and not rechecked:
+
+- no import record says what =unreferenced-since= and =last-seen-at= are
+  for an imported retained row, and expiry and marker removal read both;
+- the protection above works only if the imported entry key equals the key
+  the parser derives from the live feed.
+
+* Decisions to make
+
+1. /Retain in place (proposal A)./ Recommended: accept in principle, as
+   written above, with the two checks done before the amendment is
+   written. The saving is five states, one of Shimbun's two kinds of
+   leased work, and the copy and verification steps. Cost of declining:
+   those are built and tested as specified.
+2. /Delete unstarred articles at once (the variant)./ Recommended: no.
+3. /Shared sources (proposal B)./ Recommended: no change.
+4. /Lease rules (proposal C)./ Recommended: no change.
+5. /When to decide 1./ Recommended: before Phase 3 builds
+   =konbini.lib.leases=. ADR 0018 says the lease interface was tested
+   against four consumers, retention work among them, that Akaibu has no
+   checkpoint, and that Koseki's is the renewing one. So retention work
+   appears to be the only user of the checkpoint that does not renew; that
+   is an inference from those lines, not a statement in the record. The
+   interface is fixed against Akaibu in Phase 4. Deciding later is
+   possible: the library is then built as specified, and an acceptance
+   revises records and perhaps library surface that already exist.
+
+* What acceptance requires
+
+- An amendment to ADR 0006, or a record that supersedes its retention
+  section, with amended acceptance criteria, and the matching amendments
+  to ADR 0017, ADR 0007, ADR 0009 and ADR 0018.
+- The state model and =state-machine-verification.org= revised in the same
+  review, with the two verification tables in the same commit.
+- The archive-retention contract and its fixture manifest rewritten, with
+  a new first defect to replace =FL-SHB-RET-01=.
+
+* Out of scope
+
+- Any change to subscriptions, source health, fetch work, manual
+  operations, or subject deletion.
+- Any change to the lease rules of ADR 0007 or to the interface of
+  =konbini.lib.leases=. Acceptance of proposal A does edit the passages of
+  ADR 0007 and ADR 0018 that name retention work as a holder of leases.
+- IMP-03 and the legacy import policy.
+- The Front Pages proposal (=frontpages-service.org=).
