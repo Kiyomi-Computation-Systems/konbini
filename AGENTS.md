@@ -148,8 +148,8 @@ into the repository by `make ocicl`, and Lisp libraries come only from
   - Clack and Ningle: HTTP server interface and routing
   - Hunchentoot: the HTTP server behind Clack, built with
     `:hunchentoot-no-ssl` (the reverse proxy terminates TLS)
-  - Ironclad: HMAC-SHA-256 and `constant-time-equal` only. Do not use
-    its random generator or its Argon2
+  - Ironclad: SHA-256 digests, HMAC-SHA-256 and `constant-time-equal`
+    only. Do not use its random generator or its Argon2
   - CFFI: bindings to pinned native libraries (SQLite, `libargon2`)
   - Parachute: tests only
 - A library named in an accepted decision record is also approved (for

@@ -1,12 +1,12 @@
 #!/bin/sh
 # `make doctor`: verify the local tools before anything is built.
 #
-#   SBCL_VERSION=2.6.4 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
+#   SBCL_VERSION=2.6.4 SQLITE_VERSION=3.53.1 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
 #   sh scripts/doctor.sh sqlite-version-ok VERSION    (exit 0 or 1; for tests)
 #
 # It checks that SBCL is the pinned version, that ocicl is the pinned
 # release, that SBCL can load SQLite and libargon2 by the names CFFI asks
-# for, that SQLite is a release ADR 0005 accepts, and that every library in
+# for, that SQLite is the pinned release and one ADR 0005 accepts, and that every library in
 # ocicl.csv has been restored. Every check runs; each failure names its
 # check and what to do, and the exit status is non-zero if any failed.
 set -u
@@ -43,6 +43,7 @@ if [ "${1:-}" = sqlite-version-ok ]; then
 fi
 
 : "${SBCL_VERSION:?SBCL_VERSION unset: run through make doctor}"
+: "${SQLITE_VERSION:?SQLITE_VERSION unset: run through make doctor}"
 : "${OCICL_TAG:?OCICL_TAG unset: run through make doctor}"
 
 cd "$root" || exit 2
@@ -85,17 +86,19 @@ else
   bad "ocicl-version: no ocicl on PATH (in the container: make ocicl)"
 fi
 
-# 3. SQLite loads by a name cl-sqlite asks CFFI for, and is a release with
-# the WAL-reset fix. The version comes from the loaded library, not from
-# the sqlite3 executable.
+# 3. SQLite loads by a name cl-sqlite asks CFFI for, and is the pinned
+# release, which must itself have the WAL-reset fix. The version comes from
+# the loaded library, not from the sqlite3 executable.
 if library=$(load_library libsqlite3.so.0 libsqlite3.so); then
   version=$(DOCTOR_LIBRARY=$library sealed \
     --eval '(sb-alien:load-shared-object (posix-getenv "DOCTOR_LIBRARY"))' \
     --eval '(princ (sb-alien:alien-funcall (sb-alien:extern-alien "sqlite3_libversion" (function sb-alien:c-string))))')
-  if sqlite_version_ok "$version"; then
+  if ! sqlite_version_ok "$SQLITE_VERSION"; then
+    bad "sqlite: the pinned version '$SQLITE_VERSION' is not one ADR 0005 accepts (3.51.3 or newer, 3.50.7+ or 3.44.6+)"
+  elif [ "$version" = "$SQLITE_VERSION" ]; then
     ok "sqlite ($library, $version)"
   else
-    bad "sqlite: $library is version '${version:-unknown}'; ADR 0005 needs 3.51.3 or newer, 3.50.7+ or 3.44.6+"
+    bad "sqlite: $library is version '${version:-unknown}', pinned '$SQLITE_VERSION' (on a Guix host: scripts/guix-env make doctor)"
   fi
 else
   bad "sqlite: SBCL cannot load libsqlite3.so.0 or libsqlite3.so"

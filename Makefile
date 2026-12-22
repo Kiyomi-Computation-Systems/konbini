@@ -15,6 +15,14 @@ export SBCL
 # pins it in the container; `make doctor` fails if the two disagree.
 SBCL_VERSION := 2.6.4
 
+# The one SQLite release the project runs on (ADR 0005; the Phase 1 plan,
+# decision 9). channels.scm is what pins it in the container; CI and the
+# image build it with ci/install-sqlite.sh; `make doctor` fails if the
+# loaded library is another version. SQLITE_YEAR is the directory of
+# sqlite.org that holds the release's source.
+SQLITE_VERSION := 3.53.1
+SQLITE_YEAR    := 2026
+
 # The container's ocicl, pinned by tag AND commit. `make ocicl` refuses a tag
 # that has moved. Outside Guix, use your own ocicl of this version: nothing
 # else in this Makefile names .guix-env/.
@@ -70,7 +78,7 @@ check-help: ## Fail if a .PHONY target has no help text, or a target with help t
 	exit $$missing
 
 doctor: ## Verify the local tools: SBCL, ocicl, the native libraries and the restored dependencies
-	@SBCL_VERSION=$(SBCL_VERSION) OCICL_TAG=$(OCICL_TAG) sh scripts/doctor.sh
+	@SBCL_VERSION=$(SBCL_VERSION) SQLITE_VERSION=$(SQLITE_VERSION) OCICL_TAG=$(OCICL_TAG) sh scripts/doctor.sh
 
 ocicl: ## Build the pinned ocicl from source into .guix-env/bin
 	@set -eu; \

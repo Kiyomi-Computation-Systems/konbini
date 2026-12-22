@@ -2,9 +2,9 @@
 # architectures, each on a native runner. No job uses emulation.
 #
 # `make docker-smoke` joins when there is an application to build an image
-# of. `make doctor` is not run here: it requires the SQLite release of
-# ADR 0005, and the runner's is Ubuntu's. Nothing `make check` runs today
-# loads SQLite or libargon2.
+# of. SBCL and SQLite are the pinned releases, built from checksummed
+# source and cached (ADR 0015, ADR 0005): Ubuntu packages neither. libargon2
+# is Ubuntu's; `make doctor` checks only that it loads.
 name: CI
 
 # A push to a branch with an open pull request would otherwise run twice.
@@ -61,6 +61,9 @@ jobs:
     timeout-minutes: 45
     env:
       SBCL_PREFIX: ${{ github.workspace }}/.ci/sbcl
+      SQLITE_PREFIX: ${{ github.workspace }}/.ci/sqlite
+      # cl-sqlite asks for libsqlite3.so.0; this is where it is found.
+      LD_LIBRARY_PATH: ${{ github.workspace }}/.ci/sqlite/lib
       # Where `make ocicl` installs ocicl and its runtime, as
       # scripts/guix-env-enter sets them in the development container.
       OCICL_PREFIX: ${{ github.workspace }}/.guix-env/
@@ -83,6 +86,20 @@ jobs:
       - name: Build the pinned SBCL unless restored
         run: sh ci/install-sbcl.sh "$SBCL_PREFIX"
 
+      - name: Restore the pinned SQLite
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/sqlite
+          key: sqlite-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/install-sqlite.sh', 'ci/checksums.sha256', 'Makefile') }}
+          restore-keys: |
+            sqlite-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the pinned SQLite unless restored
+        run: sh ci/install-sqlite.sh "$SQLITE_PREFIX"
+
+      - name: Install libargon2
+        run: sudo apt-get install -y -qq --no-install-recommends libargon2-1
+
       - name: Put SBCL and ocicl on PATH
         run: |
           echo "$SBCL_PREFIX/bin" >> "$GITHUB_PATH"
@@ -99,6 +116,9 @@ jobs:
 
       - name: make deps
         run: make deps
+
+      - name: make doctor
+        run: make doctor
 
       - name: make check
         run: make check
