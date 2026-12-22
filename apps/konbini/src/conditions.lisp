@@ -40,3 +40,21 @@ disabled one).")
                      (application-not-stopped-state condition))))
   (:documentation "The final report or the exit status was asked of an
 application that has not reached :STOPPED."))
+
+(define-condition worker-report-invalid (error)
+  ((reason :initarg :reason :reader worker-report-invalid-reason
+           :documentation "One of :UNKNOWN-SERVICE (the application has no
+constructed service of that name) and :UNKNOWN-EVENT (the event is neither
+:WORKER-FAILURE nor :WORKER-TERMINAL).")
+   (service :initarg :service :reader worker-report-invalid-service
+            :documentation "The service name the report named.")
+   (event :initarg :event :reader worker-report-invalid-event
+          :documentation "The event the report named."))
+  (:report (lambda (condition stream)
+             (format stream "A worker report is invalid: ~(~A~) (service ~A, event ~S)."
+                     (worker-report-invalid-reason condition)
+                     (worker-report-invalid-service condition)
+                     (worker-report-invalid-event condition))))
+  (:documentation "REPORT-WORKER-EVENT! was given a service the application
+has not constructed, or an event it does not know. It is a defect of the
+service that reported."))

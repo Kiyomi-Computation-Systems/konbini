@@ -56,6 +56,14 @@ operation before each slice, so an abort or a deadline ends the wait."
     (setf (%store-probe store) probe)
     (konbini.lib.lifecycle:record-handle! ledger :readiness-probe
                                           (lambda () (%release-probe! store probe))))
+  (konbini.lib.lifecycle:check-operation! context)
+  ;; The worker last (SVC-04). The handle is recorded before the start, so a
+  ;; start that fails after a thread began still leaves it to be released.
+  (let ((supervisor (%make-store-supervisor store)))
+    (setf (%store-supervisor store) supervisor)
+    (konbini.lib.lifecycle:record-handle! ledger :worker
+                                          (lambda () (%release-worker! store supervisor)))
+    (konbini.lib.lifecycle:start-supervisor! supervisor context))
   (values))
 
 (defmethod konbini.lib.lifecycle:service-health ((store spine-store))
@@ -71,17 +79,30 @@ operation before each slice, so an abort or a deadline ends the wait."
            (konbini.lib.lifecycle:make-health :reasons '(:not-started)))
           (t (let ((answer (konbini.lib.sqlite:check-database-readiness
                             pool probe (%store-readiness-timeout-ms store)
-                            (%store-readiness-timeout-ms store))))
-               (if (eq answer :ready)
-                   (konbini.lib.lifecycle:make-health :ready? t)
-                   (konbini.lib.lifecycle:make-health :reasons (list answer))))))))
+                            (%store-readiness-timeout-ms store)))
+                   (supervisor (%store-supervisor store)))
+               (cond ((not (eq answer :ready))
+                      (konbini.lib.lifecycle:make-health :reasons (list answer)))
+                     ;; The database answers: the workers decide the rest.
+                     (supervisor (konbini.lib.lifecycle:supervisor-health supervisor))
+                     (t (konbini.lib.lifecycle:make-health :ready? t))))))))
 
 (defmethod konbini.lib.lifecycle:drain-service! ((store spine-store))
+  ;; The worker is cancelled before a fault a test asked for: a failed drain
+  ;; must not leave a worker that nothing will ever cancel.
+  (let ((supervisor (%store-supervisor store)))
+    (when supervisor
+      (konbini.lib.lifecycle:drain-supervisor! supervisor)))
   (%fail-at! store "drain")
   (setf (%store-draining? store) t)
   (values))
 
 (defmethod konbini.lib.lifecycle:stop-service! ((store spine-store) context)
-  (declare (ignore context))
+  ;; Wait for the worker, at most to the deadline, before a fault a test
+  ;; asked for. A thread still alive then is left alone: the :WORKER handle
+  ;; refuses its release.
+  (let ((supervisor (%store-supervisor store)))
+    (when supervisor
+      (konbini.lib.lifecycle:stop-supervisor! supervisor context)))
   (%fail-at! store "stop")
   (values))

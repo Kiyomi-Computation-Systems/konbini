@@ -39,6 +39,7 @@
       (let ((health (service-health store)))
         (false (health-ready? health))
         (is equal '(:fault) (health-reasons health)))
+      (settle! store)
       (release-handles! ledger))))
 
 (define-test the-drain-fault-signals
@@ -46,6 +47,7 @@
     (multiple-value-bind (store ledger) (started-with directory "drain")
       (start-service! store (open-context) ledger)
       (signals-step ("drain") (drain-service! store))
+      (settle! store)
       (release-handles! ledger))))
 
 (define-test the-stop-fault-signals-and-an-unfaulted-stop-is-harmless
@@ -60,6 +62,7 @@
   (with-temporary-directory (directory)
     (multiple-value-bind (store ledger path) (started-with directory "release")
       (start-service! store (open-context) ledger)
+      (settle! store)
       (let ((pool (spine-store-pool store)))
         (multiple-value-bind (failed late) (release-handles! ledger)
           (is equal '(:request-pool) failed)
@@ -103,7 +106,8 @@
     (let ((store (store-at (migrated-database directory) :hold-start-ms 30))
           (ledger (make-handle-ledger)))
       (start-service! store (open-context) ledger)
-      (is equal '(:request-pool :readiness-probe) (ledger-held-kinds ledger))
+      (is equal '(:request-pool :readiness-probe :worker) (ledger-held-kinds ledger))
+      (settle! store)
       (release-handles! ledger))))
 
 (define-test drain-closes-admission
@@ -115,4 +119,5 @@
       (is eq nil (multiple-value-list (drain-service! store)))
       (fail (add-note! store "after") 'spine-store-draining)
       (is = 1 (count-notes store))
+      (settle! store)
       (release-handles! ledger))))

@@ -16,7 +16,10 @@
 
 (define-test the-declarations-are-the-fixtures-own-keys
   (let ((declarations (spine-store-declarations "spine-store")))
-    (is equal '("spine-store.test.fail-step" "spine-store.test.hold-start-ms")
+    (is equal '("spine-store.test.fail-step" "spine-store.test.hold-start-ms"
+                "spine-store.test.worker-critical" "spine-store.test.worker-fault"
+                "spine-store.test.worker-fault-armed"
+                "spine-store.test.worker-fault-generations")
         (sort (mapcar #'konbini.lib.config:declaration-key declarations) #'string<))
     (true (every (lambda (declaration)
                    (equal "spine-store" (konbini.lib.config:declaration-owner declaration)))
@@ -101,12 +104,13 @@
            (store (store-at path))
            (ledger (make-handle-ledger)))
       (is eq nil (multiple-value-list (start-service! store (open-context) ledger)))
-      (is equal '(:request-pool :readiness-probe) (ledger-held-kinds ledger))
+      (is equal '(:request-pool :readiness-probe :worker) (ledger-held-kinds ledger))
       (true (spine-store-pool store))
       (true (health-ready? (service-health store)))
       (is eq nil (health-reasons (service-health store)))
       (add-note! store "hello")
       (is = 1 (count-notes store))
+      (settle! store)
       (let ((pool (spine-store-pool store)))
         (multiple-value-bind (failed late) (release-handles! ledger)
           (is eq nil failed)
@@ -134,12 +138,14 @@
            (first-ledger (make-handle-ledger)))
       (start-service! first (open-context) first-ledger)
       (add-note! first "kept")
+      (settle! first)
       (release-handles! first-ledger)
       (let ((second (store-at path))
             (second-ledger (make-handle-ledger)))
         (start-service! second (open-context) second-ledger)
         (true (health-ready? (service-health second)))
         (is = 1 (count-notes second))
+        (settle! second)
         (release-handles! second-ledger)))))
 
 (define-test construction-accepts-keywords-added-later-and-ignores-them
@@ -155,6 +161,7 @@
       (is = 0 (descriptors-on path))
       (start-service! extra (open-context) ledger)
       (true (health-ready? (service-health extra)))
+      (settle! extra)
       (release-handles! ledger))))
 
 (define-test a-slice-missing-a-required-key-is-a-type-error

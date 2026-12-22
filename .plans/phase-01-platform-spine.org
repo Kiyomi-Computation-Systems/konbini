@@ -469,6 +469,53 @@ Left for later packages by this one (2026-12-21):
     breaking production code on purpose, clear =build/cache/= as well as
     the development cache.
 
+- From WP9, for WP10 and WP11:
+  - a constructor is called with =:clock=, =:worker-settings=, =:jitter= and
+    =:report-worker-event= besides the three of WP7. A service that owns
+    workers makes one supervisor from them (=make-supervisor=), starts it
+    last in =start-service!=, drains it in =drain-service!= and waits for it
+    in =stop-service!=;
+  - a worker opens and closes its own connection on its own thread. The
+    service records a ledger handle whose release refuses
+    (=handle-still-held=) while a worker thread lives (MD-LIF-32);
+  - a readiness-critical terminal condition in =:running= records APP-10
+    and sets the shutdown request on the supervisor's thread; the teardown
+    runs on the thread that calls =stop-application!=. WP10's wait for a
+    signal must wake on that request, and WP11's =serve= exits with the
+    application's exit status;
+  - in =:starting= the condition is found at the coordinator's next check
+    between steps, not by interrupting the step in progress; the startup
+    deadline bounds the wait;
+  - a service spec declares its workers' stall thresholds
+    (=:stall-thresholds-seconds=); the largest over the profile goes into
+    the restart-window rule, whatever the activation (the rule is fixed
+    before the activation is known);
+  - a worker that ignores its cancellation holds =stop-service!= to the
+    shutdown deadline, so nothing of that service or of a later one is
+    released (MD-LIF-33, MD-LIF-38);
+  - WP11 adds =scripts/tests/worker-storage-test.sh='s storage case against
+    the built executable, started with =serve=;
+  - a failed worker's last safe reason reaches no log yet: WP10 or WP11
+    logs the worker events when the application owns a logger;
+  - APP-10 sets the shutdown deadline when it is reported. =serve= must call
+    =stop-application!= as soon as the request wakes it: a stop that comes
+    after the deadline releases nothing;
+  - a terminal condition during a start also ends the step in progress at
+    that step's next =check-operation!=, as a shutdown request does;
+  - an error inside a supervisor's tick (the jitter's random source, a
+    thread that cannot be made, a report the tables refuse) is not handled:
+    it ends the ticking thread, and with the debugger disabled the process.
+    WP11 decides whether =serve= turns it into a coordinated shutdown;
+  - ADR 0015 AC 8 names heap exhaustion; the process test exhausts the
+    control stack, which is the storage condition that can be forced
+    without filling a 1 GiB heap. The heap case is open for WP11;
+  - ADR 0007 AC 7 is held in the library and in the store fixture, and in
+    the coordinator with reports from fake services. No test drives a real
+    stall through the whole application: it needs a clock the application
+    and the test share, which the listener's tests (WP10) bring;
+  - the restart-window rule takes the largest stall threshold over the
+    profile's services, where ADR 0007 says "enabled".
+
 ** WP5. Structured logging
 
 - *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the
@@ -600,7 +647,9 @@ Left for later packages by this one (2026-12-21):
   - pure: budget, backoff and stall decisions on a fake clock;
   - in-image: threads with barriers;
   - process: a forced =storage-condition= in a worker thread ends the built
-    executable nonzero, with no prompt.
+    executable nonzero, with no prompt. Decision 14, 2026-12-22: in WP9 the
+    process is a child SBCL under the production policy; the built
+    executable follows in WP11.
 - *Watched failure:* the worker boundary handles =serious-condition=; the
   process survives.
 
@@ -946,6 +995,13 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
       - record ADR 0018's wording in the failure ledger;
       - the tick is fixed at one tenth of the smallest declared stall
         threshold or less, with no key.
+    - Decided on 2026-12-22: as recommended. The tick is one tenth of the
+      smallest declared threshold, at most one second
+      (=supervisor-tick-ms=). ADR 0018's sentence is MD-LIF-37.
+    - Also decided then: the process test of WP9 starts a child SBCL through
+      the production wrapper with the debugger disabled
+      (=make check-worker-storage=). The same test against the built
+      executable moves to WP11, where =serve= exists.
 15. *HTTP client for tests (before WP10).* =ocicl.csv= has none. Raw bytes
     are needed anyway: ADR 0007 AC 44 needs a partial header, and ADR 0015
     AC 11 a second request on one connection. Recommendation: tests use the

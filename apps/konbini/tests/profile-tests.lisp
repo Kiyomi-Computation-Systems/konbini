@@ -229,3 +229,59 @@ signals, or :VALID."
   (let ((profile (make-profile :id :p :services (list (spec :spine-echo)))))
     (is equal '((:unknown-variable "KONBINI_SPINE_ECHO_NOPE"))
         (assembly-problems profile :reader (reader-of '("KONBINI_SPINE_ECHO_NOPE" . "1"))))))
+
+;;; The stall thresholds of the workers a service declares
+
+(defun window-reader (window)
+  "A reader that sets the restart window to WINDOW seconds."
+  (reader-of (cons "KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS"
+                   (format nil "~D" window))))
+
+(defparameter +window-conflict+
+  '((:conflict "application.worker.restart-window-seconds"
+     "application.worker.restart-max" "application.worker.cancel-wait-ms"))
+  "The problem of a restart window that is too short.")
+
+(define-test a-service-spec-declares-the-stall-thresholds-of-its-workers
+  (is equal '() (service-spec-stall-thresholds-seconds (spec :a)))
+  (let* ((thresholds (list 30 3000))
+         (made (spec :a :stall-thresholds-seconds thresholds)))
+    (is equal '(30 3000) (service-spec-stall-thresholds-seconds made))
+    (setf (first thresholds) 1)
+    (is equal '(30 3000) (service-spec-stall-thresholds-seconds made))))
+
+(define-test a-service-spec-checks-its-stall-thresholds
+  (mapc (lambda (thresholds)
+          (fail (spec :a :stall-thresholds-seconds thresholds) type-error))
+        (list 5 '(0) '(-1) '(1.5) '("30") '(30 :x) '(30 . 40) :none)))
+
+(define-test the-largest-stall-threshold-of-the-profile-reaches-the-restart-window-rule
+  ;; 5 restarts times (3000 + 10 + 60) is 15350: the window must exceed it
+  (let ((profile (make-profile :id :p
+                               :services (list (spec :a :stall-thresholds-seconds '(40 3000 20))
+                                               (spec :b :stall-thresholds-seconds '(100))
+                                               (spec :c)))))
+    (is equal +window-conflict+ (assembly-problems profile :reader (reader-of)))
+    (is equal +window-conflict+ (assembly-problems profile :reader (window-reader 15350)))
+    (is eq :assembled (assembly-problems profile :reader (window-reader 15351)))))
+
+(define-test the-largest-threshold-is-taken-over-every-service-not-summed-or-first
+  (let ((profile (make-profile :id :p
+                               :services (list (spec :a :stall-thresholds-seconds '(100))
+                                               (spec :b :stall-thresholds-seconds '(3000))
+                                               (spec :c :stall-thresholds-seconds '(200))))))
+    (is equal +window-conflict+ (assembly-problems profile :reader (reader-of)))
+    (is eq :assembled (assembly-problems profile :reader (window-reader 15351)))
+    ;; 5 * (100 + 10 + 60) = 850 would not conflict with the default window
+    (let ((small (make-profile :id :p :services (list (spec :a :stall-thresholds-seconds '(100))))))
+      (is eq :assembled (assembly-problems small :reader (reader-of)))
+      (is equal +window-conflict+ (assembly-problems small :reader (window-reader 850)))
+      (is eq :assembled (assembly-problems small :reader (window-reader 851))))))
+
+(define-test a-profile-without-workers-has-no-stall-threshold
+  (let ((profile (make-profile :id :p :services (list (spec :a) (spec :b)))))
+    ;; 5 * (0 + 10 + 60) = 350
+    (is eq :assembled (assembly-problems profile :reader (window-reader 351)))
+    (is equal +window-conflict+ (assembly-problems profile :reader (window-reader 350))))
+  (is eq :assembled (assembly-problems (make-profile :id :p :services '())
+                                       :reader (window-reader 351))))
