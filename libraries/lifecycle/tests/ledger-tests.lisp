@@ -29,8 +29,8 @@ FAILING then signals an ERROR."
   (let ((ledger (make-handle-ledger)))
     (true (handle-ledger? ledger))
     (is equal '() (ledger-held-kinds ledger))
-    (is equal '(() ()) (multiple-value-list (release-handles! ledger)))
-    (is equal '(() ())
+    (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
+    (is equal '(() () ())
         (multiple-value-list
          (release-handles! ledger :clock (constantly 0) :deadline-ms 0)))))
 
@@ -73,7 +73,7 @@ FAILING then signals an ERROR."
   (let* ((log (list '()))
          (ledger (recording-ledger '(:a :b :c) log)))
     (release-handles! ledger)
-    (is equal '(() ()) (multiple-value-list (release-handles! ledger)))
+    (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
     (is equal '(:c :b :a) (released-in-order log))))
 
 (define-test an-error-is-reported-and-the-rest-still-run
@@ -89,7 +89,7 @@ FAILING then signals an ERROR."
   (let* ((log (list '()))
          (ledger (recording-ledger '(:a :b) log :failing '(:b))))
     (release-handles! ledger)
-    (is equal '(() ()) (multiple-value-list (release-handles! ledger)))
+    (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
     (is equal '(:b :a) (released-in-order log))))
 
 (define-test a-release-that-is-not-an-error-propagates-and-is-not-retried
@@ -106,7 +106,7 @@ FAILING then signals an ERROR."
     (fail (release-handles! ledger) test-serious-condition)
     (is equal '(:c :b) (released-in-order log))
     (is equal '(:a) (ledger-held-kinds ledger))
-    (is equal '(() ()) (multiple-value-list (release-handles! ledger)))
+    (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
     (is equal '(:c :b :a) (released-in-order log))))
 
 (define-test a-release-that-re-enters-the-ledger-does-not-run-twice
@@ -135,7 +135,7 @@ FAILING then signals an ERROR."
                                     (push index (car log))
                                     (when (/= index 1) (error "failed"))))))
     (is equal '(:x :x :x) (ledger-held-kinds ledger))
-    (is equal '((:x :x) ()) (multiple-value-list (release-handles! ledger)))
+    (is equal '((:x :x) () ()) (multiple-value-list (release-handles! ledger)))
     (is = 3 runs)
     (is equal '(0 1 2) (car log))))
 
@@ -156,7 +156,7 @@ FAILING then signals an ERROR."
     (is equal '(:d :c) (released-in-order log))
     (is equal '(:a :b) (ledger-held-kinds ledger))
     ;; Without a deadline the rest are released, newest first.
-    (is equal '(() ()) (multiple-value-list (release-handles! ledger)))
+    (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
     (is equal '(:d :c :b :a) (released-in-order log))))
 
 (define-test the-deadline-boundary-is-at-or-past
@@ -181,7 +181,7 @@ FAILING then signals an ERROR."
                           (push kind (car log))
                           (incf (car time) 10)
                           (when (eq kind :c) (error "failed"))))))
-    (is equal '((:c) (:a))
+    (is equal '((:c) (:a) ())
         (multiple-value-list
          (release-handles! ledger :clock (clock-reading time) :deadline-ms 20)))
     (is equal '(:a) (ledger-held-kinds ledger))))
@@ -309,6 +309,39 @@ releases, then one call without a deadline."
       (true (not (eq :timeout (sb-thread:join-thread thread :timeout 20 :default :timeout)))
             "a recording thread did not finish"))
     (is = 1600 (length (ledger-held-kinds ledger)))
-    (is equal '(() ()) (multiple-value-list (release-handles! ledger)))
+    (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
     (is equal '() (ledger-held-kinds ledger))
     (true (every (lambda (count) (= 1 count)) releases) "each release ran once")))
+
+(define-test a-refused-release-keeps-its-handle-on-the-ledger
+  ;; MD-LIF-32: a release function that cannot release yet, a connection
+  ;; whose worker still runs, refuses with HANDLE-STILL-HELD.
+  (let ((ledger (make-handle-ledger))
+        (calls '())
+        (refuse? t))
+    (record-handle! ledger :pool (lambda () (push :pool calls)))
+    (record-handle! ledger :worker-connection
+                    (lambda ()
+                      (push :worker-connection calls)
+                      (when refuse?
+                        (error 'konbini.lib.lifecycle:handle-still-held))))
+    (record-handle! ledger :client (lambda () (push :client calls)))
+    (is equal '(() () (:worker-connection)) (multiple-value-list (release-handles! ledger)))
+    (is equal '(:pool :worker-connection :client) calls "each release ran once, newest first")
+    (is equal '(:worker-connection) (ledger-held-kinds ledger))
+    ;; A later call tries the refused handle again, and only that one.
+    (setf refuse? nil)
+    (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
+    (is equal '(:worker-connection :pool :worker-connection :client) calls)
+    (is equal '() (ledger-held-kinds ledger))))
+
+(define-test a-refusal-and-an-error-and-a-late-handle-are-told-apart
+  (let ((ledger (make-handle-ledger))
+        (now 0))
+    (record-handle! ledger :late (lambda () nil))
+    (record-handle! ledger :slow (lambda () (setf now 10)))
+    (record-handle! ledger :broken (lambda () (error 'type-error :datum 1 :expected-type 'string)))
+    (record-handle! ledger :busy (lambda () (error 'konbini.lib.lifecycle:handle-still-held)))
+    (is equal '((:broken) (:late) (:busy))
+        (multiple-value-list (release-handles! ledger :clock (lambda () now) :deadline-ms 5)))
+    (is equal '(:late :busy) (ledger-held-kinds ledger))))

@@ -418,10 +418,11 @@ Left for later packages by this one (2026-12-21):
 
 - From WP7, for WP8 to WP11:
   - a service records each handle on a ledger and the application releases
-    the ledger; =stop-service!= only waits for workers. Before WP9 gives a
-    service a worker with its own connection, settle MD-LIF-32 and
-    MD-LIF-33: a release that must refuse while its worker lives, and
-    whether a service is still drained after the shutdown deadline;
+    the ledger; =stop-service!= only waits for workers. A release function
+    whose resource is still in use, a connection whose worker still runs,
+    refuses with =handle-still-held= and keeps its handle (MD-LIF-32). A
+    service whose turn comes after the shutdown deadline is still drained,
+    so its workers learn of the shutdown (MD-LIF-33);
   - a constructor is called with =:name=, =:configuration= and
     =:process-generation= and must accept other keywords. A clock, a log
     function and the =application.worker.*= values reach a service that way

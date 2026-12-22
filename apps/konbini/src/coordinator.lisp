@@ -315,26 +315,53 @@ row for it, and it is recorded once the service is stopping."
                (konbini.lib.lifecycle:stop-service!
                 service (%operation-context application deadline-ms (constantly nil)))))
       (%record-teardown-failure! application entry "stop_failed"))
-    (multiple-value-bind (failed late)
+    (multiple-value-bind (failed late refused)
         (konbini.lib.lifecycle:release-handles! (service-runtime-ledger entry)
                                                 :clock clock :deadline-ms deadline-ms)
       (dolist (kind failed)
         (declare (ignore kind))
         (%record-teardown-failure! application entry "release_failed"))
-      (%apply-service! entry (if late :stop-deadline-passes :resources-released)))))
+      ;; A refused release is not an error of the release: the handle is
+      ;; still held, and the stop is incomplete (SVC-16).
+      (dolist (kind refused)
+        (declare (ignore kind))
+        (unless (service-runtime-reason entry)
+          (setf (service-runtime-reason entry) "release_refused"))
+        (%record-failure! application (service-runtime-name entry) "release_refused"))
+      (%apply-service! entry (if (or late refused)
+                                 :stop-deadline-passes
+                                 :resources-released)))))
+
+(defun %drain-only! (application entry)
+  "The turn of a service that the shutdown deadline left none: drain it,
+which does not wait and tells its workers of the shutdown. It is not stopped
+and nothing of its is released. A drain error is recorded, with SVC-14 when
+SVC-09 moved the service to :DRAINING."
+  (%apply-service! entry :drain-service)
+  (unless (%succeeds? (lambda ()
+                        (konbini.lib.lifecycle:drain-service! (service-runtime-service entry))))
+    (if (eq :draining (service-runtime-state entry))
+        (%record-teardown-failure! application entry "drain_failed")
+        (progn (%apply-application! application :failure)
+               (%record-failure! application (service-runtime-name entry) "drain_failed")))))
 
 (defun %teardown-services! (application)
   "Drain, stop and release every service of the registry, newest first. True
 when every service had its turn; NIL when the shutdown deadline was found
-passed before one, which ends the teardown: nothing is forced."
-  (block turns
-    (dolist (entry (application-runtime-registry application) t)
-      (when (>= (%now application) (application-runtime-shutdown-deadline-ms application))
-        (return-from turns nil))
-      (%teardown-service! application entry))))
+passed before one. Such a service is still drained, and so is every later
+one, but it is not stopped and nothing of its is released: nothing is
+forced."
+  (let ((every-turn? t))
+    (dolist (entry (application-runtime-registry application) every-turn?)
+      (if (>= (%now application) (application-runtime-shutdown-deadline-ms application))
+          (progn (setf every-turn? nil)
+                 (%drain-only! application entry))
+          (%teardown-service! application entry)))))
 
 (defun %finish! (application every-turn?)
-  "APP-14 when EVERY-TURN? and every ledger is empty, else APP-15."
+  "APP-14 when EVERY-TURN? and every ledger is empty, else APP-15, with the
+reason \"shutdown_deadline_exceeded\" when the deadline has passed and
+\"resources_still_held\" when a release was refused before it."
   (let ((complete? (and every-turn?
                         (every (lambda (entry)
                                  (null (konbini.lib.lifecycle:ledger-held-kinds
@@ -343,7 +370,11 @@ passed before one, which ends the teardown: nothing is forced."
     (setf (application-runtime-complete? application) complete?)
     (if complete?
         (%apply-application! application :resources-released)
-        (progn (%record-failure! application "application" "shutdown_deadline_exceeded")
+        (progn (%record-failure!
+                application "application"
+                (if (>= (%now application) (application-runtime-shutdown-deadline-ms application))
+                    "shutdown_deadline_exceeded"
+                    "resources_still_held"))
                (%apply-application! application :shutdown-deadline-passes)))
     (values)))
 
@@ -493,11 +524,16 @@ Shutdown from :RUNNING:
    DRAIN-SERVICE! (SVC-09), then STOP-SERVICE! with an OPERATION-CONTEXT
    whose deadline is the shutdown deadline (SVC-11), then the release of its
    ledger with the same clock and deadline. A ledger emptied in time is
-   SVC-15; handles left because the deadline passed are SVC-16, and the
-   service is listed in the report's unreleased.
+   SVC-15. Handles left because the deadline passed, or because their
+   release function refused with HANDLE-STILL-HELD, are SVC-16, and the
+   service is listed in the report's unreleased. A refusal is
+   \"release_refused\" against the service; it is not an error of the
+   release, and adds no SVC-14.
 4. APP-14 when every ledger is empty; APP-15 otherwise, or when the
-   shutdown deadline is found passed before a service's turn, in which case
-   no further service is drained, stopped or released: nothing is forced.
+   shutdown deadline is found passed before a service's turn. That service
+   and every later one is still drained (SVC-09 or SVC-10), because a
+   drain does not wait and tells a service's workers of the shutdown; it
+   is not stopped and nothing of its is released: nothing is forced.
 
 An ERROR from a drain is \"drain_failed\", from a stop \"stop_failed\", and a
 release error \"release_failed\". Each is one entry in the report, against
@@ -507,8 +543,9 @@ service that SVC-09 moved to :DRAINING is recorded at once, as SVC-14 and
 APP-12, before its SVC-11. A drain error of a service in :CONSTRUCTED,
 :PREFLIGHTING or :FAILED has no row in the table: SVC-10 and SVC-12 are
 applied, and it is recorded as SVC-14 once the service is :STOPPING.
-Nothing but ERROR is handled. APP-15 records
-\"shutdown_deadline_exceeded\" against the application.
+Nothing but ERROR is handled. APP-15 records, against the application,
+\"shutdown_deadline_exceeded\" when the deadline has passed and
+\"resources_still_held\" when a release was refused before it.
 
 Teardown runs once. A second call, a call while another thread is tearing
 down or starting, or a call on a stopped application waits for that thread

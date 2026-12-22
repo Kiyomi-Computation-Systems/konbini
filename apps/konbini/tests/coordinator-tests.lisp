@@ -111,6 +111,7 @@ operation context of the call, or NIL."
                  (ecase behavior
                    (:ok nil)
                    (:error (error 'fk-error))
+                   (:refuse (error 'konbini.lib.lifecycle:handle-still-held))
                    (:advance (fk-advance! world)))))))
           (subseq '(:pool :worker :client) 0 (length behaviors))
           behaviors)))
@@ -778,8 +779,10 @@ nothing else is spared."
         (application-rows application))
     (is equal (append +fk-clean-rows+ '("SVC-09" "SVC-11" "SVC-16"))
         (service-runtime-rows (fk-entry application "gamma")))
-    (is equal +fk-clean-rows+ (service-runtime-rows (fk-entry application "beta")))
-    (is equal +fk-clean-rows+ (service-runtime-rows (fk-entry application "alpha")))
+    (is equal (append +fk-clean-rows+ '("SVC-09"))
+        (service-runtime-rows (fk-entry application "beta")))
+    (is equal (append +fk-clean-rows+ '("SVC-09"))
+        (service-runtime-rows (fk-entry application "alpha")))
     (let ((report (application-final-report application)))
       (false (final-report-complete? report))
       (is equal '(("alpha" :pool :worker) ("beta" :pool :worker) ("gamma" :pool))
@@ -787,13 +790,17 @@ nothing else is spared."
       (is equal '(("application" . "shutdown_deadline_exceeded")) (final-report-failures report)))
     (is = 1 (application-exit-status application))
     (is equal (append (fk-clean-startup-events +fk-names+)
-                      '(("gamma" :drain) ("gamma" :stop) ("gamma" :release-worker)))
+                      '(("gamma" :drain) ("gamma" :stop) ("gamma" :release-worker)
+                        ("beta" :drain) ("alpha" :drain)))
         (fk-events world))
     (is equal '(0 0 0 0 0 1)
         (sort (mapcar #'fk-handle-releases (fk-world-handles world)) #'<))
     (is = 5 (count 0 (fk-world-handles world) :key #'fk-handle-releases))))
 
-(define-test coordinator-a-deadline-passed-before-a-turn-skips-the-rest
+(define-test coordinator-a-deadline-passed-before-a-turn-still-drains-the-rest
+  ;; MD-LIF-33: a drain does not wait, and it is how a service's workers
+  ;; learn of the shutdown. The services whose turn comes after the deadline
+  ;; are drained; they are not stopped and nothing of theirs is released.
   (multiple-value-bind (world profile application)
       (fk-setup :scripts (fk-one-service-scripts "gamma" :stop :overrun))
     (declare (ignore profile))
@@ -803,11 +810,55 @@ nothing else is spared."
         (application-rows application))
     (is equal (append +fk-clean-rows+ '("SVC-09" "SVC-11" "SVC-16"))
         (service-runtime-rows (fk-entry application "gamma")))
+    (dolist (name '("alpha" "beta"))
+      (is equal (append +fk-clean-rows+ '("SVC-09"))
+          (service-runtime-rows (fk-entry application name)))
+      (is eq :draining (service-runtime-state (fk-entry application name))))
+    (is equal '(("gamma" :drain) ("gamma" :stop) ("beta" :drain) ("alpha" :drain))
+        (member '("gamma" :drain) (fk-events world) :test #'equal))
     (is equal '(("alpha" :pool :worker) ("beta" :pool :worker) ("gamma" :pool :worker))
         (final-report-unreleased (application-final-report application)))
     (is = 1 (application-exit-status application))
     (is = 0 (count-if (lambda (handle) (plusp (fk-handle-releases handle)))
                       (fk-world-handles world)))))
+
+(define-test coordinator-a-drain-error-after-the-deadline-is-recorded
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (list (cons "gamma" '(:stop :overrun)) (cons "alpha" '(:drain :error))))
+    (declare (ignore world profile))
+    (start-application! application)
+    (stop-application! application)
+    (is equal (append +fk-clean-rows+ '("SVC-09" "SVC-14"))
+        (service-runtime-rows (fk-entry application "alpha")))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-09" "APP-11" "APP-12" "APP-15")
+        (application-rows application))
+    (is equal '(("alpha" . "drain_failed") ("application" . "shutdown_deadline_exceeded"))
+        (final-report-failures (application-final-report application)))))
+
+(define-test coordinator-a-refused-release-is-reported-as-held
+  ;; MD-LIF-32: the handle stays on the ledger; the service's stop and the
+  ;; application's shutdown are incomplete, and the other handles and
+  ;; services are released as usual.
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts "beta" :handles '(:ok :refuse)))
+    (declare (ignore profile))
+    (start-application! application)
+    (is eq :stopped (stop-application! application))
+    (is equal (append +fk-clean-rows+ '("SVC-09" "SVC-11" "SVC-16"))
+        (service-runtime-rows (fk-entry application "beta")))
+    (is equal (append +fk-clean-rows+ '("SVC-09" "SVC-11" "SVC-15"))
+        (service-runtime-rows (fk-entry application "alpha")))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-09" "APP-11" "APP-15")
+        (application-rows application))
+    (let ((report (application-final-report application)))
+      (false (final-report-complete? report))
+      (is equal '(("beta" :worker)) (final-report-unreleased report))
+      (is equal '(("beta" . "release_refused") ("application" . "resources_still_held"))
+          (final-report-failures report)))
+    (is = 1 (application-exit-status application))
+    (is equal '(1 1 1 1 1 1)
+        (mapcar #'fk-handle-releases (fk-world-handles world))
+        "every release function ran once, the refused one included")))
 
 ;;; Idempotence
 

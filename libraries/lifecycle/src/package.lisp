@@ -83,4 +83,5 @@ shell that calls it:
    #:make-handle-ledger
    #:record-handle!
    #:ledger-held-kinds
-   #:release-handles!))
+   #:release-handles!
+   #:handle-still-held))

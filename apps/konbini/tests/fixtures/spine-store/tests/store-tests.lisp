@@ -191,3 +191,25 @@
         (preflight-service! (store-at path) (open-context))
         (true (equalp before (octets-of path)) "the main file changed")
         (true (plusp (length (octets-of wal))) "the WAL was emptied or removed")))))
+
+(define-test preflight-beside-an-open-writer-changes-nothing
+  ;; A second connection, a writer, is open and has left frames in the WAL.
+  ;; Preflight reads through them and leaves both files as they were.
+  (with-temporary-directory (directory)
+    (let* ((path (migrated-database directory))
+           (wal (concatenate 'string path "-wal"))
+           (writer (open-connection! path :worker)))
+      (unwind-protect
+           (progn
+             (execute! writer "INSERT INTO notes (body) VALUES ('held in the wal')")
+             (let ((before (octets-of path))
+                   (wal-before (octets-of wal)))
+               (true (plusp (length wal-before)) "frames were left in the WAL")
+               (is eq nil (multiple-value-list (preflight-service! (store-at path) (open-context))))
+               (true (equalp before (octets-of path)) "the main file changed")
+               (true (equalp wal-before (octets-of wal)) "the WAL changed")))
+        (close-connection! writer))
+      ;; While another connection of the process holds a lock on the file,
+      ;; SQLite keeps a closed connection's descriptor and closes it with
+      ;; the last lock (POSIX locks are per process). So count afterwards.
+      (is = 0 (descriptors-on path)))))

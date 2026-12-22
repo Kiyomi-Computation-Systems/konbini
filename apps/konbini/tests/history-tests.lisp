@@ -290,8 +290,11 @@ ran never."
        (member (before-first :construct :preflight) (list nil count))
        (member (before-first :preflight :start) (list nil count))
        (member (before-first :start :health) (list nil count))
-       ;; teardown walks the registry backwards, drain then stop for each
-       (equal drains stops)
+       ;; teardown walks the registry backwards, drain then stop for each;
+       ;; a service whose turn came after the shutdown deadline is drained
+       ;; and not stopped (MD-LIF-33)
+       (<= (length stops) (length drains))
+       (equal stops (subseq drains 0 (length stops)))
        (equal drains (subseq (reverse registry) 0 (length drains)))
        (equal teardown (mapcan (lambda (name)
                                  (remove-if-not (lambda (event) (string= name (first event)))
