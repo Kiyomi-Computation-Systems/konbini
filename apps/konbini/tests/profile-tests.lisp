@@ -1,0 +1,231 @@
+(in-package #:konbini.app.tests)
+
+;;; Helpers
+
+(defun spec (id &rest arguments)
+  "A service spec of ID, with ARGUMENTS and a constructor."
+  (apply #'make-service-spec :id id :constructor (constantly nil) arguments))
+
+(defun assembly-problems (profile &rest arguments)
+  "Each problem of the INVALID-CONFIGURATION that assembling PROFILE with
+ARGUMENTS signals, as (CLASS . NAMES), or :ASSEMBLED."
+  (handler-case (progn (apply #'assemble-profile-configuration profile arguments) :assembled)
+    (invalid-configuration (condition)
+      (mapcar (lambda (problem)
+                (cons (config-problem-class problem) (config-problem-names problem)))
+              (invalid-configuration-problems condition)))))
+
+(defun fault-of (&rest specs)
+  "(REASON SERVICE) of the PROFILE-INVALID that making a profile of SPECS
+signals, or :VALID."
+  (handler-case (progn (make-profile :id :test :services specs) :valid)
+    (profile-invalid (condition)
+      (list (profile-invalid-reason condition) (profile-invalid-service condition)))))
+
+(defun ids-of (profile)
+  "The ids of PROFILE's services, in order."
+  (mapcar #'service-spec-id (profile-services profile)))
+
+;;; The name grammar
+
+(define-test service-ids-accept-the-grammar
+  (is string= "spine-store" (service-spec-name (spec :spine-store)))
+  (is string= "a" (service-spec-name (spec :a)))
+  (is string= "a1-b2" (service-spec-name (spec :a1-b2)))
+  ;; the rule is on the downcased name
+  (is string= "spine" (service-spec-name (spec :|Spine|))))
+
+(define-test service-ids-refuse-what-the-grammar-refuses
+  (mapc (lambda (id) (fail (spec id) type-error))
+        (list :a_b :1a :-a :a- :a--b :|| :|a b| :|a.b|)))
+
+;;; Type errors
+
+(define-test make-service-spec-checks-every-type
+  (fail (make-service-spec :id "a" :constructor (constantly nil)) type-error)
+  (fail (make-service-spec :id nil :constructor (constantly nil)) type-error)
+  (fail (make-service-spec :id 'a :constructor (constantly nil)) type-error)
+  (fail (make-service-spec :id :a) type-error)
+  (fail (make-service-spec :id :a :constructor 'identity) type-error)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :route-provider 'identity)
+        type-error)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :depends-on :b) type-error)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :depends-on '("b")) type-error)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :depends-on '(b)) type-error)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :depends-on '(:b . :c))
+        type-error)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :declarations :x) type-error)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :rules 3) type-error)
+  (fail (service-spec-name "a") type-error))
+
+(define-test make-service-spec-takes-booleans-as-generalized-and-holds-the-fields
+  (let* ((route (lambda () nil))
+         (made (make-service-spec :id :a :required? 1 :default-enabled? nil
+                                  :constructor (constantly nil) :route-provider route
+                                  :database? :yes :depends-on '(:b))))
+    (is eq t (service-spec-required? made))
+    (is eq nil (service-spec-default-enabled? made))
+    (is eq t (service-spec-database? made))
+    (is eq route (service-spec-route-provider made))
+    (is equal '(:b) (service-spec-depends-on made))
+    (is equal '() (service-spec-declarations made))
+    (is equal '() (service-spec-rules made))
+    (true (service-spec-default-enabled? (spec :c)))))
+
+(define-test make-service-spec-copies-its-lists
+  (let* ((depends (list :b))
+         (declarations (list 1))
+         (rules (list 2))
+         (made (make-service-spec :id :a :constructor (constantly nil) :depends-on depends
+                                  :declarations declarations :rules rules)))
+    (setf (first depends) :z (first declarations) 9 (first rules) 9)
+    (is equal '(:b) (service-spec-depends-on made))
+    (is equal '(1) (service-spec-declarations made))
+    (is equal '(2) (service-spec-rules made))))
+
+(define-test make-profile-checks-its-types
+  (fail (make-profile :id "x" :services '()) type-error)
+  (fail (make-profile :services '()) type-error)
+  (fail (make-profile :id :x :services :a) type-error)
+  (fail (make-profile :id :x :services '(:a)) type-error)
+  (fail (make-profile :id :x :services (cons (spec :a) :b)) type-error)
+  (fail (profile-service nil :a) type-error)
+  (fail (profile-configured-services nil) type-error)
+  (fail (assemble-profile-configuration nil) type-error))
+
+;;; The profile
+
+(define-test an-empty-profile-is-valid
+  (let ((profile (make-profile :id :empty :services '())))
+    (is eq :empty (profile-id profile))
+    (is equal '() (profile-services profile))
+    (is equal '() (profile-configured-services profile))
+    (is eq nil (profile-service profile :a))))
+
+(define-test make-profile-lists-services-in-order-and-finds-them
+  (let ((profile (make-profile :id :p :services (list (spec :b) (spec :a :depends-on '(:b))))))
+    (is equal '(:b :a) (ids-of profile))
+    (is eq :a (service-spec-id (profile-service profile :a)))
+    (is eq nil (profile-service profile :nope))))
+
+(define-test make-profile-copies-the-list
+  (let* ((services (list (spec :a) (spec :b)))
+         (profile (make-profile :id :p :services services)))
+    (setf (first services) (spec :z))
+    (is equal '(:a :b) (ids-of profile))))
+
+(define-test profile-configured-services-follow-the-specs
+  (let ((profile (make-profile
+                  :id :p
+                  :services (list (spec :spine-store :required? t :database? t)
+                                  (spec :spine-echo :default-enabled? nil)))))
+    (is equal '(("spine-store" t t t) ("spine-echo" nil nil nil))
+        (mapcar (lambda (service)
+                  (list (configured-service-name service)
+                        (configured-service-required? service)
+                        (configured-service-default-enabled? service)
+                        (configured-service-database? service)))
+                (profile-configured-services profile)))))
+
+;;; Faults, one reason each
+
+(define-test profile-fault-duplicate-service-is-at-the-second
+  (is equal '(:duplicate-service :a) (fault-of (spec :a) (spec :b) (spec :a)))
+  (is equal '(:duplicate-service :b) (fault-of (spec :a) (spec :b) (spec :b) (spec :a))))
+
+(define-test profile-fault-self-dependency
+  (is equal '(:self-dependency :b) (fault-of (spec :a) (spec :b :depends-on '(:a :b)))))
+
+(define-test profile-fault-unknown-dependency
+  (is equal '(:unknown-dependency :b) (fault-of (spec :a) (spec :b :depends-on '(:zzz)))))
+
+(define-test profile-fault-cycles-of-two-and-three
+  (is equal '(:dependency-cycle :a)
+      (fault-of (spec :a :depends-on '(:b)) (spec :b :depends-on '(:a))))
+  (is equal '(:dependency-cycle :a)
+      (fault-of (spec :a :depends-on '(:b)) (spec :b :depends-on '(:c))
+                (spec :c :depends-on '(:a))))
+  ;; the first service in profile order that is on the cycle, whatever the edges' direction
+  (is equal '(:dependency-cycle :a)
+      (fault-of (spec :a :depends-on '(:c)) (spec :b :depends-on '(:a))
+                (spec :c :depends-on '(:b)))))
+
+(define-test profile-fault-cycle-need-not-include-the-first-service
+  (is equal '(:dependency-cycle :c)
+      (fault-of (spec :a) (spec :b :depends-on '(:a))
+                (spec :c :depends-on '(:d)) (spec :d :depends-on '(:c)))))
+
+(define-test profile-fault-a-service-that-only-depends-on-a-cycle-is-not-the-fault
+  (is equal '(:dependency-cycle :b)
+      (fault-of (spec :a :depends-on '(:b)) (spec :b :depends-on '(:c))
+                (spec :c :depends-on '(:b)))))
+
+(define-test profile-fault-diamonds-are-not-cycles
+  (is eq :valid (fault-of (spec :a) (spec :b :depends-on '(:a)) (spec :c :depends-on '(:a))
+                          (spec :d :depends-on '(:b :c)))))
+
+(define-test profile-fault-required-not-default-enabled
+  (is equal '(:required-not-default-enabled :b)
+      (fault-of (spec :a) (spec :b :required? t :default-enabled? nil))))
+
+(define-test profile-fault-required-depends-on-optional
+  (is equal '(:required-depends-on-optional :b)
+      (fault-of (spec :a) (spec :b :required? t :depends-on '(:a))))
+  (is eq :valid (fault-of (spec :a :required? t) (spec :b :required? t :depends-on '(:a)))))
+
+;;; The order of the reasons
+
+(define-test profile-reasons-are-tested-in-the-stated-order
+  ;; duplicate before self-dependency (the self-dependent service is first)
+  (is equal '(:duplicate-service :b)
+      (fault-of (spec :a :depends-on '(:a)) (spec :b) (spec :b)))
+  ;; self-dependency before unknown
+  (is equal '(:self-dependency :b)
+      (fault-of (spec :a :depends-on '(:zzz)) (spec :b :depends-on '(:b))))
+  ;; unknown before cycle
+  (is equal '(:unknown-dependency :c)
+      (fault-of (spec :a :depends-on '(:b)) (spec :b :depends-on '(:a))
+                (spec :c :depends-on '(:zzz))))
+  ;; cycle before required-not-default-enabled
+  (is equal '(:dependency-cycle :b)
+      (fault-of (spec :a :required? t :default-enabled? nil)
+                (spec :b :depends-on '(:c)) (spec :c :depends-on '(:b))))
+  ;; required-not-default-enabled before required-depends-on-optional
+  (is equal '(:required-not-default-enabled :b)
+      (fault-of (spec :o) (spec :a :required? t :depends-on '(:o))
+                (spec :b :required? t :default-enabled? nil))))
+
+;;; Assembly
+
+(define-test assemble-profile-configuration-uses-each-specs-declarations-and-rules
+  (let* ((own (konbini.lib.config:make-declaration
+               "spine-echo.volume" :owner "spine-echo" :type '(:integer 1 10) :default 3
+               :applicable? (constantly t)))
+         (profile (make-profile
+                   :id :p
+                   :services (list (spec :spine-store :required? t :database? t)
+                                   (spec :spine-echo :declarations (list own)))))
+         (config (assemble-profile-configuration
+                  profile
+                  :reader (reader-of +store-path+ '("KONBINI_SPINE_ECHO_VOLUME" . "7")))))
+    (is = 7 (config-value config "spine-echo.volume"))
+    (is string= "/data/store.db" (config-value config "spine-store.database.path"))
+    (is eq :true (config-value config "application.service.spine-echo.enabled"))))
+
+(define-test assemble-profile-configuration-applies-the-specs-rules
+  (let* ((own (konbini.lib.config:make-declaration
+               "spine-echo.volume" :owner "spine-echo" :type '(:integer 1 10) :default 3
+               :applicable? (constantly t)))
+         (rule (konbini.lib.config:make-rule '("spine-echo.volume") (lambda (v) (< v 5))))
+         (profile (make-profile
+                   :id :p :services (list (spec :spine-echo :declarations (list own)
+                                                            :rules (list rule))))))
+    (is equal '((:conflict "spine-echo.volume"))
+        (assembly-problems profile :reader (reader-of '("KONBINI_SPINE_ECHO_VOLUME" . "7"))))
+    (is eq :assembled
+        (assembly-problems profile :reader (reader-of '("KONBINI_SPINE_ECHO_VOLUME" . "4"))))))
+
+(define-test assemble-profile-configuration-signals-what-assembly-signals-for-unknown-keys
+  (let ((profile (make-profile :id :p :services (list (spec :spine-echo)))))
+    (is equal '((:unknown-variable "KONBINI_SPINE_ECHO_NOPE"))
+        (assembly-problems profile :reader (reader-of '("KONBINI_SPINE_ECHO_NOPE" . "1"))))))

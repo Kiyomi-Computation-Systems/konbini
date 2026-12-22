@@ -1,25 +1,53 @@
 (defsystem "konbini.app"
   :description "The Konbini application: the composition shell (ADR 0002,
-\"Konbini application systems\"). So far it holds the application's
-configuration declarations (ADR 0009)."
+\"Konbini application systems\"). It holds the application's
+configuration declarations (ADR 0009), the profile value and the activation
+plan (ADR 0002), and the startup coordinator (ADR 0007)."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "konbini.lib.config" "serapeum" "trivia")
+  :depends-on ("alexandria" "konbini.lib.config" "konbini.lib.lifecycle"
+               "konbini.lib.logging" "konbini.lib.random" "konbini.lib.sqlite"
+               "serapeum" "trivia")
   :pathname "src/"
   :serial t
   :components ((:file "package")
-               (:file "configuration"))
+               (:file "conditions")
+               (:file "configuration")
+               (:file "profile")
+               (:file "activation")
+               (:file "generation")
+               (:file "runtime")
+               (:file "coordinator"))
   :in-order-to ((test-op (test-op "konbini.app/tests"))))
+
+(defsystem "konbini.app/spine"
+  :description "The spine profile (Phase 1 plan, decision 1): the store and
+echo fixture services composed into one test-artifact profile. It is never
+released. Included: spine-store (required, default-enabled) and spine-echo
+(optional, default-enabled)."
+  :license "BSD-3-Clause"
+  :depends-on ("konbini.app"
+               "konbini.service.spine-store" "konbini.service.spine-store/http"
+               "konbini.service.spine-echo" "konbini.service.spine-echo/http")
+  :pathname "src/profiles/"
+  :serial t
+  :components ((:file "spine")))
 
 (defsystem "konbini.app/tests"
   :description "The tests of konbini.app."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "konbini.app" "konbini.lib.config"
-               "konbini.lib.test-support" "parachute")
+  :depends-on ("alexandria" "konbini.app" "konbini.app/spine" "konbini.lib.config"
+               "konbini.lib.lifecycle" "konbini.lib.test-support" "parachute")
   :pathname "tests/"
   :serial t
   :components ((:file "package")
                (:file "skeleton-tests")
-               (:file "configuration-tests"))
+               (:file "configuration-tests")
+               (:file "profile-tests")
+               (:file "activation-tests")
+               (:file "generation-tests")
+               (:file "coordinator-tests")
+               (:file "history-tests")
+               (:file "spine-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

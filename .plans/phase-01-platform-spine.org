@@ -416,6 +416,31 @@ Left for later packages by this one (2026-12-21):
     statement whose text holds two statements, and truncates a string at a
     NUL. The adapter works around the first two and refuses the third.
 
+- From WP7, for WP8 to WP11:
+  - a service records each handle on a ledger and the application releases
+    the ledger; =stop-service!= only waits for workers. Before WP9 gives a
+    service a worker with its own connection, settle MD-LIF-32 and
+    MD-LIF-33: a release that must refuse while its worker lives, and
+    whether a service is still drained after the shutdown deadline;
+  - a constructor is called with =:name=, =:configuration= and
+    =:process-generation= and must accept other keywords. A clock, a log
+    function and the =application.worker.*= values reach a service that way
+    when a package needs them;
+  - =request-stop!= takes a lock and so is not for a signal handler: WP10
+    carries the request from the handler to a thread. =stop-application!=
+    waits behind a start step that does not return;
+  - =start-application!= takes a validated configuration. =serve= (WP10,
+    WP11) reports invalid configuration itself, starts the startup deadline
+    before it assembles the configuration, and logs the final report;
+  - a preflight opens a =:verifier= connection, which never checkpoints, and
+    may leave an empty =-wal= and a =-shm= beside the database;
+  - the pool open and the first health check are not bounded by what is left
+    of the startup deadline; the next check between steps finds an overrun;
+  - the cross-process case of the "Database lock step" (a second process
+    holding the lock) needs the built executable: WP8;
+  - =random-octets= reads through a buffered stream. Measure it before a
+    request path draws tokens with it (Phase 3).
+
 ** WP5. Structured logging
 
 - *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the
@@ -858,22 +883,20 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
      alone. AGENTS.md allowed Ironclad for HMAC-SHA-256 and
      =constant-time-equal= only and now names SHA-256 digests too.
 10. *Lock for a database that is neither Koseki's nor a participant's
-    (before WP7).* ADR 0005, "Who takes the lock" and ADR 0007 step 2 name
-    only those two kinds. Recommendation: lock every enabled service's
-    database and every compiled-in participant's. For =full= this is the
-    same set; for =spine= it locks the store fixture. Record the wording in
-    the failure ledger.
-11. *Home of the OS random source (before WP7).* ADR 0015 wants "a small
-    project-owned function", and Phase 1's only consumer is the process
-    generation. Recommendation: keep it in =konbini.app= for now. Move it to
-    a library when a service needs it (Phase 3), as ADR 0018 builds
-    libraries "in the phase of their first consumer".
-12. *Fault controls in the smoke executable (before WP7).* *Proposal.* ADR
-    0007 AC 54 wants the tests run against a built executable, and they
-    need faults: a stalled worker, a held request, a failing step.
-    Recommendation: the fixtures declare their own test-control keys. They
-    are validated like any key and exist only in the =spine= profile, so
-    no production image can contain them.
+    (before WP7).* Decided on 2026-12-22, as recommended: the application
+    locks the database of every enabled service that owns one, and of every
+    compiled-in participant. For =full= this is the set ADR 0005 and ADR
+    0007 step 2 name; for =spine= it locks the store fixture. The wording
+    of the two records is left as it is and noted in the failure ledger.
+11. *Home of the OS random source (before WP7).* Decided on 2026-12-22: a
+    library now, =konbini.lib.random=, with one function that opens
+    =/dev/urandom= on each call. The recommendation was to keep it in
+    =konbini.app= until a service needs it; the owner chose the library.
+    Its only consumer in Phase 1 is the process generation.
+12. *Fault controls in the smoke executable (before WP7).* Decided on
+    2026-12-22, as recommended: the fixtures declare their own test-control
+    keys. They are validated like any key and exist only in the =spine=
+    profile, so no production image can contain them.
 13. *Where process tests run (before WP8).* ADR 0015 fixes CI to two
     commands, =make check= and =make docker-smoke=. Recommendation: =make
     check= builds the smoke executable once and runs the process tests

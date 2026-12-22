@@ -28,4 +28,34 @@ the commands.")
    #:activation-enabled
    #:service-enabled?
    #:activation-context
-   #:assemble-application-configuration))
+   #:assemble-application-configuration
+   ;; Conditions
+   #:profile-invalid #:profile-invalid-reason #:profile-invalid-service
+   #:activation-invalid #:activation-invalid-reason #:activation-invalid-name
+   #:application-not-stopped #:application-not-stopped-state
+   ;; The profile value
+   #:service-spec #:make-service-spec #:service-spec-id #:service-spec-name
+   #:service-spec-required? #:service-spec-default-enabled?
+   #:service-spec-constructor #:service-spec-route-provider
+   #:service-spec-database? #:service-spec-depends-on
+   #:service-spec-declarations #:service-spec-rules
+   #:profile #:make-profile #:profile-id #:profile-services #:profile-service
+   #:profile-configured-services #:assemble-profile-configuration
+   ;; The activation plan
+   #:activation-plan #:make-activation-plan #:activation-plan-profile
+   #:activation-plan-enabled #:activation-plan-disabled
+   #:configuration-settings #:plan-enabled? #:plan-lock-names
+   ;; The process generation and the log level
+   #:make-process-generation #:configured-log-level
+   ;; The runtime
+   #:final-report #:final-report-complete? #:final-report-failures
+   #:final-report-aborts #:final-report-unreleased
+   #:service-runtime #:service-runtime-name #:service-runtime-state
+   #:service-runtime-rows #:service-runtime-reason #:service-runtime-service
+   #:application-runtime #:application-runtime? #:make-application
+   #:monotonic-ms
+   #:application-state #:application-rows #:application-process-generation
+   #:application-plan #:application-services #:application-final-report
+   #:application-exit-status
+   ;; The coordinator
+   #:request-stop! #:start-application! #:stop-application!))

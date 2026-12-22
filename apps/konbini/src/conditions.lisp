@@ -1,0 +1,42 @@
+;;;; The conditions of the composition shell.
+
+(in-package #:konbini.app)
+
+(define-condition profile-invalid (error)
+  ((reason :initarg :reason :reader profile-invalid-reason
+           :documentation "One of :DUPLICATE-SERVICE, :UNKNOWN-DEPENDENCY,
+:SELF-DEPENDENCY, :DEPENDENCY-CYCLE, :REQUIRED-NOT-DEFAULT-ENABLED,
+:REQUIRED-DEPENDS-ON-OPTIONAL.")
+   (service :initarg :service :initform nil :reader profile-invalid-service
+            :documentation "The id of the first service in profile order that
+the reason is about."))
+  (:report (lambda (condition stream)
+             (format stream "The profile is invalid: ~(~A~) at ~(~A~)."
+                     (profile-invalid-reason condition)
+                     (profile-invalid-service condition))))
+  (:documentation "MAKE-PROFILE refused its services. It is a defect of the
+build, found when the profile value is made."))
+
+(define-condition activation-invalid (error)
+  ((reason :initarg :reason :reader activation-invalid-reason
+           :documentation "One of :UNKNOWN-SERVICE (a setting names a service
+the profile does not compile in), :REQUIRED-DISABLED (a setting disables a
+required service), :DEPENDENCY-DISABLED (an enabled service depends on a
+disabled one).")
+   (name :initarg :name :reader activation-invalid-name
+         :documentation "The name of the service the reason is about; for
+:DEPENDENCY-DISABLED the enabled service, not its dependency."))
+  (:report (lambda (condition stream)
+             (format stream "The activation is invalid: ~(~A~) at ~A."
+                     (activation-invalid-reason condition)
+                     (activation-invalid-name condition))))
+  (:documentation "The settings do not give an activation plan (ADR 0002,
+\"Activation rules\" 3 and 4, and ADR 0007, startup step 2)."))
+
+(define-condition application-not-stopped (error)
+  ((state :initarg :state :reader application-not-stopped-state))
+  (:report (lambda (condition stream)
+             (format stream "The application is ~(~A~), not stopped."
+                     (application-not-stopped-state condition))))
+  (:documentation "The final report or the exit status was asked of an
+application that has not reached :STOPPED."))

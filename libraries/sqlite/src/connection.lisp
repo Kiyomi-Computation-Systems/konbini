@@ -224,6 +224,10 @@ The settings, applied outside a transaction and then read back:
   value read back that differs is DATABASE-SETTING-REJECTED for it;
 - the limit of attached databases is set to 0, so ATTACH always fails
   (ADR 0005: a transaction touches one service database only).
+- roles :VERIFIER and :BACKUP never checkpoint when they close: the last
+  connection to close a WAL database would otherwise move the WAL into the
+  main file. A check that must not change a database, a service's preflight
+  included, opens with :VERIFIER.
 
 Every connection carries SQLite's authorizer from the moment its handle
 exists (see EXECUTE!); the settings above run as the library's own statements.
@@ -264,12 +268,37 @@ process left."
                (and exists? (not (zerop (%access path 2)))))
            (error 'database-unavailable :path path :reason :read-only)))))
 
+;;; The checkpoint on close.
+
+;; sqlite3_db_config is variadic: with SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE the
+;; call is (db, 1006, int on, int *result).
+(cffi:defcfun ("sqlite3_db_config" %sqlite3-db-config-int) :int
+  (db :pointer) (op :int) &rest)
+
+(defconstant +dbconfig-no-ckpt-on-close+ 1006
+  "SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE.")
+
+(defun %forbid-checkpoint-on-close! (connection)
+  "Tell SQLite not to checkpoint when CONNECTION closes. Without it, the
+last connection to close a WAL database moves the WAL into the main file,
+and a verification or a backup source would change the main file's octets
+(ADR 0005: verification never checkpoints)."
+  (with-sqlite-floats
+    (cffi:with-foreign-object (result :int)
+      (%sqlite3-db-config-int (%db-pointer connection) +dbconfig-no-ckpt-on-close+
+                              :int 1 :pointer result)))
+  (values))
+
 (defun %finish-open! (connection)
-  "Apply and verify the settings of CONNECTION; close its handle and
-continue the condition on failure. Return CONNECTION."
+  "Apply and verify the settings of CONNECTION, and for the roles that only
+read a database another process may own, :VERIFIER and :BACKUP, forbid the
+checkpoint on close; close its handle and continue the condition on failure.
+Return CONNECTION."
   (let ((finished? nil))
     (unwind-protect
          (progn (%apply-settings! connection)
+                (when (member (connection-role connection) '(:verifier :backup))
+                  (%forbid-checkpoint-on-close! connection))
                 (setf finished? t)
                 connection)
       (unless finished?

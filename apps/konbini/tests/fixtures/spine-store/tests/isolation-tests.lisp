@@ -1,0 +1,55 @@
+(in-package #:konbini.service.spine-store.tests)
+
+;;;; Two stores in one image share nothing (the pattern of FL-AKB-LIFE-01),
+;;;; and a saturated pool is reported.
+
+(define-test two-instances-side-by-side-share-nothing
+  (with-temporary-directory (directory)
+    (let* ((path-a (migrated-database directory "a.db"))
+           (path-b (migrated-database directory "b.db"))
+           (a (store-at path-a :name "spine-store"))
+           (b (store-at path-b :name "spine-store"))
+           (ledger-a (make-handle-ledger))
+           (ledger-b (make-handle-ledger)))
+      (start-service! a (open-context) ledger-a)
+      (start-service! b (open-context) ledger-b)
+      (true (spine-store-pool a))
+      (true (spine-store-pool b))
+      (false (eq (spine-store-pool a) (spine-store-pool b)))
+      (add-note! a "only in a")
+      (is = 1 (count-notes a))
+      (is = 0 (count-notes b))
+      (release-handles! ledger-a)
+      (is eq nil (spine-store-pool a))
+      (true (spine-store-pool b))
+      (true (health-ready? (service-health b)))
+      (add-note! b "still works")
+      (is = 1 (count-notes b))
+      (release-handles! ledger-b))))
+
+(define-test a-saturated-pool-is-reported-promptly
+  (with-temporary-directory (directory)
+    (let* ((path (migrated-database directory))
+           (store (store-at path :pool-size 1))
+           (ledger (make-handle-ledger))
+           (entered (sb-thread:make-semaphore))
+           (leave (sb-thread:make-semaphore)))
+      (start-service! store (open-context) ledger)
+      (let ((holder (sb-thread:make-thread
+                     (lambda ()
+                       (with-pooled-connection (connection (spine-store-pool store))
+                         (declare (ignore connection))
+                         (sb-thread:signal-semaphore entered)
+                         (sb-thread:wait-on-semaphore leave :timeout 10))))))
+        (unwind-protect
+             (progn
+               (true (sb-thread:wait-on-semaphore entered :timeout 5))
+               (let* ((begun (get-internal-real-time))
+                      (health (service-health store)))
+                 (false (health-ready? health))
+                 (is equal '(:pool-saturated) (health-reasons health))
+                 (true (< (- (get-internal-real-time) begun) internal-time-units-per-second))))
+          (sb-thread:signal-semaphore leave)
+          (true (join-or-fail holder))))
+      (true (health-ready? (service-health store)))
+      (release-handles! ledger))))
