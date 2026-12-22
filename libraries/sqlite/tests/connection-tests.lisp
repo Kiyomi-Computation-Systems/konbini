@@ -935,7 +935,10 @@ cache included."
 
 (define-test an-overflow-inside-sqlite-is-a-value-and-signals-nothing
   (with-temporary-directory (directory)
-    (let ((path (make-database directory "fp.db")))
+    ;; The traps the process had are compared, not assumed: the arm64 runners
+    ;; have none enabled, because their processors cannot trap.
+    (let ((path (make-database directory "fp.db"))
+          (before (mapcar #'trap-enabled? '(:overflow :invalid :divide-by-zero))))
       (with-connection (connection path :worker)
         (let ((rows (query-rows connection "SELECT 1e308 * 10")))
           (is = 1 (length rows))
@@ -945,9 +948,8 @@ cache included."
           (true (sb-ext:float-infinity-p (first (first rows)))))
         (is equal '((nil)) (query-rows connection "SELECT (1e308 * 10) - (1e308 * 10)"))
         (is equal '((nil)) (query-rows connection "SELECT 1.0 / 0"))
-        (true (trap-enabled? :overflow) "the traps are back outside the library")
-        (true (trap-enabled? :invalid))
-        (true (trap-enabled? :divide-by-zero))))))
+        (is equal before (mapcar #'trap-enabled? '(:overflow :invalid :divide-by-zero))
+            "the traps outside the library are as they were")))))
 
 (define-test another-thread-can-use-the-connection-after-an-overflow-inside-sqlite
   (with-temporary-directory (directory)
