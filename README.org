@@ -17,7 +17,8 @@ bookmarks, Shimbun for RSS, Tenki for weather) and shared libraries. The build
 profile decides which services are compiled into the binary, and the
 environment decides which of them run.
 
-Today the repository holds the platform spine, Phase 1 of the plan. No product
+Today the repository holds the platform spine, Phase 1 of the plan, which is
+complete. Phase 2, the API front door, is under way. No product
 service is built yet. The only profile is the test profile =spine=, which holds
 two fixture services. Plans and decision records are in =.plans/=.
 

@@ -124,7 +124,7 @@ The records and plans put these items in later phases:
 |------+-------+--------|
 | Mounts and mount validation; ADR 0007 AC 2's route-mount case; ADR 0001 EV 13 to 15; ADR 0002 AC 12 | 2 | ADR 0003, follow-up 3; approach, "Phase 2" |
 | ADR 0002 "Load-side-effect checks", bullet 2: loading =/http= does not mutate a router | 2 | owner decision, 2026-12-21; failure ledger FL-BND-02 |
-| Whether =serve= runs a quick check at preflight, so that it refuses a database damaged in a page no startup step reads (ADR 0005 AC 10) | 2 | owner decision, 2026-12-23; failure ledger MD-LIF-50 |
+| Whether =serve= runs a quick check at preflight, so that it refuses a database damaged in a page no startup step reads (ADR 0005 AC 10) | 4 | owner decisions, 2026-12-23: first Phase 2, then Phase 4 by the Phase 2 plan's decision 5; failure ledger MD-LIF-50 |
 | Request stages and =konbini.lib.http=; ADR 0014 transport rules; ADR 0003 request limits, including the body limit | 2 | ADR 0018, "Order of work"; decision 17a |
 | JSON, Problem, pagination and identifier conventions, including the body of the =503= | 2 | approach, "Phase 2" |
 | OpenAPI, =GET /openapi.json=, and that part of ADR 0007 AC 43 | 2 | decision 17b |
@@ -676,7 +676,8 @@ Left for later packages by this one (2026-12-21):
   - left for Phase 3, with Koseki and the participants ("Out of scope"):
     the reconciliation notice and the Koseki instruction after a restore;
     =create-admin= and the subject-data commands;
-  - left for Phase 2, when a service has real data: a backup copied in bounded steps, so a signal is
+  - left for Phases 3 and 4 (first Phase 2; moved by the Phase 2 plan's
+    decision 5): a backup copied in bounded steps, so a signal is
     answered within a bound on a database of several GB (MD-LIF-44); a
     checkpoint of the old WAL under the lock before the replacement, and a
     sync of the backup file before the change it protects (FL-APP-05);
