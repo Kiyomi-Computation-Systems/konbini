@@ -2,14 +2,14 @@
 
 ;;;; The lifecycle protocol (ADR 0007, "Lifecycle protocol and states").
 
-(defun %require-current-history! (path)
+(defun %require-current-history! (path registry)
   "Open a :VERIFIER connection on PATH, which never creates the file, require
-the history to be current against the registry, and close the connection on
+the history to be current against REGISTRY, and close the connection on
 every path."
   (let ((connection (konbini.lib.sqlite:open-connection! path :verifier)))
     (unwind-protect
          (let ((state (konbini.lib.sqlite:database-history-state
-                       connection (spine-store-registry))))
+                       connection registry)))
            (unless (eq state :current)
              (error 'spine-store-history-not-current :state state)))
       (konbini.lib.sqlite:close-connection! connection))))
@@ -17,7 +17,7 @@ every path."
 (defmethod konbini.lib.lifecycle:preflight-service! ((store spine-store) context)
   (konbini.lib.lifecycle:check-operation! context)
   (%fail-at! store "preflight")
-  (%require-current-history! (%store-path store))
+  (%require-current-history! (%store-path store) (%store-registry store))
   (values))
 
 (defun %release-pool! (store pool)

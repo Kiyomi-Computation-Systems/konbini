@@ -21,9 +21,14 @@ this order (ADR 0015, \"Failing safely\" and \"Randomness and encoding\"):
    number and so read no random source), installs the collector's hook and
    calls SERVE! on the profile that FACTS' factory
    makes, so FACTS must hold one, with the boxes its hooks and handlers
-   count in, and exits with the status that returns.
+   count in, and exits with the status that returns. For the action of an
+   operator command it makes SIGTERM and SIGINT interrupt the command
+   (INSTALL-COMMAND-SIGNAL-HANDLERS!), calls RUN-OPERATOR-COMMAND! on the
+   profile and exits with its status. The command unwinds inside
+   RUN-OPERATOR-COMMAND!, where its cleanup forms run; the exit itself does
+   not unwind again.
 
-That last exit does not unwind and waits for no thread: after an incomplete
+The exit of `serve` does not unwind and waits for no thread: after an incomplete
 shutdown a request or a worker may still be running, and the process must
 end within its bound (ADR 0007), and no thread of it may be unwound out of a
 database call. SERVE! has written its last line by then, and the log's writer
@@ -46,7 +51,7 @@ flushes each line as it writes it."
           (finish-output *standard-output*)
           (write-string err *error-output*)
           (finish-output *error-output*)
-          (ecase action
+          (case action
             ((nil) (sb-ext:exit :code status))
             (:serve
              (let ((gc-box (make-gc-box (gc-total-ms))))
@@ -57,4 +62,12 @@ flushes each line as it writes it."
                                           :install-signal-handlers? nil
                                           :failure-box failure-box
                                           :gc-box gc-box)
-                            :abort t)))))))))
+                            :abort t)))
+            (t
+             ;; An operator command: one thread, which unwinds before it exits.
+             (install-command-signal-handlers!)
+             (let ((status (run-operator-command! action (funcall factory) facts)))
+               (finish-output *standard-output*)
+               ;; The command has unwound and written its last line. A signal
+               ;; from here on finds nothing to interrupt.
+               (sb-ext:exit :code status :abort t)))))))))

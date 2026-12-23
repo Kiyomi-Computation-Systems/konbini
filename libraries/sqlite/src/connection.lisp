@@ -54,10 +54,16 @@ The handle of the binding and the transaction state are internal."
 ;;; touches it. So every call into SQLite or the binding runs with them masked.
 
 (defmacro with-sqlite-floats (&body body)
-  "BODY with the floating-point traps masked, for a call into SQLite or the
-binding. Every foreign-calling path of this library passes through it."
-  `(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
-     ,@body))
+  "BODY with the floating-point traps masked and interrupts deferred, for a
+call into SQLite or the binding. Every call that opens, closes, prepares,
+steps or configures passes through it; three short reads of a handle's state
+(autocommit, the next statement, a statement's busy flag) do not. An interrupt of the thread (SB-THREAD:INTERRUPT-THREAD, a
+signal handler) runs when BODY has returned: unwinding out of SQLite's own
+frames would leave its locks held. So an interrupt waits for one call, which
+a busy timeout bounds for a lock and nothing bounds for a long statement."
+  `(sb-sys:without-interrupts
+     (sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
+       ,@body)))
 
 ;;; The authorizer. SQLite asks it, when it prepares a statement, whether each
 ;;; action the statement takes is allowed. The text filter below is a first

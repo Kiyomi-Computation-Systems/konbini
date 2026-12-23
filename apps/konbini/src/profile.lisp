@@ -12,6 +12,7 @@
   (constructor #'identity :read-only t :type function)
   (route-provider nil :read-only t :type (or null function))
   (database? nil :read-only t :type boolean)
+  (migration-registry nil :read-only t :type (or null function))
   (depends-on '() :read-only t :type list)
   (declarations '() :read-only t :type list)
   (rules '() :read-only t :type list)
@@ -60,7 +61,7 @@ and single hyphens, begins with a letter and does not end in a hyphen."
                (t nil)))))
 
 (defun make-service-spec (&key id required? (default-enabled? t) constructor route-provider
-                            database? (depends-on '()) (declarations '()) (rules '())
+                            database? migration-registry (depends-on '()) (declarations '()) (rules '())
                             (stall-thresholds-seconds '()))
   "The specification of one compiled-in service.
 
@@ -105,6 +106,11 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   fails the start with \"routes_invalid\" against the service. A disabled
   service's provider is never called.
 - DATABASE?: the service owns a database and so declares the database keys.
+- MIGRATION-REGISTRY: a function of no arguments that returns the
+  KONBINI.LIB.SQLITE registry of the service's database, or NIL. The
+  operator commands (RUN-OPERATOR-COMMAND!) call it; `serve` does not: a
+  service checks its own history in its preflight. A service with a database
+  and no registry function has no operator command.
 - DEPENDS-ON: the ids of the services that must be started before this one.
   An ordering edge only (ADR 0007, startup step 2).
 - DECLARATIONS and RULES: the key declarations and cross-key rules the
@@ -120,6 +126,7 @@ keywords included. The booleans are taken as generalized booleans."
   (check-type id (satisfies %service-id?))
   (check-type constructor function)
   (check-type route-provider (or null function))
+  (check-type migration-registry (or null function))
   (check-type depends-on (satisfies %keyword-list?))
   (check-type declarations list)
   (check-type rules list)
@@ -130,6 +137,7 @@ keywords included. The booleans are taken as generalized booleans."
                       :constructor constructor
                       :route-provider route-provider
                       :database? (and database? t)
+                      :migration-registry migration-registry
                       :depends-on (copy-list depends-on)
                       :declarations (copy-list declarations)
                       :rules (copy-list rules)

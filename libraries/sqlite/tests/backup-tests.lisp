@@ -106,11 +106,10 @@ bound."
       (is equal "/nonexistent/target" (sb-unix:unix-readlink link))
       (false (probe-file "/nonexistent/target")))))
 
-(define-test a-pending-history-fails-verification-and-removes-the-copy-only
+(define-test a-history-the-registry-does-not-know-fails-verification-and-removes-the-copy-only
   (with-source-and-destination (source destination source-directory destination-directory)
       (registry)
-    (let ((newer (registry-of (first (registry-migrations registry))
-                              (fixture-migration "0002-more" "CREATE TABLE more (x)")))
+    (let ((newer (registry-of (fixture-migration "0001-other" "CREATE TABLE other (x)")))
           (bystander (database-path-in destination-directory "bystander.txt")))
       (write-octets! bystander (string-octets "keep"))
       (let ((condition (condition-of (lambda () (backup-database! source destination newer)))))

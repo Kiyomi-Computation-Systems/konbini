@@ -67,6 +67,19 @@ TYPE-ERROR before anything is opened."
           :foreign-key-tables (%foreign-key-tables connection))
       (close-connection! connection))))
 
+(defun verification-sound? (report)
+  "True when REPORT is of a database that may be kept as a backup or put in
+place of another: its history is :CURRENT, :PENDING or :FRESH (a prefix of
+the registry, the empty one included), its integrity :OK, its journal mode
+wal, and no table has a foreign-key violation. A history mismatch is not
+sound. `serve` asks more: VERIFICATION-OK?."
+  (check-type report verification-report)
+  (and (member (verification-report-history report) '(:current :pending :fresh))
+       (eq (verification-report-integrity report) :ok)
+       (string= (verification-report-journal-mode report) "wal")
+       (endp (verification-report-foreign-key-tables report))
+       t))
+
 (defun verification-ok? (report)
   "True when REPORT's history is :CURRENT, its integrity :OK, its journal
 mode wal, and no table has a foreign-key violation."

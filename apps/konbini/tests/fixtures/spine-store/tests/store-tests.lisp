@@ -11,8 +11,25 @@
   (let ((first (spine-store-registry)) (second (spine-store-registry)))
     (false (eq first second))
     (is equal "spine-store" (konbini.lib.sqlite:registry-service first))
+    (is equal '("0001-notes" "0002-tags")
+        (mapcar #'konbini.lib.sqlite:migration-id (konbini.lib.sqlite:registry-migrations first)))
     (is equal '("0001-notes")
-        (mapcar #'konbini.lib.sqlite:migration-id (konbini.lib.sqlite:registry-migrations first)))))
+        (mapcar #'konbini.lib.sqlite:migration-id
+                (konbini.lib.sqlite:registry-migrations (spine-store-registry :through 1))))
+    (fail (spine-store-registry :through 3) 'type-error)))
+
+(define-test a-store-made-with-an-earlier-registry-refuses-a-newer-database
+  ;; ADR 0005: an older image never runs against a newer schema.
+  (with-temporary-directory (directory)
+    (let* ((path (migrated-database directory))
+           (older (make-spine-store :name "spine-store" :process-generation "g"
+                                    :configuration (slice-for path)
+                                    :registry (spine-store-registry :through 1)))
+           (same (make-spine-store :name "spine-store" :process-generation "g"
+                                   :configuration (slice-for path))))
+      (is eq nil (multiple-value-list (preflight-service! same (open-context))))
+      (fail (preflight-service! older (open-context))
+          'konbini.lib.sqlite:migration-history-mismatch))))
 
 (define-test the-declarations-are-the-fixtures-own-keys
   (let ((declarations (spine-store-declarations "spine-store")))

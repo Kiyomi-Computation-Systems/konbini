@@ -124,3 +124,99 @@ with a heap of 1024 MiB, as a list: status, standard output, standard error."
               (konbini.app:make-build-facts :version "1" :profile "p")))
   (fail (konbini.app:make-build-facts :version "1" :profile "p" :profile-factory 'identity)
       'type-error))
+
+;;; The operator commands (ADR 0005; work package 11b)
+
+(defun action-of (&rest arguments)
+  "The action of ARGUMENTS, after a check that the status is 0 and nothing
+is to be printed."
+  (multiple-value-bind (status out err action) (apply #'command-of-values arguments)
+    (is = 0 status "~S" arguments)
+    (is equal "" out "~S" arguments)
+    (is equal "" err "~S" arguments)
+    action))
+
+(defun usage-error-of (&rest arguments)
+  "The first line on standard error of ARGUMENTS, after a check that they are
+a usage error with no action."
+  (multiple-value-bind (status out err action) (apply #'command-of-values arguments)
+    (is = 2 status "~S" arguments)
+    (is equal "" out "~S" arguments)
+    (false action "~S" arguments)
+    (true (search "Usage: konbini COMMAND" err) "~S" arguments)
+    (first (lines-of err))))
+
+(define-test command-verify-db-names-a-service
+  (is equal '(:verify-db :service "spine-store") (action-of "verify-db" "spine-store"))
+  (is equal '(:verify-db :service "a1-b") (action-of "verify-db" "a1-b")))
+
+(define-test command-backup-names-a-service-and-a-destination
+  (is equal '(:backup :service "spine-store" :destination "/var/backups/store.db")
+      (action-of "backup" "spine-store" "/var/backups/store.db")))
+
+(define-test command-migrate-takes-a-backup-destination-or-none
+  (is equal '(:migrate :service "spine-store" :backup nil) (action-of "migrate" "spine-store"))
+  (is equal '(:migrate :service "spine-store" :backup "/b/pre.db")
+      (action-of "migrate" "spine-store" "--backup" "/b/pre.db"))
+  (is equal '(:migrate :service "spine-store" :backup "/b/pre.db")
+      (action-of "migrate" "--backup" "/b/pre.db" "spine-store")))
+
+(define-test command-restore-is-confirmed-only-by-the-flag
+  (is equal '(:restore :service "spine-store" :source "/b/taken.db" :backup "/b/before.db"
+              :confirm? nil)
+      (action-of "restore" "spine-store" "/b/taken.db" "--backup" "/b/before.db"))
+  (is equal '(:restore :service "spine-store" :source "/b/taken.db" :backup "/b/before.db"
+              :confirm? t)
+      (action-of "restore" "spine-store" "/b/taken.db" "--backup" "/b/before.db" "--confirm"))
+  (is equal '(:restore :service "spine-store" :source "/b/taken.db" :backup "/b/before.db"
+              :confirm? t)
+      (action-of "restore" "--confirm" "--backup" "/b/before.db" "spine-store" "/b/taken.db")))
+
+(define-test command-an-operator-command-with-the-wrong-arguments-is-a-usage-error
+  (dolist (case '((("verify-db") "verify-db takes SERVICE")
+                  (("verify-db" "a" "b") "verify-db takes SERVICE")
+                  (("backup" "spine-store") "backup takes SERVICE DESTINATION")
+                  (("backup" "spine-store" "/a" "/b") "backup takes SERVICE DESTINATION")
+                  (("migrate") "migrate takes SERVICE")
+                  (("migrate" "spine-store" "/b") "migrate takes SERVICE")
+                  (("restore" "spine-store" "--backup" "/b") "restore takes SERVICE SOURCE")
+                  (("restore" "spine-store" "/s") "restore needs --backup DESTINATION")
+                  (("restore" "spine-store" "/s" "--confirm")
+                   "restore needs --backup DESTINATION")
+                  (("verify-db" "spine-store" "--confirm") "verify-db does not take --confirm")
+                  (("migrate" "spine-store" "--confirm") "migrate does not take --confirm")
+                  (("backup" "spine-store" "/a" "--backup" "/b")
+                   "backup does not take --backup")
+                  (("migrate" "spine-store" "--force") "unknown option: --force")
+                  (("migrate" "spine-store" "--backup") "--backup needs a path")
+                  (("migrate" "spine-store" "--backup" "/a" "--backup" "/b")
+                   "--backup is given twice")
+                  (("restore" "s" "/s" "--backup" "/b" "--confirm" "--confirm")
+                   "--confirm is given twice")))
+    (destructuring-bind (arguments message) case
+      (is equal (format nil "konbini: ~A" message) (apply #'usage-error-of arguments)
+          "~S" arguments))))
+
+(define-test command-a-path-that-is-not-absolute-is-a-usage-error
+  (is equal "konbini: DESTINATION must be an absolute path"
+      (usage-error-of "backup" "spine-store" "relative.db"))
+  (is equal "konbini: DESTINATION must be an absolute path"
+      (usage-error-of "backup" "spine-store" ""))
+  (is equal "konbini: SOURCE must be an absolute path"
+      (usage-error-of "restore" "spine-store" "taken.db" "--backup" "/b"))
+  (is equal "konbini: --backup must be an absolute path"
+      (usage-error-of "migrate" "spine-store" "--backup" "pre.db"))
+  (is equal "konbini: --backup must be an absolute path"
+      (usage-error-of "restore" "spine-store" "/s" "--backup" "--confirm")))
+
+(define-test command-a-service-argument-that-is-not-a-service-name-is-a-usage-error
+  (dolist (name (list "Spine" "a--b" "../x" "" "1a" "a-" "/abs" (format nil "a~Cb" #\Newline)))
+    (is equal "konbini: SERVICE must be a service name" (usage-error-of "verify-db" name)
+        "~S" name)))
+
+(define-test command-help-lists-the-operator-commands
+  (let ((out (second (command-of "--help"))))
+    (dolist (text '("migrate SERVICE [--backup DESTINATION]" "verify-db SERVICE"
+                    "backup SERVICE DESTINATION"
+                    "restore SERVICE SOURCE --backup DESTINATION [--confirm]"))
+      (true (search text out) "~A" text))))

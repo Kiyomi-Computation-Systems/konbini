@@ -162,3 +162,16 @@ the copy, or :VERIFICATION when the copy did not verify."))
                      (database-error-path condition)
                      (backup-failed-cause condition))))
   (:documentation "PATH is the destination."))
+
+(define-condition restore-failed (database-error)
+  ((cause :initarg :cause :reader restore-failed-cause
+          :documentation "The type name of the DATABASE-ERROR that stopped
+the copy of the source, :VERIFICATION when the copy did not verify, :SOURCE
+when the source is a file of the database itself, or :STORAGE when a file
+could not be synced, removed or renamed."))
+  (:report (lambda (condition stream)
+             (format stream "The database ~A was not replaced (~(~A~))."
+                     (database-error-path condition)
+                     (restore-failed-cause condition))))
+  (:documentation "PATH is the database that was to be replaced. Unless the
+cause is :STORAGE it is as it was."))

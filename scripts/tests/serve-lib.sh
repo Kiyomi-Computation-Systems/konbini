@@ -14,6 +14,7 @@ sealed=${SEALED:-scripts/sbcl-sealed.sh}
 exe=${1:?usage: SCRIPT EXECUTABLE}
 case $exe in /*) ;; *) exe=$root/$exe ;; esac
 client=apps/konbini/tests/process/http-request.lisp
+# An earlier build's history, for the upgrade case of operator-test.sh.
 migrate=apps/konbini/tests/process/migrate-spine.lisp
 tmp=$(mktemp -d)
 holder=
@@ -49,15 +50,16 @@ mkfifo "$tmp/stdin"
 sleep 3600 >"$tmp/stdin" &
 holder=$!
 
-# new_case: a fresh directory, migrated database and port in $dir, $db, $port.
+# new_case: a fresh directory, a database migrated by the executable's own
+# `migrate spine-store`, and port in $dir, $db, $port.
 new_case() {
   case=$((case + 1))
   dir=$tmp/case$case
   mkdir "$dir"
   db=$dir/app.db
   port=$((base + case))
-  (cd "$root" && "$sealed" --non-interactive --load "$migrate" --end-toplevel-options "$db") \
-    >"$dir/migrate" 2>&1 </dev/null || { cat "$dir/migrate" >&2; echo "serve-test: cannot migrate" >&2; exit 1; }
+  KONBINI_SPINE_STORE_DATABASE_PATH="$db" "$exe" migrate spine-store \
+    >"$dir/migrate" 2>&1 </dev/null || { cat "$dir/migrate" >&2; echo "serve-lib: cannot migrate" >&2; exit 1; }
 }
 
 # serve NAME [VARIABLE=VALUE ...]: start the executable in the background
