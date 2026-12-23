@@ -106,6 +106,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    ;; The command line and the toplevel of the executable
    #:build-facts #:build-facts? #:make-build-facts
    #:build-facts-version #:build-facts-profile #:build-facts-profile-factory
+   #:build-facts-revision #:revision?
    #:command-outcome #:make-toplevel
    ;; The operator commands (ADR 0005)
    #:backup-manifest #:backup-manifest? #:make-backup-manifest

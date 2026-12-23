@@ -163,8 +163,36 @@ heap size is set by =KONBINI_APPLICATION_RUNTIME_HEAP_MB=. The container
 launcher passes it to the runtime as =--dynamic-space-size=. When the two
 disagree, the start stops.
 
-The container image and its launcher are not built yet. They arrive later in
-Phase 1.
+** The container image
+
+No image is released yet: Phase 1 builds one of the test-only =spine=
+profile, to prove the build. =make docker-smoke= builds it and tests it with
+Docker, on the host. The rules below hold for every image.
+
+- The process runs as user and group 10001, not root.
+- Everything is under =/app=. Mount a volume at =/app/data= and point each
+  service's database path into it. The volume must be writable by user
+  10001.
+- The entry point is the launcher =/app/bin/konbini=, and the default command
+  is =serve=. Run an operator command with the same image, the same volume
+  and the same variables as =serve=:
+  =docker run --rm -v data:/app/data --env-file konbini.env IMAGE migrate SERVICE=.
+- The launcher reads one variable, =KONBINI_APPLICATION_RUNTIME_HEAP_MB=, and
+  passes it to the runtime. Do not start =/app/libexec/konbini= directly:
+  with another heap size configured, the start stops.
+- The health check probes =/health= on port 5000 inside the container. Keep
+  =KONBINI_APPLICATION_LISTENER_PORT= at 5000 and publish that port under
+  the number you want (=-p 8080:5000=). With another port inside, the
+  application works and Docker reports the container as unhealthy.
+- =docker stop= sends SIGTERM and, by default, kills the container 10
+  seconds later. Give it a timeout longer than
+  =KONBINI_APPLICATION_SHUTDOWN_GRACE_MS= (30 seconds by default):
+  =docker stop --time 35=, or =stop_grace_period= in Compose.
+- =konbini --version= prints the source revision the image was built from,
+  and =serve= logs it first, in =application_starting=. The image's
+  =org.opencontainers.image.revision= label holds the same value, and
+  =migrate= records it with each migration it applies. It is =unknown= for
+  an image built from a tree with uncommitted changes.
 
 ** Upgrade and rollback
 

@@ -52,6 +52,8 @@ show b
 check "second process: it ends by itself" [ "$status" != running ]
 check "second process: the exit status is 1" [ "$status" = 1 ]
 check "second process: it names the held lock" last_has "$dir/b.out" 'database_lock_held'
+# ADR 0015, "Release": the build is the first thing `serve` reports.
+check "the first line reports the build" sh -c 'head -1 "$1" | grep -q "\"event\":\"application_starting\".*\"profile\":\"spine\".*\"revision\":\"unknown\""' sh "$dir/b.out"
 check "second process: only events on standard output" only_json "$dir/b.out"
 port=$((port - 8))
 get /health

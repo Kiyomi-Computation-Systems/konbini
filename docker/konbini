@@ -1,0 +1,25 @@
+#!/bin/sh
+# The container launcher (ADR 0015, "Heap size"). SBCL must know its heap
+# size before the Lisp image starts, so this reads the one variable
+# KONBINI_APPLICATION_RUNTIME_HEAP_MB and nothing else. A value that is not
+# a decimal integer from 256 through 16384 (no sign, no leading zero, no
+# more than five digits) is not passed on: the application's own
+# configuration check then reports it as configuration_invalid.
+# The binary is exec'd, so it is process 1 and receives the signals, and its
+# standard input is /dev/null even when `docker run -i` gives the container a
+# pipe. scripts/tests/docker-smoke.sh checks each of these: the process, its
+# fd 0, the accepted heap size, and the refusal of abc, 100, a 30-digit number,
+# 255 and 16385.
+set -eu
+
+heap=${KONBINI_APPLICATION_RUNTIME_HEAP_MB:-}
+valid=no
+case $heap in
+  ''|*[!0-9]*|0*) ;;
+  *) if [ "${#heap}" -le 5 ] && [ "$heap" -ge 256 ] && [ "$heap" -le 16384 ]; then valid=yes; fi ;;
+esac
+
+if [ "$valid" = yes ]; then
+  exec /app/libexec/konbini --dynamic-space-size "$heap" "$@" </dev/null
+fi
+exec /app/libexec/konbini "$@" </dev/null

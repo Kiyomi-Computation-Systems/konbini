@@ -22,15 +22,33 @@ with a heap of 1024 MiB, as a list: status, standard output, standard error."
 (define-test command-version-reports-the-build
   (destructuring-bind (status out err) (command-of "--version")
     (is = 0 status)
-    (is equal '("konbini 1.2.3" "profile: spine" "heap-mib: 1024") (lines-of out))
+    (is equal '("konbini 1.2.3" "profile: spine" "heap-mib: 1024" "revision: unknown")
+        (lines-of out))
     (is equal "" err)))
 
 (define-test command-version-reports-the-facts-it-was-given
-  (is equal '("konbini 0.9.0" "profile: full" "heap-mib: 512")
+  (is equal '("konbini 0.9.0" "profile: full" "heap-mib: 512"
+              "revision: 0123456789abcdef0123456789abcdef01234567")
       (lines-of (nth-value 1 (konbini.app:command-outcome
                               '("--version")
-                              (konbini.app:make-build-facts :version "0.9.0" :profile "full")
+                              (konbini.app:make-build-facts
+                               :version "0.9.0" :profile "full"
+                               :revision "0123456789abcdef0123456789abcdef01234567")
                               512)))))
+
+(define-test command-a-revision-is-unknown-or-a-commit-id
+  ;; ADR 0015, "Release": the binary reports the source revision the image
+  ;; build passed in. It is echoed on a terminal, so nothing else gets in.
+  (flet ((facts (revision)
+           (konbini.app:make-build-facts :version "1" :profile "p" :revision revision)))
+    (is equal "unknown" (konbini.app:build-facts-revision
+                         (konbini.app:make-build-facts :version "1" :profile "p")))
+    (is equal "abcdef0" (konbini.app:build-facts-revision (facts "abcdef0")))
+    (dolist (bad (list "" "abcdef" "ABCDEF0" "abcdefg" "abcdef0 " "unknown "
+                       (make-string 65 :initial-element #\a) (format nil "abcdef0~%") nil 7))
+      (fail (facts bad) 'type-error "~S" bad))
+    (true (konbini.app:revision? (make-string 64 :initial-element #\a)))
+    (false (konbini.app:revision? "Unknown"))))
 
 (define-test command-help-is-konbinis-own
   (destructuring-bind (status out err) (command-of "--help")

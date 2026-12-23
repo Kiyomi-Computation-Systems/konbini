@@ -44,6 +44,17 @@ case $kind in
       *) refuse "PROFILE must be one of: spine (make build PROFILE=spine)" ;;
     esac
     ;;
+  revision)
+    # What the build may bake in as the source revision: empty (not told),
+    # "unknown", or 7 to 64 lower-case hexadecimal digits.
+    # KONBINI.APP:REVISION? applies the same rule to what is not empty.
+    message="build: REVISION must be a commit id of 7 to 64 lower-case hexadecimal digits, or unknown"
+    case $value in
+      ''|unknown) ;;
+      *[!0-9a-f]*) refuse "$message" ;;
+      *) [ "${#value}" -ge 7 ] && [ "${#value}" -le 64 ] || refuse "$message" ;;
+    esac
+    ;;
   *)
     refuse "checked-name: unknown kind '$kind'"
     ;;

@@ -18,7 +18,11 @@ set -eu
 
 prefix=${1:?usage: sh ci/install-sbcl.sh PREFIX}
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-version=$(sed -n 's/^SBCL_VERSION *:= *//p' "$root/Makefile")
+# SBCL_VERSION in the environment (the image build) wins over the Makefile.
+version=${SBCL_VERSION:-}
+if [ -z "$version" ]; then
+  version=$(sed -n 's/^SBCL_VERSION *:= *//p' "$root/Makefile" 2>/dev/null || true)
+fi
 [ -n "$version" ] || { echo "install-sbcl: no SBCL_VERSION in the Makefile" >&2; exit 1; }
 
 if [ -x "$prefix/bin/sbcl" ] && [ "$("$prefix/bin/sbcl" --version)" = "SBCL $version" ]; then

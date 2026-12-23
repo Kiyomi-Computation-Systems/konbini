@@ -1,0 +1,10 @@
+.git
+.guix-env
+.ci
+ocicl
+build
+spikes
+.plans
+.github
+**/*.fasl
+scripts/tests

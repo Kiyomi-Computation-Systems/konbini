@@ -1,10 +1,17 @@
-# Continuous integration (ADR 0015): `make check` on both supported
-# architectures, each on a native runner. No job uses emulation.
+# Continuous integration (ADR 0015): `make check` and `make docker-smoke` on
+# both supported architectures, each on a native runner. No job uses
+# emulation.
 #
-# `make docker-smoke` joins when there is an application to build an image
-# of. SBCL and SQLite are the pinned releases, built from checksummed
-# source and cached (ADR 0015, ADR 0005): Ubuntu packages neither. libargon2
-# is Ubuntu's; `make doctor` checks only that it loads.
+# SBCL and SQLite are the pinned releases, built from checksummed source and
+# cached (ADR 0015, ADR 0005): Ubuntu packages neither. libargon2 is
+# Ubuntu's; `make doctor` checks only that it loads.
+#
+# The image's toolchain is two images of its own, each named after a hash of
+# what it is made from (scripts/docker-image.sh): the pinned Debian with the
+# pinned SBCL and SQLite, and on top of it ocicl and the libraries of
+# ocicl.csv. CI is not free here: the job keeps both in the cache as tar
+# files and loads them, so SBCL is built in Docker only when a pin or its
+# stage changes, and the libraries only when ocicl.csv or theirs does.
 name: CI
 
 # A push to a branch with an open pull request would otherwise run twice.
@@ -122,3 +129,87 @@ jobs:
 
       - name: make check
         run: make check
+
+  docker-smoke:
+    name: make docker-smoke (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Name the two toolchain images
+        id: toolchain
+        run: |
+          echo "base=$(sh scripts/docker-image.sh toolchain-base-tag)" >> "$GITHUB_OUTPUT"
+          echo "libraries=$(sh scripts/docker-image.sh toolchain-tag)" >> "$GITHUB_OUTPUT"
+
+      # Two saved images, so a change to ocicl.csv does not rebuild SBCL.
+      - name: Restore the base toolchain image (Debian, SBCL, SQLite)
+        id: base
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/toolchain-base.tar
+          key: toolchain-base-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.base }}
+
+      - name: Restore the libraries toolchain image (ocicl and ocicl.csv)
+        id: libraries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/toolchain.tar
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.libraries }}
+
+      # A file that does not load is not a reason to fail: the next step
+      # builds what is missing.
+      - name: Load the images that were restored
+        run: |
+          for file in .ci/toolchain-base.tar .ci/toolchain.tar; do
+            if [ -f "$file" ]; then docker load --input "$file" || true; fi
+          done
+
+      - name: Build the toolchain images unless loaded
+        run: sh scripts/docker-image.sh toolchain
+
+      # Saved before the smoke test, so a failing test does not cost the
+      # next run a toolchain build.
+      - name: Write the base image to a file
+        if: steps.base.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .ci
+          # With the libraries image restored and the base evicted, no base
+          # image was built: there is then nothing to save.
+          if docker image inspect "${{ steps.toolchain.outputs.base }}" >/dev/null 2>&1; then
+            docker save --output .ci/toolchain-base.tar "${{ steps.toolchain.outputs.base }}"
+          fi
+
+      - name: Save the base image
+        if: steps.base.outputs.cache-hit != 'true' && hashFiles('.ci/toolchain-base.tar') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/toolchain-base.tar
+          key: toolchain-base-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.base }}
+
+      - name: Write the libraries image to a file
+        if: steps.libraries.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .ci
+          docker save --output .ci/toolchain.tar "${{ steps.toolchain.outputs.libraries }}"
+
+      - name: Save the libraries image
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/toolchain.tar
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.libraries }}
+
+      - name: make docker-smoke
+        run: make docker-smoke

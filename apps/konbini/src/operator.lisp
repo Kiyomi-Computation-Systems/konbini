@@ -135,6 +135,7 @@ not UTF-8."
   (path "" :type string :read-only t)
   (registry nil :read-only t)
   (revision "" :type string :read-only t)
+  (version "" :type string :read-only t)
   (clock #'get-universal-time :type function :read-only t)
   (lock-function #'identity :type function :read-only t)
   (sink nil :read-only t))
@@ -213,7 +214,7 @@ are removed."
                     :service (operator-context-service context)
                     :fingerprint (concatenate 'string "sha256:"
                                               (konbini.lib.sqlite:file-sha-256 destination))
-                    :revision (operator-context-revision context)
+                    :revision (operator-context-version context)
                     :sqlite-version (konbini.lib.sqlite:loaded-sqlite-version)
                     :history (%copy-history context destination report)
                     :completed-at (%context-time context)
@@ -422,7 +423,8 @@ database and a registry function."
               :path (konbini.lib.config:config-value
                      configuration (format nil "~A.database.path" service))
               :registry (funcall (service-spec-migration-registry spec))
-              :revision (build-facts-version facts)
+              :revision (build-facts-revision facts)
+              :version (build-facts-version facts)
               :clock clock
               :lock-function lock-function
               :sink sink)))))

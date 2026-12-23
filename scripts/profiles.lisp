@@ -38,15 +38,17 @@ repository root.")
   "The property list of the profile NAME, a string, or NIL."
   (rest (assoc name *profiles* :test #'string=)))
 
-(defun selected-profile-entry (program)
-  "The name and the property list of the profile the command line names.
-The command line must hold exactly one argument, an allowlisted name;
-otherwise say so as PROGRAM and exit with status 2."
+(defun selected-profile-entry (program &key (optional 0))
+  "The name and the property list of the profile the command line names,
+and the arguments after the name. The command line must hold an allowlisted
+name and at most OPTIONAL more arguments; otherwise say so as PROGRAM and
+exit with status 2."
   (let* ((arguments (uiop:command-line-arguments))
          (name (first arguments))
-         (entry (and name (null (rest arguments)) (profile-entry name))))
+         (entry (and name (<= (length (rest arguments)) optional) (profile-entry name))))
     (unless entry
-      (format *error-output* "~&~A: PROFILE must be one of: ~{~A~^, ~}~%"
-              program (mapcar #'first *profiles*))
+      (format *error-output* "~&~A: PROFILE must be one of: ~{~A~^, ~}~
+                              ~[~:;, followed by at most ~:*~D more argument~:P~]~%"
+              program (mapcar #'first *profiles*) optional)
       (uiop:quit 2))
-    (values name entry)))
+    (values name entry (rest arguments))))

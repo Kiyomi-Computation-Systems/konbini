@@ -20,8 +20,16 @@ set -eu
 
 prefix=${1:?usage: sh ci/install-sqlite.sh PREFIX}
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-version=$(sed -n 's/^SQLITE_VERSION *:= *//p' "$root/Makefile")
-year=$(sed -n 's/^SQLITE_YEAR *:= *//p' "$root/Makefile")
+# SQLITE_VERSION and SQLITE_YEAR in the environment (the image build) win
+# over the Makefile.
+version=${SQLITE_VERSION:-}
+year=${SQLITE_YEAR:-}
+if [ -z "$version" ]; then
+  version=$(sed -n 's/^SQLITE_VERSION *:= *//p' "$root/Makefile" 2>/dev/null || true)
+fi
+if [ -z "$year" ]; then
+  year=$(sed -n 's/^SQLITE_YEAR *:= *//p' "$root/Makefile" 2>/dev/null || true)
+fi
 [ -n "$version" ] || { echo "install-sqlite: no SQLITE_VERSION in the Makefile" >&2; exit 1; }
 [ -n "$year" ] || { echo "install-sqlite: no SQLITE_YEAR in the Makefile" >&2; exit 1; }
 

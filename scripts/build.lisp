@@ -28,8 +28,10 @@
                        (uiop:string-suffix-p name "/tests")))
                  (asdf:already-loaded-systems)))
 
-(multiple-value-bind (name entry) (selected-profile-entry "build")
-  (destructuring-bind (&key system factory artifact) entry
+(multiple-value-bind (name entry more) (selected-profile-entry "build" :optional 1)
+  (destructuring-bind (&key system factory artifact
+                       &aux (revision (or (first more) "unknown")))
+      entry
     (unless (equal (uiop:getenv "SEALED_POLICY") "production")
       (fail! "not started by scripts/sbcl-sealed.sh --production"))
     (unless (= 1024 (floor (sb-ext:dynamic-space-size) (* 1024 1024)))
@@ -51,6 +53,7 @@
                                     :version (asdf:component-version
                                               (asdf:find-system "konbini.app"))
                                     :profile built-name
+                                    :revision revision
                                     :profile-factory
                                     (fdefinition (uiop:find-symbol* (second factory)
                                                                     (first factory)))))
