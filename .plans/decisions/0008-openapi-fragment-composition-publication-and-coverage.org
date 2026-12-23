@@ -14,6 +14,11 @@ Phase 1, which has no API provider.
 This record governs the fragment, composition, publication, and route-contract
 policies below.
 
+Amended on 2026-12-23, an owner decision for the Phase 2 plan
+(=phase-02-front-door.org=, decision 19; failure ledger MD-LIF-51):
+=GET /openapi.json= is served as =application/json=, with no =charset=
+parameter, as ADR 0003 requires of every JSON response.
+
 Amended on 2026-12-19: every operation under =/api= documents the =503=
 Problem that the ADR 0007 in-flight admission limit returns, through one
 base-owned response component.
@@ -275,7 +280,7 @@ explicitly classify any removal or incompatible wire change under ADR 0003
 before publication.
 
 Every running application exposes its retained runtime bytes at unauthenticated
-=GET /openapi.json= with =application/json; charset=utf-8= and a strong ETag
+=GET /openapi.json= with =application/json= and a strong ETag
 equal to the quoted document digest. This application-owned route is itself
 described in the base document. Conditional =If-None-Match= returns =304= with
 no body. The endpoint does not read the filesystem, recompose the document,

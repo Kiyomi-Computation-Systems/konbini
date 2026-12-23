@@ -20,10 +20,11 @@ Docker container.
   status is "Proposed" is not binding yet: do not implement it until it
   is accepted.
 
-**Status: Phase 1, the platform spine.** Phase 0 closed on 2026-12-21.
-`.plans/phase-01-platform-spine.org` is approved and governs the work: two
-fixture services in a test-only `spine` profile, built, started,
-health-checked and stopped. It migrates no behavior.
+**Status: Phase 2, the capability-mounted front door.** Phase 1, the
+platform spine, closed on 2026-12-23 (`.plans/phase-01-platform-spine.org`,
+"Review record"). `.plans/phase-02-front-door.org` is approved and governs
+the work: public mounts, the request path, the wire conventions, OpenAPI,
+and a `full` profile of fake providers. It migrates no behavior.
 
 - Build in the order of the plan's work packages. Each package starts with
   a failing test and names the deliberate defect that must make it fail.
@@ -42,7 +43,7 @@ The repository also holds the build toolchain and the spikes:
   test-first rule and from nothing else. Never copy spike code into the
   product, and never make anything outside `spikes/` depend on it.
 - No service, library or application code is written until its phase
-  begins. In Phase 1 that means only what the Phase 1 plan's work packages
+  begins. In Phase 2 that means only what the Phase 2 plan's work packages
   name. `CHANGELOG.md` is created with the first release.
 - The state models, the verification plan and the accepted decision
   records are frozen against review-and-fix rounds. Record a defect in
