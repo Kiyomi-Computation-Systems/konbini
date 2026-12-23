@@ -988,6 +988,21 @@ four that the first suite did not catch (FL-LIF-TABLE-02).
 | Source behavior references | ADR 0015; =.github/workflows/ci.yml=. |
 | Reviewer | None yet. Not shown by a test here: the two inline steps of the workflow (reading a pull request's changed files from GitHub, and the job conditions). Pull request 67 showed the run case: the four heavy jobs ran and the gate passed. The pull request that records this sentence changes documents alone and shows the skip case. |
 
+** FL-BND-03: a fixture's tests failed once inside the boundary probe, with nothing to say why
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-23, in the CI run on =main= after pull request 67. Not a planned failing test: one failure, not reproduced. Open. |
+| Contract IDs | ADR 0002, "Dependency-boundary checks" (a service's tests run without the application); ADR 0015 AC 1 |
+| Claimed invariant | The tests of =konbini.service.spine-store/tests= pass in a fresh process that has not loaded the application. |
+| Intentional defect | None. |
+| Negative fixture | None. |
+| Expected failure | None. |
+| Observed failure command and excerpt | =make check= on the x86-64 runner: "boundary-probe: konbini.service.spine-store/tests (test): status 1" and "Tests failed in KONBINI.SERVICE.SPINE-STORE.TESTS", so =OBSERVE-TEST-OF-A-REAL-SERVICE-RUNS-WITHOUT-THE-APPLICATION= failed 1 of 4 ("Passed: 912, Failed: 1"). The probe discards the child's standard output, so the log does not name the assertion. The same tree passed on arm64 in that run and on both architectures in the pull request's own run. |
+| Restored passing command | The failed job run again, unchanged: passed. =make test-system SYSTEM=konbini.service.spine-store= twenty times in the container: 260 passed and none failed, each time. |
+| Source behavior references | =libraries/test-support/src/boundary-probe.lisp=, =observe-load!=; neither it nor the fixture was changed by pull request 67. |
+| Reviewer | None. Taken for a race in one of the fixture's tests that the busier runner showed, which is a guess. Since the ruleset of FL-CI-01, such a failure on a pull request blocks its merge until the job is run again. For Phase 2: the probe passes on the child's test output when the child fails, so that the next failure names its assertion; the race is looked for then, not before. |
+
 * Model defects found after the freeze
 
 =.plans/spike-plan.org= froze the state models, the verification plan and the
