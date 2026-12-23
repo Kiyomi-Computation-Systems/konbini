@@ -86,6 +86,8 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   ;; APP-10 left the application :DRAINING and no STOP-APPLICATION! has taken
   ;; the shutdown over yet. Changed only under RECORD-MUTEX.
   (worker-shutdown-pending? nil)
+  ;; REPORT-THREAD-FAILURE! applied APP-10. Changed only under RECORD-MUTEX.
+  (thread-failed? nil)
   (jitter nil :read-only t)
   ;; The listener's seam and the event function (see MAKE-APPLICATION).
   (listen-function nil :read-only t)
@@ -272,7 +274,9 @@ APPLICATION-NOT-STOPPED."
   "The exit status of `serve` for APPLICATION, which must be :STOPPED, else
 APPLICATION-NOT-STOPPED: KONBINI.LIB.LIFECYCLE:EXIT-STATUS of its applied
 rows, with the release-error-during-abort flag the coordinator recorded. It
-is 0 only when the final report is complete and records no failure."
+is 0 only when the final report is complete and no row records a failure. A
+failure recorded with no row (REPORT-THREAD-FAILURE! before a start) does
+not change it: SERVE! makes the process's status nonzero then."
   (check-type application application-runtime)
   (let ((state (application-state application)))
     (unless (eq state :stopped)

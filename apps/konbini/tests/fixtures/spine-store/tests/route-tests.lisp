@@ -19,9 +19,10 @@
                          :name "rt request"))
 
 (defun rt-route-handler (store)
-  "The handler of the store's one route, after checking the route's shape."
+  "The handler of the store's first route, after checking the route's shape."
   (let ((routes (konbini.service.spine-store.http:make-spine-store-routes store)))
-    (destructuring-bind ((method path handler)) routes
+    (destructuring-bind ((method path handler) &rest others) routes
+      (declare (ignore others))
       (assert (eq :get method))
       (assert (string= "/hold-connection" path))
       handler)))
@@ -37,14 +38,18 @@
          (settle! ,store)
          (release-handles! ,ledger)))))
 
-(define-test route-the-store-supplies-one-relative-route
+(define-test route-the-store-supplies-two-relative-routes
   (with-temporary-directory (directory)
     (let* ((store (store-at (migrated-database directory)))
            (routes (konbini.service.spine-store.http:make-spine-store-routes store)))
-      (is = 1 (length routes))
+      (is = 2 (length routes))
       (is eq :get (first (first routes)))
       (is string= "/hold-connection" (second (first routes)))
       (true (functionp (third (first routes))))
+      (is eq :get (first (second routes)))
+      (is string= "/arm-worker-fault" (second (second routes)))
+      (is equal '(200 (:content-type "text/plain") "armed")
+          (funcall (third (second routes)) '(:method :get)))
       ;; A fresh list on each call
       (false (eq routes (konbini.service.spine-store.http:make-spine-store-routes store))))))
 

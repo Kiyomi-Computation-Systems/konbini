@@ -18,6 +18,7 @@
   (let ((declarations (spine-store-declarations "spine-store")))
     (is equal '("spine-store.test.fail-step" "spine-store.test.hold-connection-ms"
                 "spine-store.test.hold-start-ms"
+                "spine-store.test.report-fault"
                 "spine-store.test.worker-critical" "spine-store.test.worker-fault"
                 "spine-store.test.worker-fault-armed"
                 "spine-store.test.worker-fault-generations")

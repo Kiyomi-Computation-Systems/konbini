@@ -328,3 +328,44 @@ temporary directory, and remove the directory afterwards."
          (false (search "from-the-environment" printed))
          (false (search path printed))
          (true (search "<redacted>" (string-downcase printed))))))))
+
+;;; A file: reference to something that is not a regular file (Phase 1
+;;; plan, notes from WP10: a FIFO would block the configuration before any
+;;; deadline).
+
+(define-test file-resolver-answers-nil-for-a-fifo-without-waiting-for-a-writer
+  (call-with-environment-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "fifo"))
+           (resolver (make-secret-resolver (constantly '()))))
+       (is = 0 (sb-alien:alien-funcall
+                (sb-alien:extern-alien "mkfifo" (function sb-alien:int sb-alien:c-string
+                                                          sb-alien:unsigned-int))
+                path #o600))
+       (let ((thread (sb-thread:make-thread
+                      (lambda () (funcall resolver (file-reference path))))))
+         (is eq nil (sb-thread:join-thread thread :default :blocked :timeout 5))
+         ;; A reader that did block is let go, so the test leaves no thread.
+         (when (sb-thread:thread-alive-p thread)
+           (with-open-file (stream (sb-ext:parse-native-namestring path)
+                                   :direction :output :if-exists :append)
+             (write-line "x" stream))
+           (sb-thread:join-thread thread :default nil :timeout 5)))))))
+
+(define-test file-resolver-reads-a-regular-file-through-a-symbolic-link
+  ;; a mounted secret is a symbolic link as a rule
+  (call-with-environment-directory
+   (lambda (directory)
+     (let ((target (concatenate 'string directory "target"))
+           (link (concatenate 'string directory "link")))
+       (write-text! target (format nil "s3cret~%"))
+       (is = 0 (sb-alien:alien-funcall
+                (sb-alien:extern-alien "symlink" (function sb-alien:int sb-alien:c-string
+                                                           sb-alien:c-string))
+                target link))
+       (is equal "s3cret" (funcall (make-secret-resolver (constantly '()))
+                                   (file-reference link)))))))
+
+(define-test file-resolver-answers-nil-for-a-device
+  ;; readable, empty, and not a regular file
+  (is eq nil (funcall (make-secret-resolver (constantly '())) (file-reference "/dev/null"))))

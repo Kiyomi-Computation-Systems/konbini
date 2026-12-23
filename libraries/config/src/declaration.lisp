@@ -159,6 +159,17 @@ value must be supplied whenever it applies."
   (check-type declaration key-declaration)
   (not (or (declaration-default? declaration) (declaration-default-function declaration))))
 
+(defun declaration-default-kind (declaration)
+  "Two values that say what DECLARATION's default is, for documentation:
+:REQUIRED and NIL when it has none; :COMPUTED and NIL when a function
+computes it from other keys; :LITERAL and a fresh copy of the default
+otherwise."
+  (check-type declaration key-declaration)
+  (cond ((declaration-default? declaration)
+         (values :literal (fresh-value (declaration-default declaration))))
+        ((declaration-default-function declaration) (values :computed nil))
+        (t (values :required nil))))
+
 (defun declaration-environment-name (declaration)
   "The environment variable that binds DECLARATION."
   (check-type declaration key-declaration)

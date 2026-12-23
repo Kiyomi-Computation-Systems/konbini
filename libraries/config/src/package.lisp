@@ -33,6 +33,7 @@ application shell supplies the reader and the resolver.")
    #:declaration-type
    #:declaration-sensitivity
    #:declaration-required?
+   #:declaration-default-kind
    #:declaration-environment-name
    #:rule
    #:make-rule

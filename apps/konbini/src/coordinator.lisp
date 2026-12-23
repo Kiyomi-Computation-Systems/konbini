@@ -658,10 +658,18 @@ does."
 
 (defun %apply-worker-terminal! (application entry)
   "Apply the critical terminal condition of a worker of the service ENTRY, by
-the state of APPLICATION. The caller holds the record mutex. APP-10 closes the
-gate and wakes the waiters for the shutdown request in the same step."
-  (let ((state (application-runtime-state application))
-        (failure (cons (service-runtime-name entry) "worker_restart_budget_exhausted")))
+the state of APPLICATION. The caller holds the record mutex."
+  (%apply-terminal! application
+                    (cons (service-runtime-name entry) "worker_restart_budget_exhausted")
+                    nil))
+
+(defun %apply-terminal! (application failure rowless?)
+  "Apply a terminal condition with the failure FAILURE, (COMPONENT . REASON),
+by the state of APPLICATION. The caller holds the record mutex. APP-10 closes
+the gate and wakes the waiters for the shutdown request in the same step. In
+a state the table has no row for, INVALID-LIFECYCLE-TRANSITION is signalled,
+unless ROWLESS?: then FAILURE is recorded and the shutdown request is set."
+  (let ((state (application-runtime-state application)))
     (case state
       (:running
        ;; APP-10: the failure, and the shutdown request, as REQUEST-STOP! sets
@@ -694,7 +702,13 @@ gate and wakes the waiters for the shutdown request in the same step."
       (t
        ;; :NEW, :CONSTRUCTED, :PREFLIGHTING, :FAILED: the table has no row
        ;; and signals INVALID-LIFECYCLE-TRANSITION
-       (konbini.lib.lifecycle:application-transition state :worker-terminal-condition)))
+       (cond (rowless?
+              (push failure (application-runtime-failures application))
+              (setf (application-runtime-stop-requested? application) t)
+              (sb-thread:condition-broadcast (application-runtime-stop-queue application)))
+             (t
+              (konbini.lib.lifecycle:application-transition
+               state :worker-terminal-condition)))))
     (values)))
 
 (defun report-worker-event! (application service-name event worker-name critical?)
@@ -770,6 +784,40 @@ fields \"service\", \"worker\" and \"critical\" (:TRUE or :FALSE). A refused rep
         (apply #'%emit! application :error "worker_terminal" fields)))
   (values))
 
+(defun report-thread-failure! (application)
+  "Report to APPLICATION that a thread of the process failed with an ERROR
+that nothing handled (a supervisor's ticking thread, the listener's accepting
+thread, any other thread that is not a request's or a worker's own boundary),
+and return no value. It is safe from any thread but the failed one's failure
+hook: an ordinary thread calls it. It takes the record mutex and no other,
+and runs no teardown.
+
+The state tables have no event for it. It is applied as a critical worker's
+terminal condition is (REPORT-WORKER-EVENT!), with the failure
+(\"application\" . \"thread_failed\") in place of the service's:
+
+- :RUNNING, APP-10: the application is :DRAINING, the gate is closed, the
+  shutdown deadline is set and every WAIT-FOR-STOP-REQUEST! wakes; the next
+  STOP-APPLICATION! carries the shutdown out and the exit status is nonzero.
+- :STARTING: the starting thread applies APP-17 and APP-07 at its next look.
+- :DRAINING, :STOPPING, APP-18: the failure is recorded and the teardown
+  goes on.
+- :STOPPED, APP-19: the row only.
+- any other state (no START-APPLICATION! yet, or its first steps): the
+  failure is recorded and the shutdown request is set as REQUEST-STOP! sets
+  it. No row is applied, so the rows alone may give the exit status 0:
+  `serve` exits nonzero whenever a thread failed.
+
+The event \"shutdown_started\" of a shutdown that this call began (APP-10)
+has the cause \"thread_failed\"."
+  (check-type application application-runtime)
+  (sb-thread:with-mutex ((application-runtime-record-mutex application))
+    ;; The cause of a shutdown is what began it: APP-10 from :RUNNING.
+    (when (eq :running (application-runtime-state application))
+      (setf (application-runtime-thread-failed? application) t))
+    (%apply-terminal! application (cons "application" "thread_failed") t))
+  (values))
+
 (defun wait-for-stop-request! (application)
   "Block the calling thread until the shutdown request of APPLICATION is set,
 and return no value: at once when it is already set. The request is set by
@@ -836,7 +884,8 @@ The steps, with the rows they apply:
    e. APP-04 and the opening of the gate, in one step under the record
       mutex, unless the checks find a terminal condition, the request or the
       deadline first: no request is admitted before :RUNNING and none is
-      refused after it. Then the event \"application_running\" is reported.
+      refused after it. Then the event \"application_running\" is reported,
+      with the field \"generation\", the process generation.
 
 Between any two steps, and between any two services inside a step, and again
 in the one step with APP-04, the coordinator looks first for a terminal
@@ -918,7 +967,8 @@ its SERVICE-RUNTIME-ROWS, in the order applied."
     (let* ((tag (list :startup))
            (outcome (catch tag (%startup-steps! application tag began-ms) :running)))
       (if (eq outcome :running)
-          (%emit! application :info "application_running")
+          (%emit! application :info "application_running"
+                  "generation" (application-process-generation application))
           (progn (%fail-startup! application outcome)
                  (%cleanup! application)))))
   (application-state application))
@@ -979,7 +1029,8 @@ Shutdown from :RUNNING:
    then 1. The look at the state and the row are one step, so a terminal
    condition reported at that moment is APP-10 before it or APP-18 after it,
    never both APP-09 and APP-10. The event \"shutdown_started\" is then reported,
-   with the cause \"stop_request\" or \"worker_terminal\".
+   with the cause \"stop_request\" or \"worker_terminal\", or \"thread_failed\"
+   when REPORT-THREAD-FAILURE! applied the APP-10.
 2. Wait for the requests in flight (WAIT-FOR-ADMITTED-REQUESTS!, on the
    application's clock) until none is left or until the lesser of the clock
    now plus application.shutdown.request-drain-ms and the shutdown deadline.
@@ -1064,7 +1115,10 @@ What it does not do:
          (%emit! application :info "shutdown_started" "cause"
                  (ecase cause
                    (:stop-request "stop_request")
-                   (:worker-terminal "worker_terminal"))))
+                   (:worker-terminal
+                    (if (application-runtime-thread-failed? application)
+                        "thread_failed"
+                        "worker_terminal")))))
        (%drain-requests! application)
        (%finish! application (%teardown-services! application)))
       (:new

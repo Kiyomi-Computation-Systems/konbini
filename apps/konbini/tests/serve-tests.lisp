@@ -184,6 +184,11 @@ stop it afterwards."
 ;;; signal handler: a test calls NOTE-SIGNAL!, and the process tests of
 ;;; scripts/tests/serve-test.sh send the real signals.
 
+(alexandria:define-constant +sv-heap-bytes+ (* 1024 1024 1024)
+  :documentation "The heap the tests tell SERVE! it runs in: the default of
+application.runtime.heap-mb. The test image's own heap is whatever SBCL
+defaults to.")
+
 (defun sv-lines (stream-or-string)
   "The lines of a log, as a list of strings."
   (let ((text (if (stringp stream-or-string)
@@ -220,6 +225,7 @@ writing its log to OUTPUT and reading BOX; its result is the exit status."
                             :output output
                             :signal-box box
                             :install-signal-handlers? nil
+                            :heap-bytes +sv-heap-bytes+
                             :listen-function (dp-null-listen-function)))
                   "sv serve"))
 
@@ -288,6 +294,7 @@ writing its log to OUTPUT and reading BOX; its result is the exit status."
                                               "HOME=/somewhere"))
                          :output output
                          :install-signal-handlers? nil
+                            :heap-bytes +sv-heap-bytes+
                          :listen-function (lambda (handler settings context)
                                             (declare (ignore handler settings context))
                                             (error 'listener-start-failed :reason :bind-failed))))
@@ -330,6 +337,7 @@ writing its log to OUTPUT and reading BOX; its result is the exit status."
                          :environment (lambda () '())
                          :output output
                          :install-signal-handlers? nil
+                            :heap-bytes +sv-heap-bytes+
                          :listen-function (lambda (handler settings context)
                                             (declare (ignore handler settings context))
                                             (error 'listener-start-failed :reason :bind-failed))))
@@ -355,6 +363,7 @@ writing its log to OUTPUT and reading BOX; its result is the exit status."
                           :environment (lambda () '())
                           :output output :signal-box box
                           :install-signal-handlers? nil
+                            :heap-bytes +sv-heap-bytes+
                           :listen-function
                           (lambda (handler settings context)
                             (declare (ignore handler settings))
@@ -367,3 +376,125 @@ writing its log to OUTPUT and reading BOX; its result is the exit status."
     (let ((last-line (first (last (sv-lines output)))))
       (true (search "\"event\":\"application_stopped\"" last-line))
       (true (search "\"exit_status\":0" last-line)))))
+
+;;; The process edge inside SERVE! (ADR 0015; work package 11a)
+
+(defun sv-run (keys &key after-running entries)
+  "Run SERVE! for DP-PROFILE in a thread with the extra keyword arguments
+KEYS; once it logged application_running call AFTER-RUNNING, a function of no
+arguments, when given. Return its exit status (or :TIMEOUT) and its lines."
+  (let* ((output (make-string-output-stream))
+         (signal-box (make-signal-box))
+         (thread (dp-safe-thread
+                  (lambda ()
+                    ;; KEYS first: the first of two equal keywords wins.
+                    (apply #'serve! (dp-profile)
+                           (append keys
+                                   (list :environment (lambda () entries)
+                                         :output output
+                                         :signal-box signal-box
+                                         :install-signal-handlers? nil
+                                         :listen-function (dp-null-listen-function)
+                                         :heap-bytes +sv-heap-bytes+))))
+                  "sv serve"))
+         (seen ""))
+    (when after-running
+      (true (dp-wait-until
+             (lambda ()
+               (setf seen (concatenate 'string seen (get-output-stream-string output)))
+               (search "application_running" seen))))
+      (funcall after-running signal-box))
+    (let ((status (sb-thread:join-thread thread :default :timeout :timeout 10)))
+      (values status
+              (sv-lines (concatenate 'string seen (get-output-stream-string output)))))))
+
+(define-test serve-a-heap-of-another-size-stops-the-start
+  ;; ADR 0015 AC 7: nonzero, before anything is constructed or bound.
+  (let ((listened? nil))
+    (multiple-value-bind (status lines)
+        (sv-run (list :heap-bytes (* 512 1024 1024)
+                      :listen-function (lambda (handler settings context)
+                                         (declare (ignore handler settings context))
+                                         (setf listened? t)
+                                         (constantly t))))
+      (is eql 1 status)
+      (false listened?)
+      (true (every #'sv-json-line? lines))
+      (is = 1 (length lines))
+      (let ((line (sv-line-with lines "heap_mismatch")))
+        (true line)
+        (true (search "\"level\":\"error\"" line))
+        (true (search "\"configured_mb\":1024" line))
+        (true (search "\"running_mb\":512" line)))
+      (false (sv-line-with lines "application_running")))))
+
+(define-test serve-a-heap-of-the-configured-size-starts
+  (multiple-value-bind (status lines)
+      (sv-run (list :heap-bytes (* 512 1024 1024))
+              :entries '("KONBINI_APPLICATION_RUNTIME_HEAP_MB=512")
+              :after-running #'note-signal!)
+    (is eql 0 status)
+    (false (sv-line-with lines "heap_mismatch"))))
+
+(define-test serve-names-the-process-generation-when-running
+  (multiple-value-bind (status lines) (sv-run '() :after-running #'note-signal!)
+    (is eql 0 status)
+    (let* ((line (sv-line-with lines "application_running"))
+           (start (search "\"generation\":\"" line)))
+      (true start)
+      (let ((generation (subseq line (+ start 14) (+ start 14 32))))
+        (true (every (lambda (character) (digit-char-p character 16)) generation))
+        (is char= #\" (char line (+ start 14 32)))))))
+
+(define-test serve-a-failed-thread-is-a-coordinated-shutdown-and-a-nonzero-exit
+  (let ((box (make-failure-box)))
+    (multiple-value-bind (status lines)
+        (sv-run (list :failure-box box)
+                :after-running (lambda (signal-box)
+                                 (declare (ignore signal-box))
+                                 ;; armed: the serving thread and the relay
+                                 (is = 2 (length (konbini.app::failure-box-coordinators box)))
+                                 (note-failure! box)))
+      (is eql 1 status)
+      (true (search "\"cause\":\"thread_failed\"" (sv-line-with lines "shutdown_started")))
+      (let ((last-line (first (last lines))))
+        (true (search "\"event\":\"application_stopped\"" last-line))
+        (true (search "\"exit_status\":1" last-line))
+        (true (search "\"level\":\"error\"" last-line))
+        (true (search "\"complete\":true" last-line))
+        (true (search "\"failures\":\"application:thread_failed\"" last-line))
+        (true (search "\"thread_failures\":1" last-line)))
+      (is equal '() (konbini.app::failure-box-coordinators box)
+          "disarmed when serve returns"))))
+
+(define-test serve-a-thread-that-failed-before-the-start-makes-the-exit-nonzero
+  (let ((box (make-failure-box)))
+    (note-failure! box)
+    (multiple-value-bind (status lines) (sv-run (list :failure-box box))
+      (is eql 1 status)
+      (false (sv-line-with lines "application_running"))
+      (true (search "\"exit_status\":1" (first (last lines)))))))
+
+(define-test serve-logs-a-long-collection-from-an-ordinary-thread
+  (let ((box (make-gc-box 0)))
+    (multiple-value-bind (status lines)
+        (sv-run (list :gc-box box)
+                :after-running (lambda (signal-box)
+                                 (note-collection! box 5000 123456 0)
+                                 (note-collection! box 5001 123456 0)
+                                 (true (dp-wait-until
+                                        (lambda () (null (konbini.app::gc-box-pending box)))))
+                                 (note-signal! signal-box)))
+      (is eql 0 status)
+      (is = 1 (count-if (lambda (line) (search "\"event\":\"gc_pause\"" line)) lines))
+      (true (search "\"pause_ms\":5000" (sv-line-with lines "gc_pause")))
+      (true (search "\"heap_bytes\":123456" (sv-line-with lines "gc_pause"))))))
+
+(define-test serve-the-last-event-holds-the-internal-observations
+  (multiple-value-bind (status lines) (sv-run '() :after-running #'note-signal!)
+    (is eql 0 status)
+    (let ((last-line (first (last lines))))
+      (true (search "\"dropped_lines\":0" last-line))
+      (true (search "\"gc_time_ms\":" last-line))
+      (true (search "\"heap_bytes\":" last-line))
+      (true (search "\"thread_failures\":0" last-line)))))

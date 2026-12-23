@@ -29,6 +29,11 @@ many."
   "Recurse without end and not in tail position: a STORAGE-CONDITION."
   (1+ (%exhaust-the-stack (1+ depth))))
 
+(defun %exhaust-the-heap (kept)
+  "Allocate large arrays and keep every one, without end: the heap is
+exhausted. KEPT is the list so far."
+  (%exhaust-the-heap (cons (make-array 10000000 :initial-element 0) kept)))
+
 (defun %wait-for-cancellation (context)
   "Wait, without a heartbeat, until the generation is cancelled."
   (serapeum:nlet wait ()
@@ -47,7 +52,8 @@ for the faults that end the generation by returning."
      ;; Stuck in a wait that does not look at the cancellation: only the
      ;; test's RELEASE-STUCK-WORKER! ends it.
      (sb-thread:wait-on-semaphore (%store-worker-release store)))
-    ("storage" (%exhaust-the-stack 0))))
+    ("storage" (%exhaust-the-stack 0))
+    ("heap" (%exhaust-the-heap '()))))
 
 (defun %keep-notes! (store context connection &key (until (constantly nil)))
   "The worker's loop: a heartbeat, one bounded read through its own
@@ -91,6 +97,17 @@ leaves."
                         (%act-on-fault! store context fault)))))
           (konbini.lib.sqlite:close-connection! connection))))))
 
+(defun spine-store-worker-event-function (store)
+  "The function STORE gives its supervisor as ON-EVENT, of (EVENT NAME
+CRITICAL?): the application's reporter, or, when test.report-fault is true,
+a function that signals SPINE-STORE-FAULT with step \"report\" instead."
+  (check-type store spine-store)
+  (if (%store-report-fault? store)
+      (lambda (event name critical?)
+        (declare (ignore event name critical?))
+        (error 'spine-store-fault :step "report"))
+      (%store-report-worker-event store)))
+
 (defun %make-store-supervisor (store)
   "A supervisor for STORE's one worker, from what the application gave the
 store's constructor."
@@ -106,7 +123,7 @@ store's constructor."
      :restart-window-seconds (getf settings :restart-window-seconds)
      :cancel-wait-ms (getf settings :cancel-wait-ms)
      :jitter (%store-jitter store)
-     :on-event (%store-report-worker-event store))))
+     :on-event (spine-store-worker-event-function store))))
 
 (defun %release-worker! (store supervisor)
   "The release of the ledger's :WORKER handle: stop SUPERVISOR without
