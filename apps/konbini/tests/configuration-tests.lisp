@@ -71,7 +71,8 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
 ;;; The declared keys
 
 (defparameter +application-keys+
-  '("application.listener.address"
+  '("application.health.readiness-budget-ms"
+    "application.listener.address"
     "application.listener.io-timeout-seconds"
     "application.listener.max-threads"
     "application.listener.port"
@@ -117,7 +118,8 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
 
 (define-test every-default-is-the-recorded-one
   (let ((config (config-of (list (echo) (store)) :reader (with-store))))
-    (is equal '(("application.listener.address" . "0.0.0.0")
+    (is equal '(("application.health.readiness-budget-ms" . 2000)
+                ("application.listener.address" . "0.0.0.0")
                 ("application.listener.io-timeout-seconds" . 20)
                 ("application.listener.max-threads" . 64)
                 ("application.listener.port" . 5000)
@@ -154,6 +156,8 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
     ("KONBINI_APPLICATION_SHUTDOWN_REQUEST_DRAIN_MS"
      "application.shutdown.request-drain-ms" 0 119000)
     ("KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT" "application.request.max-in-flight" 1 511)
+    ("KONBINI_APPLICATION_HEALTH_READINESS_BUDGET_MS"
+     "application.health.readiness-budget-ms" 100 5000)
     ("KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS" "application.worker.cancel-wait-ms" 1000 60000)
     ("KONBINI_APPLICATION_WORKER_MAX_FREE_RECOVERIES"
      "application.worker.max-free-recoveries" 1 10)
@@ -200,6 +204,17 @@ is malformed or anything else."
                       :test #'string=)
         (is eq :accepted (integer-outcome variable key minimum))
         (is eq :accepted (integer-outcome variable key maximum))))))
+
+(define-test the-readiness-budget-reads-both-edges-and-refuses-the-next-integers
+  ;; Phase 1 plan, work package 10: integer 100 to 5000, default 2000.
+  (let ((variable "KONBINI_APPLICATION_HEALTH_READINESS_BUDGET_MS")
+        (key "application.health.readiness-budget-ms"))
+    (is eql 100 (value-with key (cons variable "100")))
+    (is eql 5000 (value-with key (cons variable "5000")))
+    (is equal (list (list :malformed key)) (problems-with (cons variable "99")))
+    (is equal (list (list :malformed key)) (problems-with (cons variable "5001")))
+    (is equal (list (list :malformed key)) (problems-with (cons variable "0")))
+    (is equal (list (list :malformed key)) (problems-with (cons variable "-1")))))
 
 (define-test integer-variable-text-must-be-canonical
   (dolist (bad '("" " 5000" "5000 " "+5000" "05000" "5e3" "five"))
@@ -476,7 +491,7 @@ WINDOW and the cancel wait CANCEL-WAIT-MS, and ARGUMENTS for the assembly."
 (define-test the-application-slice-holds-only-application-keys
   (let ((slice (config-slice (config-of (list (echo) (store)) :reader (with-store))
                              "application")))
-    (is equal 16 (length slice))
+    (is equal 17 (length slice))
     (true (every (lambda (pair) (eql 0 (search "application." (car pair)))) slice))))
 
 (define-test an-unknown-owner-has-an-empty-slice

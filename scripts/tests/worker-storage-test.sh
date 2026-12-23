@@ -6,7 +6,7 @@
 # Each case starts a child SBCL through the sealed wrapper in production
 # mode, with the debugger disabled, on a standard input that stays open, so
 # a process that stopped at a prompt would wait and be seen. The same test
-# against the built executable is added with the serve command (WP11).
+# against the built executable is added with the runtime-safety work (WP11a).
 set -u
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)

@@ -41,6 +41,10 @@
 # with a heap of 1024 MiB, which is the size a saved executable keeps
 # (ADR 0015, "Heap size").
 #
+# In both modes it pushes :hunchentoot-no-ssl onto *features* before anything
+# is loaded, so Hunchentoot is compiled without OpenSSL and CL+SSL is never
+# loaded: the reverse proxy terminates TLS (ADR 0015, "HTTP server").
+#
 # SEALED_POLICY is exported as "development" or "production" for the child.
 # Only test code reads it.
 #
@@ -73,6 +77,7 @@ if [ "${1:-}" = --production ]; then
     --eval '(require "asdf")' \
     --eval '(asdf:initialize-source-registry)' \
     --eval '(asdf:initialize-output-translations)' \
+    --eval '(pushnew :hunchentoot-no-ssl *features*)' \
     --eval "(proclaim (quote (optimize $production_policy)))" \
     "$@"
 fi
@@ -85,5 +90,6 @@ exec "${SBCL:-sbcl}" --noinform --no-sysinit --no-userinit \
   --eval '(require "asdf")' \
   --eval '(asdf:initialize-source-registry)' \
   --eval '(asdf:initialize-output-translations)' \
+  --eval '(pushnew :hunchentoot-no-ssl *features*)' \
   --eval '(proclaim (quote (optimize (safety 3) (debug 2) (speed 0))))' \
   "$@"

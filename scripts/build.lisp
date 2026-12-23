@@ -50,7 +50,10 @@
            (facts (uiop:symbol-call "KONBINI.APP" "MAKE-BUILD-FACTS"
                                     :version (asdf:component-version
                                               (asdf:find-system "konbini.app"))
-                                    :profile built-name))
+                                    :profile built-name
+                                    :profile-factory
+                                    (fdefinition (uiop:find-symbol* (second factory)
+                                                                    (first factory)))))
            (path (merge-pathnames artifact (repository-root))))
       (unless (string= name built-name)
         (fail! "the factory of ~A makes the profile ~A" name built-name))

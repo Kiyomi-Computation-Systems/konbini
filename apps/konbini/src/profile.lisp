@@ -96,8 +96,14 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   protocol are defined, and has no side effect (ADR 0007, MAKE-SERVICE). It
   must accept other keyword arguments (&allow-other-keys): later work
   packages pass more.
-- ROUTE-PROVIDER: a function or NIL. It is held and not called in this work
-  package; the listener's package calls it.
+- ROUTE-PROVIDER: a function of one argument or NIL. START-APPLICATION!
+  calls it once, in startup step 6 after the initial readiness report, in
+  construction order, with the value the service's constructor returned. It
+  returns the service's routes, a list of (METHOD PATH HANDLER) with relative
+  paths, for MAKE-ROUTE-TABLE; they are served under /api/<service name>. A
+  provider that signals an ERROR, or whose routes MAKE-ROUTE-TABLE refuses,
+  fails the start with \"routes_invalid\" against the service. A disabled
+  service's provider is never called.
 - DATABASE?: the service owns a database and so declares the database keys.
 - DEPENDS-ON: the ids of the services that must be started before this one.
   An ordering edge only (ADR 0007, startup step 2).

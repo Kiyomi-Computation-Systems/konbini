@@ -5,7 +5,7 @@
 ;;;; and, if the process is still alive then, stops the application and
 ;;;; exits with its exit status. It is test code: it may read the
 ;;;; environment. The same test against the built executable belongs to
-;;;; WP11, when the serve command exists.
+;;;; WP11a.
 
 (require "asdf")
 (asdf:load-system "konbini.app/spine")

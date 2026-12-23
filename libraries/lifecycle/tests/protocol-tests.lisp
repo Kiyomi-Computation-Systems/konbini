@@ -157,7 +157,9 @@
 
 (defclass healthy-service () ())
 
-(defmethod service-health ((service healthy-service)) (make-health :ready? t))
+(defmethod service-health ((service healthy-service) &optional context)
+  (declare (ignore context))
+  (make-health :ready? t))
 
 (define-test a-method-is-reached-once-one-exists
   (true (health-ready? (service-health (make-instance 'healthy-service))))

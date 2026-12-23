@@ -93,7 +93,8 @@ Checked on 2026-12-21 by reading the files. Nothing was run for this plan.
 
 ** In scope
 
-- The twelve work packages below, in order.
+- The twelve work packages below, in order. WP11 is in two parts, WP11a and
+  WP11b, since 2026-12-22 (owner decision).
 - New systems:
   - =konbini.app= and =konbini.app/tests=, plus one smoke profile system
     (decision 1);
@@ -515,6 +516,78 @@ Left for later packages by this one (2026-12-21):
     and the test share, which the listener's tests (WP10) bring;
   - the restart-window rule takes the largest stall threshold over the
     profile's services, where ADR 0007 says "enabled".
+- From WP10, for WP11a, WP11b, WP12 and Phase 2:
+  - =serve= exists since WP10, because its process test names the built
+    executable. It installs the signal handlers, assembles the
+    configuration, runs the application and logs. WP11a adds the debugger
+    order, the streams, the random state, the heap check and the collector
+    hook to it;
+  - the listener runs =clack.handler.hunchentoot:run= on a thread of the
+    application's own, not =clack:clackup=: a bind failure on Clack's
+    thread would end a process whose debugger is disabled, and ADR 0007 AC
+    2 wants a normal startup failure. It is stopped by an interrupt and a
+    throw, with no fixed wait;
+  - routes are matched exactly, with no Ningle yet: no route of this phase
+    has a parameter. Ningle comes with the first route that needs one;
+  - a fixture's routes are served under =/api/<service name>=. That is a
+    test arrangement. The public mounts are Phase 2's;
+  - =service-health= takes an optional operation context, which carries
+    what is left of the readiness budget. The new key
+    =application.health.readiness-budget-ms= (100 to 5000, default 2000)
+    bounds one whole readiness answer;
+  - the application's events (running, shutdown started, worker failure and
+    terminal, request failed, listener stop failed, stopped) reach the log
+    through one function the shell passes in, never under the record mutex
+    or the gate's lock. The first three are reported under the lifecycle
+    mutex, which a start or a stop holds throughout; the function must not
+    call a start or a stop;
+  - the process exits =serve= without unwinding and without waiting for a
+    thread, after its last line is written: after an incomplete shutdown a
+    request or a worker may still run, and unwinding would pull a thread
+    out of a database call. The process test holds it with a request that
+    defers interrupts: an exit that unwinds waits for that thread and is
+    late;
+  - Clack gives the path already URL-decoded: =/%68ealth= is =/health=, an
+    encoded slash is a slash, and a NUL reaches the handler. The gate, the
+    classification and the route table all see the same decoded text, so
+    nothing passes the gate by it. ADR 0003 has encoded separators and
+    control characters refused before routing; that is Phase 2's;
+  - Hunchentoot's request threads write to the process's standard error,
+    not to the listener's binding. Nothing of Konbini writes there; what
+    Hunchentoot or Clack print there is not a JSON line. WP11a owns the
+    streams;
+  - responses name the server in a =Server= header, are chunked, and a 404
+    has an HTML content type. Hunchentoot answers a malformed request
+    itself, with an HTML page that names Hunchentoot and SBCL with their
+    versions. No record of this phase speaks of them; the error body and
+    headers are Phase 2's (ADR 0003);
+  - a backtrace SBCL prints for an unhandled condition in a request thread
+    can hold the request's method, path and query string, on standard
+    error. WP11a owns what the process prints when it fails;
+  - a signal that arrives before =serve= installed its handlers gets SBCL's
+    default: SIGTERM ends the process with status 0 and no report, SIGINT
+    with a backtrace and status 1. WP11a's start order can narrow the
+    window; it cannot close it;
+  - a failed listener start waits up to fifteen seconds of real time for
+    its thread to end, whatever the startup deadline, and leaves the thread
+    if it has not. The process exits soon after a failed start;
+  - Clack reads =SERVER_STARTER_PORT= from the environment by itself, and a
+    =file:= secret that names a FIFO blocks the configuration before any
+    deadline. Both are for WP11a;
+  - an error in Hunchentoot's accept loop that is not an aborted connection
+    (no file descriptor left) ends the process outside ADR 0015's two
+    boundaries. Put to the owner with WP11a's tick-error question;
+  - a storage condition in a request thread ends the process, nonzero and
+    with no prompt (the request-thread half of ADR 0015 AC 8). As in WP9 it
+    is the control stack that is exhausted; the heap case is WP11a's;
+  - the store fixture's =/hold-connection= holds a connection of the
+    request pool across a shutdown. Held past the deadline, nothing is
+    released and the report names =:request-pool=; the pool library also
+    never closes a checked-out connection, so the rule of ADR 0007 has two
+    layers under it;
+  - the process tests need a migrated database before =migrate= exists:
+    =apps/konbini/tests/process/migrate-spine.lisp= does it. WP11b's
+    =migrate= replaces it there.
 
 ** WP5. Structured logging
 
@@ -663,7 +736,11 @@ Left for later packages by this one (2026-12-21):
   - the admission gate;
   - the signal adapter for =SIGTERM= and =SIGINT=;
   - request drain and bounded shutdown;
-  - the echo fixture's route, supplied through =:route-provider=.
+  - the echo fixture's route, supplied through =:route-provider=;
+  - a route of the store fixture that checks a connection out of the request
+    pool and holds it until a test releases it (owner decision, 2026-12-22).
+    The echo's route holds nothing a shutdown must wait for; this one is the
+    request path of a real service.
 - *Contract:*
   - ADR 0007, "Liveness, readiness, and degradation" and "Request admission
     and bounded shutdown"; APP-04, 09, 11, 13 and 15;
@@ -683,18 +760,26 @@ Left for later packages by this one (2026-12-21):
 - *Tests:*
   - in-image: a listener on an ephemeral port, and a raw-socket client
     (decision 15);
+  - in-image, with the store's route: a request that holds a pool connection
+    when the shutdown begins finishes during the drain, and the pool is
+    released only after it. Held past the shutdown deadline, the pool is not
+    closed beneath it, the report is incomplete and names the pool, and the
+    request can still finish afterwards (ADR 0007, "Request admission and
+    bounded shutdown": "an in-flight request's pool connection is never
+    forcibly closed beneath that request");
   - process: the built executable gets a real =SIGTERM= with an active
     request and an active worker, then a second signal, then a request held
     past the grace period, which gives an incomplete report and exit
     nonzero.
 - *Watched failure:* the gate counts =/health=.
 
-** WP11. Operator commands and runtime safety
+** WP11a. Serve and runtime safety
 
-- *Creates,* in =konbini.app=:
-  - =serve=, =migrate SERVICE --backup DEST=, =verify-db SERVICE=,
-    =backup SERVICE DESTINATION= and =restore SERVICE SOURCE --backup DEST
-    --confirm=;
+WP11 was one package until 2026-12-22. By then it had inherited eleven items
+from WP5 to WP10 besides its own five commands, so the owner split it. A
+note above that names WP11 means the part whose table below lists the item.
+
+- *Creates,* in =konbini.app=, added to the =serve= of WP10:
   - =disable-debugger= first;
   - UTF-8 streams and default external format;
   - =*random-state*= reseeded at start;
@@ -704,21 +789,55 @@ Left for later packages by this one (2026-12-21):
     variable list generated from the declarations and a test that fails
     when the two differ.
 - *Contract:*
-  - ADR 0005, "Upgrade, rollback, and restore" and "Operator command lock";
-  - ADR 0005 AC 1, 5, 6 (the enabled-service case), 7 (all but
-    =create-admin= and the subject commands), the first sentence of 8, 16,
-    17, 22, 23 and 24;
   - ADR 0007 AC 24 and AC 16 as process tests;
   - ADR 0015, "Failing safely" and "Randomness and encoding";
   - ADR 0015 AC 7, 8, 14 and 15.
+- *Inherited:*
+
+  | From | Item |
+  |------+------|
+  | WP5 | the writer's count of dropped lines, with the internal observations |
+  | WP5 | =gc-event= wired to the collector hook |
+  | WP5 | the process test for =LANG= unset |
+  | WP9 | the storage case of =worker-storage-test.sh= against the built executable |
+  | WP9 | the heap-exhaustion case of ADR 0015 AC 8 |
+  | WP9 | whether an error in a supervisor's tick becomes a coordinated shutdown |
+  | WP10 | whatever WP10's notes give to =serve= |
+
 - *Starts with:* a configured heap size different from the running heap
   does not stop the start.
-- *Tests:*
-  - process: commands, exit codes, lock contention between two processes,
-    =LANG= unset;
-  - repository: backup and restore of temporary databases.
+- *Tests:* process: exit codes of =serve=, =LANG= unset, the heap check, a
+  forced storage condition.
 - *Watched failure:* =disable-debugger= removed: forced heap exhaustion
   waits at a prompt and the test times out.
+
+** WP11b. Operator commands
+
+- *Creates,* in =konbini.app=: =migrate SERVICE --backup DEST=, =verify-db
+  SERVICE=, =backup SERVICE DESTINATION= and =restore SERVICE SOURCE --backup
+  DEST --confirm=.
+- *Contract:*
+  - ADR 0005, "Upgrade, rollback, and restore" and "Operator command lock";
+  - ADR 0005 AC 1, 5, 6 (the enabled-service case), 7 (all but
+    =create-admin= and the subject commands), the first sentence of 8, 16,
+    17, 22, 23 and 24.
+- *Inherited:*
+
+  | From | Item |
+  |------+------|
+  | WP6 | a command takes the database lock first; =migrate-database!= takes the held lock |
+  | WP6 | the backup manifest, and what "source database fingerprint" means (a decision for the owner) |
+  | WP6 | =verify-database= and =backup-database!= refuse a read-only file or directory |
+  | WP6 | a maintenance command that needs a refused statement needs a new connection role |
+  | WP8 | a signal during a command |
+
+- *Starts with:* *Proposal:* =verify-db= of a database whose lock a running
+  =serve= holds does not fail.
+- *Tests:*
+  - process: commands, exit codes, lock contention between two processes;
+  - repository: backup and restore of temporary databases.
+- *Watched failure:* *Proposal:* =restore= without =--confirm= replaces the
+  database. Both proposals are put to the owner when the package starts.
 
 ** WP12. Image, docker-smoke and CI
 
@@ -797,13 +916,13 @@ Each box cites the criterion it proves. Each test was watched failing
   first sentence of 36; the worker half of 50: workers and supervision
   (WP9).
 - [ ] AC 15 and the validation half of 29: cross-key validation (WP4).
-- [ ] AC 16, generation half; AC 24 for an enabled service (WP7, WP11).
+- [ ] AC 16, generation half; AC 24 for an enabled service (WP7, WP11a).
 - [ ] AC 43 without authentication and =/openapi.json=; AC 44, 48 and 49:
   admission and health (WP10).
 - [ ] AC 45, 51, 52 and 53, and the SQLite half of 46: shutdown (WP7,
   WP10).
 - [ ] AC 54: lifecycle, health and shutdown tests also run against the built
-  executable (WP8 to WP11).
+  executable (WP8 to WP11a).
 
 ** Layout, profiles and boundaries (ADR 0002, ADR 0001)
 
@@ -826,7 +945,7 @@ Each box cites the criterion it proves. Each test was watched failing
 
 - [ ] AC 1, 2, 3, 5, 6 (enabled service), 7 (all but =create-admin= and
   the subject commands), 8 (first sentence), 10 to 17, and 22 to 25 (WP6,
-  WP11).
+  WP11b).
 
 ** Runtime, image and CI (ADR 0015)
 
@@ -1006,6 +1125,9 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
     are needed anyway: ADR 0007 AC 44 needs a partial header, and ADR 0015
     AC 11 a second request on one connection. Recommendation: tests use the
     SBCL contrib =sb-bsd-sockets=, so there is no new dependency.
+    - Decided on 2026-12-22: as recommended. Dexador was weighed and left
+      for the outbound client of a later phase, where it would be a product
+      dependency and is asked for then.
 16. *SBCL pin (before WP12).* ADR 0015, line 441 leaves it to this plan.
     Recommendation:
     - the pin is =SBCL_VERSION= in the =Makefile=;

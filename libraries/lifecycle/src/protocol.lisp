@@ -107,11 +107,19 @@ On any ERROR it only signals: it releases nothing itself, because the
 caller releases the ledger, each recorded handle once and in reverse order
 (SVC-06, SVC-07). There is no default method."))
 
-(defgeneric service-health (service)
+(defgeneric service-health (service &optional context)
   (:documentation "A HEALTH for SERVICE. It is called only while the service
 is :RUNNING. Its readiness path may make bounded local checks and calls no
 external provider. It signals nothing for an unready service: unready is an
-answer. There is no default method."))
+answer. There is no default method.
+
+CONTEXT, when given, is an OPERATION-CONTEXT whose deadline is what is left of
+the application's readiness budget (ADR 0007, \"Liveness, readiness, and
+degradation\"): the service bounds every wait of the check by
+OPERATION-REMAINING-MS of it as well as by its own limits, and answers unready
+when nothing is left. Its stop request is never set. Without CONTEXT only the
+service's own limits bound the check. A method takes it as an optional
+parameter."))
 
 (defgeneric drain-service! (service)
   (:documentation "Close SERVICE's work admission and work-claim gates,

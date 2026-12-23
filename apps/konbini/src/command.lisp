@@ -17,23 +17,28 @@
 (defstruct (build-facts (:constructor %make-build-facts) (:copier nil)
                         (:predicate build-facts?))
   "What a build fixes in its executable (ADR 0002, \"Profile selection\"):
-the version of the application and the name of the profile. No runtime
-configuration replaces either."
+the version of the application, the name of the profile, and the function of
+no argument that makes the profile, which `serve` calls. No runtime
+configuration replaces any of them."
   (version "" :type string :read-only t)
-  (profile "" :type string :read-only t))
+  (profile "" :type string :read-only t)
+  (profile-factory nil :type (or null function) :read-only t))
 
-(defun make-build-facts (&key version profile)
-  "The BUILD-FACTS of VERSION and PROFILE, two non-empty strings; anything
-else is a TYPE-ERROR."
+(defun make-build-facts (&key version profile profile-factory)
+  "The BUILD-FACTS of VERSION and PROFILE, two non-empty strings, and
+PROFILE-FACTORY, a function of no argument that returns the profile, or NIL
+for facts that only describe a build; anything else is a TYPE-ERROR."
   (check-type version non-empty-string)
   (check-type profile non-empty-string)
-  (%make-build-facts :version version :profile profile))
+  (check-type profile-factory (or null function))
+  (%make-build-facts :version version :profile profile :profile-factory profile-factory))
 
 (defun help-text ()
   "The help text of the executable."
   (format nil "Usage: konbini COMMAND~@
                ~@
                Commands:~@
+               ~2Tserve       run the application until SIGTERM or SIGINT~@
                ~2T--version   print the version, the build profile and the heap size~@
                ~2T--help      print this text~@
                ~@
@@ -59,7 +64,12 @@ the help text on standard error."
 (defun command-outcome (arguments facts heap-mib)
   "What the executable does for ARGUMENTS, the list of strings after the
 program name, as three values: the exit status, the text for standard
-output and the text for standard error.
+output and the text for standard error. A command that runs something has a
+fourth value, the action the caller takes in place of exiting with the
+status.
+
+- (\"serve\"): status 0, nothing to print, and the action :SERVE: the caller
+  runs the application and exits with its status.
 
 - (\"--version\"): status 0 and three lines, \"konbini VERSION\", \"profile:
   NAME\" and \"heap-mib: HEAP-MIB\", from FACTS and HEAP-MIB, the size of the
@@ -79,7 +89,8 @@ output and the text for standard error.
              ""))
     ((list "--help") (values 0 (help-text) ""))
     ((list) (usage-error "no command given"))
-    ((list* (or "--version" "--help") _)
+    ((list "serve") (values 0 "" "" :serve))
+    ((list* (or "--version" "--help" "serve") _)
      (usage-error (format nil "~A takes no argument" (first arguments))))
     ((list* command _)
      (usage-error (format nil "unknown command: ~A" (%safe-argument command))))))

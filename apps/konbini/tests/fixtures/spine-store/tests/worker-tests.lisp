@@ -255,6 +255,7 @@ release."
 (define-test the-store-declares-its-workers-keys-and-threshold
   (is equal '(2) (konbini.service.spine-store:spine-store-stall-thresholds-seconds))
   (is equal '("spine-store.test.fail-step" "spine-store.test.hold-start-ms"
+              "spine-store.test.hold-connection-ms"
               "spine-store.test.worker-fault" "spine-store.test.worker-fault-generations"
               "spine-store.test.worker-critical" "spine-store.test.worker-fault-armed")
       (mapcar #'konbini.lib.config:declaration-key (spine-store-declarations "spine-store"))))

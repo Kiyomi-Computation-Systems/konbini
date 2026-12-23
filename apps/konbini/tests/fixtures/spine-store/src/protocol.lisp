@@ -66,11 +66,17 @@ operation before each slice, so an abort or a deadline ends the wait."
     (konbini.lib.lifecycle:start-supervisor! supervisor context))
   (values))
 
-(defmethod konbini.lib.lifecycle:service-health ((store spine-store))
-  (%store-health store))
+(defmethod konbini.lib.lifecycle:service-health ((store spine-store) &optional context)
+  (%store-health store
+                 (if context
+                     (konbini.lib.lifecycle:operation-remaining-ms context)
+                     (%store-readiness-timeout-ms store))))
 
-(defun %store-health (store)
-  "The HEALTH of STORE."
+(defun %store-health (store budget-ms)
+  "The HEALTH of STORE, decided within BUDGET-MS milliseconds, what is left of
+the application's readiness budget, and within the store's own readiness
+timeout, whichever is less (ADR 0007, \"Liveness, readiness, and
+degradation\")."
   (let ((pool (spine-store-pool store))
         (probe (%store-probe store)))
     (cond ((string= (%store-fail-step store) "health")
@@ -78,7 +84,7 @@ operation before each slice, so an abort or a deadline ends the wait."
           ((or (null pool) (null probe))
            (konbini.lib.lifecycle:make-health :reasons '(:not-started)))
           (t (let ((answer (konbini.lib.sqlite:check-database-readiness
-                            pool probe (%store-readiness-timeout-ms store)
+                            pool probe budget-ms
                             (%store-readiness-timeout-ms store)))
                    (supervisor (%store-supervisor store)))
                (cond ((not (eq answer :ready))

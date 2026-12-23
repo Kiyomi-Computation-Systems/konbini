@@ -31,6 +31,17 @@
   ;; how many reports were made.
   (reporters '())
   (constructor-calls '())
+  ;; The events the application reported, newest first (pushed atomically).
+  (event-list '())
+  ;; An alist from a service name to a health action that replaces the
+  ;; script's :HEALTH for the next calls; a test sets it after the start.
+  (health-override '())
+  ;; The (NAME . SERVICE) of every route provider call, newest first.
+  (routed '())
+  ;; When not empty, the fake clock answers its first element and drops it
+  ;; while more remain, then answers the last one for ever. For one reading
+  ;; thread only.
+  (clock-script '())
   (report-errors '())
   (report-calls 0 :type sb-ext:word))
 
@@ -57,7 +68,15 @@
 
 (defun fk-clock (world)
   "The fake clock of WORLD."
-  (lambda () (fk-world-now world)))
+  (lambda ()
+    (let ((script (fk-world-clock-script world)))
+      (cond ((null script) (fk-world-now world))
+            ((rest script) (pop (fk-world-clock-script world)))
+            (t (first script))))))
+
+(defun fk-tick! (world milliseconds)
+  "Move the fake clock of WORLD on by MILLISECONDS."
+  (incf (fk-world-now world) milliseconds))
 
 (defun fk-path (name)
   "The database path of the service NAME."
@@ -98,6 +117,8 @@ operation context of the call, or NIL."
         ((and (consp action) (eq (first action) :all))
          (dolist (each (rest action))
            (fk-act! world each context)))
+        ((and (consp action) (eq (first action) :advance))
+         (incf (fk-world-now world) (second action)))
         ((and (consp action) (eq (first action) :signal))
          (sb-thread:signal-semaphore (second action)))
         ((and (consp action) (eq (first action) :report))
@@ -178,13 +199,20 @@ operation context of the call, or NIL."
   (fk-act! (fk-service-world service) (getf (fk-service-script service) :start :ok) context)
   (values))
 
-(defmethod service-health ((service fk-service))
+(defmethod service-health ((service fk-service) &optional context)
   (fk-log! (fk-service-world service) (fk-service-name service) :health)
-  (let ((action (getf (fk-service-script service) :health :ok)))
-    (if (eq action :not-ready)
-        (make-health :ready? nil :reasons '(:fake))
-        (progn (fk-act! (fk-service-world service) action nil)
-               (make-health :ready? t)))))
+  (fk-note-context! service :health context)
+  (let* ((world (fk-service-world service))
+         (override (assoc (fk-service-name service) (fk-world-health-override world)
+                          :test #'string=))
+         (action (if override
+                     (cdr override)
+                     (getf (fk-service-script service) :health :ok))))
+    (case action
+      (:not-ready (make-health :ready? nil :reasons '(:fake)))
+      (:degraded (make-health :ready? t :degraded? t :reasons '(:fake-degraded)))
+      (t (fk-act! world action nil)
+         (make-health :ready? t)))))
 
 (defmethod drain-service! ((service fk-service))
   (fk-step service :drain nil)
@@ -194,11 +222,12 @@ operation context of the call, or NIL."
   (fk-step service :stop context)
   (values))
 
-(defun fk-spec (world name &key depends scripts (default-enabled? t) required?)
+(defun fk-spec (world name &key depends scripts (default-enabled? t) required? route-provider)
   "A service spec for the fake NAME. SCRIPTS is an alist from name to script."
   (let ((script (cdr (assoc name scripts :test #'string=))))
     (make-service-spec
      :id (fk-id name) :database? t :required? required?
+     :route-provider route-provider
      :default-enabled? default-enabled?
      :depends-on (mapcar #'fk-id depends)
      :constructor (lambda (&rest arguments &key name configuration process-generation
@@ -212,14 +241,18 @@ operation context of the call, or NIL."
                     (make-instance 'fk-service :name name :world world :script script
                                                :report report-worker-event)))))
 
-(defun fk-chain-profile (world scripts &key (names +fk-names+) required-names)
-  "A profile of the fakes NAMES, each depending on the one before."
+(defun fk-chain-profile (world scripts &key (names +fk-names+) required-names providers)
+  "A profile of the fakes NAMES, each depending on the one before. PROVIDERS
+is an alist from a name to a route provider."
   (make-profile :id :fake
                 :services (mapcar (lambda (name before)
                                     (fk-spec world name :depends (and before (list before))
                                                         :scripts scripts
                                                         :required? (member name required-names
-                                                                           :test #'string=)))
+                                                                           :test #'string=)
+                                                        :route-provider
+                                                        (cdr (assoc name providers
+                                                                    :test #'string=))))
                                   names (cons nil names))))
 
 (defun fk-database-pairs (profile)
@@ -246,25 +279,117 @@ operation context of the call, or NIL."
     (make-array count :element-type '(unsigned-byte 8)
                       :initial-element (incf (fk-world-generation-counter world)))))
 
-(defun fk-application (world profile &optional pairs clock jitter)
+(defstruct (fk-listener (:copier nil))
+  "A fake listener: what the application passed to the listen function, how
+often the stop function was called and what it was given. ON-BIND, when set,
+is called with the listener inside the listen function, before it returns.
+BIND-RESULT is :STOP (a stop function), :NIL or :JUNK; STOP-ANSWER is :TRUE,
+:NIL or :ERROR."
+  (handler nil)
+  (settings nil)
+  (context nil)
+  (binds 0 :type sb-ext:word)
+  (stops 0 :type sb-ext:word)
+  (stop-contexts '())
+  (on-bind nil)
+  (bind-result :stop)
+  (stop-answer :true)
+  ;; Set by FK-LISTENED-SETUP. ON-STOP, when set, is called with the world
+  ;; inside the stop function and its answer is kept, newest first.
+  (world nil)
+  (on-stop nil)
+  (stop-observations '()))
+
+(defun fk-listen-function (listener)
+  "The listen function of the fake LISTENER."
+  (lambda (handler settings context)
+    (setf (fk-listener-handler listener) handler
+          (fk-listener-settings listener) settings
+          (fk-listener-context listener) context)
+    (sb-ext:atomic-incf (fk-listener-binds listener))
+    (when (fk-listener-on-bind listener)
+      (funcall (fk-listener-on-bind listener) listener))
+    (ecase (fk-listener-bind-result listener)
+      (:nil nil)
+      (:junk 42)
+      (:stop (lambda (stop-context)
+               (sb-ext:atomic-incf (fk-listener-stops listener))
+               (sb-ext:atomic-push stop-context (fk-listener-stop-contexts listener))
+               (when (fk-listener-on-stop listener)
+                 (sb-ext:atomic-push (funcall (fk-listener-on-stop listener)
+                                              (fk-listener-world listener))
+                                     (fk-listener-stop-observations listener)))
+               (ecase (fk-listener-stop-answer listener)
+                 (:true t)
+                 (:nil nil)
+                 (:error (error 'fk-error))))))))
+
+(defun fk-recording-on-event (world)
+  "An event function that keeps every event of WORLD, newest first, in its
+EVENT-LIST. It first calls APPLICATION-ROWS, APPLICATION-SERVICES and
+APPLICATION-IN-FLIGHT, which take the application's record mutex: called
+while the calling thread holds that mutex they signal an ERROR, which the
+application does not handle, so a call under the mutex fails the test."
+  (lambda (level code &rest fields)
+    (let ((application (fk-world-application world)))
+      (application-rows application)
+      (application-services application)
+      (application-in-flight application))
+    (sb-ext:atomic-push (list* level code fields) (fk-world-event-list world))
+    (values)))
+
+(defun fk-reported (world)
+  "The events of WORLD, oldest first, each (LEVEL CODE . FIELDS)."
+  (reverse (fk-world-event-list world)))
+
+(defun fk-reported-codes (world)
+  "The codes of the events of WORLD, oldest first."
+  (mapcar #'second (fk-reported world)))
+
+(defun fk-null-listen-function ()
+  "A listen function that binds nothing; its stop function answers true."
+  (lambda (handler settings context)
+    (declare (ignore handler settings context))
+    (constantly t)))
+
+(defun fk-application (world profile &optional pairs clock jitter listen-function on-event)
   "A new application of PROFILE over the fakes of WORLD; PAIRS are further
 environment pairs, CLOCK and JITTER replace the fake clock and the default
-jitter."
+jitter, LISTEN-FUNCTION the listen function, which otherwise binds nothing,
+and ON-EVENT the event function."
   (let* ((configuration (assemble-profile-configuration
-                         profile :reader (lambda () (append (fk-database-pairs profile) pairs))))
+                         profile
+                         :reader (lambda ()
+                                   (append (fk-database-pairs profile)
+                                           (mapcar (lambda (pair)
+                                                     ;; a configuration key, with dots, or a variable
+                                                     (if (find #\. (car pair))
+                                                         (cons (konbini.lib.config:environment-name
+                                                                (car pair))
+                                                               (cdr pair))
+                                                         pair))
+                                                   pairs)))))
          (application (make-application profile configuration
                                         :clock (or clock (fk-clock world))
                                         :jitter jitter
                                         :random-octets (fk-random world)
-                                        :lock-function (fk-lock-function world))))
+                                        :lock-function (fk-lock-function world)
+                                        :listen-function (or listen-function
+                                                             (fk-null-listen-function))
+                                        :on-event on-event)))
     (setf (fk-world-application world) application)
     application))
 
-(defun fk-setup (&key scripts lock-script pairs (names +fk-names+) required-names clock jitter)
+(defun fk-setup (&key scripts lock-script pairs (names +fk-names+) required-names clock jitter
+                   listen-function on-event providers)
   "A world, the chain profile and an application over them, as three values."
   (let* ((world (make-fk-world :lock-script lock-script))
-         (profile (fk-chain-profile world scripts :names names :required-names required-names)))
-    (values world profile (fk-application world profile pairs clock jitter))))
+         (profile (fk-chain-profile world scripts :names names :required-names required-names
+                                                  :providers (if (functionp providers)
+                                                                 (funcall providers world)
+                                                                 providers))))
+    (values world profile (fk-application world profile pairs clock jitter
+                                          listen-function on-event))))
 
 (defun fk-entry (application name)
   "The registry entry of NAME in APPLICATION."
@@ -2082,3 +2207,710 @@ alpha, exit 1 and every handle released once."
                   (final-report-failures (application-final-report application))
                   :test #'equal))
     (is = 1 (application-exit-status application))))
+
+
+;;; Work package 10: the listener, the gate, the route table and the drain
+
+(defun fk-gate (application)
+  "The admission gate of APPLICATION, or NIL."
+  (konbini.app::application-runtime-gate application))
+
+(defun fk-gate-open? (application)
+  "True when the gate of APPLICATION exists and is open."
+  (let ((gate (fk-gate application)))
+    (and gate (admission-gate-open? gate))))
+
+(defun fk-x-provider (world name &optional (log? t))
+  "A route provider for the service NAME: GET /x answers 200 with NAME as its
+body. It notes its call in WORLD, and in the event log when LOG?."
+  (lambda (service)
+    (when log? (fk-log! world name :routes))
+    (sb-ext:atomic-push (cons name service) (fk-world-routed world))
+    (list (list :get "/x" (lambda (request)
+                            (declare (ignore request))
+                            (list 200 '() name))))))
+
+(defun fk-all-providers (world)
+  "Providers for every service of the standard chain."
+  (mapcar (lambda (name) (cons name (fk-x-provider world name))) +fk-names+))
+
+(defun fk-listened-setup (&rest arguments &key (listener (make-fk-listener)) providers
+                                            &allow-other-keys)
+  "FK-SETUP with the fake LISTENER as the listen function and the event
+recorder as the event function; the listener is the fourth value."
+  (let ((rest (alexandria:remove-from-plist arguments :listener :providers)))
+    (let ((world-cell (list nil)))
+      (multiple-value-bind (world profile application)
+          (apply #'fk-setup
+                 :listen-function (fk-listen-function listener)
+                 :on-event (lambda (&rest event)
+                             (apply (fk-recording-on-event (car world-cell)) event))
+                 :providers (or providers (lambda (world) (fk-all-providers world)))
+                 rest)
+        (setf (car world-cell) world
+              (fk-listener-world listener) world)
+        (values world profile application listener)))))
+
+(defun fk-teardown-events (names)
+  "The drain, stop and release events of the services NAMES, newest first."
+  (mapcan (lambda (name)
+            (list (list name :drain) (list name :stop)
+                  (list name :release-worker) (list name :release-pool)))
+          (reverse names)))
+
+;;; Step 6: the route table
+
+(define-test coordinator-route-providers-run-after-the-health-reports-in-construction-order
+  (multiple-value-bind (world profile application) (fk-listened-setup)
+    (declare (ignore profile))
+    (is eq :running (start-application! application))
+    (is equal (append (fk-clean-startup-events +fk-names+)
+                      (mapcar (lambda (name) (list name :routes)) +fk-names+))
+        (fk-events world))
+    ;; each provider got its service's value
+    (dolist (name +fk-names+)
+      (is eq (service-runtime-service (fk-entry application name))
+          (cdr (assoc name (fk-world-routed world) :test #'string=))))
+    (is = 200 (first (handle-request! application :get "/api/beta/x")))
+    (is equal "gamma" (third (handle-request! application :get "/api/gamma/x")))
+    (is = 404 (first (handle-request! application :get "/api/beta/y")))
+    (stop-application! application)))
+
+(define-test coordinator-a-service-without-a-provider-has-no-routes
+  (multiple-value-bind (world profile application)
+      (fk-listened-setup :providers (lambda (world) (list (cons "beta" (fk-x-provider world "beta")))))
+    (declare (ignore profile world))
+    (is eq :running (start-application! application))
+    (is = 200 (first (handle-request! application :get "/api/beta/x")))
+    (is = 404 (first (handle-request! application :get "/api/alpha/x")))
+    (stop-application! application)))
+
+(define-test coordinator-a-disabled-services-provider-is-never-called
+  (multiple-value-bind (world profile application)
+      (fk-listened-setup :pairs '(("application.service.gamma.enabled" . "false")))
+    (declare (ignore profile))
+    (is eq :running (start-application! application))
+    (is equal '("alpha" "beta") (reverse (mapcar #'car (fk-world-routed world))))
+    (is = 0 (count '("gamma" :routes) (fk-events world) :test #'equal))
+    (is = 404 (first (handle-request! application :get "/api/gamma/x")))
+    (stop-application! application)))
+
+(defun fk-check-routes-invalid (provider)
+  "Start an application whose service beta has PROVIDER and check the failure."
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup :providers (lambda (world)
+                                      (list (cons "alpha" (fk-x-provider world "alpha"))
+                                            (cons "beta" provider))))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-05" "APP-07" "APP-14")
+        (application-rows application))
+    (is equal '(("beta" . "routes_invalid"))
+        (final-report-failures (application-final-report application)))
+    (is = 1 (application-exit-status application))
+    (is = 0 (fk-listener-binds listener))
+    (is eq nil (fk-gate-open? application))
+    (is equal (append (fk-clean-startup-events +fk-names+) '(("alpha" :routes))
+                      (fk-teardown-events +fk-names+))
+        (fk-events world))
+    (true (fk-handles-released-once? world))
+    (is equal '() (fk-reported world))))
+
+(define-test coordinator-a-provider-that-signals-fails-the-start-with-routes-invalid
+  (fk-check-routes-invalid (lambda (service)
+                             (declare (ignore service))
+                             (error 'fk-error))))
+
+(define-test coordinator-routes-that-are-invalid-fail-the-start-with-routes-invalid
+  (dolist (routes (list :not-a-list '(:malformed) '((:get "no-slash" identity))
+                        (list (list :get "/ok" 'not-a-function))
+                        (list (list :head "/ok" #'identity))
+                        (list (list :get "/dup" #'identity) (list :get "/dup" #'identity))))
+    (fk-check-routes-invalid (let ((routes routes))
+                               (lambda (service)
+                                 (declare (ignore service))
+                                 routes)))))
+
+;;; Step 6: the listener
+
+(defun fk-check-bind-failure (listener)
+  "Start an application that LISTENER makes fail; return the application."
+  (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (is = 1 (fk-listener-binds listener))
+    (is = 0 (fk-listener-stops listener))
+    (is eq nil (fk-gate-open? application))
+    (true (fk-gate application) "the gate was made, and never opened")
+    (is equal (append (fk-clean-startup-events +fk-names+)
+                      (mapcar (lambda (name) (list name :routes)) +fk-names+)
+                      (fk-teardown-events +fk-names+))
+        (fk-events world))
+    (true (fk-handles-released-once? world))
+    (is equal '() (fk-reported world))
+    application))
+
+(define-test coordinator-a-bind-failure-is-app-05-and-every-service-is-torn-down
+  (let* ((listener (make-fk-listener
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (error 'fk-error))))
+         (application (fk-check-bind-failure listener)))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-05" "APP-07" "APP-14")
+        (application-rows application))
+    (is equal '(("application" . "listener_bind_failed"))
+        (final-report-failures (application-final-report application)))
+    (is equal '() (final-report-aborts (application-final-report application)))
+    (true (final-report-complete? (application-final-report application)))
+    (is = 1 (application-exit-status application))))
+
+(define-test coordinator-a-listen-function-that-returns-nil-is-a-bind-failure
+  (let ((application (fk-check-bind-failure (make-fk-listener :bind-result :nil))))
+    (is equal '(("application" . "listener_bind_failed"))
+        (final-report-failures (application-final-report application)))
+    (is = 1 (application-exit-status application))))
+
+(define-test coordinator-a-listen-function-that-returns-a-non-function-is-a-bind-failure
+  (let ((application (fk-check-bind-failure (make-fk-listener :bind-result :junk))))
+    (is equal '(("application" . "listener_bind_failed"))
+        (final-report-failures (application-final-report application)))))
+
+(define-test coordinator-an-aborted-listen-function-is-app-08-with-no-abort-listed
+  (let* ((listener (make-fk-listener
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (error 'konbini.lib.lifecycle:operation-aborted))))
+         (application (fk-check-bind-failure listener)))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-08" "APP-14") (application-rows application))
+    (is equal '() (final-report-failures (application-final-report application)))
+    (is equal '() (final-report-aborts (application-final-report application)))
+    (is = 0 (application-exit-status application))))
+
+(define-test coordinator-a-listen-function-that-finds-the-deadline-is-app-06
+  (let* ((listener (make-fk-listener
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (error 'konbini.lib.lifecycle:operation-deadline-exceeded))))
+         (application (fk-check-bind-failure listener)))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-06" "APP-07" "APP-14")
+        (application-rows application))
+    (is equal '(("application" . "startup_deadline_exceeded"))
+        (final-report-failures (application-final-report application)))
+    (is = 1 (application-exit-status application))))
+
+(define-test coordinator-a-stop-request-made-while-the-listen-function-runs
+  (let* ((cell (list nil))
+         (listener (make-fk-listener
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (request-stop! (car cell))))))
+    (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
+      (declare (ignore profile))
+      (setf (car cell) application)
+      (is eq :stopped (start-application! application))
+      (is equal '("APP-01" "APP-02" "APP-03" "APP-08" "APP-14") (application-rows application))
+      (is = 1 (fk-listener-binds listener))
+      (is = 1 (fk-listener-stops listener))
+      (is eq nil (fk-gate-open? application))
+      (is = 0 (application-exit-status application))
+      (is equal '() (final-report-failures (application-final-report application)))
+      (is equal '() (fk-reported world))
+      (true (fk-handles-released-once? world))
+      ;; the listener stopped before the first service was torn down
+      (is = 1 (fk-listener-stops listener)))))
+
+(define-test coordinator-the-listener-is-stopped-before-any-service-is-torn-down
+  (let* ((cell (list nil))
+         (listener (make-fk-listener
+                    :on-stop (lambda (world) (count :drain (fk-events world) :key #'second))
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (request-stop! (car cell))))))
+    (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
+      (declare (ignore profile))
+      (setf (car cell) application)
+      (start-application! application)
+      (is equal '(0) (fk-listener-stop-observations listener))
+      (is = 3 (count :drain (fk-events world) :key #'second))))
+  ;; and from :RUNNING, before the services are drained
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup :listener (make-fk-listener
+                                    :on-stop (lambda (world)
+                                               (count :drain (fk-events world) :key #'second))))
+    (declare (ignore profile))
+    (start-application! application)
+    (stop-application! application)
+    (is equal '(0) (fk-listener-stop-observations listener))
+    (is = 3 (count :drain (fk-events world) :key #'second))))
+
+(define-test coordinator-a-request-before-the-listener-ends-the-start-without-a-bind
+  (let* ((cell (list nil))
+         (listener (make-fk-listener)))
+    (multiple-value-bind (world profile application)
+        (fk-listened-setup
+         :listener listener
+         :providers (lambda (world)
+                      (list (cons "beta" (lambda (service)
+                                           (declare (ignore service))
+                                           (request-stop! (car cell))
+                                           (fk-log! world "beta" :routes)
+                                           '())))))
+      (declare (ignore profile))
+      (setf (car cell) application)
+      (is eq :stopped (start-application! application))
+      (is equal '("APP-01" "APP-02" "APP-03" "APP-08" "APP-14") (application-rows application))
+      (is = 0 (fk-listener-binds listener))
+      (is = 0 (fk-listener-stops listener))
+      (is eq nil (fk-gate-open? application))
+      (is = 0 (application-exit-status application))
+      (true (fk-handles-released-once? world)))))
+
+(define-test coordinator-a-deadline-found-after-the-bind-stops-the-listener
+  (let* ((cell (list nil))
+         (listener (make-fk-listener
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (fk-advance! (car cell))))))
+    (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
+      (declare (ignore profile))
+      (setf (car cell) world)
+      (is eq :stopped (start-application! application))
+      (is equal '("APP-01" "APP-02" "APP-03" "APP-06" "APP-07" "APP-14")
+          (application-rows application))
+      (is equal '(("application" . "startup_deadline_exceeded"))
+          (final-report-failures (application-final-report application)))
+      (is = 1 (fk-listener-stops listener))
+      (is eq nil (fk-gate-open? application))
+      (is equal '() (fk-reported world)))))
+
+(define-test coordinator-the-listen-function-gets-the-settings-and-the-startup-context
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup
+       :pairs '(("application.listener.address" . "127.0.0.1")
+                ("application.listener.port" . "5123")
+                ("application.listener.max-threads" . "20")
+                ("application.listener.io-timeout-seconds" . "7")
+                ("application.startup.deadline-ms" . "45000")))
+    (declare (ignore world profile))
+    (is eq :running (start-application! application))
+    (is equal '(:address "127.0.0.1" :port 5123 :max-threads 20 :io-timeout-seconds 7)
+        (fk-listener-settings listener))
+    (let ((context (fk-listener-context listener)))
+      (is = 45000 (operation-context-deadline-ms context))
+      (is eq nil (funcall (operation-context-stop-requested? context)))
+      (request-stop! application)
+      (is eq t (and (funcall (operation-context-stop-requested? context)) t)))
+    (stop-application! application)))
+
+(define-test coordinator-began-ms-moves-the-startup-deadline
+  (multiple-value-bind (world profile application listener) (fk-listened-setup)
+    (declare (ignore world profile))
+    (is eq :running (start-application! application :began-ms 5000))
+    (is = 65000 (operation-context-deadline-ms (fk-listener-context listener)))
+    (stop-application! application))
+  ;; a start that began long ago is found late at the first check
+  (multiple-value-bind (world profile application listener) (fk-listened-setup)
+    (declare (ignore profile))
+    (setf (fk-world-now world) 100000)
+    (is eq :stopped (start-application! application :began-ms 0))
+    ;; the deadline is found before APP-01: the table has APP-06 from :NEW
+    (is equal '("APP-06" "APP-07" "APP-14") (application-rows application))
+    (is = 0 (fk-listener-binds listener)))
+  (multiple-value-bind (world profile application) (fk-listened-setup)
+    (declare (ignore world profile))
+    (fail (start-application! application :began-ms "now") type-error)))
+
+(define-test coordinator-the-handler-answers-while-the-application-starts
+  (let* ((cell (list nil))
+         (answers '())
+         (listener (make-fk-listener
+                    :on-bind (lambda (listener)
+                               (let ((handler (fk-listener-handler listener)))
+                                 (push (list (application-state (car cell))
+                                             (funcall handler :get "/health" nil)
+                                             (funcall handler :get "/health/ready" nil)
+                                             (funcall handler :get "/api/beta/x" nil))
+                                       answers))))))
+    (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
+      (declare (ignore world profile))
+      (setf (car cell) application)
+      (is eq :running (start-application! application))
+      (destructuring-bind (state health ready api) (first answers)
+        (is eq :starting state)
+        (is = 200 (first health))
+        (is equal "{\"status\":\"live\"}" (third health))
+        (is = 503 (first ready))
+        (is = 503 (first api))
+        (is equal "1" (getf (second api) :retry-after)))
+      (is = 0 (application-in-flight application))
+      ;; and when it runs, through the same handler
+      (let ((handler (fk-listener-handler listener)))
+        (is = 200 (first (funcall handler :get "/health/ready" nil)))
+        (is = 200 (first (funcall handler :get "/api/beta/x" nil)))
+        (is = 404 (first (funcall handler :get "/api/beta/zzz" "q=1"))))
+      (stop-application! application))))
+
+(define-test coordinator-the-gate-is-closed-until-app-04-and-open-after
+  (let* ((cell (list nil))
+         (seen '())
+         (listener (make-fk-listener
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (push (list (application-state (car cell))
+                                           (fk-gate-open? (car cell))
+                                           (and (fk-gate (car cell)) t))
+                                     seen)))))
+    (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
+      (declare (ignore world profile))
+      (setf (car cell) application)
+      (is eq nil (fk-gate application))
+      (start-application! application)
+      (is equal '((:starting nil t)) seen)
+      (true (fk-gate-open? application))
+      (stop-application! application)
+      (is eq nil (fk-gate-open? application)))))
+
+(define-test coordinator-app-04-and-the-opening-of-the-gate-are-one-step
+  ;; The starting thread is paused in the listen function; the test holds the
+  ;; gate's own mutex, so the opening of the gate waits inside the step. No
+  ;; reader of the rows may see APP-04 before the gate is open.
+  (let* ((cell (list nil))
+         (reached (sb-thread:make-semaphore))
+         (proceed (sb-thread:make-semaphore))
+         (listener (make-fk-listener
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (sb-thread:signal-semaphore reached)
+                               (sb-thread:wait-on-semaphore proceed :timeout 10)))))
+    (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
+      (declare (ignore world profile))
+      (setf (car cell) application)
+      (let ((starter (dp-safe-thread (lambda () (start-application! application)) "starter")))
+        (true (sb-thread:wait-on-semaphore reached :timeout 10))
+        (let ((gate (fk-gate application)))
+          (sb-thread:grab-mutex (konbini.app::%gate-mutex gate))
+          (unwind-protect
+               (progn
+                 (sb-thread:signal-semaphore proceed)
+                 (true (fk-wait-until (lambda () (eq :running (application-state application)))))
+                 (let* ((probe (dp-safe-thread (lambda () (application-rows application)) "probe"))
+                        (rows (sb-thread:join-thread probe :timeout 0.3 :default :timeout)))
+                   (true (or (eq rows :timeout)
+                             (not (member "APP-04" rows :test #'string=))
+                             (konbini.app::%gate-open? gate))
+                         "APP-04 was visible while the gate was closed")
+                   (sb-thread:join-thread probe :timeout 0.1 :default nil)))
+            (sb-thread:release-mutex (konbini.app::%gate-mutex gate))))
+        (is eq :running (fk-join starter))
+        (true (fk-gate-open? application))
+        (stop-application! application)))))
+
+(define-test coordinator-app-09-and-the-closing-of-the-gate-are-one-step
+  (multiple-value-bind (world profile application) (fk-listened-setup)
+    (declare (ignore world profile))
+    (start-application! application)
+    (let ((gate (fk-gate application)))
+      (sb-thread:grab-mutex (konbini.app::%gate-mutex gate))
+      (let ((stopper (dp-stop-thread application)))
+        (unwind-protect
+             (progn
+               (true (fk-wait-until (lambda () (eq :draining (application-state application)))))
+               (let* ((probe (dp-safe-thread (lambda () (application-rows application)) "probe"))
+                      (rows (sb-thread:join-thread probe :timeout 0.3 :default :timeout)))
+                 (true (or (eq rows :timeout)
+                           (not (member "APP-09" rows :test #'string=))
+                           (not (konbini.app::%gate-open? gate)))
+                       "APP-09 was visible while the gate was open")))
+          (sb-thread:release-mutex (konbini.app::%gate-mutex gate)))
+        (is eq :stopped (fk-join stopper))
+        (is eq nil (fk-gate-open? application))))))
+
+(define-test coordinator-app-10-and-the-closing-of-the-gate-are-one-step
+  (multiple-value-bind (world profile application) (fk-listened-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (let ((gate (fk-gate application)))
+      (is eq t (fk-gate-open? application))
+      (sb-thread:grab-mutex (konbini.app::%gate-mutex gate))
+      (let ((reporter (dp-safe-thread (lambda () (fk-report! world "beta" :worker-terminal "w" t))
+                                      "reporter")))
+        (unwind-protect
+             (progn
+               (true (fk-wait-until (lambda () (eq :draining (application-state application)))))
+               (let* ((probe (dp-safe-thread (lambda () (application-rows application)) "probe"))
+                      (rows (sb-thread:join-thread probe :timeout 0.3 :default :timeout)))
+                 (true (or (eq rows :timeout)
+                           (not (member "APP-10" rows :test #'string=))
+                           (not (konbini.app::%gate-open? gate)))
+                       "APP-10 was visible while the gate was open")))
+          (sb-thread:release-mutex (konbini.app::%gate-mutex gate)))
+        (is eq nil (fk-join reporter))
+        (is eq nil (fk-gate-open? application))
+        (stop-application! application)))))
+
+;;; Shutdown and the listener (ADR 0007, AC 53)
+
+(define-test coordinator-the-listener-is-stopped-once-with-the-shutdown-deadline
+  (multiple-value-bind (world profile application listener) (fk-listened-setup)
+    (declare (ignore profile))
+    (fk-tick! world 100)
+    (start-application! application)
+    (is = 0 (fk-listener-stops listener))
+    (is eq :stopped (stop-application! application))
+    (is = 1 (fk-listener-stops listener))
+    (is = 30100 (operation-context-deadline-ms (first (fk-listener-stop-contexts listener))))
+    (let ((context (first (fk-listener-stop-contexts listener))))
+      (is eq nil (funcall (operation-context-stop-requested? context))))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-09" "APP-11" "APP-14")
+        (application-rows application))
+    (is = 0 (application-exit-status application))
+    ;; a second and third stop, and requests, call it no more
+    (is eq :stopped (stop-application! application))
+    (is eq :stopped (stop-application! application))
+    (request-stop! application)
+    (is = 1 (fk-listener-stops listener))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-09" "APP-11" "APP-14" "APP-16"
+                "APP-16" "APP-16")
+        (application-rows application))))
+
+(define-test coordinator-a-request-during-the-teardown-does-not-stop-the-listener-again
+  (let ((gate (sb-thread:make-semaphore)))
+    (multiple-value-bind (world profile application listener)
+        (fk-listened-setup :scripts (fk-one-service-scripts "beta" :drain (list :block gate)))
+      (declare (ignore profile))
+      (start-application! application)
+      (let ((stopper (dp-stop-thread application)))
+        (true (sb-thread:wait-on-semaphore (fk-world-entered world) :timeout 10))
+        (is = 1 (fk-listener-stops listener))
+        (request-stop! application)
+        (sb-thread:signal-semaphore gate)
+        (is eq :stopped (fk-join stopper)))
+      (is = 1 (fk-listener-stops listener))
+      (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-09" "APP-11" "APP-13" "APP-14")
+          (application-rows application)))))
+
+(defun fk-check-listener-stop-failure (answer)
+  "Stop an application whose listener's stop function does ANSWER."
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup :listener (make-fk-listener :stop-answer answer))
+    (declare (ignore profile))
+    (start-application! application)
+    (is eq :stopped (stop-application! application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-09" "APP-11" "APP-12" "APP-15")
+        (application-rows application))
+    (let ((report (application-final-report application)))
+      (false (final-report-complete? report))
+      (is equal '(("application" . "listener_stop_failed")
+                  ("application" . "resources_still_held"))
+          (final-report-failures report))
+      (is equal '(("application" :listener)) (final-report-unreleased report)))
+    (is = 1 (application-exit-status application))
+    ;; the services were torn down all the same
+    (is equal (append (fk-clean-startup-events +fk-names+)
+                      (mapcar (lambda (name) (list name :routes)) +fk-names+)
+                      (fk-teardown-events +fk-names+))
+        (fk-events world))
+    (true (fk-handles-released-once? world))
+    (is equal '(:error "listener_stop_failed") (first (last (fk-reported world))))
+    ;; never called again
+    (stop-application! application)
+    (request-stop! application)
+    (is = 1 (fk-listener-stops listener))))
+
+(define-test coordinator-a-listener-stop-that-answers-nil-is-recorded
+  (fk-check-listener-stop-failure :nil))
+
+(define-test coordinator-a-listener-stop-that-signals-is-recorded
+  (fk-check-listener-stop-failure :error))
+
+(define-test coordinator-a-failed-start-stops-a-listener-that-fails-to-stop
+  (let* ((cell (list nil))
+         (listener (make-fk-listener
+                    :stop-answer :nil
+                    :on-bind (lambda (listener)
+                               (declare (ignore listener))
+                               (request-stop! (car cell))))))
+    (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
+      (declare (ignore profile world))
+      (setf (car cell) application)
+      (is eq :stopped (start-application! application))
+      (is equal '("APP-01" "APP-02" "APP-03" "APP-08" "APP-12" "APP-15")
+          (application-rows application))
+      (is equal '(("application" :listener))
+          (final-report-unreleased (application-final-report application)))
+      (is = 1 (application-exit-status application))
+      (is = 1 (fk-listener-stops listener)))))
+
+(define-test coordinator-the-final-report-lists-its-application-entry-fresh-each-time
+  (multiple-value-bind (world profile application)
+      (fk-listened-setup :listener (make-fk-listener :stop-answer :nil))
+    (declare (ignore world profile))
+    (start-application! application)
+    (stop-application! application)
+    (let ((first (final-report-unreleased (application-final-report application))))
+      (setf (cdr (first first)) '(:changed))
+      (is equal '(("application" :listener))
+          (final-report-unreleased (application-final-report application))))))
+
+(define-test coordinator-the-internal-listener-stop-calls-the-stop-function-at-most-once
+  ;; %STOP-LISTENER! is what the shutdown and the cleanup of a start call. It
+  ;; keeps its own count, so that no path of the coordinator can stop twice.
+  (multiple-value-bind (world profile application listener) (fk-listened-setup)
+    (declare (ignore world profile))
+    (start-application! application)
+    (is = 0 (fk-listener-stops listener))
+    ;; the precondition of %STOP-LISTENER!: the shutdown deadline is set
+    (konbini.app::%set-shutdown-deadline! application)
+    (konbini.app::%stop-listener! application)
+    (konbini.app::%stop-listener! application)
+    (is = 1 (fk-listener-stops listener))
+    (stop-application! application)
+    (is = 1 (fk-listener-stops listener))))
+
+;;; wait-for-stop-request!
+
+(define-test coordinator-wait-for-stop-request-returns-at-once-when-the-request-is-set
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore world profile))
+    (request-stop! application)
+    (is eq :returned (fk-join (dp-safe-thread (lambda ()
+                                                (wait-for-stop-request! application)
+                                                :returned)
+                                              "waiter")))
+    (fail (wait-for-stop-request! :application) type-error)))
+
+(defun fk-blocked-waiter (application)
+  "A thread blocked in WAIT-FOR-STOP-REQUEST!, once it has had time to block."
+  (let ((thread (dp-safe-thread (lambda ()
+                                  (wait-for-stop-request! application)
+                                  :woken)
+                                "waiter")))
+    (sleep 0.1)
+    thread))
+
+(define-test coordinator-wait-for-stop-request-is-woken-by-request-stop
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore world profile))
+    (start-application! application)
+    (let ((waiter (fk-blocked-waiter application)))
+      (true (sb-thread:thread-alive-p waiter))
+      (request-stop! application)
+      (is eq :woken (fk-join waiter)))
+    (stop-application! application)))
+
+(define-test coordinator-wait-for-stop-request-is-woken-by-stop-application
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore world profile))
+    (start-application! application)
+    (let ((waiters (list (fk-blocked-waiter application) (fk-blocked-waiter application))))
+      (true (every #'sb-thread:thread-alive-p waiters))
+      (is eq :stopped (stop-application! application))
+      (dolist (waiter waiters)
+        (is eq :woken (fk-join waiter))))))
+
+(define-test coordinator-wait-for-stop-request-is-woken-by-app-10
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (let ((waiter (fk-blocked-waiter application)))
+      (true (sb-thread:thread-alive-p waiter))
+      (fk-report! world "beta" :worker-terminal "w" t)
+      (is eq :woken (fk-join waiter)))
+    (stop-application! application)))
+
+(define-test coordinator-wait-for-stop-request-is-not-woken-by-a-noncritical-terminal-condition
+  (multiple-value-bind (world profile application) (fk-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (let ((waiter (fk-blocked-waiter application)))
+      (fk-report! world "beta" :worker-terminal "w" nil)
+      (fk-report! world "beta" :worker-failure "w" t)
+      (sleep 0.1)
+      (true (sb-thread:thread-alive-p waiter))
+      (request-stop! application)
+      (is eq :woken (fk-join waiter)))
+    (stop-application! application)))
+
+;;; Events
+
+(define-test coordinator-application-running-is-reported-after-app-04
+  (let* ((cell (list nil))
+         (states '())
+         (world-cell (list nil)))
+    (multiple-value-bind (world profile application)
+        (fk-setup :on-event (lambda (&rest event)
+                              (push (list (application-state (car cell))
+                                          (application-rows (car cell)))
+                                    states)
+                              (apply (fk-recording-on-event (car world-cell)) event)))
+      (declare (ignore profile))
+      (setf (car cell) application
+            (car world-cell) world)
+      (start-application! application)
+      (is equal '((:info "application_running")) (fk-reported world))
+      (is equal '((:running ("APP-01" "APP-02" "APP-03" "APP-04"))) states)
+      (stop-application! application))))
+
+(define-test coordinator-shutdown-started-names-its-cause
+  (multiple-value-bind (world profile application listener) (fk-listened-setup)
+    (declare (ignore profile listener))
+    (start-application! application)
+    (stop-application! application)
+    (stop-application! application)
+    (is equal '((:info "application_running") (:info "shutdown_started" "cause" "stop_request"))
+        (fk-reported world)))
+  (multiple-value-bind (world profile application) (fk-listened-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (fk-report! world "alpha" :worker-terminal "w" t)
+    (stop-application! application)
+    (is equal '("application_running" "worker_terminal" "shutdown_started")
+        (fk-reported-codes world))
+    (is equal '(:info "shutdown_started" "cause" "worker_terminal")
+        (third (fk-reported world)))))
+
+(define-test coordinator-worker-events-are-reported-with-their-fields
+  (multiple-value-bind (world profile application) (fk-listened-setup)
+    (declare (ignore profile))
+    (start-application! application)
+    (fk-report! world "beta" :worker-failure "pump" nil)
+    (fk-report! world "gamma" :worker-failure "pump" t)
+    (fk-report! world "alpha" :worker-terminal "scan" nil)
+    (is equal '((:info "application_running")
+                (:warn "worker_failure" "service" "beta" "worker" "pump" "critical" :false)
+                (:warn "worker_failure" "service" "gamma" "worker" "pump" "critical" :true)
+                (:error "worker_terminal" "service" "alpha" "worker" "scan" "critical" :false))
+        (fk-reported world))
+    ;; a critical terminal condition: reported after the row is applied
+    (fk-report! world "beta" :worker-terminal "pump" t)
+    (is equal '(:error "worker_terminal" "service" "beta" "worker" "pump" "critical" :true)
+        (first (last (fk-reported world))))
+    (is eq :draining (application-state application))
+    ;; a report that is refused reports nothing
+    (let ((before (length (fk-reported world))))
+      (true (fk-report! world "nobody" :worker-failure "pump" nil))
+      (is = before (length (fk-reported world))))
+    (stop-application! application)))
+
+(define-test coordinator-the-event-function-is-never-called-under-the-record-mutex
+  ;; Every event passes through FK-RECORDING-ON-EVENT, which takes the record
+  ;; mutex: an event reported under it signals an ERROR that nothing handles.
+  ;; Here every producer of this package's events runs once.
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup :listener (make-fk-listener :stop-answer :nil))
+    (declare (ignore profile listener))
+    (is eq :running (start-application! application))
+    (fk-report! world "alpha" :worker-failure "w" t)
+    (fk-report! world "alpha" :worker-terminal "w" t)
+    (is eq :stopped (stop-application! application))
+    (is equal '("application_running" "worker_failure" "worker_terminal" "shutdown_started"
+                "listener_stop_failed")
+        (fk-reported-codes world))))
+
+(define-test coordinator-an-error-from-the-event-function-is-not-handled
+  (multiple-value-bind (world profile application)
+      (fk-setup :on-event (lambda (&rest event)
+                            (declare (ignore event))
+                            (error 'fk-error)))
+    (declare (ignore world profile))
+    (fail (start-application! application) fk-error)))
