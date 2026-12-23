@@ -104,6 +104,27 @@ wait_code() {
   return 1
 }
 
+# wait_held LIMIT FILE PATH [FILE PATH ...]: true when a request to the
+# echo's /ping is refused within LIMIT seconds, which is when the held
+# requests fill the gate. A held request can arrive while a /ping is being
+# answered and be refused in its place; one that was is sent again.
+wait_held() {
+  held_limit=$1; shift
+  held_tries=0
+  while [ "$held_tries" -lt $((held_limit * 4)) ]; do
+    get /api/spine-echo/ping 5
+    [ "$code" = 503 ] && return 0
+    held_count=$#
+    while [ "$held_count" -gt 0 ]; do
+      if grep -q '^HTTP/1.1 503' "$1" 2>/dev/null; then get_to "$1" "$2" 30; fi
+      set -- "$@" "$1" "$2"; shift 2
+      held_count=$((held_count - 2))
+    done
+    sleep 0.25; held_tries=$((held_tries + 1))
+  done
+  return 1
+}
+
 # wait_exit PID LIMIT: wait at most LIMIT seconds; $status is the exit status
 # or "running" when the process had to be killed.
 wait_exit() {
@@ -204,7 +225,8 @@ check "drain: ready" wait_code /health/ready 200 30
 get_to "$dir/held" /api/spine-echo/hold 30
 get_to "$dir/held-connection" /api/spine-store/hold-connection 30
 # Both are admitted when the gate of two is full: a third request is refused.
-check "drain: both requests are in flight" wait_code /api/spine-echo/ping 503 5
+check "drain: both requests are in flight" wait_held 20 \
+  "$dir/held" /api/spine-echo/hold "$dir/held-connection" /api/spine-store/hold-connection
 kill -TERM "$pid"
 check "drain: GET /health/ready is 503" wait_code /health/ready 503 3
 check "drain: the shutdown began" wait_event a shutdown_started 3
@@ -234,7 +256,7 @@ serve a KONBINI_SPINE_ECHO_TEST_HOLD_MS=60000 KONBINI_SPINE_ECHO_TEST_HOLD_HEEDS
   KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT=1
 check "past the grace: ready" wait_code /health/ready 200 30
 get_to "$dir/held" /api/spine-echo/hold 30
-check "past the grace: the request is in flight" wait_code /api/spine-echo/ping 503 5
+check "past the grace: the request is in flight" wait_held 20 "$dir/held" /api/spine-echo/hold
 began=$(date +%s)
 kill -TERM "$pid"
 wait_exit "$pid" 20
