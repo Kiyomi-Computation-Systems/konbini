@@ -38,22 +38,23 @@ SEALED := scripts/sbcl-sealed.sh
 LISP   := $(SEALED) --non-interactive
 
 # `make test-system SYSTEM=...`, `make spike NAME=...`, `make build
-# PROFILE=...` and `make repl PROFILE=...` never paste their
+# PROFILE=... REVISION=...` and `make repl PROFILE=...` never paste their
 # value into a recipe: Make would expand it before the shell parsed the
 # line, and a quote in it would end the quoting. The recipes read it from
 # the environment instead, and scripts/checked-name.sh refuses anything
 # that is not a plain name before it is used. It reaches Lisp as a
 # command-line argument, never inside a Lisp form.
-SYSTEM  ?=
-NAME    ?=
-PROFILE ?=
-export SYSTEM NAME PROFILE
+SYSTEM   ?=
+NAME     ?=
+PROFILE  ?=
+REVISION ?=
+export SYSTEM NAME PROFILE REVISION
 
 # One SBCL at a time compiles into a fasl cache: two at once fail, loudly,
 # on each other's half-written files.
 .NOTPARALLEL:
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime check-operator readme check-worker-storage lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -62,7 +63,7 @@ help: ## Show this help message
 	  END { format = "  \033[36m%-" width "s\033[0m %s\n"; \
 	        for (i = 1; i <= n; i++) printf format, name[i], text[i]; \
 	        print ""; \
-	        print "  Variables: SYSTEM (test-system), PROFILE (build, repl), NAME (spike), SBCL (the binary to run)" }' $(MAKEFILE_LIST)
+	        print "  Variables: SYSTEM (test-system), PROFILE (build, repl, docker-smoke), REVISION (build), NAME (spike), SBCL (the binary to run)" }' $(MAKEFILE_LIST)
 
 check-help: ## Fail if a .PHONY target has no help text, or a target with help text is not in .PHONY
 	@missing=0; \
@@ -119,9 +120,10 @@ repl: ## Start a sealed REPL with a profile loaded (make repl PROFILE=spine)
 	@sh scripts/checked-name.sh profile "$$PROFILE"
 	@$(SEALED) --load scripts/repl.lisp --end-toplevel-options "$$PROFILE"
 
-build: ## Build a profile's standalone executable into build/ (make build PROFILE=spine)
+build: ## Build a profile's standalone executable into build/ (make build PROFILE=spine [REVISION=commit])
 	@sh scripts/checked-name.sh profile "$$PROFILE"
-	@$(SEALED) --production --non-interactive --load scripts/build.lisp --end-toplevel-options "$$PROFILE" </dev/null
+	@sh scripts/checked-name.sh revision "$$REVISION"
+	@$(SEALED) --production --non-interactive --load scripts/build.lisp --end-toplevel-options "$$PROFILE" $${REVISION:+"$$REVISION"} </dev/null
 
 check-executable: ## Build the spine executable and run the process tests against it
 	@rm -f build/konbini-spine
@@ -164,6 +166,13 @@ check-test-fails: ## Prove the test commands can fail: a failing fixture must fa
 
 check: lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
+
+# Docker runs on the host, not in the Guix container, so this is not part of
+# `make check`. CI runs both (ADR 0015, "Continuous integration").
+docker-smoke: ## Build a profile's image and test it with Docker, on the host (make docker-smoke [PROFILE=spine])
+	@sh scripts/checked-name.sh profile "$${PROFILE:-spine}"
+	@sh scripts/docker-image.sh build "$${PROFILE:-spine}"
+	@sh scripts/tests/docker-smoke.sh "konbini-$${PROFILE:-spine}:smoke" "$$(sh scripts/docker-image.sh revision)"
 
 check-guix: ## Test scripts/guix-env on the host, then run the checks inside the container
 	@sh scripts/tests/guix-env-launcher.sh

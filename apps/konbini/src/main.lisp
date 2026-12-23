@@ -61,7 +61,8 @@ flushes each line as it writes it."
                                           :signal-box signal-box
                                           :install-signal-handlers? nil
                                           :failure-box failure-box
-                                          :gc-box gc-box)
+                                          :gc-box gc-box
+                                          :facts facts)
                             :abort t)))
             (t
              ;; An operator command: one thread, which unwinds before it exits.

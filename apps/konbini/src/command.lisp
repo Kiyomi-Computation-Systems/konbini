@@ -17,21 +17,39 @@
 (defstruct (build-facts (:constructor %make-build-facts) (:copier nil)
                         (:predicate build-facts?))
   "What a build fixes in its executable (ADR 0002, \"Profile selection\"):
-the version of the application, the name of the profile, and the function of
-no argument that makes the profile, which `serve` calls. No runtime
+the version of the application, the name of the profile, the function of
+no argument that makes the profile, which `serve` calls, and the source
+revision the build was made from (ADR 0015, \"Release\"). No runtime
 configuration replaces any of them."
+  (revision "unknown" :type string :read-only t)
   (version "" :type string :read-only t)
   (profile "" :type string :read-only t)
   (profile-factory nil :type (or null function) :read-only t))
 
-(defun make-build-facts (&key version profile profile-factory)
+(defun revision? (object)
+  "True when OBJECT is a source revision as a build may state it: the string
+\"unknown\", or 7 to 64 lowercase hexadecimal digits (a commit id, whole or
+abbreviated)."
+  (and (stringp object)
+       (or (string= object "unknown")
+           (and (<= 7 (length object) 64)
+                (every (lambda (character) (find character "0123456789abcdef")) object)))))
+
+(deftype revision ()
+  "A source revision: see REVISION?."
+  '(satisfies revision?))
+
+(defun make-build-facts (&key version profile profile-factory (revision "unknown"))
   "The BUILD-FACTS of VERSION and PROFILE, two non-empty strings, and
 PROFILE-FACTORY, a function of no argument that returns the profile, or NIL
-for facts that only describe a build; anything else is a TYPE-ERROR."
+for facts that only describe a build, and REVISION, a REVISION?, \"unknown\"
+when the build was not told; anything else is a TYPE-ERROR."
+  (check-type revision revision)
   (check-type version non-empty-string)
   (check-type profile non-empty-string)
   (check-type profile-factory (or null function))
-  (%make-build-facts :version version :profile profile :profile-factory profile-factory))
+  (%make-build-facts :version version :profile profile :profile-factory profile-factory
+                     :revision revision))
 
 (defun help-text ()
   "The help text of the executable."
@@ -174,9 +192,9 @@ status.
   not take or takes twice, another argument beginning with two hyphens, a
   restore without --backup) is a usage error, as below.
 
-- (\"--version\"): status 0 and three lines, \"konbini VERSION\", \"profile:
-  NAME\" and \"heap-mib: HEAP-MIB\", from FACTS and HEAP-MIB, the size of the
-  heap of the running process in MiB.
+- (\"--version\"): status 0 and four lines, \"konbini VERSION\", \"profile:
+  NAME\", \"heap-mib: HEAP-MIB\" and \"revision: REVISION\", from FACTS and
+  HEAP-MIB, the size of the heap of the running process in MiB.
 - (\"--help\"): status 0 and the help text.
 - Anything else, no argument included: status 2, nothing on standard
   output, and a line that says why, then the help text, on standard error.
@@ -187,8 +205,9 @@ status.
   (ematch arguments
     ((list "--version")
      (values 0
-             (format nil "konbini ~A~%profile: ~A~%heap-mib: ~D~%"
-                     (build-facts-version facts) (build-facts-profile facts) heap-mib)
+             (format nil "konbini ~A~%profile: ~A~%heap-mib: ~D~%revision: ~A~%"
+                     (build-facts-version facts) (build-facts-profile facts) heap-mib
+                     (build-facts-revision facts))
              ""))
     ((list "--help") (values 0 (help-text) ""))
     ((list) (usage-error "no command given"))

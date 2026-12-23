@@ -190,17 +190,24 @@ relayed, and bring the car up to date. Run only on the relay's thread."
   (values))
 
 (defun %serve-configured! (profile configuration writer signal-box failure-box gc-box
-                           clock listen-function began-ms)
+                           clock listen-function began-ms facts)
   "Steps 4 to 7 of SERVE!: run an application of PROFILE and CONFIGURATION,
 logging through WRITER, and return the exit status."
   (let* ((sink (%make-sink writer (configured-log-level configuration)))
-         (application (make-application
+         (application (progn
+                        (when facts
+                          (konbini.lib.logging:log-event!
+                           sink :info "application_starting"
+                           "version" (build-facts-version facts)
+                           "profile" (build-facts-profile facts)
+                           "revision" (build-facts-revision facts)))
+                        (make-application
                        profile configuration
                        :clock clock
                        :listen-function listen-function
                        :on-event (lambda (level code &rest fields)
                                    (apply #'konbini.lib.logging:log-event!
-                                          sink level code fields))))
+                                          sink level code fields)))))
          (relayed (list 0))
          (relay (start-signal-relay! signal-box application
                                      :on-look (lambda ()
@@ -229,7 +236,8 @@ logging through WRITER, and return the exit status."
                          listen-function
                          (heap-bytes (sb-ext:dynamic-space-size))
                          (failure-box (make-failure-box))
-                         (gc-box (make-gc-box (gc-total-ms))))
+                         (gc-box (make-gc-box (gc-total-ms)))
+                         facts)
   "Run the `serve` command for PROFILE, a PROFILE, on the calling thread, and
 return the exit status of the process, an integer. It does not exit.
 
@@ -266,7 +274,11 @@ In order:
    \"heap_mismatch\" with the fields \"configured_mb\" and \"running_mb\",
    constructs nothing and returns 1.
 4. The sink's minimum level is CONFIGURED-LOG-LEVEL of the configuration.
-   Until the configuration is valid it is :INFO.
+   Until the configuration is valid it is :INFO. With FACTS, the BUILD-FACTS
+   of the executable, it then logs, at :INFO, the event
+   \"application_starting\" with the fields \"version\", \"profile\" and
+   \"revision\" (ADR 0015, \"Release\"); without, as a test calls it, no such
+   event.
 5. MAKE-APPLICATION with the clock, the listen function and an ON-EVENT that
    logs each event the application reports, with its level, code and fields.
 6. The signal relay, then RUN-APPLICATION! with the time of step 1, then the
@@ -303,6 +315,7 @@ It handles INVALID-CONFIGURATION and nothing else."
   (check-type heap-bytes (integer 1))
   (check-type failure-box failure-box)
   (check-type gc-box gc-box)
+  (check-type facts (or null build-facts))
   (when install-signal-handlers?
     (install-signal-handlers! signal-box))
   (let* ((began-ms (funcall clock))
@@ -328,4 +341,4 @@ It handles INVALID-CONFIGURATION and nothing else."
            1)
           (t
            (%serve-configured! profile configuration writer signal-box failure-box gc-box
-                               clock listen-function began-ms)))))
+                               clock listen-function began-ms facts)))))

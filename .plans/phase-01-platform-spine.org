@@ -676,6 +676,36 @@ Left for later packages by this one (2026-12-21):
     without failing the build. Before a package is handed back:
     =grep -ho '^(def[a-z]* (\?[^ )]*' FILES | sort | uniq -d=.
 
+- From WP12, for Phase 2 and the release work:
+  - =make docker-smoke= runs on the host, not in the Guix container, and is
+    not part of =make check=. It needs Docker, =curl= and =tar=;
+  - the toolchain is two images, =konbini-toolchain-base:KEY= (Debian, SBCL,
+    SQLite) and =konbini-toolchain:KEY= (ocicl and the libraries of
+    =ocicl.csv=). =scripts/docker-image.sh= names each after a hash of what
+    it is made from; its header lists what each key covers. A new input to
+    either stage must join its key, or CI reuses a stale image: =make
+    doctor= in the build stage catches a stale version pin, not a changed
+    recipe;
+  - a cache saved by a pull request is not visible to =main=, so a toolchain
+    change is built twice per architecture; a cache unused for seven days is
+    evicted;
+  - the smoke test compares the image's whole filesystem with the base
+    image's. A file the =full= profile's image must add (libargon2 for
+    Koseki) joins the expected list in =scripts/tests/docker-smoke.sh= and
+    the final stage together; the image pins one libargon2 version (ADR
+    0015);
+  - =services/= does not exist yet: the build stage must copy it when the
+    first service does, and =scripts/checked-name.sh= and
+    =scripts/profiles.lisp= gain =full=;
+  - the revision is passed to =make build= as =REVISION=; the image build
+    reads it from git and says =unknown= for a tree with uncommitted
+    changes. The release workflow must build from a clean checkout of the
+    tag and pass the version it checks against =CHANGELOG.md=;
+  - open for the owner: branch protection for AC 1 (MD-LIF-48);
+  - the sqlite.org download reset the connection twice in one afternoon.
+    The saved base image means CI makes it only when a pin changes; a mirror
+    is worth having if it recurs.
+
 ** WP5. Structured logging
 
 - *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the
@@ -1216,6 +1246,11 @@ verification plan carry the changes that decisions 1, 2 and 4 call for.
       for the outbound client of a later phase, where it would be a product
       dependency and is asked for then.
 16. *SBCL pin (before WP12).* ADR 0015, line 441 leaves it to this plan.
+    Decided on 2026-12-23, as recommended; the image's toolchain stage is
+    the third user of =ci/install-sbcl.sh=. Decided with it: the base image
+    is =debian:trixie-slim=; CI keeps the toolchain as two saved images in
+    the Actions cache; the health probe is a shell script on the fixed port
+    5000 (failure ledger, MD-LIF-47 to MD-LIF-49).
     Recommendation:
     - the pin is =SBCL_VERSION= in the =Makefile=;
     - =channels.scm= must give the same version, and =make doctor= checks

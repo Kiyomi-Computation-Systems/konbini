@@ -36,6 +36,19 @@ refuses profile "${newline}spine"
 refuses profile 'spine"; touch pwned; echo "'
 refuses profile 'konbini.app/spine'
 refuses profile '../spine'
+accepts revision ''
+accepts revision unknown
+accepts revision abcdef0
+accepts revision 0123456789abcdef0123456789abcdef01234567
+accepts revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+refuses revision abcdef
+refuses revision ABCDEF0
+refuses revision abcdefg
+refuses revision 'abcdef0 '
+refuses revision "abcdef0${newline}"
+refuses revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+refuses revision 'abcdef0"; touch pwned; echo "'
+refuses revision Unknown
 accepts system konbini.product
 accepts system konbini.lib.test-support
 accepts system konbini.lib.test-support/tests

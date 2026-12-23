@@ -77,7 +77,8 @@ else bad "version: line 1 is '$(sed -n 1p "$tmp/out")'"; fi
 expect_line version out 2 'profile: spine'
 expect_line version out 3 'heap-mib: 1024'
 expect_empty version err
-if [ "$(wc -l <"$tmp/out")" -eq 3 ]; then ok 'version: three lines'; else bad 'version: not three lines'; fi
+expect_line version out 4 'revision: unknown'
+if [ "$(wc -l <"$tmp/out")" -eq 4 ]; then ok 'version: four lines'; else bad 'version: not four lines'; fi
 
 # The heap is baked at 1024 MiB and the runtime still takes its own option,
 # wherever it stands; the option does not reach Konbini's parser.

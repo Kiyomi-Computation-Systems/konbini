@@ -285,6 +285,25 @@ writing its log to OUTPUT and reading BOX; its result is the exit status."
       (true (search "\"stop_requests\":2" last-line)))
     (is = relays (sv-relay-threads) "the relay's thread has ended")))
 
+(define-test serve-reports-the-build-before-the-application-starts
+  ;; ADR 0015, "Release": the binary reports its source revision at startup.
+  (multiple-value-bind (status lines)
+      (sv-run (list :facts (make-build-facts :version "1.2.3" :profile "spine"
+                                             :revision "0123abc"))
+              :after-running #'note-signal!)
+    (is eql 0 status)
+    (let ((line (first lines)))
+      (true (search "\"event\":\"application_starting\"" line) "~S" line)
+      (true (search "\"level\":\"info\"" line))
+      (true (search "\"version\":\"1.2.3\"" line))
+      (true (search "\"profile\":\"spine\"" line))
+      (true (search "\"revision\":\"0123abc\"" line))))
+  ;; Without facts, as the tests call it, no such event
+  (multiple-value-bind (status lines) (sv-run '() :after-running #'note-signal!)
+    (is eql 0 status)
+    (false (sv-line-with lines "application_starting")))
+  (fail (serve! (dp-profile) :facts "1.2.3") 'type-error))
+
 (define-test serve-reports-an-invalid-configuration-and-constructs-nothing
   (let* ((output (make-string-output-stream))
          (status (serve! (dp-profile)

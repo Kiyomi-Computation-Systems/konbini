@@ -41,11 +41,12 @@ THROUGH migrations has it."
                                   (write-failure (lambda (line)
                                                    (declare (ignore line))
                                                    (true nil "a failure line was written"))))
-  "Run the operator command ACTION as a build of version 9.9.9 does, and
-return its status and the lines it logged."
+  "Run the operator command ACTION as a build of version 9.9.9 and of the
+source revision 0123abc does, and return its status and the lines it logged."
   (let* ((output (make-string-output-stream))
          (status (run-operator-command!
-                  action profile (make-build-facts :version "9.9.9" :profile "spine")
+                  action profile (make-build-facts :version "9.9.9" :profile "spine"
+                                                   :revision "0123abc")
                   :environment (lambda () entries) :output output :clock clock
                   :lock-function lock-function :write-failure write-failure)))
     (values status (sv-lines output))))
@@ -140,8 +141,9 @@ build of THROUGH migrations, and check it went through."
         (true (op-field? line "level" "\"info\""))))
     (let ((path (op-database directory)))
       (is equal '("notes" "schema_migrations" "tags") (op-tables path))
-      (is equal '(("0001-notes" "2026-12-23T10:11:12Z" "9.9.9")
-                  ("0002-tags" "2026-12-23T10:11:12Z" "9.9.9"))
+      ;; ADR 0015, "Release": the source revision, not the version
+      (is equal '(("0001-notes" "2026-12-23T10:11:12Z" "0123abc")
+                  ("0002-tags" "2026-12-23T10:11:12Z" "0123abc"))
           (mapcar (lambda (row) (list (first row) (third row) (fourth row)))
                   (op-history path)))
       (let ((history (op-history path)))
