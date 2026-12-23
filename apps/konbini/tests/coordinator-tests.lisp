@@ -2004,6 +2004,20 @@ alpha, exit 1 and every handle released once."
     (is eq :stopped (start-application! application))
     (fk-check-terminal-startup world application)))
 
+(define-test coordinator-a-terminal-condition-found-just-before-the-listen-binds-no-listener
+  ;; The report arrives during the last service's health, after the last
+  ;; check of the readiness report, so only the check just before the listen
+  ;; call stands between the condition and the bind (ADR 0007, criterion 35).
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup :scripts (fk-one-service-scripts
+                                   "gamma" :health (fk-terminal-report "alpha")))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-terminal-startup world application)
+    (is = 0 (fk-listener-binds listener))
+    (is = 0 (fk-listener-stops listener))
+    (is eq nil (fk-gate-open? application))))
+
 (define-test coordinator-a-terminal-condition-racing-app-04-is-app-17-or-app-10-never-both
   (let ((startup-won 0)
         (running-won 0))

@@ -181,5 +181,41 @@ check "server starter: the report is the last event" last_has "$dir/a.out" '"eve
 check "server starter: its cleanup is complete" last_has "$dir/a.out" '"complete":true'
 check "server starter: nothing on standard error" no test -s "$dir/a.err"
 
+### 10. A critical worker that exhausts its restart budget while the
+### application runs: a coordinated shutdown and a nonzero exit (ADR 0015 AC 9,
+### second sentence; ADR 0007 AC 35 is the :starting half). The smallest
+### budget is one restart; the window must exceed restart-max times the stall
+### threshold (2), the cancel wait (1) and 60. The fault waits for the arming,
+### so the worker cannot fail before the application is ready and make the
+### start fail instead.
+new_case
+serve a KONBINI_SPINE_STORE_TEST_WORKER_FAULT=error-after-report \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false \
+  KONBINI_APPLICATION_WORKER_RESTART_MAX=1 KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS=70 \
+  KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS=1000
+check "budget: ready" wait_code /health/ready 200 30
+check "budget: the application says it runs" wait_event a application_running 5
+check "budget: it has not begun to shut down" no grep -q '"event":"shutdown_started"' "$dir/a.out"
+get /api/spine-store/arm-worker-fault 10
+check "budget: the fault is armed" [ "$code" = 200 ]
+wait_exit "$pid" 60
+show a
+check "budget: the process ends by itself" [ "$status" != running ]
+check "budget: the exit status is 1" [ "$status" = 1 ]
+check "budget: the application ran before it ended" \
+  [ "$(grep -n '"event":"application_running"' "$dir/a.out" | head -1 | cut -d: -f1)" -lt \
+    "$(grep -n '"event":"shutdown_started"' "$dir/a.out" | head -1 | cut -d: -f1)" ]
+check "budget: the shutdown starts once" [ "$(grep -c '"event":"shutdown_started"' "$dir/a.out")" = 1 ]
+check "budget: its cause is the worker's terminal condition" \
+  grep -q '"event":"shutdown_started","cause":"worker_terminal"' "$dir/a.out"
+check "budget: the last event is the report" last_has "$dir/a.out" '"event":"application_stopped"'
+check "budget: the report names the failure" \
+  last_has "$dir/a.out" '"failures":"spine-store:worker_restart_budget_exhausted"'
+check "budget: the shutdown is complete" last_has "$dir/a.out" '"complete":true'
+check "budget: no debugger prompt" no_prompt "$dir/a.err"
+check "budget: no backtrace" no grep -q '^Backtrace\|^[0-9]*: (' "$dir/a.err"
+check "budget: no debugger on standard output" no grep -q 'debugger invoked' "$dir/a.out"
+check "budget: only events on standard output" only_json "$dir/a.out"
+
 printf 'runtime-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
