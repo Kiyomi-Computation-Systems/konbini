@@ -1,0 +1,185 @@
+#!/bin/sh
+# The runtime safety of the built executable (Phase 1 plan, WP11a: ADR 0015,
+# "Heap size", "Garbage collection", "Failing safely" and "Randomness and
+# encoding", AC 7, 8, 14 and 15; ADR 0007 AC 16, generation half, and AC 24).
+# `make check-runtime` runs this, inside the container, after it built the
+# executable.
+#
+#   runtime-test.sh EXECUTABLE
+PORT_BASE=22000
+. "$(dirname -- "$0")/serve-lib.sh"
+
+generation_of() { sed -n 's/.*"event":"application_running".*"generation":"\([0-9a-f]*\)".*/\1/p' "$1"; }
+failed_line()   { grep "\"event\":\"$2\"" "$1" | head -1; }
+
+### 1. A heap of another size than the configured one (ADR 0015 AC 7).
+new_case
+serve a KONBINI_APPLICATION_RUNTIME_HEAP_MB=512
+wait_exit "$pid" 30
+show a
+check "heap check: the process ends by itself" [ "$status" != running ]
+check "heap check: the exit status is 1" [ "$status" = 1 ]
+check "heap check: it says why" last_has "$dir/a.out" '"event":"heap_mismatch","configured_mb":512,"running_mb":1024'
+check "heap check: it never ran" no grep -q '"event":"application_running"' "$dir/a.out"
+check "heap check: only events on standard output" only_json "$dir/a.out"
+check "heap check: nothing on standard error" no test -s "$dir/a.err"
+
+### 2. The same size given both ways, no locale, a killed first process and
+### a second start (ADR 0015 AC 14; ADR 0007 AC 16 and AC 24).
+new_case
+exe_args='--dynamic-space-size 512'
+snowman=$(printf 'KONBINI_SPINE_\303\211CHO_\342\230\203')
+env_options='-u LANG -u LC_ALL -u LC_CTYPE'
+serve a KONBINI_APPLICATION_RUNTIME_HEAP_MB=512
+check "heap given both ways: ready" wait_code /health/ready 200 30
+check "heap given both ways: it says it runs" wait_event a application_running 5
+first_generation=$(generation_of "$dir/a.out")
+check "generation: the first start names one" [ ${#first_generation} = 32 ]
+kill -9 "$pid"
+wait_exit "$pid" 10
+serve b KONBINI_APPLICATION_RUNTIME_HEAP_MB=512
+check "after a kill: the next start is ready" wait_code /health/ready 200 30
+check "after a kill: it says it runs" wait_event b application_running 5
+second_generation=$(generation_of "$dir/b.out")
+check "generation: the second start names one" [ ${#second_generation} = 32 ]
+check "generation: the two differ" [ "$first_generation" != "$second_generation" ]
+kill -TERM "$pid"
+wait_exit "$pid" 30
+show b
+check "after a kill: the second exits 0" [ "$status" = 0 ]
+exe_args=
+serve c "$snowman=1"
+wait_exit "$pid" 30
+show c
+check "no locale: the exit status is 1" [ "$status" = 1 ]
+check "no locale: the variable is named as UTF-8" \
+  grep -q "\"names\":\"$snowman\"" "$dir/c.out"
+check "no locale: only events on standard output" only_json "$dir/c.out"
+env_options=
+
+### 3. Heap exhaustion in a request thread (ADR 0015 AC 8).
+new_case
+exe_args='--dynamic-space-size 256'
+serve a KONBINI_APPLICATION_RUNTIME_HEAP_MB=256
+check "heap, request: ready" wait_code /health/ready 200 30
+get_to "$dir/exhaust" /api/spine-echo/exhaust-heap 60
+wait_exit "$pid" 60
+show a
+check "heap, request: the process ends by itself" [ "$status" != running ]
+check "heap, request: the exit status is 1" [ "$status" = 1 ]
+check "heap, request: one line says so" \
+  grep -q '^{"time":"[^"]*","level":"error","event":"process_failed","condition":"HEAP-EXHAUSTED-ERROR","thread":"[^"]*","frames":""}$' "$dir/a.err"
+check "heap, request: no debugger prompt" no_prompt "$dir/a.err"
+check "heap, request: no backtrace" no grep -q '^Backtrace\|^[0-9]*: (' "$dir/a.err"
+check "heap, request: standard output holds only events" only_json "$dir/a.out"
+
+# One cons at a time: almost nothing is free when the heap is exhausted, so
+# the line may not be written. The process must still end, with no prompt.
+new_case
+serve a KONBINI_APPLICATION_RUNTIME_HEAP_MB=256
+check "heap, slowly: ready" wait_code /health/ready 200 30
+get_to "$dir/exhaust" /api/spine-echo/exhaust-heap-slowly 60
+wait_exit "$pid" 60
+show a
+check "heap, slowly: the process ends by itself" [ "$status" != running ]
+check "heap, slowly: the exit status is nonzero" [ "$status" != 0 ]
+check "heap, slowly: no debugger prompt on standard error" no_prompt "$dir/a.err"
+check "heap, slowly: no debugger on standard output" no grep -q 'debugger invoked' "$dir/a.out"
+check "heap, slowly: no backtrace" no grep -q '^Backtrace\|^[0-9]*: (' "$dir/a.err"
+
+### 4. Heap exhaustion in a worker thread (ADR 0015 AC 8).
+new_case
+serve a KONBINI_APPLICATION_RUNTIME_HEAP_MB=256 KONBINI_SPINE_STORE_TEST_WORKER_FAULT=heap
+wait_exit "$pid" 60
+show a
+check "heap, worker: the process ends by itself" [ "$status" != running ]
+check "heap, worker: the exit status is 1" [ "$status" = 1 ]
+check "heap, worker: one line names the condition and the worker's thread" \
+  grep -q '"event":"process_failed","condition":"HEAP-EXHAUSTED-ERROR","thread":"konbini worker note-keeper generation 1"' "$dir/a.err"
+check "heap, worker: no debugger prompt" no_prompt "$dir/a.err"
+# The worker fails while the application starts: there may be no event yet.
+check "heap, worker: standard output holds nothing but events" no grep -qv '^{".*}$' "$dir/a.out"
+exe_args=
+
+### 5. Control stack exhaustion in a worker thread, in the executable.
+new_case
+serve a KONBINI_SPINE_STORE_TEST_WORKER_FAULT=storage
+wait_exit "$pid" 60
+show a
+check "stack, worker: the process ends by itself" [ "$status" != running ]
+check "stack, worker: the exit status is 1" [ "$status" = 1 ]
+check "stack, worker: one line names the condition and the worker's thread" \
+  grep -q '"event":"process_failed","condition":"CONTROL-STACK-EXHAUSTED","thread":"konbini worker note-keeper generation 1"' "$dir/a.err"
+check "stack, worker: no debugger prompt" no_prompt "$dir/a.err"
+
+### 6. An ERROR in a thread that is nobody's boundary: a coordinated
+### shutdown and a nonzero exit (owner decision of 2026-12-22, FL-APP-04).
+new_case
+serve a
+check "thread error: ready" wait_code /health/ready 200 30
+# The answer may lose a race with the shutdown it causes: it is not checked.
+get /api/spine-echo/spawn-error 10
+wait_exit "$pid" 30
+show a
+check "thread error: the process ends by itself" [ "$status" != running ]
+check "thread error: the exit status is 1" [ "$status" = 1 ]
+line=$(failed_line "$dir/a.err" thread_failed)
+check "thread error: one line names the condition and the thread" \
+  sh -c 'printf "%s\n" "$1" | grep -q "\"condition\":\"SPINE-ECHO-FAULT\",\"thread\":\"spine-echo failing thread\",\"frames\":\"[^\"]"' sh "$line"
+check "thread error: standard error holds that line only" [ "$(wc -l <"$dir/a.err")" = 1 ]
+check "thread error: the shutdown names its cause" grep -q '"event":"shutdown_started","cause":"thread_failed"' "$dir/a.out"
+check "thread error: the report names the failure" last_has "$dir/a.out" '"failures":"application:thread_failed"'
+check "thread error: the shutdown is complete" last_has "$dir/a.out" '"complete":true'
+check "thread error: the failure is counted" last_has "$dir/a.out" '"thread_failures":1'
+check "thread error: only events on standard output" only_json "$dir/a.out"
+
+### 7. An ERROR in a supervisor's tick: the same.
+new_case
+# The worker's fault waits for /arm-worker-fault, so it cannot make the start
+# fail. The report fault is live from the start: any event of the supervisor
+# before the arming (a stall, under a heavy load) would fire it early.
+serve a KONBINI_SPINE_STORE_TEST_WORKER_FAULT=error-after-report \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false KONBINI_SPINE_STORE_TEST_REPORT_FAULT=true
+check "tick error: ready" wait_code /health/ready 200 30
+get /api/spine-store/arm-worker-fault 10
+check "tick error: the fault is armed" [ "$code" = 200 ]
+wait_exit "$pid" 60
+show a
+check "tick error: the process ends by itself" [ "$status" != running ]
+check "tick error: the exit status is 1" [ "$status" = 1 ]
+check "tick error: one line names the ticking thread" \
+  grep -q '"event":"thread_failed","condition":"SPINE-STORE-FAULT","thread":"konbini supervisor ticker"' "$dir/a.err"
+check "tick error: the shutdown names its cause" grep -q '"event":"shutdown_started","cause":"thread_failed"' "$dir/a.out"
+check "tick error: the report names the failure" last_has "$dir/a.out" 'application:thread_failed'
+check "tick error: only events on standard output" only_json "$dir/a.out"
+
+### 8. A long collection is one event (ADR 0015 AC 15).
+new_case
+serve a
+check "collection: ready" wait_code /health/ready 200 30
+get /api/spine-echo/collect 60
+check "collection: the route answers" [ "$code" = 200 ]
+check "collection: the event is logged" wait_event a gc_pause 10
+kill -TERM "$pid"
+wait_exit "$pid" 30
+show a
+check "collection: the process exits 0" [ "$status" = 0 ]
+check "collection: the event has its fields" grep -q '"event":"gc_pause","pause_ms":[0-9]*,"heap_bytes":[0-9]*}' "$dir/a.out"
+check "collection: the last event holds the observations" \
+  last_has "$dir/a.out" '"thread_failures":0,"dropped_lines":0,"gc_time_ms":[0-9]*,"heap_bytes":[0-9]*}'
+check "collection: only events on standard output" only_json "$dir/a.out"
+
+### 9. Clack reads SERVER_STARTER_PORT by itself and refuses to listen: an
+### ordinary failed start.
+new_case
+serve a SERVER_STARTER_PORT=1
+wait_exit "$pid" 30
+show a
+check "server starter: the process ends by itself" [ "$status" != running ]
+check "server starter: the exit status is 1" [ "$status" = 1 ]
+check "server starter: the report is the last event" last_has "$dir/a.out" '"event":"application_stopped"'
+check "server starter: its cleanup is complete" last_has "$dir/a.out" '"complete":true'
+check "server starter: nothing on standard error" no test -s "$dir/a.err"
+
+printf 'runtime-test: %d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

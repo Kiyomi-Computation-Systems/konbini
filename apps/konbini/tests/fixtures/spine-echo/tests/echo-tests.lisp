@@ -161,9 +161,10 @@ did not end is terminated, so that a broken echo leaves no thread behind."
       (progn (sb-thread:terminate-thread thread)
              :timeout)))
 
-(define-test echo-the-routes-are-ping-hold-and-exhaust-and-follow-the-route-rules
+(define-test echo-the-routes-are-the-test-routes-and-follow-the-route-rules
   (let ((routes (make-spine-echo-routes (echo-named))))
-    (is equal '((:get "/ping") (:get "/hold") (:get "/exhaust"))
+    (is equal '((:get "/ping") (:get "/hold") (:get "/exhaust") (:get "/exhaust-heap")
+                (:get "/exhaust-heap-slowly") (:get "/spawn-error") (:get "/collect"))
         (mapcar (lambda (route) (list (first route) (second route))) routes))
     (dolist (route routes)
       (is = 3 (length route))
@@ -369,3 +370,20 @@ did not end is terminated, so that a broken echo leaves no thread behind."
       (release-held-requests! echo))
     (is eq :released (sb-thread:join-thread thread :default :timeout :timeout 5))
     (true (wait-for (lambda () interrupted?)) "and runs once the request has left")))
+
+;;; The routes of work package 11a
+
+(define-test echo-exhaust-heap-and-spawn-error-are-in-the-list-and-are-not-called-here
+  ;; /exhaust-heap ends the process, and an unhandled error in a thread ends a
+  ;; process whose debugger is disabled, as this test run is. The built
+  ;; executable's process tests drive both.
+  (dolist (path '("/exhaust-heap" "/exhaust-heap-slowly" "/spawn-error"))
+    (let ((route (find path (make-spine-echo-routes (echo-named)) :key #'second
+                                                                   :test #'string=)))
+      (is eq :get (first route))
+      (true (functionp (third route))))))
+
+(define-test echo-collect-answers-collected-after-a-full-collection
+  (is equal (list 200 '(:content-type "text/plain")
+                  (format nil "collected~%"))
+      (call-route (echo-named) "/collect")))

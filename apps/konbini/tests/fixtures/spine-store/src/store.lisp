@@ -21,10 +21,11 @@ owned by NAME and always applicable:
 | <name>.test.fail-step | none, preflight, start, health, drain, stop, release | none |
 | <name>.test.hold-start-ms | integer 0 to 60000 | 0 |
 | <name>.test.hold-connection-ms | integer 0 to 600000: how long HOLD-CONNECTION! holds, 0 for until released | 0 |
-| <name>.test.worker-fault | none, error-before-report, error-after-report, exit, stall, stall-ignoring-cancel, storage | none |
+| <name>.test.worker-fault | none, error-before-report, error-after-report, exit, stall, stall-ignoring-cancel, storage, heap | none |
 | <name>.test.worker-fault-generations | integer 0 to 100: how many generations are faulty, 0 for all | 0 |
 | <name>.test.worker-critical | boolean: whether the worker is readiness-critical | true |
-| <name>.test.worker-fault-armed | boolean: false makes the fault wait for ARM-WORKER-FAULT! | true |"
+| <name>.test.worker-fault-armed | boolean: false makes the fault wait for ARM-WORKER-FAULT! | true |
+| <name>.test.report-fault | boolean: true makes the function given to the supervisor as ON-EVENT signal SPINE-STORE-FAULT with step \"report\" instead of reporting | false |"
   (check-type name string)
   (flet ((declare-key (suffix type default)
            (konbini.lib.config:make-declaration
@@ -37,11 +38,12 @@ owned by NAME and always applicable:
           (declare-key "hold-connection-ms" '(:integer 0 600000) 0)
           (declare-key "worker-fault"
                        '(:enumeration "none" "error-before-report" "error-after-report" "exit"
-                         "stall" "stall-ignoring-cancel" "storage")
+                         "stall" "stall-ignoring-cancel" "storage" "heap")
                        "none")
           (declare-key "worker-fault-generations" '(:integer 0 100) 0)
           (declare-key "worker-critical" :boolean :true)
-          (declare-key "worker-fault-armed" :boolean :true))))
+          (declare-key "worker-fault-armed" :boolean :true)
+          (declare-key "report-fault" :boolean :false))))
 
 (defclass spine-store ()
   ((name :initarg :name :reader spine-store-name)
@@ -62,6 +64,7 @@ owned by NAME and always applicable:
                              :reader %store-worker-fault-generations)
    (worker-critical? :initarg :worker-critical? :reader %store-worker-critical?)
    (worker-fault-armed? :initarg :worker-fault-armed? :accessor %store-worker-fault-armed?)
+   (report-fault? :initarg :report-fault? :reader %store-report-fault?)
    (clock :initarg :clock :reader %store-clock)
    (worker-settings :initarg :worker-settings :reader %store-worker-settings)
    (jitter :initarg :jitter :reader %store-jitter)
@@ -128,6 +131,11 @@ has no side effect: no file, connection or thread."
                    :worker-fault-generations (value ".test.worker-fault-generations")
                    :worker-critical? (eq :true (value ".test.worker-critical"))
                    :worker-fault-armed? (eq :true (value ".test.worker-fault-armed"))
+                   ;; Absent means false: slices made before 11a lack the key.
+                   :report-fault? (eq :true (let ((entry (assoc (concatenate 'string name
+                                                                             ".test.report-fault")
+                                                                configuration :test #'string=)))
+                                              (if entry (cdr entry) :false)))
                    :clock clock :worker-settings (copy-list worker-settings)
                    :jitter jitter :report-worker-event report-worker-event)))
 

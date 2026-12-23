@@ -89,6 +89,20 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:install-signal-handlers!
    #:signal-relay #:signal-relay? #:start-signal-relay! #:stop-signal-relay!
    #:run-application! #:serve!
+   #:report-thread-failure!
+   ;; The process edge (ADR 0015)
+   #:make-utf-8-output-stream #:use-utf-8-streams!
+   #:fresh-random-state #:reseed-random-state!
+   #:running-heap-mb #:heap-mismatch?
+   #:gc-box #:gc-box? #:make-gc-box #:note-collection! #:take-collections!
+   #:gc-total-ms #:install-gc-hook! #:log-collections! #:process-observations
+   #:failure-box #:failure-box? #:make-failure-box #:note-failure!
+   #:failures-noted #:arm-failure-box! #:disarm-failure-box!
+   #:failure-action #:failure-frames #:failure-thread-name #:failure-line #:make-failure-hook
+   #:install-failure-hook!
+   ;; The README's variable list (ADR 0015, "Documentation")
+   #:variable-rows #:variable-table #:readme-variable-block
+   #:replace-readme-variable-block
    ;; The command line and the toplevel of the executable
    #:build-facts #:build-facts? #:make-build-facts
    #:build-facts-version #:build-facts-profile #:build-facts-profile-factory

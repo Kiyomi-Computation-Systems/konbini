@@ -257,8 +257,63 @@ release."
   (is equal '("spine-store.test.fail-step" "spine-store.test.hold-start-ms"
               "spine-store.test.hold-connection-ms"
               "spine-store.test.worker-fault" "spine-store.test.worker-fault-generations"
-              "spine-store.test.worker-critical" "spine-store.test.worker-fault-armed")
+              "spine-store.test.worker-critical" "spine-store.test.worker-fault-armed"
+              "spine-store.test.report-fault")
       (mapcar #'konbini.lib.config:declaration-key (spine-store-declarations "spine-store"))))
+
+;;; Work package 11a: the heap choice and the report fault
+
+(defun declaration-named (key)
+  (find key (spine-store-declarations "spine-store")
+        :key #'konbini.lib.config:declaration-key :test #'string=))
+
+(define-test the-worker-fault-key-has-the-heap-choice-last
+  ;; The heap fault ends the process, so it is declared here and not run.
+  (is equal '(:enumeration "none" "error-before-report" "error-after-report" "exit"
+              "stall" "stall-ignoring-cancel" "storage" "heap")
+      (konbini.lib.config:declaration-type (declaration-named "spine-store.test.worker-fault"))))
+
+(define-test the-report-fault-key-is-a-boolean-that-defaults-to-false
+  (is eq :boolean (konbini.lib.config:declaration-type
+                   (declaration-named "spine-store.test.report-fault")))
+  (flet ((slice (&rest variables)
+           (konbini.lib.config:config-slice
+            (konbini.lib.config:assemble-configuration
+             (spine-store-declarations "spine-store") :reader (lambda () variables))
+            "spine-store")))
+    (is eq :false (cdr (assoc "spine-store.test.report-fault" (slice) :test #'string=)))
+    (is eq :true (cdr (assoc "spine-store.test.report-fault"
+                             (slice '("KONBINI_SPINE_STORE_TEST_REPORT_FAULT" . "true"))
+                             :test #'string=)))))
+
+(define-test the-event-function-reports-to-the-application-unless-report-fault-is-true
+  (with-temporary-directory (directory)
+    (let* ((path (migrated-database directory))
+           (log (make-event-log)))
+      (flet ((event-function (report-fault)
+               (konbini.service.spine-store:spine-store-worker-event-function
+                (make-spine-store :name "spine-store" :process-generation "generation-1"
+                                  :configuration (cons (cons "spine-store.test.report-fault"
+                                                             report-fault)
+                                                       (slice-for path))
+                                  :report-worker-event (log-function log)))))
+        (funcall (event-function :false) :worker-failure "note-keeper" t)
+        (is equal '((:worker-failure "note-keeper" t)) (logged-events log))
+        (handler-case (progn (funcall (event-function :true) :worker-failure "note-keeper" t)
+                             (true nil "no fault was signalled"))
+          (spine-store-fault (condition)
+            (is equal "report" (spine-store-fault-step condition))))
+        (is = 1 (length (logged-events log)))))))
+
+(define-test a-slice-without-the-report-fault-key-means-false
+  (with-temporary-directory (directory)
+    (let ((log (make-event-log)))
+      (funcall (konbini.service.spine-store:spine-store-worker-event-function
+                (make-spine-store :name "spine-store" :process-generation "generation-1"
+                                  :configuration (slice-for (migrated-database directory))
+                                  :report-worker-event (log-function log)))
+               :worker-failure "note-keeper" t)
+      (is = 1 (length (logged-events log))))))
 
 ;;; After the review of 2026-12-22
 

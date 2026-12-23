@@ -16,6 +16,7 @@ included, is a slot of the instance.")
    #:hold-connection! #:spine-store-held-connections #:release-held-connections!
    #:spine-store-stall-thresholds-seconds
    #:spine-store-worker-observations #:spine-store-worker-seen-count
+   #:spine-store-worker-event-function
    #:arm-worker-fault! #:release-stuck-worker!
    #:spine-store-fault #:spine-store-fault-step
    #:spine-store-not-started #:spine-store-draining

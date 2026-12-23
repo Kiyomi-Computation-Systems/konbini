@@ -589,6 +589,69 @@ Left for later packages by this one (2026-12-21):
     =apps/konbini/tests/process/migrate-spine.lisp= does it. WP11b's
     =migrate= replaces it there.
 
+- From WP11a, for WP11b, WP12 and Phase 2:
+  - the toplevel's order is: debugger off, failure hook, signal handlers
+    (for =serve= only), UTF-8 streams, random state, the command. A command
+    WP11b adds runs after all of them and gets the failure hook for nothing:
+    an unhandled condition in it is one =process_failed= line and status 1,
+    and the process ends without unwinding: no cleanup form runs. That was
+    chosen for =serve=, whose other threads may be inside a database call.
+    For =backup=, =restore= and =migrate= it means a temporary file or a
+    half-written destination is left as it is. Put to the owner when WP11b
+    starts: keep it for every command, or unwind on the main thread for the
+    commands that are not =serve=;
+  - a failure line names the thread. A thread of Konbini's is never named
+    after anything a client or a user supplied (a feed's address, an
+    account); the one foreign name that holds a client's address,
+    Hunchentoot's request thread, is cut;
+  - SBCL runs the collector's hooks on its finalizer thread and traps an
+    error in a hook or a finalizer with a warning of its own on standard
+    error, which is not JSON. A =gc_pause= event is at info: with
+    =application.log.level= above info none is written (ADR 0015 AC 15 says
+    "produces one structured log event" and no level);
+  - the failure hook writes to file descriptor 2 with one =write=, through no
+    stream and under no lock. Standard error therefore holds JSON lines of
+    Konbini's and, on a storage condition, lines of SBCL's runtime that no
+    hook can replace. WP12's smoke test must not require standard error to
+    be JSON only;
+  - an =error= in a thread that is not the one running =serve=, its relay, a
+    request or a worker is a coordinated shutdown with the failure
+    =application:thread_failed= (MD-LIF-39). A service that starts a thread
+    of its own in Phase 2 gets this for nothing, and should still handle
+    what it can at its own boundary;
+  - the relay thread now carries three things to ordinary code: signals,
+    failed threads and collections. It looks every 20 ms;
+  - SBCL 2.6.4 uses UTF-8 for its streams and for the environment whatever
+    the locale says, so the =LANG= test passed before the streams were made
+    explicit. What holds the explicit setting is a unit test of the stream
+    under another default format. =*terminal-io*= keeps the old stream;
+    nothing of Konbini's writes there;
+  - =(setf stream-external-format)= is refused on the standard streams: the
+    toplevel replaces them;
+  - the test image runs with SBCL's own default heap, not 1024 MiB. Every
+    test call of =serve!= says which heap it pretends to run in;
+  - the launcher of the image (WP12) must pass
+    =KONBINI_APPLICATION_RUNTIME_HEAP_MB= as =--dynamic-space-size=, or a
+    non-default value stops the start with =heap_mismatch=. The process test
+    does both by hand;
+  - =SERVER_STARTER_PORT= in the environment makes Clack refuse to listen:
+    an ordinary failed start, exit 1, pinned by the process test. It is the
+    one variable not named =KONBINI_*= that changes what the process does;
+    the image should not set it;
+  - =application_stopped= carries the internal observations of ADR 0015
+    (collector time, heap in use, dropped log lines). There is no route for
+    them in this phase;
+  - =README.org='s variable list covers the application's own declarations
+    only: no released profile has a service yet. The first released profile
+    must pass its services' declarations to the generator
+    (=scripts/readme-variables.lisp=), and WP11b's commands and WP12's image
+    fill in the sections that say "not built yet";
+  - the heap-exhaustion tests run the executable with a 256 MiB heap, so
+    they fill it in about a second;
+  - no test makes the listener's accepting thread fail (it needs the process
+    to run out of descriptors). The path is the one the =/spawn-error= and
+    tick-error cases drive.
+
 ** WP5. Structured logging
 
 - *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the

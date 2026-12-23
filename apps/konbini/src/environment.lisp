@@ -52,16 +52,26 @@ the reader is made. The default SOURCE reads the process environment."
 
 ;;; Reading a secret file
 
+(defun %regular-file? (path)
+  "True when PATH, a native namestring, names a regular file, through any
+symbolic links."
+  (multiple-value-bind (ok? device inode mode) (sb-unix:unix-stat path)
+    (declare (ignore device inode))
+    (and ok? (= #o100000 (logand #o170000 mode)))))
+
 (defun %read-secret-file (path)
   "The content of the file at PATH, an absolute native namestring, as UTF-8
-with one trailing line feed removed, or NIL when it cannot be read. PATH is
-not a wild pathname: it goes through PARSE-NATIVE-NAMESTRING."
+with one trailing line feed removed, or NIL when it cannot be read or is not
+a regular file: a FIFO would block the reader until something wrote to it,
+before any deadline. PATH is not a wild pathname: it goes through
+PARSE-NATIVE-NAMESTRING."
   (let ((text (handler-case
-                  (with-open-file (stream (sb-ext:parse-native-namestring path)
-                                          :external-format :utf-8)
-                    (let* ((buffer (make-string (file-length stream)))
-                           (end (read-sequence buffer stream)))
-                      (subseq buffer 0 end)))
+                  (and (%regular-file? path)
+                       (with-open-file (stream (sb-ext:parse-native-namestring path)
+                                               :external-format :utf-8)
+                         (let* ((buffer (make-string (file-length stream)))
+                                (end (read-sequence buffer stream)))
+                           (subseq buffer 0 end))))
                 (error () nil))))
     (cond ((null text) nil)
           ((and (plusp (length text)) (char= #\Newline (char text (1- (length text)))))

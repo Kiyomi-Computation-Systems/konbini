@@ -26,7 +26,9 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
                (:file "dispatch")
                (:file "command")
                (:file "environment")
+               (:file "process")
                (:file "serve")
+               (:file "documentation")
                (:file "main"))
   :in-order-to ((test-op (test-op "konbini.app/tests"))))
 
@@ -67,7 +69,9 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "listener-tests")
                (:file "dispatch-tests")
                (:file "environment-tests")
-               (:file "serve-tests"))
+               (:file "serve-tests")
+               (:file "process-tests")
+               (:file "documentation-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

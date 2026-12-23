@@ -143,6 +143,21 @@ ARGUMENTS, or :ACCEPTED."
     (setf (char default 0) #\Z)
     (is string= "text" (konbini.lib.config::declaration-default string-declaration))))
 
+(define-test a-declaration-says-what-kind-of-default-it-has
+  (is equal '(:required nil)
+      (multiple-value-list (declaration-default-kind (decl "a.r" :owner "a" :type :string))))
+  (is equal '(:literal 5)
+      (multiple-value-list
+       (declaration-default-kind (decl "a.n" :owner "a" :type '(:integer 1 10) :default 5))))
+  (is equal '(:computed nil)
+      (multiple-value-list
+       (declaration-default-kind (decl "a.c" :owner "a" :type '(:integer 1 10)
+                                             :default-function (constantly 5)))))
+  ;; the literal is a copy: changing it does not change the declaration
+  (let ((declaration (decl "a.s" :owner "a" :type :string :default "text")))
+    (setf (char (nth-value 1 (declaration-default-kind declaration)) 0) #\Z)
+    (is string= "text" (nth-value 1 (declaration-default-kind declaration)))))
+
 (define-test a-declaration-prints-its-key-and-nothing-else
   (let ((declaration (decl "a.b.c" :owner "a" :type :string :sensitivity :sensitive
                                    :default "DISTINCT-DEFAULT-91")))
