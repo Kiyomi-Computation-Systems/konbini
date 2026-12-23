@@ -7,6 +7,10 @@
 
 Accepted on 2026-12-19.
 
+Amended on 2026-12-23, an owner decision (failure ledger MD-LIF-53):
+"Continuous integration" says that every pull request and every push to
+=main= runs the two commands. It said every push.
+
 Amended on 2026-12-21 for the Phase 1 plan (=phase-01-platform-spine.org=):
 the test that a body over the limit is refused while streaming moves to
 Phase 2, with ADR 0003's request limits. The test that a request in flight
@@ -41,8 +45,8 @@ lifecycle, health, and shutdown.
 
 ** Continuous integration
 
-CI runs on GitHub Actions, on Linux runners only. Every push and pull request
-runs the same two commands a developer runs:
+CI runs on GitHub Actions, on Linux runners only. Every pull request and every push
+to =main= runs the same two commands a developer runs:
 
 1. =make check= (lint, tests, sealed-build verification); and
 2. =make docker-smoke= (build the image, start it, wait for =/health/ready=).

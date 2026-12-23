@@ -73,6 +73,7 @@ owned by NAME and always applicable:
                              :reader %store-worker-fault-generations)
    (worker-critical? :initarg :worker-critical? :reader %store-worker-critical?)
    (worker-fault-armed? :initarg :worker-fault-armed? :accessor %store-worker-fault-armed?)
+   (worker-faults-reached :initform 0 :accessor %store-worker-faults-reached)
    (report-fault? :initarg :report-fault? :reader %store-report-fault?)
    (registry :initarg :registry :reader %store-registry)
    (clock :initarg :clock :reader %store-clock)
