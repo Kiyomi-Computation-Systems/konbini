@@ -65,6 +65,22 @@ none_left() { for leftover in "$dir/$1"*; do [ -e "$leftover" ] && return 1; don
 either_zero() { [ "$1" = 0 ] || [ "$2" = 0 ]; }
 within()   { [ "$seconds" -le "$1" ]; }
 
+# same_but_time A B: the two files are equal once the "time" field is dropped.
+same_but_time() {
+  [ "$(sed 's/"time":"[^"]*"//' "$1")" = "$(sed 's/"time":"[^"]*"//' "$2")" ]
+}
+
+# wait_lock_verdict FILE LIMIT: true when FILE holds a line, held or refused,
+# within LIMIT seconds.
+wait_lock_verdict() {
+  waited=0
+  while [ "$waited" -lt $(($2 * 10)) ]; do
+    grep -qx -e held -e refused "$1" 2>/dev/null && return 0
+    sleep 0.1; waited=$((waited + 1))
+  done
+  return 1
+}
+
 ### A. Usage errors: exit 2, nothing on standard output, the help on standard error.
 fresh_case
 run_usage a migrate
@@ -226,6 +242,43 @@ while [ "$round" -lt 5 ]; do
   check "race $round: current" has v '"history":"current"'
   check "race $round: sound" has v '"sound":true'
 done
+
+### J2. A migrate while another process holds the operator lock (ADR 0005 AC 5),
+### deterministically: the race above may let both succeed, this cannot.
+fresh_case
+run before verify-db spine-store
+before_status=$status
+cp "$dir/before.out" "$dir/before.saved"
+# A separate sealed SBCL takes the database's lock, prints "held" and waits for
+# a line on its standard input, a fifo. This script holds the fifo open for
+# reading and writing on descriptor 3, so neither side waits for the other to
+# open it, and the release below cannot block when the child has died.
+mkfifo "$dir/lock.in"
+exec 3<>"$dir/lock.in"
+(cd "$root" && "$sealed" --non-interactive --load libraries/sqlite/tests/lock-child.lisp \
+   --end-toplevel-options "$db") <"$dir/lock.in" >"$dir/lock.out" 2>&1 3>&- &
+lock_child=$!
+pids="$pids $lock_child"
+check "lock held: the child reports a verdict" wait_lock_verdict "$dir/lock.out" 60
+check "lock held: the child holds the lock" grep -qx held "$dir/lock.out"
+run a migrate spine-store
+check "lock held: migrate exit 1" [ "$status" = 1 ]
+check "lock held: migrate reason" has a '"reason":"operator_lock_held"'
+check "lock held: no migration applied" no has a '"event":"migration_completed"'
+run after verify-db spine-store
+check "lock held: verify-db status unchanged" [ "$status" = "$before_status" ]
+check "lock held: verify-db output unchanged" same_but_time "$dir/before.saved" "$dir/after.out"
+check "lock held: no migration in the database" no has after '"history":"current"'
+# Release: the child reads its line and exits.
+echo release >&3
+wait_exit "$lock_child" 30
+check "lock released: the child exits 0" [ "$status" = 0 ]
+exec 3>&-
+run b migrate spine-store
+check "lock released: migrate exit 0" [ "$status" = 0 ]
+check "lock released: migration_completed" has b '"event":"migration_completed"'
+run c verify-db spine-store
+check "lock released: current" has c '"history":"current"'
 
 ### K. A signal during a backup: unwound, reported, nothing left behind.
 fresh_case

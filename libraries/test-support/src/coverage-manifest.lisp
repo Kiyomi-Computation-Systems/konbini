@@ -276,3 +276,76 @@ exempt: the lint's own tests and fixtures name SES-08 and MO-05 on purpose."
                           (iota (length lines) :start 1))))
              (remove-if (lambda (file) (uiop:string-prefix-p +own-test-directory+ (car file)))
                         files))))
+
+(defun %test-references (cell)
+  "The test names that CELL, a test cell of the manifest, cites, each a cons
+of a system name and a test name, in order. A cell holds none, one or
+several names separated by semicolons. A part that is empty, that cites
+not-applicable, or that has no colon (prose) is not a name."
+  (mappend (lambda (part)
+             (let ((part (%blank-trim part)))
+               (if (or (string= "" part) (string= "not-applicable" part)
+                       (uiop:string-prefix-p "not-applicable:" part))
+                   '()
+                   (let ((colon (position #\: part)))
+                     (and colon
+                          (list (cons (%blank-trim (subseq part 0 colon))
+                                      (%blank-trim (subseq part (1+ colon))))))))))
+           (uiop:split-string cell :separator ";")))
+
+(defun coverage-test-findings (name text defined-tests)
+  "The findings on the coverage manifest NAME, whose text is TEXT, about the
+tests it names. DEFINED-TESTS is a list of conses: a name of a system of
+this repository and the list of the test names it defines, lower case. The
+check is pure; DEFINED-TEST-NAMES reads a source.
+
+A test cell is positive_test, guard_tests, repository_test, race_test or
+recovery_test. A name in it is SYSTEM:TEST; names are compared without
+regard to case.
+
+- manifest/unknown-test-system: the system before the colon is not among
+  DEFINED-TESTS;
+- manifest/unknown-test: the system is, and it defines no test of that
+  name.
+
+A row that is not of the manifest's shape is left to
+COVERAGE-MANIFEST-FINDINGS."
+  (check-type name string)
+  (check-type text string)
+  (check-type defined-tests list)
+  (let ((systems (make-hash-table :test 'equal)))
+    ;; SYSTEMS is allocated here: a system's name, lower case, to the table
+    ;; of its test names.
+    (dolist (system defined-tests)
+      (let ((tests (make-hash-table :test 'equal)))
+        (dolist (test (cdr system))
+          (setf (gethash (string-downcase test) tests) t))
+        (setf (gethash (string-downcase (car system)) systems) tests)))
+    (mappend
+     (lambda (line)
+       (let ((row (%read-coverage-line line)))
+         (if (not (coverage-row? row))
+             '()
+             (mappend
+              (lambda (column cell)
+                (mappend
+                 (lambda (reference)
+                   (let* ((system (car reference))
+                          (test (cdr reference))
+                          (tests (gethash (string-downcase system) systems)))
+                     (cond ((null tests)
+                            (list (%manifest-finding
+                                   name "manifest/unknown-test-system" (coverage-row-line row)
+                                   (coverage-row-id row)
+                                   "~A of ~A names the test ~A:~A, and ~A is not a system of this repository"
+                                   column (coverage-row-id row) system test system)))
+                           ((gethash (string-downcase test) tests) '())
+                           (t
+                            (list (%manifest-finding
+                                   name "manifest/unknown-test" (coverage-row-line row)
+                                   (coverage-row-id row)
+                                   "~A of ~A names ~A:~A, and ~A defines no such test"
+                                   column (coverage-row-id row) system test system))))))
+                 (%test-references cell)))
+              (subseq +coverage-columns+ 3 8) (subseq (coverage-row-evidence row) 0 5)))))
+     (rest (%tab-separated-lines text)))))

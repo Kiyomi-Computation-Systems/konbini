@@ -32,6 +32,32 @@ step when it was asked for."
   (setf (%store-probe store) nil)
   (konbini.lib.sqlite:close-readiness-probe! probe))
 
+(defun close-left-handles! (store)
+  "Release what STORE still holds after a stop that ran past its deadline,
+which releases nothing: stop the supervisor and wait up to ten seconds for
+its workers' threads to end, then close the pool and the readiness probe.
+HANDLE-STILL-HELD when a worker's thread is still alive then; nothing is
+closed beneath it. A test calls this once nothing keeps a worker from
+ending. Return no value."
+  (check-type store spine-store)
+  (let ((supervisor (%store-supervisor store))
+        (clock (%store-clock store)))
+    (when supervisor
+      (when (konbini.lib.lifecycle:stop-supervisor!
+             supervisor
+             (konbini.lib.lifecycle:make-operation-context
+              :deadline-ms (+ (funcall clock) 10000) :clock clock))
+        (error 'konbini.lib.lifecycle:handle-still-held))
+      (setf (%store-supervisor store) nil)))
+  (let ((pool (spine-store-pool store)))
+    (when pool
+      (setf (spine-store-pool store) nil)
+      (konbini.lib.sqlite:close-pool! pool)))
+  (let ((probe (%store-probe store)))
+    (when probe
+      (%release-probe! store probe)))
+  (values))
+
 (defun %hold! (store context)
   "Wait the store's hold-start time in slices of at most 10 ms, checking the
 operation before each slice, so an abort or a deadline ends the wait."

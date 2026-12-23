@@ -128,6 +128,10 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:shared-rule-citation-findings
    #:shared-rule-table-findings
    #:coverage-manifest-findings
+   #:coverage-test-findings
+   #:defined-test-names
+   #:system-definition-sources
+   #:duplicate-definition-findings
    #:conformance-assignment
    #:conformance-assignment-service
    #:conformance-assignment-group
