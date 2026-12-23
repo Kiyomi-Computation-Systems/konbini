@@ -208,6 +208,91 @@ build of THROUGH migrations, and check it went through."
       (is equal "taken" (alexandria:read-file-into-string backup))
       (is equal '("notes" "schema_migrations") (op-tables (op-database directory))))))
 
+(defun op-indexed-registry (through)
+  "A registry of the service spine-store of THROUGH (2 or 3) migrations: the
+notes table, a unique index on its bodies, and the table tags."
+  (flet ((migration (id statement)
+           (konbini.lib.sqlite:make-migration
+            id (list statement)
+            (konbini.lib.sqlite:compute-migration-digest id (list statement)))))
+    (konbini.lib.sqlite:make-registry
+     "spine-store"
+     (subseq (list (migration "0001-notes"
+                              "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+                   (migration "0002-notes-body"
+                              "CREATE UNIQUE INDEX notes_body ON notes (body)")
+                   (migration "0003-tags"
+                              "CREATE TABLE tags (id INTEGER PRIMARY KEY, label TEXT NOT NULL)"))
+             0 through))))
+
+(defun op-indexed-profile (through)
+  "A profile of the store fixture whose migration registry is
+OP-INDEXED-REGISTRY of THROUGH migrations."
+  (let ((base (op-profile)))
+    (make-profile
+     :id :spine
+     :services
+     (list (make-service-spec
+            :id :spine-store :required? t :database? t
+            :constructor (service-spec-constructor (first (profile-services base)))
+            :stall-thresholds-seconds
+            (konbini.service.spine-store:spine-store-stall-thresholds-seconds)
+            :declarations (konbini.service.spine-store:spine-store-declarations "spine-store")
+            :migration-registry (lambda () (op-indexed-registry through)))))))
+
+(defun op-damage-an-index! (path label replacement)
+  "Overwrite the first occurrence of LABEL in the file PATH by REPLACEMENT, of
+the same length: table and index then disagree, PRAGMA integrity_check reports
+rows, and the file still opens and its history still reads."
+  (let* ((octets (alexandria:read-file-into-byte-vector path))
+         (needle (sb-ext:string-to-octets label :external-format :utf-8))
+         (offset (search needle octets)))
+    (assert offset)
+    (replace octets (sb-ext:string-to-octets replacement :external-format :utf-8)
+             :start1 offset)
+    (with-open-file (stream path :direction :output :element-type '(unsigned-byte 8)
+                                 :if-exists :supersede)
+      (write-sequence octets stream))))
+
+(define-test operator-migrate-applies-nothing-when-its-backup-does-not-verify
+  ;; ADR 0005 AC 16, second half: "the backup or its verification fails". The
+  ;; copy is made whole, opens, and its integrity check reports rows. The
+  ;; sound-copy rule is the default of %take-backup!; only restore turns it
+  ;; off. The failed copy is removed and no manifest is written: a failed
+  ;; backup leaves nothing behind.
+  (with-op-directory (directory)
+    (let ((path (op-database directory))
+          (backup (op-backup-path directory "pre.db")))
+      (is = 0 (op-run '(:migrate :service "spine-store" :backup nil) directory
+                      :profile (op-indexed-profile 2)))
+      (apply #'op-add-notes! path
+             (mapcar (lambda (n) (format nil "note-~4,'0D-padding-padding-padding" n))
+                     (alexandria:iota 300)))
+      ;; Close as :migration so the WAL moves into the main file, then
+      ;; make the index and the table disagree.
+      (konbini.lib.sqlite:close-connection!
+       (konbini.lib.sqlite:open-connection! path :migration))
+      (op-damage-an-index! path "note-0150-padding-padding-padding"
+                           "note-ZZZZ-padding-padding-padding")
+      (let ((before (op-octets path))
+            (history (op-history path)))
+        (is eq :failed (konbini.lib.sqlite:verification-report-integrity
+                        (konbini.lib.sqlite:verify-database path (op-indexed-registry 3)))
+            "the injected damage is one the integrity check reports, as rows")
+        (multiple-value-bind (status lines)
+            (op-run (list :migrate :service "spine-store" :backup backup) directory
+                    :profile (op-indexed-profile 3))
+          (is = 1 status)
+          (true (op-failed? lines "backup_failed"))
+          (true (op-field? (sv-line-with lines "command_failed") "detail" "\"verification\"")
+                "~A" lines)
+          (false (sv-line-with lines "migration_completed")))
+        (is equal history (op-history path))
+        (is equal '("notes" "schema_migrations") (op-tables path))
+        (true (equalp before (op-octets path)) "the database file is unchanged")
+        (is equal '() (op-file-names (concatenate 'string directory "backups/"))
+            "no copy, no manifest and no companion is left")))))
+
 (define-test operator-migrate-of-a-fresh-or-a-current-database-takes-no-backup
   (with-op-directory (directory)
     (let ((backup (op-backup-path directory "unused.db")))

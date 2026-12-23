@@ -421,3 +421,229 @@ and PAIRS, (KEY . TEXT), set besides."
            (sb-thread:join-thread request :default nil :timeout 10)
            ;; The application released nothing; the test closes what it left.
            (konbini.lib.sqlite:close-pool! pool)))))))
+
+;;;; Closing-package tests: a fresh start after a failed one (ADR 0007 AC 3),
+;;;; a stalled uncancellable critical worker (ADR 0007 AC 7), and `serve`
+;;;; refusing a corrupt or read-only database (ADR 0005).
+
+(defun %spine-recording-application (path listens &rest pairs)
+  "A fresh application of the spine profile on PATH whose listen function
+adds one to the first element of the list LISTENS each time it is called."
+  (make-application (konbini.app.spine:make-spine-profile)
+                    (apply #'spine-configuration path pairs)
+                    :listen-function (lambda (handler settings context)
+                                       (declare (ignore handler settings context))
+                                       (incf (first listens))
+                                       (constantly t))))
+
+(defun %spine-settled-thread-count ()
+  "The number of konbini threads once it has stayed the same for 200 ms: a
+thread an earlier test released may still be ending."
+  (serapeum:nlet settle ((count (spine-konbini-threads)) (tries 0))
+    (sleep 0.2)
+    (let ((again (spine-konbini-threads)))
+      (if (or (= again count) (> tries 50))
+          again
+          (settle again (1+ tries))))))
+
+(defun %spine-fresh-start-after-failure! (failing-pairs expected-failure)
+  "Fail a start of the spine profile with FAILING-PAIRS, the (KEY . TEXT)
+pairs of the failure, and expect the single failure EXPECTED-FAILURE, then
+start a fresh application on the same database and directory."
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "app.db"))
+           (threads (%spine-settled-thread-count)))
+       (spine-migrate! path)
+       (let ((failed (apply #'spine-application path failing-pairs)))
+         (is eq :stopped (start-application! failed))
+         (is equal (list expected-failure)
+             (final-report-failures (application-final-report failed)))
+         (true (final-report-complete? (application-final-report failed)))
+         (is = 1 (application-exit-status failed))
+         (is eq :stopped (stop-application! failed) "a second stop is harmless")
+         (false (konbini.service.spine-store:spine-store-pool
+                 (spine-service failed "spine-store"))))
+       ;; Nothing of the failed start outlives it.
+       (true (fk-wait-until (lambda () (= threads (spine-konbini-threads))))
+             "a thread outlived the failed start")
+       ;; A fresh application in the same image and on the same files.
+       (let ((again (spine-application path)))
+         (is eq :running (start-application! again))
+         (let ((store (spine-service again "spine-store")))
+           (konbini.service.spine-store:add-note! store "after a failed start")
+           (is = 1 (konbini.service.spine-store:count-notes store)))
+         (is equal '(200 (:content-type "text/plain") "pong")
+             (handle-request! again :get "/api/spine-echo/ping"))
+         (is eq :stopped (stop-application! again))
+         (is = 0 (application-exit-status again))
+         (is equal '() (final-report-failures (application-final-report again)))
+         (true (final-report-complete? (application-final-report again))))
+       (true (fk-wait-until (lambda () (= threads (spine-konbini-threads))))
+             "a thread outlived the final stop")))))
+
+(define-test spine-a-fresh-application-starts-after-a-late-step-failure
+  ;; ADR 0007 AC 3. The health fault fails the initial readiness report: the
+  ;; pool, the readiness probe and the worker all exist by then.
+  (%spine-fresh-start-after-failure! '(("spine-store.test.fail-step" . "health"))
+                                     '("spine-store" . "not_ready")))
+
+(define-test spine-a-fresh-application-starts-after-a-start-step-failure
+  (%spine-fresh-start-after-failure! '(("spine-store.test.fail-step" . "start"))
+                                     '("spine-store" . "start_failed")))
+
+(define-test spine-a-fresh-application-starts-after-a-worker-fails-before-its-report
+  (%spine-fresh-start-after-failure!
+   '(("spine-store.test.worker-fault" . "error-before-report"))
+   '("spine-store" . "start_failed")))
+
+(define-test spine-a-stalled-uncancellable-critical-worker-ends-the-application
+  ;; ADR 0007 AC 7, through the real store and the real coordinator, in real
+  ;; time: the worker stalls after its report (2 s threshold), the
+  ;; cancellation is ignored (cancel wait 1 s), the terminal condition is
+  ;; APP-10, and no replacement generation starts beside the stuck thread.
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "app.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application
+                           path '("spine-store.test.worker-fault" . "stall-ignoring-cancel")
+                           ;; Armed once the application runs: a stall that
+                           ;; began before a slow start's readiness report
+                           ;; would fail the start instead.
+                           '("spine-store.test.worker-fault-armed" . "false")
+                           '("application.worker.restart-max" . "1")
+                           '("application.worker.cancel-wait-ms" . "1000")
+                           '("application.shutdown.request-drain-ms" . "0")
+                           '("application.shutdown.grace-ms" . "1000"))))
+         (is eq :running (start-application! application))
+         (let ((store (spine-service application "spine-store")))
+           (konbini.service.spine-store:arm-worker-fault! store)
+           (unwind-protect
+                (progn
+                  (true (fk-wait-until (lambda () (eq :draining (application-state application))))
+                        "the stalled worker did not begin the shutdown")
+                  (let ((observation (first (konbini.service.spine-store:spine-store-worker-observations
+                                             store))))
+                    (is = 1 (konbini.lib.lifecycle:worker-observation-generation observation)
+                        "a replacement generation started")
+                    (true (konbini.lib.lifecycle:worker-observation-thread-alive? observation)))
+                  (is eq :stopped (stop-application! application))
+                  (let ((observation (first (konbini.service.spine-store:spine-store-worker-observations
+                                             store))))
+                    (is = 1 (konbini.lib.lifecycle:worker-observation-generation observation))
+                    (true (konbini.lib.lifecycle:worker-observation-thread-alive? observation)))
+                  (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-11" "APP-15")
+                      (application-rows application))
+                  (is equal '(("spine-store" . "worker_restart_budget_exhausted")
+                              ("application" . "shutdown_deadline_exceeded"))
+                      (final-report-failures (application-final-report application)))
+                  (false (final-report-complete? (application-final-report application)))
+                  ;; The live thread keeps its handles: nothing was released
+                  ;; beneath it.
+                  (true (member :worker
+                                (cdr (assoc "spine-store"
+                                            (final-report-unreleased
+                                             (application-final-report application))
+                                            :test #'string=))))
+                  (is = 1 (application-exit-status application)))
+             (konbini.service.spine-store:release-stuck-worker! store))
+           (true (fk-wait-until
+                  (lambda ()
+                    (notany #'konbini.lib.lifecycle:worker-observation-thread-alive?
+                            (konbini.service.spine-store:spine-store-worker-observations
+                             store)))))))))))
+
+;;; serve refuses a corrupt or read-only database before any traffic (ADR
+;;; 0005): nothing is bound, nothing is written, the exit status is nonzero.
+
+(defun %spine-directory-listing (directory)
+  "The sorted names of the files in DIRECTORY."
+  (sort (mapcar #'file-namestring (uiop:directory-files directory)) #'string<))
+
+(defun %spine-overwrite! (path offset bytes)
+  "Write the octet vector BYTES into the file at PATH from OFFSET."
+  (with-open-file (stream path :direction :io :if-exists :overwrite
+                               :element-type '(unsigned-byte 8))
+    (file-position stream offset)
+    (write-sequence bytes stream)))
+
+(defun %spine-garbage (count)
+  "An octet vector of COUNT bytes that are no valid page of a database."
+  (make-array count :element-type '(unsigned-byte 8) :initial-element #xA5))
+
+(defun %spine-refused-start (damage! &key (restore! (constantly nil)) read-only-directory?)
+  "Migrate a database, call DAMAGE! on its path, start the spine profile on
+it and return (values APPLICATION LISTENS BYTES-BEFORE LISTING-BEFORE
+BYTES-AFTER LISTING-AFTER). RESTORE! is called on the path afterwards so the
+temporary directory can be removed."
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "app.db"))
+           (listens (list 0)))
+       (spine-migrate! path)
+       (funcall damage! path)
+       (when read-only-directory?
+         (uiop:run-program (list "chmod" "500" directory)))
+       (let* ((before (alexandria:read-file-into-byte-vector path))
+              (listing-before (%spine-directory-listing directory))
+              (application (%spine-recording-application path listens)))
+         (unwind-protect
+              (progn
+                (start-application! application)
+                (unless (eq :stopped (application-state application))
+                  (stop-application! application))
+                (values application listens before listing-before
+                        (alexandria:read-file-into-byte-vector path)
+                        (%spine-directory-listing directory)))
+           (uiop:run-program (list "chmod" "700" directory))
+           (funcall restore! path)))))))
+
+;; The start refuses at FAILURE, a (SERVICE . REASON) pair, and leaves the
+;; database file as it was. Opening a connection on a write-ahead database may
+;; leave the -wal and -shm files beside it: nothing else may appear or go.
+(defun %spine-check-refused (damage! failure &rest keys)
+  (multiple-value-bind (application listens before listing-before after listing-after)
+      (apply #'%spine-refused-start damage! keys)
+    (false (member "APP-04" (application-rows application) :test #'string=)
+           "the application reached :running")
+    (is = 0 (first listens) "a listener was bound")
+    (is eq :stopped (application-state application))
+    (is equal (list failure) (final-report-failures (application-final-report application)))
+    (true (final-report-complete? (application-final-report application)))
+    (is = 1 (application-exit-status application))
+    (true (equalp before after) "the database file changed")
+    (is equal listing-before
+        (remove-if (lambda (name)
+                     (and (not (member name listing-before :test #'string=))
+                          (or (alexandria:ends-with-subseq "-wal" name)
+                              (alexandria:ends-with-subseq "-shm" name))))
+                   listing-after))))
+
+(define-test spine-serve-refuses-a-database-with-a-destroyed-header-at-preflight
+  (%spine-check-refused (lambda (path) (%spine-overwrite! path 0 (%spine-garbage 100)))
+                        '("spine-store" . "preflight_failed")))
+
+(define-test spine-serve-refuses-a-database-with-a-destroyed-history-page-at-preflight
+  ;; Page 2 of the migrated store database; the history read cannot read it.
+  (%spine-check-refused (lambda (path) (%spine-overwrite! path 4096 (%spine-garbage 4096)))
+                        '("spine-store" . "preflight_failed")))
+
+(define-test spine-serve-refuses-a-database-with-a-destroyed-history-index-page-before-routing
+  ;; Page 3 is the index of the history table. The preflight's history read
+  ;; does not use it; the readiness probe's ordered read does, so the refusal
+  ;; is the start's first readiness report, before the listener. A damaged
+  ;; page that no startup step reads is not refused: serve runs no integrity
+  ;; check (failure ledger, MD-LIF-50).
+  (%spine-check-refused (lambda (path) (%spine-overwrite! path 8192 (%spine-garbage 4096)))
+                        '("spine-store" . "not_ready")))
+
+(define-test spine-serve-refuses-a-read-only-database-file
+  (%spine-check-refused (lambda (path) (uiop:run-program (list "chmod" "400" path)))
+                        '("spine-store" . "preflight_failed")
+                        :restore! (lambda (path) (uiop:run-program (list "chmod" "600" path)))))
+
+(define-test spine-serve-refuses-a-database-in-a-read-only-directory
+  (%spine-check-refused (lambda (path) (declare (ignore path)))
+                        '("spine-store" . "preflight_failed")
+                        :read-only-directory? t))

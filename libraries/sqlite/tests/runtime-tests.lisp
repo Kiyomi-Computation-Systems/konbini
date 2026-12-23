@@ -87,3 +87,69 @@
       (is eq :timed-out (nth-value 1 (join-outcome thread)))
       (sb-thread:signal-semaphore release)
       (is eq :late (sb-thread:join-thread thread :timeout 10)))))
+
+;;; ADR 0005, last acceptance criterion: every connection is opened through
+;;; the version gate, which asks the loaded library, not a caller.
+
+(defun call-with-reported-sqlite-version (version function)
+  "Call FUNCTION while LOADED-SQLITE-VERSION answers VERSION, restoring the
+original definition afterwards."
+  (let ((original (fdefinition 'loaded-sqlite-version)))
+    (unwind-protect
+         (progn
+           (sb-ext:without-package-locks
+             (setf (fdefinition 'loaded-sqlite-version) (lambda () version)))
+           (funcall function))
+      (sb-ext:without-package-locks
+        (setf (fdefinition 'loaded-sqlite-version) original)))))
+
+(defun gate-refusal-version (function)
+  "The version a SQLITE-RUNTIME-UNSUPPORTED signalled by FUNCTION carries, or
+NIL when FUNCTION signals none."
+  (handler-case (progn (funcall function) nil)
+    (sqlite-runtime-unsupported (condition)
+      (sqlite-runtime-unsupported-version condition))))
+
+(define-test the-reported-version-seam-takes-effect
+  (let ((real (loaded-sqlite-version)))
+    (call-with-reported-sqlite-version
+     "3.51.0"
+     (lambda ()
+       (is string= "3.51.0" (loaded-sqlite-version))
+       (is string= "3.51.0" (gate-refusal-version #'check-sqlite-runtime!))))
+    (is string= real (loaded-sqlite-version))))
+
+(define-test open-connection-asks-the-version-gate-and-opens-nothing
+  (with-temporary-directory (directory)
+    (let ((path (concatenate 'string directory "gate.db")))
+      (call-with-reported-sqlite-version
+       "3.51.0"
+       (lambda ()
+         (is string= "3.51.0"
+             (gate-refusal-version (lambda () (open-connection! path :migration))))))
+      (false (probe-file path) "no database file")
+      (false (probe-file (concatenate 'string path "-wal")))
+      (false (probe-file (concatenate 'string path "-shm")))
+      ;; The gate is asked before the path is looked at: a path whose
+      ;; directory is absent is refused for the version, not for the file.
+      (call-with-reported-sqlite-version
+       "3.51.0"
+       (lambda ()
+         (is string= "3.51.0"
+             (gate-refusal-version
+              (lambda ()
+                (open-connection! (concatenate 'string directory "absent/gate.db")
+                                  :migration))))))
+      ;; With the real version the same call opens, so the refusal was the gate's.
+      (close-connection! (open-connection! path :migration))
+      (true (probe-file path)))))
+
+(define-test the-pool-and-the-probe-open-through-the-version-gate
+  (with-temporary-directory (directory)
+    (let ((path (make-database directory)))
+      (call-with-reported-sqlite-version
+       "3.51.0"
+       (lambda ()
+         (is string= "3.51.0" (gate-refusal-version (lambda () (make-pool! path 1 1000))))
+         (is string= "3.51.0"
+             (gate-refusal-version (lambda () (open-readiness-probe! path)))))))))

@@ -16,11 +16,18 @@ name: CI
 
 # A push to a branch with an open pull request would otherwise run twice.
 # CI is not free here: a change to documents or to a spike's recorded output
-# alone does not start it. The exceptions are the documents that `make check`
+# alone does not run the heavy jobs. The exceptions are the documents that `make check`
 # reads: the model lint reads the four state models, the lifecycle tables of
 # ADR 0007, the verification plan and the files under .plans/verification,
 # and a test compares one of those files with a table of ADR 0018. A later
 # pattern overrides an earlier one, so those are listed last.
+#
+# A push to main is filtered here. A pull request is not: a ruleset on main
+# requires the `ci gate` check (ADR 0015 AC 1), and a workflow that does not
+# start reports nothing, so such a pull request could never merge. Its
+# `changes` job applies the same rule (scripts/ci-paths.sh) and the heavy
+# jobs are skipped when it says so. scripts/tests/ci-paths-test.sh holds the
+# list below and the script together.
 on:
   push:
     branches: [main]
@@ -35,16 +42,6 @@ on:
       - '.plans/state-machine-verification.org'
       - '.plans/verification/**'
   pull_request:
-    paths:
-      - '**'
-      - '!**/*.org'
-      - '!**/*.md'
-      - '!spikes/*/out/**'
-      - '.plans/characterization/*-state-model.org'
-      - '.plans/decisions/0007-*.org'
-      - '.plans/decisions/0018-*.org'
-      - '.plans/state-machine-verification.org'
-      - '.plans/verification/**'
 
 permissions:
   contents: read
@@ -54,8 +51,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: changed paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A renamed file counts under both of its names. If the list cannot be
+      # read, the step fails and the gate with it.
+      - name: Decide whether the heavy jobs run
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -eu
+          if [ "$EVENT" = pull_request ]; then
+            gh api "repos/$REPOSITORY/pulls/$NUMBER/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)' >changed-paths
+            run=$(sh scripts/ci-paths.sh <changed-paths)
+          else
+            run=true
+          fi
+          case $run in true|false) ;; *) exit 1 ;; esac
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+          echo "heavy jobs run: $run"
+
   check:
     name: make check (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -132,6 +167,8 @@ jobs:
 
   docker-smoke:
     name: make docker-smoke (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -213,3 +250,25 @@ jobs:
 
       - name: make docker-smoke
         run: make docker-smoke
+
+  # The one check the ruleset on main requires. It always reports: success
+  # when every heavy job passed, or when `changes` said none was needed and
+  # they were skipped; failure otherwise, a cancelled job included.
+  gate:
+    name: ci gate
+    needs: [changes, check, docker-smoke]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Report the result of the run
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RUN: ${{ needs.changes.outputs.run }}
+          CHECK: ${{ needs.check.result }}
+          SMOKE: ${{ needs.docker-smoke.result }}
+        run: sh scripts/ci-gate.sh "$CHANGES" "$RUN" "$CHECK" "$SMOKE"

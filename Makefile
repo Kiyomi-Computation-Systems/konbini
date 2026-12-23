@@ -160,6 +160,8 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 	@sh scripts/tests/guix-env-launcher.sh
 	@sh scripts/tests/doctor-test.sh
 	@sh scripts/tests/checked-name-test.sh
+	@sh scripts/tests/ci-paths-test.sh
+	@sh scripts/tests/ci-gate-test.sh
 
 check-test-fails: ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
