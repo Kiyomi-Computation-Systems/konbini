@@ -27,6 +27,7 @@ an object or a condition of the cl-sqlite binding.")
    #:database-lock-unavailable-errno
    #:backup-destination-exists
    #:backup-failed #:backup-failed-cause
+   #:restore-failed #:restore-failed-cause
    ;; runtime
    #:sqlite-version-supported? #:loaded-sqlite-version #:check-sqlite-runtime!
    ;; connections
@@ -56,9 +57,11 @@ an object or a condition of the cl-sqlite binding.")
    ;; runner
    #:database-history-state #:migrate-database!
    ;; verification
-   #:verification-report #:verify-database #:verification-ok?
+   #:verification-report #:verify-database #:verification-ok? #:verification-sound?
    #:verification-report-sqlite-version #:verification-report-journal-mode
    #:verification-report-history #:verification-report-integrity
    #:verification-report-foreign-key-tables
    ;; backup
-   #:backup-database!))
+   #:backup-database!
+   ;; restore
+   #:file-sha-256 #:replace-database!))

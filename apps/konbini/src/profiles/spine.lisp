@@ -29,6 +29,7 @@ profile is named for it and is never released.")
           :required? t
           :default-enabled? t
           :database? t
+          :migration-registry #'konbini.service.spine-store:spine-store-registry
           :constructor #'konbini.service.spine-store:make-spine-store
           :stall-thresholds-seconds
           (konbini.service.spine-store:spine-store-stall-thresholds-seconds)

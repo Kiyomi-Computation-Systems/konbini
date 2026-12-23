@@ -3,15 +3,24 @@
 ;;;; The store: its value, its registry and its declarations. Every mutable
 ;;;; thing is a slot of the instance; nothing here is global.
 
-(defun spine-store-registry ()
+(defun spine-store-registry (&key (through 2))
   "The migration registry of the service spine-store, a fresh value each call:
-one migration, 0001-notes, that creates the table notes."
-  (let ((statements '("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")))
+0001-notes, which creates the table notes, and 0002-tags, which creates the
+table tags. THROUGH, 1 or 2, is the number of migrations it holds: with 1 it
+is the registry of an earlier build, which the tests of an upgrade and of a
+rollback need (ADR 0005, \"Upgrade, rollback, and restore\")."
+  (check-type through (integer 1 2))
+  (let ((notes '("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)"))
+        (tags '("CREATE TABLE tags (id INTEGER PRIMARY KEY, label TEXT NOT NULL)")))
     (konbini.lib.sqlite:make-registry
      "spine-store"
-     (list (konbini.lib.sqlite:make-migration
-            "0001-notes" statements
-            "f07e31700988a8f519bba319067b87a5e2700a8ab5a50b443939e3109f920dfb")))))
+     (subseq (list (konbini.lib.sqlite:make-migration
+                    "0001-notes" notes
+                    "f07e31700988a8f519bba319067b87a5e2700a8ab5a50b443939e3109f920dfb")
+                   (konbini.lib.sqlite:make-migration
+                    "0002-tags" tags
+                    (konbini.lib.sqlite:compute-migration-digest "0002-tags" tags)))
+             0 through))))
 
 (defun spine-store-declarations (name)
   "The key declarations the store fixture owns besides the database keys,
@@ -65,6 +74,7 @@ owned by NAME and always applicable:
    (worker-critical? :initarg :worker-critical? :reader %store-worker-critical?)
    (worker-fault-armed? :initarg :worker-fault-armed? :accessor %store-worker-fault-armed?)
    (report-fault? :initarg :report-fault? :reader %store-report-fault?)
+   (registry :initarg :registry :reader %store-registry)
    (clock :initarg :clock :reader %store-clock)
    (worker-settings :initarg :worker-settings :reader %store-worker-settings)
    (jitter :initarg :jitter :reader %store-jitter)
@@ -103,12 +113,16 @@ started and NIL otherwise; a store shares nothing with another."))
                                               :cancel-wait-ms 10000))
                            (jitter (constantly 0))
                            (report-worker-event (constantly nil))
+                           (registry (spine-store-registry))
                          &allow-other-keys)
   "A SPINE-STORE named NAME, a string, from CONFIGURATION, the slice of its
 keys as CONFIG-SLICE returns it, in the process of PROCESS-GENERATION, a
 string. CLOCK, WORKER-SETTINGS, JITTER and REPORT-WORKER-EVENT are what the
 application gives every constructor for its workers (see
 KONBINI.APP:MAKE-SERVICE-SPEC); the defaults serve a store made alone. It
+REGISTRY is the migration registry the store requires its database to be
+current against; the default is SPINE-STORE-REGISTRY, and a test of an
+earlier build passes a shorter one. It
 has no side effect: no file, connection or thread."
   (check-type name string)
   (check-type configuration list)
@@ -120,6 +134,7 @@ has no side effect: no file, connection or thread."
   (flet ((value (suffix) (%slice-value configuration name suffix)))
     (make-instance 'spine-store
                    :name name :process-generation process-generation
+                   :registry registry
                    :path (value ".database.path")
                    :pool-size (value ".database.pool-size")
                    :checkout-timeout-ms (value ".database.checkout-timeout-ms")

@@ -106,4 +106,13 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    ;; The command line and the toplevel of the executable
    #:build-facts #:build-facts? #:make-build-facts
    #:build-facts-version #:build-facts-profile #:build-facts-profile-factory
-   #:command-outcome #:make-toplevel))
+   #:command-outcome #:make-toplevel
+   ;; The operator commands (ADR 0005)
+   #:backup-manifest #:backup-manifest? #:make-backup-manifest
+   #:backup-manifest-service #:backup-manifest-fingerprint
+   #:backup-manifest-revision #:backup-manifest-sqlite-version
+   #:backup-manifest-history #:backup-manifest-completed-at
+   #:backup-manifest-verified? #:make-command-interrupter
+   #:manifest-text #:parse-manifest #:manifest-path #:rfc-3339-utc
+   #:command-interrupted #:command-interrupted-signal-number
+   #:install-command-signal-handlers! #:run-operator-command!))

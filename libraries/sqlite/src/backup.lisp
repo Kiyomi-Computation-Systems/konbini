@@ -124,20 +124,27 @@ wrote nothing, so they carry nothing. A -wal with content stays."
     (%remove-file-quietly! (concatenate 'string destination-path "-shm")))
   (values))
 
-(defun %copy-and-verify (source destination-path registry)
+(defun %copy-and-verify (source destination-path registry require-sound?)
   "Copy and verify the copy: its report, or NIL and the cause, the type name
-of the DATABASE-ERROR or :VERIFICATION."
+of the DATABASE-ERROR or :VERIFICATION. Without REQUIRE-SOUND? a copy that
+was made whole is kept whatever its verification says: the first value is
+then the report, or :UNREADABLE when the copy could not be read to be
+verified."
   (handler-case
       (progn
         (%copy-pages! source destination-path)
-        (let ((report (verify-database destination-path registry)))
-          (if (verification-ok? report)
+        (let ((report (handler-case (verify-database destination-path registry)
+                        (database-error (condition)
+                          (if require-sound?
+                              (error condition)
+                              :unreadable)))))
+          (if (or (not require-sound?) (verification-sound? report))
               (values report nil)
               (values nil :verification))))
     (database-error (condition)
       (values nil (type-of condition)))))
 
-(defun backup-database! (source-path destination-path registry)
+(defun backup-database! (source-path destination-path registry &key (require-sound? t))
   "Copy the database at SOURCE-PATH to a new file at DESTINATION-PATH with
 SQLite's online backup API, then verify the copy, and return the copy's
 VERIFICATION-REPORT. It takes no database lock and may run beside a
@@ -157,10 +164,17 @@ written or removed, and a creation that fails any other way is BACKUP-FAILED
 with the cause DATABASE-UNAVAILABLE. The source is read through a :BACKUP connection; a
 source file or directory that cannot be written is DATABASE-UNAVAILABLE
 :READ-ONLY, as for every role. When
-the copy fails, or the copy's report is not VERIFICATION-OK? against
-REGISTRY, remove the destination file and its -wal, -shm and -journal
+the copy fails, or the copy's report is not VERIFICATION-SOUND? against
+REGISTRY (a history with pending migrations is sound: `migrate` backs up
+before it applies them), remove the destination file and its -wal, -shm and -journal
 companions, all of which this call made and nothing else, and signal BACKUP-FAILED with the cause. The lock file of
-the source is not copied. The sidecar manifest of ADR 0005 is written by
+the source is not copied.
+
+With REQUIRE-SOUND? false a copy that was made whole is kept whatever its
+verification says, and the value is its report, or NIL when the copy could
+not be read to be verified: it is how `restore` keeps a copy of a database
+this build cannot judge, one with a history it does not know or with damage.
+A copy that cannot be made is BACKUP-FAILED as before. The sidecar manifest of ADR 0005 is written by
 the backup command, not here."
   (check-type source-path (and string (satisfies %absolute-path-string?)))
   (check-type destination-path (and string (satisfies %absolute-path-string?)))
@@ -174,11 +188,12 @@ the backup command, not here."
          (multiple-value-bind (report cause)
              (unwind-protect (progn (%create-destination! destination-path)
                                     (setf created? t)
-                                    (%copy-and-verify source destination-path registry))
+                                    (%copy-and-verify source destination-path registry
+                                                      require-sound?))
                (close-connection! source))
            (cond (report (setf done? t)
                          (%remove-empty-companions! destination-path)
-                         report)
+                         (if (eq report :unreadable) nil report))
                  (t (error 'backup-failed :path destination-path :cause cause))))
       (when (and created? (not done?))
         (%remove-destination! destination-path)))))

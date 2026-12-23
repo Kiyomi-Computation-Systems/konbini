@@ -53,7 +53,7 @@ export SYSTEM NAME PROFILE
 # on each other's half-written files.
 .NOTPARALLEL:
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime readme check-worker-storage lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime check-operator readme check-worker-storage lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -134,6 +134,9 @@ check-serve: check-executable ## Run the built spine executable's serve command 
 check-runtime: check-executable ## Run the built spine executable's runtime safety: heap check, exhaustion, failed threads, collections
 	@SEALED="$(SEALED)" sh scripts/tests/runtime-test.sh build/konbini-spine
 
+check-operator: check-executable ## Run the built spine executable's operator commands: migrate, verify-db, backup, restore, under a running serve and real signals
+	@SEALED="$(SEALED)" sh scripts/tests/operator-test.sh build/konbini-spine
+
 readme: ## Regenerate the list of KONBINI_* variables in README.org from the declarations
 	@$(SEALED) --non-interactive --load scripts/readme-variables.lisp
 
@@ -159,7 +162,7 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 check-test-fails: ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-worker-storage ## Run every gate required before a commit
+check: lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 check-guix: ## Test scripts/guix-env on the host, then run the checks inside the container

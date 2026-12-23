@@ -652,6 +652,30 @@ Left for later packages by this one (2026-12-21):
     to run out of descriptors). The path is the one the =/spawn-error= and
     tick-error cases drive.
 
+- From WP11b, for WP12 and Phase 2:
+  - a service's database gets the operator commands only when its
+    =service-spec= passes =:migration-registry=, a function of no arguments.
+    The first released profile must pass one for every service with a
+    database; a service without one answers =service_has_no_database=;
+  - the process tests now make their databases with the executable's own
+    =migrate=. =apps/konbini/tests/process/migrate-spine.lisp= is the
+    "earlier build": it applies the fixture's history through a given
+    migration;
+  - =make check-operator= is part of =make check= and needs about 1 GB of
+    free disk for its signal cases;
+  - =restore= keeps a copy of a database it cannot verify (MD-LIF-43). A
+    backup with =verified: false= in its manifest is refused as a =SOURCE=
+    only by its own verification, not by the flag;
+  - left for Phase 2, when a service has real data: the reconciliation
+    notice and the Koseki instruction after a restore; =create-admin= and the
+    subject-data commands; a backup copied in bounded steps, so a signal is
+    answered within a bound on a database of several GB (MD-LIF-44); a
+    checkpoint of the old WAL under the lock before the replacement, and a
+    sync of the backup file before the change it protects (FL-APP-05);
+  - a helper name defined in two files of one system replaces the first
+    without failing the build. Before a package is handed back:
+    =grep -ho '^(def[a-z]* (\?[^ )]*' FILES | sort | uniq -d=.
+
 ** WP5. Structured logging
 
 - *Creates:* =libraries/logging/konbini.lib.logging.asd= (+ =/tests=), the

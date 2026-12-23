@@ -19,7 +19,8 @@ the database lock. It owns no business schema and no data."
                (:file "lock")
                (:file "runner")
                (:file "verify")
-               (:file "backup"))
+               (:file "backup")
+               (:file "restore"))
   :in-order-to ((test-op (test-op "konbini.lib.sqlite/tests"))))
 
 (defsystem "konbini.lib.sqlite/tests"
@@ -42,7 +43,8 @@ in temporary directories, and process tests of the database lock."
                (:file "lock-tests")
                (:file "runner-tests")
                (:file "verify-tests")
-               (:file "backup-tests"))
+               (:file "backup-tests")
+               (:file "restore-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.SQLITE.TESTS")))

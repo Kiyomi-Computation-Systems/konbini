@@ -47,25 +47,56 @@ lists them all.
 
 ** Commands
 
-The binary takes one command:
-
 | Command | What it does |
 |---------+--------------|
 | =serve= | Runs the application until SIGTERM or SIGINT, then shuts down within a bounded time. It answers =/health= and =/health/ready=. |
+| =migrate SERVICE [--backup DESTINATION]= | Applies the pending migrations of one service's database. It creates a database that does not exist. |
+| =verify-db SERVICE= | Checks one service's database and changes nothing. |
+| =backup SERVICE DESTINATION= | Copies one service's database to a new file, with a manifest beside it. |
+| =restore SERVICE SOURCE --backup DESTINATION [--confirm]= | Replaces one service's database with the backup =SOURCE=. Without =--confirm= it says what it would do and changes nothing. |
 | =--version= | Prints the version, the build profile and the heap size. |
 | =--help= | Prints the help text. |
+
+The four database commands read the same =KONBINI_*= variables as =serve=.
+=SOURCE= and each =DESTINATION= are absolute paths. Each command writes its
+result as JSON events, one per line, on standard output, and exits 0 when it
+went through, 1 when it did not, and 2 for a command line it cannot read.
+
+- =serve= holds a lock on each database it may write. While it runs,
+  =migrate= and =restore= fail at once with the reason =operator_lock_held=
+  and change nothing. =backup= and =verify-db= take no lock and run beside
+  =serve=.
+- =migrate= needs =--backup= when the database already has a history and a
+  migration is pending. It backs the database up first and applies nothing
+  when the backup fails.
+- =backup= refuses a destination that exists. The manifest is
+  =DESTINATION.manifest.json=: the service, the SHA-256 of the backup file,
+  the version of the build that took it, the SQLite version, the migrations
+  it holds, the time and whether the copy verified. Keep the two files
+  together, and keep the backup file and its directory writable: =restore=
+  cannot read a read-only backup.
+- =restore= checks the backup against its manifest and verifies it, copies
+  the present database to =--backup=, and only then replaces it. The copy of
+  the present database is kept even when that database does not verify (it
+  is damaged, or a newer build wrote it); the result says so in
+  =previous_backup_verified=.
+- =restore= never migrates. Its result says =migrate_needed= when the build
+  knows migrations the restored database lacks. Run =migrate= then, unless
+  you are rolling back to an older build.
+- A =SOURCE= or =DESTINATION= may not be the database or a name that begins
+  with the database's path.
+- SIGTERM or SIGINT stops a command. A backup that was not finished is
+  removed, and the exit status is 143 or 130. A signal waits for the SQLite
+  call in progress, which for a large database can take seconds. Once
+  =restore= has begun to replace the database it finishes and reports before
+  it exits; the status is still 143 or 130.
 
 SBCL's runtime takes five options anywhere on the command line:
 =--dynamic-space-size=, =--control-stack-size=, =--tls-limit=,
 =--merge-core-pages= and =--no-merge-core-pages=. =--help= lists them.
 
-These commands are not built yet. They arrive later in Phase 1 or in a later
-phase:
+This command is not built yet. It arrives in a later phase:
 
-- =migrate=: not built yet.
-- =verify-db=: not built yet.
-- =backup=: not built yet.
-- =restore=: not built yet.
 - =create-admin=: not built yet.
 
 ** Configuration
@@ -137,10 +168,34 @@ Phase 1.
 
 ** Upgrade and rollback
 
-The upgrade and rollback procedure is not written yet. It depends on
-=migrate=, =backup= and =restore=, which arrive later in Phase 1 or in a later
-phase. The rule of ADR 0005 and ADR 0015 will be documented here when they
-exist.
+Migrations only go forward. No command reverts a schema change, so a
+rollback is a restore.
+
+To upgrade:
+
+1. Stop =serve=.
+2. With the new build, run =migrate SERVICE --backup DESTINATION= for each
+   service. Keep each backup and its manifest.
+3. Start the new build.
+
+To roll back:
+
+1. Stop =serve=.
+2. With either build, run
+   =restore SERVICE SOURCE --backup DESTINATION --confirm= for each service,
+   where =SOURCE= is the backup its =migrate= took. The old build does not
+   know the newer history, so it reports the copy it keeps at =DESTINATION=
+   as not verified.
+3. Start the old build. It refuses a database with a history it does not
+   know, so it starts only on what was restored.
+
+The same =restore= replaces a damaged database. If the damage is such that
+the present database cannot even be copied, =restore= refuses: stop =serve=,
+move the database file and its =-wal= and =-shm= files aside by hand, and run
+=restore= again.
+
+Everything written after the backup was taken is lost. That is the cost of
+migrations that only go forward.
 
 ** License
 
