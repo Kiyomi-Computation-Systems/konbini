@@ -37,7 +37,10 @@ and PAIRS, (KEY . TEXT), set besides."
 (defun spine-application (path &rest pairs)
   "A fresh application of the spine profile on PATH."
   (make-application (konbini.app.spine:make-spine-profile)
-                    (apply #'spine-configuration path pairs)))
+                    (apply #'spine-configuration path pairs)
+                    :listen-function (lambda (handler settings context)
+                                       (declare (ignore handler settings context))
+                                       (constantly t))))
 
 (defun spine-service (application name)
   "The service value of NAME in APPLICATION's registry, or NIL."
@@ -330,3 +333,91 @@ and PAIRS, (KEY . TEXT), set besides."
                     (notany #'konbini.lib.lifecycle:worker-observation-thread-alive?
                             (konbini.service.spine-store:spine-store-worker-observations
                              store)))))))))))
+
+;;; A request that holds a pool connection across a shutdown (Phase 1 plan,
+;;; WP10; ADR 0007, "Request admission and bounded shutdown": "an in-flight
+;;; request's pool connection is never forcibly closed beneath that request").
+
+(defun spine-hold-request-thread (application)
+  "A thread that makes the store's holding request; its value is the response."
+  (dp-request-thread application :get "/api/spine-store/hold-connection"))
+
+(define-test spine-a-request-holding-a-pool-connection-finishes-during-the-drain
+  (call-with-spine-directory
+   (lambda (directory)
+     (let* ((path (concatenate 'string directory "app.db"))
+            (application (progn (spine-migrate! path) (spine-application path))))
+       (is eq :running (start-application! application))
+       (let* ((store (spine-service application "spine-store"))
+              (pool (konbini.service.spine-store:spine-store-pool store))
+              (request (spine-hold-request-thread application))
+              (stopper nil))
+         (unwind-protect
+              (progn
+                (true (dp-wait-until
+                       (lambda ()
+                         (= 1 (konbini.service.spine-store:spine-store-held-connections store)))))
+                (setf stopper (dp-stop-thread application))
+                (true (dp-wait-until (lambda () (eq :draining (application-state application)))))
+                ;; The shutdown waits for the request: nothing of the store is released
+                (sleep 0.2)
+                (is eq :draining (application-state application))
+                (is = 1 (application-in-flight application))
+                (false (konbini.lib.sqlite:pool-closed? pool))
+                (is eq pool (konbini.service.spine-store:spine-store-pool store))
+                (is = 503 (first (handle-request! application :get
+                                                  "/api/spine-store/hold-connection")))
+                ;; The request finishes on its connection, then the pool goes
+                (konbini.service.spine-store:release-held-connections! store)
+                (is equal '(200 (:content-type "text/plain") "0")
+                    (sb-thread:join-thread request :default :timeout :timeout 10))
+                (is eq :stopped (sb-thread:join-thread stopper :default :timeout :timeout 30))
+                (true (konbini.lib.sqlite:pool-closed? pool))
+                (is = 0 (application-in-flight application))
+                (is = 0 (application-exit-status application))
+                (true (final-report-complete? (application-final-report application)))
+                (is equal '() (final-report-unreleased (application-final-report application))))
+           (konbini.service.spine-store:release-held-connections! store)
+           (when stopper (sb-thread:join-thread stopper :default nil :timeout 30))))))))
+
+(define-test spine-a-request-holding-a-pool-connection-past-the-deadline-keeps-it
+  ;; The shortest grace the configuration allows, and no drain budget: about
+  ;; one second of real time.
+  (call-with-spine-directory
+   (lambda (directory)
+     (let* ((path (concatenate 'string directory "app.db"))
+            (application (progn (spine-migrate! path)
+                                (spine-application
+                                 path
+                                 '("application.shutdown.grace-ms" . "1000")
+                                 '("application.shutdown.request-drain-ms" . "0")))))
+       (is eq :running (start-application! application))
+       (let* ((store (spine-service application "spine-store"))
+              (pool (konbini.service.spine-store:spine-store-pool store))
+              (request (spine-hold-request-thread application)))
+         (unwind-protect
+              (progn
+                (true (dp-wait-until
+                       (lambda ()
+                         (= 1 (konbini.service.spine-store:spine-store-held-connections store)))))
+                (is eq :stopped (stop-application! application))
+                (let* ((report (application-final-report application))
+                       (unreleased (final-report-unreleased report)))
+                  (false (final-report-complete? report))
+                  (is = 1 (application-exit-status application))
+                  (is equal '("application" :requests) (first unreleased))
+                  (true (member :request-pool (cdr (assoc "spine-store" unreleased :test #'string=)))
+                        "the report names the pool"))
+                ;; Nothing was forced: the request still holds a live connection
+                (true (sb-thread:thread-alive-p request))
+                (is = 1 (application-in-flight application))
+                (false (konbini.lib.sqlite:pool-closed? pool))
+                ;; and it can still finish
+                (konbini.service.spine-store:release-held-connections! store)
+                (is equal '(200 (:content-type "text/plain") "0")
+                    (sb-thread:join-thread request :default :timeout :timeout 10))
+                (is = 0 (application-in-flight application)))
+           (konbini.service.spine-store:release-held-connections! store)
+           (sb-thread:join-thread request :default nil :timeout 10)
+           ;; The application released nothing; the test closes what it left.
+           (konbini.lib.sqlite:close-pool! pool)))))))

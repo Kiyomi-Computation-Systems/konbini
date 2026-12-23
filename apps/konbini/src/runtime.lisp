@@ -25,9 +25,13 @@
 - ABORTS: the names of the services whose preflight or start the shutdown
   request aborted (SVC-07, startup_aborted), in the order recorded. An abort
   is not a failure and is never in FAILURES.
-- UNRELEASED: a list of (NAME . KINDS) pairs, one for each service that
-  still holds a handle, with the kinds of its handles; empty when COMPLETE?
-  (but COMPLETE? can be false while it is empty).
+- UNRELEASED: a list of (NAME . KINDS) pairs. It begins with one entry
+  (\"application\" . KINDS) when the application itself left something
+  behind: KINDS holds :REQUESTS when requests were still in flight when the
+  shutdown ended, and :LISTENER when the listener did not stop (in that
+  order). Then comes one pair for each service that still holds a handle,
+  with the kinds of its handles. It is empty when COMPLETE? (but COMPLETE?
+  can be false while it is empty).
 
 All four are fresh on each call of APPLICATION-FINAL-REPORT and hold only
 names, reason strings and kind keywords: no path, no value, no condition."
@@ -83,6 +87,27 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   ;; the shutdown over yet. Changed only under RECORD-MUTEX.
   (worker-shutdown-pending? nil)
   (jitter nil :read-only t)
+  ;; The listener's seam and the event function (see MAKE-APPLICATION).
+  (listen-function nil :read-only t)
+  (on-event nil :read-only t)
+  ;; Woken, with RECORD-MUTEX, whenever the shutdown request is set.
+  (stop-queue (sb-thread:make-waitqueue :name "application stop request") :read-only t)
+  ;; Set at startup step 6: the gate (closed until APP-04), the route table
+  ;; and the function that stops the bound listener.
+  (gate nil)
+  (route-table nil)
+  (listener-stop nil)
+  ;; True once request work has been asked to stop (after APP-11); every
+  ;; request's :CANCELLED? function reads it.
+  (requests-cancelled? nil)
+  ;; The listener's stop function is called once in the application's life:
+  ;; LISTENER-STOP-CALLED? is set under RECORD-MUTEX by the call that makes it,
+  ;; LISTENER-STOP-FAILED? by the same call when the stop did not succeed.
+  (listener-stop-called? nil)
+  (listener-stop-failed? nil)
+  ;; The kinds of the application's own entry in the final report, set when
+  ;; the shutdown ends, under RECORD-MUTEX.
+  (unreleased-kinds '() :type list)
   (state :new :type keyword)
   (plan nil)
   (generation nil)
@@ -118,7 +143,8 @@ over 2^32, so a real number from 0 up to but not including 1."
          (expt 2 32)))))
 
 (defun make-application (profile configuration &key (clock #'monotonic-ms) random-octets
-                                                 lock-function jitter)
+                                                 lock-function jitter listen-function
+                                                 on-event)
   "A fresh APPLICATION-RUNTIME in :NEW for PROFILE and CONFIGURATION, an
 EFFECTIVE-CONFIG assembled for that profile. It has no side effect: nothing
 is read, opened, locked or constructed, and no random octet is drawn.
@@ -136,6 +162,33 @@ is read, opened, locked or constructed, and no random octet is drawn.
   MAKE-SERVICE-SPEC). The default draws four octets from RANDOM-OCTETS, as a
   big-endian integer, and divides by 2^32; it draws nothing until it is
   called.
+- LISTEN-FUNCTION: a function of three arguments, (HANDLER SETTINGS CONTEXT),
+  that brings a listener up and returns a stop function, as
+  MAKE-LISTEN-FUNCTION describes it; the default is what that returns, the
+  real listener. HANDLER is a function of (METHOD PATH QUERY-STRING) that
+  calls HANDLE-REQUEST! on this application; SETTINGS is a fresh property
+  list (:ADDRESS :PORT :MAX-THREADS :IO-TIMEOUT-SECONDS) of the four
+  application.listener keys; CONTEXT is the startup context. A test passes a
+  fake, and calls HANDLE-REQUEST! itself.
+- ON-EVENT: a function called as (funcall on-event LEVEL CODE &rest FIELDS)
+  for each event the application reports: LEVEL a KONBINI.LIB.LOGGING level,
+  CODE an event code, FIELDS a property list of field names and values that
+  are strings, integers, :TRUE or :FALSE. It is called from any thread and
+  never while the application's record mutex or the admission gate's mutex
+  is held; the default does nothing. START-APPLICATION! and STOP-APPLICATION!
+  report from a thread that holds the lifecycle mutex they take, so a function
+  that calls either of them from ON-EVENT waits for itself: do not. An ERROR
+  that it signals is not handled: it leaves the operation that reported.
+  The events, with their levels and fields:
+
+  | :INFO \"application_running\" | after APP-04 |
+  | :INFO \"shutdown_started\" \"cause\" C | C is \"stop_request\" (APP-09) or \"worker_terminal\" (STOP-APPLICATION! continuing after APP-10) |
+  | :WARN \"worker_failure\" \"service\" S \"worker\" W \"critical\" B | REPORT-WORKER-EVENT!, after its mutex was released |
+  | :ERROR \"worker_terminal\" and the same fields | likewise |
+  | :ERROR \"request_failed\" \"service\" S | a request's handler signalled or returned a non-response |
+  | :ERROR \"listener_stop_failed\" | the listener's stop function answered false or signalled |
+
+  B is :TRUE or :FALSE.
 
 TYPE-ERROR for an argument of another type."
   (check-type profile profile)
@@ -144,7 +197,13 @@ TYPE-ERROR for an argument of another type."
   (check-type random-octets (or null function))
   (check-type lock-function (or null function))
   (check-type jitter (or null function))
+  (check-type listen-function (or null function))
+  (check-type on-event (or null function))
   (%make-application-runtime
+   :listen-function (or listen-function (make-listen-function))
+   :on-event (or on-event (lambda (level code &rest fields)
+                            (declare (ignore level code fields))
+                            (values)))
    :profile profile :configuration configuration :clock clock
    :random-octets (or random-octets #'konbini.lib.random:random-octets)
    :lock-function (or lock-function #'konbini.lib.sqlite:acquire-database-lock!)
@@ -183,13 +242,16 @@ returned; a disabled service is never in it."
     (reverse (application-runtime-registry application))))
 
 (defun %unreleased (application)
-  "The (NAME . KINDS) of every service of APPLICATION that still holds a
-handle, in construction order. The caller holds the record mutex."
-  (mapcan (lambda (entry)
-            (let ((kinds (konbini.lib.lifecycle:ledger-held-kinds
-                          (service-runtime-ledger entry))))
-              (and kinds (list (cons (service-runtime-name entry) kinds)))))
-          (reverse (application-runtime-registry application))))
+  "The (NAME . KINDS) of APPLICATION: first its own entry
+(\"application\" . KINDS), when it has kinds, then every service that still
+holds a handle, in construction order. The caller holds the record mutex."
+  (append (let ((kinds (application-runtime-unreleased-kinds application)))
+            (and kinds (list (cons "application" (copy-list kinds)))))
+          (mapcan (lambda (entry)
+                    (let ((kinds (konbini.lib.lifecycle:ledger-held-kinds
+                                  (service-runtime-ledger entry))))
+                      (and kinds (list (cons (service-runtime-name entry) kinds)))))
+                  (reverse (application-runtime-registry application)))))
 
 (defun application-final-report (application)
   "The FINAL-REPORT of APPLICATION, which must be :STOPPED, else

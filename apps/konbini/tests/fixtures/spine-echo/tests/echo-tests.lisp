@@ -22,9 +22,11 @@
 
 (define-test the-declaration-is-the-fixtures-own-key
   (let ((declarations (spine-echo-declarations "spine-echo")))
-    (is equal '("spine-echo.test.fail-step")
+    (is equal '("spine-echo.test.fail-step" "spine-echo.test.hold-ms"
+                "spine-echo.test.hold-heeds-cancel")
         (mapcar #'konbini.lib.config:declaration-key declarations))
-    (is equal "spine-echo" (konbini.lib.config:declaration-owner (first declarations)))))
+    (dolist (declaration declarations)
+      (is equal "spine-echo" (konbini.lib.config:declaration-owner declaration)))))
 
 (define-test construction-has-no-side-effect
   (let ((echo (echo-named)))
@@ -108,3 +110,262 @@
     (true (health-ready? (service-health extra)))
     (is equal '(:echo-state) (ledger-held-kinds ledger))
     (release-handles! ledger)))
+
+;;; The routes
+
+(defun hold-echo (&key (hold-ms 0) (heeds-cancel :true) (name "spine-echo"))
+  "An echo of NAME with the hold keys HOLD-MS and HEEDS-CANCEL set."
+  (make-spine-echo
+   :name name :process-generation "generation-1"
+   :configuration (list (cons (concatenate 'string name ".test.fail-step") "none")
+                        (cons (concatenate 'string name ".test.hold-ms") hold-ms)
+                        (cons (concatenate 'string name ".test.hold-heeds-cancel")
+                              heeds-cancel))))
+
+(defun route-handler (echo path &optional (method :get))
+  "The handler of the route of ECHO for METHOD and PATH."
+  (third (find-if (lambda (route) (and (eq method (first route)) (string= path (second route))))
+                  (make-spine-echo-routes echo))))
+
+(defun echo-request (path &optional (cancelled? (constantly nil)))
+  "A request for PATH whose :CANCELLED? is CANCELLED?."
+  (list :method :get :path path :query-string nil :cancelled? cancelled?))
+
+(defun call-route (echo path &optional (cancelled? (constantly nil)))
+  "The response of the route of ECHO at PATH to a request."
+  (funcall (route-handler echo path) (echo-request path cancelled?)))
+
+(defun call-route-on-a-thread (echo path &optional (cancelled? (constantly nil)))
+  "A thread that calls the route; JOIN-THREAD returns (RESPONSE MILLISECONDS)."
+  (sb-thread:make-thread
+   (lambda ()
+     (let* ((start (get-internal-real-time))
+            (response (handler-case (call-route echo path cancelled?)
+                        (error (condition) (list :error (princ-to-string condition))))))
+       (list response (floor (* 1000 (- (get-internal-real-time) start))
+                             internal-time-units-per-second))))
+   :name "echo route caller"))
+
+(defun wait-for (predicate &optional (seconds 2))
+  "True when PREDICATE becomes true within SECONDS, looking every 5 ms."
+  (let ((deadline (+ (get-internal-real-time) (* seconds internal-time-units-per-second))))
+    (do ((answer (funcall predicate) (funcall predicate)))
+        ((or answer (>= (get-internal-real-time) deadline)) answer)
+      (sleep 0.005))))
+
+(defun join-within (thread &optional (seconds 2))
+  "THREAD's value, or :TIMEOUT when it did not end in SECONDS; a thread that
+did not end is terminated, so that a broken echo leaves no thread behind."
+  (if (wait-for (lambda () (not (sb-thread:thread-alive-p thread))) seconds)
+      (sb-thread:join-thread thread)
+      (progn (sb-thread:terminate-thread thread)
+             :timeout)))
+
+(define-test echo-the-routes-are-ping-hold-and-exhaust-and-follow-the-route-rules
+  (let ((routes (make-spine-echo-routes (echo-named))))
+    (is equal '((:get "/ping") (:get "/hold") (:get "/exhaust"))
+        (mapcar (lambda (route) (list (first route) (second route))) routes))
+    (dolist (route routes)
+      (is = 3 (length route))
+      (true (member (first route) '(:get :post :put :patch :delete)))
+      (true (stringp (second route)))
+      (true (char= #\/ (char (second route) 0)))
+      (true (every (lambda (character)
+                     (or (char<= #\a character #\z) (char<= #\0 character #\9)
+                         (member character '(#\- #\/))))
+                   (second route)))
+      (true (functionp (third route))))))
+
+(define-test echo-the-routes-are-a-fresh-list-each-time
+  (let* ((echo (echo-named)) (first (make-spine-echo-routes echo))
+         (second (make-spine-echo-routes echo)))
+    (false (eq first second))
+    (false (eq (first first) (first second)))))
+
+(defun call-route-bounded (echo path cancelled?)
+  "The response of the route at PATH, called on a thread that is ended after
+2 seconds, or :TIMEOUT."
+  (first (join-within (call-route-on-a-thread echo path cancelled?))))
+
+(define-test echo-ping-answers-pong-at-once
+  (is equal '(200 (:content-type "text/plain") "pong") (call-route (echo-named) "/ping")))
+
+(define-test echo-a-hold-released-from-another-thread-returns-held
+  (let* ((echo (echo-named)) (thread (call-route-on-a-thread echo "/hold")))
+    (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
+    (sleep 0.05)
+    (is = 1 (spine-echo-held-count echo))
+    (is equal '() (multiple-value-list (release-held-requests! echo)))
+    (is equal '(200 (:content-type "text/plain") "held") (first (join-within thread)))
+    (is = 0 (spine-echo-held-count echo))))
+
+(define-test echo-two-held-requests-are-both-counted-and-both-released
+  (let* ((echo (echo-named))
+         (a (call-route-on-a-thread echo "/hold")) (b (call-route-on-a-thread echo "/hold")))
+    (true (wait-for (lambda () (= 2 (spine-echo-held-count echo)))))
+    (release-held-requests! echo)
+    (is equal 200 (first (first (join-within a))))
+    (is equal 200 (first (first (join-within b))))
+    (is = 0 (spine-echo-held-count echo))))
+
+(define-test echo-a-request-that-leaves-lowers-the-count-by-one-only
+  (let* ((cancelled? nil) (echo (hold-echo :heeds-cancel :true))
+         (staying (call-route-on-a-thread echo "/hold"))
+         (leaving (call-route-on-a-thread echo "/hold" (lambda () cancelled?))))
+    (true (wait-for (lambda () (= 2 (spine-echo-held-count echo)))))
+    (setf cancelled? t)
+    (is = 503 (first (first (join-within leaving))))
+    (is = 1 (spine-echo-held-count echo))
+    (release-held-requests! echo)
+    (is = 200 (first (first (join-within staying))))
+    (is = 0 (spine-echo-held-count echo))))
+
+(define-test echo-a-release-before-the-request-returns-at-once-and-stays-open
+  (let ((echo (echo-named)))
+    (release-held-requests! echo)
+    (dotimes (n 2)
+      (let ((result (join-within (call-route-on-a-thread echo "/hold") 1)))
+        (is equal '(200 (:content-type "text/plain") "held") (first result))
+        (true (< (second result) 500))))
+    (is = 0 (spine-echo-held-count echo))))
+
+(define-test echo-an-unreleased-hold-keeps-waiting
+  (let* ((echo (echo-named)) (thread (call-route-on-a-thread echo "/hold")))
+    (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
+    (sleep 0.2)
+    (true (sb-thread:thread-alive-p thread))
+    (is = 1 (spine-echo-held-count echo))
+    (release-held-requests! echo)
+    (join-within thread)))
+
+(define-test echo-a-hold-with-hold-ms-returns-held-after-that-time
+  (let* ((echo (hold-echo :hold-ms 150))
+         (result (join-within (call-route-on-a-thread echo "/hold") 3)))
+    (is equal '(200 (:content-type "text/plain") "held") (first result))
+    (true (<= 150 (second result)))
+    (true (< (second result) 1000))
+    (is = 0 (spine-echo-held-count echo))))
+
+(define-test echo-hold-ms-zero-means-no-time-limit
+  (let* ((echo (hold-echo :hold-ms 0)) (thread (call-route-on-a-thread echo "/hold")))
+    (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
+    (sleep 0.2)
+    (true (sb-thread:thread-alive-p thread))
+    (release-held-requests! echo)
+    (join-within thread)))
+
+(define-test echo-a-hold-that-heeds-cancel-returns-503-when-cancelled
+  (let* ((cancelled? nil) (echo (hold-echo :heeds-cancel :true))
+         (thread (call-route-on-a-thread echo "/hold" (lambda () cancelled?))))
+    (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
+    (sleep 0.05)
+    (true (sb-thread:thread-alive-p thread))
+    (setf cancelled? t)
+    (is equal '(503 (:content-type "text/plain") "cancelled") (first (join-within thread)))
+    (is = 0 (spine-echo-held-count echo))))
+
+(define-test echo-heeds-cancel-is-the-default-when-the-key-is-absent
+  (let* ((echo (echo-named))
+         (result (join-within (call-route-on-a-thread echo "/hold" (constantly t)) 1)))
+    (is = 503 (first (first result)))))
+
+(define-test echo-a-hold-that-does-not-heed-cancel-returns-only-on-release
+  (let* ((echo (hold-echo :heeds-cancel :false))
+         (thread (call-route-on-a-thread echo "/hold" (constantly t))))
+    (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
+    (sleep 0.2)
+    (true (sb-thread:thread-alive-p thread))
+    (release-held-requests! echo)
+    (is equal '(200 (:content-type "text/plain") "held") (first (join-within thread)))))
+
+(define-test echo-a-release-wins-over-a-cancel-it-does-not-heed
+  (let ((echo (hold-echo :heeds-cancel :false :hold-ms 100)))
+    (is equal 200 (first (call-route-bounded echo "/hold" (constantly t))))))
+
+(define-test echo-the-held-count-goes-back-to-zero-when-the-thread-is-unwound
+  (let* ((echo (echo-named))
+         (thread (sb-thread:make-thread
+                  (lambda ()
+                    (catch 'echo-unwound
+                      (handler-case (progn (call-route echo "/hold") :returned)
+                        (error () :errored))))
+                  :name "echo unwound")))
+    (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
+    (sb-thread:interrupt-thread thread (lambda () (throw 'echo-unwound :unwound)))
+    (is eq :unwound (join-within thread))
+    (is = 0 (spine-echo-held-count echo))
+    ;; The unwind did not release anyone else's hold or open the latch.
+    (let ((later (call-route-on-a-thread echo "/hold")))
+      (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
+      (release-held-requests! echo)
+      (join-within later))))
+
+(define-test echo-the-held-count-goes-back-to-zero-when-the-handler-signals
+  (let ((echo (echo-named)))
+    (let ((result (join-within (call-route-on-a-thread
+                                echo "/hold" (lambda () (error "the cancel function failed"))))))
+      (is eq :error (first (first result))))
+    (is = 0 (spine-echo-held-count echo))))
+
+(define-test echo-two-echoes-are-independent
+  (let* ((a (echo-named)) (b (echo-named))
+         (thread-a (call-route-on-a-thread a "/hold"))
+         (thread-b (call-route-on-a-thread b "/hold")))
+    (true (wait-for (lambda () (and (= 1 (spine-echo-held-count a))
+                                    (= 1 (spine-echo-held-count b))))))
+    (release-held-requests! a)
+    (is equal 200 (first (first (join-within thread-a))))
+    (sleep 0.1)
+    (true (sb-thread:thread-alive-p thread-b))
+    (is = 1 (spine-echo-held-count b))
+    ;; B's latch is still closed for a later request.
+    (let ((later-b (call-route-on-a-thread b "/hold")))
+      (true (wait-for (lambda () (= 2 (spine-echo-held-count b)))))
+      (release-held-requests! b)
+      (join-within thread-b)
+      (join-within later-b))))
+
+(define-test echo-the-hold-keys-have-declarations
+  (let ((declarations (spine-echo-declarations "spine-echo")))
+    (is equal '("spine-echo.test.fail-step" "spine-echo.test.hold-ms"
+                "spine-echo.test.hold-heeds-cancel")
+        (mapcar #'konbini.lib.config:declaration-key declarations))))
+
+(define-test echo-the-hold-keys-are-read-from-an-assembled-configuration
+  (flet ((echo-from (&rest variables)
+           (let* ((config (konbini.lib.config:assemble-configuration
+                           (spine-echo-declarations "spine-echo")
+                           :reader (lambda () variables)))
+                  (slice (konbini.lib.config:config-slice config "spine-echo")))
+             (make-spine-echo :name "spine-echo" :process-generation "g" :configuration slice))))
+    ;; Defaults: no time limit, cancel heeded.
+    (let ((echo (echo-from)))
+      (is = 503 (first (call-route-bounded echo "/hold" (constantly t)))))
+    (let ((echo (echo-from '("KONBINI_SPINE_ECHO_TEST_HOLD_MS" . "120")
+                           '("KONBINI_SPINE_ECHO_TEST_HOLD_HEEDS_CANCEL" . "false"))))
+      (is = 200 (first (call-route-bounded echo "/hold" (constantly t)))))
+    (fail (echo-from '("KONBINI_SPINE_ECHO_TEST_HOLD_MS" . "600001"))
+          'konbini.lib.config:invalid-configuration)))
+
+(define-test echo-exhaust-is-in-the-list-and-is-not-called-here
+  (let ((route (find "/exhaust" (make-spine-echo-routes (echo-named)) :key #'second
+                                                                      :test #'string=)))
+    (is eq :get (first route))
+    (true (functionp (third route)))))
+
+(define-test echo-a-request-that-does-not-heed-cancellation-defers-an-interrupt-too
+  ;; The process test of `serve` leans on this: such a request cannot be
+  ;; unwound, so an exit that waited for it would be seen.
+  (let* ((echo (hold-echo :heeds-cancel :false))
+         (interrupted? nil)
+         (thread (sb-thread:make-thread (lambda () (konbini.service.spine-echo:hold-request! echo (constantly t))))))
+    (unwind-protect
+         (progn
+           (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
+           (sb-thread:interrupt-thread thread (lambda () (setf interrupted? t)))
+           (sleep 0.2)
+           (false interrupted? "the interrupt waits")
+           (true (sb-thread:thread-alive-p thread)))
+      (release-held-requests! echo))
+    (is eq :released (sb-thread:join-thread thread :default :timeout :timeout 5))
+    (true (wait-for (lambda () interrupted?)) "and runs once the request has left")))

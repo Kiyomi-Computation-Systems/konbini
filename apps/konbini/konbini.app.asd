@@ -5,9 +5,10 @@ configuration declarations (ADR 0009), the profile value and the activation
 plan (ADR 0002), and the startup coordinator (ADR 0007)."
   :version "0.0.0"
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "konbini.lib.config" "konbini.lib.lifecycle"
+  :depends-on ("alexandria" "clack-handler-hunchentoot" "hunchentoot"
+               "konbini.lib.config" "konbini.lib.lifecycle"
                "konbini.lib.logging" "konbini.lib.random" "konbini.lib.sqlite"
-               "serapeum" "trivia")
+               (:require "sb-bsd-sockets") "serapeum" "trivia")
   :pathname "src/"
   :serial t
   :components ((:file "package")
@@ -16,9 +17,16 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
                (:file "profile")
                (:file "activation")
                (:file "generation")
+               (:file "admission")
+               (:file "http")
+               (:file "listener")
                (:file "runtime")
                (:file "coordinator")
+               (:file "readiness")
+               (:file "dispatch")
                (:file "command")
+               (:file "environment")
+               (:file "serve")
                (:file "main"))
   :in-order-to ((test-op (test-op "konbini.app/tests"))))
 
@@ -39,10 +47,12 @@ released. Included: spine-store (required, default-enabled) and spine-echo
   :description "The tests of konbini.app."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "konbini.app" "konbini.app/spine" "konbini.lib.config"
-               "konbini.lib.lifecycle" "konbini.lib.test-support" "parachute")
+               "konbini.lib.lifecycle" "konbini.lib.test-support" "parachute"
+               (:require "sb-bsd-sockets"))
   :pathname "tests/"
   :serial t
   :components ((:file "package")
+               (:file "http-client")
                (:file "skeleton-tests")
                (:file "configuration-tests")
                (:file "profile-tests")
@@ -51,7 +61,13 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "coordinator-tests")
                (:file "history-tests")
                (:file "spine-tests")
-               (:file "command-tests"))
+               (:file "command-tests")
+               (:file "admission-tests")
+               (:file "http-tests")
+               (:file "listener-tests")
+               (:file "dispatch-tests")
+               (:file "environment-tests")
+               (:file "serve-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

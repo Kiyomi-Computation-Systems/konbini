@@ -1,10 +1,9 @@
 (defpackage #:konbini.app
   (:documentation "The Konbini application: the composition shell (ADR 0002).
-So far it holds the application's configuration: the declarations the
-application owns, the database keys of each service, the cross-key rules,
-and the assembly of the effective configuration (ADR 0009). The Phase 1
-plan's later work packages add the startup coordinator, the listener and
-the commands.")
+It holds the application's configuration (ADR 0009), the profile value and
+the activation plan (ADR 0002), the startup coordinator, the admission gate,
+the listener, the health routes and the `serve` command (ADR 0007, ADR
+0015). The Phase 1 plan's work package 11 adds the operator commands.")
   (:use #:common-lisp)
   (:import-from #:alexandria #:mappend)
   (:import-from #:serapeum #:nlet)
@@ -62,8 +61,35 @@ the commands.")
    #:application-exit-status
    ;; The coordinator
    #:request-stop! #:start-application! #:stop-application!
-   #:report-worker-event!
+   #:report-worker-event! #:wait-for-stop-request!
+   ;; The admission gate
+   #:admission-gate #:admission-gate? #:make-admission-gate
+   #:open-admission-gate! #:close-admission-gate! #:admission-gate-open?
+   #:admission-in-flight #:admit-request! #:release-request!
+   #:call-with-admission #:wait-for-admitted-requests!
+   #:admission-not-held
+   ;; Requests, responses and routes
+   #:classify-request #:live-response #:readiness-response
+   #:unavailable-response #:not-found-response #:method-not-allowed-response
+   #:failure-response #:response?
+   #:route-table #:route-table? #:make-route-table #:find-route
+   #:route-table-count
+   #:routes-invalid #:routes-invalid-reason #:routes-invalid-service
+   ;; The listener
+   #:listener #:listener? #:start-listener! #:stop-listener! #:listener-alive?
+   #:listener-timeouts #:make-listen-function
+   #:listener-start-failed #:listener-start-failed-reason
+   ;; Readiness and the request handler
+   #:application-readiness #:application-health-report
+   #:handle-request! #:application-in-flight
+   ;; The process edge and `serve`
+   #:environment-pairs #:konbini-variables #:make-environment-reader
+   #:make-secret-resolver
+   #:signal-box #:signal-box? #:make-signal-box #:note-signal! #:signals-noted
+   #:install-signal-handlers!
+   #:signal-relay #:signal-relay? #:start-signal-relay! #:stop-signal-relay!
+   #:run-application! #:serve!
    ;; The command line and the toplevel of the executable
    #:build-facts #:build-facts? #:make-build-facts
-   #:build-facts-version #:build-facts-profile
+   #:build-facts-version #:build-facts-profile #:build-facts-profile-factory
    #:command-outcome #:make-toplevel))

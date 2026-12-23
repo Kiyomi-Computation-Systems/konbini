@@ -40,7 +40,8 @@ below application.listener.max-threads and at least 1 (ADR 0015)."
   "The declarations the application owns, for a profile that compiles in
 SERVICES, a list of CONFIGURED-SERVICEs. Every one has owner
 \"application\" and always applies. They are the keys of ADR 0007 and ADR
-0015 and of the Phase 1 plan's decisions 7 and 8:
+0015 and of the Phase 1 plan's decisions 7 and 8 and of its work package 10 (the
+readiness budget, which bounds one answer of GET /health/ready, ADR 0007):
 
 | Key | Type | Default |
 | application.listener.address | IP address | 0.0.0.0 |
@@ -53,6 +54,7 @@ SERVICES, a list of CONFIGURED-SERVICEs. Every one has owner
 | application.shutdown.grace-ms | integer 1000 to 120000 | 30000 |
 | application.shutdown.request-drain-ms | integer 0 to 119000 | 20000 |
 | application.request.max-in-flight | integer 1 to 511 | max-threads minus 8, at least 1 |
+| application.health.readiness-budget-ms | integer 100 to 5000 | 2000 |
 | application.worker.cancel-wait-ms | integer 1000 to 60000 | 10000 |
 | application.worker.max-free-recoveries | integer 1 to 10 | 2 |
 | application.worker.restart-max | integer 1 to 100 | 5 |
@@ -72,6 +74,7 @@ whose default is the service's DEFAULT-ENABLED? flag."
     (application-integer "application.shutdown.request-drain-ms" 0 119000 :default 20000)
     (application-integer "application.request.max-in-flight" 1 511
                          :default-function #'default-max-in-flight)
+    (application-integer "application.health.readiness-budget-ms" 100 5000 :default 2000)
     (application-integer "application.worker.cancel-wait-ms" 1000 60000 :default 10000)
     (application-integer "application.worker.max-free-recoveries" 1 10 :default 2)
     (application-integer "application.worker.restart-max" 1 100 :default 5)

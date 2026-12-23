@@ -83,7 +83,11 @@ leaves."
                       ;; An unarmed fault waits, working, for ARM-WORKER-FAULT!.
                       (%keep-notes! store context connection
                                     :until (lambda () (%store-worker-fault-armed? store)))
-                      (unless (konbini.lib.lifecycle:worker-cancelled? context)
+                      ;; The fault that ignores the cancellation acts even
+                      ;; when the cancellation came first: a stop that races
+                      ;; the worker's start still finds it stuck.
+                      (when (or (string= fault "stall-ignoring-cancel")
+                                (not (konbini.lib.lifecycle:worker-cancelled? context)))
                         (%act-on-fault! store context fault)))))
           (konbini.lib.sqlite:close-connection! connection))))))
 

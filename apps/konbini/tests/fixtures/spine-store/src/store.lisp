@@ -20,6 +20,7 @@ owned by NAME and always applicable:
 | Key | Type | Default |
 | <name>.test.fail-step | none, preflight, start, health, drain, stop, release | none |
 | <name>.test.hold-start-ms | integer 0 to 60000 | 0 |
+| <name>.test.hold-connection-ms | integer 0 to 600000: how long HOLD-CONNECTION! holds, 0 for until released | 0 |
 | <name>.test.worker-fault | none, error-before-report, error-after-report, exit, stall, stall-ignoring-cancel, storage | none |
 | <name>.test.worker-fault-generations | integer 0 to 100: how many generations are faulty, 0 for all | 0 |
 | <name>.test.worker-critical | boolean: whether the worker is readiness-critical | true |
@@ -33,6 +34,7 @@ owned by NAME and always applicable:
                        '(:enumeration "none" "preflight" "start" "health" "drain" "stop" "release")
                        "none")
           (declare-key "hold-start-ms" '(:integer 0 60000) 0)
+          (declare-key "hold-connection-ms" '(:integer 0 600000) 0)
           (declare-key "worker-fault"
                        '(:enumeration "none" "error-before-report" "error-after-report" "exit"
                          "stall" "stall-ignoring-cancel" "storage")
@@ -50,6 +52,11 @@ owned by NAME and always applicable:
    (readiness-timeout-ms :initarg :readiness-timeout-ms :reader %store-readiness-timeout-ms)
    (fail-step :initarg :fail-step :reader %store-fail-step)
    (hold-start-ms :initarg :hold-start-ms :reader %store-hold-start-ms)
+   (hold-connection-ms :initarg :hold-connection-ms :reader %store-hold-connection-ms)
+   (hold-mutex :initform (sb-thread:make-mutex :name "store held connections")
+               :reader %store-hold-mutex)
+   (held-connections :initform 0 :accessor %store-held-connections)
+   (connections-released? :initform nil :accessor %store-connections-released?)
    (worker-fault :initarg :worker-fault :reader %store-worker-fault)
    (worker-fault-generations :initarg :worker-fault-generations
                              :reader %store-worker-fault-generations)
@@ -116,6 +123,7 @@ has no side effect: no file, connection or thread."
                    :readiness-timeout-ms (value ".database.readiness-timeout-ms")
                    :fail-step (value ".test.fail-step")
                    :hold-start-ms (value ".test.hold-start-ms")
+                   :hold-connection-ms (value ".test.hold-connection-ms")
                    :worker-fault (value ".test.worker-fault")
                    :worker-fault-generations (value ".test.worker-fault-generations")
                    :worker-critical? (eq :true (value ".test.worker-critical"))
@@ -154,3 +162,68 @@ SPINE-STORE-NOT-STARTED without a pool."
   (check-type store spine-store)
   (konbini.lib.sqlite:with-pooled-connection (connection (%started-pool store))
     (konbini.lib.sqlite:query-value connection "SELECT count(*) FROM notes")))
+
+;;; A request that holds a connection of the request pool (Phase 1 plan, WP10)
+
+(defun spine-store-held-connections (store)
+  "The number of HOLD-CONNECTION! calls on STORE that hold a connection now."
+  (check-type store spine-store)
+  (sb-thread:with-mutex ((%store-hold-mutex store))
+    (%store-held-connections store)))
+
+(defun release-held-connections! (store)
+  "Let every HOLD-CONNECTION! on STORE finish, those in progress and every
+later one: a latch that stays open. Return no value."
+  (check-type store spine-store)
+  (sb-thread:with-mutex ((%store-hold-mutex store))
+    (setf (%store-connections-released? store) t))
+  (values))
+
+(defun %count-held! (store delta)
+  "Add DELTA to STORE's count of held connections."
+  (sb-thread:with-mutex ((%store-hold-mutex store))
+    (incf (%store-held-connections store) delta))
+  (values))
+
+(defun %hold-over? (store begun)
+  "True when a hold of STORE that began at BEGUN, in internal real time, may
+end: the latch is open, or the configured time has passed."
+  (or (sb-thread:with-mutex ((%store-hold-mutex store))
+        (%store-connections-released? store))
+      (let ((limit-ms (%store-hold-connection-ms store)))
+        (and (plusp limit-ms)
+             (>= (* 1000 (- (get-internal-real-time) begun))
+                 (* limit-ms internal-time-units-per-second))))))
+
+(defun hold-connection! (store)
+  "Check a connection out of STORE's request pool, as a request of a real
+service does, and hold it: count the notes through it, wait, count them again
+through the same connection, return it to the pool and return the second
+count. The wait ends when RELEASE-HELD-CONNECTIONS! was called, before or
+during it, or, when the store's test.hold-connection-ms is greater than 0,
+when that many milliseconds of real time have passed; it looks every 10 ms.
+The call counts in SPINE-STORE-HELD-CONNECTIONS from the checkout until the
+connection is returned, also when it is unwound. It heeds no cancellation and
+no drain: an admitted request finishes its work. The second count proves the
+connection was not closed beneath the request. Signal SPINE-STORE-NOT-STARTED
+without a pool, and what the pool signals when no connection comes free within
+the checkout timeout."
+  (check-type store spine-store)
+  (konbini.lib.sqlite:with-pooled-connection (connection (%started-pool store))
+    ;; The count is taken back in a cleanup that an interrupt cannot split
+    ;; from the count itself.
+    (let ((counted? nil))
+      (unwind-protect
+           (progn
+             (sb-sys:without-interrupts
+               (%count-held! store 1)
+               (setf counted? t))
+             (konbini.lib.sqlite:query-value connection "SELECT count(*) FROM notes")
+             (let ((begun (get-internal-real-time)))
+               (serapeum:nlet wait ()
+                 (unless (%hold-over? store begun)
+                   (sleep 0.01)
+                   (wait))))
+             (konbini.lib.sqlite:query-value connection "SELECT count(*) FROM notes"))
+        (when counted?
+          (%count-held! store -1))))))

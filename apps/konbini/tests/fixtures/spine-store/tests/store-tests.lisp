@@ -16,7 +16,8 @@
 
 (define-test the-declarations-are-the-fixtures-own-keys
   (let ((declarations (spine-store-declarations "spine-store")))
-    (is equal '("spine-store.test.fail-step" "spine-store.test.hold-start-ms"
+    (is equal '("spine-store.test.fail-step" "spine-store.test.hold-connection-ms"
+                "spine-store.test.hold-start-ms"
                 "spine-store.test.worker-critical" "spine-store.test.worker-fault"
                 "spine-store.test.worker-fault-armed"
                 "spine-store.test.worker-fault-generations")
@@ -220,3 +221,28 @@
       ;; SQLite keeps a closed connection's descriptor and closes it with
       ;; the last lock (POSIX locks are per process). So count afterwards.
       (is = 0 (descriptors-on path)))))
+
+(define-test health-is-bounded-by-what-is-left-of-the-application-budget
+  ;; ADR 0007, "Liveness, readiness, and degradation": the store check is
+  ;; capped by the remaining budget as well as by the readiness timeout.
+  (with-temporary-directory (directory)
+    (let* ((path (migrated-database directory))
+           (store (store-at path))
+           (ledger (make-handle-ledger)))
+      (start-service! store (open-context) ledger)
+      (unwind-protect
+           (progn
+             ;; Budget left: ready
+             (true (health-ready? (service-health store (open-context))))
+             ;; One millisecond left is still a budget
+             (true (health-ready? (service-health store (open-context :clock (constantly 99)
+                                                                      :deadline-ms 100))))
+             ;; Nothing left: unready, and the database is not asked
+             (let ((health (service-health store (open-context :clock (constantly 100)
+                                                               :deadline-ms 100))))
+               (false (health-ready? health))
+               (is equal '(:budget-exhausted) (health-reasons health)))
+             ;; Without a context the store's own timeout is the only bound
+             (true (health-ready? (service-health store))))
+        (settle! store)
+        (release-handles! ledger)))))

@@ -25,6 +25,8 @@ released, so no two tests may share a path.")
                 #:spine-store-declarations #:spine-store-name
                 #:spine-store-process-generation
                 #:add-note! #:count-notes
+                #:hold-connection! #:spine-store-held-connections
+                #:release-held-connections!
                 #:spine-store-worker-observations #:spine-store-worker-seen-count
                 #:release-stuck-worker!
                 #:spine-store-fault #:spine-store-fault-step

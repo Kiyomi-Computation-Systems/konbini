@@ -58,3 +58,24 @@ constructed service of that name) and :UNKNOWN-EVENT (the event is neither
   (:documentation "REPORT-WORKER-EVENT! was given a service the application
 has not constructed, or an event it does not know. It is a defect of the
 service that reported."))
+
+(define-condition routes-invalid (error)
+  ((reason :initarg :reason :reader routes-invalid-reason
+           :documentation "One of :NOT-A-LIST, :MALFORMED-ROUTE,
+:UNKNOWN-METHOD, :INVALID-PATH, :NOT-A-FUNCTION and :DUPLICATE-ROUTE, as
+MAKE-ROUTE-TABLE lists them.")
+   (service :initarg :service :reader routes-invalid-service
+            :documentation "The name of the service whose routes they are."))
+  (:report (lambda (condition stream)
+             (format stream "The routes of ~A are invalid: ~(~A~)."
+                     (routes-invalid-service condition)
+                     (routes-invalid-reason condition))))
+  (:documentation "A service's route provider returned something that is not
+a list of routes. It is a defect of the service, found when the application
+builds its route table."))
+
+(define-condition admission-not-held (error)
+  ()
+  (:report "A request was released that the admission gate does not count.")
+  (:documentation "RELEASE-REQUEST! was called on a gate that counts no
+request. It is a defect of the caller."))

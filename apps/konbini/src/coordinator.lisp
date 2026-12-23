@@ -11,12 +11,19 @@
 ;;;; next look: the lifecycle mutex is never taken by a reporter, and the
 ;;;; step in progress is not interrupted.
 ;;;;
-;;;; Not here yet, by the Phase 1 plan: the listener, the admission gate and
-;;;; request drain (work package 10), the supervisors and workers themselves
-;;;; (a service owns them), Koseki first and deletion reconciliation (Phase
-;;;; 3), mounts and route ownership (Phase 2). So APP-04 publishes :RUNNING
-;;;; without a listener, and APP-11 follows APP-09 (or APP-10) at once
-;;;; because no request is admitted.
+;;;; The listener, the admission gate and the request drain (work package
+;;;; 10) are step 6 of the startup and the first half of the shutdown. The gate
+;;;; is made closed and opened in the one step that applies APP-04; it is closed
+;;;; in the one step that applies APP-09, or APP-10 for the thread that reports
+;;;; it. The lock order is the record mutex, then the gate's own mutex; the gate
+;;;; never takes the record mutex. The listener's stop function is called once
+;;;; in the application's life, by %STOP-LISTENER!. The event function is called
+;;;; (through %EMIT!) only after the record mutex has been released.
+;;;;
+;;;; Not here yet, by the Phase 1 plan: the supervisors and workers themselves
+;;;; (a service owns them), Koseki first and deletion reconciliation (Phase 3),
+;;;; mounts and route ownership (Phase 2): the routes of a service stand under
+;;;; /api/<service name>.
 
 (in-package #:konbini.app)
 
@@ -26,6 +33,13 @@
 (defun %now (application)
   "The time on APPLICATION's clock."
   (funcall (application-runtime-clock application)))
+
+(defun %emit! (application level code &rest fields)
+  "Report the event CODE at LEVEL with the property list FIELDS through the
+application's event function. The caller holds neither the record mutex nor
+the gate's mutex. An ERROR the function signals is not handled."
+  (apply (application-runtime-on-event application) level code fields)
+  (values))
 
 (defun %apply-application-events! (application events)
   "Apply EVENTS, in order, to APPLICATION through the application table and
@@ -282,36 +296,117 @@ step at its next check."
     (%apply-service! entry :start-completes)))
 
 (defun %collect-readiness! (application tag)
-  "Startup step 6: ask each service for its health, in order. A service that
-is not ready, or whose health signals, ends the startup."
+  "Startup step 6, the initial readiness report: ask each service for its
+health, in order, with the startup context. A service that is not ready, or
+whose health signals, ends the startup."
   (dolist (entry (reverse (application-runtime-registry application)))
     (%checkpoint! application tag)
     (unless (handler-case (konbini.lib.lifecycle:health-ready?
-                           (konbini.lib.lifecycle:service-health (service-runtime-service entry)))
+                           (konbini.lib.lifecycle:service-health
+                            (service-runtime-service entry) (%startup-context application)))
               (error () nil))
       (%apply-service! entry :readiness-check-failure)
       (setf (service-runtime-reason entry) "not_ready")
       (%fail! application tag (service-runtime-name entry) "not_ready"))))
 
+(defun %build-route-table! (application tag)
+  "Startup step 6, after the readiness report: call the route provider of every
+service of the registry that has one, in construction order, with the
+service's value, and keep the ROUTE-TABLE of what they returned. A provider
+that signals an ERROR, or routes MAKE-ROUTE-TABLE refuses, end the startup
+with \"routes_invalid\", recorded against that service."
+  (let* ((pairs (mapcan (lambda (entry)
+                          (let ((provider (service-spec-route-provider
+                                           (service-runtime-spec entry)))
+                                (name (service-runtime-name entry)))
+                            (and provider
+                                 (list (cons name
+                                             (handler-case
+                                                 (funcall provider (service-runtime-service entry))
+                                               (error ()
+                                                 (%fail! application tag name
+                                                         "routes_invalid"))))))))
+                        (reverse (application-runtime-registry application))))
+         (table (handler-case (make-route-table pairs)
+                  (routes-invalid (condition)
+                    (%fail! application tag (routes-invalid-service condition) "routes_invalid"))
+                  (error ()
+                    (%fail! application tag "application" "routes_invalid")))))
+    (sb-thread:with-mutex ((application-runtime-record-mutex application))
+      (setf (application-runtime-route-table application) table))
+    (values)))
+
+(defun %make-gate! (application)
+  "Startup step 6: make the admission gate, closed, with the limit of
+application.request.max-in-flight."
+  (let ((gate (make-admission-gate
+               (konbini.lib.config:config-value (application-runtime-configuration application)
+                                                "application.request.max-in-flight"))))
+    (sb-thread:with-mutex ((application-runtime-record-mutex application))
+      (setf (application-runtime-gate application) gate))
+    (values)))
+
+(defun %listener-settings (application)
+  "A fresh property list of the four application.listener keys, for the listen
+function."
+  (let ((configuration (application-runtime-configuration application)))
+    (list :address (konbini.lib.config:config-value configuration "application.listener.address")
+          :port (konbini.lib.config:config-value configuration "application.listener.port")
+          :max-threads (konbini.lib.config:config-value
+                        configuration "application.listener.max-threads")
+          :io-timeout-seconds (konbini.lib.config:config-value
+                               configuration "application.listener.io-timeout-seconds"))))
+
+(defun %bind-listener! (application tag)
+  "Startup step 6, after a checkpoint: call the listen function with the handler,
+the settings and the startup context, and keep the stop function it returns.
+OPERATION-ABORTED ends the start as an abort and OPERATION-DEADLINE-EXCEEDED as
+the deadline; any other ERROR, and an answer that is not a function, are
+\"listener_bind_failed\" against \"application\"."
+  (%checkpoint! application tag)
+  (multiple-value-bind (stop outcome)
+      (handler-case
+          (values (funcall (application-runtime-listen-function application)
+                           (lambda (method path query-string)
+                             (handle-request! application method path query-string))
+                           (%listener-settings application)
+                           (%startup-context application))
+                  nil)
+        (konbini.lib.lifecycle:operation-aborted () (values nil :abort))
+        (konbini.lib.lifecycle:operation-deadline-exceeded () (values nil :deadline))
+        (error () (values nil :fail)))
+    (case outcome
+      (:abort (throw tag :abort))
+      (:deadline (throw tag :deadline)))
+    (unless (and (eq outcome nil) (functionp stop))
+      (%fail! application tag "application" "listener_bind_failed"))
+    (sb-thread:with-mutex ((application-runtime-record-mutex application))
+      (setf (application-runtime-listener-stop application) stop))
+    (values)))
+
 (defun %publish-running! (application tag)
-  "APP-04, unless the shutdown request or the startup deadline came first. The
-look and the row are one step: a request cannot fall between them."
+  "APP-04, unless a terminal condition, the shutdown request or the startup
+deadline came first, and the opening of the gate. The look, the row and the
+opening are one step: a request cannot fall between them, so no request is
+admitted before :RUNNING and none is refused after it."
   (let ((interruption
           (sb-thread:with-mutex ((application-runtime-record-mutex application))
             (or (%interruption application)
                 (progn (%apply-application-events! application '(:startup-completes))
+                       (open-admission-gate! (application-runtime-gate application))
                        nil)))))
     (when interruption
       (throw tag interruption))))
 
-(defun %startup-steps! (application tag)
+(defun %startup-steps! (application tag began-ms)
   "Steps 1 to 6 of the startup. A failure, an abort or a deadline leaves
-through a throw to TAG."
+through a throw to TAG. The startup deadline is BEGAN-MS, or the clock now,
+plus application.startup.deadline-ms."
   (let ((configuration (application-runtime-configuration application))
         (profile (application-runtime-profile application)))
     ;; Step 1
     (setf (application-runtime-startup-deadline-ms application)
-          (+ (%now application)
+          (+ (or began-ms (%now application))
              (konbini.lib.config:config-value configuration "application.startup.deadline-ms")))
     (%checkpoint! application tag)
     (setf (application-runtime-plan application)
@@ -342,6 +437,9 @@ through a throw to TAG."
     ;; Step 6
     (%checkpoint! application tag)
     (%collect-readiness! application tag)
+    (%build-route-table! application tag)
+    (%make-gate! application)
+    (%bind-listener! application tag)
     (%publish-running! application tag)))
 
 ;;; Teardown
@@ -419,15 +517,56 @@ forced."
                  (%drain-only! application entry))
           (%teardown-service! application entry)))))
 
+(defun %gate-of (application)
+  "The admission gate of APPLICATION, or NIL before startup made it, read
+under the record mutex."
+  (sb-thread:with-mutex ((application-runtime-record-mutex application))
+    (application-runtime-gate application)))
+
+(defun %stop-listener! (application)
+  "Stop the bound listener, if there is one and its stop function was not
+called yet: it is called exactly once in the application's life, with an
+operation context of the shutdown deadline. An answer of NIL, or an ERROR,
+records (\"application\" . \"listener_stop_failed\"), applies APP-12, keeps the
+failure for %FINISH! and reports the event. It stops nothing else: no request,
+no thread, no connection is forced."
+  (let ((stop (sb-thread:with-mutex ((application-runtime-record-mutex application))
+                (unless (application-runtime-listener-stop-called? application)
+                  (setf (application-runtime-listener-stop-called? application) t)
+                  (application-runtime-listener-stop application)))))
+    (when stop
+      (unless (handler-case
+                  (and (funcall stop (%operation-context
+                                      application
+                                      (application-runtime-shutdown-deadline-ms application)
+                                      (constantly nil)))
+                       t)
+                (error () nil))
+        (sb-thread:with-mutex ((application-runtime-record-mutex application))
+          (setf (application-runtime-listener-stop-failed? application) t)
+          (push (cons "application" "listener_stop_failed")
+                (application-runtime-failures application))
+          (%apply-application-events! application '(:failure)))
+        (%emit! application :error "listener_stop_failed"))))
+  (values))
+
 (defun %finish! (application every-turn?)
-  "APP-14 when EVERY-TURN? and every ledger is empty, else APP-15, with the
-reason \"shutdown_deadline_exceeded\" when the deadline has passed and
-\"resources_still_held\" when a release was refused before it."
-  (let ((complete? (and every-turn?
-                        (every (lambda (entry)
-                                 (null (konbini.lib.lifecycle:ledger-held-kinds
-                                        (service-runtime-ledger entry))))
-                               (application-runtime-registry application)))))
+  "APP-14 when EVERY-TURN?, every ledger is empty, no request is in flight and
+the listener stopped; else APP-15, with the reason \"shutdown_deadline_exceeded\"
+when the deadline has passed and \"resources_still_held\" when something was
+still held before it. The application's own entry of the final report, the
+kinds :REQUESTS and :LISTENER, is set here."
+  (let* ((kinds (append (and (plusp (application-in-flight application)) (list :requests))
+                        (and (application-runtime-listener-stop-failed? application)
+                             (list :listener))))
+         (complete? (and every-turn?
+                         (null kinds)
+                         (every (lambda (entry)
+                                  (null (konbini.lib.lifecycle:ledger-held-kinds
+                                         (service-runtime-ledger entry))))
+                                (application-runtime-registry application)))))
+    (sb-thread:with-mutex ((application-runtime-record-mutex application))
+      (setf (application-runtime-unreleased-kinds application) kinds))
     (setf (application-runtime-complete? application) complete?)
     (if complete?
         (%apply-application! application :resources-released)
@@ -440,9 +579,11 @@ reason \"shutdown_deadline_exceeded\" when the deadline has passed and
     (values)))
 
 (defun %cleanup! (application)
-  "The cleanup of APP-07 or APP-08, or the shutdown after APP-11: set the
-shutdown deadline, tear the registry down and apply APP-14 or APP-15."
+  "The cleanup of APP-07 or APP-08: set the shutdown deadline, stop the
+listener if one was bound (the gate was never opened), tear the registry down
+and apply APP-14 or APP-15."
   (%set-shutdown-deadline! application)
+  (%stop-listener! application)
   (%finish! application (%teardown-services! application)))
 
 ;;; The operations
@@ -475,6 +616,7 @@ state, as one step. When CLAIM? and APP-10 has left the application
 shutdown claims it instead, and records no row."
   (sb-thread:with-mutex ((application-runtime-record-mutex application))
     (setf (application-runtime-stop-requested? application) t)
+    (sb-thread:condition-broadcast (application-runtime-stop-queue application))
     (cond ((and claim?
                 (eq :draining (application-runtime-state application))
                 (application-runtime-worker-shutdown-pending? application))
@@ -498,20 +640,26 @@ when it is called:
   progress observes it through its OPERATION-CONTEXT; APP-08 is applied by
   the starting thread, unless a critical worker has reported a terminal
   condition by then: that is APP-17 (see START-APPLICATION!);
-- :RUNNING: nothing more happens until STOP-APPLICATION! is called;
+- :RUNNING: nothing more happens until STOP-APPLICATION! is called: the
+  gate stays open and requests are still admitted, and the listener is not
+  stopped. A thread blocked in WAIT-FOR-STOP-REQUEST! is woken;
 - :FAILED, :DRAINING or :STOPPING: APP-13 is recorded (also in :DRAINING
   after APP-10: the request is recorded, and STOP-APPLICATION! still
   continues that shutdown);
 - :STOPPED: APP-16 is recorded.
 
 A request on an application that START-APPLICATION! has not been called on
-makes a later START-APPLICATION! apply APP-08 from :NEW."
+makes a later START-APPLICATION! apply APP-08 from :NEW. Whatever the state,
+it wakes every thread in WAIT-FOR-STOP-REQUEST! and it never calls the
+listener's stop function: STOP-APPLICATION!, or the cleanup of a start,
+does."
   (check-type application application-runtime)
   (%record-stop-request! application nil))
 
 (defun %apply-worker-terminal! (application entry)
   "Apply the critical terminal condition of a worker of the service ENTRY, by
-the state of APPLICATION. The caller holds the record mutex."
+the state of APPLICATION. The caller holds the record mutex. APP-10 closes the
+gate and wakes the waiters for the shutdown request in the same step."
   (let ((state (application-runtime-state application))
         (failure (cons (service-runtime-name entry) "worker_restart_budget_exhausted")))
     (case state
@@ -523,7 +671,13 @@ the state of APPLICATION. The caller holds the record mutex."
        ;; The first transition that enters :DRAINING sets the deadline.
        (%set-shutdown-deadline! application)
        (setf (application-runtime-stop-requested? application) t
-             (application-runtime-worker-shutdown-pending? application) t))
+             (application-runtime-worker-shutdown-pending? application) t)
+       ;; No request is admitted from APP-10 on: the gate closes in this step.
+       ;; Lock order: the record mutex, which the caller holds, then the gate's.
+       (let ((gate (application-runtime-gate application)))
+         (when gate
+           (close-admission-gate! gate)))
+       (sb-thread:condition-broadcast (application-runtime-stop-queue application)))
       (:starting
        ;; APP-17 is applied by the starting thread. Ask the table, which
        ;; answers; nothing is applied here.
@@ -580,7 +734,16 @@ state at that moment, in one step:
 - :STOPPED, APP-19: the row is recorded and nothing else changes: not the
   failures, the final report or the exit status.
 - :NEW, :CONSTRUCTED, :PREFLIGHTING and :FAILED: no worker can exist, and
-  INVALID-LIFECYCLE-TRANSITION propagates."
+  INVALID-LIFECYCLE-TRANSITION propagates.
+
+APP-10 also closes the admission gate in that same step, so no request is
+admitted from then on, and wakes every WAIT-FOR-STOP-REQUEST!.
+
+An accepted report, in any state, is then reported through the application's
+event function, after the mutex was released: :WARN \"worker_failure\" for
+:WORKER-FAILURE and :ERROR \"worker_terminal\" for :WORKER-TERMINAL, with the
+fields \"service\", \"worker\" and \"critical\" (:TRUE or :FALSE). A refused report
+(an error above) reports nothing."
   (check-type application application-runtime)
   (check-type service-name string)
   (check-type event keyword)
@@ -598,19 +761,46 @@ state at that moment, in one step:
              (error 'worker-report-invalid :reason :unknown-event
                                            :service service-name :event event))
             (critical? (%apply-worker-terminal! application entry)))))
+  ;; Reported once the mutex is released, and only for a report that was
+  ;; accepted: an ERROR above leaves before this.
+  (let ((fields (list "service" service-name "worker" worker-name
+                      "critical" (if critical? :true :false))))
+    (if (eq event :worker-failure)
+        (apply #'%emit! application :warn "worker_failure" fields)
+        (apply #'%emit! application :error "worker_terminal" fields)))
   (values))
 
-(defun start-application! (application)
+(defun wait-for-stop-request! (application)
+  "Block the calling thread until the shutdown request of APPLICATION is set,
+and return no value: at once when it is already set. The request is set by
+REQUEST-STOP!, by STOP-APPLICATION!, and by a readiness-critical worker's
+terminal condition in :RUNNING (APP-10). It waits on a wait queue of the
+record mutex, which every one of those wakes; it reads no clock and has no
+timeout. `serve` calls it between START-APPLICATION! and STOP-APPLICATION!.
+Safe from any thread."
+  (check-type application application-runtime)
+  (let ((mutex (application-runtime-record-mutex application)))
+    (sb-thread:with-mutex (mutex)
+      (nlet wait ()
+        (unless (application-runtime-stop-requested? application)
+          (sb-thread:condition-wait (application-runtime-stop-queue application) mutex)
+          (wait)))))
+  (values))
+
+(defun start-application! (application &key began-ms)
   "Run startup steps 1 to 6 of ADR 0007 for APPLICATION on the calling
 thread and return its state: :RUNNING, or :STOPPED when startup failed or
 was aborted, in which case cleanup has already run. Calling it on an
 application that is not :NEW signals INVALID-LIFECYCLE-TRANSITION and
 changes nothing.
 
+BEGAN-MS, an integer on the application's clock or NIL, is when the start
+began: the startup deadline is BEGAN-MS, or the clock now when it is NIL, plus
+application.startup.deadline-ms (a TYPE-ERROR for anything else).
+
 The steps, with the rows they apply:
 
-1. The startup deadline is set: the clock now plus
-   application.startup.deadline-ms. The activation plan is made from the
+1. The startup deadline is set (see BEGAN-MS). The activation plan is made from the
    configuration (MAKE-ACTIVATION-PLAN of CONFIGURATION-SETTINGS). The
    process generation is chosen.
 2. The database lock of each of PLAN-LOCK-NAMES is taken with the lock
@@ -627,8 +817,26 @@ The steps, with the rows they apply:
    pass records SVC-03). No preflight begins before every service is
    constructed.
 5. APP-03, then each service is started in the same order (SVC-04, SVC-05).
-6. The initial readiness report: SERVICE-HEALTH of each service, in order.
-   When every one is ready, APP-04.
+6. In this order:
+   a. The initial readiness report: SERVICE-HEALTH of each service, in order,
+      each with the startup context (an OPERATION-CONTEXT of the startup
+      deadline).
+   b. The route table: each service of the registry, in construction order,
+      whose spec has a route provider is given to it, and MAKE-ROUTE-TABLE
+      is made of the (NAME . ROUTES) pairs. Nothing of the service is
+      touched but what its provider does.
+   c. The admission gate is made, closed, with the limit
+      application.request.max-in-flight.
+   d. A check for a terminal condition, the request and the deadline, then
+      the listen function (see MAKE-APPLICATION) is called with the handler,
+      the four application.listener settings and the startup context. The
+      stop function it returns is kept. From the bind until APP-04 the
+      listener answers GET /health 200, GET /health/ready 503 and every
+      /api request 503 with Retry-After \"1\": the gate is closed.
+   e. APP-04 and the opening of the gate, in one step under the record
+      mutex, unless the checks find a terminal condition, the request or the
+      deadline first: no request is admitted before :RUNNING and none is
+      refused after it. Then the event \"application_running\" is reported.
 
 Between any two steps, and between any two services inside a step, and again
 in the one step with APP-04, the coordinator looks first for a terminal
@@ -652,6 +860,8 @@ here; nothing but ERROR is. The safe reasons, each recorded against
 | a start signals | \"start_failed\" | the service (SVC-06) |
 | a preflight or start signals OPERATION-DEADLINE-EXCEEDED | \"deadline_exceeded\" | the service (SVC-07) |
 | a service is not ready at step 6, or its SERVICE-HEALTH signals | \"not_ready\" | the service (SVC-08: it stays :RUNNING until cleanup) |
+| a route provider signals, or its routes are refused (ROUTES-INVALID) | \"routes_invalid\" | the service whose provider it was |
+| the listen function signals an ERROR, or returns what is not a function | \"listener_bind_failed\" | application |
 | a critical worker reports a terminal condition while the application is :STARTING | \"worker_restart_budget_exhausted\" | the service that reported (APP-17) |
 
 The startup deadline (APP-06, then APP-07): when the coordinator finds the
@@ -668,7 +878,10 @@ refused by the table (see REPORT-WORKER-EVENT!). The cleanup is that of any
 failed start, and the exit status is 1.
 
 Abort (APP-08): when the coordinator finds the shutdown request, or a
-service's step signalled OPERATION-ABORTED. That service ends in :FAILED
+service's step signalled OPERATION-ABORTED, or the listen function did
+(then no service is listed in the report's aborts, and the listener, which
+did not bind, is not stopped). The deadline is APP-06 likewise when the
+listen function signals OPERATION-DEADLINE-EXCEEDED. That service ends in :FAILED
 with reason \"startup_aborted\" (SVC-07) and is listed in the report's
 aborts, not its failures. No later step begins. Only OPERATION-ABORTED makes
 a step an abort: a step that signals an ordinary ERROR after the shutdown
@@ -683,7 +896,10 @@ newest handle first. A release error there is recorded as
 flag that makes the exit status nonzero.
 
 Cleanup, after APP-07 or APP-08 (APP-07 follows APP-05, APP-06 and APP-17): the shutdown deadline is set, the clock
-now plus application.shutdown.grace-ms; then, for every service in the
+now plus application.shutdown.grace-ms; then a listener that was bound is
+stopped (its stop function is called once, with an OPERATION-CONTEXT of the
+shutdown deadline; the gate was never opened, so no request was admitted);
+then, for every service in the
 registry, in reverse order of construction, the one that failed included:
 DRAIN-SERVICE! (SVC-09 for a service that had reached :RUNNING, SVC-10,
 without effect on its state, for every other), then STOP-SERVICE! and the
@@ -694,28 +910,56 @@ each state. Then APP-14 or APP-15.
 Every row applied is appended to APPLICATION-ROWS, and each service's to
 its SERVICE-RUNTIME-ROWS, in the order applied."
   (check-type application application-runtime)
+  (check-type began-ms (or null integer))
   (sb-thread:with-mutex ((application-runtime-mutex application))
     ;; APP-01 is the only row for :serve-starts: any other state signals
     (konbini.lib.lifecycle:application-transition (application-runtime-state application)
                                                   :serve-starts)
     (let* ((tag (list :startup))
-           (outcome (catch tag (%startup-steps! application tag) :running)))
-      (unless (eq outcome :running)
-        (%fail-startup! application outcome)
-        (%cleanup! application))))
+           (outcome (catch tag (%startup-steps! application tag began-ms) :running)))
+      (if (eq outcome :running)
+          (%emit! application :info "application_running")
+          (progn (%fail-startup! application outcome)
+                 (%cleanup! application)))))
   (application-state application))
 
 (defun %begin-shutdown! (application)
-  "APP-09 and APP-11 from :RUNNING, or APP-11 alone from :DRAINING after
-APP-10, as one step: a terminal condition reported at this moment is APP-10
-before it or APP-18 after it, and APP-09 is never applied over APP-10."
+  "The first step of a shutdown from :RUNNING, or from :DRAINING after APP-10,
+under the record mutex: from :RUNNING, APP-09, the shutdown deadline and the
+closing of the gate; from :DRAINING, nothing (APP-10 did all three). The look
+at the state and the rows are one step: a terminal condition reported at this
+moment is APP-10 before it or APP-18 after it, and APP-09 is never applied
+over APP-10. Return :STOP-REQUEST or :WORKER-TERMINAL, the cause."
   (sb-thread:with-mutex ((application-runtime-record-mutex application))
-    (%apply-application-events!
-     application
-     (ecase (application-runtime-state application)
-       (:running '(:signal-or-stop :requests-drained))
-       (:draining '(:requests-drained)))))
-  (values))
+    (ecase (application-runtime-state application)
+      (:running
+       (%apply-application-events! application '(:signal-or-stop))
+       (%set-shutdown-deadline! application)
+       (let ((gate (application-runtime-gate application)))
+         (when gate
+           (close-admission-gate! gate)))
+       :stop-request)
+      (:draining :worker-terminal))))
+
+(defun %drain-requests! (application)
+  "The wait for the requests of a shutdown, then APP-11, the stop of the
+listener and the cancellation of what is left. First wait until no request is
+in flight or until the lesser of now plus application.shutdown.request-drain-ms
+and the shutdown deadline; then APP-11; then stop the listener; then set the
+cancellation flag every request reads and wait until no request is in flight or
+the shutdown deadline. Nothing is forced."
+  (let* ((gate (%gate-of application))
+         (clock (application-runtime-clock application))
+         (deadline-ms (application-runtime-shutdown-deadline-ms application))
+         (budget-ms (konbini.lib.config:config-value
+                     (application-runtime-configuration application)
+                     "application.shutdown.request-drain-ms")))
+    (wait-for-admitted-requests! gate clock (min deadline-ms (+ (%now application) budget-ms)))
+    (%apply-application! application :requests-drained)
+    (%stop-listener! application)
+    (setf (application-runtime-requests-cancelled? application) t)
+    (wait-for-admitted-requests! gate clock deadline-ms)
+    (values)))
 
 (defun stop-application! (application)
   "Record the shutdown request as REQUEST-STOP! does, then, if APPLICATION is
@@ -724,15 +968,32 @@ return its state.
 
 Shutdown from :RUNNING:
 
-1. APP-09: the shutdown deadline is set, the clock now plus
-   application.shutdown.grace-ms. After APP-10 (a critical worker's terminal
-   condition) the application is already :DRAINING: the call applies no
-   APP-09 and records no APP-13 for itself, keeps the deadline that APP-10
-   set when it was reported, and goes on with 2. The exit status is then 1. The look at the state and the row are
-   one step, so a terminal condition reported at that moment is APP-10 before
-   it or APP-18 after it, never both APP-09 and APP-10.
-2. APP-11, at once: no request is admitted in this work package.
-3. For each service in the registry, in reverse order of construction:
+1. In one step under the record mutex: APP-09, the shutdown deadline (the
+   clock now plus application.shutdown.grace-ms) and the closing of the
+   admission gate. From then on no /api request is admitted, GET /health/ready
+   answers 503 and GET /health still answers. After APP-10 (a critical
+   worker's terminal condition) the application is already :DRAINING and the
+   reporting thread closed the gate in the step that applied APP-10: the call
+   applies no APP-09 and records no APP-13 for itself, keeps the deadline that
+   APP-10 set when it was reported, and goes on with 2. The exit status is
+   then 1. The look at the state and the row are one step, so a terminal
+   condition reported at that moment is APP-10 before it or APP-18 after it,
+   never both APP-09 and APP-10. The event \"shutdown_started\" is then reported,
+   with the cause \"stop_request\" or \"worker_terminal\".
+2. Wait for the requests in flight (WAIT-FOR-ADMITTED-REQUESTS!, on the
+   application's clock) until none is left or until the lesser of the clock
+   now plus application.shutdown.request-drain-ms and the shutdown deadline.
+3. APP-11, whether or not they finished.
+4. The listener is stopped: its stop function is called, with an
+   OPERATION-CONTEXT of the shutdown deadline, once in the application's
+   life. An answer of NIL or an ERROR is the failure
+   (\"application\" . \"listener_stop_failed\"), APP-12 and the event
+   \"listener_stop_failed\"; the shutdown goes on, and the report is not
+   complete. No request is interrupted and no connection is closed.
+5. The cancellation flag is set (the :CANCELLED? function of every request
+   returns true from now on), and the wait for the requests goes on until
+   none is left or the shutdown deadline.
+6. For each service in the registry, in reverse order of construction:
    DRAIN-SERVICE! (SVC-09), then STOP-SERVICE! with an OPERATION-CONTEXT
    whose deadline is the shutdown deadline (SVC-11), then the release of its
    ledger with the same clock and deadline. A ledger emptied in time is
@@ -741,11 +1002,16 @@ Shutdown from :RUNNING:
    service is listed in the report's unreleased. A refusal is
    \"release_refused\" against the service; it is not an error of the
    release, and adds no SVC-14.
-4. APP-14 when every ledger is empty; APP-15 otherwise, or when the
-   shutdown deadline is found passed before a service's turn. That service
-   and every later one is still drained (SVC-09 or SVC-10), because a
-   drain does not wait and tells a service's workers of the shutdown; it
-   is not stopped and nothing of its is released: nothing is forced.
+7. APP-14 when every ledger is empty, every service had its turn, no request
+   is in flight and the listener stopped; APP-15 otherwise. A service whose
+   turn finds the shutdown deadline passed, and every later one, is still
+   drained (SVC-09 or SVC-10), because a drain does not wait and tells a
+   service's workers of the shutdown; it is not stopped and nothing of its is
+   released: nothing is forced. The report's unreleased then begins with
+   (\"application\" . KINDS), KINDS holding :REQUESTS when requests were still
+   in flight at that moment, and :LISTENER when the listener did not stop.
+   A request still in flight keeps its thread: it can finish afterwards, and
+   APPLICATION-IN-FLIGHT then counts it out.
 
 An ERROR from a drain is \"drain_failed\", from a stop \"stop_failed\", and a
 release error \"release_failed\". Each is one entry in the report, against
@@ -757,7 +1023,7 @@ APP-12, before its SVC-11. A drain error of a service in :CONSTRUCTED,
 applied, and it is recorded as SVC-14 once the service is :STOPPING.
 Nothing but ERROR is handled. APP-15 records, against the application,
 \"shutdown_deadline_exceeded\" when the deadline has passed and
-\"resources_still_held\" when a release was refused before it.
+\"resources_still_held\" when something was held before it.
 
 A terminal condition of a critical worker reported during the teardown is
 APP-18: the failure is recorded, the state does not change and the teardown
@@ -766,10 +1032,11 @@ goes on. After :STOPPED it is APP-19 and changes nothing.
 Teardown runs once. A second call, a call while another thread is tearing
 down or starting, or a call on a stopped application waits for that thread
 to finish and then finds nothing to do: the request is recorded as APP-13
-or APP-16 and no drain, stop or release is repeated. In :NEW, with
-START-APPLICATION! never called, it applies APP-08 and then APP-14: there
-is nothing to release. That also leaves the application :STOPPED, so a later
-START-APPLICATION! on it signals INVALID-LIFECYCLE-TRANSITION.
+or APP-16 and no drain, stop or release is repeated, and the listener's stop
+function is not called again. In :NEW, with START-APPLICATION! never called,
+it applies APP-08 and then APP-14: there is nothing to release. That also
+leaves the application :STOPPED, so a later START-APPLICATION! on it signals
+INVALID-LIFECYCLE-TRANSITION.
 
 What it does not do:
 
@@ -778,6 +1045,9 @@ What it does not do:
   START-APPLICATION! holds; the shutdown deadline is set only when the
   starting thread observes the request. REQUEST-STOP! is the call that
   never blocks behind a step.
+- It waits for requests in real time, in slices of at most 20 ms, reading the
+  application's clock after each, so it ends when that clock reaches a
+  deadline; with a clock that does not move it can wait for ever.
 - After a serious condition that is not an ERROR, or a non-local exit
   (THROW), left START-APPLICATION! or a teardown, the application stays in
   the state it was in. A later STOP-APPLICATION! cleans nothing up and may
@@ -790,9 +1060,12 @@ What it does not do:
       ((:running :draining)
        ;; :DRAINING under the lifecycle mutex is APP-10: every other
        ;; teardown holds the mutex until :STOPPED. APP-10 set the deadline.
-       (when (eq :running (application-runtime-state application))
-         (%set-shutdown-deadline! application))
-       (%begin-shutdown! application)
+       (let ((cause (%begin-shutdown! application)))
+         (%emit! application :info "shutdown_started" "cause"
+                 (ecase cause
+                   (:stop-request "stop_request")
+                   (:worker-terminal "worker_terminal"))))
+       (%drain-requests! application)
        (%finish! application (%teardown-services! application)))
       (:new
        (%apply-application! application :signal-or-stop)

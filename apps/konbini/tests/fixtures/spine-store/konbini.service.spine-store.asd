@@ -35,6 +35,7 @@ It is a test fixture and is never released."
                (:file "store-tests")
                (:file "failure-tests")
                (:file "isolation-tests")
+               (:file "route-tests")
                (:file "worker-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
