@@ -126,6 +126,21 @@ build-time dependencies included."
            (append (asdf:system-defsystem-depends-on system)
                    (asdf:system-depends-on system))))
 
+(defun system-definition-file (system)
+  "The truename of the file that defines SYSTEM, an ASDF system, or NIL when
+it has none. A secondary system that records no file of its own is defined
+by its primary system's file: the ASDF that SBCL bundles (3.3.1) records
+none for a system that a package-inferred system makes from a source file,
+such as ningle/main, where a later ASDF records the primary's."
+  (check-type system asdf:system)
+  (let* ((name (asdf:component-name system))
+         (primary (asdf:primary-system-name name))
+         (file (or (asdf:system-source-file system)
+                   (and (string/= primary name)
+                        (let ((owner (find-system-quietly primary)))
+                          (and owner (asdf:system-source-file owner)))))))
+    (and file (uiop:truenamize file))))
+
 (defun system-closure (names)
   "A RESOLVED-SYSTEM for each system in NAMES, a list of system names, and
 for every system they depend on, directly or not, each once. A system that
@@ -142,10 +157,7 @@ cannot be found is listed without a file."
                              :initial-value
                              (cons (make-resolved-system
                                     :name name
-                                    :file (and system
-                                               (asdf:system-source-file system)
-                                               (uiop:truenamize
-                                                (asdf:system-source-file system))))
+                                    :file (and system (system-definition-file system)))
                                    resolved))))))
       (nreverse (reduce (lambda (resolved name) (visit name resolved))
                         names :initial-value '())))))

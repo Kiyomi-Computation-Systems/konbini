@@ -190,6 +190,19 @@ ROOT, and what it printed to *ERROR-OUTPUT*, as two values."
     (is = 1 (length entries))
     (false (resolved-system-file (first entries)))))
 
+(define-test a-secondary-system-with-no-file-of-its-own-has-its-primary-s
+  ;; What SBCL's bundled ASDF gives for a system a package-inferred system
+  ;; makes, such as ningle/main: a system that records no source file.
+  (let ((part (make-instance 'asdf:system :name "konbini.lib.test-support/a-part-with-no-file"))
+        (orphan (make-instance 'asdf:system :name "konbini.lib.no-such-system/a-part")))
+    (false (asdf:system-source-file part))
+    (is equal (uiop:truenamize (asdf:system-source-file
+                                (asdf:find-system "konbini.lib.test-support")))
+        (system-definition-file part))
+    (false (system-definition-file orphan))
+    (is equal (system-definition-file (asdf:find-system "konbini.lib.test-support"))
+        (system-definition-file (asdf:find-system "konbini.lib.test-support/tests")))))
+
 (define-test the-running-image-is-sealed
   ;; The real thing: this system's own closure, against the real roots.
   (let* ((root (uiop:pathname-parent-directory-pathname

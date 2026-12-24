@@ -1109,6 +1109,21 @@ four that the first suite did not catch (FL-LIF-TABLE-02).
 | Source behavior references | Shown by runs and pinned in =libraries/http/tests/ningle-tests.lisp= and =table-tests.lisp=: handed a JSON or form body, Ningle (through Lack's request) reads all of it before it routes, for a path that does not exist too, and reads nothing when the environment holds no body; it takes the first registered route that matches; it answers =404= for a known path and another method; a literal route matches a path with one newline after it (cl-ppcre's =$=); a parameter matches no =?=; myway reads a parameter's name under the current readtable. |
 | Reviewer | One read-only review (Opus): an oracle of its own agreed over 1,142,838 lookups on 367 tables in four orders; 32 threads of 6,000 lookups; paths of a million characters in at most 0.027 s. It found the library wrong in three places, all corrected: ambiguity was refused for one method only, where the record ignores the method; a dot segment was handed to a handler as a parameter's value; a table composed under a readtable of another case made lookup signal. Not corrected, by measurement: Ningle compiles each route's pattern at every lookup, about 5.5 microseconds for each distinct template, so a path that is not found costs about 0.6 ms among 100 templates and 3.3 ms among 600. Not checked: the production policy, a long soak, any SBCL but 2.6.11. |
 
+** FL-BLD-03: the seal check passes in the container and fails in CI on a package-inferred dependency
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-24, Phase 2 work package 6, in CI on both architectures; corrected in the same pull request. |
+| Contract IDs | ADR 0002, the seal ("every dependency resolves inside the allowed roots"); ADR 0015, "Continuous integration" |
+| Claimed invariant | =make verify-sealed= gives one verdict in the Guix container and in CI. A system that a package-inferred system makes from a source file, such as =ningle/main=, is judged by the file that defines its primary system. |
+| Intentional defect | =system-definition-file= answering only the system's own recorded file. |
+| Negative fixture | A system object named as a secondary system of =konbini.lib.test-support= that records no source file. |
+| Expected failure | =a-secondary-system-with-no-file-of-its-own-has-its-primary-s= fails. |
+| Observed failure command and excerpt | CI, =make check=: "verify-sealed: ningle/main: not-found", and the same for =ningle/app=, =ningle/context= and =ningle/route=. In the container the same commit passed. The test against the stub: 1 of 4 assertions failed. |
+| Restored passing command | =scripts/guix-env make test-system SYSTEM=konbini.lib.test-support/tests=: 1050 passed; =make verify-sealed=: "37 project systems and 88 dependencies resolve inside the seal". |
+| Source behavior references | Guix's SBCL carries ASDF 3.3.7, which records the primary system's file for such a system; the SBCL that CI builds from source carries the ASDF of SBCL's own tree, which records none. =konbini.lib.http= is the first project system to depend on a package-inferred library. |
+| Reviewer | None beyond the foreman's runs. Not reproduced locally with SBCL's own ASDF: the test stands in for it, and CI is the check. The container and CI differ in their ASDF, which no gate compares. |
+
 * Model defects found after the freeze
 
 =.plans/spike-plan.org= froze the state models, the verification plan and the
