@@ -44,7 +44,9 @@
                       :initial-contents "abcd")
         (coerce "session" 'simple-base-string)
         (coerce '(#\日 #\本) 'string)
-        (let ((deep nil)) (dotimes (i 2000 deep) (setf deep (list deep))))
+        ;; Nested, and no deeper than the printer can print on every machine:
+        ;; at 2000 levels a report of this value exhausted the stack on arm64.
+        (let ((deep nil)) (dotimes (i 50 deep) (setf deep (list deep))))
         #'identity #p"x" (ctests-make)))
 
 (defmacro ctests-refuses-all-readers (value)
