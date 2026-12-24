@@ -3,8 +3,9 @@
 # 0005: the library must contain the WAL-reset fix), which needs no SBCL,
 # and the comparison of the loaded library with the pin, which loads SQLite
 # through the sealed SBCL. The SBCL check: the comparison of the version an
-# SBCL reports with the pin, on stub programs. Checks name themselves, and the exit status is
-# non-zero if any failed.
+# SBCL reports with the pin, on stub programs. The ASDF check: the
+# comparison of the version the sealed SBCL's ASDF reports with the pin.
+# Checks name themselves, and the exit status is non-zero if any failed.
 set -u
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -59,7 +60,7 @@ refuses 3..3
 # checks fail on the made-up versions given here, and that is not the point.
 pinned=$(sed -n 's/^SQLITE_VERSION *:= *//p' "$root/Makefile")
 pin_reports() {
-  out=$(SBCL_VERSION=none SQLITE_VERSION=$1 OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'sqlite')
+  out=$(SBCL_VERSION=none ASDF_VERSION=none SQLITE_VERSION=$1 OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'sqlite')
   case $out in
     *"$2"*) pass=$((pass + 1)); printf 'ok   pin %s: %s\n' "$1" "$2" ;;
     *) fail=$((fail + 1)); printf 'FAIL pin %s should report "%s", got: %s\n' "$1" "$2" "$out" >&2 ;;
@@ -77,7 +78,7 @@ trap 'rm -rf "$stubs"' EXIT
 trap 'exit 130' INT TERM
 sbcl_reports() {
   stub=$stubs/$1; shift
-  out=$(SBCL=$stub SBCL_VERSION=$sbcl_pinned SQLITE_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'sbcl-version')
+  out=$(SBCL=$stub SBCL_VERSION=$sbcl_pinned ASDF_VERSION=none SQLITE_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'sbcl-version')
   for want in "$@"; do
     case $out in
       *"$want"*) pass=$((pass + 1)); printf 'ok   sbcl stub %s: %s\n' "${stub##*/}" "$want" ;;
@@ -96,6 +97,20 @@ sbcl_reports other "doctor: FAILED sbcl-version: found 'SBCL 0.0.1', pinned 'SBC
 sbcl_reports longer "doctor: FAILED sbcl-version: found 'SBCL ${sbcl_pinned}0', pinned 'SBCL $sbcl_pinned'"
 sbcl_reports silent "doctor: FAILED sbcl-version: found 'no sbcl', pinned 'SBCL $sbcl_pinned'"
 sbcl_reports failing "doctor: FAILED sbcl-version: found 'no sbcl', pinned 'SBCL $sbcl_pinned'"
+
+# The ASDF pin (check 2). The sealed SBCL's own ASDF answers; the pin given
+# varies. Only the asdf-version line is looked at.
+asdf_pinned=$(sed -n 's/^ASDF_VERSION *:= *//p' "$root/Makefile")
+asdf_reports() {
+  out=$(SBCL_VERSION=none ASDF_VERSION=$1 SQLITE_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'asdf-version')
+  case $out in
+    *"$2"*) pass=$((pass + 1)); printf 'ok   asdf pin %s: %s\n' "$1" "$2" ;;
+    *) fail=$((fail + 1)); printf 'FAIL asdf pin %s should report "%s", got: %s\n' "$1" "$2" "$out" >&2 ;;
+  esac
+}
+asdf_reports "$asdf_pinned" "doctor: ok asdf-version ($asdf_pinned)"
+asdf_reports 9.9.9 "doctor: FAILED asdf-version: SBCL's ASDF is '$asdf_pinned', pinned '9.9.9'"
+asdf_reports "${asdf_pinned}0" "doctor: FAILED asdf-version: SBCL's ASDF is '$asdf_pinned', pinned '${asdf_pinned}0'"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

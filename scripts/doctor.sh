@@ -1,11 +1,11 @@
 #!/bin/sh
 # `make doctor`: verify the local tools before anything is built.
 #
-#   SBCL_VERSION=2.6.11 SQLITE_VERSION=3.53.1 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
+#   SBCL_VERSION=2.6.11 ASDF_VERSION=3.3.1 SQLITE_VERSION=3.53.1 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
 #   sh scripts/doctor.sh sqlite-version-ok VERSION    (exit 0 or 1; for tests)
 #
-# It checks that SBCL is the pinned version, that ocicl is the pinned
-# release, that SBCL can load SQLite and libargon2 by the names CFFI asks
+# It checks that SBCL is the pinned version, that the ASDF it loads is the
+# pinned version, that ocicl is the pinned release, that SBCL can load SQLite and libargon2 by the names CFFI asks
 # for, that SQLite is the pinned release and one ADR 0005 accepts, and that every library in
 # ocicl.csv has been restored. Every check runs; each failure names its
 # check and what to do, and the exit status is non-zero if any failed.
@@ -43,6 +43,7 @@ if [ "${1:-}" = sqlite-version-ok ]; then
 fi
 
 : "${SBCL_VERSION:?SBCL_VERSION unset: run through make doctor}"
+: "${ASDF_VERSION:?ASDF_VERSION unset: run through make doctor}"
 : "${SQLITE_VERSION:?SQLITE_VERSION unset: run through make doctor}"
 : "${OCICL_TAG:?OCICL_TAG unset: run through make doctor}"
 
@@ -74,7 +75,16 @@ else
   bad "sbcl-version: found '${got:-no sbcl}', pinned 'SBCL $SBCL_VERSION' (on a Guix host: scripts/guix-env make doctor)"
 fi
 
-# 2. ocicl is the pinned release.
+# 2. The ASDF the sealed SBCL loads is the pinned version: the one the SBCL
+# release carries, which CI and the image build get from its source.
+got=$(sealed --eval '(princ (asdf:asdf-version))')
+if [ "$got" = "$ASDF_VERSION" ]; then
+  ok "asdf-version ($got)"
+else
+  bad "asdf-version: SBCL's ASDF is '${got:-unknown}', pinned '$ASDF_VERSION' (manifest.scm must leave SBCL's own ASDF in place)"
+fi
+
+# 3. ocicl is the pinned release.
 if command -v ocicl >/dev/null 2>&1; then
   got=$(ocicl version </dev/null 2>/dev/null | sed -n 's/^ocicl version: *//p')
   if [ "$got" = "$OCICL_TAG" ]; then
@@ -86,7 +96,7 @@ else
   bad "ocicl-version: no ocicl on PATH (in the container: make ocicl)"
 fi
 
-# 3. SQLite loads by a name cl-sqlite asks CFFI for, and is the pinned
+# 4. SQLite loads by a name cl-sqlite asks CFFI for, and is the pinned
 # release, which must itself have the WAL-reset fix. The version comes from
 # the loaded library, not from the sqlite3 executable.
 if library=$(load_library libsqlite3.so.0 libsqlite3.so); then
@@ -104,7 +114,7 @@ else
   bad "sqlite: SBCL cannot load libsqlite3.so.0 or libsqlite3.so"
 fi
 
-# 4. libargon2 loads and has the two functions Koseki's binding wraps
+# 5. libargon2 loads and has the two functions Koseki's binding wraps
 # (ADR 0015).
 if library=$(load_library libargon2.so.1 libargon2.so); then
   found=$(DOCTOR_LIBRARY=$library sealed \
@@ -119,7 +129,7 @@ else
   bad "argon2: SBCL cannot load libargon2.so.1 or libargon2.so"
 fi
 
-# 5. Every library pinned in ocicl.csv has been restored into ocicl/.
+# 6. Every library pinned in ocicl.csv has been restored into ocicl/.
 if [ -f ocicl.csv ]; then
   missing=$(awk -F', *' 'NF >= 3 { print $3 }' ocicl.csv | while IFS= read -r asd; do
     [ -f "ocicl/$asd" ] || printf '%s\n' "$asd"

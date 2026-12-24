@@ -1124,6 +1124,21 @@ four that the first suite did not catch (FL-LIF-TABLE-02).
 | Source behavior references | Guix's SBCL carries ASDF 3.3.7, which records the primary system's file for such a system; the SBCL that CI builds from source carries the ASDF of SBCL's own tree, which records none. =konbini.lib.http= is the first project system to depend on a package-inferred library. |
 | Reviewer | None beyond the foreman's runs. Not reproduced locally with SBCL's own ASDF: the test stands in for it, and CI is the check. The container and CI differ in their ASDF, which no gate compares. |
 
+** FL-BLD-04: the container and CI ran different versions of ASDF, and no gate compared them
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-24, as the cause of FL-BLD-03; corrected on the same day in a package of its own, at the owner's word. |
+| Contract IDs | ADR 0015, one SBCL in the Guix container, in CI and in the image build; ADR 0002, =make doctor= |
+| Claimed invariant | The sealed SBCL loads the ASDF that the pinned SBCL release carries, 3.3.1, wherever a gate runs. The Makefile's =ASDF_VERSION= names it and =make doctor= fails on any other. |
+| Intentional defect | =scripts/doctor.sh= with no ASDF check. |
+| Negative fixture | The pin given as =9.9.9=, and as the true version with a digit added. |
+| Expected failure | =scripts/tests/doctor-test.sh=: the three =asdf pin= checks fail. |
+| Observed failure command and excerpt | =sh scripts/tests/doctor-test.sh= before the check existed: "31 passed, 3 failed", each of the three with nothing reported for =asdf-version=. With the check and Guix's ASDF still in the container, the container's ASDF answered 3.3.7 against the pin 3.3.1. |
+| Restored passing command | =scripts/guix-env make doctor=: "doctor: ok asdf-version (3.3.1)"; =sh scripts/tests/doctor-test.sh=: 34 passed. |
+| Source behavior references | Guix's =sbcl= recipe has a phase, =replace-asdf=, that copies Guix's own ASDF over =contrib/asdf/asdf.lisp=; =manifest.scm= now deletes that phase. SBCL 2.6.11's source carries ASDF 3.3.1 (the first line of that file). CI and the image build were not changed. |
+| Reviewer | None beyond the foreman's runs. With the container on 3.3.1, FL-BLD-03 was reproduced here for the first time: the seal fix taken out, =make verify-sealed= gave "verify-sealed: ningle/main: not-found" and the three others, as CI had; put back, "37 project systems and 88 dependencies resolve inside the seal". |
+
 * Model defects found after the freeze
 
 =.plans/spike-plan.org= froze the state models, the verification plan and the
