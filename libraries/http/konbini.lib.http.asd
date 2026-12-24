@@ -1,0 +1,34 @@
+(defsystem "konbini.lib.http"
+  :description "The public HTTP surface as pure values (ADR 0003, \"Public
+surface ownership\" and \"URI conventions\"): mount validation, the template
+grammar of provider routes, the route manifest read from plain data, and the
+composed, immutable route table with its lookup. It opens no socket, reads
+no body and keeps no state. Paths are matched by Ningle, which is never
+given a request's body."
+  :license "BSD-3-Clause"
+  :depends-on ("alexandria" "ningle" "lack-component" "konbini.lib.json")
+  :pathname "src/"
+  :serial t
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "paths")
+               (:file "manifest")
+               (:file "table"))
+  :in-order-to ((test-op (test-op "konbini.lib.http/tests"))))
+
+(defsystem "konbini.lib.http/tests"
+  :description "The tests of konbini.lib.http."
+  :license "BSD-3-Clause"
+  :depends-on ("konbini.lib.http" "konbini.lib.test-support" "parachute"
+               "alexandria" "ningle" "lack-component" "myway")
+  :pathname "tests/"
+  :serial t
+  :components ((:file "package")
+               (:file "paths-tests")
+               (:file "manifest-tests")
+               (:file "conditions-tests")
+               (:file "table-tests")
+               (:file "ningle-tests"))
+  :perform (test-op (operation component)
+             (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
+                               "KONBINI.LIB.HTTP.TESTS")))

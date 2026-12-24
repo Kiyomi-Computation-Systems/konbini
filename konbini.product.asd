@@ -19,6 +19,7 @@
                                   "konbini.lib.uuidv7/tests"
                                   "konbini.lib.json/tests"
                                   "konbini.lib.identity/tests"
+                                  "konbini.lib.http/tests"
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"
                                   "konbini.service.spine-echo/tests"))))
