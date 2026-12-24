@@ -1019,6 +1019,21 @@ four that the first suite did not catch (FL-LIF-TABLE-02).
 | Source behavior references | ADR 0002, "Dependency rules" and "Enforcement and verification"; ADR 0018, "Conformance suites". |
 | Reviewer | A read-only review on 2026-12-23, by runs. It showed a suite importing Alexandria, Serapeum and Trivia with no finding, because =konbini.lib.test-support= loads them; a suite under a service, the application or the product depending on its own primary; a system below a suite judged by no rule; and a result that depended on the order of two definitions of one name. Nine of its mutants passed every test. All are corrected, and each of the nine now fails a test. Left, in MD-LIF-54: a symbol used with its package prefix and no import, and the dependency forms the facts do not read. |
 
+** FL-UID-01: an identifier whose fixed bits come from the random source, or a second spelling accepted as canonical
+
+| Field | Value |
+|-------+-------|
+| Status | Observed on 2026-12-23, Phase 2 work package 3. |
+| Contract IDs | ADR 0003, "Resource identifiers" and "Request identifier"; ADR 0015, "Randomness and encoding" (the random bits of a UUIDv7 come from the source the caller read) |
+| Claimed invariant | =make-uuidv7= writes the 48-bit clock, version 7, variant 10 and exactly 74 of the 80 bits it is given, lowercase, and refuses a clock or octets out of range. =uuidv7?= accepts one spelling only: 36 characters, a hyphen at each of four places, lowercase ASCII hexadecimal digits elsewhere, version 7, variant 10; it never signals. =parse-uuidv7= refuses what the predicate refuses and gives back the clock and the octets. The report of the refusal quotes at most 40 characters and no control character. |
+| Intentional defect | 37, each alone. The maker: the variant bits are not masked (the plan's defect); the version nibble comes from the random bits; the variant is written 11; 8 random bits follow the version; the last octet is unused; the clock, the octets, their elements, a negative element or the first element is not checked; uppercase digits are written; the result is not a base string. The predicate: digits read with =digit-char-p=; uppercase, the character after 9, or =g= accepted; the version or the variant unchecked, or the variant's high bit only; the length unchecked or read from the storage; no hyphen required, a digit allowed in a hyphen's place, or one of the four places unchecked; a non-string signals. The parser: no refusal; simple strings only; the version nibble kept in the octets; the clock read one digit short; one shared vector returned. The report: the whole string, control characters kept, 41 characters, nothing quoted. |
+| Negative fixture | Literal strings and octet vectors in =libraries/uuidv7/tests/uuidv7-tests.lisp=, with ADR 0003's example identifier; generated clocks, octets and identifiers from the property harness. |
+| Expected failure | A test of the library fails. |
+| Observed failure command and excerpt | =scripts/guix-env make test-system SYSTEM=konbini.lib.uuidv7=. Against stubs: 33 assertions failed, the first =(make-uuidv7 0 (all-octets 255))= giving =""= where ="00000000-0000-7fff-bfff-ffffffffffff"= was expected. With the variant bits unmasked: 5 assertions failed in three tests, the all-ones case among them. Each of the other 36 failed at least one test and the command exited nonzero. The compiled files of the library were removed before every run: a first round without that reused a stale file and showed the plan's defect passing. |
+| Restored passing command | =scripts/guix-env make check=: "check: ALL GATES PASSED". |
+| Source behavior references | RFC 9562, version 7; ADR 0003; ADR 0015. |
+| Reviewer | A read-only review on 2026-12-23, by runs. No defect of the library. Ten of its mutants passed every test; each now fails one. It ran 200,000 random changes of a good identifier and found no false acceptance and no disagreement between the predicate and the parser. |
+
 * Model defects found after the freeze
 
 =.plans/spike-plan.org= froze the state models, the verification plan and the
