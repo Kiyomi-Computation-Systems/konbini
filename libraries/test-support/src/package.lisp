@@ -162,6 +162,7 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:seal-violations
    #:dependency-names
    #:system-closure
+   #:system-definition-file
    #:project-system-names
    #:verify-sealed-command!
    ;; The boundary checks
