@@ -75,3 +75,30 @@ a fresh list, in ascending STRING< order."
 list, each once, in ascending order of their names."
   (check-type condition composition-invalid)
   (copy-list (%composition-invalid-capabilities condition)))
+
+(define-condition catalog-invalid (http-surface-error)
+  ((reason :initarg :reason :initform :unspecified :reader catalog-invalid-reason)
+   (position :initarg :position :initform nil :reader catalog-invalid-position)
+   (code :initarg :code :initform nil :reader catalog-invalid-code))
+  (:report (lambda (condition stream)
+             (format stream "The problem catalog is refused (~(~A~))~@[ at entry ~D~]~@[; code ~A~]."
+                     (catalog-invalid-reason condition)
+                     (catalog-invalid-position condition)
+                     (catalog-invalid-code condition))))
+  (:documentation "A problem catalog's data is refused. REASON is one of the
+keywords READ-PROBLEM-CATALOG lists. POSITION is the zero-based index of the
+entry at fault, or NIL when the fault is not in one entry. CODE is the code
+at fault when it is a lowercase snake_case name (so that it is safe to
+print), and NIL otherwise. The report prints nothing else of the entry."))
+
+(define-condition problem-invalid (error)
+  ((reason :initarg :reason :initform :unspecified :reader problem-invalid-reason))
+  (:report (lambda (condition stream)
+             (format stream "The problem cannot be made (~(~A~))."
+                     (problem-invalid-reason condition))))
+  (:documentation "A Problem or a validation issue was asked for with an
+argument the records refuse. It is a fault of the calling code, not of a
+request: a caller that passes text taken from a request has checked it
+first. REASON is one of the keywords MAKE-PROBLEM, MAKE-VALIDATION-ISSUE and
+OUTCOME-PROBLEM list. The report prints the reason and nothing of the
+argument."))

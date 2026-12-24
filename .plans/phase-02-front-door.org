@@ -498,7 +498,8 @@ WP4's writer. WP9 and WP10 come last.
   application-made half), 24 and 25; ADR 0018, the outcome table.
 - *Watched failure:* the =500= body built from the condition's printed
   form.
-- *Decision at start:* 11.
+- *Decision at start:* 11. Decided by the owner on 2026-12-24 as
+  recommended, and built (MD-LIF-61; FL-HTP-02).
 - *From WP4:* =write-json= refuses a string that holds a NUL or a
   surrogate and never escapes one: a Problem's text taken from a request
   is cleaned or replaced before it is written. The report of a
@@ -535,6 +536,16 @@ WP4's writer. WP9 and WP10 come last.
   place is decided here. =policy-form= has no reader back from data to a
   policy: a manifest that declares authorization as plain data (decision
   8) needs one, and a =:subject= form cannot be static.
+
+- *From WP7:* =outcome-problem= gives the Problem of four of the five
+  shared outcomes; =:unchanged= has none and each operation gives it its
+  own status. =+required-problems+= lists only the codes the library
+  answers with today: a stage that answers =428=, =413=, =415= or =406=
+  itself adds its code there, so that a catalog without it fails at boot
+  and not at the first such request. =make-problem= and
+  =make-validation-issue= signal =problem-invalid= for a text with a NUL
+  or a surrogate: a name taken from a request is checked before it is put
+  in an issue.
 
 - *From WP6:* =find-route= takes a path that is decoded already and answers
   =:not-found= for a dot segment or a control character; ADR 0003 asks for
@@ -629,6 +640,16 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
   are merged.
 - *Decisions at start:* 13 and 16.
 - *Also:* CD-12, CD-13, CD-14 and CD-19.
+- *From WP7:* the application's catalog is plain data read by
+  =read-problem-catalog= before the listener starts. The library checks
+  the seven codes it answers with itself; a code the application answers
+  with (=malformed_request=, =service_unavailable= and the rest) is
+  checked by the application at boot, or a missing one is a =500= at the
+  first request. =unexpected-condition-problem= is the one place an
+  unhandled condition becomes a response. A decoded query parameter name
+  that holds a NUL cannot be named in a validation issue: the =400= for a
+  NUL in the request target comes first. A =type-error= from these makers
+  prints its argument: it is not logged as text.
 - *From WP4:* =parse-json= takes octets, never a string. The byte limit
   bounds its time (about a second for 8 MiB) and not the memory it needs
   as a small multiple: a review measured 260 to 290 MB of heap in use
@@ -1034,3 +1055,4 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-24 | WP4, with a read-only review | =konbini.lib.json=: the value model, the parser on Jzon's streaming interface, the writer, the name predicate and the timestamps; the production build's compilation of Jzon | Built from failing tests against stubs by two builders, corrected by one fixer and the foreman. Decision 6 as recommended. Building and review found seven defects of Jzon by runs: escaped surrogate pairs joined wrongly; time in proportion to an exponent's value (=1e9999999=: 112 s); quadratic time in a run of digits (300,000 digits: 6.4 s); digits of other scripts accepted in an escape; a pool of names that colliding names fill (50,000 names: 71 s); numbers of more than 19 digits rounded to a neighbour; and, compiled at speed 3 by SBCL 2.6.4, every decimal read wrongly (=0.1= as =0.0625=). The owner kept Jzon: the library screens the text before Jzon reads it, the production build compiles Jzon at speed 2, and =make test-production= runs the JSON tests (MD-LIF-56, MD-LIF-57; FL-JSN-01, FL-JSN-02). The review planted 84 mutants; six survived and three were caught only by a hang; each now fails a named test | Whether arm64 has the miscompile: the gate shows it in CI. The rounding of long numbers, left. For WP7, WP12, WP15, WP16 and WP17: the notes "From WP4". For the stage's interface review: =:false= reads as true in Lisp; =-0= and =1.0= are doubles; there is no walker and no comparison of two values |
 | 2026-12-24 | WP2a, without a review | The pin of SBCL moved from 2.6.4 to 2.6.11: a package definition in =manifest.scm=, the checksum CI and the image build read, the Jzon exception removed, =make check= made to start with the doctor | Built by the foreman. Every gate passes on 2.6.11, the tail-call and declared-return-type tests included, and the probes of spike 1 give the same verdicts on both architectures (52 on x86-64, 51 on arm64). A gate was found to pass on the wrong compiler after Guix served a cached profile, and a first report that it had passed on 2.6.11 was withdrawn (FL-BLD-02; MD-LIF-58) | The release notes of 2.6.5 to 2.6.9 are unread. Guix is looked at from time to time for a packaged 2.6.11 |
 | 2026-12-24 | WP6, with a read-only review | =konbini.lib.http=: mounts, route templates, the route manifest, composition and the lookup through Ningle; the pinned facts about Ningle | Built from failing tests against stubs by three builders, corrected by one fixer and the foreman. Decisions 7, 8 and 9 as recommended. The review's own oracle agreed with the library over 1.1 million lookups, and it found three wrong behaviours, one of them the foreman's specification (ambiguity refused for one method only), and seven planted defects of fifteen that no test caught; all corrected (FL-HTP-01). 2199 assertions | The foreman's choices where the record is silent (MD-LIF-60), approved by the owner on 2026-12-24; the cost of a lookup, not acted on; the mount keys, at WP11 |
+| 2026-12-24 | WP7, with a read-only review | =konbini.lib.http=: the catalog check, the Problem value and its JSON, validation issues in a stated order, the generic =500= and the shared outcome names | Built from a failing test against stubs by one builder, reviewed read-only, corrected by the foreman. Decision 11 as recommended (MD-LIF-61). The review found no disagreement with the records; seven of its 17 planted defects survived and one was caught only by a hang, and each now fails a named test (FL-HTP-02). The four values print no text of a request | For WP8 and WP12: the notes "From WP7". Issues sort by code point, so =/items/10= comes before =/items/2=; the record asks only for a stated order |

@@ -106,3 +106,50 @@
       (princ-to-string (make-condition 'composition-invalid
                                        :reason :duplicate-route
                                        :operations '("a.b" "a.c")))))
+
+(define-test conditions-catalog-invalid-prints
+  (is string= "The problem catalog is refused (not-a-list)."
+      (conditions-text 'catalog-invalid :reason :not-a-list))
+  (is string= "The problem catalog is refused (entry-malformed) at entry 3."
+      (conditions-text 'catalog-invalid :reason :entry-malformed :position 3))
+  (is string= "The problem catalog is refused (missing-required); code unauthorized."
+      (conditions-text 'catalog-invalid :reason :missing-required :code "unauthorized"))
+  (is string= "The problem catalog is refused (bad-title) at entry 0; code conflict."
+      (conditions-text 'catalog-invalid :reason :bad-title :position 0 :code "conflict"))
+  (is string= "The problem catalog is refused (unspecified)."
+      (conditions-text 'catalog-invalid)))
+
+(define-test conditions-problem-invalid-prints
+  (is string= "The problem cannot be made (unknown-code)."
+      (conditions-text 'problem-invalid :reason :unknown-code))
+  (is string= "The problem cannot be made (unspecified)."
+      (conditions-text 'problem-invalid)))
+
+(define-test conditions-the-problem-conditions-never-print-a-refused-text
+  (let ((entry (list :type "urn:kcs:konbini:problem:hush-secret" :code "Hush_secret"
+                     :status 422 :title "hush-secret" :detail "hush-secret")))
+    (flet ((entry-text (entry)
+             (handler-case (progn (read-problem-catalog (list entry)) :no-error)
+               (catalog-invalid (condition) (princ-to-string condition)))))
+      (dolist (bad (list entry
+                         (list :type "hush-secret" :code "conflict" :status 422
+                               :title "hush-secret" :detail "hush-secret")
+                         (list :type "urn:kcs:konbini:problem:conflict" :code "conflict"
+                               :status 99 :title "hush-secret" :detail "hush-secret")
+                         (list :type "urn:kcs:konbini:problem:conflict" :code "conflict"
+                               :status 422 :title "" :detail "hush-secret")
+                         (list :type "urn:kcs:konbini:problem:conflict" :code "conflict"
+                               :status 422 :title "hush-secret"
+                               :detail (format nil "hush-secret~A" (code-char 0)))
+                         (list :hush-secret "hush-secret")))
+        (let ((text (entry-text bad)))
+          (true (stringp text))
+          (false (search "secret" text :test #'char-equal)))))
+    (let ((text (handler-case (make-problem (problems-catalog) "conflict" "hush-secret")
+                  (problem-invalid (condition) (princ-to-string condition)))))
+      (true (stringp text))
+      (false (search "secret" text :test #'char-equal)))
+    (let ((text (handler-case (make-validation-issue :body "c" "d" :pointer "hush-secret")
+                  (problem-invalid (condition) (princ-to-string condition)))))
+      (true (stringp text))
+      (false (search "secret" text :test #'char-equal)))))

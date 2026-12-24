@@ -2,25 +2,30 @@
   :description "The public HTTP surface as pure values (ADR 0003, \"Public
 surface ownership\" and \"URI conventions\"): mount validation, the template
 grammar of provider routes, the route manifest read from plain data, and the
-composed, immutable route table with its lookup. It opens no socket, reads
-no body and keeps no state. Paths are matched by Ningle, which is never
+composed, immutable route table with its lookup; and Problem Details
+(\"Error representation\"): the catalog check, the Problem value and the
+shared outcome names of ADR 0018. It opens no socket, reads no body and
+keeps no state. Paths are matched by Ningle, which is never
 given a request's body."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "ningle" "lack-component" "konbini.lib.json")
+  :depends-on ("alexandria" "ningle" "lack-component" "konbini.lib.json"
+               "konbini.lib.uuidv7")
   :pathname "src/"
   :serial t
   :components ((:file "package")
                (:file "conditions")
                (:file "paths")
                (:file "manifest")
-               (:file "table"))
+               (:file "table")
+               (:file "problems"))
   :in-order-to ((test-op (test-op "konbini.lib.http/tests"))))
 
 (defsystem "konbini.lib.http/tests"
   :description "The tests of konbini.lib.http."
   :license "BSD-3-Clause"
   :depends-on ("konbini.lib.http" "konbini.lib.test-support" "parachute"
-               "alexandria" "ningle" "lack-component" "myway")
+               "alexandria" "ningle" "lack-component" "myway"
+               "konbini.lib.json")
   :pathname "tests/"
   :serial t
   :components ((:file "package")
@@ -28,7 +33,8 @@ given a request's body."
                (:file "manifest-tests")
                (:file "conditions-tests")
                (:file "table-tests")
-               (:file "ningle-tests"))
+               (:file "ningle-tests")
+               (:file "problems-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.HTTP.TESTS")))
