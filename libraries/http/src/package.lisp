@@ -1,7 +1,9 @@
 (defpackage #:konbini.lib.http
   (:documentation "The public HTTP surface as pure values: mounts, provider
 route templates, route manifests and the composed route table (ADR 0003;
-the descriptor fields of ADR 0008).
+the descriptor fields of ADR 0008); and Problem Details: the catalog check,
+the Problem value and its JSON, validation issues, and the shared outcome
+names of ADR 0018.
 
 Nothing here opens a socket, reads a request body, reads the clock or the
 environment, or keeps state. Every value made here is immutable: its lists
@@ -12,7 +14,10 @@ The manifest's data form is provisional until Phase 4 (decision 8 of the
 Phase 2 plan): a provider writes plain data and needs no symbol of this
 package to do it.")
   (:use #:common-lisp)
-  (:import-from #:konbini.lib.json #:snake-case-name?)
+  (:import-from #:konbini.lib.json
+                #:snake-case-name? #:json-value? #:json-object-from-alist
+                #:json-array-from-list)
+  (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
   (:export
    ;; conditions
    #:http-surface-error
@@ -22,6 +27,9 @@ package to do it.")
    #:manifest-invalid #:manifest-invalid-reason #:manifest-invalid-position
    #:composition-invalid #:composition-invalid-reason
    #:composition-invalid-operations #:composition-invalid-capabilities
+   #:catalog-invalid #:catalog-invalid-reason #:catalog-invalid-position
+   #:catalog-invalid-code
+   #:problem-invalid #:problem-invalid-reason
    ;; paths
    #:+api-version-root+
    #:mount-fault
@@ -41,4 +49,23 @@ package to do it.")
    #:route-table #:route-table? #:compose-route-table #:route-table-routes
    #:route #:route? #:route-method #:route-path-template #:route-capability
    #:route-operation
-   #:find-route))
+   #:find-route
+   ;; problems
+   #:+problem-type-prefix+ #:+request-instance-prefix+ #:+problem-media-type+
+   #:+required-problems+
+   #:problem-catalog #:problem-catalog? #:read-problem-catalog
+   #:catalog-entries #:find-catalog-entry
+   #:catalog-entry #:catalog-entry? #:entry-type #:entry-code #:entry-status
+   #:entry-title #:entry-detail
+   #:+issue-locations+
+   #:validation-issue #:validation-issue? #:make-validation-issue
+   #:issue-location #:issue-code #:issue-detail #:issue-pointer
+   #:issue-parameter
+   #:problem #:problem? #:make-problem
+   #:problem-type #:problem-title #:problem-status #:problem-detail
+   #:problem-instance #:problem-code #:problem-request-id #:problem-issues
+   #:problem-json
+   #:unexpected-condition-problem
+   ;; outcomes
+   #:+shared-outcomes+ #:outcome-problem-code #:outcome-problem
+   #:route-answer-problem-code))
