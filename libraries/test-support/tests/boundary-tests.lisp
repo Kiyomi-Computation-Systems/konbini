@@ -775,6 +775,175 @@ details."
                                :packages (list (pkg "KONBINI.LIB.HTTP.TESTS"
                                                     :uses '("ALEXANDRIA")))))))
 
+;;; A /fixture system: values for tests, in no build profile.
+
+(defun fixture-findings-of (&rest facts)
+  "The :FIXTURE-USED-OUTSIDE-TESTS findings of FACTS, as (RULE SUBJECT)
+lists. Each fact is a list of a system name and its dependencies."
+  (remove-if-not
+   (lambda (finding) (eq (first finding) :fixture-used-outside-tests))
+   (findings-of
+    (dependency-findings
+     (mapcar (lambda (entry)
+               (fact (first entry) "/repo/x/x.asd" :depends-on (rest entry)))
+             facts)))))
+
+(define-test only-a-tests-system-depends-on-a-fixture-system
+  ;; Product code that named a fixture system would carry it into a
+  ;; released image.
+  (is equal '((:fixture-used-outside-tests "konbini.service.akaibu")
+              (:fixture-used-outside-tests "konbini.service.akaibu/http")
+              (:fixture-used-outside-tests "konbini.lib.http")
+              (:fixture-used-outside-tests "konbini.app")
+              (:fixture-used-outside-tests "konbini.app/full")
+              (:fixture-used-outside-tests "konbini.lib.identity")
+              (:fixture-used-outside-tests "konbini.lib.http/conformance")
+              (:fixture-used-outside-tests "konbini.service.akaibu/tests-extra")
+              (:fixture-used-outside-tests "konbini.service.akaibu/tests/extra"))
+      (fixture-findings-of
+       '("konbini.service.akaibu" "konbini.lib.identity/fixture")
+       '("konbini.service.akaibu/http" "konbini.lib.identity/fixture")
+       '("konbini.lib.http" "konbini.lib.identity/fixture")
+       '("konbini.app" "konbini.lib.identity/fixture")
+       '("konbini.app/full" "konbini.lib.identity/fixture")
+       '("konbini.lib.identity" "konbini.lib.identity/fixture")
+       '("konbini.lib.http/conformance" "konbini.lib.identity/fixture")
+       '("konbini.service.akaibu/tests-extra" "konbini.lib.identity/fixture")
+       '("konbini.service.akaibu/tests/extra" "konbini.lib.identity/fixture")))
+  (is equal '()
+      (fixture-findings-of
+       '("konbini.service.akaibu/tests" "konbini.lib.identity/fixture")
+       '("konbini.app/tests" "konbini.lib.identity/fixture")
+       '("konbini.lib.identity/tests" "konbini.lib.identity/fixture")
+       '("konbini.lib.http/tests" "konbini.lib.identity/fixture")
+       ;; The fixture system itself depends on its library.
+       '("konbini.lib.identity/fixture" "konbini.lib.identity")
+       ;; A name that only resembles the facet is another system.
+       '("konbini.service.akaibu" "konbini.lib.identity/fixtures")
+       '("konbini.service.akaibu" "konbini.lib.fixture")))
+  (let ((finding (first (dependency-findings
+                         (list (fact "konbini.app" "/repo/x/x.asd"
+                                     :depends-on '("konbini.lib.identity/fixture")))))))
+    (is eq :fixture-used-outside-tests (boundary-finding-rule finding))
+    (is equal "depends on konbini.lib.identity/fixture" (boundary-finding-detail finding))))
+
+;;; The request-context constructors (ADR 0004, "Decision" and "Identity
+;;; configuration and trust boundaries").
+
+(defun identity-import-findings (system package &key uses imports)
+  "The rules of the identity findings when SYSTEM's PACKAGE uses USES and
+imports from IMPORTS."
+  (mapcar #'boundary-finding-rule
+          (remove-if-not (lambda (finding)
+                           (member (boundary-finding-rule finding)
+                                   '(:identity-constructor-import :identity-fixture-import)))
+                         (load-findings
+                          (observation system
+                                       :packages (list (pkg package :uses uses
+                                                                    :imports imports)))))))
+
+(define-test only-koseki-and-the-identity-library-reach-the-context-constructor
+  ;; A check that read the used packages only would let a provider import
+  ;; the constructor, which is how a package normally takes one symbol.
+  (is equal '(:identity-constructor-import)
+      (identity-import-findings "konbini.service.akaibu" "KONBINI.SERVICE.AKAIBU"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  (is equal '(:identity-constructor-import)
+      (identity-import-findings "konbini.service.akaibu" "KONBINI.SERVICE.AKAIBU"
+                                :uses '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  ;; Once for a package that does both.
+  (is equal '(:identity-constructor-import)
+      (identity-import-findings "konbini.service.akaibu/http" "KONBINI.SERVICE.AKAIBU.HTTP"
+                                :uses '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  ;; The application, another library, and a test system that is not
+  ;; Koseki's are refused too: a test takes the fixture constructor.
+  (is equal '(:identity-constructor-import)
+      (identity-import-findings "konbini.app" "KONBINI.APP"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  (is equal '(:identity-constructor-import)
+      (identity-import-findings "konbini.lib.http" "KONBINI.LIB.HTTP"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  (is equal '(:identity-constructor-import)
+      (identity-import-findings "konbini.service.akaibu/tests" "KONBINI.SERVICE.AKAIBU.TESTS"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  ;; A service whose name only starts like Koseki's is another service.
+  (is equal '(:identity-constructor-import)
+      (identity-import-findings "konbini.service.koseki-2" "KONBINI.SERVICE.KOSEKI-2"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  (is equal '()
+      (identity-import-findings "konbini.service.koseki" "KONBINI.SERVICE.KOSEKI"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  (is equal '()
+      (identity-import-findings "konbini.service.koseki/http" "KONBINI.SERVICE.KOSEKI.HTTP"
+                                :uses '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  (is equal '()
+      (identity-import-findings "konbini.lib.identity/tests" "KONBINI.LIB.IDENTITY.TESTS"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  ;; The package of the type and the policies is anyone's to use.
+  (is equal '()
+      (identity-import-findings "konbini.service.akaibu" "KONBINI.SERVICE.AKAIBU"
+                                :uses '("KONBINI.LIB.IDENTITY")
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTORS")))
+  (let ((finding (find :identity-constructor-import
+                       (load-findings
+                        (observation "konbini.service.akaibu"
+                                     :packages (list (pkg "KONBINI.SERVICE.AKAIBU"
+                                                          :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))))
+                       :key #'boundary-finding-rule)))
+    (is equal "konbini.service.akaibu" (boundary-finding-subject finding))
+    (is equal "package KONBINI.SERVICE.AKAIBU uses or imports from KONBINI.LIB.IDENTITY.CONSTRUCTOR"
+        (boundary-finding-detail finding))))
+
+(define-test only-test-systems-reach-the-fixture-context-constructor
+  (is equal '(:identity-fixture-import)
+      (identity-import-findings "konbini.service.akaibu" "KONBINI.SERVICE.AKAIBU"
+                                :imports '("KONBINI.LIB.IDENTITY.FIXTURE")))
+  (is equal '(:identity-fixture-import)
+      (identity-import-findings "konbini.service.akaibu/http" "KONBINI.SERVICE.AKAIBU.HTTP"
+                                :uses '("KONBINI.LIB.IDENTITY.FIXTURE")))
+  (is equal '(:identity-fixture-import)
+      (identity-import-findings "konbini.app" "KONBINI.APP"
+                                :imports '("KONBINI.LIB.IDENTITY.FIXTURE")))
+  ;; Koseki's product code makes real contexts, not fixture ones.
+  (is equal '(:identity-fixture-import)
+      (identity-import-findings "konbini.service.koseki" "KONBINI.SERVICE.KOSEKI"
+                                :imports '("KONBINI.LIB.IDENTITY.FIXTURE")))
+  ;; A system beside or below /tests is not the /tests system.
+  (is equal '(:identity-fixture-import)
+      (identity-import-findings "konbini.service.akaibu/tests-extra"
+                                "KONBINI.SERVICE.AKAIBU.TESTS-EXTRA"
+                                :imports '("KONBINI.LIB.IDENTITY.FIXTURE")))
+  (is equal '(:identity-fixture-import)
+      (identity-import-findings "konbini.service.akaibu/tests/extra"
+                                "KONBINI.SERVICE.AKAIBU.TESTS.EXTRA"
+                                :imports '("KONBINI.LIB.IDENTITY.FIXTURE")))
+  ;; A library whose name only starts like the identity library's is
+  ;; another library.
+  (is equal '(:identity-constructor-import :identity-fixture-import)
+      (identity-import-findings "konbini.lib.identity-extra" "KONBINI.LIB.IDENTITY-EXTRA"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR"
+                                           "KONBINI.LIB.IDENTITY.FIXTURE")))
+  ;; The fixture system takes the constructor.
+  (is equal '()
+      (identity-import-findings "konbini.lib.identity/fixture" "KONBINI.LIB.IDENTITY.FIXTURE"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
+  (is equal '()
+      (identity-import-findings "konbini.service.akaibu/tests" "KONBINI.SERVICE.AKAIBU.TESTS"
+                                :imports '("KONBINI.LIB.IDENTITY.FIXTURE")))
+  (is equal '()
+      (identity-import-findings "konbini.app/tests" "KONBINI.APP.TESTS"
+                                :uses '("KONBINI.LIB.IDENTITY.FIXTURE")))
+  (is equal '()
+      (identity-import-findings "konbini.lib.identity" "KONBINI.LIB.IDENTITY.FIXTURE"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR"
+                                           "KONBINI.LIB.IDENTITY.FIXTURE")))
+  ;; Both at once are two findings.
+  (is equal '(:identity-constructor-import :identity-fixture-import)
+      (identity-import-findings "konbini.service.akaibu" "KONBINI.SERVICE.AKAIBU"
+                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR"
+                                           "KONBINI.LIB.IDENTITY.FIXTURE"))))
+
 (define-test a-package-may-not-export-symbols-of-another-project-owner
   (flet ((findings (system package &rest exports)
            (load-rules (observation system :packages (list (pkg package :exports exports))))))

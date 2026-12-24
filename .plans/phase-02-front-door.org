@@ -258,7 +258,7 @@ the tree unless marked. An item the closing package fixed is not listed.
 | CD-13 | Hunchentoot's own headers, pages and chunking; the empty 503 | WP12, WP14 |
 | CD-14 | Hunchentoot and Clack can print text that is not JSON on standard error | WP12 |
 | CD-15 | Routes are matched exactly under =/api/<service name>= | WP6, WP11 |
-| CD-16 | Where the wire refuses a NUL and a lone surrogate, which the store refuses | WP4, decision 6 |
+| CD-16 | Where the wire refuses a NUL and a lone surrogate, which the store refuses | Done in WP4: the parser refuses both (decision 6; MD-LIF-56; FL-JSN-01) |
 | CD-17 | MD-LIF-24: =If-Match= in "the effective request", a malformed =Idempotency-Key=, and the place of the fence | WP8, decision 10 |
 | CD-18 | MD-LIF-20 and 21: what the request-stage suite cannot see | WP9: stated in the suite |
 | CD-19 | =application.listener.address= accepts =::=, which does not bind | WP12 |
@@ -388,7 +388,19 @@ WP4's writer. WP9 and WP10 come last.
 - *Watched failure:* parsing with =jzon:parse=, which keeps the last of two
   equal members. A second: a list-based writer that prints the empty array
   as =null=.
-- *Decision at start:* 6.
+- *Decision at start:* 6. Decided by the owner on 2026-12-24 (MD-LIF-56):
+  both are refused in the parser; nesting deeper than 64 is refused; and,
+  after the review showed the body's byte limit does not bound the
+  processor time of a number, a number of more than 100 digits or with an
+  exponent of more than five digits is refused. Members, strings and
+  arrays have no limit of their own.
+- *Built on Jzon, with what it needed around it:* its streaming parser
+  reads the structure and the numbers. The library decodes UTF-8 itself,
+  joins escaped surrogate pairs itself (Jzon joins them wrongly), refuses
+  the digits of other scripts Jzon accepts in an escape, refuses long
+  numbers before Jzon reads them, and switches off its pool of member
+  names. Jzon is compiled at speed 2 in the production build (FL-JSN-02;
+  MD-LIF-57).
 
 *** WP5. =konbini.lib.identity=
 
@@ -397,7 +409,8 @@ WP4's writer. WP9 and WP10 come last.
 - *Builds:* the immutable request-context value (subject, principal kind,
   permissions, request identifier), its readers, the policy combinators,
   the constructor in a package of its own, and a fixture constructor for
-  tests.
+  tests, in a system of its own that no build profile includes
+  (=konbini.lib.identity/fixture=; MD-LIF-55).
 - *Contract:* ADR 0004, "Decision": the context's four members and that
   only Koseki constructs one; the library half of ADR 0004 AC 9.
 - *Watched failure:* =every= over the empty permission set passes. A
@@ -442,6 +455,12 @@ WP4's writer. WP9 and WP10 come last.
 - *Watched failure:* the =500= body built from the condition's printed
   form.
 - *Decision at start:* 11.
+- *From WP4:* =write-json= refuses a string that holds a NUL or a
+  surrogate and never escapes one: a Problem's text taken from a request
+  is cleaned or replaced before it is written. The report of a
+  =type-error= from a =check-type= prints its argument, so no response
+  body and no log line is made from a condition's printed form. False is
+  =:false=, which Lisp reads as true: compare it, never test it.
 
 *** WP8. =konbini.lib.http=: the request-stage function
 
@@ -458,6 +477,15 @@ WP4's writer. WP9 and WP10 come last.
 - *Decisions at start:* 8 and 10.
 - *Note:* the interface is provisional. Koseki may change it in Phase 3 and
   it is fixed against Akaibu in Phase 4 (ADR 0018, "Order of work").
+- *From WP5:* an identifier taken from the request, a path segment for
+  one, is checked with =uuidv7?= and refused to the client before
+  =requires-subject= sees it: the policy maker signals a type error whose
+  report prints the whole string. An operation declared unauthenticated
+  has no request context, and =allows?= refuses =nil=: such an operation
+  is kept from stage 1, and what its handler receives in the context's
+  place is decided here. =policy-form= has no reader back from data to a
+  policy: a manifest that declares authorization as plain data (decision
+  8) needs one, and a =:subject= form cannot be static.
 
 *** WP9. The first =/conformance= system
 
@@ -473,6 +501,10 @@ WP4's writer. WP9 and WP10 come last.
 - *Watched failure:* the broken adapter above. A second, inside the suite:
   it no longer reads "has =If-Match=" from the declaration.
 - *Decision at start:* 14, for the protocol.
+- *From WP5:* a suite may use no package of =konbini.lib.identity= and may
+  not depend on its fixture system (WP2's rules, and the fixture rule).
+  An adapter that must yield a request context gets it from a builder the
+  consuming =/tests= system supplies.
 - *Limit:* no service runs the group in this phase. The group is held by
   its own failing adapters.
 
@@ -535,6 +567,11 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
   are merged.
 - *Decisions at start:* 13 and 16.
 - *Also:* CD-12, CD-13, CD-14 and CD-19.
+- *From WP4:* =parse-json= takes octets, never a string. The byte limit
+  bounds its time (about a second for 8 MiB) and not the memory it needs
+  as a small multiple: a review measured 260 to 290 MB of heap in use
+  while reading an 8 MiB body, against a heap of 1 GiB. The default limit
+  and the number of requests read at once are chosen with that figure.
 - *From WP3:* ADR 0015 AC 13, the UUIDv7 half, is shown here: two starts
   of the built executable give request identifiers with different random
   bits. Compare the second value of =parse-uuidv7=, not the strings, which
@@ -579,6 +616,9 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Decisions at start:* 10, 15.
 - *Also:* CD-21: the "not counted" assertions, the reserve of one thread,
   and the timing tests run under load.
+- *From WP5:* the fixture authenticator makes its contexts with
+  =fixture-request-context=, which only a =/tests= system may reach and
+  which gives an API-token principal unless a session is asked for.
 
 *** WP15. Pagination, conditional requests and creation
 
@@ -595,6 +635,10 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Watched failure:* the subject left out of the cursor's authentication
   input. A second: =Location= built from the =Host= header.
 - *Decision at start:* 15.
+- *From WP4:* a number with a fraction or an exponent is a double, =-0=
+  and =1.0= included, and one of more than 19 significant digits may be
+  rounded to a neighbouring double. A cursor or an entity tag holds
+  integers and strings, never a double.
 
 ** Stage C: OpenAPI
 
@@ -609,6 +653,9 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Watched failure:* the path check strips a trailing slash where it must
   refuse it.
 - *Decision at start:* 17.
+- *From WP4:* =write-json= keeps the order it is given and writes doubles
+  as Jzon does (=1.0e21=, =1.0=); it is not the canonical form of RFC 8785
+  that decision 21 names for the digest.
 
 *** WP17. The schema evaluator
 
@@ -626,6 +673,9 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
   "structurally valid" half of AC 6.
 - *Watched failure:* the check does not follow a reference.
 - *Decision at start:* 18.
+- *From WP4:* the parser reads =1.0= as a double and JSON Schema counts it
+  an integer, while ADR 0003 has an integer field refuse fractional input.
+  What an integer field does with =1.0= and =-0= is decided here.
 - *Note:* with no library this is the largest single piece of the stage.
   ADR 0008's cost list does not name it.
 
@@ -704,6 +754,10 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Watched failure:* the check matches an =/http= system by its primary's
   name only.
 - *Also:* CD-01, CD-02 and CD-05.
+- *From WP5:* no dependency rule stops a product system from depending on
+  another owner's =/tests= system, which could wrap a fixture; the closure
+  walk refuses a profile whose closure holds a =/tests= or =/fixture=
+  system.
 
 *** WP23. Close
 
@@ -756,8 +810,9 @@ Phase 2 cannot meet with fakes is in "Out of scope", not here.
 - [ ] ADR 0007 AC 43: the =503= Problem, and the gate before the
   authenticator (WP14).
 - [ ] ADR 0015: a body over the limit is refused while streaming (WP14).
-- [ ] ADR 0004: the request-context value and its constructor boundary
-  (WP5).
+- [X] ADR 0004: the request-context value and its constructor boundary
+  (WP5; FL-IDN-01). The library half of AC 9 only: each capability's
+  operations are Phases 3 to 6.
 
 ** Wire conventions (ADR 0003)
 
@@ -854,7 +909,7 @@ text changes only on the owner's word (AGENTS.md).
 
 | # | Package | Decision | Recommendation |
 |---+---------+----------+----------------|
-| 6 | WP4 | Where the wire refuses a NUL or a lone surrogate in a string; the parser's safety limits, which ADR 0003 requires for nesting, members, strings and arrays without giving values | Refuse both in the parser; limits fixed in code (depth 64; the others proposed at the start), not keys |
+| 6 | WP4 | Where the wire refuses a NUL or a lone surrogate in a string; the parser's safety limits, which ADR 0003 requires for nesting, members, strings and arrays without giving values | Refuse both in the parser; limits fixed in code (depth 64; the others proposed at the start), not keys . Decided by the owner, 2026-12-24: both refused in the parser; depth 64; a number of at most 100 digits and an exponent of at most five; no other limit (MD-LIF-56) |
 | 7 | WP6, WP11 | ADR 0003 already says a provider's manifest comes before its handlers, with a handler factory for each operation; Phase 1's provider does not do this. Open: ADR 0008's descriptor includes the handler, and the comparison would run at step 2, before handlers exist | The manifest is read at step 2 and the factories are called at step 6; the comparison uses the manifest's facts, by a ledger row |
 | 8 | WP6, WP8 | ADR 0018 fixes one function for stages A to 6 and what an adapter declares. Open: the data form of the manifest, which every later service writes | Plain data validated by the library, so a provider needs no symbol of it; marked provisional until Phase 4 |
 | 9 | WP6, WP11 | How Ningle is used, and the mount keys. Ningle's matcher takes the first route registered; registering the validated table in a computed order meets ADR 0003's literal-first rule. The open point is its request layer, which by its source reads the body before routing. No record declares a mount key | Test first, then choose: Ningle whole, with Konbini's checks in front and the body withheld from it, if the test shows no early read can happen; otherwise Ningle's matcher (myway) called directly, which AGENTS.md would then name. Keys =application.capability.<capability>.mount=, by an amendment to ADR 0009 |
@@ -905,3 +960,5 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-23 | WP1, with a read-only review | The probe's output, the lint's two rules, the thread and descriptor checks, the lock-held =migrate= and the doctor's SBCL comparison; =make check= on the whole tree | Built, each test watched failing. The review found no blocking problem and 14 others; corrected: a third past-deadline test left its worker, pool and probe behind; the release of the lock child could block for ever; the duplicate scan read source text inside strings; the manifest check searched lists; nothing pinned that =make lint= reads the systems; the doctor test had no near miss. The lint found one real duplicate, a condition defined in two test files of the lifecycle library, now defined once | Decided by the owner after the package: MD-LIF-52 (the record stands; done in WP21) and MD-LIF-53 (ADR 0015 amended). The first CI run of the package failed on the flaky test of FL-BND-03, which the probe now named; its cause, a race in two tests of the fixture's worker, is corrected. The SQLite version test no longer swaps a global function (CD-31, second item): it binds the version source for its own thread, and a test watched failing shows a second thread still reads the real version. Left: thread counts in =serve-tests.lisp= and =listener-tests.lisp= are still compared by number; a test a macro defines is not seen by the scan. The planted defect of the lock-held case made =migrate= crash, not run unlocked: only its reason check was watched failing |
 | 2026-12-23 | WP2, with a read-only review | The =/conformance= rules of =make check-boundaries= and their tests; the seal checks T12 to T14 under three planted defects | Built from failing tests, decision 14 as the records are written. The plan's "Starts with" was partly wrong: a suite that depends on a service was already refused as a library depending upward; what passed was a suite depending on a utility or on another suite. The review found four gaps by runs and nine surviving mutants, all corrected: a suite reached Alexandria, Serapeum and Trivia through =konbini.lib.test-support=, so a suite's package is now judged for what it uses and imports; a suite outside a library could depend on its owner; a system below a suite escaped; two definitions of one name were judged by order. 21 planted defects each fail a test (FL-BND-04) | Decided by the owner after the package (MD-LIF-54): a library's own =/tests= may use its own suite; a suite's package may not import from outside its allowed systems. Not seen by a check: a package-qualified symbol with no import, and =:weakly-depends-on= and =:in-order-to= (for WP22's closure walk). For WP9, from the review's runs: the suite's package is =KONBINI.LIB.HTTP.CONFORMANCE=; it may not re-export a test-support symbol; a registry in test-support filled at load is reported as a changed global for the suite and for the library's tests, and not for a service's tests; the suite may not depend on what its library depends on, so shared adapter helpers live in =/tests= |
 | 2026-12-23 | WP3, with a read-only review | =konbini.lib.uuidv7=: a pure maker given the clock and ten random octets, a canonical predicate and a parser; its tests | Built from failing tests against stubs. The review found no defect in the library by about forty probes (strings of every kind SBCL has, digits of other scripts, the production policy) and ten mutants that passed every test, in four gaps: a digit at a hyphen position, a string that is not simple or has a fill pointer, the freshness of the parsed octets, and an octet out of range at the first place. All are closed. It also showed the condition's report printed a whole 100,000-character string and raw control characters; the report now quotes at most 40 characters and no control character. 37 planted defects each fail a test (FL-UID-01) | ADR 0015 AC 13, the UUIDv7 half, moves to WP12: the library reads no random source, so two starts can only be compared on the built executable. No counter orders two identifiers made in one millisecond; the records ask for none. A bit vector of ten elements is accepted as octets |
+| 2026-12-24 | WP5, with a read-only review | =konbini.lib.identity=: the request context, its readers, the policies, the constructor's package and the fixture system; the two import rules and the fixture rule of =make check-boundaries= | Built from failing tests against stubs by one builder; the boundary rules by the foreman. The review planted 61 mutants of the library and 18 of the rule, and showed by runs a context forged by a structure that includes the type, contexts sharing the vocabulary list, rebindable vocabularies, a fixture that defaulted to a session, and a defect that hung the suite. All corrected. On its proposal the owner moved the fixture constructor out of the library into =konbini.lib.identity/fixture=, which no build profile includes (MD-LIF-55). FL-IDN-01 | For WP8: a request's identifier is checked before a subject policy is made; an unauthenticated operation has no context; a manifest cannot yet name a policy as data. For WP9: a suite reaches no identity package. For WP22: a product system depending on a =/tests= system. Left as they are: reflection can alter a context; the import rule does not see an inherited or a run-time symbol |
+| 2026-12-24 | WP4, with a read-only review | =konbini.lib.json=: the value model, the parser on Jzon's streaming interface, the writer, the name predicate and the timestamps; the production build's compilation of Jzon | Built from failing tests against stubs by two builders, corrected by one fixer and the foreman. Decision 6 as recommended. Building and review found seven defects of Jzon by runs: escaped surrogate pairs joined wrongly; time in proportion to an exponent's value (=1e9999999=: 112 s); quadratic time in a run of digits (300,000 digits: 6.4 s); digits of other scripts accepted in an escape; a pool of names that colliding names fill (50,000 names: 71 s); numbers of more than 19 digits rounded to a neighbour; and, compiled at speed 3 by SBCL 2.6.4, every decimal read wrongly (=0.1= as =0.0625=). The owner kept Jzon: the library screens the text before Jzon reads it, the production build compiles Jzon at speed 2, and =make test-production= runs the JSON tests (MD-LIF-56, MD-LIF-57; FL-JSN-01, FL-JSN-02). The review planted 84 mutants; six survived and three were caught only by a hang; each now fails a named test | Whether arm64 has the miscompile: the gate shows it in CI. The rounding of long numbers, left. For WP7, WP12, WP15, WP16 and WP17: the notes "From WP4". For the stage's interface review: =:false= reads as true in Lisp; =-0= and =1.0= are doubles; there is no walker and no comparison of two values |

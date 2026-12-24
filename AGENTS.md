@@ -252,6 +252,10 @@ Pick the first row that fits:
   `(safety 0)`.
 - Set the policy once in the build entry point. Do not put
   `(declaim (optimize …))` in source files.
+- One exception, made in `scripts/sbcl-sealed.sh`: the production build
+  compiles Jzon at `(speed 2)`. SBCL 2.6.4 at speed 3 miscompiles its
+  number reader. `make test-production` runs the JSON tests to hold this;
+  remove the exception only when they pass without it.
 - The test suite must include a deep-recursion test (one million
   iterations) for both `nlet` and a cross-function tail call, so a
   policy change that breaks tail calls fails the build. It must also pin
