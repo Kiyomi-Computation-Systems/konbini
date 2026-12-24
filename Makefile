@@ -16,6 +16,13 @@ export SBCL
 # `make check` starts with it, so that no gate passes on another compiler.
 SBCL_VERSION := 2.6.11
 
+# The ASDF that SBCL release carries in contrib/asdf. CI and the image build
+# SBCL from its source and so get this one; manifest.scm keeps Guix from
+# putting its own newer ASDF in the container's SBCL. `make doctor` fails on
+# any other: the two have differed in what they record about a system
+# (FL-BLD-03), and a gate that passes on one ASDF says nothing about the other.
+ASDF_VERSION := 3.3.1
+
 # The one SQLite release the project runs on (ADR 0005; the Phase 1 plan,
 # decision 9). channels.scm is what pins it in the container; CI and the
 # image build it with ci/install-sqlite.sh; `make doctor` fails if the
@@ -86,7 +93,7 @@ check-help: ## Fail if a .PHONY target has no help text, or a target with help t
 	exit $$missing
 
 doctor: ## Verify the local tools: SBCL, ocicl, the native libraries and the restored dependencies
-	@SBCL_VERSION=$(SBCL_VERSION) SQLITE_VERSION=$(SQLITE_VERSION) OCICL_TAG=$(OCICL_TAG) sh scripts/doctor.sh
+	@SBCL_VERSION=$(SBCL_VERSION) ASDF_VERSION=$(ASDF_VERSION) SQLITE_VERSION=$(SQLITE_VERSION) OCICL_TAG=$(OCICL_TAG) sh scripts/doctor.sh
 
 ocicl: ## Build the pinned ocicl from source into .guix-env/bin
 	@set -eu; \

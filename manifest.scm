@@ -17,8 +17,16 @@
 ;;; refuses it as an unknown feature. What is left are the flags
 ;;; ci/install-sbcl.sh builds with.
 ;;;
-;;; When Guix packages 2.6.11 or later, move channels.scm to that revision,
-;;; delete this definition and put "sbcl" back in the list below.
+;;; One phase is dropped as well. Guix's recipe replaces the ASDF in SBCL's
+;;; contrib directory with Guix's own, 3.3.7; CI and the image build SBCL
+;;; from its source and get the ASDF it carries, 3.3.1. The two record
+;;; different things about a system, and a gate passed here that failed in
+;;; CI (FL-BLD-03). Without the phase the container has the same ASDF, and
+;;; `make doctor` checks it against the Makefile's ASDF_VERSION.
+;;;
+;;; When Guix packages 2.6.11 or later, move channels.scm to that revision
+;;; and cut this definition down to the dropped phase: Guix's sbcl would
+;;; bring its own ASDF back.
 
 (use-modules (guix packages)
              (guix download)
@@ -43,6 +51,7 @@
      (substitute-keyword-arguments (package-arguments sbcl)
        ((#:phases phases)
         `(modify-phases ,phases
+           (delete 'replace-asdf)
            (replace 'build
              (lambda* (#:key outputs #:allow-other-keys)
                (setenv "CC" "gcc")
