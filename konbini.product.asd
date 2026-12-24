@@ -16,6 +16,7 @@
                                   "konbini.lib.logging/tests"
                                   "konbini.lib.sqlite/tests"
                                   "konbini.lib.random/tests"
+                                  "konbini.lib.uuidv7/tests"
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"
                                   "konbini.service.spine-echo/tests"))))
