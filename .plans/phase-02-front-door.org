@@ -212,7 +212,7 @@ would reach early:
 - a JSON Schema check inside the image at every start;
 - a second profile through the build, the image and CI.
 
-*Size.* This phase is about twice Phase 1: 23 packages against 13. The
+*Size.* This phase is about twice Phase 1: 24 packages against 13. The
 OpenAPI stage alone is five. Decision 1 proposes five stages, each ending
 with a review of the interfaces it leaves for later phases, so that a
 change of course costs one stage.
@@ -357,6 +357,46 @@ The Phase 1 plan's "Rules for every package" hold. In addition:
   checks primary systems only, so a service's =/http= system passes.
 - *Also:* a recorded watched failure for seal checks T12 to T14 (CD-11).
 - *Decision at start:* 14.
+
+*** WP2a. SBCL 2.6.11
+
+Added on 2026-12-24 by the owner's decision, after WP4 found that SBCL
+2.6.4 miscompiles Jzon's number reader at speed 3 (FL-JSN-02) and a run
+showed that 2.6.11 does not. It is built after WP5 and before WP6.
+
+- *Starts with:* =SBCL_VERSION= set to 2.6.11 in the =Makefile=, so that
+  =make doctor= and =make check-guix= fail on a container that still holds
+  2.6.4.
+- *Builds:*
+  - a package definition of our own in =manifest.scm= that builds SBCL
+    2.6.11 from the upstream tarball with Guix's recipe, its build flags
+    corrected (the recipe of the pinned Guix passes =--without-sb-simd=,
+    which 2.6.11 refuses). =channels.scm= stays as it is;
+  - the version in the =Makefile= and the tarball's checksum in
+    =ci/checksums.sha256=, which CI and the image build read;
+  - the Jzon exception removed from =scripts/sbcl-sealed.sh=, with the
+    cache name's suffix and the line of AGENTS.md. The JSON tests under the
+    production policy and T20 stay as the guard;
+  - the probes of =spikes/platform-facts= run again on both architectures,
+    through the spike's workflow restored from history for this package
+    and deleted again, and their output compared with that of 2.6.4;
+  - the comments and records that name 2.6.4 brought up to date, and the
+    decision recorded in the ledger. No decision record is amended: the
+    pin is fixed by decision 16 of the Phase 1 plan.
+- *Contract:* ADR 0015, "Continuous integration" (one SBCL version in the
+  container, in CI and in the image build) and "Compiler policy and core
+  options"; AGENTS.md, "Compiler policy" (the tail-call and
+  declared-return-type tests exist so that an upgrade that changes them
+  fails the build).
+- *Watched failure:* the Jzon exception removed while the compiler is
+  still 2.6.4: T20 and =make test-production= fail (seen in WP4). On
+  2.6.11 they pass without it.
+- *Stops and asks:* if a tail-call or declared-return-type test fails, if
+  a probe's output differs in a way a record relies on, or if the package
+  definition needs more than corrected flags.
+- *Afterwards:* when Guix packages SBCL 2.6.11 or later, =channels.scm=
+  moves to that revision and the package definition is deleted. Look at
+  Guix's =gnu/packages/lisp.scm= from time to time.
 
 ** Stage A: pure libraries
 
@@ -962,3 +1002,4 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-23 | WP3, with a read-only review | =konbini.lib.uuidv7=: a pure maker given the clock and ten random octets, a canonical predicate and a parser; its tests | Built from failing tests against stubs. The review found no defect in the library by about forty probes (strings of every kind SBCL has, digits of other scripts, the production policy) and ten mutants that passed every test, in four gaps: a digit at a hyphen position, a string that is not simple or has a fill pointer, the freshness of the parsed octets, and an octet out of range at the first place. All are closed. It also showed the condition's report printed a whole 100,000-character string and raw control characters; the report now quotes at most 40 characters and no control character. 37 planted defects each fail a test (FL-UID-01) | ADR 0015 AC 13, the UUIDv7 half, moves to WP12: the library reads no random source, so two starts can only be compared on the built executable. No counter orders two identifiers made in one millisecond; the records ask for none. A bit vector of ten elements is accepted as octets |
 | 2026-12-24 | WP5, with a read-only review | =konbini.lib.identity=: the request context, its readers, the policies, the constructor's package and the fixture system; the two import rules and the fixture rule of =make check-boundaries= | Built from failing tests against stubs by one builder; the boundary rules by the foreman. The review planted 61 mutants of the library and 18 of the rule, and showed by runs a context forged by a structure that includes the type, contexts sharing the vocabulary list, rebindable vocabularies, a fixture that defaulted to a session, and a defect that hung the suite. All corrected. On its proposal the owner moved the fixture constructor out of the library into =konbini.lib.identity/fixture=, which no build profile includes (MD-LIF-55). FL-IDN-01 | For WP8: a request's identifier is checked before a subject policy is made; an unauthenticated operation has no context; a manifest cannot yet name a policy as data. For WP9: a suite reaches no identity package. For WP22: a product system depending on a =/tests= system. Left as they are: reflection can alter a context; the import rule does not see an inherited or a run-time symbol |
 | 2026-12-24 | WP4, with a read-only review | =konbini.lib.json=: the value model, the parser on Jzon's streaming interface, the writer, the name predicate and the timestamps; the production build's compilation of Jzon | Built from failing tests against stubs by two builders, corrected by one fixer and the foreman. Decision 6 as recommended. Building and review found seven defects of Jzon by runs: escaped surrogate pairs joined wrongly; time in proportion to an exponent's value (=1e9999999=: 112 s); quadratic time in a run of digits (300,000 digits: 6.4 s); digits of other scripts accepted in an escape; a pool of names that colliding names fill (50,000 names: 71 s); numbers of more than 19 digits rounded to a neighbour; and, compiled at speed 3 by SBCL 2.6.4, every decimal read wrongly (=0.1= as =0.0625=). The owner kept Jzon: the library screens the text before Jzon reads it, the production build compiles Jzon at speed 2, and =make test-production= runs the JSON tests (MD-LIF-56, MD-LIF-57; FL-JSN-01, FL-JSN-02). The review planted 84 mutants; six survived and three were caught only by a hang; each now fails a named test | Whether arm64 has the miscompile: the gate shows it in CI. The rounding of long numbers, left. For WP7, WP12, WP15, WP16 and WP17: the notes "From WP4". For the stage's interface review: =:false= reads as true in Lisp; =-0= and =1.0= are doubles; there is no walker and no comparison of two values |
+| 2026-12-24 | WP2a, without a review | The pin of SBCL moved from 2.6.4 to 2.6.11: a package definition in =manifest.scm=, the checksum CI and the image build read, the Jzon exception removed, =make check= made to start with the doctor | Built by the foreman. Every gate passes on 2.6.11, the tail-call and declared-return-type tests included, and the probes of spike 1 give the same verdicts on both architectures (52 on x86-64, 51 on arm64). A gate was found to pass on the wrong compiler after Guix served a cached profile, and a first report that it had passed on 2.6.11 was withdrawn (FL-BLD-02; MD-LIF-58) | The release notes of 2.6.5 to 2.6.9 are unread. Guix is looked at from time to time for a packaged 2.6.11 |

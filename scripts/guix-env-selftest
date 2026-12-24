@@ -103,7 +103,7 @@ got=$(sbcl --version 2>/dev/null)
 if [ "$got" = "SBCL $want_sbcl" ]; then
   ok "sbcl-version ($got)"
 else
-  bad "sbcl-version: the container has '${got:-no sbcl}', the Makefile pins 'SBCL $want_sbcl'; change channels.scm and SBCL_VERSION together"
+  bad "sbcl-version: the container has '${got:-no sbcl}', the Makefile pins 'SBCL $want_sbcl'; change manifest.scm and SBCL_VERSION together"
 fi
 
 for target in check-help; do
