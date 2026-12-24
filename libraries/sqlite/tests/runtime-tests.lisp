@@ -92,16 +92,10 @@
 ;;; the version gate, which asks the loaded library, not a caller.
 
 (defun call-with-reported-sqlite-version (version function)
-  "Call FUNCTION while LOADED-SQLITE-VERSION answers VERSION, restoring the
-original definition afterwards."
-  (let ((original (fdefinition 'loaded-sqlite-version)))
-    (unwind-protect
-         (progn
-           (sb-ext:without-package-locks
-             (setf (fdefinition 'loaded-sqlite-version) (lambda () version)))
-           (funcall function))
-      (sb-ext:without-package-locks
-        (setf (fdefinition 'loaded-sqlite-version) original)))))
+  "Call FUNCTION while LOADED-SQLITE-VERSION answers VERSION to this thread
+and to no other."
+  (let ((konbini.lib.sqlite::*version-source* (lambda () version)))
+    (funcall function)))
 
 (defun gate-refusal-version (function)
   "The version a SQLITE-RUNTIME-UNSUPPORTED signalled by FUNCTION carries, or
@@ -118,6 +112,16 @@ NIL when FUNCTION signals none."
        (is string= "3.51.0" (loaded-sqlite-version))
        (is string= "3.51.0" (gate-refusal-version #'check-sqlite-runtime!))))
     (is string= real (loaded-sqlite-version))))
+
+(define-test the-reported-version-seam-reaches-no-other-thread
+  (let ((real (loaded-sqlite-version)))
+    (call-with-reported-sqlite-version
+     "3.51.0"
+     (lambda ()
+       (is string= "3.51.0" (loaded-sqlite-version))
+       (is string= real
+           (sb-thread:join-thread (sb-thread:make-thread #'loaded-sqlite-version)
+                                  :timeout 10))))))
 
 (define-test open-connection-asks-the-version-gate-and-opens-nothing
   (with-temporary-directory (directory)
