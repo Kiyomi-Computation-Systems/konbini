@@ -1,0 +1,668 @@
+(in-package #:konbini.lib.http)
+
+;;;; The request stages before the transaction (ADR 0018, "Request stages in
+;;;; konbini.lib.http"; ADR 0003, "Request limits"). One function,
+;;;; RUN-REQUEST-STAGES, takes a request from the in-flight limit to the
+;;;; service operation, in one fixed order. The application and the service
+;;;; give it functions; neither can reorder them.
+;;;;
+;;;; The order, with the name each stage has here (decision 10 of the Phase 2
+;;;; plan puts the route's answer between the two halves of stage B, and 406
+;;;; at the end of the framing checks):
+;;;;
+;;;;   A  :admission        the application's in-flight limit
+;;;;   B  :transport        the application's two refusals of ADR 0014
+;;;;      :routing          404 or 405, from FIND-ROUTE's answer
+;;;;   B  :framing          413, 415 and 406, from the headers alone
+;;;;   1  :authentication   the application's authentication and request-only
+;;;;                        authorization
+;;;;   2  :fence-entry      the service's deletion fence, entry check
+;;;;   3  :rate-limit       the application's rate limit
+;;;;   4  :validator        428, from the headers alone
+;;;;   5  :body             the body read under the limit, parsed, and the
+;;;;                        service's validation
+;;;;   6  :idempotency      the service's idempotency gate
+;;;;      then the service's handler
+;;;;
+;;;; Nothing here opens a socket or a transaction, reads a clock or keeps
+;;;; state. The interface is provisional until Phase 4 (ADR 0018, "Order of
+;;;; work").
+
+(alexandria:define-constant +request-stages+
+    '(:admission :transport :routing :framing :authentication :fence-entry
+      :rate-limit :validator :body :idempotency)
+  :test #'equal
+  :documentation "The names of the stages RUN-REQUEST-STAGES runs before the
+handler, in the order it runs them.")
+
+(define-condition stage-protocol-violated (error)
+  ((stage :initarg :stage :initform nil :reader stage-protocol-violated-stage))
+  (:report (lambda (condition stream)
+             (format stream "A function of stage ~(~A~) answered outside the stage protocol."
+                     (stage-protocol-violated-stage condition))))
+  (:documentation "A function given to RUN-REQUEST-STAGES answered something
+the stage protocol does not allow. It is a fault of the application's or the
+service's code. STAGE is one of +REQUEST-STAGES+. The report
+prints the stage and nothing of the answer."))
+
+;;; The head of a request
+
+(defstruct (request-head (:constructor %make-request-head
+                             (%content-length %content-type %accept %if-match))
+                         (:copier nil)
+                         (:predicate request-head?)
+                         (:conc-name %head-))
+  "The headers of a request that the stages read. Immutable. Made only by
+MAKE-REQUEST-HEAD."
+  (%content-length nil :read-only t)
+  (%content-type nil :read-only t)
+  (%accept nil :read-only t)
+  (%if-match nil :read-only t))
+
+(defmethod print-object ((head request-head) stream)
+  "Print the type only: every slot is text of a request."
+  (print-unreadable-object (head stream)
+    (write-string "REQUEST-HEAD" stream)))
+
+(defun make-request-head (&key content-length content-type accept if-match)
+  "A REQUEST-HEAD. CONTENT-LENGTH is the declared length of the body, a
+non-negative integer, or NIL when the request declares none; the caller has
+already refused a length that is not a number. CONTENT-TYPE, ACCEPT and
+IF-MATCH are the values of those headers, strings, or NIL for a header that
+is absent. The strings are copied. Signals a TYPE-ERROR for anything else; the
+report of a TYPE-ERROR prints the offending argument: never show or log it."
+  (check-type content-length (or null (integer 0)))
+  (check-type content-type (or null string))
+  (check-type accept (or null string))
+  (check-type if-match (or null string))
+  (%make-request-head content-length
+                      (and content-type (copy-seq content-type))
+                      (and accept (copy-seq accept))
+                      (and if-match (copy-seq if-match))))
+
+(defun head-content-length (head)
+  "The declared length of the body of HEAD, a REQUEST-HEAD, or NIL."
+  (check-type head request-head)
+  (%head-%content-length head))
+
+(defun head-content-type (head)
+  "The Content-Type of HEAD, a REQUEST-HEAD: a fresh string, or NIL."
+  (check-type head request-head)
+  (let ((value (%head-%content-type head)))
+    (and value (copy-seq value))))
+
+(defun head-accept (head)
+  "The Accept of HEAD, a REQUEST-HEAD: a fresh string, or NIL."
+  (check-type head request-head)
+  (let ((value (%head-%accept head)))
+    (and value (copy-seq value))))
+
+(defun head-if-match (head)
+  "The If-Match of HEAD, a REQUEST-HEAD: a fresh string, or NIL."
+  (check-type head request-head)
+  (let ((value (%head-%if-match head)))
+    (and value (copy-seq value))))
+
+;;; A refusal
+
+(defstruct (refusal (:constructor %make-refusal
+                        (%code %issues %retry-after %allow %stage))
+                    (:copier nil)
+                    (:predicate refusal?))
+  "Why a stage refused a request. Immutable. Made by MAKE-REFUSAL and
+OUTCOME-REFUSAL, and by RUN-REQUEST-STAGES for the refusals it makes itself."
+  (%code "" :type string :read-only t)
+  (%issues '() :type list :read-only t)
+  (%retry-after nil :read-only t)
+  (%allow '() :type list :read-only t)
+  (%stage nil :read-only t))
+
+(defmethod print-object ((refusal refusal) stream)
+  "Print the code and the stage, never an issue."
+  (print-unreadable-object (refusal stream)
+    (format stream "REFUSAL ~A~@[ at ~(~A~)~]" (refusal-%code refusal)
+            (refusal-%stage refusal))))
+
+(defun %allow-list? (value)
+  "True when VALUE is a proper list of members of +ROUTE-METHODS+."
+  (and (%proper-list? value)
+       (every (lambda (method) (member method +route-methods+ :test #'eq)) value)))
+
+(defun %allow-set? (value)
+  "True when VALUE is a non-empty proper list of distinct members of
++ROUTE-METHODS+: the Allow of a 405."
+  (and (%allow-list? value)
+       (consp value)
+       (= (length value) (length (remove-duplicates value :test #'eq)))))
+
+(defun make-refusal (code &key issues retry-after allow)
+  "A REFUSAL with no stage. CODE is the problem code, a string that is a
+lowercase snake_case name; whether a catalog has it is REFUSAL-PROBLEM's
+question. ISSUES is a proper list of VALIDATION-ISSUEs. RETRY-AFTER is NIL or
+a non-negative integer of seconds, for the Retry-After of a 429 or a 503.
+ALLOW is a proper list of methods of +ROUTE-METHODS+, for the Allow of a
+405. CODE and the lists are copied.
+
+Signals a TYPE-ERROR when CODE is no string, ISSUES no proper list of
+VALIDATION-ISSUEs, RETRY-AFTER neither NIL nor a non-negative integer, or
+ALLOW no proper list of methods; and PROBLEM-INVALID :BAD-REFUSAL-CODE when
+CODE is a string and no lowercase snake_case name. The report of a TYPE-ERROR
+prints the offending argument: never show or log it."
+  (check-type code string)
+  (check-type issues (satisfies %issue-list?))
+  (check-type retry-after (or null (integer 0)))
+  (check-type allow (satisfies %allow-list?))
+  (unless (snake-case-name? code)
+    (error 'problem-invalid :reason :bad-refusal-code))
+  (%make-refusal (copy-seq code) (copy-list issues) retry-after (copy-list allow) nil))
+
+(defun outcome-refusal (outcome &key issues)
+  "The REFUSAL, with no stage, of OUTCOME, one of +SHARED-OUTCOMES+, with the
+code OUTCOME-PROBLEM-CODE gives and ISSUES as MAKE-REFUSAL takes them. Signals
+a TYPE-ERROR when OUTCOME is no shared outcome, and PROBLEM-INVALID
+:OUTCOME-WITHOUT-PROBLEM for :UNCHANGED."
+  (let ((code (outcome-problem-code outcome)))
+    (unless code
+      (error 'problem-invalid :reason :outcome-without-problem))
+    (make-refusal code :issues issues)))
+
+(defun refusal-code (refusal)
+  "The problem code of REFUSAL: a fresh string."
+  (check-type refusal refusal)
+  (copy-seq (refusal-%code refusal)))
+
+(defun refusal-issues (refusal)
+  "The validation issues of REFUSAL, as a fresh list in the order given."
+  (check-type refusal refusal)
+  (copy-list (refusal-%issues refusal)))
+
+(defun refusal-retry-after (refusal)
+  "The seconds a client should wait, of REFUSAL: a non-negative integer, or
+NIL."
+  (check-type refusal refusal)
+  (refusal-%retry-after refusal))
+
+(defun refusal-allow (refusal)
+  "The methods of the Allow header of REFUSAL, as a fresh list; the empty
+list when none was given."
+  (check-type refusal refusal)
+  (copy-list (refusal-%allow refusal)))
+
+(defun refusal-stage (refusal)
+  "The stage that refused, of REFUSAL: one of +REQUEST-STAGES+, or NIL for a
+refusal that RUN-REQUEST-STAGES has not returned."
+  (check-type refusal refusal)
+  (refusal-%stage refusal))
+
+(defun refusal-problem (catalog refusal request-id)
+  "The PROBLEM of REFUSAL in CATALOG for the request REQUEST-ID, by
+MAKE-PROBLEM with the refusal's code and issues and the catalog's detail.
+Signals as MAKE-PROBLEM does, so PROBLEM-INVALID :UNKNOWN-CODE for a code
+the catalog lacks, and a TYPE-ERROR when REFUSAL is no REFUSAL. The
+Retry-After and the Allow of the refusal are not in the Problem: the
+application sends them as headers."
+  (check-type refusal refusal)
+  (make-problem catalog (refusal-%code refusal) request-id
+                :issues (refusal-%issues refusal)))
+
+;;; The functions of the application and of the service
+
+(defstruct (application-stages (:constructor %make-application-stages
+                                   (%admit %transport %authenticate %rate-limit))
+                               (:copier nil)
+                               (:predicate application-stages?))
+  "The application's stage functions, the same for every service. Immutable."
+  (%admit nil :read-only t)
+  (%transport nil :read-only t)
+  (%authenticate nil :read-only t)
+  (%rate-limit nil :read-only t))
+
+(defun make-application-stages (&key admit transport authenticate rate-limit)
+  "The APPLICATION-STAGES of four functions, each required. Each answers by
+the stage protocol: (values :pass VALUE) to let the request go on, or
+\(values :refuse REFUSAL) with a REFUSAL of MAKE-REFUSAL or OUTCOME-REFUSAL.
+
+  ADMIT         stage A. Called with no argument. Its VALUE is not used.
+                Whatever it counts, the application releases when the
+                request ends, however it ends; this function is told
+                nothing more.
+  TRANSPORT     the first half of stage B (ADR 0014). Called with no
+                argument. Its VALUE is not used.
+  AUTHENTICATE  stage 1. Called with the ROUTE and the REQUEST-HEAD. It
+                makes the decisions that need only the principal and the
+                request's head, in its own order. A rule that needs members
+                of the body (ADR 0018, ADR 0014) is not served yet: it comes
+                with Koseki in Phase 3. Its VALUE is the request context,
+                which the later stages and the handler are given; it is not
+                NIL.
+  RATE-LIMIT    stage 3. Called with the request context. Its VALUE is not
+                used.
+
+Signals a TYPE-ERROR when one is missing or is no function."
+  (check-type admit function)
+  (check-type transport function)
+  (check-type authenticate function)
+  (check-type rate-limit function)
+  (%make-application-stages admit transport authenticate rate-limit))
+
+(defstruct (operation-stages (:constructor %make-operation-stages
+                                 (%fence-entry %validate %idempotency-gate %handler))
+                             (:copier nil)
+                             (:predicate operation-stages?))
+  "A service's stage functions for one operation. Immutable."
+  (%fence-entry nil :read-only t)
+  (%validate nil :read-only t)
+  (%idempotency-gate nil :read-only t)
+  (%handler nil :read-only t))
+
+(defun make-operation-stages (&key fence-entry validate idempotency-gate handler)
+  "The OPERATION-STAGES of one operation. HANDLER is required; the others
+are a function or NIL, for a stage the operation does not have. The three
+stage functions answer by the stage protocol of MAKE-APPLICATION-STAGES.
+
+  FENCE-ENTRY       stage 2. Called with the request context and the
+                    request. Its VALUE is not used. A service with no
+                    fence gives NIL.
+  VALIDATE          the service's half of stage 5. Called with the request
+                    context, the request and the parsed body. The body is
+                    a transport value of KONBINI.LIB.JSON, or NIL for an
+                    operation that declares no body. Its VALUE is the
+                    operation's input. With NIL the input is the parsed
+                    body.
+  IDEMPOTENCY-GATE  stage 6. Called with the request context, the request
+                    and the input. It may also answer (values :replay
+                    RESPONSE), for a stored response. Its VALUE is not
+                    used.
+  HANDLER           the service operation. Called with the request context,
+                    the request and the input. It answers anything: its
+                    first value is the result. It is called last and at
+                    most once.
+
+The REQUEST is the one object that RUN-REQUEST-STAGES was given as its
+:REQUEST, the application's own value for this request, passed on as it is.
+An operation's functions get everything of the request from it: the If-Match
+value that the operation compares in its transaction, the query, the path
+parameters, the idempotency key.
+
+For an operation that declares no authentication the request context given
+to VALIDATE, IDEMPOTENCY-GATE and HANDLER is NIL, and FENCE-ENTRY is not
+called. Signals a TYPE-ERROR when HANDLER is missing, or one given is no
+function."
+  (check-type fence-entry (or null function))
+  (check-type validate (or null function))
+  (check-type idempotency-gate (or null function))
+  (check-type handler function)
+  (%make-operation-stages fence-entry validate idempotency-gate handler))
+
+;;; The body
+
+(deftype %octets ()
+  '(simple-array (unsigned-byte 8) (*)))
+
+(defun %join-chunks (chunks total)
+  "A fresh octet vector of TOTAL octets, the concatenation of CHUNKS, a list of
+octet vectors in reverse order whose lengths add up to TOTAL. Copies each
+chunk once."
+  (let ((octets (make-array total :element-type '(unsigned-byte 8))))
+    (labels ((fill-from (rest end)
+               (unless (endp rest)
+                 (let ((start (- end (length (first rest)))))
+                   (replace octets (first rest) :start1 start)
+                   (fill-from (rest rest) start)))))
+      (fill-from chunks total))
+    octets))
+
+(defun read-body-within (read-chunk limit)
+  "The body of a request, read under LIMIT, a non-negative integer of
+octets. READ-CHUNK is a function of no argument that answers the next octets
+of the body, a (simple-array (unsigned-byte 8) (*)) that may be empty, or NIL
+at the end.
+
+Answers (values OCTETS :complete), OCTETS a fresh
+\(simple-array (unsigned-byte 8) (*)) of the whole body, when the body ends
+within LIMIT; and (values NIL :too-large) as soon as the octets read pass
+LIMIT. READ-CHUNK is then not called again: no more than one chunk past the
+limit is ever read, and nothing is kept of what was.
+
+Each chunk is copied as it is taken, so READ-CHUNK may refill and answer one
+vector again. The memory held is at most about twice LIMIT plus one chunk:
+the copies and the joined body.
+
+Signals a TYPE-ERROR when READ-CHUNK is no function or LIMIT no non-negative
+integer, and STAGE-PROTOCOL-VIOLATED, of stage :BODY, when READ-CHUNK answers
+anything else."
+  (check-type read-chunk function)
+  (check-type limit (integer 0))
+  (labels ((next (chunks total)
+             (let ((chunk (funcall read-chunk)))
+               (cond ((null chunk)
+                      (values (%join-chunks chunks total) :complete))
+                     ((not (typep chunk '%octets))
+                      (error 'stage-protocol-violated :stage :body))
+                     (t
+                      (let ((total (+ total (length chunk))))
+                        (if (> total limit)
+                            (values nil :too-large)
+                            (next (if (zerop (length chunk)) chunks (cons (copy-seq chunk) chunks))
+                                  total))))))))
+    (next '() 0)))
+
+;;; Reading the three headers
+
+(defun %white-space? (char)
+  (or (char= char #\Space) (char= char #\Tab)))
+
+(defun %trim (text)
+  "TEXT without the spaces and tabs at either end."
+  (string-trim '(#\Space #\Tab) text))
+
+(defun %blank? (text)
+  "True when TEXT is NIL, empty, or only spaces and tabs."
+  (or (null text) (every #'%white-space? text)))
+
+(defun %split (text separator)
+  "A fresh list of the parts of TEXT between the characters SEPARATOR; one
+part, TEXT, when it has none."
+  (labels ((walk (start parts)
+             (let ((end (position separator text :start start)))
+               (if end
+                   (walk (1+ end) (cons (subseq text start end) parts))
+                   (nreverse (cons (subseq text start) parts))))))
+    (walk 0 '())))
+
+(defun %ascii-equal? (left right)
+  "True when the strings LEFT and RIGHT are equal when the ASCII letters A to Z
+are taken as a to z. Any other character is itself."
+  (flet ((fold (char)
+           (if (char<= #\A char #\Z)
+               (code-char (+ (char-code char) 32))
+               char)))
+    (and (= (length left) (length right))
+         (every (lambda (one other) (char= (fold one) (fold other))) left right))))
+
+(defun %parameter (text)
+  "The parameter that TEXT, the part of a header after a semicolon, spells:
+two values, its name and its value, each without the spaces and tabs around
+it, or NIL when TEXT has no equals sign."
+  (let ((equals (position #\= text)))
+    (if equals
+        (values (%trim (subseq text 0 equals)) (%trim (subseq text (1+ equals))))
+        nil)))
+
+(defun %utf-8-charset? (value)
+  "True when VALUE, the value of a charset parameter, is utf-8 in any case,
+or utf-8 in any case between a pair of double quotes. No white space is
+allowed inside the quotes."
+  (let ((end (length value)))
+    (or (%ascii-equal? value "utf-8")
+        (and (>= end 2)
+             (char= #\" (char value 0))
+             (char= #\" (char value (1- end)))
+             (%ascii-equal? (subseq value 1 (1- end)) "utf-8")))))
+
+(defun %charset-utf-8-parameter? (text)
+  "True when TEXT, the part of a Content-Type after a semicolon, is the
+parameter charset=utf-8: the whole name charset in any case, the equals sign
+with no white space on either side, and the value of %UTF-8-CHARSET?. White
+space around the whole of TEXT is allowed."
+  (let* ((text (%trim text))
+         (equals (position #\= text)))
+    (and equals
+         (%ascii-equal? (subseq text 0 equals) "charset")
+         (%utf-8-charset? (subseq text (1+ equals))))))
+
+(defun %media-type? (content-type body)
+  "True when CONTENT-TYPE, a string or NIL, is the media type of BODY, :JSON or
+:MERGE-PATCH, by the rule of RUN-REQUEST-STAGES."
+  (and content-type
+       (let ((parts (%split content-type #\;)))
+         (and (%ascii-equal? (%trim (first parts))
+                             (ecase body
+                               (:json "application/json")
+                               (:merge-patch "application/merge-patch+json")))
+              (or (endp (rest parts))
+                  (and (endp (cddr parts))
+                       (%charset-utf-8-parameter? (second parts))))))))
+
+(defun %positive-weight? (text)
+  "True when TEXT, the value of a q parameter, is one or more ASCII digits 0 to
+9 with at most one point, and at least one digit 1 to 9."
+  (let ((point (position #\. text)))
+    (and (plusp (length text))
+         (or (null point) (not (position #\. text :start (1+ point))))
+         (every (lambda (char) (or (char<= #\0 char #\9) (char= char #\.))) text)
+         (find-if (lambda (char) (char<= #\1 char #\9)) text)
+         t)))
+
+(defun %parameters-positive? (parameters)
+  "True when PARAMETERS, the texts after the first semicolon of one element of
+an Accept header, give no q, or give a first q whose weight is positive. The
+name q is compared without regard to case."
+  (let ((weight (find-if (lambda (part)
+                           (let ((name (%parameter part)))
+                             (and name (%ascii-equal? name "q"))))
+                         parameters)))
+    (or (null weight)
+        (%positive-weight? (nth-value 1 (%parameter weight))))))
+
+(defun %accept-admits? (accept)
+  "True when ACCEPT, a string or NIL, admits application/json by the rule of
+RUN-REQUEST-STAGES."
+  (let ((elements (remove-if #'%blank? (%split (or accept "") #\,))))
+    (or (endp elements)
+        (let ((ranges (mapcar (lambda (element)
+                                (let ((parts (%split element #\;)))
+                                  (cons (%trim (first parts))
+                                        (%parameters-positive? (rest parts)))))
+                              elements)))
+          (labels ((decide (names)
+                     (if (endp names)
+                         nil
+                         (let ((deciding (remove-if-not
+                                          (lambda (range)
+                                            (%ascii-equal? (car range) (first names)))
+                                          ranges)))
+                           (if deciding
+                               (and (some #'cdr deciding) t)
+                               (decide (rest names)))))))
+            (decide '("application/json" "application/*" "*/*")))))))
+
+(defun %stamp-refusal (refusal stage)
+  "A fresh REFUSAL like REFUSAL, with STAGE; REFUSAL is not changed."
+  (%make-refusal (copy-seq (refusal-%code refusal)) (copy-list (refusal-%issues refusal))
+                 (refusal-%retry-after refusal) (copy-list (refusal-%allow refusal)) stage))
+
+;;; The stages
+
+(defun run-request-stages (application-stages head answer
+                           &key route allow request operation-stages
+                             max-body-bytes read-chunk)
+  "Take one request through the stages, in the order of +REQUEST-STAGES+, and
+end by calling the service operation. Answers one of:
+
+  (values :handled RESULT)     every stage passed; RESULT is the first value
+                               of the handler
+  (values :replayed RESPONSE)  the idempotency gate answered a stored response
+  (values :refused REFUSAL)    a stage refused; REFUSAL-STAGE names it
+
+After a refusal or a replay no later stage function is called, and the body
+is read only in stage :BODY: a request refused earlier has had none of its
+body read.
+
+APPLICATION-STAGES is an APPLICATION-STAGES and HEAD a REQUEST-HEAD. ANSWER
+is the first value of FIND-ROUTE. For :FOUND, ROUTE is the ROUTE, REQUEST the
+application's own value for this request (it holds the path parameters, the
+query and the headers; any object, NIL included, and the library never looks
+inside it and never prints it) and OPERATION-STAGES the OPERATION-STAGES of
+its operation. REQUEST is handed as it is to the functions of the service
+that take it: FENCE-ENTRY, VALIDATE, IDEMPOTENCY-GATE and HANDLER. For
+:METHOD-NOT-ALLOWED, ALLOW is the list of methods: a non-empty proper list of
+distinct members of +ROUTE-METHODS+; the refusal holds a copy. MAX-BODY-BYTES
+is the body limit of the request, a non-negative integer, required for
+:FOUND, whatever the operation declares. READ-CHUNK is as READ-BODY-WITHIN
+takes it, required for an operation that declares a body.
+
+The stages, each skipped when the operation does not have it:
+
+  :admission       ADMIT.
+  :transport       TRANSPORT.
+  :routing         for :NOT-FOUND, refuses with not_found; for
+                   :METHOD-NOT-ALLOWED, with method_not_allowed and ALLOW.
+  :framing         from HEAD alone, in this order:
+                   - payload_too_large when the declared length is over
+                     MAX-BODY-BYTES, for every operation. The body of an
+                     operation that declares none is never read here,
+                     whatever its length: discarding it is the
+                     application's.
+                   - unsupported_media_type when the operation declares a
+                     body and the Content-Type is absent or is not its media
+                     type, whatever the declared length (a length of 0
+                     changes nothing): application/json for :JSON and
+                     application/merge-patch+json for :MERGE-PATCH, compared
+                     without regard to case (of the ASCII letters only),
+                     with white space allowed around it. One parameter is
+                     allowed, charset=utf-8: the name is the whole word
+                     charset, in any case; there is no white space around
+                     the equals sign; the value is utf-8 in any case, or the
+                     same between a pair of double quotes with no white
+                     space inside them. Any other parameter, a second one,
+                     or another charset is refused (ADR 0003, \"JSON\").
+                   - not_acceptable when the operation's kind is :NORMAL or
+                     :ADMINISTRATION and the Accept header is present and
+                     does not admit application/json, by the precedence of
+                     RFC 9110. The header is split at commas; an element
+                     that is empty or all white space is ignored, so a
+                     header of only such elements admits everything, like
+                     an empty header. Each other element has a media range
+                     (before the first semicolon, without the white space
+                     around it, compared without regard to case) and a
+                     weight: the value of its q parameter (the name q
+                     compared without regard to case; when q is given more
+                     than once, the first decides, whichever parameter it
+                     is among the others), or 1 when there is none. A
+                     weight is positive when it is one or more ASCII
+                     digits 0 to 9 with at most one point and at least one
+                     digit 1 to 9; anything else is not positive. The most
+                     specific range that matches decides: application/json
+                     if any element has it, else application/*, else */*;
+                     with none of them the request is not acceptable. When
+                     several elements have the deciding range, the request
+                     is acceptable when any of them has a positive weight.
+                     So \"application/json;q=0, */*\" is not acceptable and
+                     \"*/*;q=0, application/json\" is. An operation of kind
+                     :NON-JSON is not judged here.
+  :authentication  AUTHENTICATE, for an operation that declares
+                   authentication :REQUIRED.
+  :fence-entry     FENCE-ENTRY, when the operation has one and is
+                   authenticated.
+  :rate-limit      RATE-LIMIT, for an authenticated operation.
+  :validator       precondition_required when the operation declares its
+                   validator :REQUIRED and If-Match is absent, empty or all
+                   white space. Its value is not looked at: comparing it is
+                   the operation's, in its transaction.
+  :body            for an operation that declares a body: READ-BODY-WITHIN
+                   under MAX-BODY-BYTES, payload_too_large when it passes
+                   the limit; then PARSE-JSON, malformed_request when it
+                   refuses the octets; then VALIDATE. For one that declares
+                   none, VALIDATE alone, with a body of NIL.
+  :idempotency     IDEMPOTENCY-GATE, when the operation declares an
+                   idempotency key and has one.
+
+A refusal a stage function made is returned as a fresh REFUSAL with its
+stage set to the stage that returned it now, whatever stage it carried; the
+function's own is not changed.
+
+Signals a TYPE-ERROR for an argument that is not as described, before any
+stage function is called (the report of a TYPE-ERROR prints the offending
+argument: never show or log it); and STAGE-PROTOCOL-VIOLATED, naming the stage, when
+a stage function answers neither (values :pass VALUE) nor
+\(values :refuse REFUSAL) (nor, for the gate, (values :replay RESPONSE)), or
+when AUTHENTICATE passes a context of NIL. A condition a stage function or
+the handler signals is not handled here."
+  (check-type application-stages application-stages)
+  (check-type head request-head)
+  (check-type answer (member :found :not-found :method-not-allowed))
+  (when (eq answer :found)
+    (check-type route route)
+    (check-type operation-stages operation-stages)
+    (check-type max-body-bytes (integer 0))
+    (check-type read-chunk (or null function))
+    (when (and (not (eq :none (operation-body (route-operation route))))
+               (null read-chunk))
+      (error 'type-error :datum read-chunk :expected-type 'function)))
+  (when (eq answer :method-not-allowed)
+    (check-type allow (satisfies %allow-set?)))
+  (block run
+    (flet ((run-stage (stage function &rest arguments)
+             ;; the value a stage passes; a refusal or a replay ends the run
+             (multiple-value-bind (kind value) (apply function arguments)
+               (flet ((violated ()
+                        (error 'stage-protocol-violated :stage stage)))
+                 (case kind
+                   (:pass value)
+                   (:refuse (if (refusal? value)
+                                (return-from run (values :refused (%stamp-refusal value stage)))
+                                (violated)))
+                   (:replay (if (eq stage :idempotency)
+                                (return-from run (values :replayed value))
+                                (violated)))
+                   (t (violated))))))
+           (refuse (stage code &key allow)
+             (return-from run
+               (values :refused (%make-refusal code '() nil allow stage)))))
+      (run-stage :admission (application-stages-%admit application-stages))
+      (run-stage :transport (application-stages-%transport application-stages))
+      (ecase answer
+        (:found nil)
+        (:not-found (refuse :routing (route-answer-problem-code answer)))
+        (:method-not-allowed
+         (refuse :routing (route-answer-problem-code answer) :allow (copy-list allow))))
+      (let* ((operation (route-operation route))
+             (body (operation-body operation))
+             (body? (not (eq :none body)))
+             (authenticated? (eq :required (operation-authentication operation))))
+        ;; framing: from the head alone
+        (let ((length (%head-%content-length head)))
+          (when (and length (> length max-body-bytes))
+            (refuse :framing "payload_too_large")))
+        (when (and body? (not (%media-type? (%head-%content-type head) body)))
+          (refuse :framing "unsupported_media_type"))
+        (when (and (member (operation-kind operation) '(:normal :administration))
+                   (not (%accept-admits? (%head-%accept head))))
+          (refuse :framing "not_acceptable"))
+        (let ((context (and authenticated?
+                            (let ((context (run-stage :authentication
+                                                      (application-stages-%authenticate application-stages)
+                                                      route head)))
+                              (or context
+                                  (error 'stage-protocol-violated :stage :authentication))))))
+          (when (and authenticated? (operation-stages-%fence-entry operation-stages))
+            (run-stage :fence-entry (operation-stages-%fence-entry operation-stages)
+                       context request))
+          (when authenticated?
+            (run-stage :rate-limit (application-stages-%rate-limit application-stages) context))
+          (when (and (eq :required (operation-validator operation))
+                     (%blank? (%head-%if-match head)))
+            (refuse :validator "precondition_required"))
+          (let* ((parsed (and body?
+                              (multiple-value-bind (octets status)
+                                  (read-body-within read-chunk max-body-bytes)
+                                (when (eq status :too-large)
+                                  (refuse :body "payload_too_large"))
+                                (multiple-value-bind (value parsed?)
+                                    (handler-case (values (parse-json octets) t)
+                                      (json-malformed () (values nil nil)))
+                                  (unless parsed?
+                                    (refuse :body "malformed_request"))
+                                  value))))
+                 (input (if (operation-stages-%validate operation-stages)
+                            (run-stage :body (operation-stages-%validate operation-stages)
+                                       context request parsed)
+                            parsed)))
+            (when (and (eq :accepted (operation-idempotency-key operation))
+                       (operation-stages-%idempotency-gate operation-stages))
+              (run-stage :idempotency (operation-stages-%idempotency-gate operation-stages)
+                         context request input))
+            (values :handled
+                    (funcall (operation-stages-%handler operation-stages)
+                             context request input))))))))

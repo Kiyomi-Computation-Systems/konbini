@@ -86,6 +86,7 @@ or :HUNG when it takes longer than five seconds."
   (let* ((factory (lambda () 1))
          (manifest (manifest-ok-manifest
                     (manifest-data (manifest-op :method :patch :kind :administration
+                                                :request '(:body :merge-patch)
                                                 :policy :admin-token
                                                 :operation-id "reader.markArticleRead"
                                                 :contract "c"
@@ -130,7 +131,11 @@ or :HUNG when it takes longer than five seconds."
   (dolist (method +route-methods+)
     (is eq method (operation-method
                    (first (manifest-operations
-                           (manifest-ok-manifest (manifest-data (manifest-op :method method))))))))
+                           (manifest-ok-manifest
+                            (manifest-data (manifest-op :method method
+                                                        :request (if (eq method :patch)
+                                                                     '(:body :merge-patch)
+                                                                     '())))))))))
   (dolist (kind +route-kinds+)
     (is eq kind (operation-kind
                  (first (manifest-operations
@@ -589,7 +594,9 @@ reason it gives.")
   (let ((manifest (manifest-ok-manifest (manifest-data (manifest-op)))))
     (dolist (reader (list #'operation-method #'operation-template #'operation-id
                           #'operation-kind #'operation-policy #'operation-contract
-                          #'operation-handler-factory))
+                          #'operation-handler-factory #'operation-authentication
+                          #'operation-validator #'operation-body
+                          #'operation-idempotency-key))
       (dolist (value (list nil 5 "text" :a manifest (manifest-op) '(1)))
         (is eq :type-error (handler-case (funcall reader value)
                              (type-error () :type-error)))))))
@@ -650,7 +657,9 @@ with its pairs rotated and perhaps reversed, with fresh strings."
     (let* ((pairs (list (list :method method) (list :template (copy-seq template))
                         (list :operation-id (copy-seq id)) (list :kind kind)
                         (list :policy policy) (list :contract (copy-seq contract))
-                        (list :handler-factory factory)))
+                        (list :handler-factory factory)
+                        ;; a PATCH declares its media type (ADR 0003, "Merge Patch")
+                        (list :request (if (eq method :patch) '(:body :merge-patch) '()))))
            (rotated (append (nthcdr rotation pairs) (subseq pairs 0 rotation))))
       (reduce #'append (if reverse? (reverse rotated) rotated)))))
 
@@ -835,3 +844,139 @@ with its pairs rotated and perhaps reversed, with fresh strings."
       (true (plusp (gethash kind shapes 0))))
     (true (plusp (gethash :ok outcomes 0)))
     (true (plusp (gethash :manifest-invalid outcomes 0)))))
+;;; The request declaration (WP8)
+
+(defun manifest-request-operation (&rest overrides)
+  "The one operation of the manifest of an operation made with OVERRIDES."
+  (first (manifest-operations (manifest-ok-manifest (manifest-data (apply #'manifest-op overrides))))))
+
+(defun manifest-request-values (operation)
+  (list (operation-authentication operation) (operation-validator operation)
+        (operation-body operation) (operation-idempotency-key operation)))
+
+(define-test a-manifest-without-request-has-the-defaults
+  (is equal '(:required :none :none :none)
+      (manifest-request-values (manifest-request-operation)))
+  (is equal '(:required :none :none :none)
+      (manifest-request-values (manifest-request-operation :request '())))
+  ;; a PATCH that says nothing of a body is refused (ADR 0003, "Merge Patch")
+  (is equal '(:bad-request-declaration 0) (manifest-op-refusal :method :patch))
+  (is equal '(:bad-request-declaration 0) (manifest-op-refusal :method :patch :request '()))
+  (is equal '(:bad-request-declaration 0)
+      (manifest-op-refusal :method :patch :request '(:validator :required))))
+
+(define-test every-value-of-every-request-key-is-read
+  (dolist (case '((:authentication :none) (:authentication :required)
+                  (:validator :required) (:validator :none)
+                  (:body :json) (:body :none)
+                  (:idempotency-key :accepted) (:idempotency-key :none)))
+    (let ((values (manifest-request-values
+                   (manifest-request-operation :method :post :request case))))
+      (is eq (second case)
+          (nth (position (first case) '(:authentication :validator :body :idempotency-key))
+               values))))
+  (is equal '(:required :required :merge-patch :accepted)
+      (manifest-request-values
+       (manifest-request-operation :method :patch
+                                   :request '(:idempotency-key :accepted :body :merge-patch
+                                              :validator :required :authentication :required))))
+  (is equal '(:none :required :merge-patch :none)
+      (manifest-request-values
+       (manifest-request-operation :method :patch
+                                   :request '(:body :merge-patch :validator :required
+                                              :authentication :none)))))
+
+(define-test an-unauthenticated-operation-takes-no-idempotency-key
+  (is equal '(:bad-request-declaration 0)
+      (manifest-op-refusal :method :post
+                           :request '(:authentication :none :idempotency-key :accepted)))
+  (is equal '(:bad-request-declaration 0)
+      (manifest-op-refusal :method :post
+                           :request '(:idempotency-key :accepted :authentication :none
+                                      :body :json)))
+  ;; the neighbours are fine
+  (is equal '(:none :none :json :none)
+      (manifest-request-values
+       (manifest-request-operation :method :post
+                                   :request '(:authentication :none :body :json))))
+  (is equal '(:none :none :json :none)
+      (manifest-request-values
+       (manifest-request-operation :method :post
+                                   :request '(:authentication :none :idempotency-key :none
+                                              :body :json))))
+  (is equal '(:required :none :json :accepted)
+      (manifest-request-values
+       (manifest-request-operation :method :post
+                                   :request '(:authentication :required
+                                              :idempotency-key :accepted :body :json)))))
+
+(define-test a-patch-operation-must-declare-merge-patch-however-the-request-is-written
+  (dolist (request (list nil '() '(:body :none) '(:body :json) '(:validator :required)
+                         '(:idempotency-key :accepted) '(:authentication :none)))
+    (is equal '(:bad-request-declaration 0)
+        (manifest-op-refusal :method :patch :request request)))
+  (is equal '(:bad-request-declaration 1)
+      (manifest-refusal (manifest-data (manifest-op :method :patch :request '(:body :merge-patch)
+                                                    :template "/a")
+                                       (manifest-op-without :request :method :patch
+                                                            :template "/b"
+                                                            :operation-id "archives.other"))))
+  (is eq :merge-patch (operation-body (manifest-request-operation
+                                       :method :patch :request '(:body :merge-patch)))))
+
+(define-test a-fault-of-the-request-declaration-is-bad-request-declaration
+  (dolist (request (list 5 :json "x" '(:body) '(:body :json :validator) '(1 2)
+                         '(:flavour :json) '(:body :json :body :json)
+                         '(:body :xml) '(:authentication :maybe) '(:validator :optional)
+                         '(:idempotency-key :required) '(:body "json")
+                         (cons :body :json) (manifest-circular '(:body :json))))
+    (is equal '(:bad-request-declaration 0)
+        (manifest-op-refusal :method :post :request request)))
+  ;; a value outside its set, whatever it is
+  (dolist (key '(:authentication :validator :body :idempotency-key))
+    (dolist (value (list :maybe :other nil "none" 1 '(:none)))
+      (is equal '(:bad-request-declaration 0)
+          (manifest-op-refusal :method :post :request (list key value)))))
+  ;; a duplicate is one even when both values are good
+  (is equal '(:bad-request-declaration 0)
+      (manifest-op-refusal :method :post :request '(:validator :none :validator :none)))
+  (is equal '(:bad-request-declaration 3)
+      (manifest-refusal (manifest-data (manifest-op) (manifest-op) (manifest-op)
+                                       (manifest-op :request 5)))))
+
+(define-test the-body-must-fit-the-method
+  (dolist (method '(:get :head))
+    (dolist (body '(:json :merge-patch))
+      (is equal '(:bad-request-declaration 0)
+          (manifest-op-refusal :method method :request (list :body body))))
+    (is eq :none (operation-body (manifest-request-operation :method method
+                                                             :request '(:body :none)))))
+  (dolist (body '(:none :json))
+    (is equal '(:bad-request-declaration 0)
+        (manifest-op-refusal :method :patch :request (list :body body))))
+  (dolist (method '(:post :put :delete :get :head))
+    (is equal '(:bad-request-declaration 0)
+        (manifest-op-refusal :method method :request '(:body :merge-patch))))
+  (is eq :merge-patch (operation-body (manifest-request-operation
+                                       :method :patch :request '(:body :merge-patch))))
+  (dolist (method '(:post :put :delete))
+    (is eq :json (operation-body (manifest-request-operation
+                                  :method method :request '(:body :json))))))
+
+(define-test the-request-declaration-is-checked-after-the-seven-values
+  (dolist (later *manifest-bad-values*)
+    (is equal (list (third later) 0)
+        (manifest-op-refusal (first later) (second later) :request 5)))
+  (is equal '(:bad-handler-factory 0)
+      (manifest-op-refusal :handler-factory nil :request '(:body :xml))))
+
+(define-test the-request-key-is-an-optional-eighth-key
+  (is equal '(:duplicate-key 0)
+      (manifest-refusal (manifest-data (append (manifest-op :request '())
+                                               '(:request ())))))
+  (is equal '(:duplicate-key 0)
+      (manifest-refusal (manifest-data (append (manifest-op :request 5) '(:request ())))))
+  (is equal '(:missing-key 0)
+      (manifest-refusal (manifest-data (manifest-op-without :kind :request '()))))
+  (is equal '(:unknown-key 0)
+      (manifest-refusal (manifest-data (append (manifest-op :request '()) '(:extra 1))))))

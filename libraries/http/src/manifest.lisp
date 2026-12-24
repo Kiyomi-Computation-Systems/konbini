@@ -16,7 +16,8 @@ list of methods here is given. OPTIONS is the application's.")
 administration, or non-JSON operation\").")
 
 (defstruct (operation (:constructor %make-operation
-                          (%method %template %id %kind %policy %contract %handler-factory))
+                          (%method %template %id %kind %policy %contract %handler-factory
+                           %authentication %validator %body %idempotency-key))
                       (:copier nil)
                       (:predicate operation?)
                       (:conc-name %operation-))
@@ -28,7 +29,11 @@ READ-ROUTE-MANIFEST."
   (%kind nil :read-only t)
   (%policy nil :read-only t)
   (%contract "" :type string :read-only t)
-  (%handler-factory nil :read-only t))
+  (%handler-factory nil :read-only t)
+  (%authentication :required :read-only t)
+  (%validator :none :read-only t)
+  (%body :none :read-only t)
+  (%idempotency-key :none :read-only t))
 
 (defstruct (route-manifest (:constructor %make-route-manifest (%operations))
                            (:copier nil)
@@ -57,19 +62,67 @@ proper list of an even number of items whose keys are keywords."
                               (cons (cons (car rest) (cadr rest)) pairs))))))
       (walk value '()))))
 
-(defun %check-keys (pairs allowed position)
+(defun %check-keys (pairs allowed position &optional optional)
   "Signals MANIFEST-INVALID at POSITION: :UNKNOWN-KEY for a key outside
-ALLOWED, then :MISSING-KEY for a key of ALLOWED that is absent, then
-:DUPLICATE-KEY for a key given twice."
+ALLOWED and OPTIONAL, then :MISSING-KEY for a key of ALLOWED that is absent,
+then :DUPLICATE-KEY for a key of either given twice."
   (dolist (pair pairs)
-    (unless (member (car pair) allowed :test #'eq)
+    (unless (or (member (car pair) allowed :test #'eq)
+                (member (car pair) optional :test #'eq))
       (error 'manifest-invalid :reason :unknown-key :position position)))
   (dolist (key allowed)
     (unless (assoc key pairs :test #'eq)
       (error 'manifest-invalid :reason :missing-key :position position)))
-  (dolist (key allowed)
+  (dolist (key (append allowed optional))
     (when (rest (remove-if-not (lambda (pair) (eq key (car pair))) pairs))
       (error 'manifest-invalid :reason :duplicate-key :position position))))
+
+(alexandria:define-constant +request-keys+
+    '((:authentication :required :none)
+      (:validator :none :required)
+      (:body :none :json :merge-patch)
+      (:idempotency-key :none :accepted))
+  :test #'equal
+  :documentation "The keys of an operation's :REQUEST declaration, each with
+the values it may take; the first is the default.")
+
+(defun %request-declaration (value method position)
+  "Four values, the authentication, the validator, the body and the
+idempotency key of the :REQUEST declaration VALUE of the operation of METHOD
+at POSITION. Signals MANIFEST-INVALID :BAD-REQUEST-DECLARATION at POSITION
+for any fault of VALUE."
+  (flet ((refuse ()
+           (error 'manifest-invalid :reason :bad-request-declaration :position position)))
+    (unless (%proper-list? value)
+      (refuse))
+    (let ((pairs (labels ((walk (rest pairs)
+                            (cond ((null rest) (nreverse pairs))
+                                  ((null (cdr rest)) (refuse))
+                                  ((assoc (car rest) +request-keys+ :test #'eq)
+                                   (when (assoc (car rest) pairs :test #'eq)
+                                     (refuse))
+                                   (walk (cddr rest) (acons (car rest) (cadr rest) pairs)))
+                                  (t (refuse)))))
+                   (walk value '()))))
+      (flet ((value-of (key)
+               (let ((given (assoc key pairs :test #'eq))
+                     (allowed (cdr (assoc key +request-keys+ :test #'eq))))
+                 (cond ((null given) (first allowed))
+                       ((member (cdr given) allowed :test #'eq) (cdr given))
+                       (t (refuse))))))
+        (let ((authentication (value-of :authentication))
+              (validator (value-of :validator))
+              (body (value-of :body))
+              (key (value-of :idempotency-key)))
+          ;; the body fits the method (a PATCH has the merge-patch body, declared or
+          ;; not: ADR 0003, "Merge Patch"); an unauthenticated operation takes no
+          ;; idempotency key (ADR 0003)
+          (when (or (and (member method '(:get :head)) (not (eq body :none)))
+                    (and (eq method :patch) (not (eq body :merge-patch)))
+                    (and (eq body :merge-patch) (not (eq method :patch)))
+                    (and (eq authentication :none) (eq key :accepted)))
+            (refuse))
+          (values authentication validator body key))))))
 
 (defun %ascii-lower? (char)
   (char<= #\a char #\z))
@@ -108,7 +161,7 @@ reason, with POSITION."
   "The OPERATION that ITEM, one element of the :OPERATIONS list, describes.
 POSITION is its index."
   (let ((pairs (%manifest-pairs item position)))
-    (%check-keys pairs +operation-keys+ position)
+    (%check-keys pairs +operation-keys+ position '(:request))
     (flet ((value (key) (cdr (assoc key pairs :test #'eq))))
       (let ((method (value :method)))
         (cond ((eq method :options) (%refuse-operation! :options-not-allowed position))
@@ -131,8 +184,14 @@ POSITION is its index."
                   (let ((factory (value :handler-factory)))
                     (unless (functionp factory)
                       (%refuse-operation! :bad-handler-factory position))
-                    (%make-operation method template (copy-seq id) kind policy
-                                     (copy-seq contract) factory)))))))))))
+                    (multiple-value-bind (authentication validator body key)
+                        (%request-declaration (if (assoc :request pairs :test #'eq)
+                                                  (value :request)
+                                                  '())
+                                              method position)
+                      (%make-operation method template (copy-seq id) kind policy
+                                       (copy-seq contract) factory
+                                       authentication validator body key))))))))))))
 
 (defun read-route-manifest (data)
   "The ROUTE-MANIFEST that DATA describes. DATA is plain data that a provider
@@ -142,7 +201,7 @@ can write with no symbol of this package:
 
 where :OPERATIONS is the only key and its value is a proper list, which may
 be empty, of operations, each a property list with exactly these seven keys,
-in any order:
+in any order, and one optional eighth, :REQUEST:
 
   :METHOD           one of +ROUTE-METHODS+.
   :TEMPLATE         a string that PARSE-ROUTE-TEMPLATE accepts.
@@ -166,6 +225,22 @@ in any order:
                     application calls it when handlers are made, after the
                     manifest has been read and compared (decision 7 of the
                     Phase 2 plan).
+  :REQUEST          optional: a property list of at most these keys, each
+                    at most once and each optional, with the first value of
+                    each as its default. Absent is the same as empty.
+                      :AUTHENTICATION  :REQUIRED or :NONE
+                      :VALIDATOR       :NONE or :REQUIRED: whether the
+                                       request needs an If-Match
+                      :BODY            :NONE, :JSON or :MERGE-PATCH
+                      :IDEMPOTENCY-KEY :NONE or :ACCEPTED
+                    A :GET or :HEAD operation has body :NONE. A :PATCH
+                    operation has body :MERGE-PATCH (ADR 0003, \"Merge
+                    Patch\"), so it must say so: it is refused when
+                    :REQUEST, or its :BODY, is absent or gives another
+                    body. :MERGE-PATCH is for :PATCH only. An operation
+                    with :AUTHENTICATION :NONE does not give
+                    :IDEMPOTENCY-KEY :ACCEPTED (ADR 0003: an
+                    unauthenticated operation takes no idempotency key).
 
 Signals a MANIFEST-INVALID with one of these reasons. POSITION is NIL for a
 fault of the top-level list (DATA, its keys, the value of :OPERATIONS) and
@@ -184,13 +259,18 @@ the zero-based index of the operation for a fault inside an operation:
   :BAD-METHOD           any other method outside +ROUTE-METHODS+.
   :BAD-OPERATION-ID  :BAD-KIND  :BAD-POLICY  :BAD-CONTRACT
   :BAD-HANDLER-FACTORY  the value under that key is not as described.
+  :BAD-REQUEST-DECLARATION  the value of :REQUEST is not a proper list of an
+                        even number of items; has a key outside the four
+                        above, or one twice; has a value outside its set; a
+                        body that does not fit the method (above); or an
+                        idempotency key on an unauthenticated operation.
 
 A template that PARSE-ROUTE-TEMPLATE refuses signals a TEMPLATE-INVALID
 with its reason and with TEMPLATE-INVALID-POSITION the zero-based index of
 the operation, and a :TEMPLATE that is not a string a MANIFEST-INVALID with
 reason :BAD-TEMPLATE. Operations are looked at from the first; within one
 operation the structure is looked at before any value, and the values in
-the order of the list above. No other condition is signalled, whatever DATA
+the order of the list above, :REQUEST last. No other condition is signalled, whatever DATA
 is.
 
 Faults between operations (two with one identifier, one method and template
@@ -252,3 +332,27 @@ after it signal a TYPE-ERROR for anything but an OPERATION."
   "The handler factory of OPERATION: the function its data gave."
   (check-type operation operation)
   (%operation-%handler-factory operation))
+
+(defun operation-authentication (operation)
+  "Whether OPERATION needs authentication: :REQUIRED (the default) or :NONE.
+Signals a TYPE-ERROR for anything but an OPERATION."
+  (check-type operation operation)
+  (%operation-%authentication operation))
+
+(defun operation-validator (operation)
+  "Whether OPERATION needs an If-Match validator: :NONE (the default) or
+:REQUIRED. Signals a TYPE-ERROR for anything but an OPERATION."
+  (check-type operation operation)
+  (%operation-%validator operation))
+
+(defun operation-body (operation)
+  "The body OPERATION declares: :NONE (the default), :JSON or :MERGE-PATCH.
+Signals a TYPE-ERROR for anything but an OPERATION."
+  (check-type operation operation)
+  (%operation-%body operation))
+
+(defun operation-idempotency-key (operation)
+  "Whether OPERATION takes an idempotency key: :NONE (the default) or
+:ACCEPTED. Signals a TYPE-ERROR for anything but an OPERATION."
+  (check-type operation operation)
+  (%operation-%idempotency-key operation))

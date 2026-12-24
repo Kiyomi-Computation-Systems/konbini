@@ -283,18 +283,18 @@ answers, but the value is reduced to :ISSUE."
     (is equal (list :missing-required nil (car required))
         (problems-catalog-fault (problems-without-code (car required)))))
   ;; the first missing one, in the order of the constant
-  (is equal '(:missing-required nil "unauthorized")
-      (problems-catalog-fault (problems-without-code "unauthorized")))
-  (is equal '(:missing-required nil "unauthorized")
-      (problems-catalog-fault (remove "not_found" (problems-without-code "unauthorized")
+  (is equal '(:missing-required nil "malformed_request")
+      (problems-catalog-fault (problems-without-code "malformed_request")))
+  (is equal '(:missing-required nil "malformed_request")
+      (problems-catalog-fault (remove "not_found" (problems-without-code "malformed_request")
                                       :key (lambda (entry) (getf entry :code))
                                       :test #'string=)))
-  (is equal '(:missing-required nil "unauthorized")
+  (is equal '(:missing-required nil "malformed_request")
       (problems-catalog-fault (reverse (remove "internal_error"
-                                               (problems-without-code "unauthorized")
+                                               (problems-without-code "malformed_request")
                                                :key (lambda (entry) (getf entry :code))
                                                :test #'string=))))
-  (is equal '(:missing-required nil "unauthorized") (problems-catalog-fault '())))
+  (is equal '(:missing-required nil "malformed_request") (problems-catalog-fault '())))
 
 (define-test problems-every-required-problem-must-have-its-status
   (dolist (required +required-problems+)
@@ -860,10 +860,14 @@ answers, but the value is reduced to :ISSUE."
   (is equal "urn:kcs:konbini:request:" +request-instance-prefix+)
   (is equal "application/problem+json" +problem-media-type+)
   (is equal '(:body :path :query :header) +issue-locations+)
-  (is equal '(401 404 405 409 412 422 500) (mapcar #'cdr +required-problems+))
-  (is equal '(("unauthorized" . 401) ("not_found" . 404) ("method_not_allowed" . 405)
+  (is equal '(400 401 404 405 406 409 412 413 415 422 428 500)
+      (mapcar #'cdr +required-problems+))
+  (is equal '(("malformed_request" . 400) ("unauthorized" . 401) ("not_found" . 404)
+              ("method_not_allowed" . 405) ("not_acceptable" . 406)
               ("idempotency_key_reused" . 409) ("precondition_failed" . 412)
-              ("validation_error" . 422) ("internal_error" . 500))
+              ("payload_too_large" . 413) ("unsupported_media_type" . 415)
+              ("validation_error" . 422) ("precondition_required" . 428)
+              ("internal_error" . 500))
       +required-problems+)
   (is equal '(:subject-deleted :validation-failed :revision-precondition-failed
               :idempotency-key-reused :unchanged)
@@ -937,8 +941,31 @@ answers, but the value is reduced to :ISSUE."
     (true (member (problem-code (unexpected-condition-problem
                                  (problems-catalog) (make-condition 'simple-error) *problems-id*))
                   required :test #'string=))
-    ;; and nothing is required that the library does not answer with
-    (is = 7 (length required))))
+    ;; the five codes RUN-REQUEST-STAGES answers with itself (WP8)
+    (dolist (code '("malformed_request" "not_acceptable" "payload_too_large"
+                    "unsupported_media_type" "precondition_required"))
+      (true (member code required :test #'string=)))
+    ;; and nothing is required that the library does not answer with: the
+    ;; four outcomes, the two routing answers, the generic 500 and the five
+    (is = 12 (length required))
+    (is = 12 (length (remove-duplicates
+                      (append (mapcar #'outcome-problem-code
+                                      (remove :unchanged +shared-outcomes+))
+                              (mapcar #'route-answer-problem-code
+                                      '(:not-found :method-not-allowed))
+                              (list "internal_error" "malformed_request" "not_acceptable"
+                                    "payload_too_large" "unsupported_media_type"
+                                    "precondition_required"))
+                      :test #'string=)))
+    (is equal (sort (copy-list required) #'string<)
+        (sort (remove-duplicates
+               (append (mapcar #'outcome-problem-code (remove :unchanged +shared-outcomes+))
+                       (mapcar #'route-answer-problem-code '(:not-found :method-not-allowed))
+                       (list "internal_error" "malformed_request" "not_acceptable"
+                             "payload_too_large" "unsupported_media_type"
+                             "precondition_required"))
+               :test #'string=)
+              #'string<))))
 
 (define-test problems-printed-values-show-no-text-of-a-request
   ;; a TYPE-ERROR's report prints its argument, and a log may print a value:

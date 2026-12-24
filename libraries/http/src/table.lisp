@@ -244,7 +244,7 @@ so its candidates are compared with those of the structures after it."
 
 (defun %head-ids (candidates administration)
   "The identifiers of the HEAD operations with no GET operation of the same
-composed template, kind and policy."
+composed template, kind, policy, authentication and validator."
   (declare (ignore administration))
   (let* ((routes (mapcar #'%candidate-%route candidates))
          (gets (make-hash-table :test 'equal)))
@@ -261,7 +261,11 @@ composed template, kind and policy."
                                 (eq (operation-kind (%route-%operation route))
                                     (operation-kind (%route-%operation get)))
                                 (eq (operation-policy (%route-%operation route))
-                                    (operation-policy (%route-%operation get))))))))
+                                    (operation-policy (%route-%operation get)))
+                                (eq (operation-authentication (%route-%operation route))
+                                    (operation-authentication (%route-%operation get)))
+                                (eq (operation-validator (%route-%operation route))
+                                    (operation-validator (%route-%operation get))))))))
              routes))))
 
 (defun %administration-outside-ids (candidates administration)
@@ -279,6 +283,16 @@ composed template, kind and policy."
            (lambda (route)
              (and (eq administration (%route-%capability route))
                   (eq :normal (operation-kind (%route-%operation route)))))
+           (mapcar #'%candidate-%route candidates))))
+
+(defun %idempotency-key-ids (candidates administration)
+  "The identifiers of the operations that declare an idempotency key
+:ACCEPTED."
+  (declare (ignore administration))
+  (mapcar #'%route-id
+          (remove-if-not
+           (lambda (route)
+             (eq :accepted (operation-idempotency-key (%route-%operation route))))
            (mapcar #'%candidate-%route candidates))))
 
 (defun %check-operations (candidates administration)
@@ -299,7 +313,8 @@ the documented order, and every operation that has it."
                 (cons :crossing-templates #'%crossing-ids)
                 (cons :head-inconsistent #'%head-ids)
                 (cons :administration-outside-admin #'%administration-outside-ids)
-                (cons :normal-under-administration #'%normal-under-administration-ids)))))
+                (cons :normal-under-administration #'%normal-under-administration-ids)
+                (cons :idempotency-key-unavailable #'%idempotency-key-ids)))))
 
 (defun %method-index (method)
   (position method +route-methods+))
@@ -489,15 +504,20 @@ operation that has that fault, each once, in ascending order:
                           crossing template, each once.
   :HEAD-INCONSISTENT      an operation of method :HEAD for which there is
                           no operation of method :GET with the same
-                          composed path template (STRING=), or whose kind
-                          or policy differs from that GET operation's. The
-                          HEAD operation is the one reported.
+                          composed path template (STRING=), or whose kind,
+                          policy, :AUTHENTICATION or :VALIDATOR declaration
+                          differs from that GET operation's. The HEAD
+                          operation is the one reported.
   :ADMINISTRATION-OUTSIDE-ADMIN  an operation of kind :ADMINISTRATION in the
                           manifest of a capability other than
                           ADMINISTRATION.
   :NORMAL-UNDER-ADMINISTRATION   an operation of kind :NORMAL in the
                           manifest of ADMINISTRATION (kinds :ADMINISTRATION
                           and :NON-JSON compose there).
+  :IDEMPOTENCY-KEY-UNAVAILABLE  an operation that declares
+                          :IDEMPOTENCY-KEY :ACCEPTED in its :REQUEST: the
+                          idempotency library does not exist before
+                          Phase 3.
 
 A literal segment and a parameter at one position are not a fault:
 \"/sessions/current\" beside \"/sessions/{session_id}\" composes, as does

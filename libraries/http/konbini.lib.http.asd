@@ -4,9 +4,10 @@ surface ownership\" and \"URI conventions\"): mount validation, the template
 grammar of provider routes, the route manifest read from plain data, and the
 composed, immutable route table with its lookup; and Problem Details
 (\"Error representation\"): the catalog check, the Problem value and the
-shared outcome names of ADR 0018. It opens no socket, reads no body and
-keeps no state. Paths are matched by Ningle, which is never
-given a request's body."
+shared outcome names of ADR 0018; and the request stages before the
+transaction. It opens no socket and keeps no state; it reads a request body
+only through the function its caller gives, under a limit. Paths are matched
+by Ningle, which is never given a request's body."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "ningle" "lack-component" "konbini.lib.json"
                "konbini.lib.uuidv7")
@@ -17,7 +18,8 @@ given a request's body."
                (:file "paths")
                (:file "manifest")
                (:file "table")
-               (:file "problems"))
+               (:file "problems")
+               (:file "stages"))
   :in-order-to ((test-op (test-op "konbini.lib.http/tests"))))
 
 (defsystem "konbini.lib.http/tests"
@@ -34,7 +36,8 @@ given a request's body."
                (:file "conditions-tests")
                (:file "table-tests")
                (:file "ningle-tests")
-               (:file "problems-tests"))
+               (:file "problems-tests")
+               (:file "stages-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.HTTP.TESTS")))

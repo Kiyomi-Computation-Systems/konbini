@@ -3,12 +3,14 @@
 route templates, route manifests and the composed route table (ADR 0003;
 the descriptor fields of ADR 0008); and Problem Details: the catalog check,
 the Problem value and its JSON, validation issues, and the shared outcome
-names of ADR 0018.
+names of ADR 0018; and the request stages that take a request from the
+in-flight limit to the service operation.
 
-Nothing here opens a socket, reads a request body, reads the clock or the
-environment, or keeps state. Every value made here is immutable: its lists
-are fresh, and a caller that changes its own data afterwards changes
-nothing here.
+Nothing here opens a socket, reads the clock or the environment, or keeps
+state. It reads a request body only through the function its caller gives,
+under a limit, in the request stages (ADR 0018). Every value made here is
+immutable: its lists are fresh, and a caller that changes its own data
+afterwards changes nothing here.
 
 The manifest's data form is provisional until Phase 4 (decision 8 of the
 Phase 2 plan): a provider writes plain data and needs no symbol of this
@@ -16,7 +18,7 @@ package to do it.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.json
                 #:snake-case-name? #:json-value? #:json-object-from-alist
-                #:json-array-from-list)
+                #:json-array-from-list #:parse-json #:json-malformed)
   (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
   (:export
    ;; conditions
@@ -45,6 +47,8 @@ package to do it.")
    #:operation #:operation? #:operation-method #:operation-template
    #:operation-id #:operation-kind #:operation-policy #:operation-contract
    #:operation-handler-factory
+   #:operation-authentication #:operation-validator #:operation-body
+   #:operation-idempotency-key
    ;; table
    #:route-table #:route-table? #:compose-route-table #:route-table-routes
    #:route #:route? #:route-method #:route-path-template #:route-capability
@@ -68,4 +72,16 @@ package to do it.")
    #:unexpected-condition-problem
    ;; outcomes
    #:+shared-outcomes+ #:outcome-problem-code #:outcome-problem
-   #:route-answer-problem-code))
+   #:route-answer-problem-code
+   ;; stages
+   #:+request-stages+
+   #:stage-protocol-violated #:stage-protocol-violated-stage
+   #:request-head #:request-head? #:make-request-head
+   #:head-content-length #:head-content-type #:head-accept #:head-if-match
+   #:refusal #:refusal? #:make-refusal #:outcome-refusal
+   #:refusal-code #:refusal-issues #:refusal-retry-after #:refusal-allow
+   #:refusal-stage #:refusal-problem
+   #:application-stages #:application-stages? #:make-application-stages
+   #:operation-stages #:operation-stages? #:make-operation-stages
+   #:read-body-within
+   #:run-request-stages))

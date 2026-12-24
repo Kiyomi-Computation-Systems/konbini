@@ -524,7 +524,9 @@ WP4's writer. WP9 and WP10 come last.
   "Request limits"; EV 17, 18, the first half of 36 and the second half
   of 37.
 - *Watched failure:* stage 5 runs before stage 4.
-- *Decisions at start:* 8 and 10.
+- *Decisions at start:* 8 and 10. Decision 8 was decided at WP6 and
+  decision 10 by the owner on 2026-12-24 as recommended; built
+  (MD-LIF-62, MD-LIF-63; FL-HTP-03).
 - *Note:* the interface is provisional. Koseki may change it in Phase 3 and
   it is fixed against Akaibu in Phase 4 (ADR 0018, "Order of work").
 - *From WP5:* an identifier taken from the request, a path segment for
@@ -571,6 +573,14 @@ WP4's writer. WP9 and WP10 come last.
   consuming =/tests= system supplies.
 - *Limit:* no service runs the group in this phase. The group is held by
   its own failing adapters.
+- *From WP8:* =run-request-stages= takes the application's functions as
+  one value and the service's as another, so the suite replaces the first
+  with its own. It has no probe: the suite's probes after stage 2 and
+  after stage 6 are made here, by wrapping the fence's entry function and
+  the gate. A refusal names its stage (=refusal-stage=), which is what a
+  case compares. An operation that declares the idempotency key cannot
+  be composed until Phase 3, so the pair of stages 5 and 6 has no case
+  through a composed table yet.
 
 *** WP10. The conformance lint
 
@@ -662,6 +672,18 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
   load or build time; =cl:random= would not fail the test, because the
   entry point reseeds it. =scripts/tests/runtime-test.sh= already starts
   the binary twice for the process generation.
+- *From WP8:* the request value made here is what =run-request-stages=
+  hands to the service's functions unopened: it holds the path
+  parameters, the query and the header values an operation needs
+  (=If-Match=, =If-None-Match=). The head the library reads is four
+  values: the declared length as a number or nothing, =Content-Type=,
+  =Accept= and =If-Match=. =read-body-within= copies each chunk, so the
+  reader may fill one buffer again. A body sent to an operation that
+  takes none is never read by the library: the connection's handling of
+  it is this package's. A refusal carries =Retry-After= and =Allow=
+  beside its code; they are headers, not members of the Problem. What
+  the admission function counts is released here when the request ends,
+  however it ends.
 
 *** WP13. Transport rules
 
@@ -706,6 +728,16 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *From WP6:* the library's =Allow= set never holds =OPTIONS=. Whether the
   header of a =405= adds it is decided with the CORS package ("Out of
   scope", the CORS row); nothing here may close that off.
+- *From WP8:* the library's function already orders admission, the
+  transport refusals, the route's answer and framing; the application
+  gives it =find-route='s answer and does not make =404= or =405= itself.
+  It judges =406= for JSON operations only: a non-JSON operation has no
+  =406= in stage B until the manifest can name its success type (the
+  first one is Phase 5's OPML export). Stage 1 is one function given the
+  route and the head; a rule that reads members of the body comes with
+  Koseki. The codes the function answers with are in
+  =+required-problems+=.
+
 *** WP15. Pagination, conditional requests and creation
 
 - *Starts with:* a cursor issued to one subject must be =422
@@ -784,6 +816,11 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
   contract is not compared (MD-LIF-60). Decision 19 says whether a =HEAD=
   counts as its =GET='s operation. Two templates of one structure always
   have the same parameter names, so a path is one key in the document.
+- *From WP8:* an operation now declares its authentication, validator,
+  body and idempotency key in the manifest; these are facts the fragment
+  can be compared with. An explicit =HEAD= must declare the
+  authentication and validator of its =GET=.
+
 *** WP19. Fragments in the image, composition at start, and the route
 
 - *Starts with:* a provider whose fragment names another capability must
@@ -1056,3 +1093,4 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-24 | WP2a, without a review | The pin of SBCL moved from 2.6.4 to 2.6.11: a package definition in =manifest.scm=, the checksum CI and the image build read, the Jzon exception removed, =make check= made to start with the doctor | Built by the foreman. Every gate passes on 2.6.11, the tail-call and declared-return-type tests included, and the probes of spike 1 give the same verdicts on both architectures (52 on x86-64, 51 on arm64). A gate was found to pass on the wrong compiler after Guix served a cached profile, and a first report that it had passed on 2.6.11 was withdrawn (FL-BLD-02; MD-LIF-58) | The release notes of 2.6.5 to 2.6.9 are unread. Guix is looked at from time to time for a packaged 2.6.11 |
 | 2026-12-24 | WP6, with a read-only review | =konbini.lib.http=: mounts, route templates, the route manifest, composition and the lookup through Ningle; the pinned facts about Ningle | Built from failing tests against stubs by three builders, corrected by one fixer and the foreman. Decisions 7, 8 and 9 as recommended. The review's own oracle agreed with the library over 1.1 million lookups, and it found three wrong behaviours, one of them the foreman's specification (ambiguity refused for one method only), and seven planted defects of fifteen that no test caught; all corrected (FL-HTP-01). 2199 assertions | The foreman's choices where the record is silent (MD-LIF-60), approved by the owner on 2026-12-24; the cost of a lookup, not acted on; the mount keys, at WP11 |
 | 2026-12-24 | WP7, with a read-only review | =konbini.lib.http=: the catalog check, the Problem value and its JSON, validation issues in a stated order, the generic =500= and the shared outcome names | Built from a failing test against stubs by one builder, reviewed read-only, corrected by the foreman. Decision 11 as recommended (MD-LIF-61). The review found no disagreement with the records; seven of its 17 planted defects survived and one was caught only by a hang, and each now fails a named test (FL-HTP-02). The four values print no text of a request | For WP8 and WP12: the notes "From WP7". Issues sort by code point, so =/items/10= comes before =/items/2=; the record asks only for a stated order |
+| 2026-12-24 | WP8, with a read-only review | =konbini.lib.http=: the request-stage function, the manifest's request declaration, the body reader, refusals | Built test-first against stubs by one builder, reviewed read-only, corrected by one fixer. Decision 10 as recommended (MD-LIF-62); the foreman's choices in MD-LIF-63. The review found the order right and 14 of its 18 planted defects alive, and five defects of substance: the service's functions could not see the request, a =HEAD= could drop its =GET='s authentication, the body reader kept the caller's vectors, =Accept= ignored precedence, and the manifest took two declarations ADR 0003 forbids. All corrected from failing tests (FL-HTP-03) | For WP9, WP12, WP14 and WP18: the notes "From WP8". Stage 1's body-dependent rules, a non-JSON operation's =406= and body type, and a body limit declared in the manifest are not built. WP9 and WP10 remain in stage A, and its interface review and the owner's checkpoint follow them |
