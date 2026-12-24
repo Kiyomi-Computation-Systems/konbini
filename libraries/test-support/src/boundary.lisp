@@ -301,25 +301,93 @@ depends on a system of DEPENDENCY-KIND and DEPENDENCY-PRIMARY, or NIL."
     (:library (case dependency-kind
                 ((:service :application :product) :library-depends-upward)))))
 
+(alexandria:define-constant +conformance-may-depend-on+
+    '("konbini.lib.sqlite" "parachute" "konbini.lib.test-support")
+  :test #'equal
+  :documentation "The systems any /conformance system may depend on, beside
+its own library (ADR 0002, \"Dependency rules\").")
+
+(defun %conformance-facet? (facet)
+  "True when FACET, the text after a system name's first slash or NIL, names
+a conformance suite: conformance itself, or a system below it."
+  (and facet
+       (or (string= facet "conformance")
+           (and (> (length facet) 12)
+                (string= "conformance/" facet :end2 12)))))
+
+(defun %conformance-system? (name)
+  "True when NAME is a /conformance system of some owner."
+  (%conformance-facet? (nth-value 2 (system-family name))))
+
+(defun %service-consumes? (primary library dependencies-by-name)
+  "True when the service PRIMARY or its /http system names LIBRARY, a
+primary system name, in DEPENDENCIES-BY-NAME, a table from a system name to
+the names it depends on."
+  (flet ((names-library? (system)
+           (find library (gethash system dependencies-by-name) :test #'string=)))
+    (or (names-library? primary)
+        (names-library? (concatenate 'string primary "/http")))))
+
+(defun %conformance-rule (name dependency dependencies-by-name)
+  "The /conformance rule broken when the system NAME depends on DEPENDENCY,
+or NIL (ADR 0002, \"Dependency rules\"):
+
+- a /conformance system depends only on +CONFORMANCE-MAY-DEPEND-ON+ and,
+  when its owner is a library, on that library's primary system;
+- only a /tests system depends on a /conformance system;
+- a service's /tests system depends on the suite of a library only when the
+  service consumes that library, and any other /tests system only on the
+  suite of its own owner, when that owner is a library."
+  (multiple-value-bind (kind primary facet) (system-family name)
+    (cond ((%conformance-facet? facet)
+           (unless (or (and (eq kind :library) (string= dependency primary))
+                       (find dependency +conformance-may-depend-on+ :test #'string=))
+             :conformance-depends-outside))
+          ((not (%conformance-system? dependency)) nil)
+          ((not (equal facet "tests")) :conformance-used-outside-tests)
+          (t (let ((library (nth-value 1 (system-family dependency))))
+               (unless (if (eq kind :service)
+                           (%service-consumes? primary library dependencies-by-name)
+                           (and (eq kind :library) (string= library primary)))
+                 :conformance-not-consumed))))))
+
+(defun %dependencies-by-name (facts)
+  "A table from the name of each of FACTS to the names it depends on. A name
+that several facts share, a system defined in two files, maps to what any
+of them names."
+  (let ((table (make-hash-table :test 'equal)))
+    (dolist (fact facts table)
+      (setf (gethash (system-fact-name fact) table)
+            (append (system-fact-depends-on fact)
+                    (gethash (system-fact-name fact) table))))))
+
 (defun dependency-findings (facts)
   "The BOUNDARY-FINDINGs of the dependency rules that the declared
 dependencies of FACTS, a list of SYSTEM-FACTs, break. Each dependency must
-be a system name, as SYSTEM-FACTS gives it: anything else is refused."
+be a system name, as SYSTEM-FACTS gives it: anything else is refused. One
+dependency can break an owner rule and a /conformance rule; both are
+reported."
   (check-type facts list)
-  (mappend
-   (lambda (fact)
-     (multiple-value-bind (kind primary) (system-family (system-fact-name fact))
-       (mappend (lambda (dependency)
-                  (check-type dependency string)
-                  (multiple-value-bind (dependency-kind dependency-primary)
-                      (system-family dependency)
-                    (let ((rule (%dependency-rule kind primary dependency-kind
-                                                  dependency-primary)))
-                      (when rule
-                        (list (%boundary-finding rule (system-fact-name fact)
-                                        (format nil "depends on ~A" dependency)))))))
-                (system-fact-depends-on fact))))
-   facts))
+  (let ((dependencies-by-name (%dependencies-by-name facts)))
+    (mappend
+     (lambda (fact)
+       (let ((name (system-fact-name fact)))
+         (multiple-value-bind (kind primary) (system-family name)
+           (mappend
+            (lambda (dependency)
+              (check-type dependency string)
+              (multiple-value-bind (dependency-kind dependency-primary)
+                  (system-family dependency)
+                (mapcar (lambda (rule)
+                          (%boundary-finding rule name
+                                             (format nil "depends on ~A" dependency)))
+                        (remove nil
+                                (list (%dependency-rule kind primary dependency-kind
+                                                        dependency-primary)
+                                      (%conformance-rule name dependency
+                                                         dependencies-by-name))))))
+            (system-fact-depends-on fact)))))
+     facts)))
 
 (defun aggregation-findings (facts aggregated)
   "The BOUNDARY-FINDINGs of the aggregation rule among FACTS, a list of
@@ -378,6 +446,16 @@ import from the package named PACKAGE-NAME."
                   ((:application :product) t)))
       (:library (member owner-kind '(:service :application :product))))))
 
+(defun %suite-may-use? (primary package-name)
+  "True when the /conformance system of the library PRIMARY may use or import
+from the package named PACKAGE-NAME: COMMON-LISP, PARACHUTE, and the
+packages of its own library and of the project systems in
++CONFORMANCE-MAY-DEPEND-ON+."
+  (or (find package-name '("COMMON-LISP" "PARACHUTE") :test #'string=)
+      (%belongs-to? package-name primary)
+      (%belongs-to? package-name "konbini.lib.sqlite")
+      (%belongs-to? package-name "konbini.lib.test-support")))
+
 (defun %other-project-owner? (primary package-name)
   "True when the package named PACKAGE-NAME belongs to a project owner, the
 product, the application, a service or a library, other than the primary
@@ -400,10 +478,14 @@ KIND, primary name PRIMARY and FACET."
        (list (%boundary-finding :test-package-name system
                        (format nil "test package ~A does not end in .TESTS" name))))
      (mappend (lambda (foreign)
-                (when (%foreign-package-owner? kind primary foreign)
-                  (list (%boundary-finding :foreign-import system
-                                  (format nil "package ~A uses or imports from ~A"
-                                          name foreign)))))
+                (let ((detail (format nil "package ~A uses or imports from ~A"
+                                      name foreign)))
+                  (append
+                   (when (%foreign-package-owner? kind primary foreign)
+                     (list (%boundary-finding :foreign-import system detail)))
+                   (when (and (%conformance-facet? facet)
+                              (not (%suite-may-use? primary foreign)))
+                     (list (%boundary-finding :conformance-import system detail))))))
               (remove-duplicates (append (package-fact-uses package)
                                          (package-fact-imports-from package))
                                  :test #'string=))

@@ -528,6 +528,30 @@ application, and the number of facts of that system."
        (is = 2 system-count)
        (is = 2 observed-count)))))
 
+(define-test boundary-findings-include-the-conformance-findings
+  ;; Facts read by ASDF from definition files: a suite that depends on an
+  ;; agreed utility, and a service whose /http system depends on the suite.
+  (call-with-probe-fixtures
+   '(("libraries/probe-suite/konbini.lib.probe-suite.asd"
+      . "(defsystem \"konbini.lib.probe-suite\")
+(defsystem \"konbini.lib.probe-suite/conformance\"
+  :depends-on (\"konbini.lib.probe-suite\" \"parachute\" \"alexandria\"))")
+     ("services/probe-user/konbini.service.probe-user.asd"
+      . "(defsystem \"konbini.service.probe-user\" :depends-on (\"konbini.lib.probe-suite\"))
+(defsystem \"konbini.service.probe-user/http\"
+  :depends-on (\"konbini.service.probe-user\" \"konbini.lib.probe-suite/conformance\"))"))
+   (lambda (root)
+     (let ((findings (konbini.lib.test-support::boundary-findings
+                      root
+                      (lambda (name mode)
+                        (make-load-observation :system name :mode mode
+                                               :loaded-systems (list name))))))
+       (is equal '((:conformance-depends-outside "konbini.lib.probe-suite/conformance")
+                   (:conformance-used-outside-tests "konbini.service.probe-user/http"))
+           (findings-of findings))
+       (is equal "depends on alexandria"
+           (boundary-finding-detail (first findings)))))))
+
 (define-test boundary-findings-include-a-tests-system-outside-the-aggregate
   ;; The aggregate is the real konbini.product/tests, which does not run
   ;; this fixture's tests.
