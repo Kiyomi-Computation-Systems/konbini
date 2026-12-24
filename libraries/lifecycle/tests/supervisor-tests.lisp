@@ -832,9 +832,8 @@
            :ticked)
          :name "test ticker 2")))
 
-;;; The boundary handles ERROR only
-
-(define-condition test-serious-condition (serious-condition) ())
+;;; The boundary handles ERROR only. TEST-SERIOUS-CONDITION is defined in
+;;; ledger-tests.lisp, which this system loads first.
 
 (define-test the-boundary-lets-a-non-error-serious-condition-through
   (let* ((generation (konbini.lib.lifecycle::%make-generation

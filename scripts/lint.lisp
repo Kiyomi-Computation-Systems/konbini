@@ -12,7 +12,8 @@
 ;;; lint at the files under that directory instead, at the same paths:
 ;;; scripts/tests/model-lint-test.sh gives it a fixture tree. The argument
 ;;; arrives as data and is never read as Lisp. More than one is a usage
-;;; error, exit status 2.
+;;; error, exit status 2. Then the model lint does not read the repository's
+;;; systems either (the tests the manifest names, names defined twice).
 (asdf:load-system "konbini.lib.test-support")
 
 (let ((repository (uiop:pathname-parent-directory-pathname
@@ -30,4 +31,4 @@
                          repository)))
          ;; Both lints run and print, whatever the first one finds.
          (max (konbini.lib.test-support:lint-command! repository)
-              (konbini.lib.test-support:model-lint-command! models))))))
+              (konbini.lib.test-support:model-lint-command! models :repository (and (null arguments) repository)))))))

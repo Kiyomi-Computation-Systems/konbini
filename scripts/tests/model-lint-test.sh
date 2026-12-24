@@ -75,4 +75,18 @@ fi
 lint "$tmp/clean" "$tmp/dirty"
 check $? 2 "the lint command refuses two arguments"
 
+# With no argument the lint reads the repository itself, its systems
+# included: the tests the coverage manifest names, and names defined twice.
+# Only that the systems were read is checked here; `make lint` runs the same
+# command next and fails on a finding.
+lint
+if grep -aq '^model lint: .* and [1-9][0-9]* systems$' "$tmp/out" \
+   || grep -aq '^model lint: [1-9][0-9]* finding' "$tmp/out"; then
+  echo "ok   the lint of the repository reads its systems"
+else
+  fail=1
+  echo "FAIL the lint of the repository did not say it read the systems:" >&2
+  grep -av '^;' "$tmp/out" >&2
+fi
+
 exit $fail

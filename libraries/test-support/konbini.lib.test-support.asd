@@ -16,10 +16,11 @@ it outside a /tests or /conformance system."
                (:file "model-lint")
                (:file "shared-rules")
                (:file "coverage-manifest")
-               (:file "model-lint-command")
                (:file "seal")
                (:file "boundary")
-               (:file "boundary-probe"))
+               (:file "boundary-probe")
+               (:file "duplicate-definitions")
+               (:file "model-lint-command"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
 
 (defsystem "konbini.lib.test-support/tests"
@@ -37,7 +38,8 @@ also runs the deep-recursion tests of konbini.lib.test-support/tail-calls."
                (:file "seal-tests")
                (:file "boundary-tests")
                (:file "boundary-probe-tests")
-               (:file "model-lint-tests"))
+               (:file "model-lint-tests")
+               (:file "duplicate-definitions-tests"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tail-calls")))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

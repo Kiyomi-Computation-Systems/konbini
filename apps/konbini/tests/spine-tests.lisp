@@ -225,10 +225,64 @@ and PAIRS, (KEY . TEXT), set besides."
 ;;;; The store's real worker through the real coordinator (Phase 1 plan,
 ;;;; WP9). These rest on real time: the supervisor ticks by itself.
 
-(defun spine-konbini-threads ()
-  "The number of live threads the supervisors and workers of this image own."
-  (count-if (lambda (thread) (search "konbini" (sb-thread:thread-name thread)))
-            (sb-thread:list-all-threads)))
+(defun %spine-konbini-thread-set ()
+  "The live threads the supervisors and workers of this image own: the
+threads themselves, not their number."
+  (remove-if-not (lambda (thread) (search "konbini" (sb-thread:thread-name thread)))
+                 (sb-thread:list-all-threads)))
+
+(defun %spine-no-new-thread? (before)
+  "True when every live konbini thread is one of BEFORE, a list from
+`%spine-konbini-thread-set`. A thread of BEFORE that has ended is fine."
+  (every (lambda (thread) (member thread before :test #'eq))
+         (%spine-konbini-thread-set)))
+
+(define-test spine-no-new-thread-check-ignores-a-thread-that-ended-meanwhile
+  ;; A thread an earlier test released ends during this one: the count falls,
+  ;; and nothing leaked. The identity check passes; a count comparison fails.
+  (let* ((release (sb-thread:make-semaphore))
+         (thread (sb-thread:make-thread (lambda () (sb-thread:wait-on-semaphore release))
+                                        :name "konbini-hygiene-probe"))
+         (before (%spine-konbini-thread-set)))
+    (true (member thread before :test #'eq))
+    (sb-thread:signal-semaphore release)
+    (sb-thread:join-thread thread)
+    (true (fk-wait-until (lambda () (%spine-no-new-thread? before)))
+          "an ended thread of the before-set was counted as new")))
+
+(define-test spine-no-new-thread-check-sees-a-thread-started-meanwhile
+  (let* ((release (sb-thread:make-semaphore))
+         (before (%spine-konbini-thread-set))
+         (thread (sb-thread:make-thread (lambda () (sb-thread:wait-on-semaphore release))
+                                        :name "konbini-hygiene-probe")))
+    (unwind-protect (false (%spine-no-new-thread? before))
+      (sb-thread:signal-semaphore release)
+      (sb-thread:join-thread thread))
+    (true (fk-wait-until (lambda () (%spine-no-new-thread? before))))))
+
+(defun %spine-descriptors-under (path)
+  "The targets of this process's open descriptors that begin with PATH: a
+database file and the files SQLite keeps beside it. The lock file is left
+out: an application never releases its database lock (START-APPLICATION!,
+step 2), so every application of this image keeps that one."
+  (remove-if-not (lambda (target)
+                   (and target
+                        (alexandria:starts-with-subseq path target)
+                        (not (alexandria:ends-with-subseq ".lock" target))))
+                 (mapcar (lambda (number)
+                           (sb-unix:unix-readlink (format nil "/proc/self/fd/~D" number)))
+                         (alexandria:iota 1024))))
+
+(defun %spine-close-left-handles! (store path)
+  "A stop that ran past its deadline releases nothing beneath a live worker
+(MD-LIF-33), so the pool and the readiness probe of STORE are still open
+once the worker is gone. Close them, and require that this process then
+holds no descriptor on the database at PATH."
+  (true (consp (%spine-descriptors-under path))
+        "the stop left nothing open: this cleanup is no longer needed")
+  (true (konbini.service.spine-store:spine-store-pool store) "the stop released the pool")
+  (konbini.service.spine-store:close-left-handles! store)
+  (is equal '() (%spine-descriptors-under path)))
 
 (define-test spine-a-worker-that-exhausts-its-budget-shuts-the-application-down
   ;; ADR 0007, APP-10: a readiness-critical worker's terminal condition in
@@ -266,10 +320,10 @@ and PAIRS, (KEY . TEXT), set besides."
        (spine-migrate! path)
        (let ((application (spine-application
                            path '("spine-store.test.worker-fault" . "error-before-report")))
-             (threads (spine-konbini-threads)))
+             (before (%spine-konbini-thread-set)))
          (is eq :stopped (start-application! application))
          ;; No supervisor or worker thread outlives the stopped application.
-         (true (fk-wait-until (lambda () (= threads (spine-konbini-threads))))
+         (true (fk-wait-until (lambda () (%spine-no-new-thread? before)))
                "a thread outlived the failed start")
          (false (member "APP-04" (application-rows application) :test #'string=))
          (is equal '(("spine-store" . "start_failed"))
@@ -332,7 +386,8 @@ and PAIRS, (KEY . TEXT), set besides."
                   (lambda ()
                     (notany #'konbini.lib.lifecycle:worker-observation-thread-alive?
                             (konbini.service.spine-store:spine-store-worker-observations
-                             store)))))))))))
+                             store)))))
+           (%spine-close-left-handles! store path)))))))
 
 ;;; A request that holds a pool connection across a shutdown (Phase 1 plan,
 ;;; WP10; ADR 0007, "Request admission and bounded shutdown": "an in-flight
@@ -418,9 +473,10 @@ and PAIRS, (KEY . TEXT), set besides."
                     (sb-thread:join-thread request :default :timeout :timeout 10))
                 (is = 0 (application-in-flight application)))
            (konbini.service.spine-store:release-held-connections! store)
-           (sb-thread:join-thread request :default nil :timeout 10)
-           ;; The application released nothing; the test closes what it left.
-           (konbini.lib.sqlite:close-pool! pool)))))))
+           (sb-thread:join-thread request :default nil :timeout 10))
+         ;; The application released nothing: the worker, the pool and the
+         ;; probe are still there.
+         (%spine-close-left-handles! store path))))))
 
 ;;;; Closing-package tests: a fresh start after a failed one (ADR 0007 AC 3),
 ;;;; a stalled uncancellable critical worker (ADR 0007 AC 7), and `serve`
@@ -436,16 +492,6 @@ adds one to the first element of the list LISTENS each time it is called."
                                        (incf (first listens))
                                        (constantly t))))
 
-(defun %spine-settled-thread-count ()
-  "The number of konbini threads once it has stayed the same for 200 ms: a
-thread an earlier test released may still be ending."
-  (serapeum:nlet settle ((count (spine-konbini-threads)) (tries 0))
-    (sleep 0.2)
-    (let ((again (spine-konbini-threads)))
-      (if (or (= again count) (> tries 50))
-          again
-          (settle again (1+ tries))))))
-
 (defun %spine-fresh-start-after-failure! (failing-pairs expected-failure)
   "Fail a start of the spine profile with FAILING-PAIRS, the (KEY . TEXT)
 pairs of the failure, and expect the single failure EXPECTED-FAILURE, then
@@ -453,7 +499,7 @@ start a fresh application on the same database and directory."
   (call-with-spine-directory
    (lambda (directory)
      (let ((path (concatenate 'string directory "app.db"))
-           (threads (%spine-settled-thread-count)))
+           (before (%spine-konbini-thread-set)))
        (spine-migrate! path)
        (let ((failed (apply #'spine-application path failing-pairs)))
          (is eq :stopped (start-application! failed))
@@ -465,7 +511,7 @@ start a fresh application on the same database and directory."
          (false (konbini.service.spine-store:spine-store-pool
                  (spine-service failed "spine-store"))))
        ;; Nothing of the failed start outlives it.
-       (true (fk-wait-until (lambda () (= threads (spine-konbini-threads))))
+       (true (fk-wait-until (lambda () (%spine-no-new-thread? before)))
              "a thread outlived the failed start")
        ;; A fresh application in the same image and on the same files.
        (let ((again (spine-application path)))
@@ -479,7 +525,7 @@ start a fresh application on the same database and directory."
          (is = 0 (application-exit-status again))
          (is equal '() (final-report-failures (application-final-report again)))
          (true (final-report-complete? (application-final-report again))))
-       (true (fk-wait-until (lambda () (= threads (spine-konbini-threads))))
+       (true (fk-wait-until (lambda () (%spine-no-new-thread? before)))
              "a thread outlived the final stop")))))
 
 (define-test spine-a-fresh-application-starts-after-a-late-step-failure
@@ -552,7 +598,8 @@ start a fresh application on the same database and directory."
                   (lambda ()
                     (notany #'konbini.lib.lifecycle:worker-observation-thread-alive?
                             (konbini.service.spine-store:spine-store-worker-observations
-                             store)))))))))))
+                             store)))))
+           (%spine-close-left-handles! store path)))))))
 
 ;;; serve refuses a corrupt or read-only database before any traffic (ADR
 ;;; 0005): nothing is bound, nothing is written, the exit status is nonzero.

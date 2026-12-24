@@ -267,6 +267,35 @@ and a symbol for fixture X to export.")
     (is eq :test (load-observation-mode observation))
     (true (search "The probe fixture's tests fail." errors))))
 
+;; FL-BND-03: a test framework reports a failed test on standard output, so
+;; a probe that discards it leaves a failure with nothing to read.
+(define-test observe-load-passes-on-the-standard-output-of-a-failed-probe
+  (multiple-value-bind (observation errors)
+      (observe-fixture-quoting-errors
+       (list (cons "konbini.service.probe-tests-report.asd"
+                   "(defsystem \"konbini.service.probe-tests-report\"
+  :perform (test-op (operation component)
+             (format *standard-output* \"~&The report names the failed test.~%\")
+             (finish-output *standard-output*)
+             (error 'simple-error :format-control \"The tests failed.\")))"))
+       "konbini.service.probe-tests-report"
+       :mode :test)
+    (false (zerop (load-observation-status observation)))
+    (true (search "The report names the failed test." errors))
+    (true (search "The tests failed." errors))))
+
+(define-test observe-load-prints-nothing-of-a-probe-that-succeeds
+  (multiple-value-bind (observation errors)
+      (observe-fixture-quoting-errors
+       (list (cons "konbini.service.probe-tests-pass.asd"
+                   "(defsystem \"konbini.service.probe-tests-pass\"
+  :perform (test-op (operation component)
+             (format *standard-output* \"~&A report nobody needs.~%\")))"))
+       "konbini.service.probe-tests-pass"
+       :mode :test)
+    (is = 0 (load-observation-status observation))
+    (is equal "" errors)))
+
 (define-test observe-load-kills-a-probe-that-passes-its-time-limit
   (let ((start (get-internal-real-time)))
     (multiple-value-bind (observation errors)

@@ -34,6 +34,13 @@
           ((zerop tries) nil)
           (t (sleep 0.02) (wait (1- tries))))))
 
+(defun fault-reached? (store)
+  "True once the first generation of STORE's worker acts on its fault, within
+ten seconds. A stall is measured from the worker's last heartbeat on the
+test's clock, so the clock moves only after that heartbeat (FL-BND-03)."
+  (eventually? (lambda ()
+                 (= 1 (konbini.service.spine-store:spine-store-worker-faults-reached store)))))
+
 (defun worker-store (path clock log &rest options)
   "A store on PATH whose worker reads CLOCK and reports to LOG."
   (make-spine-store :name "spine-store" :process-generation "generation-1"
@@ -182,6 +189,7 @@ release."
                                                :worker-fault-generations 1))
            (ledger (make-handle-ledger)))
       (start-service! store (open-context) ledger)
+      (true (fault-reached? store))
       ;; At the threshold of two seconds exactly it is not stalled.
       (advance-clock! clock 2000)
       (sleep 0.5)
@@ -213,6 +221,7 @@ release."
       (start-service! store (open-context) ledger)
       (unwind-protect
            (progn
+             (true (fault-reached? store))
              (advance-clock! clock 2001)
              (true (eventually? (lambda () (= 1 (length (logged-events log))))))
              (advance-clock! clock 4999)

@@ -39,10 +39,14 @@ holds the same rule for the shell."
                       ((= minor 44) (>= patch 6))
                       (t nil)))))))
 
+(defvar *version-source* '%sqlite3-libversion
+  "The function LOADED-SQLITE-VERSION asks. A test binds it to report another
+version to its own thread; nothing sets it.")
+
 (defun loaded-sqlite-version ()
   "The version string of the SQLite library loaded into this process, asked
 of the library itself (sqlite3_libversion), never of an executable."
-  (%sqlite3-libversion))
+  (funcall *version-source*))
 
 (defun check-sqlite-runtime! (&optional (version (loaded-sqlite-version)))
   "Signal SQLITE-RUNTIME-UNSUPPORTED, with the version, unless VERSION is

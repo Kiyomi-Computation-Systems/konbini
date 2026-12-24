@@ -167,7 +167,27 @@ under ROOT, a directory pathname."
                           (and file (cons path (uiop:read-file-string file)))))
                       (%model-lint-paths))))
 
-(defun model-lint-command! (root)
+(defun %definition-findings! (repository manifest)
+  "Two values: the findings of the two checks on the Lisp sources of the systems of the
+repository at REPOSITORY, a directory pathname: COVERAGE-TEST-FINDINGS on
+MANIFEST, the text of the coverage manifest, or NIL for none, and
+DUPLICATE-DEFINITION-FINDINGS; and the number of systems read. It loads
+the definition files of the repository, as the boundary checks do
+(SYSTEM-FACTS)."
+  (let* ((repository (uiop:truenamize repository))
+         (sources (system-definition-sources (system-facts repository) repository)))
+    (values (append (and manifest
+                         (coverage-test-findings
+                          +coverage-manifest-path+ manifest
+                          (mapcar (lambda (system)
+                                    (cons (car system)
+                                          (mappend (lambda (file) (defined-test-names (cdr file)))
+                                                   (cdr system))))
+                                  sources)))
+                    (duplicate-definition-findings sources))
+            (length sources))))
+
+(defun model-lint-command! (root &key repository)
   "Run the model and traceability lint on the files under ROOT, a directory
 pathname, and return the process exit status: 0 when MODEL-LINT-FINDINGS
 finds nothing; otherwise 1, after printing each finding, one line each, to
@@ -177,18 +197,34 @@ It also reads the Lisp test sources under every tests/ directory of
 libraries/, services/ and apps/ (%TEST-LISP-FILES), except the files under
 libraries/test-support/tests/, which name retired IDs on purpose.
 
+When REPOSITORY, a directory pathname, is given, it also checks the Lisp
+sources of the systems that the definition files under REPOSITORY define:
+each test the coverage manifest under ROOT names is defined, and no name is
+defined twice in one system (%DEFINITION-FINDINGS!), and the line it prints
+when it finds nothing gives the number of systems read. Without it, as in a
+fixture tree that has no system, it does not.
+
 The lint does not check these bullets of the verification plan's
 \"Layer 0\", because no file it reads records them: \"a race row or
 cross-machine invariant has no assigned proof\", and \"an implementation
 test names no model revision\"."
   (check-type root pathname)
-  (let ((findings (model-lint-findings (%read-model-lint-sources! root)
-                                          (%read-test-sources! root))))
+  (check-type repository (or null pathname))
+  (multiple-value-bind (findings system-count)
+      (let* ((sources (%read-model-lint-sources! root))
+             (model-findings (model-lint-findings sources (%read-test-sources! root))))
+        (if repository
+            (multiple-value-bind (definition-findings count)
+                (%definition-findings! repository (cdr (assoc +coverage-manifest-path+ sources
+                                                              :test #'string=)))
+              (values (append model-findings definition-findings) count))
+            (values model-findings nil)))
     (dolist (finding findings)
       (format *error-output* "~&~A~%" (lint-finding-text finding)))
     (cond (findings
            (format *error-output* "~&model lint: ~D finding~:P~%" (length findings))
            1)
           (t
-           (format t "~&model lint: no finding in ~D files~%" (length (%model-lint-paths)))
+           (format t "~&model lint: no finding in ~D files~@[ and ~D systems~]~%"
+                   (length (%model-lint-paths)) system-count)
            0))))

@@ -169,14 +169,23 @@ was killed."
                (uiop:wait-process process)
                nil)))))
 
-(defun pass-on-probe-errors! (name mode status why errors)
+(defun pass-on-probe-file! (label file)
+  "Print to *ERROR-OUTPUT* the text of FILE, under a line that says LABEL,
+or nothing when FILE is empty."
+  (let ((text (uiop:read-file-string file :external-format '(:utf-8 :replacement #\?))))
+    (unless (zerop (length text))
+      (format *error-output* "~&boundary-probe: ~A:~%" label)
+      (write-string text *error-output*)
+      (fresh-line *error-output*))))
+
+(defun pass-on-probe-errors! (name mode status why output errors)
   "Print to *ERROR-OUTPUT* that the probe of the system NAME in MODE ended
-with STATUS, and WHY when it is not NIL, and then the standard error the
-probe wrote to the file ERRORS."
+with STATUS, and WHY when it is not NIL, and then what the probe wrote: its
+standard output, from the file OUTPUT, where a test framework reports a
+failed test, and its standard error, from the file ERRORS."
   (format *error-output* "~&boundary-probe: ~A (~(~A~)): status ~D~@[, ~A~]~%" name mode status why)
-  (write-string (uiop:read-file-string errors :external-format '(:utf-8 :replacement #\?))
-                *error-output*)
-  (fresh-line *error-output*))
+  (pass-on-probe-file! "its standard output" output)
+  (pass-on-probe-file! "its standard error" errors))
 
 (defun observe-load! (root name mode &key definition-files (time-limit +probe-time-limit+))
   "Start a fresh sealed SBCL through scripts/sbcl-sealed.sh of the
@@ -186,11 +195,11 @@ take a snapshot, and then load NAME (MODE :LOAD) or run its test operation
 that live outside the source registry. Return the LOAD-OBSERVATION.
 
 The process runs scripts/boundary-probe.lisp, with its input from the null
-device and its output discarded. NAME and the paths reach it as
-command-line arguments, never inside a Lisp form. When TIME-LIMIT seconds
-pass first, the process is killed and the observation has the status
-+PROBE-KILLED-STATUS+. When the status is not 0, the process's standard
-error is passed on to *ERROR-OUTPUT*; otherwise nothing is printed."
+device. NAME and the paths reach it as command-line arguments, never inside
+a Lisp form. When TIME-LIMIT seconds pass first, the process is killed and
+the observation has the status +PROBE-KILLED-STATUS+. When the status is
+not 0, the process's standard output and standard error are passed on to
+*ERROR-OUTPUT*; otherwise nothing is printed."
   (check-type root pathname)
   (check-type name string)
   (check-type mode (member :load :test))
@@ -199,22 +208,24 @@ error is passed on to *ERROR-OUTPUT*; otherwise nothing is printed."
   (let ((root (uiop:truenamize root)))
     (uiop:with-temporary-file (:pathname output)
       (uiop:with-temporary-file (:pathname errors)
-        (let* ((process (uiop:launch-program
-                         (probe-command root name mode output definition-files)
-                         :input nil :output nil
-                         :error-output errors :if-error-output-exists :supersede))
-               (status (wait-or-kill! process time-limit))
-               (plist (and status (read-probe-output output)))
-               (observation (probe-observation name mode (or status +probe-killed-status+) plist)))
-          (unless (zerop (load-observation-status observation))
-            (pass-on-probe-errors!
-             name mode (load-observation-status observation)
-             (cond ((null status)
-                    (format nil "killed when it passed its time limit of ~D seconds" time-limit))
-                   ((and (zerop status) (null plist))
-                    "it exited 0 but wrote no observation"))
-             errors))
-          observation)))))
+        (uiop:with-temporary-file (:pathname printed)
+          (let* ((process (uiop:launch-program
+                           (probe-command root name mode output definition-files)
+                           :input nil
+                           :output printed :if-output-exists :supersede
+                           :error-output errors :if-error-output-exists :supersede))
+                 (status (wait-or-kill! process time-limit))
+                 (plist (and status (read-probe-output output)))
+                 (observation (probe-observation name mode (or status +probe-killed-status+) plist)))
+            (unless (zerop (load-observation-status observation))
+              (pass-on-probe-errors!
+               name mode (load-observation-status observation)
+               (cond ((null status)
+                      (format nil "killed when it passed its time limit of ~D seconds" time-limit))
+                     ((and (zerop status) (null plist))
+                      "it exited 0 but wrote no observation"))
+               printed errors))
+            observation))))))
 
 (defun report-boundary-findings! (findings system-count observed-count root)
   "Report the boundary checks of the repository at ROOT, which found

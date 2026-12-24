@@ -977,3 +977,82 @@ last column split at their semicolons."
       (true (plusp (length table)) "ADR 0018's table was not found")
       (is = (length copy) (length (remove-duplicates copy :test #'equal)))
       (is equal (sorted-entries table) (sorted-entries copy)))))
+
+;;; CD-48: a row of the coverage manifest that names a test no system
+;;; defines. The check is pure: it is given the names each system defines.
+
+(defun test-manifest (&rest rows)
+  "A coverage manifest of ROWS, each a list of the eleven columns, in the
+manifest's tab-separated form."
+  (with-output-to-string (out)
+    (dolist (fields (cons konbini.lib.test-support::+coverage-columns+ rows))
+      (format out "~{~A~}~%"
+              (cons (first fields)
+                    (mapcan (lambda (field) (list #\Tab field)) (rest fields)))))))
+
+(defun test-row (&key (positive "") (guards "") (repository "") (race "") (recovery "")
+                   (id "APP-01"))
+  "A row of eleven columns, with the five test cells given."
+  (list "lifecycle" "2026-12-21" id positive guards repository race recovery "" "" "complete"))
+
+(defparameter *defined-tests*
+  '(("konbini.app/tests" "coordinator-one" "coordinator-two")
+    ("konbini.lib.lifecycle/tests" "matrix-test")))
+
+(defun test-reference-rules (&rest cells)
+  "The rules of the findings on a manifest with one row whose cells are CELLS,
+keyword arguments of TEST-ROW."
+  (finding-rules (coverage-test-findings "m.tsv" (test-manifest (apply #'test-row cells))
+                                         *defined-tests*)))
+
+(define-test test-references-that-exist-give-no-finding
+  (is equal '() (test-reference-rules :positive "konbini.app/tests:coordinator-one"))
+  (is equal '() (test-reference-rules
+                 :positive "konbini.app/tests:coordinator-one; konbini.lib.lifecycle/tests:matrix-test"
+                 :guards "konbini.app/tests:coordinator-two")))
+
+(define-test test-references-ignore-empty-prose-and-not-applicable-cells
+  (is equal '() (test-reference-rules :guards "not-applicable: the row has no guard"
+                                      :race "a start has ended before a service is stopped"
+                                      :recovery ""))
+  (is equal '() (coverage-test-findings "m.tsv" (test-manifest) *defined-tests*)))
+
+(define-test a-test-no-system-defines-is-unknown
+  (let ((findings (coverage-test-findings
+                   "m.tsv" (test-manifest (test-row :repository "konbini.app/tests:coordinator-three"))
+                   *defined-tests*)))
+    (is equal '("manifest/unknown-test") (finding-rules findings))
+    (is equal '(2) (finding-lines findings))
+    (is equal "m.tsv" (lint-finding-file (first findings)))
+    (is equal "APP-01" (lint-finding-subject (first findings)))
+    (true (search "coordinator-three" (lint-finding-message (first findings))))
+    (true (search "repository_test" (lint-finding-message (first findings))))))
+
+(define-test every-unknown-test-of-a-cell-is-a-finding
+  (is equal '("manifest/unknown-test" "manifest/unknown-test")
+      (test-reference-rules
+       :recovery "konbini.app/tests:nope; konbini.app/tests:coordinator-one; konbini.app/tests:nada")))
+
+(define-test a-test-is-compared-without-regard-to-case
+  (is equal '() (test-reference-rules :positive "konbini.app/tests:Coordinator-ONE")))
+
+(define-test a-test-is-looked-up-in-the-system-it-names
+  (is equal '("manifest/unknown-test")
+      (test-reference-rules :positive "konbini.lib.lifecycle/tests:coordinator-one")))
+
+(define-test a-system-the-repository-does-not-have-is-unknown
+  (is equal '("manifest/unknown-test-system")
+      (test-reference-rules :positive "konbini.nowhere/tests:coordinator-one"))
+  (is equal '("manifest/unknown-test-system")
+      (test-reference-rules :positive "not-applicable-ish:whatever")))
+
+(define-test a-not-applicable-cell-is-not-read-as-a-test-name
+  (is equal '() (test-reference-rules :positive "konbini.app/tests:coordinator-one"
+                                      :guards "not-applicable: the lifecycle keeps no durable state"
+                                      :race "not-applicable:no reason needed here")))
+
+(define-test retired-and-short-rows-are-left-to-the-other-checks
+  (is equal '() (finding-rules
+                 (coverage-test-findings "m.tsv" (format nil "~A~%lifecycle~CX~%"
+                                                         (test-manifest) #\Tab)
+                                         *defined-tests*))))

@@ -94,6 +94,9 @@ leaves."
                       ;; the worker's start still finds it stuck.
                       (when (or (string= fault "stall-ignoring-cancel")
                                 (not (konbini.lib.lifecycle:worker-cancelled? context)))
+                        ;; Only the worker's thread writes the count, after
+                        ;; its last heartbeat before the fault.
+                        (incf (%store-worker-faults-reached store))
                         (%act-on-fault! store context fault)))))
           (konbini.lib.sqlite:close-connection! connection))))))
 
@@ -157,6 +160,14 @@ them; empty when the store has no supervisor."
 NIL before its first read."
   (check-type store spine-store)
   (%store-worker-seen-count store))
+
+(defun spine-store-worker-faults-reached (store)
+  "The number of generations of STORE's worker that have begun to act on
+their fault. A generation that has is past its last heartbeat before the
+fault, so a test with its own clock waits for it before it moves the clock:
+a heartbeat stamped after the move would hide a stall."
+  (check-type store spine-store)
+  (%store-worker-faults-reached store))
 
 (defun arm-worker-fault! (store)
   "Arm STORE's worker fault: a faulty generation that was working acts on

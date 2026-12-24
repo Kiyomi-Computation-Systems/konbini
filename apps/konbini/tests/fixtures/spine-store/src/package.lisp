@@ -17,7 +17,8 @@ included, is a slot of the instance.")
    #:spine-store-stall-thresholds-seconds
    #:spine-store-worker-observations #:spine-store-worker-seen-count
    #:spine-store-worker-event-function
-   #:arm-worker-fault! #:release-stuck-worker!
+   #:arm-worker-fault! #:release-stuck-worker! #:close-left-handles!
+   #:spine-store-worker-faults-reached
    #:spine-store-fault #:spine-store-fault-step
    #:spine-store-not-started #:spine-store-draining
    #:spine-store-history-not-current #:spine-store-history-not-current-state))
