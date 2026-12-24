@@ -29,20 +29,28 @@ request identifier.")
   :documentation "The media type of every response body that is a Problem.")
 
 (alexandria:define-constant +required-problems+
-    '(("unauthorized" . 401)
+    '(("malformed_request" . 400)
+      ("unauthorized" . 401)
       ("not_found" . 404)
       ("method_not_allowed" . 405)
+      ("not_acceptable" . 406)
       ("idempotency_key_reused" . 409)
       ("precondition_failed" . 412)
+      ("payload_too_large" . 413)
+      ("unsupported_media_type" . 415)
       ("validation_error" . 422)
+      ("precondition_required" . 428)
       ("internal_error" . 500))
   :test #'equal
   :documentation "The problems this library itself answers with, each as
 \(code . status): the four shared outcomes that have a Problem (ADR 0018),
-the two refusals of FIND-ROUTE, and the generic 500. A catalog that lacks
-one, or gives one another status, is refused. In ascending order of status.
-A code the application answers with itself is not here: the application
-checks its own before the listener starts.")
+the two refusals of FIND-ROUTE, the five refusals RUN-REQUEST-STAGES makes
+itself (malformed_request, not_acceptable, payload_too_large,
+unsupported_media_type and precondition_required) and the generic 500. A
+catalog that lacks one, or gives one another status, is refused. In
+ascending order of status, and for one status in the order the codes are
+listed above. A code the application answers with itself is not here: the
+application checks its own before the listener starts.")
 
 (alexandria:define-constant +issue-locations+ '(:body :path :query :header)
   :test #'equal
