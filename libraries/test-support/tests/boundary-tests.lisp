@@ -149,6 +149,197 @@
   (fail (dependencies "konbini.service.alpha" '(:version "konbini.service.beta" "1"))
       'type-error))
 
+;;; The /conformance rules (ADR 0002, "Dependency rules" and
+;;; "Dependency-boundary checks", bullets 4 and 5).
+
+(defun conformance-findings-of (&rest facts)
+  "The dependency findings of FACTS about /conformance systems, as (RULE
+SUBJECT) lists. Each fact is a list of a system name and its dependencies."
+  (remove-if-not
+   (lambda (finding)
+     (member (first finding)
+             '(:conformance-depends-outside :conformance-used-outside-tests
+               :conformance-not-consumed)))
+   (findings-of
+    (dependency-findings
+     (mapcar (lambda (entry)
+               (fact (first entry) "/repo/x/x.asd" :depends-on (rest entry)))
+             facts)))))
+
+(define-test a-conformance-system-may-depend-on-four-systems-only
+  (is equal '()
+      (conformance-findings-of
+       '("konbini.lib.http/conformance"
+         "konbini.lib.http" "konbini.lib.sqlite" "parachute" "konbini.lib.test-support")))
+  (is equal '((:conformance-depends-outside "konbini.lib.http/conformance"))
+      (conformance-findings-of
+       '("konbini.lib.http/conformance" "konbini.service.alpha")))
+  (is equal '((:conformance-depends-outside "konbini.lib.http/conformance"))
+      (conformance-findings-of
+       '("konbini.lib.http/conformance" "konbini.app")))
+  ;; Another library, an agreed utility, another suite, and a facet of its
+  ;; own library or of an allowed one are all outside the four.
+  (let ((findings (dependency-findings
+                   (list (fact "konbini.lib.http/conformance" "/repo/x/x.asd"
+                               :depends-on
+                               '("konbini.lib.config" "alexandria" "serapeum" "trivia"
+                                 "konbini.lib.leases/conformance" "konbini.lib.http/tests"
+                                 "konbini.lib.sqlite/tests"
+                                 "konbini.lib.test-support/tests"))))))
+    (is equal '(:conformance-depends-outside :conformance-depends-outside
+                :conformance-depends-outside :conformance-depends-outside
+                :conformance-depends-outside :conformance-depends-outside
+                :conformance-depends-outside :conformance-depends-outside)
+        (rules-of findings))
+    (is equal '("depends on konbini.lib.config" "depends on alexandria"
+                "depends on serapeum" "depends on trivia"
+                "depends on konbini.lib.leases/conformance"
+                "depends on konbini.lib.http/tests" "depends on konbini.lib.sqlite/tests"
+                "depends on konbini.lib.test-support/tests")
+        (mapcar #'boundary-finding-detail findings)))
+  ;; What its own library depends on is not thereby allowed to the suite.
+  (is equal '((:conformance-depends-outside "konbini.lib.http/conformance"))
+      (conformance-findings-of
+       '("konbini.lib.http" "konbini.lib.json")
+       '("konbini.lib.http/conformance" "konbini.lib.http" "konbini.lib.json"))))
+
+(define-test a-suite-that-depends-upward-breaks-two-rules
+  (is equal '((:library-depends-upward "konbini.lib.http/conformance")
+              (:conformance-depends-outside "konbini.lib.http/conformance"))
+      (dependencies "konbini.lib.http/conformance" "konbini.service.alpha")))
+
+(define-test a-suite-below-conformance-is-a-suite
+  (is equal '((:conformance-depends-outside "konbini.lib.http/conformance/extra")
+              (:conformance-used-outside-tests "konbini.service.alpha"))
+      (conformance-findings-of
+       '("konbini.lib.http/conformance/extra" "alexandria")
+       '("konbini.service.alpha" "konbini.lib.http/conformance/extra")))
+  ;; A facet that only starts with the word is some other system.
+  (is equal '()
+      (conformance-findings-of
+       '("konbini.lib.http/conformance-2" "alexandria")
+       '("konbini.service.alpha" "konbini.lib.http/conformance-2"))))
+
+(define-test only-a-library-has-a-suite-that-may-depend-on-its-owner
+  ;; ADR 0002, "Dependency-boundary checks", bullet 4: no /conformance
+  ;; system depends on a service or on the application.
+  (is equal '((:conformance-depends-outside "konbini.service.alpha/conformance")
+              (:conformance-depends-outside "konbini.app/conformance")
+              (:conformance-depends-outside "konbini.product/conformance"))
+      (conformance-findings-of
+       '("konbini.service.alpha/conformance" "konbini.service.alpha")
+       '("konbini.app/conformance" "konbini.app")
+       '("konbini.product/conformance" "konbini.product")))
+  ;; And only a library's tests have an own suite to depend on.
+  (is equal '((:conformance-not-consumed "konbini.app/tests")
+              (:conformance-not-consumed "konbini.product/tests"))
+      (conformance-findings-of
+       '("konbini.app/tests" "konbini.app/conformance")
+       '("konbini.product/tests" "konbini.product/conformance"))))
+
+(define-test the-detail-of-a-conformance-finding-names-the-dependency
+  (let ((findings (dependency-findings
+                   (list (fact "konbini.lib.http/conformance" "/repo/x/x.asd"
+                               :depends-on '("konbini.lib.config/tests"))))))
+    (is equal '(:conformance-depends-outside) (rules-of findings))
+    (is equal "depends on konbini.lib.config/tests"
+        (boundary-finding-detail (first findings)))))
+
+(define-test only-a-tests-system-may-depend-on-a-conformance-system
+  ;; A primary, a service's /http, the application, a profile and the
+  ;; product are each refused.
+  (is equal '((:conformance-used-outside-tests "konbini.service.alpha")
+              (:conformance-used-outside-tests "konbini.service.alpha/http")
+              (:conformance-used-outside-tests "konbini.lib.config")
+              (:conformance-used-outside-tests "konbini.app")
+              (:conformance-used-outside-tests "konbini.app/full")
+              (:conformance-used-outside-tests "konbini.product"))
+      (conformance-findings-of
+       '("konbini.service.alpha" "konbini.lib.http" "konbini.lib.http/conformance")
+       '("konbini.service.alpha/http" "konbini.lib.http/conformance")
+       '("konbini.lib.config" "konbini.lib.http/conformance")
+       '("konbini.app" "konbini.lib.http/conformance")
+       '("konbini.app/full" "konbini.lib.http/conformance")
+       '("konbini.product" "konbini.lib.http/conformance")))
+  ;; A facet whose name only starts with "tests", or spells it otherwise, is
+  ;; not a /tests system; nor is /standalone, though the service consumes.
+  (is equal '((:conformance-used-outside-tests "konbini.service.alpha/tests-extra")
+              (:conformance-used-outside-tests "konbini.service.alpha/TESTS")
+              (:conformance-used-outside-tests "konbini.service.alpha/standalone"))
+      (conformance-findings-of
+       '("konbini.service.alpha" "konbini.lib.http")
+       '("konbini.service.alpha/tests-extra" "konbini.lib.http/conformance")
+       '("konbini.service.alpha/TESTS" "konbini.lib.http/conformance")
+       '("konbini.service.alpha/standalone" "konbini.lib.http/conformance"))))
+
+(define-test a-services-tests-may-depend-on-the-suite-of-a-library-it-consumes
+  ;; Named by the primary.
+  (is equal '()
+      (conformance-findings-of
+       '("konbini.service.alpha" "konbini.lib.http")
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance")))
+  ;; Named by /http only.
+  (is equal '()
+      (conformance-findings-of
+       '("konbini.service.alpha")
+       '("konbini.service.alpha/http" "konbini.lib.http")
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance")))
+  ;; Named by nothing of the service, by its tests alone, by a sibling, or
+  ;; only as a facet: not consumed.
+  (is equal '((:conformance-not-consumed "konbini.service.alpha/tests"))
+      (conformance-findings-of
+       '("konbini.service.alpha" "konbini.lib.config")
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance")))
+  (is equal '((:conformance-not-consumed "konbini.service.alpha/tests"))
+      (conformance-findings-of
+       '("konbini.service.alpha")
+       '("konbini.service.alpha/tests" "konbini.lib.http" "konbini.lib.http/conformance")))
+  (is equal '((:conformance-not-consumed "konbini.service.alpha/tests"))
+      (conformance-findings-of
+       '("konbini.service.alpha")
+       '("konbini.service.beta" "konbini.lib.http")
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance")))
+  (is equal '((:conformance-not-consumed "konbini.service.alpha/tests"))
+      (conformance-findings-of
+       '("konbini.service.alpha" "konbini.lib.http/tests")
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance")))
+  ;; /standalone does not make the service a consumer.
+  (is equal '((:conformance-not-consumed "konbini.service.alpha/tests"))
+      (conformance-findings-of
+       '("konbini.service.alpha")
+       '("konbini.service.alpha/standalone" "konbini.lib.http")
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance")))
+  ;; A system defined twice consumes what either definition names, in
+  ;; either order.
+  (is equal '()
+      (conformance-findings-of
+       '("konbini.service.alpha" "konbini.lib.http")
+       '("konbini.service.alpha")
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance")))
+  (is equal '()
+      (conformance-findings-of
+       '("konbini.service.alpha")
+       '("konbini.service.alpha" "konbini.lib.http")
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance")))
+  ;; A service whose primary has no fact consumes nothing.
+  (is equal '((:conformance-not-consumed "konbini.service.alpha/tests"))
+      (conformance-findings-of
+       '("konbini.service.alpha/tests" "konbini.lib.http/conformance"))))
+
+(define-test other-tests-systems-may-depend-on-their-own-suite-only
+  (is equal '()
+      (conformance-findings-of
+       '("konbini.lib.http/tests" "konbini.lib.http" "konbini.lib.http/conformance")))
+  (is equal '((:conformance-not-consumed "konbini.lib.config/tests")
+              (:conformance-not-consumed "konbini.app/tests")
+              (:conformance-not-consumed "konbini.product/tests"))
+      (conformance-findings-of
+       '("konbini.lib.config" "konbini.lib.http")
+       '("konbini.lib.config/tests" "konbini.lib.http/conformance")
+       '("konbini.app" "konbini.lib.http")
+       '("konbini.app/tests" "konbini.lib.http/conformance")
+       '("konbini.product/tests" "konbini.lib.http/conformance"))))
+
 ;;; LOAD-PLAN
 
 (define-test load-plan-lists-services-libraries-and-the-application-in-order
@@ -546,6 +737,43 @@ details."
                                :packages (list (pkg "KONBINI.APP"
                                                     :uses '("KONBINI.SERVICE.ALPHA"
                                                             "KONBINI.LIB.CONFIG")))))))
+
+(define-test a-suite-package-uses-and-imports-from-its-allowed-systems-only
+  ;; ADR 0002, "Dependency rules": a suite's dependencies are its library,
+  ;; konbini.lib.sqlite, Parachute and konbini.lib.test-support. A package
+  ;; that test-support happens to load is not thereby the suite's to use.
+  (flet ((findings (&key uses imports)
+           (only :conformance-import
+                 (load-findings
+                  (observation "konbini.lib.http/conformance"
+                               :packages (list (pkg "KONBINI.LIB.HTTP.CONFORMANCE"
+                                                    :uses uses :imports imports)))))))
+    (is equal '()
+        (findings :uses '("COMMON-LISP" "KONBINI.LIB.HTTP")
+                  :imports '("PARACHUTE" "KONBINI.LIB.HTTP.WIRE" "KONBINI.LIB.SQLITE"
+                             "KONBINI.LIB.TEST-SUPPORT")))
+    (is equal '((:conformance-import "konbini.lib.http/conformance")
+                (:conformance-import "konbini.lib.http/conformance")
+                (:conformance-import "konbini.lib.http/conformance")
+                (:conformance-import "konbini.lib.http/conformance"))
+        (findings :uses '("ALEXANDRIA" "KONBINI.LIB.CONFIG")
+                  :imports '("SERAPEUM/ITER" "TRIVIA.LEVEL2")))
+    ;; A name that only starts like an allowed one is another package.
+    (is equal '((:conformance-import "konbini.lib.http/conformance")
+                (:conformance-import "konbini.lib.http/conformance"))
+        (findings :imports '("KONBINI.LIB.HTTP-EXTRA" "PARACHUTE-EXTRAS"))))
+  (let ((finding (first (load-findings
+                         (observation "konbini.lib.http/conformance/extra"
+                                      :packages (list (pkg "KONBINI.LIB.HTTP.CONFORMANCE.EXTRA"
+                                                           :imports '("ALEXANDRIA"))))))))
+    (is eq :conformance-import (boundary-finding-rule finding))
+    (is equal "package KONBINI.LIB.HTTP.CONFORMANCE.EXTRA uses or imports from ALEXANDRIA"
+        (boundary-finding-detail finding)))
+  ;; Any other system of the library may use them.
+  (is equal '()
+      (load-rules (observation "konbini.lib.http/tests"
+                               :packages (list (pkg "KONBINI.LIB.HTTP.TESTS"
+                                                    :uses '("ALEXANDRIA")))))))
 
 (define-test a-package-may-not-export-symbols-of-another-project-owner
   (flet ((findings (system package &rest exports)
