@@ -194,7 +194,7 @@ production() {
       XDG_DATA_HOME="$home/.local/share" \
       CL_SOURCE_REGISTRY="$rogue//:" SEALED_TEST_FORM="$1" \
       ASDF_OUTPUT_TRANSLATIONS="(:output-translations (t \"$evil/\") :inherit-configuration)" \
-      SEALED_TEST_EVIL="$evil/" SEALED_TEST_BUILD="$root/build/cache/speed-3-safety-1-debug-0-jzon-speed-2/" \
+      SEALED_TEST_EVIL="$evil/" SEALED_TEST_BUILD="$root/build/cache/speed-3-safety-1-debug-0/" \
       "$wrapper" --production --non-interactive \
       --eval '(princ (eval (read-from-string (uiop:getenv "SEALED_TEST_FORM"))))' \
       </dev/null ) >"$tmp/out" 2>"$tmp/err"
@@ -217,7 +217,7 @@ check "T15 development is announced without the option" out_is development
 # under another production policy. They never go to the user cache, where
 # the development fasls are, nor where an inherited configuration says.
 production '(let ((fasl (namestring (asdf:apply-output-translations (asdf:system-relative-pathname "konbini.lib.test-support" "src/package.fasl"))))) (cond ((search (uiop:getenv "SEALED_TEST_EVIL") fasl) :redirected) ((uiop:string-prefix-p (uiop:getenv "SEALED_TEST_BUILD") fasl) :build-cache) (t fasl)))'
-check "T16 production fasls go to build/cache/speed-3-safety-1-debug-0-jzon-speed-2/" out_is BUILD-CACHE
+check "T16 production fasls go to build/cache/speed-3-safety-1-debug-0/" out_is BUILD-CACHE
 
 # T17: the seal is the same: the registry, and no inherited system.
 production '(uiop:getenv "CL_SOURCE_REGISTRY")'
@@ -243,10 +243,11 @@ check "T18 --production does not reach SBCL" sh -c "! grep -Fxq -- --production 
 check "T19 elsewhere it is passed on, and the mode is development" \
   sh -c "grep -Fxq -- --production '$tmp/out' && ! grep -Fxq -- --dynamic-space-size '$tmp/out'"
 
-# T20: Jzon is compiled at speed 2, the one exception to the production
-# policy. SBCL 2.6.4 at speed 3 miscompiles its number reader, and 0.1 is
-# then read as 0.0625 (FL-JSN-02). The policy of everything else is T15's.
-# What a first compilation prints is kept out of the answer.
+# T20: Jzon reads decimal numbers rightly when it is compiled under the
+# production policy. SBCL 2.6.4 at speed 3 miscompiled its number reader,
+# and 0.1 was read as 0.0625 (FL-JSN-02); SBCL 2.6.11 does not. This holds
+# it across an upgrade of SBCL or of Jzon. What a first compilation prints
+# is kept out of the answer.
 production '(progn (let ((*standard-output* (make-broadcast-stream))) (asdf:load-system "com.inuoe.jzon")) (list (uiop:symbol-call "COM.INUOE.JZON" "PARSE" "0.1") (uiop:symbol-call "COM.INUOE.JZON" "PARSE" "1e2") (uiop:symbol-call "COM.INUOE.JZON" "PARSE" "123.456")))'
 check "T20 exits 0" [ "$status" -eq 0 ]
 check "T20 Jzon reads decimal numbers rightly under --production" out_is "(0.1d0 100.0d0 123.456d0)"

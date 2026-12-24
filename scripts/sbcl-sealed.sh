@@ -69,16 +69,7 @@ if [ "${1:-}" = --production ]; then
   esac
   # The policy is written once: the cache directory is named after it.
   production_policy='(speed 3) (safety 1) (debug 0)'
-  # The exception below is part of the name, so a fasl of Jzon compiled
-  # before it existed is not reused.
-  policy_name=$(printf '%s' "$production_policy" | tr -d '()' | tr ' ' '-')-jzon-speed-2
-  # The one exception: Jzon is compiled at speed 2. SBCL 2.6.4 at speed 3
-  # miscompiles its number reader (an inlined 64-bit multiply in
-  # eisel-lemire.lisp), so that 0.1 is read as 0.0625; at speed 2 it is
-  # right. T20 of scripts/tests/sbcl-sealed-test.sh and the JSON tests of
-  # `make test-production` fail without it (FL-JSN-02). The other
-  # qualities stay as the policy has them.
-  jzon_exception='(defmethod asdf:perform :around ((operation asdf:compile-op) (component asdf:cl-source-file)) (if (string= "com.inuoe.jzon" (asdf:primary-system-name (asdf:component-system component))) (with-compilation-unit (:policy (quote (optimize (speed 2))))  (call-next-method)) (call-next-method)))'
+  policy_name=$(printf '%s' "$production_policy" | tr -d '()' | tr ' ' '-')
   SEALED_POLICY=production
   ASDF_OUTPUT_TRANSLATIONS="(:output-translations (t (\"$root/build/cache/$policy_name/\" :implementation)) :ignore-inherited-configuration)"
   export SEALED_POLICY ASDF_OUTPUT_TRANSLATIONS
@@ -88,7 +79,6 @@ if [ "${1:-}" = --production ]; then
     --eval '(asdf:initialize-output-translations)' \
     --eval '(pushnew :hunchentoot-no-ssl *features*)' \
     --eval "(proclaim (quote (optimize $production_policy)))" \
-    --eval "$jzon_exception" \
     "$@"
 fi
 

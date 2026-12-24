@@ -11,9 +11,10 @@
 SBCL ?= sbcl
 export SBCL
 
-# The one SBCL version the project supports (ADR 0015). channels.scm is what
-# pins it in the container; `make doctor` fails if the two disagree.
-SBCL_VERSION := 2.6.4
+# The one SBCL version the project supports (ADR 0015). manifest.scm is what
+# pins it in the container; `make doctor` fails if the two disagree, and
+# `make check` starts with it, so that no gate passes on another compiler.
+SBCL_VERSION := 2.6.11
 
 # The one SQLite release the project runs on (ADR 0005; the Phase 1 plan,
 # decision 9). channels.scm is what pins it in the container; CI and the
@@ -114,9 +115,9 @@ test-system: ## Run one system's tests (make test-system SYSTEM=konbini.lib.test
 	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options concise "$$SYSTEM" </dev/null
 
 # The JSON tests run here as well as in `make test`: SBCL 2.6.4 at speed 3
-# miscompiles Jzon's number reader, so that 0.1 is read as 0.0625
-# (FL-JSN-02). scripts/sbcl-sealed.sh compiles Jzon at speed 2 for that
-# reason, and these tests fail if it stops doing so.
+# miscompiled Jzon's number reader, so that 0.1 was read as 0.0625
+# (FL-JSN-02). SBCL 2.6.11 does not, and these tests fail if a later
+# compiler or a later Jzon does again.
 test-production: ## Run the deep-recursion tests and the JSON tests compiled under the production policy
 	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.test-support/tail-calls </dev/null
 	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.json/tests </dev/null
@@ -171,7 +172,7 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 check-test-fails: ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
+check: doctor lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 # Docker runs on the host, not in the Guix container, so this is not part of

@@ -1,7 +1,7 @@
 #!/bin/sh
 # `make doctor`: verify the local tools before anything is built.
 #
-#   SBCL_VERSION=2.6.4 SQLITE_VERSION=3.53.1 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
+#   SBCL_VERSION=2.6.11 SQLITE_VERSION=3.53.1 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
 #   sh scripts/doctor.sh sqlite-version-ok VERSION    (exit 0 or 1; for tests)
 #
 # It checks that SBCL is the pinned version, that ocicl is the pinned

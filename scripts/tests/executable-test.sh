@@ -128,7 +128,7 @@ if [ -e "$tmp/empty/made-by-eval" ]; then bad '--eval: a form was evaluated'; el
 check_usage 'a literal --' -- --version
 
 # The runtime takes five options of its own, wherever they stand, and they
-# do not reach Konbini's parser (ADR 0015 names two; SBCL 2.6.4 takes these).
+# do not reach Konbini's parser (ADR 0015 names two; SBCL 2.6.11 takes these).
 # An SBCL that takes another would change the help text's list.
 run -- --merge-core-pages --version --tls-limit 4096 --control-stack-size 4 --no-merge-core-pages
 expect_status 'runtime options' 0
