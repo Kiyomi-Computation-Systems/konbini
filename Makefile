@@ -113,8 +113,13 @@ test-system: ## Run one system's tests (make test-system SYSTEM=konbini.lib.test
 	@sh scripts/checked-name.sh system "$$SYSTEM"
 	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options concise "$$SYSTEM" </dev/null
 
-test-production: ## Run the deep-recursion tests compiled under the production policy
+# The JSON tests run here as well as in `make test`: SBCL 2.6.4 at speed 3
+# miscompiles Jzon's number reader, so that 0.1 is read as 0.0625
+# (FL-JSN-02). scripts/sbcl-sealed.sh compiles Jzon at speed 2 for that
+# reason, and these tests fail if it stops doing so.
+test-production: ## Run the deep-recursion tests and the JSON tests compiled under the production policy
 	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.test-support/tail-calls </dev/null
+	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.json/tests </dev/null
 
 repl: ## Start a sealed REPL with a profile loaded (make repl PROFILE=spine)
 	@sh scripts/checked-name.sh profile "$$PROFILE"

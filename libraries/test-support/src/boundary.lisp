@@ -351,6 +351,15 @@ or NIL (ADR 0002, \"Dependency rules\"):
                            (and (eq kind :library) (string= library primary)))
                  :conformance-not-consumed))))))
 
+(defun %fixture-rule (name dependency)
+  "The rule broken when the system NAME depends on DEPENDENCY, or NIL: only
+a /tests system depends on a /fixture system. A /fixture system holds values
+for tests and is in no build profile, so product code that names one fails
+to build; this rule says so before a build does (Phase 2 plan, WP5)."
+  (when (and (equal (nth-value 2 (system-family dependency)) "fixture")
+             (not (equal (nth-value 2 (system-family name)) "tests")))
+    :fixture-used-outside-tests))
+
 (defun %dependencies-by-name (facts)
   "A table from the name of each of FACTS to the names it depends on. A name
 that several facts share, a system defined in two files, maps to what any
@@ -365,8 +374,8 @@ of them names."
   "The BOUNDARY-FINDINGs of the dependency rules that the declared
 dependencies of FACTS, a list of SYSTEM-FACTs, break. Each dependency must
 be a system name, as SYSTEM-FACTS gives it: anything else is refused. One
-dependency can break an owner rule and a /conformance rule; both are
-reported."
+dependency can break an owner rule, a /conformance rule and the /fixture
+rule; each is reported."
   (check-type facts list)
   (let ((dependencies-by-name (%dependencies-by-name facts)))
     (mappend
@@ -385,7 +394,8 @@ reported."
                                 (list (%dependency-rule kind primary dependency-kind
                                                         dependency-primary)
                                       (%conformance-rule name dependency
-                                                         dependencies-by-name))))))
+                                                         dependencies-by-name)
+                                      (%fixture-rule name dependency))))))
             (system-fact-depends-on fact)))))
      facts)))
 
@@ -456,6 +466,20 @@ packages of its own library and of the project systems in
       (%belongs-to? package-name "konbini.lib.sqlite")
       (%belongs-to? package-name "konbini.lib.test-support")))
 
+(defun %identity-import-rule (primary facet package-name)
+  "The rule a system of primary name PRIMARY and FACET breaks when one of
+its packages uses or imports from the package named PACKAGE-NAME, or NIL
+(ADR 0004, \"Decision\": only Koseki constructs a request context; \"Tests
+may use a fixture constructor\"). The identity library holds both
+constructors and is judged for neither."
+  (cond ((string-equal primary "konbini.lib.identity") nil)
+        ((string= package-name "KONBINI.LIB.IDENTITY.CONSTRUCTOR")
+         (unless (string-equal primary "konbini.service.koseki")
+           :identity-constructor-import))
+        ((string= package-name "KONBINI.LIB.IDENTITY.FIXTURE")
+         (unless (equal facet "tests")
+           :identity-fixture-import))))
+
 (defun %other-project-owner? (primary package-name)
   "True when the package named PACKAGE-NAME belongs to a project owner, the
 product, the application, a service or a library, other than the primary
@@ -485,7 +509,9 @@ KIND, primary name PRIMARY and FACET."
                      (list (%boundary-finding :foreign-import system detail)))
                    (when (and (%conformance-facet? facet)
                               (not (%suite-may-use? primary foreign)))
-                     (list (%boundary-finding :conformance-import system detail))))))
+                     (list (%boundary-finding :conformance-import system detail)))
+                   (let ((rule (%identity-import-rule primary facet foreign)))
+                     (when rule (list (%boundary-finding rule system detail)))))))
               (remove-duplicates (append (package-fact-uses package)
                                          (package-fact-imports-from package))
                                  :test #'string=))
