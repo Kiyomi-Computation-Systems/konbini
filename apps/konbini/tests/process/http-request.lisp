@@ -2,18 +2,20 @@
 ;;;; (Phase 1 plan, decision 15: sb-bsd-sockets, no client library).
 ;;;;
 ;;;;   scripts/sbcl-sealed.sh --non-interactive --load THIS-FILE \
-;;;;     --end-toplevel-options PORT PATH [TIMEOUT-SECONDS]
+;;;;     --end-toplevel-options PORT PATH [TIMEOUT-SECONDS [HEADER-LINE ...]]
 ;;;;
-;;;; It sends GET PATH to 127.0.0.1:PORT and prints what came back, as it
+;;;; It sends GET PATH to 127.0.0.1:PORT, with the HEADER-LINEs given, and prints what came back, as it
 ;;;; came, until the server closed the connection or the timeout passed. The
 ;;;; exit status is 0 when a status line arrived, 3 when the connection was
 ;;;; refused and 4 when it was accepted and nothing that begins "HTTP/" came.
 ;;;; It loads nothing of Konbini.
 (require :sb-bsd-sockets)
 
-(defun request-text (path)
-  (format nil "GET ~A HTTP/1.1~C~CHost: localhost~C~C~C~C"
-          path #\Return #\Newline #\Return #\Newline #\Return #\Newline))
+(defun request-text (path headers)
+  (format nil "~{~A~C~C~}~C~C"
+          (mapcan (lambda (line) (list line #\Return #\Newline))
+                  (list* (format nil "GET ~A HTTP/1.1" path) "Host: localhost" headers))
+          #\Return #\Newline))
 
 (defun read-reply (stream)
   "Everything STREAM gives until end of file or a timeout."
@@ -25,7 +27,7 @@
       (sb-sys:io-timeout () nil)
       (stream-error () nil))))
 
-(defun main (port path timeout)
+(defun main (port path timeout headers)
   (let ((socket (make-instance 'sb-bsd-sockets:inet-socket :type :stream :protocol :tcp)))
     (unwind-protect
          (handler-case
@@ -34,7 +36,7 @@
                (let ((stream (sb-bsd-sockets:socket-make-stream
                               socket :input t :output t :element-type 'character
                               :external-format :latin-1 :timeout timeout)))
-                 (write-string (request-text path) stream)
+                 (write-string (request-text path headers) stream)
                  (finish-output stream)
                  (let ((reply (read-reply stream)))
                    (write-string reply)
@@ -46,5 +48,6 @@
 (let ((arguments (uiop:command-line-arguments)))
   (sb-ext:exit :code (main (parse-integer (first arguments))
                            (second arguments)
-                           (if (third arguments) (parse-integer (third arguments)) 10))
+                           (if (third arguments) (parse-integer (third arguments)) 10)
+                           (cdddr arguments))
                :abort t))

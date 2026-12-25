@@ -150,7 +150,7 @@ handler counts its call."
 whose handler factory is FACTORY."
   (list :method :get :template path
         :operation-id (format nil "held.op~A" (remove-if-not #'alphanumericp path))
-        :kind :normal :policy :dp-policy :contract "dp.contract"
+        :kind :non-json :policy :dp-policy :contract "dp.contract"
         :request '(:authentication :none)
         :handler-factory factory))
 
@@ -274,6 +274,15 @@ return their threads."
 ;;; The first failing contract of work package 10 (Phase 1 plan: "with
 ;;; application.request.max-in-flight requests held, GET /health is refused").
 
+(defun dp-without-id (response)
+  "RESPONSE without its X-Request-ID, which differs from request to request."
+  (destructuring-bind (status headers body) response
+    (list status (alexandria:remove-from-plist headers :x-request-id) body)))
+
+(defun dp-summary (response)
+  "The status of RESPONSE, a Problem's, and the code its body gives."
+  (list (first response) (bd-member (third response) "code")))
+
 (define-test health-is-answered-while-every-admitted-request-is-held
   ;; ADR 0007 AC 43 and ADR 0015 AC 10. The deliberate defect this test is
   ;; for: the gate counts /health, so a held /api request takes its place.
@@ -349,11 +358,12 @@ return their threads."
     (dotimes (index 3)
       (let ((response (handle-request! application :get "/api/v1/held/nothing")))
         (is = 404 (first response))
-        (is equal "" (third response))
+        (is equal "not_found" (bd-member (third response) "code"))
         (is = 0 (application-in-flight application))))
     ;; A POST to a known path is 405 with the methods that would be found
-    (is equal '(405 (:cache-control "no-store" :allow "GET, HEAD") "")
-        (handle-request! application :post "/api/v1/held/ok"))
+    (let ((response (handle-request! application :post "/api/v1/held/ok")))
+      (is equal '(405 "method_not_allowed") (dp-summary response))
+      (is equal "GET, HEAD" (dp-header response :allow)))
     (is = 0 (application-in-flight application))
     (is = 200 (first (handle-request! application :get "/api/v1/held/ok")))
     (stop-application! application)))
@@ -385,14 +395,15 @@ return their threads."
                        profile (assemble-profile-configuration profile :reader (lambda () '()))
                        :listen-function (dp-null-listen-function))))
     (is eq :running (start-application! application))
-    (is = 200 (first (handle-request! application :get "/api/v1/held/ok" "a=1")))
+    (is = 200 (first (handle-request! application :get "/api/v1/held/ok?a=1")))
     (let ((request (first seen)))
-      (is equal '(:method :path :query-string :cancelled? :path-parameters)
+      (is equal '(:method :path :path-parameters :query :headers :request-id :peer-address
+                    :cancelled?)
           (plist-keys request))
       (is equal '() (getf request :path-parameters))
       (is eq :get (getf request :method))
       (is equal "/api/v1/held/ok" (getf request :path))
-      (is equal "a=1" (getf request :query-string))
+      (is equal '(("a" . "1")) (getf request :query))
       (is eq nil (funcall (getf request :cancelled?))))
     (stop-application! application)))
 
@@ -408,12 +419,13 @@ return their threads."
          (service (dp-start! application)))
     (let ((response (handle-request! application :get "/api/v1/held/boom")))
       (is = 500 (first response))
-      (is equal "" (third response))
+      (is equal "internal_error" (bd-member (third response) "code"))
       (false (search "fk" (princ-to-string response))))
     (is = 0 (application-in-flight application))
     (is = 1 (dp-service-calls service))
-    (is equal '((:error "request_failed" "service" "held"))
-        (remove "application_running" (fk-reported world) :key #'second :test #'string=))
+    (is equal '(("service" "held" "condition" "FK-ERROR"))
+        (mapcar (lambda (fields) (bd-without fields "request_id"))
+                (bd-events world "request_failed")))
     ;; the single slot is free again
     (is = 200 (first (handle-request! application :get "/api/v1/held/ok")))
     (stop-application! application)))
@@ -425,8 +437,9 @@ return their threads."
     (declare (ignore service))
     (is = 500 (first (handle-request! application :get "/api/v1/held/junk")))
     (is = 0 (application-in-flight application))
-    (is equal '((:error "request_failed" "service" "held"))
-        (remove "application_running" (fk-reported world) :key #'second :test #'string=))
+    (is equal '(("service" "held"))
+        (mapcar (lambda (fields) (bd-without fields "request_id"))
+                (bd-events world "request_failed")))
     (stop-application! application)))
 
 (define-test dispatch-a-handler-left-by-a-throw-is-released
@@ -457,7 +470,7 @@ return their threads."
     (is = 405 (first (handle-request! application :delete "/health/ready")))
     (fail (handle-request! application "GET" "/health") type-error)
     (fail (handle-request! application :get 'health) type-error)
-    (fail (handle-request! application :get "/health" 3) type-error)
+    (fail (handle-request! application :get "/health" :headers 3) type-error)
     (fail (handle-request! :application :get "/health") type-error)
     (is = 0 (application-in-flight application))))
 
@@ -590,7 +603,8 @@ STAGE, :START or :STOP, and return the state in which /health was answered."
     (let ((response (handle-request! application :get "/health/ready")))
       (is = 503 (first response))
       (is equal "{\"status\":\"not_ready\"}" (third response))
-      (is equal '(:content-type "application/json" :cache-control "no-store") (second response))
+      (is equal '(:content-type "application/json" :cache-control "no-store")
+          (second (dp-without-id response)))
       (dolist (word '("alpha" "beta" "gamma" "fake" "running" "reason"))
         (false (search word (third response)))))
     ;; gamma, after the service that is not ready, was not asked
@@ -1028,9 +1042,11 @@ STAGE, :START or :STOP, and return the state in which /health was answered."
            (is = 1 (application-exit-status application))
            (is = 1 (fk-listener-stops listener))
            (is equal '(:request-finished :drain :stop) (dp-log-events log))
-           (is equal '("application_running" "worker_terminal" "shutdown_started")
-               (fk-reported-codes world))
-           (is equal '(:info "shutdown_started" "cause" "worker_terminal")
-               (third (fk-reported world))))
+           (let ((events (remove "request_completed" (fk-reported world)
+                                 :key #'second :test #'string=)))
+             (is equal '("application_running" "worker_terminal" "shutdown_started")
+                 (mapcar #'second events))
+             (is equal '(:info "shutdown_started" "cause" "worker_terminal")
+                 (third events))))
       (dp-release! service)
       (when stopper (fk-join stopper)))))

@@ -114,9 +114,10 @@ each.
 
 The handler factory of each is called with the echo, a SPINE-ECHO, and the
 context of the application, and answers the operation's stages. A handler
-takes the request context, the request, a property list (:METHOD :PATH
-:QUERY-STRING :CANCELLED? :PATH-PARAMETERS), and the input, and returns
-(STATUS HEADERS BODY)."
+takes the request context, the request, the property list the application
+makes (:METHOD :PATH :PATH-PARAMETERS :QUERY :HEADERS :REQUEST-ID
+:PEER-ADDRESS :CANCELLED?), and the input, and returns (STATUS HEADERS
+BODY)."
   (list :operations
         (list (%operation "ping" "/ping" (constantly #'%ping))
               (%operation "hold" "/hold" #'%hold)

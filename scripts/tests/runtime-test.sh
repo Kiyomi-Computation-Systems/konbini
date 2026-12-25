@@ -1,7 +1,8 @@
 #!/bin/sh
 # The runtime safety of the built executable (Phase 1 plan, WP11a: ADR 0015,
 # "Heap size", "Garbage collection", "Failing safely" and "Randomness and
-# encoding", AC 7, 8, 14 and 15; ADR 0007 AC 16, generation half, and AC 24).
+# encoding", AC 7, 8, 13 (the request identifiers), 14 and 15; ADR 0007
+# AC 16, generation half, and AC 24).
 # `make check-runtime` runs this, inside the container, after it built the
 # executable.
 #
@@ -9,6 +10,9 @@
 PORT_BASE=22000
 . "$(dirname -- "$0")/serve-lib.sh"
 
+# The random part of the request identifier of the last reply: what follows
+# the timestamp of the UUIDv7 (ADR 0015 AC 13).
+random_of() { sed -n 's/^[Xx]-[Rr]equest-[Ii][Dd]: //p' "$dir/reply" | cut -c15-; }
 generation_of() { sed -n 's/.*"event":"application_running".*"generation":"\([0-9a-f]*\)".*/\1/p' "$1"; }
 failed_line()   { grep "\"event\":\"$2\"" "$1" | head -1; }
 
@@ -35,6 +39,9 @@ check "heap given both ways: ready" wait_code /health/ready 200 30
 check "heap given both ways: it says it runs" wait_event a application_running 5
 first_generation=$(generation_of "$dir/a.out")
 check "generation: the first start names one" [ ${#first_generation} = 32 ]
+get /health 10
+first_random=$(random_of)
+check "request identifier: the first start gives one" [ ${#first_random} = 22 ]
 kill -9 "$pid"
 wait_exit "$pid" 10
 serve b KONBINI_APPLICATION_RUNTIME_HEAP_MB=512
@@ -43,6 +50,10 @@ check "after a kill: it says it runs" wait_event b application_running 5
 second_generation=$(generation_of "$dir/b.out")
 check "generation: the second start names one" [ ${#second_generation} = 32 ]
 check "generation: the two differ" [ "$first_generation" != "$second_generation" ]
+get /health 10
+second_random=$(random_of)
+check "request identifier: the second start gives one" [ ${#second_random} = 22 ]
+check "request identifier: their random bits differ" [ "$first_random" != "$second_random" ]
 kill -TERM "$pid"
 wait_exit "$pid" 30
 show b
@@ -216,6 +227,97 @@ check "budget: no debugger prompt" no_prompt "$dir/a.err"
 check "budget: no backtrace" no grep -q '^Backtrace\|^[0-9]*: (' "$dir/a.err"
 check "budget: no debugger on standard output" no grep -q 'debugger invoked' "$dir/a.out"
 check "budget: only events on standard output" only_json "$dir/a.out"
+
+### 11. effective-config (ADR 0009, "Secret handling and inspection"). No key
+### of the spine profile takes a secret, so a secret reference can only be
+### given where it is refused; the redaction of a resolved secret is shown by
+### the application's tests.
+new_case
+payload_name=EFFECTIVE_PAYLOAD_51c9
+payload_value=effective-secret-value-b27e
+# inspect NAME [VARIABLE=VALUE ...]: run the command with the secret's variable
+# set; $status is its exit status.
+inspect() {
+  name=$1; shift
+  env "$payload_name=$payload_value" "$@" "$exe" effective-config \
+    <"$tmp/stdin" >"$dir/$name.out" 2>"$dir/$name.err"
+  status=$?
+}
+silent() {
+  no grep -q "$payload_name\|$payload_value" "$dir/$1.out" "$dir/$1.err"
+}
+shows() {
+  grep -q "\"event\":\"configuration_key\",\"key\":\"$2\",.*$3" "$dir/$1.out"
+}
+inspect a KONBINI_SPINE_STORE_DATABASE_PATH="$dir/absent/app.db" \
+  KONBINI_APPLICATION_LISTENER_PORT="$port"
+show a
+check "effective-config: the exit status is 0" [ "$status" = 0 ]
+check "effective-config: only events on standard output" only_json "$dir/a.out"
+check "effective-config: nothing on standard error" no test -s "$dir/a.err"
+check "effective-config: nothing of the secret's variable" silent a
+missing=
+for key in $(sed -n 's/^| =KONBINI_[A-Z_]*= *| =\([^=]*\)=.*/\1/p' "$root/README.org") \
+  application.capability.spine-store.mount application.capability.spine-echo.mount \
+  application.service.spine-echo.enabled spine-store.database.path \
+  spine-store.test.worker-fault spine-echo.test.hold-ms; do
+  shows a "$key" '' || missing="$missing $key"
+done
+check "effective-config: every declared key is there (missing:$missing)" [ -z "$missing" ]
+check "effective-config: a key that was set comes from the environment" \
+  shows a application.listener.port "\"origin\":\"environment\",\"value\":\"$port\""
+check "effective-config: another has its default" \
+  shows a application.log.level '"origin":"default","value":"info"'
+check "effective-config: no database is made" no test -e "$dir/absent"
+inspect b KONBINI_SPINE_STORE_DATABASE_PATH="$db" \
+  KONBINI_APPLICATION_LISTENER_PORT="env:$payload_name"
+show b
+check "effective-config, refused: the exit status is 1" [ "$status" = 1 ]
+check "effective-config, refused: the key and the class are named" \
+  grep -q '"class":"malformed","names":"application.listener.port"' "$dir/b.out"
+check "effective-config, refused: no key is reported" \
+  no grep -q '"event":"configuration_key"' "$dir/b.out"
+check "effective-config, refused: nothing of the reference or its value" silent b
+"$exe" effective-config extra <"$tmp/stdin" >"$dir/c.out" 2>"$dir/c.err"
+status=$?
+check "effective-config: an argument is a usage error" [ "$status" = 2 ]
+check "effective-config: a usage error prints nothing on standard output" no test -s "$dir/c.out"
+
+### 12. The request boundary of the executable (ADR 0003, "Canonical path
+### grammar", "Request identifier" and "Problem Details").
+new_case
+serve a
+check "boundary: ready" wait_code /health/ready 200 30
+check "boundary: it says it runs" wait_event a application_running 5
+check "boundary: the start logs no failed write" \
+  no grep -q '"event":"response_write_failed"' "$dir/a.out"
+# problem_with STATUS NAME: the reply in $dir/reply is that Problem, with one
+# identifier in header and body.
+problem_with() {
+  identifier=$(sed -n 's/^[Xx]-[Rr]equest-[Ii][Dd]: //p' "$dir/reply")
+  [ "$code" = "$1" ] \
+    && grep -qi '^content-type: application/problem+json$' "$dir/reply" \
+    && [ -n "$identifier" ] \
+    && grep -q "\"request_id\":\"$identifier\"" "$dir/reply" \
+    && no grep -qi '^server:\|<html' "$dir/reply"
+}
+get /api/v1/spine-store/a%2Fb 10
+check "boundary: an encoded separator is 400, one identifier in header and body" \
+  problem_with 400
+# A length the process could not allocate, with a Content-Type the server
+# cannot read.
+(cd "$root" && "$sealed" --non-interactive --load "$client" --end-toplevel-options \
+  "$port" /health 10 'Content-Type:' 'Content-Length: 3000000000') \
+  </dev/null 2>/dev/null | tr -d '\r' >"$dir/reply"
+code=$(sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' "$dir/reply")
+check "boundary: an unreadable Content-Type is a Problem" problem_with 400
+get /health 10
+check "boundary: the process still answers" [ "$code" = 200 ]
+kill -TERM "$pid"
+wait_exit "$pid" 30
+show a
+check "boundary: the process exits 0" [ "$status" = 0 ]
+check "boundary: nothing on standard error" no test -s "$dir/a.err"
 
 printf 'runtime-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -162,7 +162,7 @@ the mount /api/v1/mount-test."
 
 (defun echo-request (path &optional (cancelled? (constantly nil)))
   "A request for PATH whose :CANCELLED? is CANCELLED?."
-  (list :method :get :path path :query-string nil :cancelled? cancelled?
+  (list :method :get :path path :query (list) :cancelled? cancelled?
         :path-parameters '()))
 
 (defun call-route (echo path &optional (cancelled? (constantly nil)))

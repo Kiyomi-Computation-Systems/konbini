@@ -21,7 +21,9 @@ this order (ADR 0015, \"Failing safely\" and \"Randomness and encoding\"):
    number and so read no random source), installs the collector's hook and
    calls SERVE! on the profile that FACTS' factory
    makes, so FACTS must hold one, with the boxes its hooks and handlers
-   count in, and exits with the status that returns. For the action of an
+   count in, and exits with the status that returns. For the action
+   :EFFECTIVE-CONFIG it calls RUN-EFFECTIVE-CONFIG! on the profile and exits
+   with its status. For the action of an
    operator command it makes SIGTERM and SIGINT interrupt the command
    (INSTALL-COMMAND-SIGNAL-HANDLERS!), calls RUN-OPERATOR-COMMAND! on the
    profile and exits with its status. The command unwinds inside
@@ -64,6 +66,10 @@ flushes each line as it writes it."
                                           :gc-box gc-box
                                           :facts facts)
                             :abort t)))
+            (:effective-config
+             (let ((status (run-effective-config! (funcall factory))))
+               (finish-output *standard-output*)
+               (sb-ext:exit :code status :abort t)))
             (t
              ;; An operator command: one thread, which unwinds before it exits.
              (install-command-signal-handlers!)

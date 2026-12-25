@@ -554,3 +554,47 @@ owner decisions). A storage condition is not handled here."
         (error ()
           (funcall write-failure failure)
           1)))))
+
+;;; effective-config: no service, no database, no lock
+
+(defun run-effective-config! (profile &key (environment #'sb-ext:posix-environ)
+                                         (output *standard-output*))
+  "Run the command `effective-config` for PROFILE on the calling thread and
+return the exit status of the process. It does not exit. ADR 0009, \"Secret
+handling and inspection\".
+
+The configuration is assembled as `serve` assembles it, from ENVIRONMENT, so
+secret references are resolved and validated. No service is constructed, no
+database is opened, no lock is taken and nothing listens. Every line written to
+OUTPUT is one JSON event, whatever application.log.level says.
+
+An assembled configuration gives one event \"configuration_key\" for each
+declaration, sorted by key, with the fields \"key\", \"owner\", \"applicable\"
+(:TRUE or :FALSE), \"origin\" (\"environment\", \"default\" or \"none\") and
+\"value\", and status 0. The rows, redaction included, are
+KONBINI.LIB.CONFIG:EFFECTIVE-CONFIG-REPORT's. An invalid configuration is
+logged as `serve` logs it, keys and error classes and no value, and the status
+is 1. It handles INVALID-CONFIGURATION and nothing else."
+  (check-type profile profile)
+  (check-type environment function)
+  (check-type output stream)
+  (let ((sink (%make-sink (konbini.lib.logging:make-stream-writer output) :info)))
+    (handler-case
+        (dolist (row (konbini.lib.config:effective-config-report
+                      (assemble-profile-configuration
+                       profile
+                       :reader (make-environment-reader environment)
+                       :resolver (make-secret-resolver environment)))
+                     0)
+          (konbini.lib.logging:log-event!
+           sink :info "configuration_key"
+           "key" (konbini.lib.config:report-row-key row)
+           "owner" (konbini.lib.config:report-row-owner row)
+           "applicable" (if (konbini.lib.config:report-row-applicable? row) :true :false)
+           "origin" (string-downcase
+                     (symbol-name (konbini.lib.config:report-row-origin row)))
+           "value" (konbini.lib.config:report-row-value row)))
+      (konbini.lib.config:invalid-configuration (condition)
+        (%log-configuration-problems!
+         sink (konbini.lib.config:invalid-configuration-problems condition))
+        1))))

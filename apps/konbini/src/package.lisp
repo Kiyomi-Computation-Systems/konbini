@@ -6,6 +6,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
 0015). The Phase 1 plan's work package 11 adds the operator commands.")
   (:use #:common-lisp)
   (:import-from #:alexandria #:mappend)
+  (:import-from #:konbini.lib.json #:write-json #:json-value?)
   (:import-from #:serapeum #:nlet)
   (:import-from #:trivia #:ematch)
   (:import-from #:konbini.lib.config
@@ -17,7 +18,12 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
                 #:operation-handler-factory #:operation-id #:operation-stages?
                 #:make-operation-stages
                 #:make-application-stages #:make-request-head #:run-request-stages
-                #:make-refusal #:refusal-code #:refusal-allow #:+required-problems+
+                #:make-refusal #:refusal-code #:refusal-allow #:refusal-retry-after
+                #:refusal-problem #:operation-kind
+                #:+problem-type-prefix+ #:+problem-media-type+ #:read-problem-catalog
+                #:find-catalog-entry #:entry-status #:catalog-invalid #:make-problem
+                #:problem #:problem-status
+                #:problem-json #:unexpected-condition-problem
                 #:validate-mounts #:mount-of #:read-route-manifest #:compose-route-table
                 #:http-surface-error)
   (:export
@@ -83,8 +89,9 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:admission-not-held
    ;; Requests, responses and routes
    #:classify-request #:live-response #:readiness-response
-   #:unavailable-response #:not-found-response #:method-not-allowed-response
-   #:failure-response #:response? #:refusal-response
+   #:unavailable-response #:response? #:handler-response #:problem-response
+   #:application-problems #:handle-arrival!
+   #:parse-request-target #:declared-length #:client-request-id?
    ;; Mounts (ADR 0003)
    #:composition #:composition-table #:composition-mounts #:composition-capabilities
    #:mounted-capabilities #:check-capability-providers #:mount-bindings
@@ -134,4 +141,4 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:backup-manifest-verified? #:make-command-interrupter
    #:manifest-text #:parse-manifest #:manifest-path #:rfc-3339-utc
    #:command-interrupted #:command-interrupted-signal-number
-   #:install-command-signal-handlers! #:run-operator-command!))
+   #:install-command-signal-handlers! #:run-operator-command! #:run-effective-config!))

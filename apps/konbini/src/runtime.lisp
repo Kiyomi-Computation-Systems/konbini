@@ -75,6 +75,11 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   (configuration nil :read-only t)
   (clock nil :read-only t)
   (random-octets nil :read-only t)
+  ;; Unix milliseconds, for request identifiers; the problem catalog as plain
+  ;; data, and the PROBLEM-CATALOG read of it at startup step 2.
+  (wall-clock nil :read-only t)
+  (problems nil :read-only t)
+  (catalog nil)
   (lock-function nil :read-only t)
   (mutex (sb-thread:make-mutex :name "application lifecycle") :read-only t)
   (record-mutex (sb-thread:make-mutex :name "application record") :read-only t)
@@ -152,7 +157,8 @@ over 2^32, so a real number from 0 up to but not including 1."
 
 (defun make-application (profile configuration &key (clock #'monotonic-ms) random-octets
                                                  lock-function jitter listen-function
-                                                 on-event)
+                                                 on-event (wall-clock #'%wall-clock-ms)
+                                                 (problems (application-problems)))
   "A fresh APPLICATION-RUNTIME in :NEW for PROFILE and CONFIGURATION, an
 EFFECTIVE-CONFIG assembled for that profile. It has no side effect: nothing
 is read, opened, locked or constructed, and no random octet is drawn.
@@ -173,8 +179,8 @@ is read, opened, locked or constructed, and no random octet is drawn.
 - LISTEN-FUNCTION: a function of three arguments, (HANDLER SETTINGS CONTEXT),
   that brings a listener up and returns a stop function, as
   MAKE-LISTEN-FUNCTION describes it; the default is what that returns, the
-  real listener. HANDLER is a function of (METHOD PATH QUERY-STRING) that
-  calls HANDLE-REQUEST! on this application; SETTINGS is a fresh property
+  real listener. HANDLER is a function of one argument, as START-LISTENER!
+  describes it, that calls HANDLE-ARRIVAL! on this application; SETTINGS is a fresh property
   list (:ADDRESS :PORT :MAX-THREADS :IO-TIMEOUT-SECONDS) of the four
   application.listener keys; CONTEXT is the startup context. A test passes a
   fake, and calls HANDLE-REQUEST! itself.
@@ -193,10 +199,20 @@ is read, opened, locked or constructed, and no random octet is drawn.
   | :INFO \"shutdown_started\" \"cause\" C | C is \"stop_request\" (APP-09) or \"worker_terminal\" (STOP-APPLICATION! continuing after APP-10) |
   | :WARN \"worker_failure\" \"service\" S \"worker\" W \"critical\" B | REPORT-WORKER-EVENT!, after its mutex was released |
   | :ERROR \"worker_terminal\" and the same fields | likewise |
-  | :ERROR \"request_failed\" \"service\" S | a request's handler signalled or returned a non-response |
+  | :ERROR \"request_failed\" \"service\" S \"request_id\" I | a request could not be answered: 500 |
+  | :INFO \"request_completed\" | each request (see HANDLE-REQUEST!) |
+  | :INFO \"client_request_id\" | a client's own identifier, recorded apart |
+  | :WARN \"server_warning\" | a warning on a request thread |
+  | :INFO \"response_write_failed\" | a response could not be written |
+  | :ERROR \"server_answer_failed\" | an answer in the server's place failed: empty body |
   | :ERROR \"listener_stop_failed\" | the listener's stop function answered false or signalled |
 
   B is :TRUE or :FALSE.
+
+- WALL-CLOCK: a function of no arguments returning Unix milliseconds, which
+  request identifiers carry. CLOCK is monotonic and cannot serve.
+- PROBLEMS: the problem catalog as plain data (APPLICATION-PROBLEMS), read at
+  startup step 2.
 
 TYPE-ERROR for an argument of another type."
   (check-type profile profile)
@@ -207,7 +223,9 @@ TYPE-ERROR for an argument of another type."
   (check-type jitter (or null function))
   (check-type listen-function (or null function))
   (check-type on-event (or null function))
+  (check-type wall-clock function)
   (%make-application-runtime
+   :wall-clock wall-clock :problems problems
    :listen-function (or listen-function (make-listen-function))
    :on-event (or on-event (lambda (level code &rest fields)
                             (declare (ignore level code fields))
