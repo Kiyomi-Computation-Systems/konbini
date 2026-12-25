@@ -20,7 +20,8 @@ it outside a /tests or /conformance system."
                (:file "boundary")
                (:file "boundary-probe")
                (:file "duplicate-definitions")
-               (:file "model-lint-command"))
+               (:file "model-lint-command")
+               (:file "conformance"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
 
 (defsystem "konbini.lib.test-support/tests"
@@ -39,7 +40,8 @@ also runs the deep-recursion tests of konbini.lib.test-support/tail-calls."
                (:file "boundary-tests")
                (:file "boundary-probe-tests")
                (:file "model-lint-tests")
-               (:file "duplicate-definitions-tests"))
+               (:file "duplicate-definitions-tests")
+               (:file "conformance-tests"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tail-calls")))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

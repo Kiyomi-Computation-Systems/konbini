@@ -566,7 +566,8 @@ WP4's writer. WP9 and WP10 come last.
   MD-LIF-20 and 21, stated in the suite (CD-18).
 - *Watched failure:* the broken adapter above. A second, inside the suite:
   it no longer reads "has =If-Match=" from the declaration.
-- *Decision at start:* 14, for the protocol.
+- *Decision at start:* 14, for the protocol. Decided by the owner on
+  2026-12-24 as recommended; built (MD-LIF-64; FL-HTP-04).
 - *From WP5:* a suite may use no package of =konbini.lib.identity= and may
   not depend on its fixture system (WP2's rules, and the fixture rule).
   An adapter that must yield a request context gets it from a builder the
@@ -594,6 +595,15 @@ WP4's writer. WP9 and WP10 come last.
 - *Watched failure:* the lint compares groups and not adapters.
 - *Decision at start:* 24.
 - *Limit:* the lint judges no service until Phase 3. The exit box says so.
+- *From WP9:* there is no registry of runs. =(conformance-runs package)=
+  lists the runs of one package from Parachute's index, as
+  =conformance-assignment= values sorted by service, group and label, so
+  the lint loads a =/tests= system and asks each of its packages. The
+  library's own run (service =fixture=, in =konbini.lib.http.tests=) is in
+  no assignment and must not be a finding. A plain =define-test= of a
+  run's name turns the run into a plain test, which the lint sees as a
+  missing run. A service name is lowercase letters and a label is
+  lowercase words separated by single spaces; the macro refuses others.
 
 ** Stage B: the front door in the application
 
@@ -1094,3 +1104,4 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-24 | WP6, with a read-only review | =konbini.lib.http=: mounts, route templates, the route manifest, composition and the lookup through Ningle; the pinned facts about Ningle | Built from failing tests against stubs by three builders, corrected by one fixer and the foreman. Decisions 7, 8 and 9 as recommended. The review's own oracle agreed with the library over 1.1 million lookups, and it found three wrong behaviours, one of them the foreman's specification (ambiguity refused for one method only), and seven planted defects of fifteen that no test caught; all corrected (FL-HTP-01). 2199 assertions | The foreman's choices where the record is silent (MD-LIF-60), approved by the owner on 2026-12-24; the cost of a lookup, not acted on; the mount keys, at WP11 |
 | 2026-12-24 | WP7, with a read-only review | =konbini.lib.http=: the catalog check, the Problem value and its JSON, validation issues in a stated order, the generic =500= and the shared outcome names | Built from a failing test against stubs by one builder, reviewed read-only, corrected by the foreman. Decision 11 as recommended (MD-LIF-61). The review found no disagreement with the records; seven of its 17 planted defects survived and one was caught only by a hang, and each now fails a named test (FL-HTP-02). The four values print no text of a request | For WP8 and WP12: the notes "From WP7". Issues sort by code point, so =/items/10= comes before =/items/2=; the record asks only for a stated order |
 | 2026-12-24 | WP8, with a read-only review | =konbini.lib.http=: the request-stage function, the manifest's request declaration, the body reader, refusals | Built test-first against stubs by one builder, reviewed read-only, corrected by one fixer. Decision 10 as recommended (MD-LIF-62); the foreman's choices in MD-LIF-63. The review found the order right and 14 of its 18 planted defects alive, and five defects of substance: the service's functions could not see the request, a =HEAD= could drop its =GET='s authentication, the body reader kept the caller's vectors, =Accept= ignored precedence, and the manifest took two declarations ADR 0003 forbids. All corrected from failing tests (FL-HTP-03) | For WP9, WP12, WP14 and WP18: the notes "From WP8". Stage 1's body-dependent rules, a non-JSON operation's =406= and body type, and a body limit declared in the manifest are not built. WP9 and WP10 remain in stage A, and its interface review and the owner's checkpoint follow them |
+| 2026-12-24 | WP9, with a read-only review | =konbini.lib.test-support=: the group and run protocol. =konbini.lib.http/conformance=: the =request-stage-order= group and its adapter | Built test-first by one builder, reviewed read-only, corrected by the builder. Decision 14's protocol half as recommended; the foreman's choices in MD-LIF-64. The first design recorded runs at load, which =make check-boundaries= refuses; a run is now held by its Parachute test. The review built five wrong services that the group passed and left 12 of its 15 planted defects alive. All corrected from failing tests (FL-HTP-04) | For WP10: the note "From WP9". The probes after stages 2 and 6, the =request-stage-fence= group and the idempotency gate's cases are not built. No service runs the group in this phase. WP10 remains in stage A, and its interface review and the owner's checkpoint follow it |

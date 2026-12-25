@@ -22,10 +22,23 @@ by Ningle, which is never given a request's body."
                (:file "stages"))
   :in-order-to ((test-op (test-op "konbini.lib.http/tests"))))
 
+(defsystem "konbini.lib.http/conformance"
+  :description "The conformance suite of konbini.lib.http (ADR 0018,
+\"Conformance suites\"): the group request-stage-order and the adapter a
+service supplies for it. Test code. Loading it defines no test and runs
+nothing; a service's /tests system runs the group."
+  :license "BSD-3-Clause"
+  :depends-on ("konbini.lib.http" "konbini.lib.test-support")
+  :pathname "conformance/"
+  :serial t
+  :components ((:file "package")
+               (:file "request-stage-order")))
+
 (defsystem "konbini.lib.http/tests"
   :description "The tests of konbini.lib.http."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.http" "konbini.lib.test-support" "parachute"
+  :depends-on ("konbini.lib.http" "konbini.lib.http/conformance"
+               "konbini.lib.test-support" "parachute"
                "alexandria" "ningle" "lack-component" "myway"
                "konbini.lib.json")
   :pathname "tests/"
@@ -37,7 +50,8 @@ by Ningle, which is never given a request's body."
                (:file "table-tests")
                (:file "ningle-tests")
                (:file "problems-tests")
-               (:file "stages-tests"))
+               (:file "stages-tests")
+               (:file "conformance-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.HTTP.TESTS")))
