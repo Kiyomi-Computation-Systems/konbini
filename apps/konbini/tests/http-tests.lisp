@@ -92,22 +92,11 @@ name, with no extra header) and BODY."
   (ht-check-response (unavailable-response) 503
                      '(:retry-after "1" :cache-control "no-store") ""))
 
-(define-test http-not-found-response
-  (ht-check-response (not-found-response) 404 '(:cache-control "no-store") ""))
-
-(define-test http-method-not-allowed-response
-  (ht-check-response (method-not-allowed-response) 405
-                     '(:allow "GET" :cache-control "no-store") ""))
-
-(define-test http-failure-response
-  (ht-check-response (failure-response) 500 '(:cache-control "no-store") ""))
-
 (define-test http-every-response-function-returns-a-fresh-response-that-is-a-response
   (dolist (maker (list #'live-response (lambda () (readiness-response :ready))
                        (lambda () (readiness-response :degraded))
                        (lambda () (readiness-response :not-ready))
-                       #'unavailable-response #'not-found-response
-                       #'method-not-allowed-response #'failure-response))
+                       #'unavailable-response))
     (let ((first (funcall maker)))
       (true (response? first))
       (is equal first (funcall maker))
@@ -167,33 +156,54 @@ name, with no extra header) and BODY."
                      (list* :a "x" "dotted") (list :a "x" nil "y")))
     (false (response? (list 200 bad "")) "~S" bad)))
 
-(define-test http-response-rejects-a-body-that-is-not-a-string
-  (dolist (bad (list nil :body 5 '(1) #(1 2) #\a '("x")
-                     (make-array 2 :element-type '(unsigned-byte 8) :initial-element 0)))
-    (false (response? (list 200 '() bad)) "~S" bad)))
+;;; The body, by the operation's kind
 
-;;; refusal-response
+(defun ht-octets (&rest octets)
+  (make-array (length octets) :element-type '(unsigned-byte 8) :initial-contents octets))
 
-(define-test http-refusal-response-has-the-status-of-the-code-and-no-body
-  (dolist (row '(("not_found" . 404) ("method_not_allowed" . 405) ("unauthorized" . 401)
-                 ("not_acceptable" . 406) ("payload_too_large" . 413)
-                 ("unsupported_media_type" . 415) ("precondition_required" . 428)
-                 ("malformed_request" . 400) ("validation_error" . 422)))
-    (is equal (list (cdr row) '(:cache-control "no-store") "")
-        (refusal-response (konbini.lib.http:make-refusal (car row)))
-        (car row))))
+(define-test http-response-of-a-non-json-operation-takes-nil-a-string-or-octets
+  (dolist (body (list nil "" "x" (ht-octets) (ht-octets 0 255)))
+    (true (response? (list 200 '() body)) "~S" body)
+    (true (response? (list 200 '() body) :non-json) "~S" body))
+  (dolist (bad (list :body 5 '(1) (vector 1 2) #\a '("x")))
+    (false (response? (list 200 '() bad) :non-json) "~S" bad)))
 
-(define-test http-refusal-response-lists-the-allowed-methods-in-order
-  (is equal '(405 (:cache-control "no-store" :allow "GET, HEAD") "")
-      (refusal-response (konbini.lib.http:make-refusal "method_not_allowed"
-                                                       :allow '(:get :head))))
-  (is equal '(405 (:cache-control "no-store" :allow "GET, HEAD, POST, DELETE") "")
-      (refusal-response (konbini.lib.http:make-refusal "method_not_allowed"
-                                                       :allow '(:get :head :post :delete)))))
+(define-test http-response-of-another-kind-takes-nil-or-a-json-value
+  (dolist (body (list nil "x" 5 :true :null (vector 1 2)
+                      (konbini.lib.json:json-object-from-alist (list (cons "a" 1)))))
+    (true (response? (list 200 '() body) :normal) "~S" body))
+  (dolist (bad (list '(1 2) 'symbol :other #\a (cons 1 2)))
+    (false (response? (list 200 '() bad) :normal) "~S" bad)))
 
-(define-test http-refusal-response-has-no-answer-for-a-code-without-a-status
-  (is eq nil (refusal-response (konbini.lib.http:make-refusal "no_such_code"))))
+(define-test http-handler-response-writes-a-json-body-and-labels-it
+  (is equal (list 201 '(:content-type "application/json" :x-a "b") "\"text\"")
+      (let ((response (handler-response (list 201 '(:content-type "text/plain" :x-a "b") "text")
+                                        :normal)))
+        (list (first response) (second response)
+              (third response))))
+  (is equal (list 204 '(:x-a "b") nil)
+      (handler-response (list 204 '(:x-a "b") nil) :normal))
+  (is equal (list 200 '(:content-type "text/plain") "\"text\"")
+      (handler-response (list 200 '(:content-type "text/plain") "\"text\"") :non-json))
+  (is eq nil (handler-response (list 200 '() '(1)) :normal))
+  (is eq nil (handler-response "no" :non-json)))
 
-(define-test http-refusal-response-checks-its-type
-  (fail (refusal-response "not_found") type-error)
-  (fail (refusal-response nil) type-error))
+;;; problem-response
+
+(define-test http-problem-response-is-the-problem-with-its-headers
+  (let* ((catalog (konbini.lib.http:read-problem-catalog (application-problems)))
+         (identifier "01890a5d-ac96-774b-bcce-b302099a8057")
+         (problem (konbini.lib.http:make-problem catalog "not_found" identifier)))
+    (destructuring-bind (status headers body) (problem-response problem)
+      (is = 404 status)
+      (is equal '(:content-type "application/problem+json" :cache-control "no-store") headers)
+      (true (search "\"code\":\"not_found\"" body)))
+    (is equal '(:content-type "application/problem+json" :cache-control "no-store"
+                :allow "GET, HEAD, DELETE" :retry-after "12")
+        (second (problem-response problem :allow '(:get :head :delete) :retry-after 12)))))
+
+(define-test http-the-application-catalog-holds-the-codes-it-answers-with
+  (let ((catalog (konbini.lib.http:read-problem-catalog (application-problems))))
+    (dolist (code (append (mapcar #'car konbini.lib.http:+required-problems+)
+                          '("service_unavailable")))
+      (true (konbini.lib.http:find-catalog-entry catalog code) code))))

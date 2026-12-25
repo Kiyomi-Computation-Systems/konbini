@@ -10,11 +10,16 @@
   socket
   (closed? nil))
 
-(defun %hc-new-socket ()
-  (make-instance 'sb-bsd-sockets:inet-socket :type :stream :protocol :tcp))
+(defun %hc-new-socket (&optional (host "127.0.0.1"))
+  (make-instance (if (find #\: host)
+                     'sb-bsd-sockets:inet6-socket
+                     'sb-bsd-sockets:inet-socket)
+                 :type :stream :protocol :tcp))
 
 (defun %hc-address (host)
-  (sb-bsd-sockets:make-inet-address host))
+  (if (find #\: host)
+      (sb-bsd-sockets:make-inet6-address host)
+      (sb-bsd-sockets:make-inet-address host)))
 
 (defun hc-free-port ()
   "A TCP port on 127.0.0.1 that was free a moment ago: bind port 0, read the
@@ -30,7 +35,7 @@ port, close."
 (defun hc-open (port &key (host "127.0.0.1"))
   "A connected client for HOST and PORT. Signals an ERROR when the connection
 is refused."
-  (let ((socket (%hc-new-socket))
+  (let ((socket (%hc-new-socket host))
         (connected? nil))
     (unwind-protect
          (progn
@@ -94,6 +99,21 @@ as a string, and :CLOSED or :TIMEOUT."
   (unless (hc-client-closed? client)
     (setf (hc-client-closed? client) t)
     (sb-bsd-sockets:socket-close (hc-client-socket client)))
+  (values))
+
+(defun hc-reset (client)
+  "Close CLIENT with a reset in place of an orderly end: SO_LINGER of no
+seconds (Linux: SOL_SOCKET 1, SO_LINGER 13)."
+  (unless (hc-client-closed? client)
+    (sb-alien:with-alien ((linger (sb-alien:array sb-alien:int 2)))
+      (setf (sb-alien:deref linger 0) 1
+            (sb-alien:deref linger 1) 0)
+      (sb-alien:alien-funcall
+       (sb-alien:extern-alien "setsockopt" (function sb-alien:int sb-alien:int sb-alien:int
+                                                     sb-alien:int (* t) sb-alien:int))
+       (sb-bsd-sockets:socket-file-descriptor (hc-client-socket client))
+       1 13 (sb-alien:addr (sb-alien:deref linger 0)) 8))
+    (hc-close client))
   (values))
 
 (defun hc-exchange (port text &key (timeout 5))

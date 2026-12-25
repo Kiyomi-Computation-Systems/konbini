@@ -62,6 +62,17 @@ with a heap of 1024 MiB, as a list: status, standard output, standard error."
       (true (search option out) "~A" option))
     (false (search "sbcl" (string-downcase out)))))
 
+(define-test command-effective-config-is-an-action-and-takes-no-argument
+  (is equal '(0 "" "" :effective-config) (command-of "effective-config"))
+  (true (search "  effective-config" (second (command-of "--help"))))
+  (dolist (arguments '(("effective-config" "x") ("effective-config" "--help")
+                       ("effective-config" "spine-store") ("effective-config" "--confirm")))
+    (destructuring-bind (status out err &rest action) (apply #'command-of arguments)
+      (is = 2 status "~S" arguments)
+      (is equal "" out "~S" arguments)
+      (is equal '() action "~S" arguments)
+      (is equal "konbini: effective-config takes no argument" (first (lines-of err))))))
+
 (define-test command-nothing-is-a-usage-error
   (destructuring-bind (status out err) (command-of)
     (is = 2 status)

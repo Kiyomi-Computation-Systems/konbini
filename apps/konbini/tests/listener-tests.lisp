@@ -30,11 +30,19 @@ stop request is set when STOP?."
   (sb-thread:with-mutex ((ls-log-mutex log))
     (reverse (ls-log-entries log))))
 
+(defun ls-request (arrival)
+  "The method, path and query string of ARRIVAL, what the listener hands its
+handler."
+  (let* ((target (getf arrival :target))
+         (mark (position #\? target)))
+    (list (getf arrival :method) (subseq target 0 mark)
+          (and mark (subseq target (1+ mark))))))
+
 (defun ls-handler (log &key (status 200) (headers '(:x-test "yes" :content-type "text/plain"))
                          (body "hello"))
   "A handler that logs (METHOD PATH QUERY) and returns the given response."
-  (lambda (method path query)
-    (ls-log! log (list method path query))
+  (lambda (arrival)
+    (ls-log! log (ls-request arrival))
     (list status headers body)))
 
 (defmacro ls-with-listener ((listener port handler &rest keys) &body body)
@@ -140,9 +148,9 @@ stream. The global values are restored afterwards."
 (define-test listener-start-returns-only-after-the-probe-went-through-the-handler
   (let ((log (make-ls-log))
         (port (hc-free-port)))
-    (let ((listener (start-listener! (lambda (method path query)
+    (let ((listener (start-listener! (lambda (arrival)
                                        (sleep 0.3)
-                                       (ls-log! log (list method path query))
+                                       (ls-log! log (ls-request arrival))
                                        (list 200 '() ""))
                                      :address "127.0.0.1" :port port :max-threads 4
                                      :io-timeout-seconds 2 :context (ls-context))))
@@ -223,9 +231,8 @@ stream. The global values are restored afterwards."
     (let ((port (hc-free-port)))
       (let ((listener
               (start-listener!
-               (lambda (method path query)
-                 (declare (ignore method query))
-                 (when (string= path "/limits")
+               (lambda (arrival)
+                 (when (string= (getf arrival :target) "/limits")
                    (let ((taskmaster (funcall taskmaster-reader hunchentoot:*acceptor*)))
                      (ls-log! log (list (hunchentoot:taskmaster-max-thread-count taskmaster)
                                         (hunchentoot:taskmaster-max-accept-count taskmaster)
@@ -380,9 +387,8 @@ stream. The global values are restored afterwards."
          (port (hc-free-port))
          (listener
            (start-listener!
-            (lambda (method path query)
-              (declare (ignore method query))
-              (when (string= path "/hold")
+            (lambda (arrival &aux (path (second (ls-request arrival))))
+                            (when (string= path "/hold")
                 (sb-thread:signal-semaphore entered)
                 (sb-thread:wait-on-semaphore release :timeout 10))
               (list 200 '(:content-type "text/plain") "finished"))
@@ -434,8 +440,8 @@ stream. The global values are restored afterwards."
 
 (define-test listener-passes-a-503-with-retry-after-and-a-404-unchanged
   (let ((log (make-ls-log)))
-    (let ((handler (lambda (method path query)
-                     (ls-log! log (list method path query))
+    (let ((handler (lambda (arrival &aux (path (second (ls-request arrival))))
+                     (ls-log! log (ls-request arrival))
                      (if (string= path "/busy")
                          (list 503 '(:retry-after "1") "")
                          (list 404 '() "")))))
@@ -477,3 +483,42 @@ stream. The global values are restored afterwards."
 
 (define-test listener-the-build-has-no-ssl-package
   (is eq nil (find-package "CL+SSL")))
+
+(defun ls-serves-on (address client-host)
+  "Start a listener on ADDRESS and check that a request to CLIENT-HOST is served."
+  (let ((port (hc-free-port))
+        (log (make-ls-log)))
+    (let ((listener (start-listener! (ls-handler log) :address address :port port
+                                     :max-threads 4 :io-timeout-seconds 2
+                                     :context (ls-context :seconds 3))))
+      (unwind-protect
+           (let ((client (hc-open port :host client-host)))
+             (unwind-protect
+                  (progn (hc-send client (hc-request-text :get "/six"))
+                         (is eql 200 (hc-parse-response (hc-read-all client)) address))
+               (hc-close client)))
+        (stop-listener! listener (ls-context))))))
+
+(define-test listener-serves-on-the-ipv6-loopback
+  (ls-serves-on "::1" "::1"))
+
+(define-test listener-serves-on-the-ipv6-unspecified-address
+  (ls-serves-on "::" "::1"))
+
+(define-test listener-the-probe-reads-the-answer-before-it-closes
+  "A probe that closed first made every start log a failed write. An answer too
+large for one write shows it."
+  (let ((log (make-ls-log))
+        (large (make-string 8000000 :initial-element #\a)))
+    (ls-with-listener (listener port (lambda (arrival)
+                                       (cond ((getf arrival :notice)
+                                              (ls-log! log (getf arrival :notice))
+                                              nil)
+                                             (t (list 200 '() large)))))
+      (sleep 0.3)
+      (is equal '() (ls-entries log)))))
+
+(define-test listener-the-probe-goes-to-the-loopback-of-the-family
+  (dolist (row '(("0.0.0.0" "127.0.0.1") ("127.0.0.1" "127.0.0.1") ("::" "::1")
+                 ("0:0:0:0:0:0:0:0" "::1") ("::1" "::1") ("2001:db8::1" "2001:db8::1")))
+    (is string= (second row) (konbini.app::%probe-address (first row)) (first row))))

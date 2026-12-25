@@ -311,7 +311,8 @@ whose health signals, ends the startup."
       (%fail! application tag (service-runtime-name entry) "not_ready"))))
 
 (defun %refuse-start! (application tag reason component report &optional key)
-  "End the startup with REASON, \"mounts_invalid\" or \"routes_invalid\", recorded
+  "End the startup with REASON, \"mounts_invalid\", \"routes_invalid\" or
+\"problems_invalid\", recorded
 against COMPONENT, \"application\" or a service's name. The log gets the event
 \"startup_refused\" with the component, the reason and REPORT, a string that
 names a capability or an operation and never a mount's text. KEY, when given,
@@ -346,6 +347,17 @@ signalled and nothing of the condition."
                                         (format nil "~A: the manifest function signalled an error"
                                                 prefix)))))))
           entries))
+
+(defun %read-catalog! (application tag)
+  "Startup step 2: read the problem catalog, before anything listens. One the
+library refuses, or that lacks a code the application answers with, ends the
+start with \"problems_invalid\" against \"application\"."
+  (multiple-value-bind (catalog report)
+      (read-application-catalog (application-runtime-problems application))
+    (unless catalog
+      (%refuse-start! application tag "problems_invalid" "application" report))
+    (setf (application-runtime-catalog application) catalog))
+  (values))
 
 (defun %compose-routes! (application tag)
   "Startup step 2, after the locks and before any construction: validate the
@@ -464,8 +476,7 @@ the deadline; any other ERROR, and an answer that is not a function, are
   (multiple-value-bind (stop outcome)
       (handler-case
           (values (funcall (application-runtime-listen-function application)
-                           (lambda (method path query-string)
-                             (handle-request! application method path query-string))
+                           (lambda (arrival) (handle-arrival! application arrival))
                            (%listener-settings application)
                            (%startup-context application))
                   nil)
@@ -518,6 +529,7 @@ plus application.startup.deadline-ms."
             (error () (%fail! application tag "application" "random_source_unavailable"))))
     ;; Step 2
     (%checkpoint! application tag)
+    (%read-catalog! application tag)
     (%take-locks! application tag)
     (%compose-routes! application tag)
     ;; Step 3
@@ -1012,6 +1024,7 @@ never a mount's text. The safe reasons, each recorded against
 | Where | Reason | Recorded against |
 | the plan cannot be made (ACTIVATION-INVALID, or the configuration was not assembled for this profile) | \"invalid_activation\" | application |
 | the random source fails | \"random_source_unavailable\" | application |
+| the problem catalog is refused, or lacks a code the application answers with, at step 2 | \"problems_invalid\" | application |
 | a lock is held (DATABASE-LOCK-HELD) | \"database_lock_held\" | the service |
 | the lock function signals another error | \"database_lock_unavailable\" | the service |
 | a constructor signals, or returns NIL | \"construction_failed\" | the service; it stays out of the registry |

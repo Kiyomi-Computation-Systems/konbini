@@ -55,6 +55,7 @@ lists them all.
 | =verify-db SERVICE= | Checks one service's database and changes nothing. |
 | =backup SERVICE DESTINATION= | Copies one service's database to a new file, with a manifest beside it. |
 | =restore SERVICE SOURCE --backup DESTINATION [--confirm]= | Replaces one service's database with the backup =SOURCE=. Without =--confirm= it says what it would do and changes nothing. |
+| =effective-config= | Prints every configuration key with its owner, whether it applies, where its value came from and the value. Secret and sensitive values are printed as =<redacted>=. It opens no database. |
 | =--version= | Prints the version, the build profile and the heap size. |
 | =--help= | Prints the help text. |
 

@@ -6,8 +6,9 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
   :version "0.0.0"
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "clack-handler-hunchentoot" "com.inuoe.jzon" "hunchentoot"
-               "konbini.lib.config" "konbini.lib.http" "konbini.lib.lifecycle"
+               "konbini.lib.config" "konbini.lib.http" "konbini.lib.json" "konbini.lib.lifecycle"
                "konbini.lib.logging" "konbini.lib.random" "konbini.lib.sqlite"
+               "konbini.lib.uuidv7"
                (:require "sb-bsd-sockets") "serapeum" "trivia")
   :pathname "src/"
   :serial t
@@ -19,6 +20,8 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
                (:file "activation")
                (:file "generation")
                (:file "admission")
+               (:file "target")
+               (:file "problems")
                (:file "http")
                (:file "listener")
                (:file "runtime")
@@ -52,7 +55,8 @@ released. Included: spine-store (required, default-enabled) and spine-echo
   :description "The tests of konbini.app."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "konbini.app" "konbini.app/spine" "konbini.lib.config"
-               "konbini.lib.http" "konbini.lib.lifecycle" "konbini.lib.test-support" "parachute"
+               "konbini.lib.http" "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.random"
+               "konbini.lib.test-support" "konbini.lib.uuidv7" "parachute"
                (:require "sb-bsd-sockets"))
   :pathname "tests/"
   :serial t
@@ -72,12 +76,15 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "listener-tests")
                (:file "dispatch-tests")
                (:file "mounts-tests")
+               (:file "boundary-tests")
+               (:file "target-tests")
                (:file "environment-tests")
                (:file "serve-tests")
                (:file "process-tests")
                (:file "documentation-tests")
                (:file "manifest-tests")
-               (:file "operator-tests"))
+               (:file "operator-tests")
+               (:file "effective-config-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

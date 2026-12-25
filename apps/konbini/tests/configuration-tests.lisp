@@ -239,6 +239,13 @@ is malformed or anything else."
   (is equal '((:malformed "application.listener.address"))
       (problems-with '("KONBINI_APPLICATION_LISTENER_ADDRESS" . "localhost"))))
 
+(define-test the-listener-address-may-be-any-ip-address
+  "ADR 0015: \"an IP address\", with no exclusion."
+  (dolist (text '("::" "::1" "0.0.0.0"))
+    (is string= text
+        (value-with "application.listener.address"
+                    (cons "KONBINI_APPLICATION_LISTENER_ADDRESS" text)))))
+
 ;;; max-in-flight
 
 (define-test max-in-flight-default-follows-max-threads

@@ -66,6 +66,9 @@ when the build was not told; anything else is a TYPE-ERROR."
                ~2Trestore SERVICE SOURCE --backup DESTINATION [--confirm]~@
                ~2T            replace SERVICE's database with the backup SOURCE;~@
                ~2T            without --confirm, say what would be done~@
+               ~2Teffective-config~@
+               ~2T            print every configuration key and its value, with~@
+               ~2T            secrets redacted~@
                ~2T--version   print the version, the build profile and the heap size~@
                ~2T--help      print this text~@
                ~@
@@ -176,6 +179,9 @@ status.
 
 - (\"serve\"): status 0, nothing to print, and the action :SERVE: the caller
   runs the application and exits with its status.
+- (\"effective-config\"): status 0, nothing to print, and the action
+  :EFFECTIVE-CONFIG: the caller runs RUN-EFFECTIVE-CONFIG! and exits with its
+  status.
 - An operator command (ADR 0005): status 0, nothing to print, and the action,
   a list the caller gives to RUN-OPERATOR-COMMAND!:
 
@@ -212,7 +218,8 @@ status.
     ((list "--help") (values 0 (help-text) ""))
     ((list) (usage-error "no command given"))
     ((list "serve") (values 0 "" "" :serve))
-    ((list* (or "--version" "--help" "serve") _)
+    ((list "effective-config") (values 0 "" "" :effective-config))
+    ((list* (or "--version" "--help" "serve" "effective-config") _)
      (usage-error (format nil "~A takes no argument" (first arguments))))
     ((list* (and name (or "migrate" "verify-db" "backup" "restore")) rest)
      (%operator-outcome (assoc name +operator-commands+ :test #'string=) rest))

@@ -227,7 +227,7 @@ operation context of the call, or NIL."
 whose handler factory is FACTORY."
   (list :operations
         (list (list :method :get :template "/x" :operation-id (format nil "~A.x" name)
-                    :kind :normal :policy :fake-policy :contract "fake.x"
+                    :kind :non-json :policy :fake-policy :contract "fake.x"
                     :request '(:authentication :none)
                     :handler-factory factory))))
 
@@ -281,6 +281,10 @@ a manifest function that replaces the one of the fake."
                                                         (fk-capabilities-of
                                                          name providers manifests)))
                                   names (cons nil names))))
+
+(defun fk-arrival (target)
+  "A GET of TARGET as the listener hands it over."
+  (list :method :get :target target :headers '() :peer-address ""))
 
 (defun fk-database-pairs (profile)
   "The environment pairs that give every database service of PROFILE a path."
@@ -1582,11 +1586,14 @@ of four passes its constructors, and the counts the source was asked for."
                        profile configuration :clock (fk-clock world)
                        :lock-function (fk-lock-function world)
                        :random-octets (lambda (count)
-                                        (push count counts)
-                                        (if (= count 16)
-                                            (make-array 16 :element-type '(unsigned-byte 8)
-                                                           :initial-element 0)
-                                            (apply #'fk-octets octets))))))
+                                        ;; ten octets are a request identifier's: the
+                                        ;; listener's probe at the start is a request
+                                        (unless (= count 10)
+                                          (push count counts))
+                                        (if (= count 4)
+                                            (apply #'fk-octets octets)
+                                            (make-array count :element-type '(unsigned-byte 8)
+                                                              :initial-element 0))))))
     (start-application! application)
     (let ((jitter (getf (first (fk-world-constructor-calls world)) :jitter)))
       (is equal '(16) counts)
@@ -2508,7 +2515,7 @@ OVERRIDES replaced; its factory is that of NAME."
   (let ((plist (list :method :get :template template
                      :operation-id (format nil "~A.op~A" name
                                            (remove-if-not #'alphanumericp template))
-                     :kind :normal :policy :fake-policy :contract "fake.x"
+                     :kind :non-json :policy :fake-policy :contract "fake.x"
                      :request '(:authentication :none)
                      :handler-factory (lambda (service context)
                                         (declare (ignore service context))
@@ -2580,10 +2587,10 @@ never called and its mount is not validated."
     (is eq :running (start-application! application))
     (is equal '("alpha" "beta") (reverse (mapcar #'car (fk-world-routed world))))
     (is = 0 (count '("gamma" :routes) (fk-events world) :test #'equal))
-    (is equal '(404 (:cache-control "no-store") "")
-        (handle-request! application :get "/api/v1/gamma/x"))
-    (is equal (handle-request! application :get "/api/v1/nowhere/x")
-        (handle-request! application :get "/api/v1/gamma/x")
+    (is equal '(404 "not_found")
+        (dp-summary (handle-request! application :get "/api/v1/gamma/x")))
+    (is equal (dp-summary (handle-request! application :get "/api/v1/nowhere/x"))
+        (dp-summary (handle-request! application :get "/api/v1/gamma/x"))
         "the answer is that of any unknown path")
     (stop-application! application)))
 
@@ -2636,8 +2643,8 @@ method answers 405 with the methods that would be found."
   (multiple-value-bind (world profile application) (fk-listened-setup)
     (declare (ignore world profile))
     (is eq :running (start-application! application))
-    (is equal '(405 (:cache-control "no-store" :allow "GET, HEAD") "")
-        (handle-request! application :post "/api/v1/beta/x"))
+    (is equal '(405 "method_not_allowed")
+        (dp-summary (handle-request! application :post "/api/v1/beta/x")))
     (is equal "GET, HEAD" (getf (second (handle-request! application :delete "/api/v1/beta/x"))
                                 :allow))
     (stop-application! application)))
@@ -2658,10 +2665,10 @@ method answers 405 with the methods that would be found."
       (declare (ignore world profile))
       (is eq :running (start-application! application))
       (is equal '(200 (:content-type "text/plain") "")
-          (handle-request! application :head "/api/v1/beta/x"))
+          (dp-without-id (handle-request! application :head "/api/v1/beta/x")))
       (is eq :head seen)
       (is equal '(200 (:content-type "text/plain") "body")
-          (handle-request! application :get "/api/v1/beta/x"))
+          (dp-without-id (handle-request! application :get "/api/v1/beta/x")))
       (stop-application! application))))
 
 (define-test coordinator-the-handler-gets-the-request-value-with-the-path-parameters
@@ -2691,13 +2698,14 @@ FIND-ROUTE answered."
          :providers nil)
       (declare (ignore world profile))
       (is eq :running (start-application! application))
-      (is = 200 (first (handle-request! application :get "/api/v1/beta/items/42/parts/p-7" "q=1")))
+      (is = 200 (first (handle-request! application :get "/api/v1/beta/items/42/parts/p-7?q=1")))
       (let ((request (first seen)))
-        (is equal '(:method :path :query-string :cancelled? :path-parameters)
-            (mapcar #'car (alexandria:plist-alist request)))
+        (is equal '(:method :path :path-parameters :query :headers :request-id :peer-address
+                    :cancelled?)
+            (serapeum:plist-keys request))
         (is eq :get (getf request :method))
         (is equal "/api/v1/beta/items/42/parts/p-7" (getf request :path))
-        (is equal "q=1" (getf request :query-string))
+        (is equal '(("q" . "1")) (getf request :query))
         (is equal '(("item_id" . "42") ("part_id" . "p-7")) (getf request :path-parameters))
         (is eq nil (funcall (getf request :cancelled?))))
       (handle-request! application :get "/api/v1/beta/plain")
@@ -2900,9 +2908,9 @@ FIND-ROUTE answered."
                     :on-bind (lambda (listener)
                                (let ((handler (fk-listener-handler listener)))
                                  (push (list (application-state (car cell))
-                                             (funcall handler :get "/health" nil)
-                                             (funcall handler :get "/health/ready" nil)
-                                             (funcall handler :get "/api/v1/beta/x" nil))
+                                             (funcall handler (fk-arrival "/health"))
+                                             (funcall handler (fk-arrival "/health/ready"))
+                                             (funcall handler (fk-arrival "/api/v1/beta/x")))
                                        answers))))))
     (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
       (declare (ignore world profile))
@@ -2918,9 +2926,9 @@ FIND-ROUTE answered."
       (is = 0 (application-in-flight application))
       ;; and when it runs, through the same handler
       (let ((handler (fk-listener-handler listener)))
-        (is = 200 (first (funcall handler :get "/health/ready" nil)))
-        (is = 200 (first (funcall handler :get "/api/v1/beta/x" nil)))
-        (is = 404 (first (funcall handler :get "/api/v1/beta/zzz" "q=1"))))
+        (is = 200 (first (funcall handler (fk-arrival "/health/ready"))))
+        (is = 200 (first (funcall handler (fk-arrival "/api/v1/beta/x"))))
+        (is = 404 (first (funcall handler (fk-arrival "/api/v1/beta/zzz?q=1")))))
       (stop-application! application))))
 
 (define-test coordinator-the-gate-is-closed-until-app-04-and-open-after
