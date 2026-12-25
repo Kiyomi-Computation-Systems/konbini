@@ -77,11 +77,13 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
     "application.listener.max-threads"
     "application.listener.port"
     "application.log.level"
+    "application.proxy.trusted-addresses"
     "application.request.max-in-flight"
     "application.runtime.heap-mb"
     "application.shutdown.grace-ms"
     "application.shutdown.request-drain-ms"
     "application.startup.deadline-ms"
+    "application.transport.allow-insecure"
     "application.worker.cancel-wait-ms"
     "application.worker.max-free-recoveries"
     "application.worker.restart-max"
@@ -124,6 +126,7 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
                 ("application.listener.max-threads" . 64)
                 ("application.listener.port" . 5000)
                 ("application.log.level" . "info")
+                ("application.proxy.trusted-addresses" . "none")
                 ("application.request.max-in-flight" . 56)
                 ("application.runtime.heap-mb" . 1024)
                 ("application.service.spine-echo.enabled" . :true)
@@ -131,6 +134,7 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
                 ("application.shutdown.grace-ms" . 30000)
                 ("application.shutdown.request-drain-ms" . 20000)
                 ("application.startup.deadline-ms" . 60000)
+                ("application.transport.allow-insecure" . :false)
                 ("application.worker.cancel-wait-ms" . 10000)
                 ("application.worker.max-free-recoveries" . 2)
                 ("application.worker.restart-max" . 5)
@@ -498,7 +502,7 @@ WINDOW and the cancel wait CANCEL-WAIT-MS, and ARGUMENTS for the assembly."
 (define-test the-application-slice-holds-only-application-keys
   (let ((slice (config-slice (config-of (list (echo) (store)) :reader (with-store))
                              "application")))
-    (is equal 17 (length slice))
+    (is equal 19 (length slice))
     (true (every (lambda (pair) (eql 0 (search "application." (car pair)))) slice))))
 
 (define-test an-unknown-owner-has-an-empty-slice

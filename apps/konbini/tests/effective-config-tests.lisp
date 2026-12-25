@@ -154,3 +154,17 @@ value."
     (is = 0 status)
     (is = (length (nth-value 1 (ec-run (ec-entries)))) (length lines))
     (true (plusp (length lines)))))
+
+(define-test effective-config-shows-the-transport-keys-in-clear
+  (multiple-value-bind (status lines)
+      (ec-run (ec-entries "KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES=10.0.0.0/8, ::1"
+                          "KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true"))
+    (is eql 0 status)
+    (let ((rows (mapcar #'ec-fields (remove-if-not (lambda (line) (search "\"key\":" line))
+                                                   lines))))
+      (flet ((row (key)
+               (rest (find key rows :key #'first :test #'equal))))
+        (is equal '("application" :true "environment" "10.0.0.0/8, ::1")
+            (row "application.proxy.trusted-addresses"))
+        (is equal '("application" :true "environment" "true")
+            (row "application.transport.allow-insecure"))))))
