@@ -222,12 +222,37 @@ operation context of the call, or NIL."
   (fk-step service :stop context)
   (values))
 
-(defun fk-spec (world name &key depends scripts (default-enabled? t) required? route-provider)
+(defun fk-manifest (name factory)
+  "The manifest data of the fake NAME: one operation, GET /x, unauthenticated,
+whose handler factory is FACTORY."
+  (list :operations
+        (list (list :method :get :template "/x" :operation-id (format nil "~A.x" name)
+                    :kind :normal :policy :fake-policy :contract "fake.x"
+                    :request '(:authentication :none)
+                    :handler-factory factory))))
+
+(defun fk-capability (name factory &optional manifest)
+  "The capability of the fake NAME: id NAME, default mount /api/v1/NAME, and a
+manifest of the one operation GET /x made by FACTORY, or MANIFEST, a function
+of no argument, when it is given."
+  (make-capability-spec :id (fk-id name)
+                        :default-mount (format nil "/api/v1/~A" name)
+                        :manifest (or manifest (lambda () (fk-manifest name factory)))))
+
+(defun fk-capabilities-of (name providers manifests)
+  "The list of the capability of the fake NAME, when PROVIDERS or MANIFESTS, alists
+from a name, have an entry for it; else the empty list."
+  (let ((factory (cdr (assoc name providers :test #'string=)))
+        (manifest (cdr (assoc name manifests :test #'string=))))
+    (and (or factory manifest)
+         (list (fk-capability name factory manifest)))))
+
+(defun fk-spec (world name &key depends scripts (default-enabled? t) required? capabilities)
   "A service spec for the fake NAME. SCRIPTS is an alist from name to script."
   (let ((script (cdr (assoc name scripts :test #'string=))))
     (make-service-spec
      :id (fk-id name) :database? t :required? required?
-     :route-provider route-provider
+     :capabilities capabilities
      :default-enabled? default-enabled?
      :depends-on (mapcar #'fk-id depends)
      :constructor (lambda (&rest arguments &key name configuration process-generation
@@ -241,18 +266,20 @@ operation context of the call, or NIL."
                     (make-instance 'fk-service :name name :world world :script script
                                                :report report-worker-event)))))
 
-(defun fk-chain-profile (world scripts &key (names +fk-names+) required-names providers)
+(defun fk-chain-profile (world scripts &key (names +fk-names+) required-names providers
+                                         manifests)
   "A profile of the fakes NAMES, each depending on the one before. PROVIDERS
-is an alist from a name to a route provider."
+is an alist from a name to a handler factory; MANIFESTS an alist from a name to
+a manifest function that replaces the one of the fake."
   (make-profile :id :fake
                 :services (mapcar (lambda (name before)
                                     (fk-spec world name :depends (and before (list before))
                                                         :scripts scripts
                                                         :required? (member name required-names
                                                                            :test #'string=)
-                                                        :route-provider
-                                                        (cdr (assoc name providers
-                                                                    :test #'string=))))
+                                                        :capabilities
+                                                        (fk-capabilities-of
+                                                         name providers manifests)))
                                   names (cons nil names))))
 
 (defun fk-database-pairs (profile)
@@ -381,13 +408,14 @@ and ON-EVENT the event function."
     application))
 
 (defun fk-setup (&key scripts lock-script pairs (names +fk-names+) required-names clock jitter
-                   listen-function on-event providers)
+                   listen-function on-event providers manifests)
   "A world, the chain profile and an application over them, as three values."
   (let* ((world (make-fk-world :lock-script lock-script))
          (profile (fk-chain-profile world scripts :names names :required-names required-names
                                                   :providers (if (functionp providers)
                                                                  (funcall providers world)
-                                                                 providers))))
+                                                                 providers)
+                                                  :manifests manifests)))
     (values world profile (fk-application world profile pairs clock jitter
                                           listen-function on-event))))
 
@@ -2234,22 +2262,31 @@ alpha, exit 1 and every handle released once."
   (let ((gate (fk-gate application)))
     (and gate (admission-gate-open? gate))))
 
+(defun fk-stages (function)
+  "The operation stages of one handler: FUNCTION, called with the request, answers
+the response."
+  (konbini.lib.http:make-operation-stages
+   :handler (lambda (context request input)
+              (declare (ignore context input))
+              (funcall function request))))
+
 (defun fk-x-provider (world name &optional (log? t))
-  "A route provider for the service NAME: GET /x answers 200 with NAME as its
+  "A handler factory for the service NAME: GET /x answers 200 with NAME as its
 body. It notes its call in WORLD, and in the event log when LOG?."
-  (lambda (service)
+  (lambda (service context)
+    (declare (ignore context))
     (when log? (fk-log! world name :routes))
     (sb-ext:atomic-push (cons name service) (fk-world-routed world))
-    (list (list :get "/x" (lambda (request)
-                            (declare (ignore request))
-                            (list 200 '() name))))))
+    (fk-stages (lambda (request)
+                 (declare (ignore request))
+                 (list 200 '() name)))))
 
 (defun fk-all-providers (world)
-  "Providers for every service of the standard chain."
+  "Handler factories for every service of the standard chain."
   (mapcar (lambda (name) (cons name (fk-x-provider world name))) +fk-names+))
 
-(defun fk-listened-setup (&rest arguments &key (listener (make-fk-listener)) providers
-                                            &allow-other-keys)
+(defun fk-listened-setup (&rest arguments &key (listener (make-fk-listener))
+                                            (providers nil providers?) &allow-other-keys)
   "FK-SETUP with the fake LISTENER as the listen function and the event
 recorder as the event function; the listener is the fourth value."
   (let ((rest (alexandria:remove-from-plist arguments :listener :providers)))
@@ -2259,7 +2296,7 @@ recorder as the event function; the listener is the fourth value."
                  :listen-function (fk-listen-function listener)
                  :on-event (lambda (&rest event)
                              (apply (fk-recording-on-event (car world-cell)) event))
-                 :providers (or providers (lambda (world) (fk-all-providers world)))
+                 :providers (if providers? providers (lambda (world) (fk-all-providers world)))
                  rest)
         (setf (car world-cell) world
               (fk-listener-world listener) world)
@@ -2274,47 +2311,24 @@ recorder as the event function; the listener is the fourth value."
 
 ;;; Step 6: the route table
 
-(define-test coordinator-route-providers-run-after-the-health-reports-in-construction-order
-  (multiple-value-bind (world profile application) (fk-listened-setup)
-    (declare (ignore profile))
-    (is eq :running (start-application! application))
-    (is equal (append (fk-clean-startup-events +fk-names+)
-                      (mapcar (lambda (name) (list name :routes)) +fk-names+))
-        (fk-events world))
-    ;; each provider got its service's value
-    (dolist (name +fk-names+)
-      (is eq (service-runtime-service (fk-entry application name))
-          (cdr (assoc name (fk-world-routed world) :test #'string=))))
-    (is = 200 (first (handle-request! application :get "/api/beta/x")))
-    (is equal "gamma" (third (handle-request! application :get "/api/gamma/x")))
-    (is = 404 (first (handle-request! application :get "/api/beta/y")))
-    (stop-application! application)))
-
 (define-test coordinator-a-service-without-a-provider-has-no-routes
   (multiple-value-bind (world profile application)
       (fk-listened-setup :providers (lambda (world) (list (cons "beta" (fk-x-provider world "beta")))))
     (declare (ignore profile world))
     (is eq :running (start-application! application))
-    (is = 200 (first (handle-request! application :get "/api/beta/x")))
-    (is = 404 (first (handle-request! application :get "/api/alpha/x")))
+    (is = 200 (first (handle-request! application :get "/api/v1/beta/x")))
+    (is = 404 (first (handle-request! application :get "/api/v1/alpha/x")))
     (stop-application! application)))
 
-(define-test coordinator-a-disabled-services-provider-is-never-called
-  (multiple-value-bind (world profile application)
-      (fk-listened-setup :pairs '(("application.service.gamma.enabled" . "false")))
-    (declare (ignore profile))
-    (is eq :running (start-application! application))
-    (is equal '("alpha" "beta") (reverse (mapcar #'car (fk-world-routed world))))
-    (is = 0 (count '("gamma" :routes) (fk-events world) :test #'equal))
-    (is = 404 (first (handle-request! application :get "/api/gamma/x")))
-    (stop-application! application)))
+;;; Step 6: the handler factories
 
-(defun fk-check-routes-invalid (provider)
-  "Start an application whose service beta has PROVIDER and check the failure."
+(defun fk-check-routes-invalid (factory)
+  "Start an application whose service beta has the handler FACTORY and check
+the failure: routes_invalid against beta, after construction, with nothing bound."
   (multiple-value-bind (world profile application listener)
       (fk-listened-setup :providers (lambda (world)
                                       (list (cons "alpha" (fk-x-provider world "alpha"))
-                                            (cons "beta" provider))))
+                                            (cons "beta" factory))))
     (declare (ignore profile))
     (is eq :stopped (start-application! application))
     (is equal '("APP-01" "APP-02" "APP-03" "APP-05" "APP-07" "APP-14")
@@ -2328,22 +2342,367 @@ recorder as the event function; the listener is the fourth value."
                       (fk-teardown-events +fk-names+))
         (fk-events world))
     (true (fk-handles-released-once? world))
-    (is equal '() (fk-reported world))))
+    (is equal '(:error "startup_refused")
+        (subseq (first (fk-reported world)) 0 2))))
 
-(define-test coordinator-a-provider-that-signals-fails-the-start-with-routes-invalid
-  (fk-check-routes-invalid (lambda (service)
-                             (declare (ignore service))
+(define-test coordinator-a-factory-that-signals-fails-the-start-with-routes-invalid
+  "ADR 0003, \"Provider route validation\": a handler factory's error ends the
+start with routes_invalid against its service."
+  (fk-check-routes-invalid (lambda (service context)
+                             (declare (ignore service context))
                              (error 'fk-error))))
 
-(define-test coordinator-routes-that-are-invalid-fail-the-start-with-routes-invalid
-  (dolist (routes (list :not-a-list '(:malformed) '((:get "no-slash" identity))
-                        (list (list :get "/ok" 'not-a-function))
-                        (list (list :head "/ok" #'identity))
-                        (list (list :get "/dup" #'identity) (list :get "/dup" #'identity))))
-    (fk-check-routes-invalid (let ((routes routes))
-                               (lambda (service)
-                                 (declare (ignore service))
-                                 routes)))))
+(define-test coordinator-a-factory-that-answers-no-operation-stages-fails-the-start
+  (dolist (answer (list nil :stages '(1 2) "stages" #'identity))
+    (fk-check-routes-invalid (let ((answer answer))
+                               (lambda (service context)
+                                 (declare (ignore service context))
+                                 answer)))))
+
+(define-test coordinator-route-factories-run-after-the-health-reports-in-construction-order
+  "ADR 0007, startup step 6: each factory is called once, in construction
+order, with its service's value and a context holding the URL builder."
+  (let ((contexts '()))
+    (multiple-value-bind (world profile application)
+        (fk-listened-setup
+         :providers (lambda (world)
+                      (mapcar (lambda (name)
+                                (let ((inner (fk-x-provider world name)))
+                                  (cons name (lambda (service context)
+                                               (push (cons name context) contexts)
+                                               (funcall inner service context)))))
+                              +fk-names+)))
+      (declare (ignore profile))
+      (is eq :running (start-application! application))
+      (is equal (append (fk-clean-startup-events +fk-names+)
+                        (mapcar (lambda (name) (list name :routes)) +fk-names+))
+          (fk-events world))
+      (is equal +fk-names+ (mapcar #'car (reverse contexts)) "each, once, in order")
+      (dolist (name +fk-names+)
+        (is eq (service-runtime-service (fk-entry application name))
+            (cdr (assoc name (fk-world-routed world) :test #'string=)))
+        (let ((context (cdr (assoc name contexts :test #'string=))))
+          (is equal '(:url-builder) (mapcar #'car (alexandria:plist-alist context)))
+          (is equal (format nil "/api/v1/~A/items/7" name)
+              (funcall (getf context :url-builder) "/items/7"))))
+      (stop-application! application))))
+
+(define-test coordinator-the-url-builder-puts-the-configured-mount-in-front
+  "ADR 0003, \"Provider route validation\": the application supplies a
+capability URL builder; the path it answers follows the configured mount."
+  (let ((builder nil))
+    (multiple-value-bind (world profile application)
+        (fk-listened-setup
+         :pairs '(("application.capability.beta.mount" . "/api/v1/archives"))
+         :providers (lambda (world)
+                      (list (cons "beta" (let ((inner (fk-x-provider world "beta")))
+                                           (lambda (service context)
+                                             (setf builder (getf context :url-builder))
+                                             (funcall inner service context)))))))
+      (declare (ignore world profile))
+      (is eq :running (start-application! application))
+      (is equal "/api/v1/archives/items/7" (funcall builder "/items/7"))
+      (dolist (bad (list "items" "" "/" "/items/" "/a//b" nil :items 7))
+        (fail (funcall builder bad) type-error))
+      (stop-application! application))))
+
+;;; Step 2: the mounts and the manifests
+
+(defun fk-check-start-refused (world application listener component reason)
+  "Check that the start of APPLICATION ended as APP-05 with REASON against
+COMPONENT, after the locks and before any construction."
+  (is eq :stopped (application-state application))
+  (is equal '("APP-05" "APP-07" "APP-14") (application-rows application))
+  (is equal (list (cons component reason))
+      (final-report-failures (application-final-report application)))
+  (is equal '() (fk-world-constructions world) "no constructor was called")
+  (is equal '() (fk-world-constructor-calls world))
+  (is equal '() (application-services application))
+  (is = 0 (count :construct (fk-events world) :key #'second))
+  (is = 0 (count :routes (fk-events world) :key #'second) "no factory was called")
+  (is = 0 (fk-listener-binds listener))
+  (is eq nil (fk-gate-open? application))
+  (is = 1 (application-exit-status application)))
+
+(defun fk-field (fields name)
+  "The value of NAME, a string, in FIELDS, a property list of string names."
+  (second (member name fields :test #'equal)))
+
+(defun fk-refusal-event (world)
+  "The \"startup_refused\" event of WORLD, as a property list of its fields, or NIL."
+  (let ((event (find "startup_refused" (fk-reported world) :key #'second :test #'string=)))
+    (and event (cddr event))))
+
+(defun fk-text-in-reports? (world application text)
+  "True when TEXT is in an event WORLD kept or in the final report of APPLICATION."
+  (or (some (lambda (event) (search text (format nil "~S" event))) (fk-reported world))
+      (search text (format nil "~S" (final-report-failures (application-final-report
+                                                            application))))))
+
+(define-test coordinator-two-capabilities-at-one-path-call-no-constructor
+  "WP11's starting test. ADR 0007 AC 2 (a route-mount collision prevents
+public request admission and calls no constructor) and ADR 0001 EV 13: the
+mounts are validated before any service is constructed."
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup :pairs '(("application.capability.alpha.mount" . "/api/v1/shared")
+                                  ("application.capability.beta.mount" . "/api/v1/shared")))
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-start-refused world application listener "application" "mounts_invalid")
+    (let ((fields (fk-refusal-event world)))
+      (is equal "mounts_invalid" (fk-field fields "reason"))
+      (is equal "application" (fk-field fields "component"))
+      (is eq nil (member "key" fields :test #'equal) "two capabilities: no one key"))
+    (false (fk-text-in-reports? world application "shared"))))
+
+(define-test coordinator-each-mount-rule-the-configuration-can-break-fails-the-start
+  "ADR 0003, \"Mount validation\", rules 1 to 6, through configuration: each
+bad mount ends the start as mounts_invalid against the service that owns the
+capability, and neither the log nor the report holds the mount's text."
+  (dolist (mount '("/api/v1" "/api/v1/" "/api/v1/zq/" "/Api/v1/zq" "/api/V1/zq" "/api/v1/ZQ"
+                   "/api/v2/zq" "/zq" "api/v1/zq" "/api/v1/zq?x" "/api/v1/zq#x"
+                   "/api/v1/zq%2Fx" "/api/v1/zq\\x" "/api/v1/{zq}" "/api/v1/zq:x" "/api/v1/zq*"
+                   "/api/v1//zq" "/api/v1/./zq" "/api/v1/../zq" "/api/v1/-zq" "/api/v1/zq_x"
+                   "/api/v1/zq x"))
+    (multiple-value-bind (world profile application listener)
+        (fk-listened-setup :pairs (list (cons "application.capability.beta.mount" mount)))
+      (declare (ignore profile))
+      (is eq :stopped (start-application! application) "~S" mount)
+      (fk-check-start-refused world application listener "beta" "mounts_invalid")
+      (is equal "beta" (fk-field (fk-refusal-event world) "component") "~S" mount)
+      (is equal "application.capability.beta.mount"
+          (fk-field (fk-refusal-event world) "key") "~S: the key, never the value" mount)
+      (false (fk-text-in-reports? world application mount) "~S" mount))))
+
+(define-test coordinator-mounts-that-are-equal-or-overlap-fail-the-start
+  "ADR 0003, rules 7 and 8: equal mounts, and a mount below another, end the
+start before any construction, against the application."
+  (dolist (pairs '((("application.capability.alpha.mount" . "/api/v1/zq")
+                    ("application.capability.beta.mount" . "/api/v1/zq"))
+                   (("application.capability.alpha.mount" . "/api/v1/zq")
+                    ("application.capability.beta.mount" . "/api/v1/zq/deep"))
+                   (("application.capability.alpha.mount" . "/api/v1/zq/deep")
+                    ("application.capability.gamma.mount" . "/api/v1/zq"))))
+    (multiple-value-bind (world profile application listener) (fk-listened-setup :pairs pairs)
+      (declare (ignore profile))
+      (is eq :stopped (start-application! application) "~S" pairs)
+      (fk-check-start-refused world application listener "application" "mounts_invalid")
+      (false (fk-text-in-reports? world application "zq")))))
+
+(define-test coordinator-mounts-that-differ-by-whole-segments-start
+  (multiple-value-bind (world profile application)
+      (fk-listened-setup :pairs '(("application.capability.alpha.mount" . "/api/v1/arch")
+                                  ("application.capability.beta.mount" . "/api/v1/archives")))
+    (declare (ignore world profile))
+    (is eq :running (start-application! application))
+    (stop-application! application)))
+
+(defun fk-manifest-of (&rest operations)
+  "A function of no argument answering a manifest of OPERATIONS, property lists
+of the keys of an operation."
+  (lambda () (list :operations operations)))
+
+(defun fk-operation (name template &rest overrides)
+  "The data of one valid GET operation of the fake NAME at TEMPLATE, with the keys
+OVERRIDES replaced; its factory is that of NAME."
+  (let ((plist (list :method :get :template template
+                     :operation-id (format nil "~A.op~A" name
+                                           (remove-if-not #'alphanumericp template))
+                     :kind :normal :policy :fake-policy :contract "fake.x"
+                     :request '(:authentication :none)
+                     :handler-factory (lambda (service context)
+                                        (declare (ignore service context))
+                                        (fk-stages (lambda (request)
+                                                     (declare (ignore request))
+                                                     (list 200 '() name)))))))
+    (alexandria:doplist (key value overrides plist)
+      (setf (getf plist key) value))))
+
+(defun fk-check-manifest-refused (name manifest)
+  "Start an application whose capability NAME has the MANIFEST function and
+check that it ends as routes_invalid against NAME with nothing constructed."
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup :manifests (list (cons name manifest)) :providers nil)
+    (declare (ignore profile))
+    (is eq :stopped (start-application! application))
+    (fk-check-start-refused world application listener name "routes_invalid")
+    (is equal name (fk-field (fk-refusal-event world) "component")
+        "~A" (fk-field (fk-refusal-event world) "report"))
+    (false (fk-text-in-reports? world application "/api/v1") "no mount text")
+    (fk-refusal-event world)))
+
+(define-test coordinator-a-manifest-that-is-invalid-fails-the-start-with-routes-invalid
+  "ADR 0003, \"Provider route validation\": a manifest the library refuses ends
+the start before any construction, against the service that owns the capability."
+  (dolist (manifest
+           (list (lambda () :junk)
+                 (lambda () '(:operations :junk))
+                 (lambda () (list :operations (list (list :method :get))))
+                 (lambda () (list :operations (list (fk-operation "beta" "/x" :method :options))))
+                 (lambda () (list :operations (list (fk-operation "beta" "/X"))))
+                 (lambda () (list :operations (list (fk-operation "beta" "/x" :policy nil))))
+                 (lambda () (list :operations (list (fk-operation "beta" "/x"
+                                                                  :handler-factory :no))))
+                 (lambda () (error 'fk-error))))
+    (fk-check-manifest-refused "beta" manifest)))
+
+(define-test coordinator-a-manifest-that-does-not-compose-fails-the-start
+  "ADR 0003, \"Route composition and collision detection\": operations the
+library refuses to compose end the start as routes_invalid; the report names
+the operation and never the mount."
+  (dolist (operations
+           (list (list (fk-operation "beta" "/x") (fk-operation "beta" "/x"))
+                 (list (fk-operation "beta" "/x")
+                       (fk-operation "beta" "/y" :operation-id "beta.opx"))
+                 (list (fk-operation "beta" "/x" :operation-id "gamma.x"))
+                 (list (fk-operation "beta" "/items/{item_id}")
+                       (fk-operation "beta" "/items/{id}" :operation-id "beta.other"))))
+    (let ((fields (fk-check-manifest-refused "beta" (lambda () (list :operations operations)))))
+      (true (search "operations" (fk-field fields "report"))))))
+
+(define-test coordinator-the-report-of-a-refusal-names-the-capability-and-the-reason
+  (multiple-value-bind (world profile application)
+      (fk-listened-setup :pairs '(("application.capability.beta.mount" . "/api/v1/zq/")))
+    (declare (ignore profile))
+    (start-application! application)
+    (let ((report (fk-field (fk-refusal-event world) "report")))
+      (true (search "beta" report))
+      (true (search "trailing-slash" report))
+      (false (search "zq" report)))))
+
+(define-test coordinator-a-disabled-capability-is-not-mounted-and-answers-404
+  "ADR 0003, \"Disabled and absent capabilities\" and EV 8: a disabled
+capability registers no route and answers the ordinary 404; its factory is
+never called and its mount is not validated."
+  (multiple-value-bind (world profile application)
+      (fk-listened-setup :pairs '(("application.service.gamma.enabled" . "false")))
+    (declare (ignore profile))
+    (is eq :running (start-application! application))
+    (is equal '("alpha" "beta") (reverse (mapcar #'car (fk-world-routed world))))
+    (is = 0 (count '("gamma" :routes) (fk-events world) :test #'equal))
+    (is equal '(404 (:cache-control "no-store") "")
+        (handle-request! application :get "/api/v1/gamma/x"))
+    (is equal (handle-request! application :get "/api/v1/nowhere/x")
+        (handle-request! application :get "/api/v1/gamma/x")
+        "the answer is that of any unknown path")
+    (stop-application! application)))
+
+(define-test coordinator-the-mount-of-a-disabled-capability-is-not-configurable
+  "ADR 0009, \"Ownership and applicability\": a disabled capability rejects
+its owned configuration."
+  (multiple-value-bind (world profile) (fk-setup)
+    (declare (ignore world))
+    (fail (assemble-profile-configuration
+           profile
+           :reader (lambda ()
+                     (list (cons "KONBINI_ALPHA_DATABASE_PATH" "/data/a.db")
+                           (cons "KONBINI_BETA_DATABASE_PATH" "/data/b.db")
+                           (cons "KONBINI_GAMMA_DATABASE_PATH" "/data/g.db")
+                           (cons "KONBINI_APPLICATION_SERVICE_GAMMA_ENABLED" "false")
+                           (cons "KONBINI_APPLICATION_CAPABILITY_GAMMA_MOUNT" "/api/v1/g"))))
+          'konbini.lib.config:invalid-configuration)))
+
+(define-test coordinator-a-configured-mount-moves-the-routes-and-leaves-no-alias
+  "ADR 0003 AC 3 and AC 4 and ADR 0002 AC 12: a mount is application
+configuration, independent of the service and package names; a capability has
+one canonical mount, and the default and the service's name are not aliases."
+  (multiple-value-bind (world profile application)
+      (fk-listened-setup :pairs '(("application.capability.beta.mount" . "/api/v1/archives")))
+    (declare (ignore world profile))
+    (is eq :running (start-application! application))
+    (is = 200 (first (handle-request! application :get "/api/v1/archives/x")))
+    (is equal "beta" (third (handle-request! application :get "/api/v1/archives/x")))
+    (is = 404 (first (handle-request! application :get "/api/v1/beta/x")) "no alias: the default")
+    (is = 404 (first (handle-request! application :get "/api/beta/x")) "no alias: the service")
+    (is = 404 (first (handle-request! application :get "/api/v1/archives")))
+    (is = 200 (first (handle-request! application :get "/api/v1/alpha/x")) "others stay")
+    (stop-application! application)))
+
+(define-test coordinator-the-default-mount-applies-when-nothing-is-configured
+  "ADR 0003 AC 1 and AC 2: the root is /api/v1 and a capability keeps its
+profile's default mount when the configuration says nothing."
+  (multiple-value-bind (world profile application) (fk-listened-setup)
+    (declare (ignore world))
+    (dolist (spec (profile-services profile))
+      (dolist (capability (service-spec-capabilities spec))
+        (true (eql 0 (search "/api/v1/" (capability-spec-default-mount capability))))))
+    (is eq :running (start-application! application))
+    (is = 200 (first (handle-request! application :get "/api/v1/alpha/x")))
+    (stop-application! application)))
+
+(define-test coordinator-a-method-the-path-does-not-have-is-405-with-allow
+  "ADR 0003, \"Method errors and unknown paths\": a known path under another
+method answers 405 with the methods that would be found."
+  (multiple-value-bind (world profile application) (fk-listened-setup)
+    (declare (ignore world profile))
+    (is eq :running (start-application! application))
+    (is equal '(405 (:cache-control "no-store" :allow "GET, HEAD") "")
+        (handle-request! application :post "/api/v1/beta/x"))
+    (is equal "GET, HEAD" (getf (second (handle-request! application :delete "/api/v1/beta/x"))
+                                :allow))
+    (stop-application! application)))
+
+(define-test coordinator-a-head-request-is-the-get-without-a-body
+  "ADR 0003: HEAD has the GET status and headers without a body."
+  (let ((seen nil))
+    (multiple-value-bind (world profile application)
+        (fk-listened-setup
+         :providers (lambda (world)
+                      (declare (ignore world))
+                      (list (cons "beta" (lambda (service context)
+                                           (declare (ignore service context))
+                                           (fk-stages (lambda (request)
+                                                        (setf seen (getf request :method))
+                                                        (list 200 '(:content-type "text/plain")
+                                                              "body"))))))))
+      (declare (ignore world profile))
+      (is eq :running (start-application! application))
+      (is equal '(200 (:content-type "text/plain") "")
+          (handle-request! application :head "/api/v1/beta/x"))
+      (is eq :head seen)
+      (is equal '(200 (:content-type "text/plain") "body")
+          (handle-request! application :get "/api/v1/beta/x"))
+      (stop-application! application))))
+
+(define-test coordinator-the-handler-gets-the-request-value-with-the-path-parameters
+  "The request value is Phase 1's property list with :path-parameters, what
+FIND-ROUTE answered."
+  (let ((seen '()))
+    (multiple-value-bind (world profile application)
+        (fk-listened-setup
+         :manifests
+         (list (cons "beta"
+                     (fk-manifest-of
+                      (fk-operation "beta" "/items/{item_id}/parts/{part_id}"
+                                    :operation-id "beta.part"
+                                    :handler-factory
+                                    (lambda (service context)
+                                      (declare (ignore service context))
+                                      (fk-stages (lambda (request)
+                                                   (push request seen)
+                                                   (list 200 '() "part")))))
+                      (fk-operation "beta" "/plain" :operation-id "beta.plain"
+                                    :handler-factory
+                                    (lambda (service context)
+                                      (declare (ignore service context))
+                                      (fk-stages (lambda (request)
+                                                   (push request seen)
+                                                   (list 200 '() "plain"))))))))
+         :providers nil)
+      (declare (ignore world profile))
+      (is eq :running (start-application! application))
+      (is = 200 (first (handle-request! application :get "/api/v1/beta/items/42/parts/p-7" "q=1")))
+      (let ((request (first seen)))
+        (is equal '(:method :path :query-string :cancelled? :path-parameters)
+            (mapcar #'car (alexandria:plist-alist request)))
+        (is eq :get (getf request :method))
+        (is equal "/api/v1/beta/items/42/parts/p-7" (getf request :path))
+        (is equal "q=1" (getf request :query-string))
+        (is equal '(("item_id" . "42") ("part_id" . "p-7")) (getf request :path-parameters))
+        (is eq nil (funcall (getf request :cancelled?))))
+      (handle-request! application :get "/api/v1/beta/plain")
+      (is equal '() (getf (first seen) :path-parameters))
+      (stop-application! application))))
 
 ;;; Step 6: the listener
 
@@ -2464,11 +2823,11 @@ recorder as the event function; the listener is the fourth value."
         (fk-listened-setup
          :listener listener
          :providers (lambda (world)
-                      (list (cons "beta" (lambda (service)
-                                           (declare (ignore service))
+                      (list (cons "beta" (lambda (service context)
+                                           (declare (ignore service context))
                                            (request-stop! (car cell))
                                            (fk-log! world "beta" :routes)
-                                           '())))))
+                                           (fk-stages #'identity))))))
       (declare (ignore profile))
       (setf (car cell) application)
       (is eq :stopped (start-application! application))
@@ -2543,7 +2902,7 @@ recorder as the event function; the listener is the fourth value."
                                  (push (list (application-state (car cell))
                                              (funcall handler :get "/health" nil)
                                              (funcall handler :get "/health/ready" nil)
-                                             (funcall handler :get "/api/beta/x" nil))
+                                             (funcall handler :get "/api/v1/beta/x" nil))
                                        answers))))))
     (multiple-value-bind (world profile application) (fk-listened-setup :listener listener)
       (declare (ignore world profile))
@@ -2560,8 +2919,8 @@ recorder as the event function; the listener is the fourth value."
       ;; and when it runs, through the same handler
       (let ((handler (fk-listener-handler listener)))
         (is = 200 (first (funcall handler :get "/health/ready" nil)))
-        (is = 200 (first (funcall handler :get "/api/beta/x" nil)))
-        (is = 404 (first (funcall handler :get "/api/beta/zzz" "q=1"))))
+        (is = 200 (first (funcall handler :get "/api/v1/beta/x" nil)))
+        (is = 404 (first (funcall handler :get "/api/v1/beta/zzz" "q=1"))))
       (stop-application! application))))
 
 (define-test coordinator-the-gate-is-closed-until-app-04-and-open-after
@@ -2990,3 +3349,143 @@ recorder as the event function; the listener is the fourth value."
 
 (define-test coordinator-a-thread-failure-wants-an-application
   (fail (report-thread-failure! :nope) type-error))
+
+;;; Capabilities that are not named for their service, and services with two
+;;; (WP11 review, item A)
+
+(defun fk-cap (id factory)
+  "The capability ID, a keyword, mounted by default at /api/v1/<id>, with one
+operation GET /x made by FACTORY."
+  (let ((name (string-downcase (symbol-name id))))
+    (make-capability-spec
+     :id id :default-mount (format nil "/api/v1/~A" name)
+     :manifest (lambda ()
+                 (list :operations (list (fk-operation name "/x" :handler-factory factory)))))))
+
+(defun fk-builder-factory (cell body)
+  "A handler factory that keeps its context's URL builder in the car of CELL and
+answers 200 with BODY."
+  (lambda (service context)
+    (declare (ignore service))
+    (setf (car cell) (getf context :url-builder))
+    (fk-stages (lambda (request)
+                 (declare (ignore request))
+                 (list 200 '() body)))))
+
+(defun fk-shaped-application (world entries &optional pairs)
+  "An application of the fakes of ENTRIES, an alist from a service name to its
+capabilities, each service depending on the one before."
+  (let ((profile (make-profile
+                  :id :fake
+                  :services (mapcar (lambda (entry before)
+                                      (fk-spec world (car entry)
+                                               :depends (and before (list before))
+                                               :capabilities (cdr entry)))
+                                    entries (cons nil (mapcar #'car entries))))))
+    (fk-application world profile pairs)))
+
+(defun fk-shaped-entries (feeds tags archives)
+  "Entries for FK-SHAPED-APPLICATION: alpha provides :feeds and :tags, beta
+provides :archives; the arguments are the cells that keep their URL builders."
+  (list (cons "alpha" (list (fk-cap :feeds (fk-builder-factory feeds "feeds"))
+                            (fk-cap :tags (fk-builder-factory tags "tags"))))
+        (cons "beta" (list (fk-cap :archives (fk-builder-factory archives "archives"))))))
+
+(define-test coordinator-a-capability-is-mounted-by-its-own-name-not-its-services
+  "ADR 0003 AC 3 and ADR 0002 AC 12: the mount belongs to the capability, and the
+service's name plays no part in the key or the path."
+  (let* ((world (make-fk-world))
+         (feeds (list nil)) (tags (list nil)) (archives (list nil))
+         (application (fk-shaped-application
+                       world (fk-shaped-entries feeds tags archives)
+                       '(("application.capability.archives.mount" . "/api/v1/shelf")
+                         ("application.capability.tags.mount" . "/api/v1/labels")))))
+    (is eq :running (start-application! application))
+    (is equal "archives" (third (handle-request! application :get "/api/v1/shelf/x")))
+    (is = 404 (first (handle-request! application :get "/api/v1/archives/x")))
+    (is = 404 (first (handle-request! application :get "/api/v1/beta/x")))
+    (is equal "feeds" (third (handle-request! application :get "/api/v1/feeds/x")))
+    (is equal "tags" (third (handle-request! application :get "/api/v1/labels/x")))
+    ;; each operation has the URL builder of its own capability
+    (is equal "/api/v1/shelf/a" (funcall (car archives) "/a"))
+    (is equal "/api/v1/feeds/a" (funcall (car feeds) "/a"))
+    (is equal "/api/v1/labels/a" (funcall (car tags) "/a"))
+    (stop-application! application)))
+
+(define-test coordinator-a-key-named-for-the-service-is-unknown
+  (let ((world (make-fk-world)))
+    (fail (fk-shaped-application world (fk-shaped-entries (list nil) (list nil) (list nil))
+                                 '(("application.capability.beta.mount" . "/api/v1/shelf")))
+          konbini.lib.config:invalid-configuration)
+    (fail (fk-shaped-application world (fk-shaped-entries (list nil) (list nil) (list nil))
+                                 '(("application.capability.alpha.mount" . "/api/v1/shelf")))
+          konbini.lib.config:invalid-configuration)))
+
+(define-test coordinator-the-mount-key-follows-the-enabled-state-of-the-owning-service
+  "ADR 0009: a disabled capability rejects its owned configuration, and the
+owner is the service that provides it, whatever the capability is called."
+  (let ((world (make-fk-world)))
+    ;; enabled owner: the key of a capability named otherwise is applicable
+    (is eq :running
+        (start-application!
+         (fk-shaped-application world (fk-shaped-entries (list nil) (list nil) (list nil))
+                                '(("application.capability.archives.mount" . "/api/v1/shelf")))))
+    ;; disabled owner: refused as inapplicable
+    (fail (fk-shaped-application world (fk-shaped-entries (list nil) (list nil) (list nil))
+                                 '(("application.service.beta.enabled" . "false")
+                                   ("application.capability.archives.mount" . "/api/v1/shelf")))
+          konbini.lib.config:invalid-configuration)
+    ;; one of the two capabilities of an enabled service is not refused with its sibling
+    (let ((application (fk-shaped-application
+                        world (fk-shaped-entries (list nil) (list nil) (list nil))
+                        '(("application.capability.tags.mount" . "/api/v1/labels")))))
+      (is eq :running (start-application! application))
+      (stop-application! application))))
+
+(define-test coordinator-a-disabled-owner-leaves-its-capability-with-a-404-and-no-factory-call
+  (let* ((world (make-fk-world))
+         (feeds (list nil)) (tags (list nil)) (archives (list nil))
+         (application (fk-shaped-application
+                       world (fk-shaped-entries feeds tags archives)
+                       '(("application.service.beta.enabled" . "false")))))
+    (is eq :running (start-application! application))
+    (is = 404 (first (handle-request! application :get "/api/v1/archives/x")))
+    (is eq nil (car archives) "its factory never ran")
+    (is equal "feeds" (third (handle-request! application :get "/api/v1/feeds/x")))
+    (stop-application! application)))
+
+;;; Locks before mounts (item B)
+
+(define-test coordinator-a-held-lock-wins-over-an-invalid-mount
+  "ADR 0007, step 2: the database locks are the first thing, then the mounts."
+  (multiple-value-bind (world profile application listener)
+      (fk-listened-setup :lock-script (list (cons (fk-path "beta") :held))
+                         :pairs '(("application.capability.alpha.mount" . "/api/v1/zq/")))
+    (declare (ignore profile listener))
+    (is eq :stopped (start-application! application))
+    (is equal '(("beta" . "database_lock_held"))
+        (final-report-failures (application-final-report application)))
+    (is equal '() (fk-world-constructions world))
+    (is eq nil (fk-refusal-event world) "the mounts were never looked at")))
+
+;;; A configuration that does not fit the profile (item E)
+
+(define-test coordinator-a-configuration-of-another-profile-is-invalid-activation
+  "A configuration assembled for a profile without the capabilities has no mount
+keys: step 2 ends the start as invalid_activation, as the plan does for a
+configuration that does not fit the profile, and signals nothing."
+  (let* ((world (make-fk-world))
+         (with (fk-chain-profile world nil :providers (fk-all-providers world)))
+         (without (fk-chain-profile world nil))
+         (configuration (assemble-profile-configuration
+                         without :reader (lambda () (fk-database-pairs without))))
+         (application (make-application with configuration
+                                        :clock (fk-clock world)
+                                        :random-octets (fk-random world)
+                                        :lock-function (fk-lock-function world)
+                                        :listen-function (fk-null-listen-function))))
+    (is eq :stopped (start-application! application))
+    (is equal '(("application" . "invalid_activation"))
+        (final-report-failures (application-final-report application)))
+    (is equal '() (fk-world-constructions world))
+    (is equal '("APP-05" "APP-07" "APP-14") (application-rows application))))

@@ -6,7 +6,7 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
   :version "0.0.0"
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "clack-handler-hunchentoot" "com.inuoe.jzon" "hunchentoot"
-               "konbini.lib.config" "konbini.lib.lifecycle"
+               "konbini.lib.config" "konbini.lib.http" "konbini.lib.lifecycle"
                "konbini.lib.logging" "konbini.lib.random" "konbini.lib.sqlite"
                (:require "sb-bsd-sockets") "serapeum" "trivia")
   :pathname "src/"
@@ -15,6 +15,7 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
                (:file "conditions")
                (:file "configuration")
                (:file "profile")
+               (:file "mounts")
                (:file "activation")
                (:file "generation")
                (:file "admission")
@@ -51,7 +52,7 @@ released. Included: spine-store (required, default-enabled) and spine-echo
   :description "The tests of konbini.app."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "konbini.app" "konbini.app/spine" "konbini.lib.config"
-               "konbini.lib.lifecycle" "konbini.lib.test-support" "parachute"
+               "konbini.lib.http" "konbini.lib.lifecycle" "konbini.lib.test-support" "parachute"
                (:require "sb-bsd-sockets"))
   :pathname "tests/"
   :serial t
@@ -70,6 +71,7 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "http-tests")
                (:file "listener-tests")
                (:file "dispatch-tests")
+               (:file "mounts-tests")
                (:file "environment-tests")
                (:file "serve-tests")
                (:file "process-tests")

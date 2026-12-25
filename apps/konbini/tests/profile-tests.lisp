@@ -6,6 +6,11 @@
   "A service spec of ID, with ARGUMENTS and a constructor."
   (apply #'make-service-spec :id id :constructor (constantly nil) arguments))
 
+(defun capability (id &optional (mount (format nil "/api/v1/~(~A~)" id)))
+  "A capability spec of ID, with the default mount MOUNT and an empty manifest."
+  (make-capability-spec :id id :default-mount mount
+                        :manifest (lambda () (list :operations '()))))
+
 (defun assembly-problems (profile &rest arguments)
   "Each problem of the INVALID-CONFIGURATION that assembling PROFILE with
 ARGUMENTS signals, as (CLASS . NAMES), or :ASSEMBLED."
@@ -47,8 +52,9 @@ signals, or :VALID."
   (fail (make-service-spec :id 'a :constructor (constantly nil)) type-error)
   (fail (make-service-spec :id :a) type-error)
   (fail (make-service-spec :id :a :constructor 'identity) type-error)
-  (fail (make-service-spec :id :a :constructor (constantly nil) :route-provider 'identity)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :capabilities 'identity)
         type-error)
+  (fail (make-service-spec :id :a :constructor (constantly nil) :capabilities '(:b)) type-error)
   (fail (make-service-spec :id :a :constructor (constantly nil) :depends-on :b) type-error)
   (fail (make-service-spec :id :a :constructor (constantly nil) :depends-on '("b")) type-error)
   (fail (make-service-spec :id :a :constructor (constantly nil) :depends-on '(b)) type-error)
@@ -59,14 +65,14 @@ signals, or :VALID."
   (fail (service-spec-name "a") type-error))
 
 (define-test make-service-spec-takes-booleans-as-generalized-and-holds-the-fields
-  (let* ((route (lambda () nil))
+  (let* ((capability (capability :a))
          (made (make-service-spec :id :a :required? 1 :default-enabled? nil
-                                  :constructor (constantly nil) :route-provider route
+                                  :constructor (constantly nil) :capabilities (list capability)
                                   :database? :yes :depends-on '(:b))))
     (is eq t (service-spec-required? made))
     (is eq nil (service-spec-default-enabled? made))
     (is eq t (service-spec-database? made))
-    (is eq route (service-spec-route-provider made))
+    (is equal (list capability) (service-spec-capabilities made))
     (is equal '(:b) (service-spec-depends-on made))
     (is equal '() (service-spec-declarations made))
     (is equal '() (service-spec-rules made))
@@ -172,6 +178,73 @@ signals, or :VALID."
   (is equal '(:required-depends-on-optional :b)
       (fault-of (spec :a) (spec :b :required? t :depends-on '(:a))))
   (is eq :valid (fault-of (spec :a :required? t) (spec :b :required? t :depends-on '(:a)))))
+
+;;; Capabilities
+
+(define-test profile-fault-duplicate-capability-is-at-the-service-of-the-second
+  "ADR 0003, mount validation rule 9: a capability has one provider."
+  (is equal '(:duplicate-capability :b)
+      (fault-of (spec :a :capabilities (list (capability :x)))
+                (spec :b :capabilities (list (capability :x)))))
+  (is equal '(:duplicate-capability :a)
+      (fault-of (spec :a :capabilities (list (capability :x) (capability :x)))))
+  (is eq :valid (fault-of (spec :a :capabilities (list (capability :x)))
+                          (spec :b :capabilities (list (capability :y))))))
+
+(define-test make-capability-spec-checks-its-types-and-holds-its-fields
+  (let* ((manifest (lambda () (list :operations '())))
+         (made (make-capability-spec :id :spine-echo :default-mount "/api/v1/e"
+                                     :manifest manifest)))
+    (is eq :spine-echo (capability-spec-id made))
+    (is string= "spine-echo" (capability-spec-name made))
+    (is string= "/api/v1/e" (capability-spec-default-mount made))
+    (is eq manifest (capability-spec-manifest made)))
+  (dolist (id (list "a" nil 'a :|a b| :a_b :|a| :-a :a-))
+    (fail (make-capability-spec :id id :default-mount "/m" :manifest #'identity) type-error))
+  (fail (make-capability-spec :id :a :default-mount :m :manifest #'identity) type-error)
+  (fail (make-capability-spec :id :a :default-mount "/m" :manifest 'identity) type-error))
+
+(define-test the-mount-key-of-a-capability-is-declared-and-defaults-to-its-mount
+  "ADR 0009: the application declares application.capability.<name>.mount, a
+string, for each capability of the profile."
+  (let* ((profile (make-profile
+                   :id :p
+                   :services (list (spec :spine-echo
+                                         :capabilities (list (capability :spine-echo
+                                                                         "/api/v1/echo"))))))
+         (config (assemble-profile-configuration profile :reader (lambda () (quote ()))))
+         (key "application.capability.spine-echo.mount"))
+    (is string= "application.capability.spine-echo.mount" (capability-mount-key "spine-echo"))
+    (is string= "/api/v1/echo" (config-value config key))
+    (let ((declaration (find key (capability-declarations (profile-service profile :spine-echo))
+                             :key #'declaration-key :test #'string=)))
+      (is string= "application" (declaration-owner declaration))
+      (is string= "KONBINI_APPLICATION_CAPABILITY_SPINE_ECHO_MOUNT"
+          (konbini.lib.config:declaration-environment-name declaration))
+      (is equal :string (konbini.lib.config:declaration-type declaration)))
+    (is string= "/api/v1/set"
+        (config-value (assemble-profile-configuration
+                       profile
+                       :reader (lambda ()
+                                 (list (cons "KONBINI_APPLICATION_CAPABILITY_SPINE_ECHO_MOUNT"
+                                             "/api/v1/set"))))
+                      key))))
+
+(define-test the-mount-key-of-a-disabled-service-is-inapplicable
+  (let ((profile (make-profile
+                  :id :p
+                  :services (list (spec :spine-echo
+                                        :capabilities (list (capability :spine-echo)))))))
+    (is equal :assembled
+        (assembly-problems
+         profile :reader (lambda () (list (cons "KONBINI_APPLICATION_CAPABILITY_SPINE_ECHO_MOUNT"
+                                                "/api/v1/x")))))
+    (true (consp (assembly-problems
+                  profile :reader (lambda ()
+                                    (list (cons "KONBINI_APPLICATION_SERVICE_SPINE_ECHO_ENABLED"
+                                                "false")
+                                          (cons "KONBINI_APPLICATION_CAPABILITY_SPINE_ECHO_MOUNT"
+                                                "/api/v1/x"))))))))
 
 ;;; The order of the reasons
 

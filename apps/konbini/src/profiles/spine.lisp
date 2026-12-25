@@ -7,14 +7,15 @@
   (:documentation "The spine profile of konbini.app/spine (ADR 0002, \"Static
 closure\"; Phase 1 plan, decision 1).
 
-| Service | Required | Default-enabled | Database |
-| spine-store | yes | yes | yes |
-| spine-echo | no | yes | no |
+| Service | Required | Default-enabled | Database | Capability | Default mount |
+| spine-store | yes | yes | yes | :spine-store | /api/v1/spine-store |
+| spine-echo | no | yes | no | :spine-echo | /api/v1/spine-echo |
 
-The echo fixture starts after the store. The artifact built from this
+The capabilities are test capabilities: the mounts are the spine's own and
+none is a public one. The echo fixture starts after the store. The artifact built from this
 profile is named for it and is never released.")
   (:use #:common-lisp)
-  (:import-from #:konbini.app #:make-profile #:make-service-spec)
+  (:import-from #:konbini.app #:make-profile #:make-service-spec #:make-capability-spec)
   (:export #:make-spine-profile))
 
 (in-package #:konbini.app.spine)
@@ -33,7 +34,11 @@ profile is named for it and is never released.")
           :constructor #'konbini.service.spine-store:make-spine-store
           :stall-thresholds-seconds
           (konbini.service.spine-store:spine-store-stall-thresholds-seconds)
-          :route-provider #'konbini.service.spine-store.http:make-spine-store-routes
+          :capabilities
+          (list (make-capability-spec
+                 :id :spine-store
+                 :default-mount "/api/v1/spine-store"
+                 :manifest #'konbini.service.spine-store.http:spine-store-manifest))
           :declarations (konbini.service.spine-store:spine-store-declarations "spine-store"))
          (make-service-spec
           :id :spine-echo
@@ -41,5 +46,9 @@ profile is named for it and is never released.")
           :default-enabled? t
           :depends-on '(:spine-store)
           :constructor #'konbini.service.spine-echo:make-spine-echo
-          :route-provider #'konbini.service.spine-echo.http:make-spine-echo-routes
+          :capabilities
+          (list (make-capability-spec
+                 :id :spine-echo
+                 :default-mount "/api/v1/spine-echo"
+                 :manifest #'konbini.service.spine-echo.http:spine-echo-manifest))
           :declarations (konbini.service.spine-echo:spine-echo-declarations "spine-echo")))))

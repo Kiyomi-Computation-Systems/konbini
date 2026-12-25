@@ -25,16 +25,16 @@ check "serve: GET /health is not cached" grep -qi '^cache-control: no-store$' "$
 check "serve: the connection is not kept" grep -qi '^connection: close$' "$dir/reply"
 get /health/ready
 check "serve: GET /health/ready says ready" grep -q '^{"status":"ready"}$' "$dir/reply"
-get /api/spine-echo/ping
+get /api/v1/spine-echo/ping
 check "serve: the echo's route answers" [ "$code" = 200 ]
 check "serve: the echo's route says pong" grep -q '^pong$' "$dir/reply"
-get /api/spine-echo/nothing
+get /api/v1/spine-echo/nothing
 check "serve: an unknown route is 404" [ "$code" = 404 ]
 get /openapi.json
 check "serve: no /openapi.json in this phase" [ "$code" = 404 ]
 
 # ADR 0007 AC 48: the request pool saturated by a request.
-get_to "$dir/held-connection" /api/spine-store/hold-connection 20
+get_to "$dir/held-connection" /api/v1/spine-store/hold-connection 20
 check "saturated pool: GET /health/ready is 503" wait_code /health/ready 503 3
 check "saturated pool: it says not_ready" grep -q '^{"status":"not_ready"}$' "$dir/reply"
 get /health 3
@@ -75,17 +75,17 @@ new_case
 serve a KONBINI_SPINE_ECHO_TEST_HOLD_MS=6000 KONBINI_SPINE_STORE_TEST_HOLD_CONNECTION_MS=6000 \
   KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT=2
 check "drain: ready" wait_code /health/ready 200 30
-get_to "$dir/held" /api/spine-echo/hold 30
-get_to "$dir/held-connection" /api/spine-store/hold-connection 30
+get_to "$dir/held" /api/v1/spine-echo/hold 30
+get_to "$dir/held-connection" /api/v1/spine-store/hold-connection 30
 # Both are admitted when the gate of two is full: a third request is refused.
 check "drain: both requests are in flight" wait_held 20 \
-  "$dir/held" /api/spine-echo/hold "$dir/held-connection" /api/spine-store/hold-connection
+  "$dir/held" /api/v1/spine-echo/hold "$dir/held-connection" /api/v1/spine-store/hold-connection
 kill -TERM "$pid"
 check "drain: GET /health/ready is 503" wait_code /health/ready 503 3
 check "drain: the shutdown began" wait_event a shutdown_started 3
 get /health 3
 check "drain: GET /health is 200" [ "$code" = 200 ]
-get /api/spine-echo/ping 3
+get /api/v1/spine-echo/ping 3
 check "drain: a new request is 503" [ "$code" = 503 ]
 check "drain: with Retry-After" grep -qi '^retry-after: 1$' "$dir/reply"
 kill -TERM "$pid"
@@ -108,8 +108,8 @@ serve a KONBINI_SPINE_ECHO_TEST_HOLD_MS=60000 KONBINI_SPINE_ECHO_TEST_HOLD_HEEDS
   KONBINI_APPLICATION_SHUTDOWN_GRACE_MS=2000 KONBINI_APPLICATION_SHUTDOWN_REQUEST_DRAIN_MS=500 \
   KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT=1
 check "past the grace: ready" wait_code /health/ready 200 30
-get_to "$dir/held" /api/spine-echo/hold 30
-check "past the grace: the request is in flight" wait_held 20 "$dir/held" /api/spine-echo/hold
+get_to "$dir/held" /api/v1/spine-echo/hold 30
+check "past the grace: the request is in flight" wait_held 20 "$dir/held" /api/v1/spine-echo/hold
 began=$(date +%s)
 kill -TERM "$pid"
 wait_exit "$pid" 20
@@ -178,7 +178,7 @@ check "configuration: only events on standard output" only_json "$dir/a.out"
 new_case
 serve a
 check "storage: ready" wait_code /health/ready 200 30
-get_to "$dir/exhaust" /api/spine-echo/exhaust 30
+get_to "$dir/exhaust" /api/v1/spine-echo/exhaust 30
 wait_exit "$pid" 60
 show a
 check "storage: the process ends by itself" [ "$status" != running ]

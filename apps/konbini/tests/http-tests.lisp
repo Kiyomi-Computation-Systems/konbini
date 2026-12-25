@@ -1,8 +1,8 @@
 (in-package #:konbini.app.tests)
 
 ;;;; What the application answers on its listener, as pure decisions (ADR
-;;;; 0007, ADR 0003): the request classes, the fixed responses and the route
-;;;; table of the enabled services.
+;;;; 0007, ADR 0003): the request classes, the fixed responses and the response
+;;;; to a refusal of the request stages.
 
 ;;; classify-request
 
@@ -172,292 +172,28 @@ name, with no extra header) and BODY."
                      (make-array 2 :element-type '(unsigned-byte 8) :initial-element 0)))
     (false (response? (list 200 '() bad)) "~S" bad)))
 
-;;; make-route-table
+;;; refusal-response
 
-(defun ht-handler (&optional tag)
-  "A fresh handler function that answers TAG."
-  (lambda (&rest arguments) (declare (ignore arguments)) tag))
+(define-test http-refusal-response-has-the-status-of-the-code-and-no-body
+  (dolist (row '(("not_found" . 404) ("method_not_allowed" . 405) ("unauthorized" . 401)
+                 ("not_acceptable" . 406) ("payload_too_large" . 413)
+                 ("unsupported_media_type" . 415) ("precondition_required" . 428)
+                 ("malformed_request" . 400) ("validation_error" . 422)))
+    (is equal (list (cdr row) '(:cache-control "no-store") "")
+        (refusal-response (konbini.lib.http:make-refusal (car row)))
+        (car row))))
 
-(defun ht-reason-of (services)
-  "The reason and the service of the ROUTES-INVALID that MAKE-ROUTE-TABLE
-signals for SERVICES, as a list, or :NONE when it builds a table."
-  (handler-case (progn (make-route-table services) :none)
-    (routes-invalid (condition)
-      (list (routes-invalid-reason condition) (routes-invalid-service condition)))))
+(define-test http-refusal-response-lists-the-allowed-methods-in-order
+  (is equal '(405 (:cache-control "no-store" :allow "GET, HEAD") "")
+      (refusal-response (konbini.lib.http:make-refusal "method_not_allowed"
+                                                       :allow '(:get :head))))
+  (is equal '(405 (:cache-control "no-store" :allow "GET, HEAD, POST, DELETE") "")
+      (refusal-response (konbini.lib.http:make-refusal "method_not_allowed"
+                                                       :allow '(:get :head :post :delete)))))
 
-(define-test http-route-table-of-nothing-is-empty
-  (is = 0 (route-table-count (make-route-table '())))
-  (is = 0 (route-table-count (make-route-table (list (cons "a" '()) (cons "b" '())))))
-  (true (route-table? (make-route-table '())))
-  (false (route-table? (list "x"))))
+(define-test http-refusal-response-has-no-answer-for-a-code-without-a-status
+  (is eq nil (refusal-response (konbini.lib.http:make-refusal "no_such_code"))))
 
-(define-test http-route-table-puts-each-route-under-api-service-and-path
-  (let* ((get-hold (ht-handler :get-hold))
-         (post-hold (ht-handler :post-hold))
-         (deep (ht-handler :deep))
-         (table (make-route-table
-                 (list (cons "spine-echo" (list (list :get "/hold" get-hold)
-                                                (list :post "/hold" post-hold)
-                                                (list :delete "/a-1/b-2" deep)))))))
-    (is = 3 (route-table-count table))
-    (multiple-value-bind (handler service) (find-route table :get "/api/spine-echo/hold")
-      (is eq get-hold handler)
-      (is string= "spine-echo" service))
-    (is eq post-hold (find-route table :post "/api/spine-echo/hold"))
-    (is eq deep (find-route table :delete "/api/spine-echo/a-1/b-2"))))
-
-(define-test http-route-table-accepts-every-method-of-the-list
-  (let ((table (make-route-table
-                (list (cons "s" (mapcar (lambda (method) (list method "/r" (ht-handler method)))
-                                        '(:get :post :put :patch :delete)))))))
-    (is = 5 (route-table-count table))
-    (dolist (method '(:get :post :put :patch :delete))
-      (is eq method (funcall (find-route table method "/api/s/r"))))))
-
-(define-test http-route-table-accepts-the-characters-of-the-path-rule
-  (dolist (path '("/a" "/0" "/-" "/a-b" "/a/b" "/abcdefghijklmnopqrstuvwxyz0123456789-"
-                  "/a/-/0" "/--"))
-    (is eq :none (ht-reason-of (list (cons "s" (list (list :get path (ht-handler)))))) "~S" path)))
-
-(define-test http-route-table-rejects-each-path-that-breaks-the-rule
-  (dolist (path (list "A" "/A" "/aB" "/Hold" "/a//b" "//" "//a" "/a//" "/a/" "/hold/" "/"
-                      "" "hold" "a/b" " /a" "/a " "/a b" "/." "/a.b" "/%" "/a%2fb" "/%41"
-                      "/a_b" "/a?b" "/a#b" "/a:b" "/a+b" "/a~b" "/é" "/a\\b" "/a*b"
-                      (format nil "/~C" (code-char 0))
-                      (format nil "/~C" (code-char 127))
-                      (concatenate 'string "/a" (string #\Newline))))
-    (is equal '(:invalid-path "s")
-        (ht-reason-of (list (cons "s" (list (list :get path (ht-handler))))))
-        "~S" path)))
-
-(define-test http-route-table-rejects-a-path-that-is-not-a-string
-  (dolist (path (list nil :hold 'hold 5 #\a '("/a") #(#\/ #\a)))
-    (is equal '(:invalid-path "s")
-        (ht-reason-of (list (cons "s" (list (list :get path (ht-handler))))))
-        "~S" path)))
-
-(define-test http-route-table-reports-a-routes-value-that-is-not-a-list
-  (dolist (routes (list :x 5 "routes" 'sym (vector 1)
-                        (list* (list :get "/a" (ht-handler)) :dotted)
-                        (list* (list :get "/a" (ht-handler)) (list :x) 5)))
-    (is equal '(:not-a-list "svc") (ht-reason-of (list (cons "svc" routes))) "~S" routes)))
-
-(define-test http-route-table-reports-a-circular-routes-list
-  (let ((routes (list (list :get "/a" (ht-handler)))))
-    (setf (cdr (last routes)) routes)
-    (is equal '(:not-a-list "svc") (ht-reason-of (list (cons "svc" routes))))))
-
-(define-test http-route-table-reports-a-malformed-route
-  (dolist (route (list nil :x "route" 5 '(:get) '(:get "/a") '(:get "/a" f g)
-                       (list :get "/a" (ht-handler) nil)
-                       (list* :get "/a" #'identity)     ; improper
-                       (vector :get "/a" #'identity)))
-    (is equal '(:malformed-route "svc") (ht-reason-of (list (cons "svc" (list route))))
-        "~S" route)))
-
-(define-test http-route-table-reports-an-unknown-method
-  (dolist (method (list :head :options :trace :connect :GET2 nil "GET" 'get 5 t))
-    (is equal '(:unknown-method "svc")
-        (ht-reason-of (list (cons "svc" (list (list method "/a" (ht-handler))))))
-        "~S" method)))
-
-(define-test http-route-table-reports-a-handler-that-is-not-a-function
-  (dolist (handler (list nil 'identity "f" 5 :f '(lambda ()) t))
-    (is equal '(:not-a-function "svc")
-        (ht-reason-of (list (cons "svc" (list (list :get "/a" handler)))))
-        "~S" handler)))
-
-(define-test http-route-table-reports-a-duplicate-method-and-path-in-one-service
-  (let ((one (ht-handler 1)) (two (ht-handler 2)))
-    (is equal '(:duplicate-route "svc")
-        (ht-reason-of (list (cons "svc" (list (list :get "/a" one) (list :get "/a" two)))))))
-  (is equal '(:duplicate-route "svc")
-      (ht-reason-of (list (cons "svc" (list (list :get "/a" (ht-handler))
-                                            (list :post "/b" (ht-handler))
-                                            (list :get "/a" (ht-handler)))))))
-  (let ((same (ht-handler)))
-    (is equal '(:duplicate-route "svc")
-        (ht-reason-of (list (cons "svc" (list (list :get "/a" same) (list :get "/a" same))))))))
-
-(define-test http-route-table-allows-one-path-under-two-methods
-  (let ((table (make-route-table
-                (list (cons "svc" (list (list :get "/a" (ht-handler))
-                                        (list :post "/a" (ht-handler))))))))
-    (is = 2 (route-table-count table))))
-
-(define-test http-route-table-allows-the-same-relative-route-in-two-services
-  (let* ((one (ht-handler 1)) (two (ht-handler 2))
-         (table (make-route-table (list (cons "alpha" (list (list :get "/a" one)))
-                                        (cons "beta" (list (list :get "/a" two)))))))
-    (is = 2 (route-table-count table))
-    (multiple-value-bind (handler service) (find-route table :get "/api/alpha/a")
-      (is eq one handler)
-      (is string= "alpha" service))
-    (multiple-value-bind (handler service) (find-route table :get "/api/beta/a")
-      (is eq two handler)
-      (is string= "beta" service))))
-
-(define-test http-route-table-first-problem-in-a-route-wins
-  ;; Order: malformed, method, path, function, duplicate.
-  (is equal '(:unknown-method "s")
-      (ht-reason-of (list (cons "s" (list (list :head "BAD" nil))))))
-  (is equal '(:invalid-path "s")
-      (ht-reason-of (list (cons "s" (list (list :get "BAD" nil))))))
-  (is equal '(:not-a-function "s")
-      (ht-reason-of (list (cons "s" (list (list :get "/ok" nil))))))
-  (is equal '(:malformed-route "s")
-      (ht-reason-of (list (cons "s" (list (list :head "BAD")))))))
-
-(define-test http-route-table-first-problem-in-the-routes-wins
-  (is equal '(:invalid-path "s")
-      (ht-reason-of (list (cons "s" (list (list :get "/a" (ht-handler))
-                                          (list :get "BAD" (ht-handler))
-                                          (list :head "/b" (ht-handler))
-                                          :malformed)))))
-  (is equal '(:unknown-method "s")
-      (ht-reason-of (list (cons "s" (list (list :head "/b" (ht-handler))
-                                          (list :get "BAD" (ht-handler)))))))
-  ;; A duplicate that comes before a malformed route still wins.
-  (is equal '(:duplicate-route "s")
-      (ht-reason-of (list (cons "s" (list (list :get "/a" (ht-handler))
-                                          (list :get "/a" (ht-handler))
-                                          :malformed))))))
-
-(define-test http-route-table-names-the-first-service-that-has-a-problem
-  (is equal '(:invalid-path "second")
-      (ht-reason-of (list (cons "first" (list (list :get "/a" (ht-handler))))
-                          (cons "second" (list (list :get "A" (ht-handler))))
-                          (cons "third" :not-a-list))))
-  (is equal '(:not-a-list "first")
-      (ht-reason-of (list (cons "first" 5)
-                          (cons "second" (list (list :get "A" (ht-handler))))))))
-
-(define-test http-route-table-signals-the-condition-with-reason-and-service
-  (handler-case (make-route-table (list (cons "svc-x" :nope)))
-    (routes-invalid (condition)
-      (is eq :not-a-list (routes-invalid-reason condition))
-      (is string= "svc-x" (routes-invalid-service condition))
-      (true (search "svc-x" (princ-to-string condition))))
-    (:no-error (table) (declare (ignore table)) (true nil "no condition"))))
-
-(define-test http-route-table-refuses-services-that-are-not-a-list-of-named-conses
-  (dolist (bad (list :x 5 "services" 'sym (vector 1)
-                     (list* (cons "a" '()) :dotted)
-                     (list :not-a-cons)
-                     (list nil)
-                     (list (cons :symbol-name '()))
-                     (list (cons 5 '()))
-                     (list (cons nil '()))
-                     (list (cons "ok" '()) (cons 'bad '()))))
-    (fail (make-route-table bad) 'type-error)))
-
-(define-test http-route-table-checks-all-service-names-before-any-routes
-  ;; The second name is not a string: a TYPE-ERROR, not the invalid route of the first.
-  (fail (make-route-table (list (cons "a" :not-a-list) (cons :b '()))) 'type-error))
-
-(define-test http-route-table-keeps-nothing-of-the-callers-lists
-  (let* ((handler (ht-handler :kept))
-         (path (copy-seq "/hold"))
-         (name (copy-seq "svc"))
-         (route (list :get path handler))
-         (routes (list route))
-         (service (cons name routes))
-         (services (list service))
-         (table (make-route-table services)))
-    ;; Damage every cons and string the caller owns.
-    (setf (first route) :post
-          (second route) "/changed"
-          (third route) (ht-handler :other)
-          (first routes) (list :delete "/gone" (ht-handler))
-          (cdr service) '()
-          (car service) "other"
-          (first services) (cons "zzz" '()))
-    (setf (char path 1) #\x
-          (char name 0) #\q)
-    (is = 1 (route-table-count table))
-    (multiple-value-bind (found service-name) (find-route table :get "/api/svc/hold")
-      (is eq handler found)
-      (is string= "svc" service-name))
-    (false (find-route table :post "/api/svc/hold"))
-    (false (find-route table :get "/api/svc/changed"))
-    (false (find-route table :get "/api/qvc/hold"))
-    (false (find-route table :get "/api/svc/xold"))))
-
-(define-test http-route-table-service-name-answered-is-not-the-callers-string
-  (let* ((name (copy-seq "svc"))
-         (table (make-route-table (list (cons name (list (list :get "/a" (ht-handler))))))))
-    (multiple-value-bind (handler service) (find-route table :get "/api/svc/a")
-      (declare (ignore handler))
-      (false (eq service name))
-      (is string= "svc" service))))
-
-(define-test http-route-table-is-not-changed-by-a-failed-build
-  (let ((services (list (cons "a" (list (list :get "/ok" (ht-handler))))
-                        (cons "b" (list (list :get "BAD" (ht-handler)))))))
-    (fail (make-route-table services) 'routes-invalid)
-    (is equal "/ok" (second (first (cdr (first services)))))))
-
-;;; find-route
-
-(define-test http-find-route-matches-method-and-full-path-exactly
-  (let* ((echo (ht-handler :echo)) (store (ht-handler :store))
-         (table (make-route-table
-                 (list (cons "spine-echo" (list (list :get "/hold" echo)))
-                       (cons "spine-store" (list (list :post "/items" store)))))))
-    (multiple-value-bind (handler service) (find-route table :get "/api/spine-echo/hold")
-      (is eq echo handler)
-      (is string= "spine-echo" service))
-    (multiple-value-bind (handler service) (find-route table :post "/api/spine-store/items")
-      (is eq store handler)
-      (is string= "spine-store" service))
-    (dolist (miss '((:post "/api/spine-echo/hold")           ; wrong method
-                    (:get "/api/spine-store/hold")           ; wrong service
-                    (:get "/api/spine-echo/items")
-                    (:get "/api/spine-echo")                 ; a prefix of the path
-                    (:get "/api/spine-echo/")
-                    (:get "/api/spine-echo/hol")
-                    (:get "/api/spine-ech/hold")
-                    (:get "/api/spine-echo/hold/")           ; trailing slash
-                    (:get "/api/spine-echo/hold/x")          ; longer
-                    (:get "/api/spine-echo/Hold")            ; case
-                    (:get "/API/spine-echo/hold")
-                    (:get "/spine-echo/hold")                ; relative, no prefix
-                    (:get "/hold")
-                    (:get "api/spine-echo/hold")
-                    (:get "/api/spine-echo/hold?x=1")
-                    (:get "/api//spine-echo/hold")
-                    (:get "")
-                    (:get "/")
-                    (:head "/api/spine-echo/hold")
-                    (:delete "/api/spine-store/items")))
-      (multiple-value-bind (handler service) (find-route table (first miss) (second miss))
-        (false handler "~S" miss)
-        (false service "~S" miss)))))
-
-(define-test http-find-route-on-an-empty-table-finds-nothing
-  (multiple-value-bind (handler service)
-      (find-route (make-route-table '()) :get "/api/x/y")
-    (false handler)
-    (false service)))
-
-(define-test http-find-route-checks-its-argument-types
-  (let ((table (make-route-table '())))
-    (fail (find-route nil :get "/x") 'type-error)
-    (fail (find-route (list table) :get "/x") 'type-error)
-    (fail (find-route table "GET" "/x") 'type-error)
-    (fail (find-route table :get :x) 'type-error)
-    (fail (find-route table :get nil) 'type-error)
-    (fail (route-table-count nil) 'type-error)))
-
-(define-test http-find-route-returns-the-handler-the-caller-gave
-  (let* ((handler (ht-handler :mine))
-         (table (make-route-table (list (cons "s" (list (list :get "/a" handler)))))))
-    (is eq handler (find-route table :get "/api/s/a"))
-    (is eq :mine (funcall (find-route table :get "/api/s/a")))))
-
-(define-test http-route-table-counts-routes-across-services
-  (let ((table (make-route-table
-                (list (cons "a" (list (list :get "/x" (ht-handler)) (list :get "/y" (ht-handler))))
-                      (cons "b" '())
-                      (cons "c" (list (list :get "/x" (ht-handler))))))))
-    (is = 3 (route-table-count table))))
+(define-test http-refusal-response-checks-its-type
+  (fail (refusal-response "not_found") type-error)
+  (fail (refusal-response nil) type-error))

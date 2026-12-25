@@ -7,9 +7,9 @@
   "The number of conses /collect keeps live: 16 bytes each,
 about 275 MiB.")
 
-(defun %ping (request)
-  "The /ping route: answer \"pong\" at once."
-  (declare (ignore request))
+(defun %ping (context request input)
+  "The /ping operation: answer \"pong\" at once."
+  (declare (ignore context request input))
   (list 200 '(:content-type "text/plain") "pong"))
 
 (defun %exhaust-the-stack (depth)
@@ -18,43 +18,43 @@ calling thread is exhausted. It never returns normally."
   (declare (notinline %exhaust-the-stack))
   (1+ (%exhaust-the-stack (1+ depth))))
 
-(defun %exhaust (request)
-  "The /exhaust route (ADR 0015 AC 8): exhaust the control stack of the
+(defun %exhaust (context request input)
+  "The /exhaust operation (ADR 0015 AC 8): exhaust the control stack of the
 calling thread. It handles nothing and never returns normally."
-  (declare (ignore request))
+  (declare (ignore context request input))
   (%exhaust-the-stack 0))
 
-(defun %exhaust-heap (request)
-  "The /exhaust-heap route (WP11a): allocate large arrays and keep every one
+(defun %exhaust-heap (context request input)
+  "The /exhaust-heap operation (WP11a): allocate large arrays and keep every one
 until the heap is exhausted. It handles nothing and never answers."
-  (declare (ignore request))
+  (declare (ignore context request input))
   (labels ((keep (kept)
              (keep (cons (make-array +heap-array-size+ :initial-element 0) kept))))
     (keep '())))
 
-(defun %exhaust-heap-slowly (request)
-  "The /exhaust-heap-slowly route (WP11a): keep small objects, one cons at a
+(defun %exhaust-heap-slowly (context request input)
+  "The /exhaust-heap-slowly operation (WP11a): keep small objects, one cons at a
 time, until the heap is exhausted, so that almost nothing is free when it
 is. It handles nothing and never answers."
-  (declare (ignore request))
+  (declare (ignore context request input))
   (labels ((keep (kept count)
              (keep (cons count kept) (1+ count))))
     (keep '() 0)))
 
-(defun %spawn-error (request)
-  "The /spawn-error route (WP11a): start a thread that signals the fixture's
+(defun %spawn-error (context request input)
+  "The /spawn-error operation (WP11a): start a thread that signals the fixture's
 own error and handles nothing, do not join it, and answer \"spawned\" with a
 line feed."
-  (declare (ignore request))
+  (declare (ignore context request input))
   (sb-thread:make-thread (lambda () (error 'spine-echo-fault :step "spawn-error"))
                          :name "spine-echo failing thread")
   (list 200 '(:content-type "text/plain") (format nil "spawned~%")))
 
-(defun %collect (request)
-  "The /collect route (WP11a): build +COLLECT-CONSES+ live conses, run one
+(defun %collect (context request input)
+  "The /collect operation (WP11a): build +COLLECT-CONSES+ live conses, run one
 full collection while they are referenced, check the list survived whole,
 let it go, and answer \"collected\" with a line feed."
-  (declare (ignore request))
+  (declare (ignore context request input))
   (let ((live (labels ((build (count list)
                          (if (= count +collect-conses+)
                              list
@@ -67,33 +67,62 @@ let it go, and answer \"collected\" with a line feed."
         (error 'spine-echo-fault :step "collect"))))
   (list 200 '(:content-type "text/plain") (format nil "collected~%")))
 
-(defun make-spine-echo-routes (echo)
-  "The routes of ECHO, a SPINE-ECHO, as a fresh list of (METHOD PATH HANDLER),
-all relative:
+(defun %hold (echo)
+  "The handler of /hold for ECHO: the request is held in ECHO (HOLD-REQUEST!)
+until RELEASE-HELD-REQUESTS! (200, \"held\"), the end of the echo's
+test.hold-ms (200, \"held\"), or, when test.hold-heeds-cancel is true, the
+request's :CANCELLED? function answering true (503, \"cancelled\")."
+  (lambda (context request input)
+    (declare (ignore context input))
+    (ecase (hold-request! echo (getf request :cancelled?))
+      ((:released :timed-out) (list 200 (list :content-type "text/plain") "held"))
+      (:cancelled (list 503 (list :content-type "text/plain") "cancelled")))))
 
-- (:GET \"/ping\"): 200, text/plain, \"pong\", at once.
-- (:GET \"/hold\"): the request is held in ECHO (HOLD-REQUEST!) until
-  RELEASE-HELD-REQUESTS! (200, \"held\"), the end of the echo's test.hold-ms
-  (200, \"held\"), or, when test.hold-heeds-cancel is true, the request's
-  :CANCELLED? function answering true (503, \"cancelled\").
-- (:GET \"/exhaust\"): exhausts the control stack of the calling thread.
-- (:GET \"/exhaust-heap\"), (:GET \"/exhaust-heap-slowly\"): exhaust the
-  heap, with arrays of 80 MB or one cons at a time.
-- (:GET \"/spawn-error\"): starts a thread that signals an error nothing
-  handles; 200, \"spawned\".
-- (:GET \"/collect\"): one full collection over about 275 MiB of live conses;
-  200, \"collected\".
+(defun %operation (id template handler-for)
+  "The data of one unauthenticated, non-JSON GET operation of spine-echo: its
+public identifier \"spine-echo.\" and ID, its TEMPLATE, and a handler factory
+that gives the handler HANDLER-FOR makes for the echo (a function of the echo)
+to the application."
+  (list :method :get
+        :template template
+        :operation-id (concatenate 'string "spine-echo." id)
+        :kind :non-json
+        :policy :spine-open
+        :contract (concatenate 'string "spine-echo/" id)
+        :request (list :authentication :none)
+        :handler-factory (lambda (echo context)
+                           (declare (ignore context))
+                           (make-operation-stages :handler (funcall handler-for echo)))))
 
-A handler takes the request, a property list (:METHOD :PATH :QUERY-STRING
-:CANCELLED?), and returns (STATUS HEADERS BODY)."
-  (list (list :get "/ping" #'%ping)
-        (list :get "/hold"
-              (lambda (request)
-                (ecase (hold-request! echo (getf request :cancelled?))
-                  ((:released :timed-out) (list 200 (list :content-type "text/plain") "held"))
-                  (:cancelled (list 503 (list :content-type "text/plain") "cancelled")))))
-        (list :get "/exhaust" #'%exhaust)
-        (list :get "/exhaust-heap" #'%exhaust-heap)
-        (list :get "/exhaust-heap-slowly" #'%exhaust-heap-slowly)
-        (list :get "/spawn-error" #'%spawn-error)
-        (list :get "/collect" #'%collect)))
+(defun spine-echo-manifest ()
+  "The route manifest of the echo fixture, as plain data for the application to
+read (a fresh list on each call): seven unauthenticated GET operations of the
+non-JSON kind, with the opaque policy :SPINE-OPEN and a contract reference
+each.
+
+- /ping (\"spine-echo.ping\"): 200, text/plain, \"pong\", at once.
+- /hold (\"spine-echo.hold\"): the request is held in the echo (see %HOLD).
+- /exhaust (\"spine-echo.exhaust\"): exhausts the control stack of the calling
+  thread.
+- /exhaust-heap (\"spine-echo.exhaustHeap\"), /exhaust-heap-slowly
+  (\"spine-echo.exhaustHeapSlowly\"): exhaust the heap, with arrays of 80 MB or
+  one cons at a time.
+- /spawn-error (\"spine-echo.spawnError\"): starts a thread that signals an
+  error nothing handles; 200, \"spawned\".
+- /collect (\"spine-echo.collect\"): one full collection over about 275 MiB of
+  live conses; 200, \"collected\".
+
+The handler factory of each is called with the echo, a SPINE-ECHO, and the
+context of the application, and answers the operation's stages. A handler
+takes the request context, the request, a property list (:METHOD :PATH
+:QUERY-STRING :CANCELLED? :PATH-PARAMETERS), and the input, and returns
+(STATUS HEADERS BODY)."
+  (list :operations
+        (list (%operation "ping" "/ping" (constantly #'%ping))
+              (%operation "hold" "/hold" #'%hold)
+              (%operation "exhaust" "/exhaust" (constantly #'%exhaust))
+              (%operation "exhaustHeap" "/exhaust-heap" (constantly #'%exhaust-heap))
+              (%operation "exhaustHeapSlowly" "/exhaust-heap-slowly"
+                          (constantly #'%exhaust-heap-slowly))
+              (%operation "spawnError" "/spawn-error" (constantly #'%spawn-error))
+              (%operation "collect" "/collect" (constantly #'%collect)))))

@@ -423,7 +423,7 @@ start sat -v "$volume:/app/data" -e "$dbvar" -p 127.0.0.1::5000 \
 sat=$cname
 check "probe: the saturating container becomes ready" wait_code "$sat" 5000 /health/ready 200 "$ready_wait"
 sat_port=$(host_port "$sat" 5000)
-curl -s -o /dev/null --max-time 30 "http://127.0.0.1:$sat_port/api/spine-store/hold-connection" >/dev/null 2>&1 &
+curl -s -o /dev/null --max-time 30 "http://127.0.0.1:$sat_port/api/v1/spine-store/hold-connection" >/dev/null 2>&1 &
 hold_pid=$!
 check "probe: the held request makes /health/ready 503" wait_code "$sat" 5000 /health/ready 503 10
 sat_probe() {

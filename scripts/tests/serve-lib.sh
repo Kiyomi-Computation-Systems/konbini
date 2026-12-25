@@ -113,7 +113,7 @@ wait_held() {
   held_limit=$1; shift
   held_tries=0
   while [ "$held_tries" -lt $((held_limit * 4)) ]; do
-    get /api/spine-echo/ping 5
+    get /api/v1/spine-echo/ping 5
     [ "$code" = 503 ] && return 0
     held_count=$#
     while [ "$held_count" -gt 0 ]; do

@@ -122,14 +122,48 @@
                         (cons (concatenate 'string name ".test.hold-heeds-cancel")
                               heeds-cancel))))
 
-(defun route-handler (echo path &optional (method :get))
-  "The handler of the route of ECHO for METHOD and PATH."
-  (third (find-if (lambda (route) (and (eq method (first route)) (string= path (second route))))
-                  (make-spine-echo-routes echo))))
+(defun manifest-handler (manifest service capability template)
+  "A function of a request that runs the operation at TEMPLATE of MANIFEST, a
+function of no argument, for SERVICE through the request stages of the
+library, the way the application does, and answers the handler's response.
+The operations are composed under the capability CAPABILITY, a keyword, at
+the mount /api/v1/mount-test."
+  (let* ((mount "/api/v1/mount-test")
+         (table (konbini.lib.http:compose-route-table
+                 (konbini.lib.http:validate-mounts (list (cons capability mount)))
+                 (list (cons capability
+                             (konbini.lib.http:read-route-manifest (funcall manifest)))))))
+    (multiple-value-bind (answer route)
+        (konbini.lib.http:find-route table :get (concatenate 'string mount template))
+      (assert (eq :found answer))
+      (let ((stages (funcall (konbini.lib.http:operation-handler-factory
+                              (konbini.lib.http:route-operation route))
+                             service (list :url-builder #'identity)))
+            (application (konbini.lib.http:make-application-stages
+                          :admit (lambda () (values :pass nil))
+                          :transport (lambda () (values :pass nil))
+                          :authenticate (lambda (route head)
+                                          (declare (ignore route head))
+                                          (values :pass t))
+                          :rate-limit (lambda (context)
+                                        (declare (ignore context))
+                                        (values :pass nil)))))
+        (lambda (request)
+          (multiple-value-bind (outcome result)
+              (konbini.lib.http:run-request-stages
+               application (konbini.lib.http:make-request-head) answer
+               :route route :request request :operation-stages stages :max-body-bytes 0)
+            (assert (eq :handled outcome))
+            result))))))
+
+(defun route-handler (echo path)
+  "A function of a request that runs the operation of ECHO at PATH."
+  (manifest-handler #'spine-echo-manifest echo :spine-echo path))
 
 (defun echo-request (path &optional (cancelled? (constantly nil)))
   "A request for PATH whose :CANCELLED? is CANCELLED?."
-  (list :method :get :path path :query-string nil :cancelled? cancelled?))
+  (list :method :get :path path :query-string nil :cancelled? cancelled?
+        :path-parameters '()))
 
 (defun call-route (echo path &optional (cancelled? (constantly nil)))
   "The response of the route of ECHO at PATH to a request."
@@ -161,27 +195,34 @@ did not end is terminated, so that a broken echo leaves no thread behind."
       (progn (sb-thread:terminate-thread thread)
              :timeout)))
 
-(define-test echo-the-routes-are-the-test-routes-and-follow-the-route-rules
-  (let ((routes (make-spine-echo-routes (echo-named))))
-    (is equal '((:get "/ping") (:get "/hold") (:get "/exhaust") (:get "/exhaust-heap")
-                (:get "/exhaust-heap-slowly") (:get "/spawn-error") (:get "/collect"))
-        (mapcar (lambda (route) (list (first route) (second route))) routes))
-    (dolist (route routes)
-      (is = 3 (length route))
-      (true (member (first route) '(:get :post :put :patch :delete)))
-      (true (stringp (second route)))
-      (true (char= #\/ (char (second route) 0)))
-      (true (every (lambda (character)
-                     (or (char<= #\a character #\z) (char<= #\0 character #\9)
-                         (member character '(#\- #\/))))
-                   (second route)))
-      (true (functionp (third route))))))
+(define-test echo-the-manifest-declares-the-test-operations-unauthenticated
+  (let* ((data (spine-echo-manifest))
+         (operations (getf data :operations))
+         (manifest (konbini.lib.http:read-route-manifest data)))
+    (is equal '("/ping" "/hold" "/exhaust" "/exhaust-heap" "/exhaust-heap-slowly"
+                "/spawn-error" "/collect")
+        (mapcar (lambda (operation) (getf operation :template)) operations))
+    (is equal '("spine-echo.ping" "spine-echo.hold" "spine-echo.exhaust"
+                "spine-echo.exhaustHeap" "spine-echo.exhaustHeapSlowly"
+                "spine-echo.spawnError" "spine-echo.collect")
+        (mapcar (lambda (operation) (getf operation :operation-id)) operations))
+    (dolist (operation operations)
+      (is eq :get (getf operation :method))
+      (is equal '(:authentication :none) (getf operation :request))
+      (true (functionp (getf operation :handler-factory))))
+    (is = 7 (length (konbini.lib.http:manifest-operations manifest)))
+    (dolist (operation (konbini.lib.http:manifest-operations manifest))
+      (is eq :none (konbini.lib.http:operation-authentication operation)))))
 
-(define-test echo-the-routes-are-a-fresh-list-each-time
-  (let* ((echo (echo-named)) (first (make-spine-echo-routes echo))
-         (second (make-spine-echo-routes echo)))
-    (false (eq first second))
-    (false (eq (first first) (first second)))))
+(define-test echo-the-manifest-is-plain-data-and-fresh-each-time
+  (labels ((symbols (tree)
+             (cond ((consp tree) (append (symbols (car tree)) (symbols (cdr tree))))
+                   ((and tree (symbolp tree)) (list tree))
+                   (t '()))))
+    (is equal '() (remove-if-not (lambda (symbol)
+                                   (eq (find-package "KONBINI.LIB.HTTP") (symbol-package symbol)))
+                                 (symbols (spine-echo-manifest)))))
+  (false (eq (spine-echo-manifest) (spine-echo-manifest))))
 
 (defun call-route-bounded (echo path cancelled?)
   "The response of the route at PATH, called on a thread that is ended after
@@ -348,11 +389,8 @@ did not end is terminated, so that a broken echo leaves no thread behind."
     (fail (echo-from '("KONBINI_SPINE_ECHO_TEST_HOLD_MS" . "600001"))
           'konbini.lib.config:invalid-configuration)))
 
-(define-test echo-exhaust-is-in-the-list-and-is-not-called-here
-  (let ((route (find "/exhaust" (make-spine-echo-routes (echo-named)) :key #'second
-                                                                      :test #'string=)))
-    (is eq :get (first route))
-    (true (functionp (third route)))))
+(define-test echo-exhaust-is-in-the-manifest-and-is-not-called-here
+  (true (functionp (route-handler (echo-named) "/exhaust"))))
 
 (define-test echo-a-request-that-does-not-heed-cancellation-defers-an-interrupt-too
   ;; The process test of `serve` leans on this: such a request cannot be
@@ -373,15 +411,12 @@ did not end is terminated, so that a broken echo leaves no thread behind."
 
 ;;; The routes of work package 11a
 
-(define-test echo-exhaust-heap-and-spawn-error-are-in-the-list-and-are-not-called-here
+(define-test echo-exhaust-heap-and-spawn-error-are-in-the-manifest-and-are-not-called-here
   ;; /exhaust-heap ends the process, and an unhandled error in a thread ends a
   ;; process whose debugger is disabled, as this test run is. The built
   ;; executable's process tests drive both.
   (dolist (path '("/exhaust-heap" "/exhaust-heap-slowly" "/spawn-error"))
-    (let ((route (find path (make-spine-echo-routes (echo-named)) :key #'second
-                                                                   :test #'string=)))
-      (is eq :get (first route))
-      (true (functionp (third route))))))
+    (true (functionp (route-handler (echo-named) path)))))
 
 (define-test echo-collect-answers-collected-after-a-full-collection
   (is equal (list 200 '(:content-type "text/plain")

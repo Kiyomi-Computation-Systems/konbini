@@ -97,7 +97,13 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   ;; Set at startup step 6: the gate (closed until APP-04), the route table
   ;; and the function that stops the bound listener.
   (gate nil)
+  ;; The ROUTE-TABLE of the library, and a table (hash, EQ) from each of its
+  ;; routes to (OPERATION-STAGES . SERVICE-NAME): set together, under
+  ;; RECORD-MUTEX, at step 6.
   (route-table nil)
+  (route-stages nil)
+  ;; Set at step 2, by the starting thread alone: the COMPOSITION.
+  (composition nil)
   (listener-stop nil)
   ;; True once request work has been asked to stop (after APP-11); every
   ;; request's :CANCELLED? function reads it.

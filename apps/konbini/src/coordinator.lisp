@@ -22,8 +22,9 @@
 ;;;;
 ;;;; Not here yet, by the Phase 1 plan: the supervisors and workers themselves
 ;;;; (a service owns them), Koseki first and deletion reconciliation (Phase 3),
-;;;; mounts and route ownership (Phase 2): the routes of a service stand under
-;;;; /api/<service name>.
+;;;; Mounts (Phase 2, ADR 0003): startup step 2 validates the mounts of the enabled
+;;;; capabilities and composes the route table from their manifests, before any
+;;;; service is constructed; step 6 calls the handler factories.
 
 (in-package #:konbini.app)
 
@@ -309,31 +310,127 @@ whose health signals, ends the startup."
       (setf (service-runtime-reason entry) "not_ready")
       (%fail! application tag (service-runtime-name entry) "not_ready"))))
 
-(defun %build-route-table! (application tag)
-  "Startup step 6, after the readiness report: call the route provider of every
-service of the registry that has one, in construction order, with the
-service's value, and keep the ROUTE-TABLE of what they returned. A provider
-that signals an ERROR, or routes MAKE-ROUTE-TABLE refuses, end the startup
-with \"routes_invalid\", recorded against that service."
-  (let* ((pairs (mapcan (lambda (entry)
-                          (let ((provider (service-spec-route-provider
-                                           (service-runtime-spec entry)))
-                                (name (service-runtime-name entry)))
-                            (and provider
-                                 (list (cons name
-                                             (handler-case
-                                                 (funcall provider (service-runtime-service entry))
-                                               (error ()
-                                                 (%fail! application tag name
-                                                         "routes_invalid"))))))))
-                        (reverse (application-runtime-registry application))))
-         (table (handler-case (make-route-table pairs)
-                  (routes-invalid (condition)
-                    (%fail! application tag (routes-invalid-service condition) "routes_invalid"))
-                  (error ()
-                    (%fail! application tag "application" "routes_invalid")))))
+(defun %refuse-start! (application tag reason component report &optional key)
+  "End the startup with REASON, \"mounts_invalid\" or \"routes_invalid\", recorded
+against COMPONENT, \"application\" or a service's name. The log gets the event
+\"startup_refused\" with the component, the reason and REPORT, a string that
+names a capability or an operation and never a mount's text. KEY, when given,
+is the name of the configuration key the refusal is about (ADR 0009: a
+validation error names the key); the event carries it as \"key\", never the
+key's value."
+  (apply #'%emit! application :error "startup_refused"
+         "component" component "reason" reason "report" report
+         (and key (list "key" key)))
+  (%fail! application tag component reason))
+
+(defun %read-manifests! (application tag entries)
+  "The manifests of ENTRIES, the (CAPABILITY-SPEC . SERVICE-SPEC) of the enabled
+services, as conses (CAPABILITY-ID . ROUTE-MANIFEST). A manifest function that
+signals an ERROR, or data the library refuses, ends the startup with
+\"routes_invalid\" against the capability's service; the report is the
+library's with the capability's name in front, or says that the function
+signalled and nothing of the condition."
+  (mapcar (lambda (entry)
+            (%checkpoint! application tag)
+            (let* ((capability (car entry))
+                   (name (service-spec-name (cdr entry)))
+                   (prefix (format nil "capability ~A" (capability-spec-name capability))))
+              (cons (capability-spec-id capability)
+                    (handler-case (read-route-manifest
+                                   (funcall (capability-spec-manifest capability)))
+                      (http-surface-error (condition)
+                        (%refuse-start! application tag "routes_invalid" name
+                                        (format nil "~A: ~A" prefix condition)))
+                      (error ()
+                        (%refuse-start! application tag "routes_invalid" name
+                                        (format nil "~A: the manifest function signalled an error"
+                                                prefix)))))))
+          entries))
+
+(defun %compose-routes! (application tag)
+  "Startup step 2, after the locks and before any construction: validate the
+configured mount of each capability of the enabled services (all nine rules of
+ADR 0003, \"Mount validation\", VALIDATE-CAPABILITY-MOUNTS), read each manifest
+and compose the route table. The COMPOSITION is kept on APPLICATION. A refusal
+(HTTP-SURFACE-ERROR) ends the startup: a mount's as \"mounts_invalid\" (its event
+names the configuration key), a manifest's or the composition's as
+\"routes_invalid\" (%REFUSE-START!). A configuration with no key for a capability
+of the profile, one not assembled for this profile, ends it as
+\"invalid_activation\" against \"application\", as at step 1. Nothing has been
+constructed."
+  (let* ((specs (activation-plan-enabled (application-runtime-plan application)))
+         (configuration (application-runtime-configuration application))
+         (entries (mounted-capabilities specs))
+         (mounts (handler-case (validate-capability-mounts
+                                specs (lambda (key)
+                                        (handler-case
+                                            (konbini.lib.config:config-value configuration key)
+                                          (error ()
+                                            (%fail! application tag "application"
+                                                    "invalid_activation")))))
+                   (http-surface-error (condition)
+                     (%refuse-start! application tag "mounts_invalid"
+                                     (refusal-owner condition specs) (princ-to-string condition)
+                                     (refusal-mount-key condition)))))
+         (manifests (%read-manifests! application tag entries))
+         (table (handler-case (compose-route-table mounts manifests)
+                  (http-surface-error (condition)
+                    (%refuse-start! application tag "routes_invalid"
+                                     (refusal-owner condition specs manifests)
+                                     (princ-to-string condition))))))
+    (setf (application-runtime-composition application)
+          (%make-composition :table table :mounts mounts :capabilities entries))
+    (values)))
+
+(defun %make-stages! (application tag entry capability route)
+  "The OPERATION-STAGES of ROUTE, an operation of CAPABILITY of the service ENTRY:
+its handler factory is called with the service's value and a fresh context, a
+property list of the capability's URL builder. A factory that signals an ERROR,
+or answers no OPERATION-STAGES, ends the startup with \"routes_invalid\"
+against the service; the report names the operation and nothing of the
+condition."
+  (let* ((name (service-runtime-name entry))
+         (operation (route-operation route))
+         (mounts (composition-mounts (application-runtime-composition application)))
+         (context (list :url-builder (make-capability-url-builder
+                                      (mount-of mounts (capability-spec-id capability)))))
+         (stages (handler-case (funcall (operation-handler-factory operation)
+                                        (service-runtime-service entry) context)
+                   (error ()
+                     (%refuse-start! application tag "routes_invalid" name
+                                     (format nil
+                                             "operation ~A: the handler factory signalled an error"
+                                             (operation-id operation)))))))
+    (unless (operation-stages? stages)
+      (%refuse-start! application tag "routes_invalid" name
+                      (format nil
+                              "operation ~A: the handler factory answered no operation stages"
+                              (operation-id operation))))
+    stages))
+
+(defun %bind-route-handlers! (application tag)
+  "Startup step 6, after the readiness report: call the handler factory of every
+operation of the composed route table once, service by service in construction
+order, capability by capability and operation by operation in the order of
+the table, and keep the table with, for each of its routes, the stages the
+factory answered and the name of the service that owns it. A factory that
+signals an ERROR, or answers no OPERATION-STAGES, ends the startup with
+\"routes_invalid\" against its service."
+  (let* ((composition (application-runtime-composition application))
+         (table (composition-table composition))
+         (routes (route-table-routes table))
+         (stages (make-hash-table :test 'eq)))
+    (dolist (entry (reverse (application-runtime-registry application)))
+      (%checkpoint! application tag)
+      (dolist (capability (service-spec-capabilities (service-runtime-spec entry)))
+        (dolist (route routes)
+          (when (eq (route-capability route) (capability-spec-id capability))
+            (setf (gethash route stages)
+                  (cons (%make-stages! application tag entry capability route)
+                        (service-runtime-name entry)))))))
     (sb-thread:with-mutex ((application-runtime-record-mutex application))
-      (setf (application-runtime-route-table application) table))
+      (setf (application-runtime-route-table application) table
+            (application-runtime-route-stages application) stages))
     (values)))
 
 (defun %make-gate! (application)
@@ -422,6 +519,7 @@ plus application.startup.deadline-ms."
     ;; Step 2
     (%checkpoint! application tag)
     (%take-locks! application tag)
+    (%compose-routes! application tag)
     ;; Step 3
     (%checkpoint! application tag)
     (%apply-application! application :serve-starts)
@@ -437,7 +535,7 @@ plus application.startup.deadline-ms."
     ;; Step 6
     (%checkpoint! application tag)
     (%collect-readiness! application tag)
-    (%build-route-table! application tag)
+    (%bind-route-handlers! application tag)
     (%make-gate! application)
     (%bind-listener! application tag)
     (%publish-running! application tag)))
@@ -854,7 +952,13 @@ The steps, with the rows they apply:
 2. The database lock of each of PLAN-LOCK-NAMES is taken with the lock
    function, in that order, on the path of the service's
    <name>.database.path. Nothing has been constructed or opened before
-   this. The locks are kept on the runtime and never released.
+   this. The locks are kept on the runtime and never released. Then the
+   mounts and the routes (ADR 0003): for the capabilities of the enabled
+   services, rule 9 (CHECK-CAPABILITY-PROVIDERS) and VALIDATE-MOUNTS of the
+   configured mounts (application.capability.<name>.mount), READ-ROUTE-MANIFEST
+   of each capability's manifest and COMPOSE-ROUTE-TABLE. A refusal ends the
+   startup with a reason and a log line (see the table below), before any
+   service is constructed. No handler factory is called here.
 3. APP-01, then each enabled service is constructed in start order (SVC-01)
    with the keyword arguments MAKE-SERVICE-SPEC lists: its name, its
    CONFIG-SLICE, the generation, the application's clock, a fresh property
@@ -869,10 +973,13 @@ The steps, with the rows they apply:
    a. The initial readiness report: SERVICE-HEALTH of each service, in order,
       each with the startup context (an OPERATION-CONTEXT of the startup
       deadline).
-   b. The route table: each service of the registry, in construction order,
-      whose spec has a route provider is given to it, and MAKE-ROUTE-TABLE
-      is made of the (NAME . ROUTES) pairs. Nothing of the service is
-      touched but what its provider does.
+   b. The handlers: each service of the registry, in construction order, and
+      each operation of its capabilities in the order of the route table,
+      has its handler factory called once as (funcall FACTORY SERVICE
+      CONTEXT) with the service's value and a context (:URL-BUILDER
+      FUNCTION); the OPERATION-STAGES it answers are kept by route. The
+      route table of step 2 and these stages are what HANDLE-REQUEST!
+      reads. Nothing of the service is touched but what its factories do.
    c. The admission gate is made, closed, with the limit
       application.request.max-in-flight.
    d. A check for a terminal condition, the request and the deadline, then
@@ -896,7 +1003,10 @@ PREFLIGHT-SERVICE! and START-SERVICE! receives an OPERATION-CONTEXT with the
 startup deadline, the application's clock and its shutdown request.
 
 Failure (APP-05, then APP-07 at once). An ERROR from any step is handled
-here; nothing but ERROR is. The safe reasons, each recorded against
+here; nothing but ERROR is. A refusal of a mount or a route is also reported
+as the event \"startup_refused\" at level :ERROR with the fields \"component\",
+\"reason\" and \"report\"; the report names a capability or an operation and
+never a mount's text. The safe reasons, each recorded against
 \"application\" unless a service is named:
 
 | Where | Reason | Recorded against |
@@ -909,7 +1019,10 @@ here; nothing but ERROR is. The safe reasons, each recorded against
 | a start signals | \"start_failed\" | the service (SVC-06) |
 | a preflight or start signals OPERATION-DEADLINE-EXCEEDED | \"deadline_exceeded\" | the service (SVC-07) |
 | a service is not ready at step 6, or its SERVICE-HEALTH signals | \"not_ready\" | the service (SVC-08: it stays :RUNNING until cleanup) |
-| a route provider signals, or its routes are refused (ROUTES-INVALID) | \"routes_invalid\" | the service whose provider it was |
+| a mount is refused (MOUNT-INVALID, or rule 9) at step 2 | \"mounts_invalid\" | the service of the capability, or application when it is about two capabilities; the event names the key. Rule 9 cannot be reached through configuration (a key exists only for a capability of an enabled service); its row is kept as a check of the profile and the code |
+| the configuration has no key for a capability of the profile (one assembled for another profile) at step 2 | \"invalid_activation\" | application |
+| a manifest function signals, a manifest is refused or the manifests do not compose, at step 2 | \"routes_invalid\" | the service of the capability, or application when it is about two |
+| a handler factory signals, or answers no OPERATION-STAGES, at step 6 | \"routes_invalid\" | the service whose factory it was |
 | the listen function signals an ERROR, or returns what is not a function | \"listener_bind_failed\" | application |
 | a critical worker reports a terminal condition while the application is :STARTING | \"worker_restart_budget_exhausted\" | the service that reported (APP-17) |
 

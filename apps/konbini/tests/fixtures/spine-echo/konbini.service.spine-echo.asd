@@ -14,7 +14,7 @@ It is a test fixture and is never released."
 (defsystem "konbini.service.spine-echo/http"
   :description "The HTTP facet of konbini.service.spine-echo."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.service.spine-echo")
+  :depends-on ("konbini.lib.http" "konbini.service.spine-echo")
   :pathname "src/http/"
   :serial t
   :components ((:file "package")
@@ -23,7 +23,7 @@ It is a test fixture and is never released."
 (defsystem "konbini.service.spine-echo/tests"
   :description "The tests of konbini.service.spine-echo."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.service.spine-echo" "konbini.service.spine-echo/http" "konbini.lib.config" "konbini.lib.lifecycle" "konbini.lib.test-support"
+  :depends-on ("konbini.service.spine-echo" "konbini.service.spine-echo/http" "konbini.lib.config" "konbini.lib.http" "konbini.lib.lifecycle" "konbini.lib.test-support"
                "parachute")
   :pathname "tests/"
   :serial t

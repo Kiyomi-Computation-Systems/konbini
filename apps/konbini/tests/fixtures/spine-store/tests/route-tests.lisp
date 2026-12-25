@@ -18,14 +18,44 @@
                              (error (condition) (list :error (type-of condition)))))
                          :name "rt request"))
 
+(defun manifest-handler (manifest service capability template)
+  "A function of a request that runs the operation at TEMPLATE of MANIFEST, a
+function of no argument, for SERVICE through the request stages of the
+library, the way the application does, and answers the handler's response.
+The operations are composed under the capability CAPABILITY, a keyword, at
+the mount /api/v1/mount-test."
+  (let* ((mount "/api/v1/mount-test")
+         (table (konbini.lib.http:compose-route-table
+                 (konbini.lib.http:validate-mounts (list (cons capability mount)))
+                 (list (cons capability
+                             (konbini.lib.http:read-route-manifest (funcall manifest)))))))
+    (multiple-value-bind (answer route)
+        (konbini.lib.http:find-route table :get (concatenate 'string mount template))
+      (assert (eq :found answer))
+      (let ((stages (funcall (konbini.lib.http:operation-handler-factory
+                              (konbini.lib.http:route-operation route))
+                             service (list :url-builder #'identity)))
+            (application (konbini.lib.http:make-application-stages
+                          :admit (lambda () (values :pass nil))
+                          :transport (lambda () (values :pass nil))
+                          :authenticate (lambda (route head)
+                                          (declare (ignore route head))
+                                          (values :pass t))
+                          :rate-limit (lambda (context)
+                                        (declare (ignore context))
+                                        (values :pass nil)))))
+        (lambda (request)
+          (multiple-value-bind (outcome result)
+              (konbini.lib.http:run-request-stages
+               application (konbini.lib.http:make-request-head) answer
+               :route route :request request :operation-stages stages :max-body-bytes 0)
+            (assert (eq :handled outcome))
+            result))))))
+
 (defun rt-route-handler (store)
-  "The handler of the store's first route, after checking the route's shape."
-  (let ((routes (konbini.service.spine-store.http:make-spine-store-routes store)))
-    (destructuring-bind ((method path handler) &rest others) routes
-      (declare (ignore others))
-      (assert (eq :get method))
-      (assert (string= "/hold-connection" path))
-      handler)))
+  "A function of a request that runs the store's /hold-connection operation."
+  (manifest-handler #'konbini.service.spine-store.http:spine-store-manifest store
+                    :spine-store "/hold-connection"))
 
 (defmacro with-started-store ((store path &rest options) &body body)
   "BODY with STORE started on PATH, then settled and released."
@@ -38,20 +68,29 @@
          (settle! ,store)
          (release-handles! ,ledger)))))
 
-(define-test route-the-store-supplies-two-relative-routes
+(define-test route-the-store-declares-two-unauthenticated-operations
+  (let* ((data (konbini.service.spine-store.http:spine-store-manifest))
+         (operations (getf data :operations)))
+    (is = 2 (length operations))
+    (is equal '("/hold-connection" "/arm-worker-fault")
+        (mapcar (lambda (operation) (getf operation :template)) operations))
+    (is equal '("spine-store.holdConnection" "spine-store.armWorkerFault")
+        (mapcar (lambda (operation) (getf operation :operation-id)) operations))
+    (dolist (operation operations)
+      (is eq :get (getf operation :method))
+      (is equal '(:authentication :none) (getf operation :request))
+      (true (functionp (getf operation :handler-factory))))
+    (konbini.lib.http:read-route-manifest data)
+    ;; A fresh list on each call
+    (false (eq data (konbini.service.spine-store.http:spine-store-manifest)))))
+
+(define-test route-the-arm-operation-arms-the-worker-fault
   (with-temporary-directory (directory)
     (let* ((store (store-at (migrated-database directory)))
-           (routes (konbini.service.spine-store.http:make-spine-store-routes store)))
-      (is = 2 (length routes))
-      (is eq :get (first (first routes)))
-      (is string= "/hold-connection" (second (first routes)))
-      (true (functionp (third (first routes))))
-      (is eq :get (first (second routes)))
-      (is string= "/arm-worker-fault" (second (second routes)))
+           (handler (manifest-handler #'konbini.service.spine-store.http:spine-store-manifest
+                                      store :spine-store "/arm-worker-fault")))
       (is equal '(200 (:content-type "text/plain") "armed")
-          (funcall (third (second routes)) '(:method :get)))
-      ;; A fresh list on each call
-      (false (eq routes (konbini.service.spine-store.http:make-spine-store-routes store))))))
+          (funcall handler '(:method :get))))))
 
 (define-test route-a-held-request-holds-one-pool-connection-until-released
   (with-temporary-directory (directory)

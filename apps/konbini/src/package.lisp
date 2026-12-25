@@ -10,6 +10,16 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
   (:import-from #:trivia #:ematch)
   (:import-from #:konbini.lib.config
                 #:assemble-configuration #:make-declaration #:make-rule)
+  ;; The route table, its lookup and the request stages are the library's:
+  ;; the application has no table or lookup of its own beside them.
+  (:import-from #:konbini.lib.http
+                #:find-route #:route-table-routes #:route-capability #:route-operation
+                #:operation-handler-factory #:operation-id #:operation-stages?
+                #:make-operation-stages
+                #:make-application-stages #:make-request-head #:run-request-stages
+                #:make-refusal #:refusal-code #:refusal-allow #:+required-problems+
+                #:validate-mounts #:mount-of #:read-route-manifest #:compose-route-table
+                #:http-surface-error)
   (:export
    #:configured-service
    #:make-configured-service
@@ -37,7 +47,10 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    ;; The profile value
    #:service-spec #:make-service-spec #:service-spec-id #:service-spec-name
    #:service-spec-required? #:service-spec-default-enabled?
-   #:service-spec-constructor #:service-spec-route-provider
+   #:service-spec-constructor #:service-spec-capabilities
+   #:capability-spec #:make-capability-spec #:capability-spec-id
+   #:capability-spec-default-mount #:capability-spec-manifest #:capability-spec-name
+   #:capability-mount-key #:capability-declarations
    #:service-spec-database? #:service-spec-depends-on
    #:service-spec-declarations #:service-spec-rules
    #:service-spec-stall-thresholds-seconds
@@ -71,10 +84,15 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    ;; Requests, responses and routes
    #:classify-request #:live-response #:readiness-response
    #:unavailable-response #:not-found-response #:method-not-allowed-response
-   #:failure-response #:response?
-   #:route-table #:route-table? #:make-route-table #:find-route
-   #:route-table-count
-   #:routes-invalid #:routes-invalid-reason #:routes-invalid-service
+   #:failure-response #:response? #:refusal-response
+   ;; Mounts (ADR 0003)
+   #:composition #:composition-table #:composition-mounts #:composition-capabilities
+   #:mounted-capabilities #:check-capability-providers #:mount-bindings
+   #:validate-capability-mounts
+   #:refusal-owner #:refusal-mount-key #:make-capability-url-builder
+   #:composition? #:capability-spec?
+   #:capability-provider-invalid #:capability-provider-invalid-reason
+   #:capability-provider-invalid-capability
    ;; The listener
    #:listener #:listener? #:start-listener! #:stop-listener! #:listener-alive?
    #:listener-timeouts #:make-listen-function
