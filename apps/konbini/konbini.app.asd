@@ -14,6 +14,7 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
   :serial t
   :components ((:file "package")
                (:file "conditions")
+               (:file "transport")
                (:file "configuration")
                (:file "profile")
                (:file "mounts")
@@ -80,6 +81,7 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "target-tests")
                (:file "environment-tests")
                (:file "serve-tests")
+               (:file "transport-tests")
                (:file "process-tests")
                (:file "documentation-tests")
                (:file "manifest-tests")

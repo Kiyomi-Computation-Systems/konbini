@@ -124,16 +124,26 @@ file. No secret value is ever logged.
 | =KONBINI_APPLICATION_LISTENER_MAX_THREADS= | =application.listener.max-threads= | integer 4 to 512 | 64 |
 | =KONBINI_APPLICATION_LISTENER_PORT= | =application.listener.port= | integer 1 to 65535 | 5000 |
 | =KONBINI_APPLICATION_LOG_LEVEL= | =application.log.level= | one of debug, info, warn, error | info |
+| =KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES= | =application.proxy.trusted-addresses= | string | none |
 | =KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT= | =application.request.max-in-flight= | integer 1 to 511 | computed |
 | =KONBINI_APPLICATION_RUNTIME_HEAP_MB= | =application.runtime.heap-mb= | integer 256 to 16384 | 1024 |
 | =KONBINI_APPLICATION_SHUTDOWN_GRACE_MS= | =application.shutdown.grace-ms= | integer 1000 to 120000 | 30000 |
 | =KONBINI_APPLICATION_SHUTDOWN_REQUEST_DRAIN_MS= | =application.shutdown.request-drain-ms= | integer 0 to 119000 | 20000 |
 | =KONBINI_APPLICATION_STARTUP_DEADLINE_MS= | =application.startup.deadline-ms= | integer 1000 to 600000 | 60000 |
+| =KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE= | =application.transport.allow-insecure= | boolean | false |
 | =KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS= | =application.worker.cancel-wait-ms= | integer 1000 to 60000 | 10000 |
 | =KONBINI_APPLICATION_WORKER_MAX_FREE_RECOVERIES= | =application.worker.max-free-recoveries= | integer 1 to 10 | 2 |
 | =KONBINI_APPLICATION_WORKER_RESTART_MAX= | =application.worker.restart-max= | integer 1 to 100 | 5 |
 | =KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS= | =application.worker.restart-window-seconds= | integer 60 to 86400 | 3600 |
 # END generated: konbini variables
+
+=KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES= lists the reverse proxies whose
+=X-Forwarded-For= and =X-Forwarded-Proto= headers are read: IP addresses and
+CIDR ranges separated by commas, for example =10.0.0.5, 172.16.0.0/12, fd00::/8=.
+The word =none= means no proxy is trusted; an empty value is refused.
+=KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE= is for local development only,
+and a start with it logs one warning. Neither changes a request yet: the checks
+they govern are not in the request path until a later work package.
 
 ** Running behind a reverse proxy
 

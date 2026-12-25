@@ -92,6 +92,9 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:unavailable-response #:response? #:handler-response #:problem-response
    #:application-problems #:handle-arrival!
    #:parse-request-target #:declared-length #:client-request-id?
+   ;; The transport rules (ADR 0014)
+   #:trusted-addresses #:parse-trusted-addresses #:trusted-address?
+   #:transport-decision
    ;; Mounts (ADR 0003)
    #:composition #:composition-table #:composition-mounts #:composition-capabilities
    #:mounted-capabilities #:check-capability-providers #:mount-bindings

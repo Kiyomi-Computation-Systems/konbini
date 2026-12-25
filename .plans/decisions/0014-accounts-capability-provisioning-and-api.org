@@ -7,6 +7,15 @@
 
 Accepted on 2026-12-19.
 
+Amended on 2026-12-25 (Phase 2, work package 13; owner decision 12 of the
+Phase 2 plan): the key =application.transport.allow-insecure?= is named
+=application.transport.allow-insecure=. The key grammar of the configuration
+library, from which ADR 0009's environment names are made, allows no =?=,
+so the key could not be declared as written. Its
+meaning, type and default are unchanged. The same amendment gives the empty
+list of =application.proxy.trusted-addresses= a spelling, the word =none=,
+which is the default: that library takes no empty text as a value.
+
 This record is the Accounts capability contract that ADR 0012 requires before
 Phase 3 implementation. ADR 0004 remains authoritative for credential forms,
 password hashing, cookie and CSRF rules, and the request context. ADR 0012
@@ -763,9 +772,9 @@ The application owns these declarations:
 
 | Key | Meaning | Default |
 |-----+---------+---------|
-| =application.proxy.trusted-addresses= | Comma-separated IP addresses and CIDR ranges of proxies allowed to supply forwarding headers | empty |
+| =application.proxy.trusted-addresses= | Comma-separated IP addresses and CIDR ranges of proxies allowed to supply forwarding headers | =none=, the empty list |
 | =application.public-origin= | The single =https= origin clients use, for example =https://konbini.example= | required |
-| =application.transport.allow-insecure?= | Accept requests that did not arrive over HTTPS; local development only | false |
+| =application.transport.allow-insecure= | Accept requests that did not arrive over HTTPS; local development only | false |
 
 The rules are:
 
@@ -784,17 +793,17 @@ The rules are:
   =http=. The RFC 7239 =Forwarded= header is not read.
 - A request under =/api/v1= whose scheme is not =https= is refused with
   =403= and code =insecure_transport= before authentication, unless
-  =application.transport.allow-insecure?= is true. This is how ADR 0004's
+  =application.transport.allow-insecure= is true. This is how ADR 0004's
   "protected transport" rule is enforced. =/health=, =/health/ready=, and
   =/openapi.json= are exempt so an orchestrator can probe the listener
   directly.
 - ADR 0004's =Origin= check for unsafe session requests compares against
   =application.public-origin=. As ADR 0003 requires, no origin, =Location=, or
   link is ever derived from =Host= or a forwarding header.
-- With =allow-insecure?= true, the session cookie still carries =Secure=;
+- With =allow-insecure= true, the session cookie still carries =Secure=;
   browsers accept that on =localhost=. Startup logs one warning event.
 
-An empty trusted list with =allow-insecure?= false means every =/api/v1=
+An empty trusted list with =allow-insecure= false means every =/api/v1=
 request is refused. That is the safe failure for a deployment that forgot to
 configure its proxy.
 

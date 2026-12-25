@@ -39,14 +39,16 @@ below application.listener.max-threads and at least 1 (ADR 0015)."
 (defun application-declarations (services)
   "The declarations the application owns, for a profile that compiles in
 SERVICES, a list of CONFIGURED-SERVICEs. Every one has owner
-\"application\" and always applies. They are the keys of ADR 0007 and ADR
-0015 and of the Phase 1 plan's decisions 7 and 8 and of its work package 10 (the
+\"application\" and always applies. They are the keys of ADR 0007, ADR
+0014 and ADR 0015 and of the Phase 1 plan's decisions 7 and 8 and of its work package 10 (the
 readiness budget, which bounds one answer of GET /health/ready, ADR 0007):
 
 | Key | Type | Default |
 | application.listener.address | IP address | 0.0.0.0 |
 | application.listener.port | integer 1 to 65535 | 5000 |
 | application.log.level | debug, info, warn or error | info |
+| application.proxy.trusted-addresses | PARSE-TRUSTED-ADDRESSES's text | none |
+| application.transport.allow-insecure | boolean | false |
 | application.listener.max-threads | integer 4 to 512 | 64 |
 | application.listener.io-timeout-seconds | integer 1 to 300 | 20 |
 | application.runtime.heap-mb | integer 256 to 16384 | 1024 |
@@ -85,7 +87,15 @@ whose default is the service's DEFAULT-ENABLED? flag."
                                               :applicable? (constantly t))
     (make-declaration "application.listener.address" :owner "application"
                                                      :type :ip-address :default "0.0.0.0"
-                                                     :applicable? (constantly t)))
+                                                     :applicable? (constantly t))
+    ;; "none" is the empty list: a string value is never empty.
+    (make-declaration "application.proxy.trusted-addresses"
+                      :owner "application" :type :string :default "none"
+                      :validator (lambda (text) (and (parse-trusted-addresses text) t))
+                      :applicable? (constantly t))
+    (make-declaration "application.transport.allow-insecure"
+                      :owner "application" :type :boolean :default :false
+                      :applicable? (constantly t)))
    (mapcar (lambda (service)
              (make-declaration (service-enabled-key (configured-service-name service))
                                :owner "application" :type :boolean

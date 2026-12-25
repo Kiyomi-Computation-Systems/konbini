@@ -956,6 +956,11 @@ BEGAN-MS, an integer on the application's clock or NIL, is when the start
 began: the startup deadline is BEGAN-MS, or the clock now when it is NIL, plus
 application.startup.deadline-ms (a TYPE-ERROR for anything else).
 
+When application.transport.allow-insecure is true, one :WARN event
+\"insecure_transport_allowed\", with no field, is reported before the first
+step (ADR 0014, \"Reverse proxy and transport\"): once for each start, one that
+then fails included.
+
 The steps, with the rows they apply:
 
 1. The startup deadline is set (see BEGAN-MS). The activation plan is made from the
@@ -1090,6 +1095,10 @@ its SERVICE-RUNTIME-ROWS, in the order applied."
     ;; APP-01 is the only row for :serve-starts: any other state signals
     (konbini.lib.lifecycle:application-transition (application-runtime-state application)
                                                   :serve-starts)
+    ;; ADR 0014: one warning for each start, before any step can fail
+    (when (konbini.lib.config:config-true? (application-runtime-configuration application)
+                                           "application.transport.allow-insecure")
+      (%emit! application :warn "insecure_transport_allowed"))
     (let* ((tag (list :startup))
            (outcome (catch tag (%startup-steps! application tag began-ms) :running)))
       (if (eq outcome :running)
