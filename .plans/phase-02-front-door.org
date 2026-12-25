@@ -598,8 +598,10 @@ WP4's writer. WP9 and WP10 come last.
 - *Limit:* the lint judges no service until Phase 3. The exit box says so.
 - *From WP9:* there is no registry of runs. =(conformance-runs package)=
   lists the runs of one package from Parachute's index, as
-  =conformance-assignment= values sorted by service, group and label, so
-  the lint loads a =/tests= system and asks each of its packages. The
+  =conformance-assignment= values sorted by service, group and label. As
+  built (MD-LIF-65), the lint's probe loads a =/tests= system and reports
+  every run the load makes, wherever it is, and only a run in the package
+  named for the =/tests= system counts. The
   library's own run (service =fixture=, in =konbini.lib.http.tests=) is in
   no assignment and must not be a finding. A plain =define-test= of a
   run's name turns the run into a plain test, which the lint sees as a
@@ -610,6 +612,38 @@ WP4's writer. WP9 and WP10 come last.
 
 These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 =listener.lisp= and =configuration.lisp=. One builder at a time.
+
+*From the stage A checkpoint* (the owner, 2026-12-24; MD-LIF-66). A
+service may not depend on the application, and =make check-boundaries=
+holds a fixture and a service's tests to that too. So what a provider
+calls or builds does not live in the application:
+
+- The request value is plain data with a documented, provisional shape,
+  as Phase 1's request plist is. A provider reads it and a service's
+  tests build it without a symbol of the application.
+- A handler factory is given data and answers data. It is called with
+  the service instance and one context that can grow (the URL builder
+  now) and answers the operation's stage functions
+  (=make-operation-stages=). A handler answers plain data: a status,
+  headers, and a transport value or no body. A problem is answered as a
+  refusal.
+- The merge-patch function is built in =konbini.lib.json=. The cursor
+  codec and the collection envelope are built in =konbini.lib.http=,
+  which then depends on Ironclad for the cursor's HMAC-SHA-256.
+- The application makes its four stage functions for each request, as
+  closures over the request value, and runs =run-request-stages= inside
+  the Phase 1 admission bracket, which takes and gives back the slot.
+- =/health=, =/health/ready= and =/openapi.json= are not routes of the
+  route table, which holds only mounts under =/api/v1=. The application
+  keeps descriptors of its own for them.
+
+Stage B does not depend on what Koseki is likely to change in Phase 3:
+the meaning of a manifest's =:policy= or =:contract= (both are opaque
+here); the arguments of the authenticate function (two exist: deny-all
+and the fixture's); stage functions made once at start; the length or
+order of =+request-stages+= (name a stage, never count to it); any shape
+of a replayed response; the head as the carrier of a credential; one
+body limit for all (take it from one function of the application).
 
 *** WP11. Mounts in the application
 
@@ -629,6 +663,11 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Watched failure:* mount validation placed after construction.
 - *Decisions at start:* 7 and 9.
 - *Run alone.*
+- *From the stage A checkpoint:* the factory's contract above is fixed
+  here, before the fixtures are written. The application's own
+  =route-table=, =route-table?= and =find-route= are replaced by the
+  library's, which have the same names; they are not imported beside
+  them.
 
 - *From WP6:* the mount keys =application.capability.<capability>.mount= and
   the amendment to ADR 0009 are made here (MD-LIF-59). The application
@@ -660,10 +699,13 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
   all; how Clack reads the declared length; which repeated header lines
   are merged.
 - *Decisions at start:* 13 and 16.
+- *From the stage A checkpoint:* the request value and the handler's
+  answer are plain data, and their shapes are written down here.
 - *Also:* CD-12, CD-13, CD-14 and CD-19.
 - *From WP7:* the application's catalog is plain data read by
   =read-problem-catalog= before the listener starts. The library checks
-  the seven codes it answers with itself; a code the application answers
+  the codes it answers with itself (twelve since WP8,
+  =+required-problems+=); a code the application answers
   with (=malformed_request=, =service_unavailable= and the rest) is
   checked by the application at boot, or a missing one is a =500= at the
   first request. =unexpected-condition-problem= is the one place an
@@ -728,8 +770,18 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
   EV 18. The rate limit has no bullet of its own; its test cites "Request
   limits".
 - *Watched failure:* the application passes stage B after authentication,
-  so a wrong media type with no credential gets =401=.
+  so a wrong media type with no credential gets =401=. The library fixes
+  the order of its own stages, so the defect is planted in the
+  application: it authenticates before it calls =run-request-stages=.
 - *Decisions at start:* 10, 15.
+- *From the stage A checkpoint:* the stage functions are closures made
+  for each request; the transport function reads the peer address, the
+  forwarded headers and the scheme from the request it closes over, and
+  the authenticator reads the credential the same way. The library's
+  call runs inside the admission bracket, and the admit function passes,
+  or carries the refusal when the gate is full. The fixture
+  authenticator gives =fixture-request-context= the request's own
+  identifier, not its default.
 - *Also:* CD-21: the "not counted" assertions, the reserve of one thread,
   and the timing tests run under load.
 - *From WP5:* the fixture authenticator makes its contexts with
@@ -764,6 +816,13 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Watched failure:* the subject left out of the cursor's authentication
   input. A second: =Location= built from the =Host= header.
 - *Decision at start:* 15.
+- *From the stage A checkpoint:* the merge-patch function is built in
+  =konbini.lib.json=, and the cursor codec and the envelope in
+  =konbini.lib.http=. =limit= and =cursor= validation, the entity tags
+  and the =Location= stay where a provider can reach them: the URL
+  builder comes to the factory in its context. =write-json= refuses
+  =NIL=, so an empty collection is =(json-array)=. The JSON library has
+  no equality of two values; the unchanged-patch check needs one.
 - *From WP4:* a number with a fraction or an exponent is a double, =-0=
   and =1.0= included, and one of more than 19 significant digits may be
   rounded to a neighbouring double. A cursor or an entity tag holds
@@ -821,6 +880,12 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Watched failure:* tags merged by name, the last one winning. A second:
   only method and template compared.
 - *Decisions at start:* 19, 20.
+- *From the stage A checkpoint:* the comparison takes plain triples of
+  method, canonical template and operation identifier, as ADR 0008
+  states it. The application joins the triples of =route-table-routes=
+  with those of its own three routes. A manifest's =:policy= and
+  =:contract= are opaque: security is compared with the declared
+  authentication, and the contract is not compared.
 
 - *From WP6:* an explicit =HEAD= operation has an operation identifier of
   its own and must have a =GET= of the same template, kind and policy; the
@@ -839,7 +904,8 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Builds:* the base document and the fixture fragments; fragments compiled
   into the image so that an edit recompiles; composition and comparison in
   startup step 2, before any database is opened; =/health= and
-  =/health/ready= become route descriptors; =GET /openapi.json= with its
+  =/health/ready= get descriptors of the application's own (they are
+  not routes of the route table); =GET /openapi.json= with its
   ETag and =304=, exempt from the gate and served while draining.
 - *Contract:* ADR 0008, "Validation, artifacts, and publication"; AC 8
   (first sentence), 9, 11;
@@ -876,6 +942,10 @@ These packages change =coordinator.lisp=, =dispatch.lisp=, =http.lisp=,
 - *Watched failure:* the archives mount derived from the provider's
   identifier.
 - *Decisions at start:* 22, 23.
+- *From the stage A checkpoint:* the fakes live under
+  =apps/konbini/tests/fixtures/=, as =spine='s fixtures do. Under
+  =services/= the conformance lint would judge them, and they can have
+  no row of the assignment.
 - *Also:* CD-03, CD-04, CD-06, CD-07, CD-08, CD-10, CD-24, CD-28, CD-51
   and CD-61.
 
@@ -1107,3 +1177,4 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-24 | WP8, with a read-only review | =konbini.lib.http=: the request-stage function, the manifest's request declaration, the body reader, refusals | Built test-first against stubs by one builder, reviewed read-only, corrected by one fixer. Decision 10 as recommended (MD-LIF-62); the foreman's choices in MD-LIF-63. The review found the order right and 14 of its 18 planted defects alive, and five defects of substance: the service's functions could not see the request, a =HEAD= could drop its =GET='s authentication, the body reader kept the caller's vectors, =Accept= ignored precedence, and the manifest took two declarations ADR 0003 forbids. All corrected from failing tests (FL-HTP-03) | For WP9, WP12, WP14 and WP18: the notes "From WP8". Stage 1's body-dependent rules, a non-JSON operation's =406= and body type, and a body limit declared in the manifest are not built. WP9 and WP10 remain in stage A, and its interface review and the owner's checkpoint follow them |
 | 2026-12-24 | WP9, with a read-only review | =konbini.lib.test-support=: the group and run protocol. =konbini.lib.http/conformance=: the =request-stage-order= group and its adapter | Built test-first by one builder, reviewed read-only, corrected by the builder. Decision 14's protocol half as recommended; the foreman's choices in MD-LIF-64. The first design recorded runs at load, which =make check-boundaries= refuses; a run is now held by its Parachute test. The review built five wrong services that the group passed and left 12 of its 15 planted defects alive. All corrected from failing tests (FL-HTP-04) | For WP10: the note "From WP9". The probes after stages 2 and 6, the =request-stage-fence= group and the idempotency gate's cases are not built. No service runs the group in this phase. WP10 remains in stage A, and its interface review and the owner's checkpoint follow it |
 | 2026-12-24 | WP10, with a read-only review | =konbini.lib.test-support=: the conformance lint and its probe, called from =make lint=. A suite's =conformance-groups= | Built test-first by one builder, reviewed read-only, corrected by the builder. Decision 24 as recommended; the foreman's choices in MD-LIF-65. The review found the probe sound and five wrong services that the lint passed, and 12 of its 13 planted defects alive; the foreman's brief had left out part of ADR 0002's text. All corrected (FL-BND-05) | For Phase 3: the lint judges its first service then, and the first probe compiles a service's whole closure inside its time limit of 120 seconds. The assignment cannot record that a service runs none of a suite's groups. Stage A's packages are built; its read-only interface review and the owner's checkpoint are next |
+| 2026-12-24 | Stage A, the read-only interface review and the owner's checkpoint | The exported interfaces of =konbini.lib.uuidv7=, =konbini.lib.json=, =konbini.lib.identity=, =konbini.lib.http=, its conformance system, and the protocol and lint in =konbini.lib.test-support=, walked through the packages of stages B, C and D | Fit to build stage B on, with no library change. One point blocked a package as written: provider-facing pieces placed in the application, which no service may depend on. Four more were cheap to settle before fixtures and fakes are written. The owner decided all five as recommended (MD-LIF-66) | The notes "From the stage A checkpoint" at the head of stage B and on WP11, WP12, WP14, WP15, WP18, WP19 and WP21. =konbini.lib.http= gains Ironclad in WP15. Stage B starts with WP11 and decisions 7 and 9 |
