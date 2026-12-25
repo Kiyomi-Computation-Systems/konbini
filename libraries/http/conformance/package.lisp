@@ -24,4 +24,5 @@ request context itself, and gets one from the adapter.")
    #:request-stage-adapter
    #:request-stage-adapter?
    #:make-request-stage-adapter
-   #:request-stage-order))
+   #:request-stage-order
+   #:conformance-groups))

@@ -169,12 +169,12 @@ was killed."
                (uiop:wait-process process)
                nil)))))
 
-(defun pass-on-probe-file! (label file)
-  "Print to *ERROR-OUTPUT* the text of FILE, under a line that says LABEL,
-or nothing when FILE is empty."
+(defun pass-on-probe-file! (label file &optional (program "boundary-probe"))
+  "Print to *ERROR-OUTPUT* the text of FILE, under a line that says PROGRAM
+and LABEL, or nothing when FILE is empty."
   (let ((text (uiop:read-file-string file :external-format '(:utf-8 :replacement #\?))))
     (unless (zerop (length text))
-      (format *error-output* "~&boundary-probe: ~A:~%" label)
+      (format *error-output* "~&~A: ~A:~%" program label)
       (write-string text *error-output*)
       (fresh-line *error-output*))))
 

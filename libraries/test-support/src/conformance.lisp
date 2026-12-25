@@ -174,9 +174,12 @@ are not empty: a fresh list, in case order."
   ((service :initarg :service :reader conformance-run-test-service :type string)
    (group :initarg :group :reader conformance-run-test-group :type string)
    (adapter-label :initarg :adapter-label :reader conformance-run-test-adapter-label
-                  :type string))
+                  :type string)
+   (case-names :initarg :case-names :reader %conformance-run-test-case-names :type list))
   (:documentation "The Parachute test of one run of a conformance group: the
-SERVICE that runs it, the name of the GROUP and the ADAPTER-LABEL, strings.
+SERVICE that runs it, the name of the GROUP and the ADAPTER-LABEL, strings,
+and the CASE-NAMES of the group at the time of the run, which are the group's
+identity: a group of the same name with other cases is another group.
 The test holds the run, so the runs of a package can be listed from Parachute's
 index of its tests without running one (ADR 0018) and without any global state
 of ours."))
@@ -214,6 +217,55 @@ TYPE-ERROR."
             #'key<))))
 
 
+(defstruct (conformance-run (:copier nil) (:predicate conformance-run?))
+  "One run, as the test of a package records it. Immutable. SERVICE, GROUP
+and ADAPTER are the strings of the run's DEFINE-CONFORMANCE-RUN form,
+PACKAGE-NAME is the name of the package that holds its test, and CASE-NAMES
+are the names of the cases of the group the run was made with, in order."
+  (service "" :read-only t :type string)
+  (group "" :read-only t :type string)
+  (adapter "" :read-only t :type string)
+  (package-name "" :read-only t :type string)
+  (case-names '() :read-only t :type list))
+
+(defun conformance-run-test-case-names (test)
+  "The names of the cases of the group of TEST, a CONFORMANCE-RUN-TEST, in
+order: a fresh list of fresh strings."
+  (check-type test conformance-run-test)
+  (mapcar #'copy-seq (%conformance-run-test-case-names test)))
+
+(defun %run-record< (left right)
+  "True when the run LEFT sorts before RIGHT: by service, group and adapter
+label (STRING<), then by package name."
+  (nlet compare ((accessors (list #'conformance-run-service #'conformance-run-group
+                                  #'conformance-run-adapter #'conformance-run-package-name)))
+    (cond ((endp accessors) nil)
+          ((string< (funcall (first accessors) left) (funcall (first accessors) right)) t)
+          ((string= (funcall (first accessors) left) (funcall (first accessors) right))
+           (compare (rest accessors)))
+          (t nil))))
+
+(defun conformance-run-records (package)
+  "The runs defined in PACKAGE, a package designator: a fresh list of
+CONFORMANCE-RUNs, one for each test of the package that is a
+CONFORMANCE-RUN-TEST, sorted by service, group and adapter label (STRING<),
+then by package name. Each holds the case names of its group, which
+CONFORMANCE-RUNS does not. It runs no test. A package with no run answers the
+empty list; a designator of no package is a TYPE-ERROR."
+  (check-type package (or package string symbol))
+  (let ((package (or (find-package package)
+                     (error 'type-error :datum package :expected-type 'package))))
+    (sort (mapcar (lambda (test)
+                    (make-conformance-run
+                     :service (copy-seq (conformance-run-test-service test))
+                     :group (copy-seq (conformance-run-test-group test))
+                     :adapter (copy-seq (conformance-run-test-adapter-label test))
+                     :package-name (copy-seq (package-name package))
+                     :case-names (conformance-run-test-case-names test)))
+                  (remove-if-not (lambda (test) (typep test 'conformance-run-test))
+                                 (parachute:package-tests package)))
+          #'%run-record<)))
+
 (defun %run-test-name (service group label package)
   "The symbol, interned in PACKAGE, of the test of a run: SERVICE, the group
 name and LABEL, joined by slashes, in upper case, with spaces as hyphens."
@@ -232,6 +284,7 @@ case, that the case has no findings. Answers the test's name."
            'conformance-run-test
            :service (copy-seq service) :group (conformance-group-name group)
            :adapter-label (copy-seq label)
+           :case-names (conformance-group-case-names group)
            :name name :home package :parent nil
            :tests (list (lambda ()
                           (multiple-value-bind (adapter signalled)
@@ -297,3 +350,66 @@ for a SERVICE or ADAPTER-LABEL that is not as described, or for no ADAPTER."
   `(%install-conformance-run! ,group-form ,service ,adapter-label
                               (lambda () ,adapter)
                               (find-package ,(package-name *package*))))
+
+;;; The groups of a suite
+
+(define-condition conformance-suite-invalid (error)
+  ((package-name :initarg :package-name :reader conformance-suite-invalid-package-name)
+   (reason :initarg :reason :reader conformance-suite-invalid-reason))
+  (:report (lambda (condition stream)
+             (format stream "The conformance suite ~A is invalid: ~(~A~)."
+                     (conformance-suite-invalid-package-name condition)
+                     (conformance-suite-invalid-reason condition))))
+  (:documentation "A package that should hold a conformance suite does not
+name its groups as SUITE-GROUP-NAMES requires. REASON is :NO-PACKAGE,
+:NO-GROUPS-FUNCTION or :NOT-A-LIST-OF-GROUPS."))
+
+(defun %group-list? (value)
+  "True when VALUE is a proper list, possibly empty, of conformance groups."
+  (and (listp value)
+       (handler-case (list-length value)
+         (type-error () nil))
+       (every #'conformance-group? value)))
+
+(defun suite-groups (package)
+  "The groups of the conformance suite whose package is PACKAGE, a package
+designator, each as a cons (GROUP-NAME . CASE-NAMES): a fresh list sorted by
+group name (STRING<), of fresh strings. A suite names its groups by exporting
+the function CONFORMANCE-GROUPS of no argument from its package, which answers
+a fresh list of its groups; the package of konbini.lib.http/conformance is
+KONBINI.LIB.HTTP.CONFORMANCE. The function is found through the external
+symbol of that name, which must be bound to a function, and called once.
+CONFORMANCE-GROUPS is the suite's own word: nothing checks it against the
+groups the suite's code makes elsewhere, so a group missing from it is a group
+the lint cannot see.
+
+Signals a CONFORMANCE-SUITE-INVALID, with the package name and the reason
+:NO-PACKAGE, :NO-GROUPS-FUNCTION (no such external symbol, an inherited or an
+internal one, or one with no function) or :NOT-A-LIST-OF-GROUPS (the function
+answers something other than a proper list of conformance groups)."
+  (check-type package (or package string symbol))
+  (let* ((found (find-package package))
+         (label (cond (found (package-name found))
+                      ((symbolp package) (symbol-name package))
+                      (t (copy-seq package)))))
+    (flet ((invalid (reason)
+             (error 'conformance-suite-invalid :package-name label :reason reason)))
+      (unless found
+        (invalid :no-package))
+      (multiple-value-bind (symbol status) (find-symbol "CONFORMANCE-GROUPS" found)
+        (unless (and (eq status :external) (fboundp symbol))
+          (invalid :no-groups-function))
+        (let ((groups (funcall symbol)))
+          (unless (%group-list? groups)
+            (invalid :not-a-list-of-groups))
+          (sort (mapcar (lambda (group)
+                          (cons (conformance-group-name group)
+                                (conformance-group-case-names group)))
+                        groups)
+                #'string< :key #'car))))))
+
+(defun suite-group-names (package)
+  "The names of the groups of the conformance suite whose package is PACKAGE:
+a fresh sorted list (STRING<) of fresh strings. See SUITE-GROUPS, whose
+conditions it signals."
+  (mapcar #'car (suite-groups package)))

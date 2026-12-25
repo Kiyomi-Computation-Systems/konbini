@@ -133,6 +133,7 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:system-definition-sources
    #:duplicate-definition-findings
    #:conformance-assignment
+   #:make-conformance-assignment
    #:conformance-assignment-service
    #:conformance-assignment-group
    #:conformance-assignment-adapter
@@ -156,6 +157,31 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:conformance-run-test-group
    #:conformance-run-test-adapter-label
    #:conformance-runs
+   #:conformance-run
+   #:conformance-run?
+   #:make-conformance-run
+   #:conformance-run-service
+   #:conformance-run-group
+   #:conformance-run-adapter
+   #:conformance-run-package-name
+   #:conformance-run-case-names
+   #:conformance-run-records
+   #:conformance-run-test-case-names
+   #:suite-groups
+   #:conformance-suite-invalid
+   #:conformance-suite-invalid-package-name
+   #:conformance-suite-invalid-reason
+   #:suite-group-names
+   ;; The conformance lint
+   #:service-conformance
+   #:service-conformance?
+   #:make-service-conformance
+   #:service-conformance-service
+   #:service-conformance-suites-depended-on
+   #:service-conformance-suites-of-consumed-libraries
+   #:service-conformance-runs
+   #:conformance-lint-findings
+   #:conformance-lint-command!
    #:+model-documents+
    #:+coverage-manifest-path+
    #:+conformance-groups-path+
