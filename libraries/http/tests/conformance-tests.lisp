@@ -857,3 +857,14 @@ code of another check: OVERRIDE is a property list put in front of the request."
     (is equal '("each refusal alone") (mapcar #'car failures))
     (is = 5 (length (cdr (first failures))))
     (true (search "not_found" (second (first failures))))))
+
+;;; The groups the suite names (ADR 0002, "Conformance checks", bullet 4)
+
+(define-test conformance-the-suite-names-its-one-group-for-the-lint
+  (is equal '("request-stage-order")
+      (konbini.lib.test-support:suite-group-names '#:konbini.lib.http.conformance))
+  (let ((groups (konbini.lib.http.conformance:conformance-groups)))
+    (is = 1 (length groups))
+    (is string= "request-stage-order"
+        (konbini.lib.test-support:conformance-group-name (first groups)))
+    (false (eq groups (konbini.lib.http.conformance:conformance-groups)))))

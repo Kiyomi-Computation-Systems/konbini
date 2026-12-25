@@ -21,7 +21,8 @@ it outside a /tests or /conformance system."
                (:file "boundary-probe")
                (:file "duplicate-definitions")
                (:file "model-lint-command")
-               (:file "conformance"))
+               (:file "conformance")
+               (:file "conformance-lint"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
 
 (defsystem "konbini.lib.test-support/tests"
@@ -41,7 +42,8 @@ also runs the deep-recursion tests of konbini.lib.test-support/tail-calls."
                (:file "boundary-probe-tests")
                (:file "model-lint-tests")
                (:file "duplicate-definitions-tests")
-               (:file "conformance-tests"))
+               (:file "conformance-tests")
+               (:file "conformance-lint-tests"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tail-calls")))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

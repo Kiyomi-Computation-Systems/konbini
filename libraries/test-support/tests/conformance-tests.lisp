@@ -421,3 +421,175 @@ so that the tests of this package never find them.")
                         :made)
           (type-error () :refused)
           (sb-ext:timeout () :timed-out)))))
+
+;;; The groups a suite names (ADR 0002, "Conformance checks", bullet 4)
+
+(defpackage #:konbini.lib.test-support.suite-scratch-ok.tests
+  (:use #:common-lisp)
+  (:export #:conformance-groups))
+
+(defun konbini.lib.test-support.suite-scratch-ok.tests:conformance-groups ()
+  (list (conformance-holding-group "zebra") (conformance-holding-group "apple")))
+
+(defpackage #:konbini.lib.test-support.suite-scratch-internal.tests
+  (:use #:common-lisp))
+
+(defun konbini.lib.test-support.suite-scratch-internal.tests::conformance-groups ()
+  (list (conformance-holding-group "apple")))
+
+(defpackage #:konbini.lib.test-support.suite-scratch-bare.tests
+  (:use #:common-lisp))
+
+(defpackage #:konbini.lib.test-support.suite-scratch-text.tests
+  (:use #:common-lisp)
+  (:export #:conformance-groups))
+
+(defun konbini.lib.test-support.suite-scratch-text.tests:conformance-groups ()
+  "not a list")
+
+(defpackage #:konbini.lib.test-support.suite-scratch-mixed.tests
+  (:use #:common-lisp)
+  (:export #:conformance-groups))
+
+(defun konbini.lib.test-support.suite-scratch-mixed.tests:conformance-groups ()
+  (list (conformance-holding-group "apple") "banana"))
+
+(defun conformance-suite-reason (package)
+  "The reason of the CONFORMANCE-SUITE-INVALID that (SUITE-GROUP-NAMES PACKAGE)
+signals, and the package name in it, or NIL when it signals none."
+  (handler-case (progn (suite-group-names package) nil)
+    (conformance-suite-invalid (condition)
+      (list (conformance-suite-invalid-reason condition)
+            (conformance-suite-invalid-package-name condition)))))
+
+(define-test conformance-a-suite-names-its-groups-sorted-and-fresh
+  (let ((names (suite-group-names '#:konbini.lib.test-support.suite-scratch-ok.tests)))
+    (is equal '("apple" "zebra") names)
+    (false (eq names (suite-group-names "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-OK.TESTS")))
+    (is equal '("apple" "zebra")
+        (suite-group-names "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-OK.TESTS"))))
+
+(define-test conformance-a-package-without-the-function-is-an-invalid-suite
+  (is equal '(:no-groups-function "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-BARE.TESTS")
+      (conformance-suite-reason '#:konbini.lib.test-support.suite-scratch-bare.tests))
+  ;; internal in the package: not external, so not the suite's interface
+  (is equal '(:no-groups-function "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-INTERNAL.TESTS")
+      (conformance-suite-reason '#:konbini.lib.test-support.suite-scratch-internal.tests)))
+
+(define-test conformance-an-answer-that-is-no-list-of-groups-is-an-invalid-suite
+  (is equal '(:not-a-list-of-groups "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-TEXT.TESTS")
+      (conformance-suite-reason '#:konbini.lib.test-support.suite-scratch-text.tests))
+  (is equal '(:not-a-list-of-groups "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-MIXED.TESTS")
+      (conformance-suite-reason '#:konbini.lib.test-support.suite-scratch-mixed.tests)))
+
+(define-test conformance-a-name-of-no-package-is-an-invalid-suite
+  (is equal '(:no-package "KONBINI.LIB.TEST-SUPPORT.NO-SUCH-SUITE")
+      (conformance-suite-reason "KONBINI.LIB.TEST-SUPPORT.NO-SUCH-SUITE")))
+
+(define-test conformance-the-report-of-an-invalid-suite-names-the-package-and-the-reason
+  (let ((text (handler-case (suite-group-names '#:konbini.lib.test-support.suite-scratch-bare.tests)
+                (conformance-suite-invalid (condition) (princ-to-string condition)))))
+    (true (search "SUITE-SCRATCH-BARE.TESTS" text))
+    (true (search "no-groups-function" text))))
+
+(defpackage #:konbini.lib.test-support.suite-scratch-unbound.tests
+  (:use #:common-lisp)
+  (:export #:conformance-groups))
+
+(defpackage #:konbini.lib.test-support.suite-scratch-dotted.tests
+  (:use #:common-lisp)
+  (:export #:conformance-groups))
+
+(defun konbini.lib.test-support.suite-scratch-dotted.tests:conformance-groups ()
+  (cons (conformance-holding-group "apple") 5))
+
+(defpackage #:konbini.lib.test-support.suite-scratch-circular.tests
+  (:use #:common-lisp)
+  (:export #:conformance-groups))
+
+(defun konbini.lib.test-support.suite-scratch-circular.tests:conformance-groups ()
+  (let ((list (list (conformance-holding-group "apple"))))
+    (setf (cdr list) list)
+    list))
+
+(defpackage #:konbini.lib.test-support.suite-scratch-inherits.tests
+  (:use #:common-lisp #:konbini.lib.test-support.suite-scratch-ok.tests))
+
+(define-test conformance-an-exported-symbol-with-no-function-is-an-invalid-suite
+  (is equal '(:no-groups-function "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-UNBOUND.TESTS")
+      (conformance-suite-reason '#:konbini.lib.test-support.suite-scratch-unbound.tests)))
+
+(define-test conformance-a-dotted-or-circular-answer-is-an-invalid-suite
+  (is equal '(:not-a-list-of-groups "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-DOTTED.TESTS")
+      (conformance-suite-reason '#:konbini.lib.test-support.suite-scratch-dotted.tests))
+  ;; A check that walks a circular list never ends: the timeout turns that
+  ;; into a failure of the test and not a hang of the build.
+  (is equal '(:not-a-list-of-groups "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-CIRCULAR.TESTS")
+      (handler-case
+          (sb-ext:with-timeout 20
+            (conformance-suite-reason '#:konbini.lib.test-support.suite-scratch-circular.tests))
+        (sb-ext:timeout () :timed-out))))
+
+(define-test conformance-an-inherited-conformance-groups-is-not-the-suites-own
+  ;; The package uses a suite's package, so the symbol is accessible in it
+  ;; and is not external there: the suite names its groups with its own word.
+  (is equal '(:no-groups-function "KONBINI.LIB.TEST-SUPPORT.SUITE-SCRATCH-INHERITS.TESTS")
+      (conformance-suite-reason '#:konbini.lib.test-support.suite-scratch-inherits.tests)))
+
+(define-test conformance-a-suite-gives-each-group-with-its-case-names
+  (let ((groups (suite-groups '#:konbini.lib.test-support.suite-scratch-ok.tests)))
+    (is equal '(("apple" "first" "second") ("zebra" "first" "second")) groups)
+    (false (eq groups (suite-groups '#:konbini.lib.test-support.suite-scratch-ok.tests)))))
+
+;;; A run carries its group's identity
+
+(define-test conformance-a-run-test-holds-the-case-names-of-its-group
+  (conformance-scratch-clear!)
+  (conformance-eval-run '(define-conformance-run (conformance-failing-group)
+                          :service "fixture" :adapter-label "service" :adapter :the-adapter))
+  (let* ((test (parachute:find-test (conformance-scratch-symbol "FIXTURE/FAILING/SERVICE")
+                                    '#:konbini.lib.test-support.conformance-scratch.tests))
+         (names (conformance-run-test-case-names test)))
+    (is equal '("holds" "breaks") names)
+    (false (eq names (conformance-run-test-case-names test)))
+    (false (eq (first names) (first (conformance-run-test-case-names test)))))
+  (conformance-scratch-clear!))
+
+(define-test conformance-the-records-of-a-package-name-service-group-adapter-package-and-cases
+  (conformance-scratch-clear!)
+  (conformance-eval-run '(define-conformance-run (conformance-holding-group "two")
+                          :service "koseki" :adapter-label "service" :adapter nil))
+  (conformance-eval-run '(define-conformance-run (conformance-failing-group)
+                          :service "akaibu" :adapter-label "other one" :adapter nil))
+  (let ((records (conformance-run-records
+                  '#:konbini.lib.test-support.conformance-scratch.tests)))
+    (is = 2 (length records))
+    (true (every #'conformance-run? records))
+    (is equal '("akaibu" "failing" "other one" "KONBINI.LIB.TEST-SUPPORT.CONFORMANCE-SCRATCH.TESTS"
+                ("holds" "breaks"))
+        (let ((record (first records)))
+          (list (conformance-run-service record) (conformance-run-group record)
+                (conformance-run-adapter record) (conformance-run-package-name record)
+                (conformance-run-case-names record))))
+    (is equal '("koseki" "two" "service" ("first" "second"))
+        (let ((record (second records)))
+          (list (conformance-run-service record) (conformance-run-group record)
+                (conformance-run-adapter record) (conformance-run-case-names record)))))
+  (conformance-scratch-clear!)
+  (is equal '() (conformance-run-records
+                 '#:konbini.lib.test-support.conformance-scratch.tests)))
+
+(define-test conformance-the-records-are-sorted-by-group-and-not-by-test-name-or-definition
+  ;; The test of the group "x-y" is named FIXTURE/X-Y/SERVICE, which sorts
+  ;; before FIXTURE/X/SERVICE because a hyphen sorts before a slash; the group
+  ;; "x" sorts before "x-y". The answer is the same in either order of definition.
+  (dolist (groups '(("x-y" "x") ("x" "x-y")))
+    (conformance-scratch-clear!)
+    (dolist (group groups)
+      (conformance-eval-run `(define-conformance-run (conformance-holding-group ,group)
+                               :service "fixture" :adapter-label "service" :adapter nil)))
+    (is equal '("x" "x-y")
+        (mapcar #'conformance-run-group
+                (conformance-run-records
+                 '#:konbini.lib.test-support.conformance-scratch.tests))))
+  (conformance-scratch-clear!))

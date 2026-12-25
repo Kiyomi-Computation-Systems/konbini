@@ -503,3 +503,9 @@ an adapter made by MAKE-REQUEST-STAGE-ADAPTER."
                       (lambda (adapter) (%pair-case adapter earlier later)))))
             (%all-pairs))
     (list (cons "no body read before the body stage" #'%no-body-read-case)))))
+
+(defun conformance-groups ()
+  "The groups of this suite: a fresh list, which the conformance lint reads
+with SUITE-GROUP-NAMES of konbini.lib.test-support. A group added to the
+suite is added here."
+  (list (request-stage-order)))
