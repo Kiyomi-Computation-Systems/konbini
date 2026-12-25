@@ -251,6 +251,45 @@ writing its log to OUTPUT and reading BOX; its result is the exit status."
     (is eql 1 (sb-thread:join-thread thread :default :timeout :timeout 10))
     (is eq :stopped (application-state application))))
 
+(defun sv-application-reporting-when-running (report)
+  "A fresh application of DP-PROFILE that calls REPORT, a function of the
+application, when it reports application_running: after APP-04 and before
+START-APPLICATION! reads the state it returns."
+  (let* ((profile (dp-profile))
+         (configuration (assemble-profile-configuration profile :reader (lambda () '())))
+         (cell (list nil))
+         (application
+           (make-application profile configuration
+                             :listen-function (dp-null-listen-function)
+                             :on-event (lambda (level code &rest fields)
+                                         (declare (ignore level fields))
+                                         (when (string= code "application_running")
+                                           (funcall report (car cell)))
+                                         (values)))))
+    (setf (car cell) application)
+    application))
+
+(defun sv-shut-down-from-running? (application)
+  "Assert that APPLICATION, run on another thread, ends :STOPPED with status 1
+by the rows of a failure in :RUNNING."
+  (let ((thread (dp-safe-thread (lambda () (run-application! application)) "sv run")))
+    (is eql 1 (sb-thread:join-thread thread :default :timeout :timeout 10))
+    (is eq :stopped (application-state application))
+    (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10" "APP-11" "APP-14")
+        (application-rows application))))
+
+(define-test serve-a-thread-failure-just-after-running-is-a-coordinated-shutdown
+  ;; The failure lands between APP-04 and the start's last look at the state:
+  ;; the start returns :DRAINING, and the shutdown must still be carried out.
+  (sv-shut-down-from-running?
+   (sv-application-reporting-when-running #'report-thread-failure!)))
+
+(define-test serve-a-worker-s-terminal-condition-just-after-running-is-a-coordinated-shutdown
+  (sv-shut-down-from-running?
+   (sv-application-reporting-when-running
+    (lambda (application)
+      (report-worker-event! application "held" :worker-terminal "w" t)))))
+
 (define-test serve-run-application-passes-began-ms-on
   ;; A start that began longer ago than the startup deadline allows fails.
   (let ((application (dp-application)))
@@ -489,7 +528,19 @@ arguments, when given. Return its exit status (or :TIMEOUT) and its lines."
 (define-test serve-a-thread-that-failed-before-the-start-makes-the-exit-nonzero
   (let ((box (make-failure-box)))
     (note-failure! box)
-    (multiple-value-bind (status lines) (sv-run (list :failure-box box))
+    ;; The relay needs a look before the start reaches APP-04: the listen
+    ;; function waits for the request, as a slow bind would. Without the wait
+    ;; a start may reach :RUNNING first and then shut down, which is right too.
+    (multiple-value-bind (status lines)
+        (sv-run (list :failure-box box
+                      :listen-function
+                      (lambda (handler settings context)
+                        (declare (ignore handler settings))
+                        (dp-wait-until
+                         (lambda ()
+                           (funcall (operation-context-stop-requested? context))))
+                        (check-operation! context)
+                        (constantly t))))
       (is eql 1 status)
       (false (sv-line-with lines "application_running"))
       (true (search "\"exit_status\":1" (first (last lines)))))))
