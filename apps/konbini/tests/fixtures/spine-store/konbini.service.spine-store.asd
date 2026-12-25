@@ -17,7 +17,7 @@ It is a test fixture and is never released."
 (defsystem "konbini.service.spine-store/http"
   :description "The HTTP facet of konbini.service.spine-store."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.service.spine-store")
+  :depends-on ("konbini.lib.http" "konbini.service.spine-store")
   :pathname "src/http/"
   :serial t
   :components ((:file "package")
@@ -26,7 +26,7 @@ It is a test fixture and is never released."
 (defsystem "konbini.service.spine-store/tests"
   :description "The tests of konbini.service.spine-store."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.service.spine-store" "konbini.service.spine-store/http" "alexandria" "konbini.lib.config" "konbini.lib.lifecycle" "konbini.lib.sqlite"
+  :depends-on ("konbini.service.spine-store" "konbini.service.spine-store/http" "alexandria" "konbini.lib.config" "konbini.lib.http" "konbini.lib.lifecycle" "konbini.lib.sqlite"
                "konbini.lib.test-support" "parachute" "serapeum")
   :pathname "tests/"
   :serial t

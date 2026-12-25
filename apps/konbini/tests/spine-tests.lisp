@@ -395,7 +395,7 @@ holds no descriptor on the database at PATH."
 
 (defun spine-hold-request-thread (application)
   "A thread that makes the store's holding request; its value is the response."
-  (dp-request-thread application :get "/api/spine-store/hold-connection"))
+  (dp-request-thread application :get "/api/v1/spine-store/hold-connection"))
 
 (define-test spine-a-request-holding-a-pool-connection-finishes-during-the-drain
   (call-with-spine-directory
@@ -421,7 +421,7 @@ holds no descriptor on the database at PATH."
                 (false (konbini.lib.sqlite:pool-closed? pool))
                 (is eq pool (konbini.service.spine-store:spine-store-pool store))
                 (is = 503 (first (handle-request! application :get
-                                                  "/api/spine-store/hold-connection")))
+                                                  "/api/v1/spine-store/hold-connection")))
                 ;; The request finishes on its connection, then the pool goes
                 (konbini.service.spine-store:release-held-connections! store)
                 (is equal '(200 (:content-type "text/plain") "0")
@@ -520,7 +520,7 @@ start a fresh application on the same database and directory."
            (konbini.service.spine-store:add-note! store "after a failed start")
            (is = 1 (konbini.service.spine-store:count-notes store)))
          (is equal '(200 (:content-type "text/plain") "pong")
-             (handle-request! again :get "/api/spine-echo/ping"))
+             (handle-request! again :get "/api/v1/spine-echo/ping"))
          (is eq :stopped (stop-application! again))
          (is = 0 (application-exit-status again))
          (is equal '() (final-report-failures (application-final-report again)))
@@ -694,3 +694,78 @@ temporary directory can be removed."
   (%spine-check-refused (lambda (path) (declare (ignore path)))
                         '("spine-store" . "preflight_failed")
                         :read-only-directory? t))
+
+;;; The capabilities of the spine profile (Phase 2, WP11)
+
+(defun spine-capabilities ()
+  "The conses (CAPABILITY-SPEC . SERVICE-SPEC) of the spine profile."
+  (mounted-capabilities (profile-services (konbini.app.spine:make-spine-profile))))
+
+(define-test spine-the-profile-binds-the-two-test-capabilities-at-their-default-mounts
+  "ADR 0003 AC 2 and AC 3, for the test capabilities: each capability is bound by
+the profile, with a default mount of its own, and both are mounts of the version
+root that the library accepts."
+  (is equal '((:spine-store "/api/v1/spine-store" :spine-store)
+              (:spine-echo "/api/v1/spine-echo" :spine-echo))
+      (mapcar (lambda (entry)
+                (list (capability-spec-id (car entry))
+                      (capability-spec-default-mount (car entry))
+                      (service-spec-id (cdr entry))))
+              (spine-capabilities)))
+  (dolist (entry (spine-capabilities))
+    (is eq nil (konbini.lib.http:mount-fault (capability-spec-default-mount (car entry))))))
+
+(define-test spine-the-default-mounts-and-manifests-compose-into-one-route-table
+  (let* ((entries (spine-capabilities))
+         (mounts (konbini.lib.http:validate-mounts
+                  (mapcar (lambda (entry)
+                            (cons (capability-spec-id (car entry))
+                                  (capability-spec-default-mount (car entry))))
+                          entries)))
+         (manifests (mapcar (lambda (entry)
+                              (cons (capability-spec-id (car entry))
+                                    (konbini.lib.http:read-route-manifest
+                                     (funcall (capability-spec-manifest (car entry))))))
+                            entries))
+         (table (konbini.lib.http:compose-route-table mounts manifests)))
+    (is = 9 (length (konbini.lib.http:route-table-routes table)))
+    (is equal '("/api/v1/spine-echo/collect" "/api/v1/spine-echo/exhaust"
+                "/api/v1/spine-echo/exhaust-heap" "/api/v1/spine-echo/exhaust-heap-slowly"
+                "/api/v1/spine-echo/hold" "/api/v1/spine-echo/ping"
+                "/api/v1/spine-echo/spawn-error" "/api/v1/spine-store/arm-worker-fault"
+                "/api/v1/spine-store/hold-connection")
+        (mapcar #'konbini.lib.http:route-path-template (konbini.lib.http:route-table-routes table)))
+    (dolist (route (konbini.lib.http:route-table-routes table))
+      (is eq :none (konbini.lib.http:operation-authentication
+                    (konbini.lib.http:route-operation route))))))
+
+(define-test spine-a-disabled-echo-has-no-routes-and-its-mount-key-is-refused
+  "ADR 0003, EV 8, on the real profile: a disabled capability answers the
+ordinary 404, and ADR 0009: it rejects its owned configuration."
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "store.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application path '("application.service.spine-echo.enabled"
+                                                    . "false"))))
+         (is eq :running (start-application! application))
+         (is equal '(404 (:cache-control "no-store") "")
+             (handle-request! application :get "/api/v1/spine-echo/ping"))
+         (is equal (handle-request! application :get "/api/v1/spine-echo/ping")
+             (handle-request! application :get "/api/v1/unknown/ping"))
+         (stop-application! application))
+       (fail (spine-configuration path '("application.service.spine-echo.enabled" . "false")
+                                  '("application.capability.spine-echo.mount" . "/api/v1/e"))
+             konbini.lib.config:invalid-configuration)))))
+
+(define-test spine-a-mount-moves-the-spine-routes
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "store.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application
+                           path '("application.capability.spine-echo.mount" . "/api/v1/echoes"))))
+         (is eq :running (start-application! application))
+         (is equal "pong" (third (handle-request! application :get "/api/v1/echoes/ping")))
+         (is = 404 (first (handle-request! application :get "/api/v1/spine-echo/ping")))
+         (stop-application! application))))))

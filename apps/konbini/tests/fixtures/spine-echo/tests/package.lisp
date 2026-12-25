@@ -12,5 +12,5 @@
                 #:spine-echo-declarations #:spine-echo-started?
                 #:spine-echo-fault #:spine-echo-fault-step
                 #:spine-echo-held-count #:release-held-requests!)
-  (:import-from #:konbini.service.spine-echo.http #:make-spine-echo-routes)
+  (:import-from #:konbini.service.spine-echo.http #:spine-echo-manifest)
   (:import-from #:parachute #:define-test #:is #:true #:false #:fail))

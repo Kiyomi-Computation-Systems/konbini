@@ -6,7 +6,7 @@
   ((reason :initarg :reason :reader profile-invalid-reason
            :documentation "One of :DUPLICATE-SERVICE, :UNKNOWN-DEPENDENCY,
 :SELF-DEPENDENCY, :DEPENDENCY-CYCLE, :REQUIRED-NOT-DEFAULT-ENABLED,
-:REQUIRED-DEPENDS-ON-OPTIONAL.")
+:REQUIRED-DEPENDS-ON-OPTIONAL, :DUPLICATE-CAPABILITY.")
    (service :initarg :service :initform nil :reader profile-invalid-service
             :documentation "The id of the first service in profile order that
 the reason is about."))
@@ -59,20 +59,21 @@ constructed service of that name) and :UNKNOWN-EVENT (the event is neither
 has not constructed, or an event it does not know. It is a defect of the
 service that reported."))
 
-(define-condition routes-invalid (error)
-  ((reason :initarg :reason :reader routes-invalid-reason
-           :documentation "One of :NOT-A-LIST, :MALFORMED-ROUTE,
-:UNKNOWN-METHOD, :INVALID-PATH, :NOT-A-FUNCTION and :DUPLICATE-ROUTE, as
-MAKE-ROUTE-TABLE lists them.")
-   (service :initarg :service :reader routes-invalid-service
-            :documentation "The name of the service whose routes they are."))
+(define-condition capability-provider-invalid (konbini.lib.http:http-surface-error)
+  ((reason :initarg :reason :reader capability-provider-invalid-reason
+           :documentation "One of :NOT-PROVIDED (a mount for a capability that no
+enabled service provides) and :MULTIPLE-PROVIDERS (two providers of one
+capability).")
+   (capability :initarg :capability :reader capability-provider-invalid-capability
+               :documentation "The capability, a keyword."))
   (:report (lambda (condition stream)
-             (format stream "The routes of ~A are invalid: ~(~A~)."
-                     (routes-invalid-service condition)
-                     (routes-invalid-reason condition))))
-  (:documentation "A service's route provider returned something that is not
-a list of routes. It is a defect of the service, found when the application
-builds its route table."))
+             (format stream "The capability ~(~A~) is refused (~(~A~))."
+                     (capability-provider-invalid-capability condition)
+                     (capability-provider-invalid-reason condition))))
+  (:documentation "Rule 9 of ADR 0003, \"Mount validation\": a capability is
+enabled and is supplied by exactly one provider. It is the application's rule,
+and a KONBINI.LIB.HTTP:HTTP-SURFACE-ERROR like the rules of the library. The
+report names the capability and the reason, never a mount."))
 
 (define-condition admission-not-held (error)
   ()

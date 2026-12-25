@@ -4,13 +4,67 @@
 
 (in-package #:konbini.app)
 
+;;; The capabilities of a service (ADR 0003, "Public mount"; ADR 0001, "Public
+;;; mount")
+
+(defstruct (capability-spec (:constructor %make-capability-spec) (:copier nil)
+                            (:predicate capability-spec?))
+  "One capability a service provides, and the public mount it has unless the
+configuration says another. See MAKE-CAPABILITY-SPEC."
+  (id nil :read-only t :type keyword)
+  (default-mount "" :read-only t :type string)
+  (manifest nil :read-only t :type function))
+
+(defun %capability-id? (object)
+  "True when OBJECT is a keyword whose downcased name is lowercase letters, digits
+and single hyphens, beginning with a letter and not ending in a hyphen: it is
+an identifier prefix (ADR 0008) and a segment of a configuration key."
+  (and (keywordp object)
+       (%service-name? (string-downcase (symbol-name object)))
+       (string= (symbol-name object) (string-upcase (symbol-name object)))))
+
+(defun make-capability-spec (&key id default-mount manifest)
+  "The specification of one capability.
+
+- ID: a keyword whose name, in uppercase as the reader makes it, is the
+  capability's name in lowercase letters, digits and single hyphens, beginning
+  with a letter: :SPINE-ECHO is \"spine-echo\". The name is the prefix of the
+  operation identifiers of the capability's manifest and a segment of its
+  configuration key (CAPABILITY-MOUNT-KEY).
+- DEFAULT-MOUNT: a string, the capability's public mount unless the
+  configuration says another. It is not looked at here: startup step 2
+  validates the mount that is in force (ADR 0003, \"Mount validation\").
+- MANIFEST: a function of no argument that answers the provider's route
+  manifest, as the plain data KONBINI.LIB.HTTP:READ-ROUTE-MANIFEST reads
+  (ADR 0003, \"Provider route validation\"). The application calls it once,
+  at startup step 2, and only for a capability of an enabled service.
+
+A capability belongs to one service, and no two capabilities of a profile have
+one id (MAKE-PROFILE). Anything of another type is a TYPE-ERROR."
+  (check-type id (satisfies %capability-id?))
+  (check-type default-mount string)
+  (check-type manifest function)
+  (%make-capability-spec :id id :default-mount (copy-seq default-mount) :manifest manifest))
+
+(defun capability-spec-name (capability)
+  "The name of CAPABILITY: its id's name, downcased."
+  (check-type capability capability-spec)
+  (string-downcase (symbol-name (capability-spec-id capability))))
+
+(defun capability-mount-key (name)
+  "The key that sets the public mount of the capability NAME:
+application.capability.<name>.mount (ADR 0003, \"Mount configuration\"). Its
+environment variable is KONBINI_APPLICATION_CAPABILITY_<NAME>_MOUNT."
+  (check-type name string)
+  (concatenate 'string "application.capability." name ".mount"))
+
 (defstruct (service-spec (:constructor %make-service-spec) (:copier nil))
   "One compiled-in service of a profile. See MAKE-SERVICE-SPEC."
   (id nil :read-only t :type keyword)
   (required? nil :read-only t :type boolean)
   (default-enabled? t :read-only t :type boolean)
   (constructor #'identity :read-only t :type function)
-  (route-provider nil :read-only t :type (or null function))
+  (capabilities '() :read-only t :type list)
   (database? nil :read-only t :type boolean)
   (migration-registry nil :read-only t :type (or null function))
   (depends-on '() :read-only t :type list)
@@ -60,7 +114,15 @@ and single hyphens, begins with a letter and does not end in a hyphen."
                ((and (consp rest) (typep (car rest) '(integer 1))) (scan (cdr rest)))
                (t nil)))))
 
-(defun make-service-spec (&key id required? (default-enabled? t) constructor route-provider
+(defun %capability-spec-list? (object)
+  "True when OBJECT is a proper list of CAPABILITY-SPECs."
+  (and (listp object)
+       (nlet scan ((rest object))
+         (cond ((null rest) t)
+               ((and (consp rest) (capability-spec? (car rest))) (scan (cdr rest)))
+               (t nil)))))
+
+(defun make-service-spec (&key id required? (default-enabled? t) constructor capabilities
                             database? migration-registry (depends-on '()) (declarations '()) (rules '())
                             (stall-thresholds-seconds '()))
   "The specification of one compiled-in service.
@@ -97,14 +159,21 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   protocol are defined, and has no side effect (ADR 0007, MAKE-SERVICE). It
   must accept other keyword arguments (&allow-other-keys): later work
   packages pass more.
-- ROUTE-PROVIDER: a function of one argument or NIL. START-APPLICATION!
-  calls it once, in startup step 6 after the initial readiness report, in
-  construction order, with the value the service's constructor returned. It
-  returns the service's routes, a list of (METHOD PATH HANDLER) with relative
-  paths, for MAKE-ROUTE-TABLE; they are served under /api/<service name>. A
-  provider that signals an ERROR, or whose routes MAKE-ROUTE-TABLE refuses,
-  fails the start with \"routes_invalid\" against the service. A disabled
-  service's provider is never called.
+- CAPABILITIES: a list of CAPABILITY-SPECs, the capabilities the service
+  provides; the list is copied. The application mounts them (ADR 0003): at
+  startup step 2 it validates the configured mounts and reads each manifest,
+  and at step 6 it calls each operation's handler factory once, in
+  construction order, as (funcall FACTORY SERVICE CONTEXT), where SERVICE is
+  the value the constructor returned and CONTEXT is a property list that can
+  grow, now (:URL-BUILDER FUNCTION): FUNCTION takes a path below the
+  capability's mount, a string that begins with \"/\", and answers the absolute
+  path with the mount in front. A factory answers an OPERATION-STAGES
+  (KONBINI.LIB.HTTP:MAKE-OPERATION-STAGES) whose handler is called as
+  (funcall HANDLER CONTEXT REQUEST INPUT) and answers a response as plain
+  data: for now (STATUS HEADERS BODY). A factory that signals an ERROR, or
+  answers no operation stages, fails the start with \"routes_invalid\" against
+  the service. The capabilities of a disabled service are not mounted, and
+  their factories are never called.
 - DATABASE?: the service owns a database and so declares the database keys.
 - MIGRATION-REGISTRY: a function of no arguments that returns the
   KONBINI.LIB.SQLITE registry of the service's database, or NIL. The
@@ -125,7 +194,7 @@ Anything of another type is a TYPE-ERROR, a DEPENDS-ON that is not a list of
 keywords included. The booleans are taken as generalized booleans."
   (check-type id (satisfies %service-id?))
   (check-type constructor function)
-  (check-type route-provider (or null function))
+  (check-type capabilities (satisfies %capability-spec-list?))
   (check-type migration-registry (or null function))
   (check-type depends-on (satisfies %keyword-list?))
   (check-type declarations list)
@@ -135,7 +204,7 @@ keywords included. The booleans are taken as generalized booleans."
                       :required? (and required? t)
                       :default-enabled? (and default-enabled? t)
                       :constructor constructor
-                      :route-provider route-provider
+                      :capabilities (copy-list capabilities)
                       :database? (and database? t)
                       :migration-registry migration-registry
                       :depends-on (copy-list depends-on)
@@ -169,6 +238,17 @@ keywords included. The booleans are taken as generalized booleans."
     (find-if (lambda (spec)
                (prog1 (gethash (service-spec-id spec) seen)
                  (setf (gethash (service-spec-id spec) seen) t)))
+             services)))
+
+(defun %duplicate-capability-service (services)
+  "The first of SERVICES that has a capability whose id an earlier capability
+has, in the same service or an earlier one, or NIL."
+  (let ((seen (make-hash-table :test 'eq)))
+    (find-if (lambda (spec)
+               (some (lambda (capability)
+                       (prog1 (gethash (capability-spec-id capability) seen)
+                         (setf (gethash (capability-spec-id capability) seen) t)))
+                     (service-spec-capabilities spec)))
              services)))
 
 (defun %on-cycle? (spec by-id)
@@ -220,6 +300,7 @@ NIL when the profile is valid."
                              (notevery (lambda (dependency) (gethash dependency required))
                                        (service-spec-depends-on spec))))
                       services))
+      (fault :duplicate-capability (%duplicate-capability-service services))
       nil)))
 
 (defun make-profile (&key id services)
@@ -238,7 +319,10 @@ when:
   (:REQUIRED-NOT-DEFAULT-ENABLED);
 - a required service depends on a service that is not required
   (:REQUIRED-DEPENDS-ON-OPTIONAL): disabling the optional one would leave no
-  valid activation.
+  valid activation;
+- two capabilities, in one service or two, have one id
+  (:DUPLICATE-CAPABILITY, at the service of the second): a capability has one
+  provider (ADR 0003, mount validation rule 9).
 
 The reasons are tested in that order, each over the whole profile before
 the next. A profile with no service is valid."
@@ -265,10 +349,29 @@ assembly takes, in profile order."
                                      :database? (service-spec-database? spec)))
           (profile-services profile)))
 
+(defun capability-declarations (spec)
+  "The declarations of the capabilities of SPEC, a SERVICE-SPEC: for each, the
+key CAPABILITY-MOUNT-KEY of its name, owned by the application (ADR 0009,
+\"Ownership and applicability\": the application owns the public-mount inputs),
+a string whose default is the capability's default mount. It applies while
+SPEC's service is enabled: a disabled capability rejects its owned
+configuration and is not mounted (ADR 0003, \"Disabled and absent
+capabilities\"). The value is not checked here: startup step 2 validates it."
+  (check-type spec service-spec)
+  (let ((owner (service-spec-name spec)))
+    (mapcar (lambda (capability)
+              (make-declaration (capability-mount-key (capability-spec-name capability))
+                                :owner "application" :type :string
+                                :default (capability-spec-default-mount capability)
+                                :applicable? (lambda (activation)
+                                               (service-enabled? activation owner))))
+            (service-spec-capabilities spec))))
+
 (defun assemble-profile-configuration (profile &key reader resolver)
   "ASSEMBLE-APPLICATION-CONFIGURATION for PROFILE: its configured services,
 with the DECLARATIONS and RULES of every service spec as the service
-declarations and rules. The restart-window rule takes the largest of
+declarations and rules, and the mount key of every capability of the profile
+(CAPABILITY-DECLARATIONS). The restart-window rule takes the largest of
 the stall thresholds that the profile's services declare, 0 when there is
 none. READER and RESOLVER are passed on. Signals what that function
 signals."
@@ -278,7 +381,8 @@ signals."
      (profile-configured-services profile)
      :reader reader
      :resolver resolver
-     :service-declarations (mappend #'service-spec-declarations services)
+     :service-declarations (append (mappend #'service-spec-declarations services)
+                                   (mappend #'capability-declarations services))
      :service-rules (mappend #'service-spec-rules services)
      :stall-threshold-seconds (reduce #'max (mappend #'service-spec-stall-thresholds-seconds
                                                       services)

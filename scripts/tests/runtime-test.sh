@@ -62,7 +62,7 @@ new_case
 exe_args='--dynamic-space-size 256'
 serve a KONBINI_APPLICATION_RUNTIME_HEAP_MB=256
 check "heap, request: ready" wait_code /health/ready 200 30
-get_to "$dir/exhaust" /api/spine-echo/exhaust-heap 60
+get_to "$dir/exhaust" /api/v1/spine-echo/exhaust-heap 60
 wait_exit "$pid" 60
 show a
 check "heap, request: the process ends by itself" [ "$status" != running ]
@@ -78,7 +78,7 @@ check "heap, request: standard output holds only events" only_json "$dir/a.out"
 new_case
 serve a KONBINI_APPLICATION_RUNTIME_HEAP_MB=256
 check "heap, slowly: ready" wait_code /health/ready 200 30
-get_to "$dir/exhaust" /api/spine-echo/exhaust-heap-slowly 60
+get_to "$dir/exhaust" /api/v1/spine-echo/exhaust-heap-slowly 60
 wait_exit "$pid" 60
 show a
 check "heap, slowly: the process ends by itself" [ "$status" != running ]
@@ -118,7 +118,7 @@ new_case
 serve a
 check "thread error: ready" wait_code /health/ready 200 30
 # The answer may lose a race with the shutdown it causes: it is not checked.
-get /api/spine-echo/spawn-error 10
+get /api/v1/spine-echo/spawn-error 10
 wait_exit "$pid" 30
 show a
 check "thread error: the process ends by itself" [ "$status" != running ]
@@ -141,7 +141,7 @@ new_case
 serve a KONBINI_SPINE_STORE_TEST_WORKER_FAULT=error-after-report \
   KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false KONBINI_SPINE_STORE_TEST_REPORT_FAULT=true
 check "tick error: ready" wait_code /health/ready 200 30
-get /api/spine-store/arm-worker-fault 10
+get /api/v1/spine-store/arm-worker-fault 10
 check "tick error: the fault is armed" [ "$code" = 200 ]
 wait_exit "$pid" 60
 show a
@@ -157,7 +157,7 @@ check "tick error: only events on standard output" only_json "$dir/a.out"
 new_case
 serve a
 check "collection: ready" wait_code /health/ready 200 30
-get /api/spine-echo/collect 60
+get /api/v1/spine-echo/collect 60
 check "collection: the route answers" [ "$code" = 200 ]
 check "collection: the event is logged" wait_event a gc_pause 10
 kill -TERM "$pid"
@@ -196,7 +196,7 @@ serve a KONBINI_SPINE_STORE_TEST_WORKER_FAULT=error-after-report \
 check "budget: ready" wait_code /health/ready 200 30
 check "budget: the application says it runs" wait_event a application_running 5
 check "budget: it has not begun to shut down" no grep -q '"event":"shutdown_started"' "$dir/a.out"
-get /api/spine-store/arm-worker-fault 10
+get /api/v1/spine-store/arm-worker-fault 10
 check "budget: the fault is armed" [ "$code" = 200 ]
 wait_exit "$pid" 60
 show a

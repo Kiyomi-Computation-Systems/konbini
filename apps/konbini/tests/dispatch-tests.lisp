@@ -145,6 +145,36 @@ handler counts its call."
                            (dp-note! service :request-finished)
                            (list 200 '(:content-type "text/plain") "cancelled")))))))
 
+(defun dp-operation (path factory)
+  "The data of one unauthenticated GET operation of the capability held at PATH,
+whose handler factory is FACTORY."
+  (list :method :get :template path
+        :operation-id (format nil "held.op~A" (remove-if-not #'alphanumericp path))
+        :kind :normal :policy :dp-policy :contract "dp.contract"
+        :request '(:authentication :none)
+        :handler-factory factory))
+
+(defun dp-capability (&optional (routes #'dp-routes))
+  "The capability :held, mounted at /api/v1/held, with one operation for each of
+the routes of ROUTES, a function of the service that answers the old list of
+(METHOD PATH HANDLER) with handlers of the request."
+  (make-capability-spec
+   :id :held :default-mount "/api/v1/held"
+   :manifest (lambda ()
+               (list :operations
+                     (mapcar (lambda (path)
+                               (dp-operation
+                                path
+                                (lambda (service context)
+                                  (declare (ignore context))
+                                  (let ((handler (third (find path (funcall routes service)
+                                                              :key #'second :test #'string=))))
+                                    (konbini.lib.http:make-operation-stages
+                                     :handler (lambda (context request input)
+                                                (declare (ignore context input))
+                                                (funcall handler request)))))))
+                             '("/hold" "/ok" "/boom" "/junk" "/escape" "/observe" "/cancel"))))))
+
 (defun dp-profile (&optional log)
   "A profile of one service, \"held\", with the routes of DP-ROUTES. Its
 service writes to LOG, a DP-LOG, when one is given."
@@ -154,7 +184,7 @@ service writes to LOG, a DP-LOG, when one is given."
                     :id :held :required? t :default-enabled? t
                     :constructor (lambda (&rest arguments &key &allow-other-keys)
                                    (apply #'dp-make-service :log log arguments))
-                    :route-provider #'dp-routes))))
+                    :capabilities (list (dp-capability))))))
 
 (defun dp-null-listen-function ()
   "A listen function that binds nothing; its stop function answers true."
@@ -227,7 +257,7 @@ becomes the value (:THREAD-ERROR TEXT), so no test thread ends the process."
 return their threads."
   (let ((threads (mapcar (lambda (index)
                            (declare (ignore index))
-                           (dp-request-thread application :get "/api/held/hold"))
+                           (dp-request-thread application :get "/api/v1/held/hold"))
                          (alexandria:iota count))))
     (true (dp-wait-until (lambda () (= count (application-in-flight application))))
           "the held requests are admitted")
@@ -254,12 +284,12 @@ return their threads."
          (progn
            (is eq :running (start-application! application))
            (setf service (service-runtime-service (first (application-services application))))
-           (setf threads (list (dp-request-thread application :get "/api/held/hold")
-                               (dp-request-thread application :get "/api/held/hold")))
+           (setf threads (list (dp-request-thread application :get "/api/v1/held/hold")
+                               (dp-request-thread application :get "/api/v1/held/hold")))
            (true (dp-wait-until (lambda () (= 2 (application-in-flight application))))
                  "two requests are admitted and held")
            ;; A third /api request is refused, with Retry-After
-           (let ((refused (handle-request! application :get "/api/held/hold")))
+           (let ((refused (handle-request! application :get "/api/v1/held/hold")))
              (is = 503 (first refused))
              (is equal "1" (getf (second refused) :retry-after)))
            ;; The health routes are exempt: answered, and never counted
@@ -286,7 +316,7 @@ return their threads."
     (unwind-protect
          (let ((calls (dp-service-calls service)))
            ;; Refused, so neither a 404 for the unknown paths nor a handler call
-           (dolist (path '("/api/held/ok" "/api/held/nothing" "/api/nowhere" "/api"))
+           (dolist (path '("/api/v1/held/ok" "/api/v1/held/nothing" "/api/nowhere" "/api"))
              (let ((response (handle-request! application :get path)))
                (is = 503 (first response) path)
                (is equal "1" (dp-header response :retry-after))
@@ -317,19 +347,21 @@ return their threads."
          (service (dp-start! application)))
     (declare (ignore service))
     (dotimes (index 3)
-      (let ((response (handle-request! application :get "/api/held/nothing")))
+      (let ((response (handle-request! application :get "/api/v1/held/nothing")))
         (is = 404 (first response))
         (is equal "" (third response))
         (is = 0 (application-in-flight application))))
-    ;; Method and path both count: a POST to a known path is unknown too
-    (is = 404 (first (handle-request! application :post "/api/held/ok")))
-    (is = 200 (first (handle-request! application :get "/api/held/ok")))
+    ;; A POST to a known path is 405 with the methods that would be found
+    (is equal '(405 (:cache-control "no-store" :allow "GET, HEAD") "")
+        (handle-request! application :post "/api/v1/held/ok"))
+    (is = 0 (application-in-flight application))
+    (is = 200 (first (handle-request! application :get "/api/v1/held/ok")))
     (stop-application! application)))
 
 (define-test dispatch-an-admitted-request-is-counted-while-it-is-handled
   (let* ((application (dp-application))
          (service (dp-start! application)))
-    (is = 200 (first (handle-request! application :get "/api/held/observe")))
+    (is = 200 (first (handle-request! application :get "/api/v1/held/observe")))
     (is equal '((1 nil)) (dp-service-observed service))
     (is = 0 (application-in-flight application))
     (stop-application! application)))
@@ -341,23 +373,25 @@ return their threads."
                    :services (list (make-service-spec
                                     :id :held :required? t :default-enabled? t
                                     :constructor #'dp-make-service
-                                    :route-provider
-                                    (lambda (service)
-                                      (declare (ignore service))
-                                      (list (list :get "/see"
-                                                  (lambda (request)
-                                                    (push (copy-list request) seen)
-                                                    (list 200 '() "")))))))))
+                                    :capabilities
+                                    (list (dp-capability
+                                           (lambda (service)
+                                             (declare (ignore service))
+                                             (list (list :get "/ok"
+                                                         (lambda (request)
+                                                           (push (copy-list request) seen)
+                                                           (list 200 '() "")))))))))))
          (application (make-application
                        profile (assemble-profile-configuration profile :reader (lambda () '()))
                        :listen-function (dp-null-listen-function))))
     (is eq :running (start-application! application))
-    (is = 200 (first (handle-request! application :get "/api/held/see" "a=1")))
+    (is = 200 (first (handle-request! application :get "/api/v1/held/ok" "a=1")))
     (let ((request (first seen)))
-      (is equal '(:method :path :query-string :cancelled?)
+      (is equal '(:method :path :query-string :cancelled? :path-parameters)
           (plist-keys request))
+      (is equal '() (getf request :path-parameters))
       (is eq :get (getf request :method))
-      (is equal "/api/held/see" (getf request :path))
+      (is equal "/api/v1/held/ok" (getf request :path))
       (is equal "a=1" (getf request :query-string))
       (is eq nil (funcall (getf request :cancelled?))))
     (stop-application! application)))
@@ -372,7 +406,7 @@ return their threads."
          (application (dp-application-with :world world
                                            :pairs '(("application.request.max-in-flight" . "1"))))
          (service (dp-start! application)))
-    (let ((response (handle-request! application :get "/api/held/boom")))
+    (let ((response (handle-request! application :get "/api/v1/held/boom")))
       (is = 500 (first response))
       (is equal "" (third response))
       (false (search "fk" (princ-to-string response))))
@@ -381,7 +415,7 @@ return their threads."
     (is equal '((:error "request_failed" "service" "held"))
         (remove "application_running" (fk-reported world) :key #'second :test #'string=))
     ;; the single slot is free again
-    (is = 200 (first (handle-request! application :get "/api/held/ok")))
+    (is = 200 (first (handle-request! application :get "/api/v1/held/ok")))
     (stop-application! application)))
 
 (define-test dispatch-a-handler-that-returns-a-non-response-is-500-and-reported
@@ -389,7 +423,7 @@ return their threads."
          (application (dp-application-with :world world))
          (service (dp-start! application)))
     (declare (ignore service))
-    (is = 500 (first (handle-request! application :get "/api/held/junk")))
+    (is = 500 (first (handle-request! application :get "/api/v1/held/junk")))
     (is = 0 (application-in-flight application))
     (is equal '((:error "request_failed" "service" "held"))
         (remove "application_running" (fk-reported world) :key #'second :test #'string=))
@@ -399,15 +433,15 @@ return their threads."
   (let* ((application (dp-application '("application.request.max-in-flight" . "1")))
          (service (dp-start! application)))
     (declare (ignore service))
-    (is eq :escaped (catch 'dp-escape (handle-request! application :get "/api/held/escape")))
+    (is eq :escaped (catch 'dp-escape (handle-request! application :get "/api/v1/held/escape")))
     (is = 0 (application-in-flight application))
-    (is = 200 (first (handle-request! application :get "/api/held/ok")))
+    (is = 200 (first (handle-request! application :get "/api/v1/held/ok")))
     (stop-application! application)))
 
 (define-test dispatch-before-running-every-api-request-is-503
   (let ((application (dp-application)))
     (is eq :new (application-state application))
-    (dolist (path '("/api/held/ok" "/api/held/nothing" "/api"))
+    (dolist (path '("/api/v1/held/ok" "/api/v1/held/nothing" "/api"))
       (let ((response (handle-request! application :get path)))
         (is = 503 (first response))
         (is equal "1" (dp-header response :retry-after))))
@@ -795,7 +829,7 @@ STAGE, :START or :STOP, and return the state in which /health was answered."
            (is eq :draining (application-state application))
            (is eq :not-ready (application-readiness application))
            (is = 503 (first (handle-request! application :get "/health/ready")))
-           (let ((refused (handle-request! application :get "/api/held/ok")))
+           (let ((refused (handle-request! application :get "/api/v1/held/ok")))
              (is = 503 (first refused))
              (is equal "1" (dp-header refused :retry-after)))
            (is = 200 (first (handle-request! application :get "/health")))
@@ -827,7 +861,7 @@ STAGE, :START or :STOP, and return the state in which /health was answered."
          (application (dp-application-with :world world :log log
                                            :listen-function (fk-listen-function listener)))
          (service (dp-start! application))
-         (holder (dp-request-thread application :get "/api/held/cancel"))
+         (holder (dp-request-thread application :get "/api/v1/held/cancel"))
          (stopper nil))
     (declare (ignorable service))
     (unwind-protect
@@ -864,7 +898,7 @@ STAGE, :START or :STOP, and return the state in which /health was answered."
                       :world world :listen-function (fk-listen-function listener)
                       :pairs '(("application.shutdown.request-drain-ms" . "0"))))
          (service (dp-start! application))
-         (holder (dp-request-thread application :get "/api/held/cancel"))
+         (holder (dp-request-thread application :get "/api/v1/held/cancel"))
          (stopper nil))
     (declare (ignorable service))
     (unwind-protect
@@ -950,7 +984,7 @@ STAGE, :START or :STOP, and return the state in which /health was answered."
 (define-test drain-the-cancellation-flag-is-read-by-every-request
   (let* ((application (dp-application '("application.shutdown.request-drain-ms" . "0")))
          (service (dp-start! application))
-         (holder (dp-request-thread application :get "/api/held/cancel")))
+         (holder (dp-request-thread application :get "/api/v1/held/cancel")))
     (declare (ignorable service))
     (true (dp-wait-until (lambda () (= 1 (application-in-flight application)))))
     (is eq nil (konbini.app::application-runtime-requests-cancelled? application))
@@ -976,7 +1010,7 @@ STAGE, :START or :STOP, and return the state in which /health was answered."
            (is eq :draining (application-state application))
            ;; at once, by the reporting thread: the gate is closed
            (false (admission-gate-open? (konbini.app::application-runtime-gate application)))
-           (is = 503 (first (handle-request! application :get "/api/held/ok")))
+           (is = 503 (first (handle-request! application :get "/api/v1/held/ok")))
            (is eq :not-ready (application-readiness application))
            (is eq :woken (fk-join waiter))
            (is = 1 (application-in-flight application))

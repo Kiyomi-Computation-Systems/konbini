@@ -8,11 +8,10 @@
 ;;;; (:CONTENT-TYPE, :CACHE-CONTROL, :RETRY-AFTER, :ALLOW), BODY a string.
 ;;;; Every function below returns a fresh list.
 ;;;;
-;;;; Phase 1 has no request stages, no Problem bodies and no mounts (Phase 2:
-;;;; konbini.lib.http, ADR 0003). So a refusal is told by its status and its
-;;;; Retry-After alone, and a service's routes stand under /api/<service
-;;;; name>, which is a test arrangement of the spine profile and not a public
-;;;; mount.
+;;;; There are no Problem bodies yet (Phase 2, WP12). So a refusal is told by
+;;;; its status and its Retry-After or Allow alone. The routes are the
+;;;; library's (KONBINI.LIB.HTTP:ROUTE-TABLE, ADR 0003), mounted by the
+;;;; capability mounts of the profile: see mounts.lisp and dispatch.lisp.
 
 (in-package #:konbini.app)
 
@@ -81,6 +80,29 @@ is Phase 2)."
   "405 with Allow \"GET\", Cache-Control \"no-store\" and an empty body."
   (list 405 (list :allow "GET" :cache-control "no-store") ""))
 
+(defun %allow-text (methods)
+  "The value of an Allow header for METHODS, a list of method keywords: the names
+in uppercase, in the order given, joined by a comma and a space."
+  (format nil "~{~A~^, ~}" (mapcar #'symbol-name methods)))
+
+(defun refusal-response (refusal)
+  "The interim response of REFUSAL, a KONBINI.LIB.HTTP:REFUSAL that the request
+stages returned, or NIL when its code has no status: the status of its code
+in KONBINI.LIB.HTTP:+REQUIRED-PROBLEMS+, Cache-Control \"no-store\", an Allow
+header (the methods of the refusal, in order, in uppercase, joined by a comma and a
+space) when the refusal has an allow set, and an empty body. As the 404 and
+405 responses of /health are. WP12 replaces the empty body with a Problem
+Details body, and the Retry-After and the request identifier join the headers
+then."
+  (check-type refusal (satisfies konbini.lib.http:refusal?))
+  (let ((status (cdr (assoc (refusal-code refusal) +required-problems+ :test #'string=)))
+        (allow (refusal-allow refusal)))
+    (and status
+         (list status
+               (append (list :cache-control "no-store")
+                       (and allow (list :allow (%allow-text allow))))
+               ""))))
+
 (defun failure-response ()
   "The answer when a route handler signalled an ERROR: 500 with Cache-Control
 \"no-store\" and an empty body. Nothing of the condition is in it."
@@ -107,108 +129,3 @@ values."
                ((and (keywordp (first rest)) (stringp (second rest)))
                 (next (cddr rest)))
                (t nil)))))
-
-;;; Routes
-
-(defstruct (route-table (:constructor %make-route-table) (:copier nil)
-                        (:predicate route-table?))
-  "The routes of an application's enabled services, as MAKE-ROUTE-TABLE made
-it. Immutable."
-  (routes (make-hash-table :test 'equal) :read-only t :type hash-table))
-
-(defun %services? (object)
-  "True when OBJECT is a proper list of conses whose cars are strings."
-  (and (alexandria:proper-list-p object)
-       (every (lambda (service) (and (consp service) (stringp (car service))))
-              object)))
-
-(defun %route-path-char? (char)
-  "True when CHAR may stand in a relative route path: a lowercase ASCII
-letter, a digit, a hyphen or a slash."
-  (or (char<= #\a char #\z) (char<= #\0 char #\9)
-      (char= char #\-) (char= char #\/)))
-
-(defun %route-path? (path)
-  "True when PATH is a relative route path as MAKE-ROUTE-TABLE defines it."
-  (and (stringp path)
-       (> (length path) 1)
-       (char= (char path 0) #\/)
-       (char/= (char path (1- (length path))) #\/)
-       (every #'%route-path-char? path)
-       (not (search "//" path))))
-
-(defun %route-problem (route)
-  "The reason ROUTE is not a route, or NIL when it is one: the first of
-:MALFORMED-ROUTE, :UNKNOWN-METHOD, :INVALID-PATH and :NOT-A-FUNCTION."
-  (if (and (alexandria:proper-list-p route) (= (length route) 3))
-      (destructuring-bind (method path handler) route
-        (cond ((not (member method '(:get :post :put :patch :delete))) :unknown-method)
-              ((not (%route-path? path)) :invalid-path)
-              ((not (functionp handler)) :not-a-function)
-              (t nil)))
-      :malformed-route))
-
-(defun %add-service-routes! (table name routes)
-  "Put the routes of the service NAME into TABLE, a hash table the caller
-allocated, or signal ROUTES-INVALID. The key is (METHOD . FULL-PATH) and the
-value is (HANDLER . NAME), both built here from fresh strings."
-  (flet ((invalid (reason)
-           (error 'routes-invalid :reason reason :service (copy-seq name))))
-    (unless (alexandria:proper-list-p routes)
-      (invalid :not-a-list))
-    (dolist (route routes)
-      (let ((problem (%route-problem route)))
-        (when problem
-          (invalid problem))
-        (destructuring-bind (method path handler) route
-          (let ((key (cons method (concatenate 'string "/api/" name path))))
-            (when (nth-value 1 (gethash key table))
-              (invalid :duplicate-route))
-            (setf (gethash key table) (cons handler (copy-seq name)))))))))
-
-(defun make-route-table (services)
-  "The ROUTE-TABLE of SERVICES, a list of (NAME . ROUTES) pairs in the
-application's start order: NAME is a service's name and ROUTES is what its
-route provider returned.
-
-ROUTES must be a proper list of routes. A route is a proper list of exactly
-three elements (METHOD PATH HANDLER): METHOD one of :GET, :POST, :PUT, :PATCH
-and :DELETE; PATH a relative path, a string that begins with \"/\", is longer
-than that one character, and holds only lowercase ASCII letters, digits,
-hyphens and single slashes, with no slash at its end; HANDLER a function. A
-service supplies relative routes and never the prefix (ADR 0002 AC 5): the
-table puts the route at \"/api/\" NAME PATH, for example \"/api/spine-echo/hold\"
-for the route (:GET \"/hold\" F) of \"spine-echo\".
-
-Signals ROUTES-INVALID, which names the service and one of these reasons:
-:NOT-A-LIST (ROUTES is not a proper list), :MALFORMED-ROUTE (an element is
-not a list of exactly three), :UNKNOWN-METHOD, :INVALID-PATH, :NOT-A-FUNCTION,
-:DUPLICATE-ROUTE (the same method and path twice in one service). The first
-problem in order ends it. SERVICES that is not a proper list of conses with
-string names is a TYPE-ERROR. Nothing of SERVICES is kept but the handlers and
-the strings the table builds; an empty SERVICES, or services with empty
-ROUTES, give an empty table."
-  (check-type services (satisfies %services?)
-              "a proper list of (NAME . ROUTES) conses with string names")
-  (let ((table (make-hash-table :test 'equal)))
-    (dolist (service services)
-      (%add-service-routes! table (car service) (cdr service)))
-    (%make-route-table :routes table)))
-
-(defun find-route (table method path)
-  "The route of TABLE for METHOD, a keyword, and PATH, the full request path
-(\"/api/spine-echo/hold\"), as two values: the handler and the name of the
-service that owns it; NIL and NIL when the table has none. The match is exact
-and case-sensitive."
-  (check-type table route-table)
-  (check-type method keyword)
-  (check-type path string)
-  (let ((entry (gethash (cons method path) (route-table-routes table))))
-    (if entry
-        (values (car entry) (cdr entry))
-        (values nil nil))))
-
-(defun route-table-count (table)
-  "The number of routes in TABLE."
-  (check-type table route-table)
-  (hash-table-count (route-table-routes table)))
