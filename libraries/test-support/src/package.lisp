@@ -137,6 +137,25 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:conformance-assignment-group
    #:conformance-assignment-adapter
    #:read-conformance-groups
+   ;; The conformance group and run protocol
+   #:conformance-group
+   #:conformance-group?
+   #:make-conformance-group
+   #:conformance-group-name
+   #:conformance-group-documentation
+   #:conformance-group-case-names
+   #:conformance-group-invalid
+   #:conformance-group-invalid-reason
+   #:conformance-form-invalid
+   #:conformance-form-invalid-reason
+   #:check-conformance-group
+   #:conformance-group-failures
+   #:define-conformance-run
+   #:conformance-run-test
+   #:conformance-run-test-service
+   #:conformance-run-test-group
+   #:conformance-run-test-adapter-label
+   #:conformance-runs
    #:+model-documents+
    #:+coverage-manifest-path+
    #:+conformance-groups-path+
