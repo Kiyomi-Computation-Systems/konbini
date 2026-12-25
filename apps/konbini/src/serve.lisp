@@ -115,17 +115,19 @@ the call are relayed first. Return no value. A second call does nothing."
 :STOPPED, and return its exit status (APPLICATION-EXIT-STATUS).
 
 1. START-APPLICATION! with BEGAN-MS.
-2. When that left it :RUNNING: WAIT-FOR-STOP-REQUEST!, which returns when a
+2. Unless that left it :STOPPED: WAIT-FOR-STOP-REQUEST!, which returns when a
    shutdown is requested (REQUEST-STOP!, from the signal relay or a test) or
-   when a readiness-critical worker's terminal condition has made the
-   application :DRAINING (APP-10).
+   when a readiness-critical worker's terminal condition or a thread's
+   failure has made the application :DRAINING (APP-10).
 3. STOP-APPLICATION!, at once: APP-10 has already set the shutdown deadline.
 
 When START-APPLICATION! left it :STOPPED (a failed or aborted start), steps 2
-and 3 are skipped: cleanup has run. It handles no condition."
+and 3 are skipped: cleanup has run. A start can also return :DRAINING, when
+APP-10 was applied just after it reached :RUNNING: step 2 then returns at
+once and step 3 carries that shutdown out. It handles no condition."
   (check-type application application-runtime)
   (check-type began-ms (or null integer))
-  (when (eq :running (start-application! application :began-ms began-ms))
+  (unless (eq :stopped (start-application! application :began-ms began-ms))
     (wait-for-stop-request! application)
     (stop-application! application))
   (application-exit-status application))

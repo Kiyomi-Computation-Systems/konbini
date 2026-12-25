@@ -2075,7 +2075,9 @@ alpha, exit 1 and every handle released once."
                (is equal '("APP-01" "APP-02" "APP-03" "APP-17" "APP-07" "APP-14")
                    (application-rows application) "round ~D" round)
                (is = 1 (application-exit-status application)))
-              (:running
+              ;; The report can land before the start returns or after it:
+              ;; the start answers :DRAINING or :RUNNING (FL-APP-10).
+              ((:running :draining)
                (incf running-won)
                (is eq :draining (application-state application) "round ~D" round)
                (is equal '("APP-01" "APP-02" "APP-03" "APP-04" "APP-10")

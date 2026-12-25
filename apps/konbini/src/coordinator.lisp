@@ -948,7 +948,10 @@ Safe from any thread."
 (defun start-application! (application &key began-ms)
   "Run startup steps 1 to 6 of ADR 0007 for APPLICATION on the calling
 thread and return its state: :RUNNING, or :STOPPED when startup failed or
-was aborted, in which case cleanup has already run. Calling it on an
+was aborted, in which case cleanup has already run, or :DRAINING when a
+thread failure or a critical worker's terminal condition was reported just
+after the application reached :RUNNING: APP-10 was applied, and the caller
+still owes the shutdown (STOP-APPLICATION!). Calling it on an
 application that is not :NEW signals INVALID-LIFECYCLE-TRANSITION and
 changes nothing.
 
