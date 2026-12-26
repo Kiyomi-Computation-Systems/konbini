@@ -97,17 +97,22 @@ challenge; ADR 0004's credentials are bearer tokens)."
   (notany (lambda (character) (<= #xD800 (char-code character) #xDFFF)) text))
 
 (defun %header-value? (text)
-  "True when TEXT can be the value of a header as it is written: Latin-1 with
-no control character but the tab."
-  (every (lambda (character)
-           (let ((code (char-code character)))
-             (or (= code 9) (<= 32 code 126) (<= 160 code 255))))
-         text))
+  "True when TEXT can be the value of a header as it is written: not empty (the
+server writes no line end after an empty value, so the next header is lost),
+and Latin-1 with no control character but the tab."
+  (and (plusp (length text))
+       (every (lambda (character)
+                (let ((code (char-code character)))
+                  (or (= code 9) (<= 32 code 126) (<= 160 code 255))))
+              text)))
 
 (defun %header-name? (name)
   "True when NAME, a keyword, is a header a handler may set: letters, digits
-and hyphens, and none of those the listener writes itself."
+and hyphens, and none of those the listener writes itself. No letter of its
+name is in lowercase: the application finds a header by its keyword, and
+:|Cache-Control| is not :CACHE-CONTROL."
   (and (keywordp name)
+       (notany #'lower-case-p (symbol-name name))
        (not (member name '(:content-length :server :transfer-encoding)))
        (every (lambda (character)
                 (or (char<= #\A (char-upcase character) #\Z)
@@ -120,23 +125,25 @@ and hyphens, and none of those the listener writes itself."
 manifest's kind, may give: the plain data (STATUS HEADERS BODY), a proper list
 of exactly three elements.
 
-- STATUS: an integer from 200 to 599.
-- HEADERS: a property list of keyword names and string values. A name is
-  letters, digits and hyphens, and not :CONTENT-LENGTH, :SERVER or
-  :TRANSFER-ENCODING, which are the listener's; a value is Latin-1 with no
-  control character but the tab.
+- STATUS: an integer from 200 to 399.
+- HEADERS: a property list of keyword names and string values, each name once.
+  A name is letters, digits and hyphens, none in lowercase (:X-KIND, not
+  :|x-kind|), and not :CONTENT-LENGTH, :SERVER or :TRANSFER-ENCODING, which are
+  the listener's; a value is not empty, and Latin-1 with no control character
+  but the tab.
 - BODY: NIL for no body; else, for the kind :NON-JSON, a string or an octet
   vector, sent as it is, the string as UTF-8, so with no surrogate; for any
   other kind a JSON transport value
   (KONBINI.LIB.JSON), which the application writes and labels
   application/json.
 
-A handler does not answer a Problem: a problem is a refusal of a stage
-function (MD-LIF-66)."
+A handler answers a Problem by answering a refusal
+(KONBINI.LIB.HTTP:MAKE-REFUSAL or OUTCOME-REFUSAL) in place of this list
+(MD-LIF-66): a refusal is not a response of this kind."
   (and (alexandria:proper-list-p object)
        (= (length object) 3)
        (destructuring-bind (status headers body) object
-         (and (typep status '(integer 200 599))
+         (and (typep status '(integer 200 399))
               (%header-plist? headers)
               (or (null body)
                   (if (eq kind :non-json)
@@ -169,14 +176,17 @@ body is checked here, before a status is committed."
                           text)))))))
 
 (defun %header-plist? (object)
-  "True when OBJECT is a proper property list of keyword names and string
-values."
+  "True when OBJECT is a proper property list of header names, each once, and
+header values (see RESPONSE?)."
   (and (alexandria:proper-list-p object)
        (evenp (length object))
-       (nlet next ((rest object))
-         (cond ((endp rest) t)
-               ((and (%header-name? (first rest))
-                     (stringp (second rest))
-                     (%header-value? (second rest)))
-                (next (cddr rest)))
-               (t nil)))))
+       (let ((seen (make-hash-table :test 'eq)))
+         (nlet next ((rest object))
+           (cond ((endp rest) t)
+                 ((and (%header-name? (first rest))
+                       (not (gethash (first rest) seen))
+                       (stringp (second rest))
+                       (%header-value? (second rest)))
+                  (setf (gethash (first rest) seen) t)
+                  (next (cddr rest)))
+                 (t nil))))))

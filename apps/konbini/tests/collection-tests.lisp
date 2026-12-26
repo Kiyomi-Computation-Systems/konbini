@@ -41,7 +41,7 @@ not bound: the handlers run on any thread.")
   (konbini.lib.json:json-object "created" (first item) "id" (rest item)))
 
 (defun col-list-stages (context)
-  "GET /items: the query allows limit, cursor and prefix, a filter."
+  "GET /items: its manifest declares limit, cursor and prefix, a filter."
   (setf *col-context-key* (getf context :cursor-key))
   (let ((key (getf context :cursor-key))
         (clock (getf context :wall-clock)))
@@ -59,9 +59,7 @@ not bound: the handlers run on any thread.")
                 (scope (scope (context-subject-id request-context) prefix)))
            (multiple-value-bind (kind page)
                (konbini.lib.http:read-page-request
-                query key scope :now (funcall clock)
-                :issues (konbini.lib.http:unknown-parameter-issues
-                         query '("limit" "cursor" "prefix")))
+                query key scope :now (funcall clock))
              (if (eq kind :refuse)
                  (values :refuse page)
                  (values :pass (list scope prefix page))))))
@@ -99,18 +97,19 @@ not bound: the handlers run on any thread.")
               (declare (ignore context input))
               (funcall handler request))))
 
-(defun col-operation (id method template factory &key (kind :normal))
+(defun col-operation (id method template factory &key (kind :normal) query)
   (list :method method :template template
         :operation-id (concatenate 'string "col." id)
         :kind kind :policy :col-policy :contract "col.contract"
-        :request (list :authentication :required)
+        :request (list :authentication :required :query query)
         :handler-factory (lambda (service context)
                            (declare (ignore service))
                            (funcall factory context))))
 
 (defun col-operations ()
   (list
-   (col-operation "list" :get "/items" #'col-list-stages)
+   (col-operation "list" :get "/items" #'col-list-stages
+                  :query '("limit" "cursor" "prefix"))
    (col-operation
     "create" :post "/items"
     (lambda (context)

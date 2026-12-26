@@ -17,7 +17,7 @@ administration, or non-JSON operation\").")
 
 (defstruct (operation (:constructor %make-operation
                           (%method %template %id %kind %policy %contract %handler-factory
-                           %authentication %validator %body %idempotency-key))
+                           %authentication %validator %body %idempotency-key %query))
                       (:copier nil)
                       (:predicate operation?)
                       (:conc-name %operation-))
@@ -33,7 +33,8 @@ READ-ROUTE-MANIFEST."
   (%authentication :required :read-only t)
   (%validator :none :read-only t)
   (%body :none :read-only t)
-  (%idempotency-key :none :read-only t))
+  (%idempotency-key :none :read-only t)
+  (%query '() :type list :read-only t))
 
 (defstruct (route-manifest (:constructor %make-route-manifest (%operations))
                            (:copier nil)
@@ -83,13 +84,26 @@ then :DUPLICATE-KEY for a key of either given twice."
       (:body :none :json :merge-patch)
       (:idempotency-key :none :accepted))
   :test #'equal
-  :documentation "The keys of an operation's :REQUEST declaration, each with
-the values it may take; the first is the default.")
+  :documentation "The keys of an operation's :REQUEST declaration that take
+one of a set of values, each with those values; the first is the default. The
+declaration has one key more, :QUERY (see %QUERY-DECLARATION?).")
+
+(defun %query-declaration? (value)
+  "True when VALUE is a proper list of distinct strings, each a snake_case name
+by SNAKE-CASE-NAME?: the query names an operation takes (ADR 0003, \"Query
+parameter names and values\")."
+  (and (%proper-list? value)
+       (every #'snake-case-name? value)
+       (let ((seen (make-hash-table :test 'equal)))
+         (every (lambda (name)
+                  (unless (gethash name seen)
+                    (setf (gethash name seen) t)))
+                value))))
 
 (defun %request-declaration (value method position)
-  "Four values, the authentication, the validator, the body and the
-idempotency key of the :REQUEST declaration VALUE of the operation of METHOD
-at POSITION. Signals MANIFEST-INVALID :BAD-REQUEST-DECLARATION at POSITION
+  "Five values, the authentication, the validator, the body, the
+idempotency key and the query names of the :REQUEST declaration VALUE of the
+operation of METHOD at POSITION. Signals MANIFEST-INVALID :BAD-REQUEST-DECLARATION at POSITION
 for any fault of VALUE."
   (flet ((refuse ()
            (error 'manifest-invalid :reason :bad-request-declaration :position position)))
@@ -98,7 +112,8 @@ for any fault of VALUE."
     (let ((pairs (labels ((walk (rest pairs)
                             (cond ((null rest) (nreverse pairs))
                                   ((null (cdr rest)) (refuse))
-                                  ((assoc (car rest) +request-keys+ :test #'eq)
+                                  ((or (eq (car rest) :query)
+                                       (assoc (car rest) +request-keys+ :test #'eq))
                                    (when (assoc (car rest) pairs :test #'eq)
                                      (refuse))
                                    (walk (cddr rest) (acons (car rest) (cadr rest) pairs)))
@@ -113,7 +128,10 @@ for any fault of VALUE."
         (let ((authentication (value-of :authentication))
               (validator (value-of :validator))
               (body (value-of :body))
-              (key (value-of :idempotency-key)))
+              (key (value-of :idempotency-key))
+              (query (cdr (assoc :query pairs :test #'eq))))
+          (unless (%query-declaration? query)
+            (refuse))
           ;; the body fits the method (a PATCH has the merge-patch body, declared or
           ;; not: ADR 0003, "Merge Patch"); an unauthenticated operation takes no
           ;; idempotency key (ADR 0003)
@@ -122,7 +140,7 @@ for any fault of VALUE."
                     (and (eq body :merge-patch) (not (eq method :patch)))
                     (and (eq authentication :none) (eq key :accepted)))
             (refuse))
-          (values authentication validator body key))))))
+          (values authentication validator body key (mapcar #'copy-seq query)))))))
 
 (defun %ascii-lower? (char)
   (char<= #\a char #\z))
@@ -184,14 +202,14 @@ POSITION is its index."
                   (let ((factory (value :handler-factory)))
                     (unless (functionp factory)
                       (%refuse-operation! :bad-handler-factory position))
-                    (multiple-value-bind (authentication validator body key)
+                    (multiple-value-bind (authentication validator body key query)
                         (%request-declaration (if (assoc :request pairs :test #'eq)
                                                   (value :request)
                                                   '())
                                               method position)
                       (%make-operation method template (copy-seq id) kind policy
                                        (copy-seq contract) factory
-                                       authentication validator body key))))))))))))
+                                       authentication validator body key query))))))))))))
 
 (defun read-route-manifest (data)
   "The ROUTE-MANIFEST that DATA describes. DATA is plain data that a provider
@@ -233,6 +251,12 @@ in any order, and one optional eighth, :REQUEST:
                                        request needs an If-Match
                       :BODY            :NONE, :JSON or :MERGE-PATCH
                       :IDEMPOTENCY-KEY :NONE or :ACCEPTED
+                      :QUERY           a proper list of distinct snake_case
+                                       names (SNAKE-CASE-NAME?): the query
+                                       parameters the operation takes. None by
+                                       default. RUN-REQUEST-STAGES refuses any
+                                       other name; limit and cursor are
+                                       declared like any other.
                     A :GET or :HEAD operation has body :NONE. A :PATCH
                     operation has body :MERGE-PATCH (ADR 0003, \"Merge
                     Patch\"), so it must say so: it is refused when
@@ -260,8 +284,9 @@ the zero-based index of the operation for a fault inside an operation:
   :BAD-OPERATION-ID  :BAD-KIND  :BAD-POLICY  :BAD-CONTRACT
   :BAD-HANDLER-FACTORY  the value under that key is not as described.
   :BAD-REQUEST-DECLARATION  the value of :REQUEST is not a proper list of an
-                        even number of items; has a key outside the four
-                        above, or one twice; has a value outside its set; a
+                        even number of items; has a key outside the five
+                        above, or one twice; has a value outside its set, or
+                        a :QUERY that is not as described; a
                         body that does not fit the method (above); or an
                         idempotency key on an unauthenticated operation.
 
@@ -350,6 +375,13 @@ Signals a TYPE-ERROR for anything but an OPERATION."
 Signals a TYPE-ERROR for anything but an OPERATION."
   (check-type operation operation)
   (%operation-%body operation))
+
+(defun operation-query (operation)
+  "The query names OPERATION takes: a fresh list of fresh strings, in the order
+declared; the empty list by default. Signals a TYPE-ERROR for anything but an
+OPERATION."
+  (check-type operation operation)
+  (mapcar #'copy-seq (%operation-%query operation)))
 
 (defun operation-idempotency-key (operation)
   "Whether OPERATION takes an idempotency key: :NONE (the default) or

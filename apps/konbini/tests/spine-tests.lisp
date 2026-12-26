@@ -813,3 +813,17 @@ ordinary 404, and ADR 0009: it rejects its owned configuration."
            (is eq nil (dp-header response :www-authenticate)))
          (is = 401 (first (spine-post-private application)))
          (stop-application! application))))))
+
+(define-test spine-a-cancelled-hold-is-the-503-problem-service-unavailable
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "store.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application path '("spine-echo.test.hold-ms" . "5000"))))
+         (is eq :running (start-application! application))
+         (setf (konbini.app::application-runtime-requests-cancelled? application) t)
+         (let ((response (handle-request! application :get "/api/v1/spine-echo/hold"
+                                          :peer-address "127.0.0.1")))
+           (is equal '(503 "service_unavailable") (dp-summary response))
+           (is equal "application/problem+json" (dp-header response :content-type)))
+         (stop-application! application))))))

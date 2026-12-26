@@ -169,6 +169,12 @@ the mount /api/v1/mount-test."
   "The response of the route of ECHO at PATH to a request."
   (funcall (route-handler echo path) (echo-request path cancelled?)))
 
+(defun refused-code (answer)
+  "The code of ANSWER when it is a refusal, else ANSWER."
+  (if (konbini.lib.http:refusal? answer)
+      (konbini.lib.http:refusal-code answer)
+      answer))
+
 (defun call-route-on-a-thread (echo path &optional (cancelled? (constantly nil)))
   "A thread that calls the route; JOIN-THREAD returns (RESPONSE MILLISECONDS)."
   (sb-thread:make-thread
@@ -261,7 +267,7 @@ did not end is terminated, so that a broken echo leaves no thread behind."
          (leaving (call-route-on-a-thread echo "/hold" (lambda () cancelled?))))
     (true (wait-for (lambda () (= 2 (spine-echo-held-count echo)))))
     (setf cancelled? t)
-    (is = 503 (first (first (join-within leaving))))
+    (is equal "service_unavailable" (refused-code (first (join-within leaving))))
     (is = 1 (spine-echo-held-count echo))
     (release-held-requests! echo)
     (is = 200 (first (first (join-within staying))))
@@ -301,20 +307,20 @@ did not end is terminated, so that a broken echo leaves no thread behind."
     (release-held-requests! echo)
     (join-within thread)))
 
-(define-test echo-a-hold-that-heeds-cancel-returns-503-when-cancelled
+(define-test echo-a-hold-that-heeds-cancel-is-refused-when-cancelled
   (let* ((cancelled? nil) (echo (hold-echo :heeds-cancel :true))
          (thread (call-route-on-a-thread echo "/hold" (lambda () cancelled?))))
     (true (wait-for (lambda () (= 1 (spine-echo-held-count echo)))))
     (sleep 0.05)
     (true (sb-thread:thread-alive-p thread))
     (setf cancelled? t)
-    (is equal '(503 (:content-type "text/plain") "cancelled") (first (join-within thread)))
+    (is equal "service_unavailable" (refused-code (first (join-within thread))))
     (is = 0 (spine-echo-held-count echo))))
 
 (define-test echo-heeds-cancel-is-the-default-when-the-key-is-absent
   (let* ((echo (echo-named))
          (result (join-within (call-route-on-a-thread echo "/hold" (constantly t)) 1)))
-    (is = 503 (first (first result)))))
+    (is equal "service_unavailable" (refused-code (first result)))))
 
 (define-test echo-a-hold-that-does-not-heed-cancel-returns-only-on-release
   (let* ((echo (hold-echo :heeds-cancel :false))
@@ -387,7 +393,8 @@ did not end is terminated, so that a broken echo leaves no thread behind."
              (make-spine-echo :name "spine-echo" :process-generation "g" :configuration slice))))
     ;; Defaults: no time limit, cancel heeded.
     (let ((echo (echo-from)))
-      (is = 503 (first (call-route-bounded echo "/hold" (constantly t)))))
+      (is equal "service_unavailable"
+          (refused-code (call-route-bounded echo "/hold" (constantly t)))))
     (let ((echo (echo-from '("KONBINI_SPINE_ECHO_TEST_HOLD_MS" . "120")
                            '("KONBINI_SPINE_ECHO_TEST_HOLD_HEEDS_CANCEL" . "false"))))
       (is = 200 (first (call-route-bounded echo "/hold" (constantly t)))))

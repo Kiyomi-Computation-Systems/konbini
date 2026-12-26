@@ -2688,6 +2688,7 @@ FIND-ROUTE answered."
                      (fk-manifest-of
                       (fk-operation "beta" "/items/{item_id}/parts/{part_id}"
                                     :operation-id "beta.part"
+                                    :request '(:authentication :none :query ("q"))
                                     :handler-factory
                                     (lambda (service context)
                                       (declare (ignore service context))

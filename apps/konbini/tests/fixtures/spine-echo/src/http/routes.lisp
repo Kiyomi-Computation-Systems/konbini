@@ -71,12 +71,13 @@ let it go, and answer \"collected\" with a line feed."
   "The handler of /hold for ECHO: the request is held in ECHO (HOLD-REQUEST!)
 until RELEASE-HELD-REQUESTS! (200, \"held\"), the end of the echo's
 test.hold-ms (200, \"held\"), or, when test.hold-heeds-cancel is true, the
-request's :CANCELLED? function answering true (503, \"cancelled\")."
+request's :CANCELLED? function answering true (a refusal
+\"service_unavailable\", which the application answers as its 503 Problem)."
   (lambda (context request input)
     (declare (ignore context input))
     (ecase (hold-request! echo (getf request :cancelled?))
       ((:released :timed-out) (list 200 (list :content-type "text/plain") "held"))
-      (:cancelled (list 503 (list :content-type "text/plain") "cancelled")))))
+      (:cancelled (make-refusal "service_unavailable")))))
 
 (defun %operation (id template handler-for)
   "The data of one unauthenticated, non-JSON GET operation of spine-echo: its
@@ -146,7 +147,7 @@ context of the application, and answers the operation's stages. A handler
 takes the request context, the request, the property list the application
 makes (:METHOD :PATH :PATH-PARAMETERS :QUERY :HEADERS :REQUEST-ID
 :PEER-ADDRESS :CANCELLED?), and the input, and returns (STATUS HEADERS
-BODY)."
+BODY), or for /hold, cancelled, a refusal."
   (list :operations
         (list (%operation "ping" "/ping" (constantly #'%ping))
               (%operation "hold" "/hold" #'%hold)

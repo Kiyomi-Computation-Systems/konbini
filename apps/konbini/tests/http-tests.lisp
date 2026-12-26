@@ -92,8 +92,11 @@ name, with no extra header) and BODY."
   (dolist (maker (list #'live-response (lambda () (readiness-response :ready))
                        (lambda () (readiness-response :degraded))
                        (lambda () (readiness-response :not-ready))))
-    (let ((first (funcall maker)))
-      (true (response? first))
+    ;; response? is what a handler may answer: a 503 of the application's own
+    ;; is not one
+    (let* ((first (funcall maker))
+           (status (first first)))
+      (is eq (< status 400) (response? first))
       (is equal first (funcall maker))
       (false (eq first (funcall maker)))
       (false (eq (second first) (second (funcall maker))))
@@ -102,7 +105,7 @@ name, with no extra header) and BODY."
             (third first) "changed")
       (setf (second first) (list :x "y"))
       (is equal (funcall maker) (funcall maker))
-      (true (response? (funcall maker)))
+      (is eq (< status 400) (response? (funcall maker)))
       (is = 3 (length (funcall maker)))
       (true (/= 999 (first (funcall maker)))))))
 
@@ -117,9 +120,9 @@ name, with no extra header) and BODY."
 
 (define-test http-response-accepts-what-a-handler-may-return
   (true (response? (list 200 '() "")))
-  (true (response? (list 599 '() "body")))
-  (true (response? (list 404 (list :content-type "text/plain") "x")))
-  (true (response? (list 201 (list :content-type "a" :x-y "b" :allow "") "{}")))
+  (true (response? (list 399 '() "body")))
+  (true (response? (list 302 (list :content-type "text/plain") "x")))
+  (true (response? (list 201 (list :content-type "a" :x-y "b" :allow "GET") "{}")))
   (true (response? (list 200 '() (make-string 3 :initial-element #\a)))))
 
 (define-test http-response-rejects-what-is-not-a-list-of-three
@@ -135,14 +138,14 @@ name, with no extra header) and BODY."
     (false (response? circular))))
 
 (define-test http-response-rejects-a-status-out-of-range-or-not-an-integer
-  (dolist (status (list 199 100 0 -1 600 999 200.0 "200" nil :ok 201/1000 5/2))
+  (dolist (status (list 199 100 0 -1 400 404 500 599 600 999 200.0 "200" nil :ok 201/1000 5/2))
     (false (response? (list status '() "")) "~S" status)))
 
 (define-test http-response-takes-the-status-limits
   (true (response? (list 200 '() "")))
-  (true (response? (list 599 '() "")))
+  (true (response? (list 399 '() "")))
   (false (response? (list 199 '() "")))
-  (false (response? (list 600 '() ""))))
+  (false (response? (list 400 '() ""))))
 
 (define-test http-response-rejects-a-bad-header-plist
   (dolist (bad (list '(:a) '(:a "x" :b) '(:a "x" "y") (list "a" "x") (list 'a "x")
@@ -150,6 +153,21 @@ name, with no extra header) and BODY."
                      (list :a "x" :b 2) (list :a (list "x")) 5 "plist" :keyword
                      (list* :a "x" "dotted") (list :a "x" nil "y")))
     (false (response? (list 200 bad "")) "~S" bad)))
+
+(define-test http-response-rejects-a-header-name-with-a-lowercase-letter
+  (dolist (headers (list (list :|Cache-Control| "public") (list :|cache-control| "public")
+                         (list :|Content-Type| "a") (list :|CONTENT-LENGTh| "0")
+                         (list :x-a "1" :|X-b| "2")))
+    (false (response? (list 200 headers "")) "~S" headers)))
+
+(define-test http-response-rejects-a-header-name-given-twice
+  (dolist (headers '((:x-a "1" :x-a "2") (:x-a "1" :x-a "1")
+                     (:cache-control "a" :etag "b" :cache-control "c")))
+    (false (response? (list 200 headers "")) "~S" headers)))
+
+(define-test http-response-rejects-an-empty-header-value
+  (dolist (headers '((:allow "") (:cache-control "") (:x-a "1" :x-b "")))
+    (false (response? (list 200 headers "")) "~S" headers)))
 
 ;;; The body, by the operation's kind
 

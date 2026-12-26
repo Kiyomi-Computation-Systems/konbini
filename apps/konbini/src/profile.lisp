@@ -165,12 +165,19 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   and at step 6 it calls each operation's handler factory once, in
   construction order, as (funcall FACTORY SERVICE CONTEXT), where SERVICE is
   the value the constructor returned and CONTEXT is a property list that can
-  grow, now (:URL-BUILDER FUNCTION): FUNCTION takes a path below the
-  capability's mount, a string that begins with \"/\", and answers the absolute
-  path with the mount in front. A factory answers an OPERATION-STAGES
+  grow, now:
+    :URL-BUILDER  a function of a path below the capability's mount, a string
+                  that begins with \"/\", that answers the absolute path with
+                  the mount in front;
+    :CURSOR-KEY   the KONBINI.LIB.HTTP:CURSOR-KEY of this start;
+    :WALL-CLOCK   a function of no arguments returning Unix milliseconds, for
+                  the issue time and the expiry of a cursor.
+  A factory answers an OPERATION-STAGES
   (KONBINI.LIB.HTTP:MAKE-OPERATION-STAGES) whose handler is called as
   (funcall HANDLER CONTEXT REQUEST INPUT) and answers a response as plain
-  data: for now (STATUS HEADERS BODY). A factory that signals an ERROR, or
+  data, (STATUS HEADERS BODY) with a status from 200 to 399, or a refusal
+  (KONBINI.LIB.HTTP:MAKE-REFUSAL or OUTCOME-REFUSAL), which the application
+  answers as a Problem. A factory that signals an ERROR, or
   answers no operation stages, fails the start with \"routes_invalid\" against
   the service. The capabilities of a disabled service are not mounted, and
   their factories are never called.

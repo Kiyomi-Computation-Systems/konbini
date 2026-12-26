@@ -980,3 +980,41 @@ with its pairs rotated and perhaps reversed, with fresh strings."
       (manifest-refusal (manifest-data (manifest-op-without :kind :request '()))))
   (is equal '(:unknown-key 0)
       (manifest-refusal (manifest-data (append (manifest-op :request '()) '(:extra 1))))))
+
+;;; The query names of an operation (WP15a)
+
+(defun manifest-query (&rest request)
+  "The query names of the operation whose :REQUEST declaration is REQUEST."
+  (operation-query (manifest-request-operation :method :post :request request)))
+
+(define-test the-query-names-of-a-request-are-read-and-none-by-default
+  (is equal '() (manifest-query))
+  (is equal '() (manifest-query :query '()))
+  (is equal '("limit" "cursor" "page_2")
+      (manifest-query :query (list "limit" "cursor" "page_2")))
+  (is equal '("tag") (manifest-query :body :json :query (list "tag")))
+  (is equal '("dry_run")
+      (operation-query (manifest-request-operation
+                        :method :patch
+                        :request '(:body :merge-patch :query ("dry_run"))))))
+
+(define-test the-query-names-are-copied-from-the-data
+  (let* ((name (copy-seq "limit"))
+         (names (list name "cursor"))
+         (operation (manifest-request-operation :method :get :request (list :query names))))
+    (setf (char name 0) #\x
+          (second names) "other")
+    (let ((read (operation-query operation)))
+      (is equal '("limit" "cursor") read)
+      (setf (char (first read) 0) #\z
+            (second read) "other"))
+    (is equal '("limit" "cursor") (operation-query operation))))
+
+(define-test a-fault-of-the-query-declaration-is-bad-request-declaration
+  (dolist (query (list "limit" :limit 5 (vector "limit") (cons "limit" "cursor")
+                       (manifest-circular '("limit")) '(:limit) '(5) '(nil) '("") '("Limit")
+                       '("page-size") '("a b") '("limit" "limit") '("a" "b" "a")))
+    (is equal '(:bad-request-declaration 0)
+        (manifest-op-refusal :method :post :request (list :query query))))
+  (is equal '(:bad-request-declaration 0)
+      (manifest-op-refusal :method :post :request '(:query ("a") :query ("b")))))

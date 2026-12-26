@@ -19,7 +19,8 @@
 ;;;;   2  :fence-entry      the service's deletion fence, entry check
 ;;;;   3  :rate-limit       the application's rate limit
 ;;;;   4  :validator        428, from the headers alone
-;;;;   5  :body             the body read under the limit, parsed, and the
+;;;;   5  :body             the body read under the limit, parsed, the declared
+;;;;                        query names and the patch object checked, and the
 ;;;;                        service's validation
 ;;;;   6  :idempotency      the service's idempotency gate
 ;;;;      then the service's handler
@@ -109,8 +110,9 @@ report of a TYPE-ERROR prints the offending argument: never show or log it."
                         (%code %issues %retry-after %allow %stage))
                     (:copier nil)
                     (:predicate refusal?))
-  "Why a stage refused a request. Immutable. Made by MAKE-REFUSAL and
-OUTCOME-REFUSAL, and by RUN-REQUEST-STAGES for the refusals it makes itself."
+  "Why a request was refused, by a stage or by a handler. Immutable. Made by
+MAKE-REFUSAL and OUTCOME-REFUSAL, and by RUN-REQUEST-STAGES for the refusals it
+makes itself. A handler's refusal is the RESULT of :HANDLED, with no stage."
   (%code "" :type string :read-only t)
   (%issues '() :type list :read-only t)
   (%retry-after nil :read-only t)
@@ -472,6 +474,36 @@ RUN-REQUEST-STAGES."
   (%make-refusal (copy-seq (refusal-%code refusal)) (copy-list (refusal-%issues refusal))
                  (refusal-%retry-after refusal) (copy-list (refusal-%allow refusal)) stage))
 
+;;; The request's own parts of stage 5
+
+(defconstant +unknown-parameter-issue-limit+ 16
+  "The most issues for unknown query names that stage 5 reports, so that a
+request of many names is not answered with a Problem of their size. No record
+sets the number.")
+
+(defun %request-query (request)
+  "The :QUERY of REQUEST, the application's value for a request: its (NAME .
+VALUE) strings when REQUEST is a property list; else none, since any other
+object holds no query."
+  (and (%proper-list? request)
+       (evenp (length request))
+       (getf request :query)))
+
+(defun %query-issues (request operation)
+  "The issues of UNKNOWN-PARAMETER-ISSUES for the query of REQUEST and the names
+OPERATION declares: the first +UNKNOWN-PARAMETER-ISSUE-LIMIT+ of them."
+  (let ((issues (unknown-parameter-issues (%request-query request)
+                                          (operation-query operation))))
+    (subseq issues 0 (min +unknown-parameter-issue-limit+ (length issues)))))
+
+(defun %patch-issues (body parsed)
+  "The validation issues of PARSED, the parsed body of an operation that
+declares the body BODY: one when BODY is :MERGE-PATCH and PARSED is no JSON
+object (ADR 0003, \"Merge Patch\": the patch is an object)."
+  (if (and (eq body :merge-patch) (not (json-object? parsed)))
+      (list (make-validation-issue :body "not_an_object" "The patch must be a JSON object."))
+      '()))
+
 ;;; The stages
 
 (defun run-request-stages (application-stages head answer
@@ -492,8 +524,9 @@ body read.
 APPLICATION-STAGES is an APPLICATION-STAGES and HEAD a REQUEST-HEAD. ANSWER
 is the first value of FIND-ROUTE. For :FOUND, ROUTE is the ROUTE, REQUEST the
 application's own value for this request (it holds the path parameters, the
-query and the headers; any object, NIL included, and the library never looks
-inside it and never prints it) and OPERATION-STAGES the OPERATION-STAGES of
+query and the headers; any object, NIL included. The library reads one thing
+of it, the :QUERY of a property list, (NAME . VALUE) strings, and never prints
+it) and OPERATION-STAGES the OPERATION-STAGES of
 its operation. REQUEST is handed as it is to the functions of the service
 that take it: FENCE-ENTRY, VALIDATE, IDEMPOTENCY-GATE and HANDLER. For
 :METHOD-NOT-ALLOWED, ALLOW is the list of methods: a non-empty proper list of
@@ -563,8 +596,13 @@ The stages, each skipped when the operation does not have it:
   :body            for an operation that declares a body: READ-BODY-WITHIN
                    under MAX-BODY-BYTES, payload_too_large when it passes
                    the limit; then PARSE-JSON, malformed_request when it
-                   refuses the octets; then VALIDATE. For one that declares
-                   none, VALIDATE alone, with a body of NIL.
+                   refuses the octets. Then, for every operation,
+                   validation_error with an issue for each query name the
+                   operation does not declare (OPERATION-QUERY,
+                   UNKNOWN-PARAMETER-ISSUES), for the first 16 such names at
+                   most, and, for a :MERGE-PATCH body
+                   that is no object, an issue of the body. Then VALIDATE,
+                   with a body of NIL for an operation that declares none.
   :idempotency     IDEMPOTENCY-GATE, when the operation declares an
                    idempotency key and has one.
 
@@ -607,9 +645,9 @@ the handler signals is not handled here."
                                 (return-from run (values :replayed value))
                                 (violated)))
                    (t (violated))))))
-           (refuse (stage code &key allow)
+           (refuse (stage code &key allow issues)
              (return-from run
-               (values :refused (%make-refusal code '() nil allow stage)))))
+               (values :refused (%make-refusal code issues nil allow stage)))))
       (run-stage :admission (application-stages-%admit application-stages))
       (run-stage :transport (application-stages-%transport application-stages))
       (ecase answer
@@ -655,10 +693,13 @@ the handler signals is not handled here."
                                   (unless parsed?
                                     (refuse :body "malformed_request"))
                                   value))))
-                 (input (if (operation-stages-%validate operation-stages)
-                            (run-stage :body (operation-stages-%validate operation-stages)
-                                       context request parsed)
-                            parsed)))
+                 (issues (append (%query-issues request operation)
+                                 (%patch-issues body parsed)))
+                 (input (cond (issues (refuse :body "validation_error" :issues issues))
+                              ((operation-stages-%validate operation-stages)
+                               (run-stage :body (operation-stages-%validate operation-stages)
+                                          context request parsed))
+                              (t parsed))))
             (when (and (eq :accepted (operation-idempotency-key operation))
                        (operation-stages-%idempotency-gate operation-stages))
               (run-stage :idempotency (operation-stages-%idempotency-gate operation-stages)

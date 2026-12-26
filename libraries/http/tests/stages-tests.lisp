@@ -44,7 +44,7 @@ is made with the internal constructor of the operation."
                          (operation-id read) (operation-kind read) (operation-policy read)
                          (operation-contract read) (operation-handler-factory read)
                          (operation-authentication read) (operation-validator read)
-                         (operation-body read) :accepted)
+                         (operation-body read) :accepted (operation-query read))
                         read)))
     (konbini.lib.http::%make-route method (concatenate 'string "/api/v1/archives" template)
                                    :archives operation)))
@@ -657,8 +657,9 @@ EARLIER and no call of LATER's function; and that each refuses alone."
     (false (stages-called? result :idempotency))))
 
 (define-test stages-the-service-sees-the-parsed-body-and-the-request
-  (let* ((request (list :query "a=1" :if-match "\"v1\""))
-         (result (stages-run :request-value request
+  (let* ((request (list :query (list (cons "a" "1")) :if-match "\"v1\""))
+         (result (stages-run :request (append *stages-full-request* '(:query ("a")))
+                             :request-value request
                              :chunks (list (stages-octets "{\"a\":") (stages-octets "1}")))))
     (is eq :handled (stages-result-outcome result))
     (destructuring-bind (context given body) (stages-args result :validate)
@@ -675,7 +676,8 @@ EARLIER and no call of LATER's function; and that each refuses alone."
       (is eq :context context) (is eq request given))))
 
 (define-test stages-the-request-is-passed-on-whatever-it-is
-  (dolist (request (list nil :a-keyword "text" 5 (list 1 2) (make-hash-table)))
+  (dolist (request (list nil :a-keyword "text" 5 (list 1 2) (cons 1 2)
+                         (list* :a 1 :tail) (make-hash-table)))
     (let ((result (stages-run :request-value request)))
       (is eq :handled (stages-result-outcome result))
       (is eq request (second (stages-args result :fence-entry)))
@@ -1293,3 +1295,132 @@ nothing refused."
     (is string= "A function of stage transport answered outside the stage protocol."
         (princ-to-string condition))
     (is eq :transport (stage-protocol-violated-stage condition))))
+
+;;; Stage 5: the declared query names and the patch object (WP15a)
+
+(defun stages-query-run (names declared &rest keys &key (method :get) body &allow-other-keys)
+  "A run of an operation of METHOD with BODY that declares the query names
+DECLARED, for a request whose query has NAMES, in order."
+  (apply #'stages-run
+         :method method
+         :request (append (list :query declared) (and body (list :body body)))
+         :request-value (list :query (mapcar (lambda (name) (cons name "1")) names))
+         :read-chunk? (and body t)
+         (alexandria:remove-from-plist keys :method :body)))
+
+(defun stages-issues (result)
+  "(LOCATION CODE PARAMETER POINTER) of each issue of the refusal of RESULT."
+  (mapcar (lambda (issue)
+            (list (issue-location issue) (issue-code issue) (issue-parameter issue)
+                  (issue-pointer issue)))
+          (refusal-issues (stages-result-value result))))
+
+(define-test stages-a-query-name-that-is-not-declared-is-refused-in-stage-body
+  (let ((result (stages-query-run '("zz" "limit" "aa" "zz") '("limit" "tag"))))
+    (is string= "validation_error" (stages-code result))
+    (is eq :body (stages-refusal-stage result))
+    (is equal '((:query "unknown_parameter" "zz" nil) (:query "unknown_parameter" "aa" nil))
+        (stages-issues result))
+    (false (stages-called? result :validate))
+    (false (stages-called? result :idempotency))
+    (false (stages-called? result :handler))))
+
+(define-test stages-declared-query-names-pass-repeated-or-not
+  (dolist (names '(() ("limit") ("tag" "tag" "limit")))
+    (let ((result (stages-query-run names '("limit" "tag"))))
+      (is eq :handled (stages-result-outcome result) "~S" names))))
+
+(define-test stages-an-operation-that-declares-no-query-takes-none
+  (dolist (keys '(() (:validate? nil)))
+    (let ((result (apply #'stages-query-run '("limit") '() keys)))
+      (is string= "validation_error" (stages-code result))
+      (false (stages-called? result :handler))))
+  (let ((result (stages-run :method :get :request '() :read-chunk? nil
+                            :request-value (list :query (list (cons "a" "1"))))))
+    (is string= "validation_error" (stages-code result))))
+
+(define-test stages-the-query-is-checked-for-an-anonymous-operation
+  (let ((result (stages-run :method :get :request '(:authentication :none) :read-chunk? nil
+                            :request-value (list :query (list (cons "a" "1"))))))
+    (is string= "validation_error" (stages-code result))))
+
+(define-test stages-a-bad-body-is-400-before-an-unknown-query-name
+  (let ((result (stages-query-run '("zz") '() :method :post :body :json
+                                              :chunks (list (stages-octets "{")))))
+    (is string= "malformed_request" (stages-code result)))
+  (let ((result (stages-query-run '("zz") '() :method :post :body :json)))
+    (is string= "validation_error" (stages-code result))))
+
+(define-test stages-the-validator-is-required-before-the-query-is-looked-at
+  (let ((result (stages-run :method :delete :request '(:validator :required) :read-chunk? nil
+                            :head (stages-head :if-match nil)
+                            :request-value (list :query (list (cons "a" "1"))))))
+    (is string= "precondition_required" (stages-code result))))
+
+(defun stages-patch-run (text &rest keys)
+  (apply #'stages-run :method :patch :request '(:body :merge-patch)
+         :head (stages-head :content-type "application/merge-patch+json")
+         :chunks (list (stages-octets text))
+         keys))
+
+(define-test stages-a-patch-that-is-not-an-object-is-refused
+  (dolist (text '("[]" "[{}]" "1" "null" "true" "false" "\"{}\""))
+    (dolist (validate? '(t nil))
+      (let ((result (stages-patch-run text :validate? validate?)))
+        (is string= "validation_error" (stages-code result) "~A" text)
+        (is eq :body (stages-refusal-stage result))
+        (is equal '((:body "not_an_object" nil nil)) (stages-issues result))
+        (false (stages-called? result :validate))
+        (false (stages-called? result :handler))))))
+
+(define-test stages-a-patch-object-passes-and-a-bad-one-is-malformed
+  (dolist (text '("{}" "{\"a\":[1]}"))
+    (is eq :handled (stages-result-outcome (stages-patch-run text))))
+  (is string= "malformed_request" (stages-code (stages-patch-run "["))))
+
+(define-test stages-a-json-body-need-not-be-an-object
+  (dolist (text '("[]" "1" "null"))
+    (let ((result (stages-run :method :post :request '(:body :json)
+                              :chunks (list (stages-octets text)))))
+      (is eq :handled (stages-result-outcome result) "~A" text))))
+
+(define-test stages-the-patch-issue-comes-with-the-unknown-query-names
+  (let ((result (stages-patch-run "1" :request-value (list :query (list (cons "zz" "1"))))))
+    (is string= "validation_error" (stages-code result))
+    (is equal '((:query "unknown_parameter" "zz" nil) (:body "not_an_object" nil nil))
+        (stages-issues result))))
+
+(defun stages-names-of (count)
+  "COUNT distinct query names, in order."
+  (mapcar (lambda (index) (format nil "n~D" index)) (alexandria:iota count)))
+
+(define-test stages-at-most-sixteen-unknown-names-are-reported
+  (dolist (row '((16 16) (17 16) (2500 16)))
+    (destructuring-bind (given reported) row
+      (let ((result (stages-query-run (stages-names-of given) '())))
+        (is string= "validation_error" (stages-code result))
+        (is equal (stages-names-of reported)
+            (mapcar #'third (stages-issues result))
+            "~D" given)))))
+
+(define-test stages-the-patch-issue-is-reported-beyond-the-sixteen
+  (let ((result (stages-patch-run
+                 "1" :request-value (list :query (mapcar (lambda (name) (cons name "1"))
+                                                         (stages-names-of 17))))))
+    (is = 17 (length (stages-issues result)))
+    (is equal '(:body "not_an_object" nil nil) (first (last (stages-issues result))))))
+
+(define-test stages-query-names-are-compared-with-case
+  (let ((result (stages-query-run '("LIMIT") '("limit"))))
+    (is string= "validation_error" (stages-code result))))
+
+(define-test stages-the-query-is-checked-whatever-else-the-operation-declares
+  (let ((query (list :query (list (cons "a" "1")))))
+    (dolist (keys (list (list :method :get :request '() :kind :administration :read-chunk? nil)
+                        (list :method :post :request '(:body :json :idempotency-key :accepted))
+                        (list :method :delete :request '(:validator :required) :read-chunk? nil)
+                        (list :method :patch :request '(:body :merge-patch)
+                              :head (stages-head :content-type "application/merge-patch+json"))))
+      (let ((result (apply #'stages-run :request-value query keys)))
+        (is string= "validation_error" (stages-code result) "~S" (getf keys :request))
+        (false (stages-called? result :handler))))))
