@@ -45,6 +45,10 @@ value and its caller decides whether an object was required.")
    #:write-json
    #:json-unwritable
    #:json-unwritable-reason
+   ;; merge patch and equality
+   #:merge-patch
+   #:merge-patch-changes?
+   #:json-equal?
    ;; names
    #:snake-case-name?
    ;; timestamps

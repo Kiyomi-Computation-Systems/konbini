@@ -99,6 +99,8 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   (on-event nil :read-only t)
   ;; Stage 1's function (see authentication.lisp).
   (authenticator nil :read-only t)
+  ;; Set at startup step 1: the CURSOR-KEY of this start. A secret.
+  (cursor-key nil)
   ;; Woken, with RECORD-MUTEX, whenever the shutdown request is set.
   (stop-queue (sb-thread:make-waitqueue :name "application stop request") :read-only t)
   ;; Set at startup step 6 from the transport keys of ADR 0014: the trusted
@@ -175,7 +177,8 @@ is read, opened, locked or constructed, and no random octet is drawn.
 - CLOCK: a function of no arguments returning monotonic milliseconds. Every
   deadline of this application is read against it.
 - RANDOM-OCTETS: as MAKE-PROCESS-GENERATION takes it; the default is
-  KONBINI.LIB.RANDOM:RANDOM-OCTETS.
+  KONBINI.LIB.RANDOM:RANDOM-OCTETS. Each start draws the process generation
+  (16 octets) and then the cursor key (32).
 - LOCK-FUNCTION: a function of one argument, a database path, that takes the
   database lock without waiting and returns it, or signals
   KONBINI.LIB.SQLITE:DATABASE-LOCK-HELD or another ERROR; the default is
@@ -219,7 +222,8 @@ is read, opened, locked or constructed, and no random octet is drawn.
   B is :TRUE or :FALSE.
 
 - WALL-CLOCK: a function of no arguments returning Unix milliseconds, which
-  request identifiers carry. CLOCK is monotonic and cannot serve.
+  request identifiers carry and the handler factories are given. CLOCK is
+  monotonic and cannot serve.
 - PROBLEMS: the problem catalog as plain data (APPLICATION-PROBLEMS), read at
   startup step 2.
 - AUTHENTICATOR: the function of stage 1 (see authentication.lisp). The

@@ -5,11 +5,13 @@ grammar of provider routes, the route manifest read from plain data, and the
 composed, immutable route table with its lookup; and Problem Details
 (\"Error representation\"): the catalog check, the Problem value and the
 shared outcome names of ADR 0018; and the request stages before the
-transaction. It opens no socket and keeps no state; it reads a request body
+transaction; and what a provider uses on the wire: the cursor codec (HMAC by
+Ironclad), limit and cursor, the collection envelope, entity tags, 304, 201
+and 204 (ADR 0003). It opens no socket and keeps no state; it reads a request body
 only through the function its caller gives, under a limit. Paths are matched
 by Ningle, which is never given a request's body."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "ningle" "lack-component" "konbini.lib.json"
+  :depends-on ("alexandria" "ironclad" "ningle" "lack-component" "konbini.lib.json"
                "konbini.lib.uuidv7")
   :pathname "src/"
   :serial t
@@ -19,7 +21,11 @@ by Ningle, which is never given a request's body."
                (:file "manifest")
                (:file "table")
                (:file "problems")
-               (:file "stages"))
+               (:file "stages")
+               (:file "base64url")
+               (:file "cursor")
+               (:file "pagination")
+               (:file "validators"))
   :in-order-to ((test-op (test-op "konbini.lib.http/tests"))))
 
 (defsystem "konbini.lib.http/conformance"
@@ -51,6 +57,9 @@ nothing; a service's /tests system runs the group."
                (:file "ningle-tests")
                (:file "problems-tests")
                (:file "stages-tests")
+               (:file "cursor-tests")
+               (:file "pagination-tests")
+               (:file "validators-tests")
                (:file "conformance-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

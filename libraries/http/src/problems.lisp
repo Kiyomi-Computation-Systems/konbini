@@ -39,12 +39,14 @@ request identifier.")
       ("payload_too_large" . 413)
       ("unsupported_media_type" . 415)
       ("validation_error" . 422)
+      ("invalid_cursor" . 422)
       ("precondition_required" . 428)
       ("internal_error" . 500))
   :test #'equal
   :documentation "The problems this library itself answers with, each as
 \(code . status): the four shared outcomes that have a Problem (ADR 0018),
-the two refusals of FIND-ROUTE, the five refusals RUN-REQUEST-STAGES makes
+the two refusals of FIND-ROUTE, the refusal READ-PAGE-REQUEST makes
+\(invalid_cursor), the five refusals RUN-REQUEST-STAGES makes
 itself (malformed_request, not_acceptable, payload_too_large,
 unsupported_media_type and precondition_required) and the generic 500. A
 catalog that lacks one, or gives one another status, is refused. In
