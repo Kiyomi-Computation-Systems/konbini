@@ -64,10 +64,13 @@ new_case() {
 
 # serve NAME [VARIABLE=VALUE ...]: start the executable in the background
 # with the case's database and port and the variables given; its output goes
-# to $dir/NAME.out and $dir/NAME.err, and $pid is its process id.
+# to $dir/NAME.out and $dir/NAME.err, and $pid is its process id. No proxy
+# stands in front, so plain HTTP is allowed (ADR 0014) unless a VARIABLE says
+# otherwise.
 serve() {
   name=$1; shift
-  env ${env_options:-} KONBINI_SPINE_STORE_DATABASE_PATH="$db" KONBINI_APPLICATION_LISTENER_PORT="$port" "$@" \
+  env ${env_options:-} KONBINI_SPINE_STORE_DATABASE_PATH="$db" KONBINI_APPLICATION_LISTENER_PORT="$port" \
+    KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true "$@" \
     "$exe" ${exe_args:-} serve <"$tmp/stdin" >"$dir/$name.out" 2>"$dir/$name.err" &
   pid=$!
   pids="$pids $pid"

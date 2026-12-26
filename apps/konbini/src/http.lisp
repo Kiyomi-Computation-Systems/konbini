@@ -6,12 +6,12 @@
 ;;;;
 ;;;; A response is a list (STATUS HEADERS BODY): STATUS an integer, HEADERS a
 ;;;; property list of keyword names and string values as Clack takes it
-;;;; (:CONTENT-TYPE, :CACHE-CONTROL, :RETRY-AFTER, :ALLOW, :X-REQUEST-ID), BODY
+;;;; (:CONTENT-TYPE, :CACHE-CONTROL, :RETRY-AFTER, :ALLOW, :WWW-AUTHENTICATE,
+;;;; :X-REQUEST-ID), BODY
 ;;;; NIL, a string or an octet vector. Every function below returns a fresh
 ;;;; list.
 ;;;;
-;;;; An error is told by a Problem body. The one exception until WP14 is the
-;;;; admission gate's refusal. The routes are the library's
+;;;; An error is told by a Problem body. The routes are the library's
 ;;;; (KONBINI.LIB.HTTP:ROUTE-TABLE, ADR 0003), mounted by the capability mounts
 ;;;; of the profile: see mounts.lisp and dispatch.lisp.
 
@@ -68,12 +68,6 @@ path, reason or state."
     (:degraded (list 200 (%json-headers) "{\"status\":\"ready\",\"degraded\":true}"))
     (:not-ready (list 503 (%json-headers) "{\"status\":\"not_ready\"}"))))
 
-(defun unavailable-response ()
-  "The refusal of the admission gate: 503 with Retry-After \"1\" and
-Cache-Control \"no-store\", and an empty body. It is the one error without a
-Problem body, left so for WP14, which wires the gate as stage A."
-  (list 503 (list :retry-after "1" :cache-control "no-store") ""))
-
 (defun %allow-text (methods)
   "The value of an Allow header for METHODS, a list of method keywords: the names
 in uppercase, in the order given, joined by a comma and a space."
@@ -83,12 +77,14 @@ in uppercase, in the order given, joined by a comma and a space."
   "The response of PROBLEM, a KONBINI.LIB.HTTP:PROBLEM: its status, the media
 type of a Problem, Cache-Control \"no-store\", an Allow header of ALLOW, a list
 of methods, and a Retry-After of RETRY-AFTER, seconds, when given, and the
-Problem's JSON."
+Problem's JSON. A 401 carries WWW-Authenticate \"Bearer\" (RFC 9110 requires a
+challenge; ADR 0004's credentials are bearer tokens)."
   (check-type problem problem)
   (check-type allow list)
   (check-type retry-after (or null (integer 0)))
   (list (problem-status problem)
         (append (list :content-type (copy-seq +problem-media-type+) :cache-control "no-store")
+                (and (= 401 (problem-status problem)) (list :www-authenticate "Bearer"))
                 (and allow (list :allow (%allow-text allow)))
                 (and retry-after (list :retry-after (format nil "~D" retry-after))))
         (write-json (problem-json problem))))

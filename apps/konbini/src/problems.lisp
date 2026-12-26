@@ -41,8 +41,9 @@ mappings of ADR 0003 and the three codes decision 11 adds."
   "The codes the application answers with itself, each with its status. The
 library checks its own (+REQUIRED-PROBLEMS+); a catalog that lacks one of
 these, or gives it another status, fails the start."
-  '(("malformed_request" . 400) ("unauthorized" . 401) ("not_found" . 404)
-    ("method_not_allowed" . 405) ("internal_error" . 500) ("service_unavailable" . 503)))
+  '(("malformed_request" . 400) ("unauthorized" . 401) ("insecure_transport" . 403)
+    ("not_found" . 404) ("method_not_allowed" . 405) ("payload_too_large" . 413)
+    ("rate_limited" . 429) ("internal_error" . 500) ("service_unavailable" . 503)))
 
 (defun %wrong-problem (catalog)
   "What is wrong with CATALOG's entries for the codes the application answers

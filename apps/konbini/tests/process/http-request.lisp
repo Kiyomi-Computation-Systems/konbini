@@ -4,7 +4,8 @@
 ;;;;   scripts/sbcl-sealed.sh --non-interactive --load THIS-FILE \
 ;;;;     --end-toplevel-options PORT PATH [TIMEOUT-SECONDS [HEADER-LINE ...]]
 ;;;;
-;;;; It sends GET PATH to 127.0.0.1:PORT, with the HEADER-LINEs given, and prints what came back, as it
+;;;; It sends GET PATH to 127.0.0.1:PORT, with the HEADER-LINEs given, or, when PATH is
+;;;; "@FILE", the octets of FILE as they are, and prints what came back, as it
 ;;;; came, until the server closed the connection or the timeout passed. The
 ;;;; exit status is 0 when a status line arrived, 3 when the connection was
 ;;;; refused and 4 when it was accepted and nothing that begins "HTTP/" came.
@@ -12,10 +13,14 @@
 (require :sb-bsd-sockets)
 
 (defun request-text (path headers)
-  (format nil "~{~A~C~C~}~C~C"
-          (mapcan (lambda (line) (list line #\Return #\Newline))
-                  (list* (format nil "GET ~A HTTP/1.1" path) "Host: localhost" headers))
-          #\Return #\Newline))
+  (if (and (plusp (length path)) (char= #\@ (char path 0)))
+      (with-open-file (in (subseq path 1) :external-format :latin-1)
+        (let ((text (make-string (file-length in))))
+          (subseq text 0 (read-sequence text in))))
+      (format nil "~{~A~C~C~}~C~C"
+              (mapcan (lambda (line) (list line #\Return #\Newline))
+                      (list* (format nil "GET ~A HTTP/1.1" path) "Host: localhost" headers))
+              #\Return #\Newline)))
 
 (defun read-reply (stream)
   "Everything STREAM gives until end of file or a timeout."

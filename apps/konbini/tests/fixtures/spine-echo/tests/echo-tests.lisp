@@ -195,24 +195,29 @@ did not end is terminated, so that a broken echo leaves no thread behind."
       (progn (sb-thread:terminate-thread thread)
              :timeout)))
 
-(define-test echo-the-manifest-declares-the-test-operations-unauthenticated
+(define-test echo-the-manifest-declares-one-operation-that-requires-authentication
   (let* ((data (spine-echo-manifest))
          (operations (getf data :operations))
          (manifest (konbini.lib.http:read-route-manifest data)))
     (is equal '("/ping" "/hold" "/exhaust" "/exhaust-heap" "/exhaust-heap-slowly"
-                "/spawn-error" "/collect")
+                "/spawn-error" "/collect" "/submit" "/private")
         (mapcar (lambda (operation) (getf operation :template)) operations))
     (is equal '("spine-echo.ping" "spine-echo.hold" "spine-echo.exhaust"
                 "spine-echo.exhaustHeap" "spine-echo.exhaustHeapSlowly"
-                "spine-echo.spawnError" "spine-echo.collect")
+                "spine-echo.spawnError" "spine-echo.collect" "spine-echo.submit"
+                "spine-echo.private")
         (mapcar (lambda (operation) (getf operation :operation-id)) operations))
     (dolist (operation operations)
-      (is eq :get (getf operation :method))
-      (is equal '(:authentication :none) (getf operation :request))
       (true (functionp (getf operation :handler-factory))))
-    (is = 7 (length (konbini.lib.http:manifest-operations manifest)))
-    (dolist (operation (konbini.lib.http:manifest-operations manifest))
-      (is eq :none (konbini.lib.http:operation-authentication operation)))))
+    (is equal '(:get :get :get :get :get :get :get :post :post)
+        (mapcar (lambda (operation) (getf operation :method)) operations))
+    ;; the two POSTs take a JSON body; /private alone asks for a principal
+    (is equal (append (make-list 7 :initial-element :none) '(:json :json))
+        (mapcar #'konbini.lib.http:operation-body
+                (konbini.lib.http:manifest-operations manifest)))
+    (is equal (append (make-list 8 :initial-element :none) '(:required))
+        (mapcar #'konbini.lib.http:operation-authentication
+                (konbini.lib.http:manifest-operations manifest)))))
 
 (define-test echo-the-manifest-is-plain-data-and-fresh-each-time
   (labels ((symbols (tree)

@@ -149,6 +149,10 @@ into the repository by `make ocicl`, and Lisp libraries come only from
   - Clack and Ningle: HTTP server interface and routing
   - Hunchentoot: the HTTP server behind Clack, built with
     `:hunchentoot-no-ssl` (the reverse proxy terminates TLS)
+  - Chunga: the stream under Hunchentoot. Use only
+    `chunked-stream-input-chunking-p` and `chunked-stream-stream`. Do not
+    read a request body through it: its chunked reader allocates the size a
+    chunk announces (FL-APP-11)
   - Ironclad: SHA-256 digests, HMAC-SHA-256 and `constant-time-equal`
     only. Do not use its random generator or its Argon2
   - CFFI: bindings to pinned native libraries (SQLite, `libargon2`)

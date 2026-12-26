@@ -200,13 +200,14 @@ that binds nothing."
   (let* ((profile (dp-profile log))
          (variables (mapcar (lambda (pair)
                               (cons (konbini.lib.config:environment-name (car pair)) (cdr pair)))
-                            pairs))
+                            (st-allowing-insecure pairs)))
          (configuration (assemble-profile-configuration profile
                                                         :reader (lambda () variables)))
          (application (apply #'make-application profile configuration
                              :listen-function (or listen-function (dp-null-listen-function))
                              (and world (list :clock (fk-clock world)
-                                              :on-event (fk-recording-on-event world))))))
+                                              :on-event (st-without-insecure-warning
+                                                         pairs (fk-recording-on-event world)))))))
     (when world
       (setf (fk-world-application world) application))
     application))
@@ -329,7 +330,7 @@ return their threads."
              (let ((response (handle-request! application :get path)))
                (is = 503 (first response) path)
                (is equal "1" (dp-header response :retry-after))
-               (is equal "" (third response))))
+               (is equal "service_unavailable" (bd-member (third response) "code"))))
            (is = calls (dp-service-calls service)))
       (dp-release! service)
       (mapc #'fk-join threads)
@@ -392,7 +393,11 @@ return their threads."
                                                            (push (copy-list request) seen)
                                                            (list 200 '() "")))))))))))
          (application (make-application
-                       profile (assemble-profile-configuration profile :reader (lambda () '()))
+                       profile (assemble-profile-configuration
+                                profile
+                                :reader (lambda ()
+                                          '(("KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE"
+                                             . "true"))))
                        :listen-function (dp-null-listen-function))))
     (is eq :running (start-application! application))
     (is = 200 (first (handle-request! application :get "/api/v1/held/ok?a=1")))

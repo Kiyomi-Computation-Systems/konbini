@@ -176,13 +176,215 @@ fifteen seconds nothing more is tried."
             (cons (string-downcase (string (car header))) (copy-seq (cdr header))))
           (hunchentoot:headers-in* request)))
 
+;;; The request body. Hunchentoot's chunked reader (Chunga) allocates a buffer
+;;; of each announced chunk's size before it gives out one octet, so a client's
+;;; "FFFFFFFF" would cost 4 GiB before any limit is looked at. The chunked
+;;; coding is therefore read here, from the stream under Chunga's, a piece at a
+;;; time.
+;;;
+;;; The chunked coding as it is read: a chunk-size line is 1 to 16 hexadecimal
+;;; digits, then optional white space, then nothing or an extension that ";"
+;;; begins. An extension is read over, not looked into. Every line ends in CR
+;;; LF, holds no NUL and no bare CR or LF, and is at most 4096 octets; the
+;;; extensions of one body are at most 16384 octets together. The data of a
+;;; chunk is followed at once by CR LF. After the last chunk come at most 100
+;;; trailer lines and an empty line.
+
+(defvar *body-cancelled?* (constantly nil)
+  "A function of no argument, true once the body being read on this thread is
+to be read no further. %GATHERED-READER binds it.")
+
+(defconstant +body-piece-octets+ 8192
+  "The most octets of a body one call of a body reader gives.")
+
+(defconstant +chunk-line-octets+ 4096
+  "The most octets of a chunk-size line or a trailer line.")
+
+(defconstant +extension-octets+ 16384
+  "The most octets of chunk extensions in one body.")
+
+(defconstant +trailer-lines+ 100
+  "The most trailer lines of a chunked body.")
+
+(defconstant +chunk-size-digits+ 16
+  "The most hexadecimal digits of a chunk size.")
+
+(define-condition request-body-unreadable (error)
+  ()
+  (:report "The request body could not be read.")
+  (:documentation "A body reader found bad chunked framing, an end before the
+announced one, or a read that failed or timed out. It holds nothing of the
+request."))
+
+(defun %unreadable ()
+  "Signal REQUEST-BODY-UNREADABLE."
+  (error 'request-body-unreadable))
+
+(defun %read-piece (stream most)
+  "The next octets of STREAM, at least one and at most MOST, or
+REQUEST-BODY-UNREADABLE at its end. Waits only for the first: what has not
+arrived is left for the next call, so that a body over the limit is seen as
+soon as it is over."
+  (let* ((piece (make-array most :element-type '(unsigned-byte 8)))
+         (first (read-byte stream nil nil)))
+    (unless first
+      (%unreadable))
+    (setf (aref piece 0) first)
+    (nlet more ((index 1))
+      (if (and (< index most) (listen stream))
+          (let ((octet (read-byte stream nil nil)))
+            (if octet
+                (progn (setf (aref piece index) octet)
+                       (more (1+ index)))
+                (subseq piece 0 index)))
+          (subseq piece 0 index)))))
+
+(defun %framing-octet (stream)
+  "The next octet of STREAM, or NIL at its end, for the framing of the chunked
+coding, which may trickle in: REQUEST-BODY-UNREADABLE once the read is
+cancelled."
+  (when (funcall *body-cancelled?*)
+    (%unreadable))
+  (read-byte stream nil nil))
+
+(defun %expect-line-end! (stream)
+  "Read CR LF from STREAM, or REQUEST-BODY-UNREADABLE at the first octet that
+is not it."
+  (unless (and (eql 13 (%framing-octet stream))
+               (eql 10 (%framing-octet stream)))
+    (%unreadable)))
+
+(defun %read-line-octets (stream)
+  "The octets of STREAM up to a CR LF, which is consumed, as a string;
+REQUEST-BODY-UNREADABLE at the end of STREAM, past +CHUNK-LINE-OCTETS+, or
+for a NUL or a bare CR or LF."
+  (nlet next ((line '()) (length 0))
+    (let ((octet (%framing-octet stream)))
+      (cond ((or (null octet) (= octet 0) (= octet 10)) (%unreadable))
+            ((= octet 13)
+             (unless (eql 10 (%framing-octet stream))
+               (%unreadable))
+             (map 'string #'code-char (nreverse line)))
+            ((>= length +chunk-line-octets+) (%unreadable))
+            (t (next (cons octet line) (1+ length)))))))
+
+(defun %chunk-size (line)
+  "Two values: the size a chunk-size LINE announces, and the octets of what
+follows the digits, an extension or white space."
+  (let* ((end (or (position-if-not (lambda (character) (digit-char-p character 16)) line)
+                  (length line)))
+         (rest (position-if-not (lambda (character) (find character '(#\Space #\Tab)))
+                                line :start end)))
+    (unless (and (<= 1 end +chunk-size-digits+)
+                 (or (null rest) (char= #\; (char line rest))))
+      (%unreadable))
+    (values (parse-integer line :end end :radix 16)
+            (- (length line) end))))
+
+(defun %read-trailers! (stream)
+  "Read the trailer lines of STREAM up to the empty one."
+  (nlet next ((count 0))
+    (unless (string= "" (%read-line-octets stream))
+      (when (>= count +trailer-lines+)
+        (%unreadable))
+      (next (1+ count)))))
+
+(defun %chunked-reader (stream)
+  "The body reader of the chunked coding on STREAM. The closure's state, the
+octets left of the present chunk, the extension octets read and whether the
+body ended, is its own."
+  (let ((left 0)
+        (extensions 0)
+        (ended? nil))
+    (lambda ()
+      (cond (ended? nil)
+            (t (when (zerop left)
+                 (multiple-value-bind (size extension)
+                     (%chunk-size (%read-line-octets stream))
+                   (incf extensions extension)
+                   (when (> extensions +extension-octets+)
+                     (%unreadable))
+                   (setf left size)))
+               (if (zerop left)
+                   (progn (%read-trailers! stream)
+                          (setf ended? t)
+                          nil)
+                   (let ((piece (%read-piece stream (min left +body-piece-octets+))))
+                     (decf left (length piece))
+                     (when (zerop left)
+                       (%expect-line-end! stream))
+                     piece)))))))
+
+(defun %length-reader (stream length)
+  "The body reader of LENGTH octets on STREAM."
+  (let ((left length))
+    (lambda ()
+      (if (zerop left)
+          nil
+          (let ((piece (%read-piece stream (min left +body-piece-octets+))))
+            (decf left (length piece))
+            piece)))))
+
+(defun %grown (buffer used needed most)
+  "A vector of at least NEEDED octets that begins with the first USED of
+BUFFER: twice BUFFER's length, but no more than MOST when NEEDED fits in it."
+  (let ((larger (make-array (max needed (min most (* 2 (length buffer))))
+                            :element-type '(unsigned-byte 8))))
+    (replace larger buffer :end2 used)))
+
+(defun %gathered-reader (read-chunk limit cancelled?)
+  "A body reader that gives READ-CHUNK's octets as one piece, then NIL:
+READ-BODY-WITHIN keeps each piece it is given, so a body that comes in many
+small ones would cost many times its length. It stops as soon as the octets
+pass LIMIT, and gives what it has, which is then over LIMIT. Before each piece
+it asks CANCELLED?, a function of no argument, and so does the reader of the
+chunked framing: REQUEST-BODY-UNREADABLE once it is true."
+  (let ((ended? nil))
+    (lambda ()
+      (if ended?
+          nil
+          (let ((*body-cancelled?* cancelled?))
+            (nlet gather ((buffer (make-array 0 :element-type '(unsigned-byte 8)))
+                          (used 0))
+              (when (funcall cancelled?)
+                (%unreadable))
+              (let ((piece (and (<= used limit) (funcall read-chunk))))
+                (if piece
+                    (let* ((total (+ used (length piece)))
+                           (room (if (> total (length buffer))
+                                     (%grown buffer used total
+                                             (+ limit +body-piece-octets+))
+                                     buffer)))
+                      (replace room piece :start1 used)
+                      (gather room total))
+                    (progn
+                      (setf ended? t)
+                      (and (plusp used) (subseq buffer 0 used)))))))))))
+
+(defun %body-reader (request)
+  "A function of no argument that gives the next octets of REQUEST's body, or
+NIL at its end, for READ-BODY-WITHIN. Nothing is read until it is called, and
+it signals REQUEST-BODY-UNREADABLE for a body it cannot read. A request that
+declares neither a length nor the chunked coding has no body."
+  (let ((stream (hunchentoot::content-stream request)))
+    (multiple-value-bind (length length?) (declared-length (%request-headers request))
+      (let ((reader (cond ((chunga:chunked-stream-input-chunking-p stream)
+                           (%chunked-reader (chunga:chunked-stream-stream stream)))
+                          ((and length? length) (%length-reader stream length))
+                          (t (constantly nil)))))
+        (lambda ()
+          (handler-case (funcall reader)
+            (stream-error () (%unreadable))))))))
+
 (defun %arrival (request target server-status)
   "The request REQUEST with the raw TARGET, as the handler is given it."
   (list :method (hunchentoot:request-method* request)
         :target (or target "")
         :headers (%request-headers request)
         :peer-address (or (hunchentoot:remote-addr* request) "")
-        :server-status server-status))
+        :server-status server-status
+        ;; none for an answer in the server's place, which reads no body
+        :read-chunk (if server-status (constantly nil) (%body-reader request))))
 
 (defun %wire-response (response)
   "RESPONSE as Clack writes it: the body in octets, a Server header that
@@ -284,6 +486,14 @@ application that failed before its status line."
         ((hunchentoot:header-out :x-request-id) "")
         ((member status '(400 500)) (%answer-in-place acceptor status))
         (t (call-next-method))))
+
+(defmethod hunchentoot:acceptor-output-chunking-p :around
+    ((acceptor clack.handler.hunchentoot::clack-acceptor))
+  "A 204 or a 304 has no content, so it gets no framing for one (RFC 9110).
+Hunchentoot would announce a chunked body for any response of unknown length."
+  (and (not (and (boundp 'hunchentoot:*reply*)
+                 (member (hunchentoot:return-code*) '(204 304))))
+       (call-next-method)))
 
 (defmethod hunchentoot:acceptor-dispatch-request :around
     ((acceptor clack.handler.hunchentoot::clack-acceptor) request)
@@ -417,11 +627,15 @@ it is serving.
   request's thread. For a request it is
 
     (:method KEYWORD :target STRING :headers ALIST :peer-address STRING
-     :server-status STATUS)
+     :server-status STATUS :read-chunk FUNCTION)
 
   TARGET is the raw request target, undecoded; HEADERS (lowercase-name .
   value) strings; STATUS NIL, or 400 or 500 when the server could not make a
-  request of what it read and asks for the answer in its place. It returns a
+  request of what it read and asks for the answer in its place. READ-CHUNK is
+  a function of no argument that gives the next octets of the body, a
+  (simple-array (unsigned-byte 8) (*)), or NIL at its end, and signals
+  REQUEST-BODY-UNREADABLE (bad framing, an early end, a read that failed);
+  HANDLER calls it on the request's thread only. It returns a
   response, a list (STATUS HEADERS BODY) as http.lisp describes, and the
   listener writes it without a Server header. Else the list is a notice,
 

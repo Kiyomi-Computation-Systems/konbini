@@ -31,7 +31,8 @@ and PAIRS, (KEY . TEXT), set besides."
    :reader (let ((variables (mapcar (lambda (pair)
                                       (cons (konbini.lib.config:environment-name (car pair))
                                             (cdr pair)))
-                                    (acons "spine-store.database.path" path pairs))))
+                                    (acons "spine-store.database.path" path
+                                           (st-allowing-insecure pairs)))))
              (lambda () variables))))
 
 (defun spine-application (path &rest pairs)
@@ -728,16 +729,20 @@ root that the library accepts."
                                      (funcall (capability-spec-manifest (car entry))))))
                             entries))
          (table (konbini.lib.http:compose-route-table mounts manifests)))
-    (is = 9 (length (konbini.lib.http:route-table-routes table)))
+    (is = 11 (length (konbini.lib.http:route-table-routes table)))
     (is equal '("/api/v1/spine-echo/collect" "/api/v1/spine-echo/exhaust"
                 "/api/v1/spine-echo/exhaust-heap" "/api/v1/spine-echo/exhaust-heap-slowly"
                 "/api/v1/spine-echo/hold" "/api/v1/spine-echo/ping"
-                "/api/v1/spine-echo/spawn-error" "/api/v1/spine-store/arm-worker-fault"
+                "/api/v1/spine-echo/private" "/api/v1/spine-echo/spawn-error"
+                "/api/v1/spine-echo/submit" "/api/v1/spine-store/arm-worker-fault"
                 "/api/v1/spine-store/hold-connection")
         (mapcar #'konbini.lib.http:route-path-template (konbini.lib.http:route-table-routes table)))
     (dolist (route (konbini.lib.http:route-table-routes table))
-      (is eq :none (konbini.lib.http:operation-authentication
-                    (konbini.lib.http:route-operation route))))))
+      (let ((operation (konbini.lib.http:route-operation route)))
+        (is eq (if (string= "spine-echo.private" (konbini.lib.http:operation-id operation))
+                   :required
+                   :none)
+            (konbini.lib.http:operation-authentication operation))))))
 
 (define-test spine-a-disabled-echo-has-no-routes-and-its-mount-key-is-refused
   "ADR 0003, EV 8, on the real profile: a disabled capability answers the
@@ -768,4 +773,43 @@ ordinary 404, and ADR 0009: it rejects its owned configuration."
          (is eq :running (start-application! application))
          (is equal "pong" (third (handle-request! application :get "/api/v1/echoes/ping")))
          (is = 404 (first (handle-request! application :get "/api/v1/spine-echo/ping")))
+         (stop-application! application))))))
+
+;;; The one fixture operation that requires authentication (Phase 2, WP14)
+
+(defun spine-post-private (application &rest headers)
+  "POST a JSON body to /private of the echo, with HEADERS besides."
+  (let ((chunks (list (sb-ext:string-to-octets "{}" :external-format :utf-8))))
+    (handle-request! application :post "/api/v1/spine-echo/private"
+                     :headers (append '(("content-type" . "application/json")) headers)
+                     :peer-address "127.0.0.1"
+                     :read-chunk (lambda () (pop chunks)))))
+
+(define-test spine-the-private-operation-is-401-in-the-built-profile-and-passes-a-fixture
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "store.db")))
+       (spine-migrate! path)
+       ;; as the build makes it: no authenticator is given
+       (let ((application (spine-application path)))
+         (is eq :running (start-application! application))
+         (let ((response (spine-post-private application
+                                             (cons "authorization"
+                                                   (st-bearer +fixture-subject-id+)))))
+           (is equal '(401 "unauthorized") (dp-summary response))
+           (is equal "Bearer" (dp-header response :www-authenticate)))
+         (stop-application! application))
+       (let ((application
+               (make-application (konbini.app.spine:make-spine-profile)
+                                 (spine-configuration path)
+                                 :listen-function (dp-null-listen-function)
+                                 :authenticator #'st-authenticate)))
+         (is eq :running (start-application! application))
+         (let ((response (spine-post-private application
+                                             (cons "authorization"
+                                                   (st-bearer +fixture-subject-id+)))))
+           (is = 200 (first response))
+           (is equal "private" (third response))
+           (is eq nil (dp-header response :www-authenticate)))
+         (is = 401 (first (spine-post-private application)))
          (stop-application! application))))))

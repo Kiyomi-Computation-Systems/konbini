@@ -319,5 +319,123 @@ show a
 check "boundary: the process exits 0" [ "$status" = 0 ]
 check "boundary: nothing on standard error" no test -s "$dir/a.err"
 
+# request FILE LINE ... : write a request of the request line and header lines
+# given, and the empty line, into FILE. What follows the head is appended by
+# the caller.
+request() {
+  file=$1; shift
+  printf '%s\r\n' "$@" '' >"$file"
+}
+
+# send FILE [TIMEOUT]: send the octets of FILE; the reply is in $dir/reply and
+# $code, as get leaves them.
+send() { get "@$1" "${2:-10}"; }
+
+# problem STATUS CODE: the reply is the Problem CODE with STATUS.
+problem() { problem_with "$1" && grep -q "\"code\":\"$2\"" "$dir/reply"; }
+
+### 13. Without the permission for plain HTTP the defaults refuse every /api/v1
+### request (ADR 0014), and the health routes still answer.
+new_case
+serve a KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=false
+check "transport: ready" wait_code /health/ready 200 30
+get /api/v1/spine-echo/ping
+check "transport: plain HTTP is 403 insecure_transport" problem 403 insecure_transport
+get /health
+check "transport: GET /health is 200" [ "$code" = 200 ]
+check "transport: no warning that plain HTTP is allowed" \
+  no grep -q '"event":"insecure_transport_allowed"' "$dir/a.out"
+kill -TERM "$pid"
+wait_exit "$pid" 30
+
+### 14. The order of the refusals (ADR 0018; ADR 0003, "Request limits"): one
+### request that breaks every rule at once, mended one rule at a time.
+new_case
+serve a KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=false \
+  KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES=127.0.0.1 \
+  KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT=1 \
+  KONBINI_APPLICATION_REQUEST_MAX_BODY_BYTES=1024 \
+  KONBINI_SPINE_ECHO_TEST_HOLD_MS=8000
+check "order: ready" wait_code /health/ready 200 30
+line='POST /api/v1/spine-echo/private HTTP/1.1'
+client_address='X-Forwarded-For: 203.0.113.9'
+secure='X-Forwarded-Proto: https'
+request "$dir/worst" "$line" 'Host: h' 'Content-Type: text/plain' 'Content-Length: 2000'
+request "$dir/held-request" 'GET /api/v1/spine-echo/hold HTTP/1.1' 'Host: h' \
+  "$client_address" "$secure"
+get_to "$dir/held" "@$dir/held-request" 30
+tries=0
+while [ "$tries" -lt 20 ]; do
+  send "$dir/worst" 5
+  [ "$code" = 503 ] && break
+  # the held request lost the race for the one slot: send it again
+  if grep -q '^HTTP/1.1 503' "$dir/held" 2>/dev/null; then
+    get_to "$dir/held" "@$dir/held-request" 30
+  fi
+  sleep 0.25; tries=$((tries + 1))
+done
+check "order: the gate first, with every other rule broken: 503" problem 503 service_unavailable
+check "order: the 503 says when to come back" grep -qi '^retry-after: 1$' "$dir/reply"
+check "order: the held request finishes" wait_file "$dir/held" 20
+check "order: the held request is 200" grep -q '^HTTP/1.1 200' "$dir/held"
+send "$dir/worst"
+check "order: then the forwarded headers: 400" problem 400 malformed_request
+request "$dir/r" "$line" 'Host: h' 'Content-Type: text/plain' 'Content-Length: 2000' \
+  "$client_address"
+send "$dir/r"
+check "order: then the scheme: 403" problem 403 insecure_transport
+request "$dir/r" 'POST /api/v1/spine-echo/nothing HTTP/1.1' 'Host: h' \
+  'Content-Type: text/plain' 'Content-Length: 2000' "$client_address" "$secure"
+send "$dir/r"
+check "order: then the route: 404" problem 404 not_found
+request "$dir/r" 'GET /api/v1/spine-echo/private HTTP/1.1' 'Host: h' "$client_address" "$secure"
+send "$dir/r"
+check "order: and its method: 405" problem 405 method_not_allowed
+request "$dir/r" "$line" 'Host: h' 'Content-Type: text/plain' 'Content-Length: 2000' \
+  "$client_address" "$secure"
+send "$dir/r"
+check "order: then the declared length: 413" problem 413 payload_too_large
+request "$dir/r" "$line" 'Host: h' 'Content-Type: text/plain' 'Content-Length: 2' \
+  "$client_address" "$secure"
+send "$dir/r"
+check "order: then the media type, before any credential: 415" problem 415 unsupported_media_type
+request "$dir/r" "$line" 'Host: h' 'Content-Type: application/json' 'Content-Length: 2' \
+  "$client_address" "$secure"
+send "$dir/r"
+check "order: then the credential: 401" problem 401 unauthorized
+check "order: the 401 has its challenge" grep -qi '^www-authenticate: Bearer$' "$dir/reply"
+kill -TERM "$pid"
+wait_exit "$pid" 30
+
+### 15. A chunked body over the limit is refused while it streams (ADR 0015,
+### follow-up): no last chunk is ever sent, and the answer comes all the same.
+new_case
+serve a KONBINI_APPLICATION_REQUEST_MAX_BODY_BYTES=1024
+check "chunked: ready" wait_code /health/ready 200 30
+chunked() {
+  request "$dir/r" 'POST /api/v1/spine-echo/submit HTTP/1.1' 'Host: h' \
+    'Content-Type: application/json' 'Transfer-Encoding: chunked'
+}
+chunked
+printf '2\r\n{}\r\n0\r\n\r\n' >>"$dir/r"
+send "$dir/r"
+check "chunked: a body within the limit is read" [ "$code" = 200 ]
+check "chunked: and handled" grep -q '^submitted' "$dir/reply"
+chunked
+printf '7d0\r\n%2000s\r\n' '' >>"$dir/r"
+send "$dir/r" 8
+check "chunked: over the limit and unfinished: 413" problem 413 payload_too_large
+chunked
+printf 'FFFFFFFF\r\n%2000s' '' >>"$dir/r"
+send "$dir/r" 8
+check "chunked: a chunk of 4 GiB is not allocated: 413" problem 413 payload_too_large
+get /health
+check "chunked: the process still answers" [ "$code" = 200 ]
+kill -TERM "$pid"
+wait_exit "$pid" 30
+show a
+check "chunked: the process exits 0" [ "$status" = 0 ]
+check "chunked: nothing on standard error" no test -s "$dir/a.err"
+
 printf 'runtime-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

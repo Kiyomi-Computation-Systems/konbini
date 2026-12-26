@@ -455,6 +455,25 @@ application.request.max-in-flight."
       (setf (application-runtime-gate application) gate))
     (values)))
 
+(defun %make-request-rules! (application)
+  "Startup step 6: read once and keep on APPLICATION what the request stages
+need: the trusted proxies of ADR 0014, parsed, whether plain HTTP is allowed,
+and the rate limiter of ADR 0003."
+  (let* ((configuration (application-runtime-configuration application))
+         (trusted (parse-trusted-addresses
+                   (konbini.lib.config:config-value configuration
+                                                    "application.proxy.trusted-addresses")))
+         (allow? (konbini.lib.config:config-true? configuration
+                                                  "application.transport.allow-insecure"))
+         (limiter (make-rate-limiter
+                   (konbini.lib.config:config-value
+                    configuration "application.rate-limit.requests-per-minute"))))
+    (sb-thread:with-mutex ((application-runtime-record-mutex application))
+      (setf (application-runtime-trusted-addresses application) trusted
+            (application-runtime-allow-insecure? application) allow?
+            (application-runtime-rate-limiter application) limiter))
+    (values)))
+
 (defun %listener-settings (application)
   "A fresh property list of the four application.listener keys, for the listen
 function."
@@ -549,6 +568,7 @@ plus application.startup.deadline-ms."
     (%collect-readiness! application tag)
     (%bind-route-handlers! application tag)
     (%make-gate! application)
+    (%make-request-rules! application)
     (%bind-listener! application tag)
     (%publish-running! application tag)))
 

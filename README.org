@@ -125,6 +125,8 @@ file. No secret value is ever logged.
 | =KONBINI_APPLICATION_LISTENER_PORT= | =application.listener.port= | integer 1 to 65535 | 5000 |
 | =KONBINI_APPLICATION_LOG_LEVEL= | =application.log.level= | one of debug, info, warn, error | info |
 | =KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES= | =application.proxy.trusted-addresses= | string | none |
+| =KONBINI_APPLICATION_RATE_LIMIT_REQUESTS_PER_MINUTE= | =application.rate-limit.requests-per-minute= | integer 60 to 60000 | 600 |
+| =KONBINI_APPLICATION_REQUEST_MAX_BODY_BYTES= | =application.request.max-body-bytes= | integer 1024 to 16777216 | 1048576 |
 | =KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT= | =application.request.max-in-flight= | integer 1 to 511 | computed |
 | =KONBINI_APPLICATION_RUNTIME_HEAP_MB= | =application.runtime.heap-mb= | integer 256 to 16384 | 1024 |
 | =KONBINI_APPLICATION_SHUTDOWN_GRACE_MS= | =application.shutdown.grace-ms= | integer 1000 to 120000 | 30000 |
@@ -142,16 +144,24 @@ file. No secret value is ever logged.
 CIDR ranges separated by commas, for example =10.0.0.5, 172.16.0.0/12, fd00::/8=.
 The word =none= means no proxy is trusted; an empty value is refused.
 =KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE= is for local development only,
-and a start with it logs one warning. Neither changes a request yet: the checks
-they govern are not in the request path until a later work package.
+and a start with it logs one warning. Both are enforced on every =/api/v1=
+request: it is refused with =403 insecure_transport= unless it came over an
+encrypted connection, as a trusted proxy reports it in =X-Forwarded-Proto=, or
+plain HTTP is allowed. Behind a reverse proxy, set
+=KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES= to the address the proxy connects
+from, or every =/api/v1= request is refused. =/health= and =/health/ready= are
+not affected.
 
 ** Running behind a reverse proxy
 
 Konbini speaks plain HTTP. A reverse proxy terminates TLS and forwards to the
 listener. The listener's default port is 5000 (=application.listener.port=).
+The proxy's address must be trusted: for the proxy below, on the same host,
+start Konbini with =KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES=127.0.0.1=.
 An example for nginx:
 
 #+begin_src nginx
+# Konbini runs with KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES=127.0.0.1
 server {
     listen 443 ssl;
     server_name konbini.example.org;

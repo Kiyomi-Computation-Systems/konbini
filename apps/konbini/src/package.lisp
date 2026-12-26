@@ -6,6 +6,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
 0015). The Phase 1 plan's work package 11 adds the operator commands.")
   (:use #:common-lisp)
   (:import-from #:alexandria #:mappend)
+  (:import-from #:konbini.lib.identity #:context-subject-id)
   (:import-from #:konbini.lib.json #:write-json #:json-value?)
   (:import-from #:serapeum #:nlet)
   (:import-from #:trivia #:ematch)
@@ -89,12 +90,15 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:admission-not-held
    ;; Requests, responses and routes
    #:classify-request #:live-response #:readiness-response
-   #:unavailable-response #:response? #:handler-response #:problem-response
+   #:response? #:handler-response #:problem-response
    #:application-problems #:handle-arrival!
    #:parse-request-target #:declared-length #:client-request-id?
    ;; The transport rules (ADR 0014)
    #:trusted-addresses #:parse-trusted-addresses #:trusted-address?
    #:transport-decision
+   ;; The rate limit (ADR 0003, "Request limits")
+   #:rate-decision #:rate-limiter #:make-rate-limiter #:take-rate-slot!
+   #:rate-limiter-size
    ;; Mounts (ADR 0003)
    #:composition #:composition-table #:composition-mounts #:composition-capabilities
    #:mounted-capabilities #:check-capability-providers #:mount-bindings

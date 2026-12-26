@@ -39,8 +39,8 @@ below application.listener.max-threads and at least 1 (ADR 0015)."
 (defun application-declarations (services)
   "The declarations the application owns, for a profile that compiles in
 SERVICES, a list of CONFIGURED-SERVICEs. Every one has owner
-\"application\" and always applies. They are the keys of ADR 0007, ADR
-0014 and ADR 0015 and of the Phase 1 plan's decisions 7 and 8 and of its work package 10 (the
+\"application\" and always applies. They are the keys of ADR 0003,
+ADR 0007, ADR 0014 and ADR 0015 and of the Phase 1 plan's decisions 7 and 8 and of its work package 10 (the
 readiness budget, which bounds one answer of GET /health/ready, ADR 0007):
 
 | Key | Type | Default |
@@ -56,6 +56,8 @@ readiness budget, which bounds one answer of GET /health/ready, ADR 0007):
 | application.shutdown.grace-ms | integer 1000 to 120000 | 30000 |
 | application.shutdown.request-drain-ms | integer 0 to 119000 | 20000 |
 | application.request.max-in-flight | integer 1 to 511 | max-threads minus 8, at least 1 |
+| application.request.max-body-bytes | integer 1024 to 16777216 | 1048576 |
+| application.rate-limit.requests-per-minute | integer 60 to 60000 | 600 |
 | application.health.readiness-budget-ms | integer 100 to 5000 | 2000 |
 | application.worker.cancel-wait-ms | integer 1000 to 60000 | 10000 |
 | application.worker.max-free-recoveries | integer 1 to 10 | 2 |
@@ -77,6 +79,8 @@ whose default is the service's DEFAULT-ENABLED? flag."
     (application-integer "application.request.max-in-flight" 1 511
                          :default-function #'default-max-in-flight)
     (application-integer "application.health.readiness-budget-ms" 100 5000 :default 2000)
+    (application-integer "application.request.max-body-bytes" 1024 16777216 :default 1048576)
+    (application-integer "application.rate-limit.requests-per-minute" 60 60000 :default 600)
     (application-integer "application.worker.cancel-wait-ms" 1000 60000 :default 10000)
     (application-integer "application.worker.max-free-recoveries" 1 10 :default 2)
     (application-integer "application.worker.restart-max" 1 100 :default 5)
