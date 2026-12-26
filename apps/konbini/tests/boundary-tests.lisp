@@ -16,14 +16,15 @@ bound: the handlers run on the listener's request threads.")
 (defvar *bd-tick* (constantly nil)
   "What the handler of /tick calls.")
 
-(defun bd-operation (id method template &key (kind :normal) (authentication :none) body
+(defun bd-operation (id method template &key (kind :normal) (authentication :none) body query
                                           validate handler (capability "bd"))
   "The data of one operation of BD."
   (list :method method :template template
         :operation-id (concatenate 'string capability "." id)
         :kind kind :policy :bd-policy :contract "bd.contract"
         :request (append (list :authentication authentication)
-                         (and body (list :body body)))
+                         (and body (list :body body))
+                         (and query (list :query query)))
         :handler-factory
         (lambda (service context)
           (declare (ignore service context))
@@ -58,15 +59,16 @@ bound: the handlers run on the listener's request threads.")
 
 (defun bd-operations ()
   (list
-   (bd-operation "ok" :get "/ok" :kind :non-json :handler (bd-text "ok"))
-   (bd-operation "item" :get "/items/{item_id}" :kind :non-json :handler (bd-text "item"))
+   (bd-operation "ok" :get "/ok" :kind :non-json :handler (bd-text "ok") :query '("a" "q"))
+   (bd-operation "item" :get "/items/{item_id}" :kind :non-json :handler (bd-text "item")
+                 :query '("q"))
    (bd-operation "post" :post "/post" :kind :non-json :handler (bd-text "posted"))
    (bd-operation "secret" :get "/secret" :authentication :required :handler (bd-text "secret"))
-   (bd-operation "boom" :get "/boom"
+   (bd-operation "boom" :get "/boom" :query '("q")
                  :handler (lambda (request)
                             (declare (ignore request))
                             (error "BOOM-SECRET-TEXT /etc/konbini")))
-   (bd-operation "json" :get "/json"
+   (bd-operation "json" :get "/json" :query '("q")
                  :handler (bd-answer
                            (list 200 (list :content-type "text/plain" :x-kept "yes")
                                  (konbini.lib.json:json-object-from-alist
@@ -284,18 +286,26 @@ Hunchentoot accepts) and escapes that are no two hexadecimal digits."
 (define-test boundary-the-query-is-decoded-in-order-of-appearance
   "ADR 0003, \"Query parameter names and values\": a repeated name is kept,
 empty and missing values are distinct."
-  (bd-with (port world application)
-    (is eql 200
-        (bd-get port "/api/v1/bd/ok?tag=a%2Fb&tag=c+d&empty=&bare&&=x&n%C3%A9=%26%3D&k=a=b&"))
-    (is equal '(("tag" . "a/b") ("tag" . "c d") ("empty" . "") ("bare" . "") ("" . "x")
-                ("né" . "&=") ("k" . "a=b"))
-        (getf (first *bd-requests*) :query))
-    (setf *bd-requests* '())
-    (is eql 200 (bd-get port "/api/v1/bd/ok"))
-    (is eq nil (getf (first *bd-requests*) :query))
-    (dolist (query '("a=%00" "%00=1" "a=%0A" "a=%ff" "a=%c0%af"))
-      (bd-problem port 400 "malformed_request"
-                  (bd-target (format nil "/api/v1/bd/ok?~A" query))))))
+  ;; Names no operation may declare are here too, so the query is taken from
+  ;; the authenticator, which is called before stage 5 refuses them.
+  (let ((seen '()))
+    (bd-with (port world application
+              :authenticator (lambda (route head request)
+                               (declare (ignore route head))
+                               (push (getf request :query) seen)
+                               (values :refuse (konbini.lib.http:make-refusal "unauthorized"))))
+      (is eql 401
+          (bd-get port
+                  "/api/v1/bd/secret?tag=a%2Fb&tag=c+d&empty=&bare&&=x&n%C3%A9=%26%3D&k=a=b&"))
+      (is equal '(("tag" . "a/b") ("tag" . "c d") ("empty" . "") ("bare" . "") ("" . "x")
+                  ("né" . "&=") ("k" . "a=b"))
+          (first seen))
+      (is eql 401 (bd-get port "/api/v1/bd/secret"))
+      (is eq nil (first seen))
+      (is = 2 (length seen))
+      (dolist (query '("a=%00" "%00=1" "a=%0A" "a=%ff" "a=%c0%af"))
+        (bd-problem port 400 "malformed_request"
+                    (bd-target (format nil "/api/v1/bd/ok?~A" query)))))))
 
 (define-test boundary-the-request-value-is-the-documented-plain-data
   (bd-with (port world application)
@@ -309,7 +319,8 @@ empty and missing values are distinct."
       (is equal "/api/v1/bd/items/7" (getf request :path))
       (is equal '(("item_id" . "7")) (getf request :path-parameters))
       (is equal '(("q" . "1")) (getf request :query))
-      (is equal '(("host" . "h") ("x-forwarded-for" . "203.0.113.9") ("if-match" . "\"a\""))
+      ;; the forwarded headers are the application's, not the service's
+      (is equal '(("host" . "h") ("if-match" . "\"a\""))
           (getf request :headers))
       (true (konbini.lib.uuidv7:uuidv7? (getf request :request-id)))
       (is equal "127.0.0.1" (getf request :peer-address))

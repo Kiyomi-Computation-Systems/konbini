@@ -164,9 +164,12 @@ The owner's non-goals for this phase, proposed:
 
 | Item | Phase | Source |
 |------+-------+--------|
-| Koseki's stage 1: sessions, tokens, CSRF, the budget inside stage 5; the process test of the real stage 1 before stage 3 | 3 | ADR 0004; ADR 0014 |
+| Koseki's stage 1: sessions, tokens, CSRF, the budget inside stage 5; the process test of the real stage 1 before stage 3. The budget gets a slot of its own in stage 5, after the body is parsed and before the library's checks of the query names and the patch (MD-LIF-72) | 3 | ADR 0004; ADR 0014 |
 | =konbini.lib.idempotency=; the fence; ADR 0003 EV 34 and 35; the =request-stage-fence= group | 3, 4 | ADR 0018, "Order of work" |
 | A revision compared in a transaction: ADR 0003 EV 32 and 33, and the =412= | 3, 4 | first resource with a revision |
+| A shared =If-Match= comparison (strong) in =konbini.lib.http=, with the =412= | 3 | stage B checkpoint; first resource with a revision |
+| A body limit that one operation declares in its manifest | 4 | ADR 0003, "Request limits"; ADR 0016, ADR 0017 |
+| A request body that is not JSON; the =406= of an operation that is not JSON | 4, 5 | ADR 0016, ADR 0017; the OPML export |
 | =application.public-origin= | 3 | ADR 0014; first consumer |
 | The key that signs cursors, as a secret reference | 3 | decision at WP15 |
 | The =admin= capability's routes, and ADR 0003 AC 2 for its mount: mount rule 9 needs an enabled provider | 3 | ADR 0003, "Administration namespace" |
@@ -851,6 +854,46 @@ body limit for all (take it from one function of the application).
   rounded to a neighbouring double. A cursor or an entity tag holds
   integers and strings, never a double.
 
+*** WP15a. What the stage B checkpoint decided
+
+Added at the stage B checkpoint (the owner, 2026-12-26; MD-LIF-72). It
+comes before WP16, because stages C and D build on what it changes.
+
+- *Starts with:* a handler that answers the refusal =not_found= must give
+  =404= as a Problem with the request's identifier; today it gives =500=.
+- *Builds:*
+  1. A handler may answer a refusal (=make-refusal=, =outcome-refusal=)
+     in place of its response. The application answers it as it answers
+     a stage's refusal. A handler's plain status is from 200 to 399; any
+     other is the generic =500= reported against the service. The
+     library's stage function does not change. =spine-echo='s =/hold=
+     answers a refusal when cancelled.
+  2. The application adds =Cache-Control: private, no-store= to the
+     answer of an operation whose authentication is =:required= when the
+     handler set no =Cache-Control=, on every status, the =304= and the
+     =204= included. A handler's own value is kept. A Problem keeps
+     =no-store=.
+  3. A manifest's =:request= may declare =:query=, a list of the query
+     names the operation takes; none by default. Stage 5 refuses any
+     other name with =422 validation_error= and an issue for each of the
+     first 16, after the body is parsed and before the operation's
+     validate function runs. =limit= and =cursor= are
+     declared like any other name.
+  4. Stage 5 refuses a =:merge-patch= body that is not an object with
+     =422 validation_error=.
+  5. A service's functions are given the request value without the
+     headers =authorization=, =proxy-authorization=, =cookie=, =forwarded=
+     and any =x-forwarded-= header. The authenticate function is given all of them.
+  6. One text for the factory's context: =make-service-spec= names
+     =:url-builder=, =:cursor-key= and =:wall-clock=.
+- *Contract:* ADR 0018, stages 5 and 8 to 10; ADR 0003, "Problem
+  Details", "Cache and privacy headers", "Query parameter names and values", "Merge
+  Patch"; ADR 0004, "Decision".
+- *Watched failure:* the handler's refusal passed to =handler-response=,
+  as it is today. A second: the cache header added to an operation that
+  takes anonymous requests. A third: the credential headers withheld from
+  the authenticate function too.
+
 ** Stage C: OpenAPI
 
 *** WP16. =konbini.lib.openapi=: values, reader, writer and fragment checks
@@ -1206,3 +1249,5 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-25 | WP13, with a read-only review | =konbini.app=: the trusted list of addresses and ranges, the client address and the scheme of a request, the two refusals, the two keys and the start's warning; a pure file, not yet in the request path | Built test-first by one builder, reviewed read-only, corrected by the builder. The review's own reference, written from ADR 0014, agreed on 400,050 cases but for one stated restriction; it found no wrong trust decision and no cost above linear. Of its 41 planted defects eight survived that needed a test, one of them a mapped address judged on part of its bits. All corrected (FL-APP-09; MD-LIF-69). ADR 0014 amended | For WP14: read both headers with =header-value=, never Hunchentoot's own client address; pass the decoded path; turn the flag into a boolean with =config-true?=; parse the list once at start and keep the value; the process tests must allow insecure transport or name a proxy, since the defaults refuse every =/api/v1= request. Serapeum's =string-prefix-p= and =string-suffix-p= ignore case |
 | 2026-12-25 | WP14, with a read-only review | =konbini.app=: the gate's =503= as a Problem; the transport rules, the body limit and its reader, the deny-all authenticator and the rate limiter as the application's stages; the two keys =application.request.max-body-bytes= and =application.rate-limit.requests-per-minute= | Built test-first by one builder, reviewed read-only, corrected by the builder. The builder found that the server library's chunked reader lets one request end the process and wrote a bounded one. The review found the order and every status right, and ended the built process with a body of one-octet chunks; a slow body outlasted shutdown; the README was wrong; 21 of its 55 planted defects survived. All corrected (FL-APP-11; MD-LIF-70) | For WP15: the fixture authenticator is given to =make-application= as =:authenticator=, and the application tests' helpers allow insecure transport. For WP18: the three exempt paths pass no gate, transport rule or limiter, but a transfer coding other than =chunked= is =400= on them too. Stated limits: a body costs up to about three times the limit; a client that sends nothing is ended by the read timeout; the =503= past the accept limit has no body |
 | 2026-12-25 | WP15, with a read-only review | =konbini.lib.http=: the cursor codec, =limit= and =cursor= validation, the collection envelope, entity tags, =If-None-Match=, the =201= and the =204=; =konbini.lib.json=: the merge patch and equality; =konbini.app=: the cursor key of each process; a keyset collection on a fixture | Built by one builder, reviewed read-only, corrected by the builder. The builder did not run its tests before the code existed. The review found the code sound, with no cursor taken outside its scope, and 43 of its 115 planted defects alive: a fixture paging by offset passed the suite, and so did a signature without the filter names. All corrected (FL-HTP-05; MD-LIF-71) | For stage C and D: a handler factory's context is =(:url-builder F :cursor-key K :wall-clock F)=; an operation must call =unknown-parameter-issues= with the names it allows and check a patch with =json-object?= before =merge-patch=; a path given to =created-response= is made from validated identifiers. For the stage B checkpoint: no package owns =Cache-Control: private, no-store=; =DELETE= with =If-Match= and =412= are not built. Stage B's interface review and the owner's checkpoint follow |
+| 2026-12-26 | Stage B, the read-only interface review and the owner's checkpoint | What stage B left on main, walked through the packages of stages C and D | Fit to build stage C on. One point blocked stage D as written: a handler could not answer a Problem, so a =404= from a lookup was a =500=. Four more were cheap to settle: the cache default of an authenticated answer, which no package owned; duties that only a docstring held (unknown query names, the patch object); credential headers given to every service; two texts for the factory's context. The owner decided all as recommended (MD-LIF-72), and they are built as WP15a | Three rows added to "Out of scope": a shared =If-Match= comparison, a body limit of one operation, a body that is not JSON. For WP18: join mounts, manifests and composition as a pure function; cover =HEAD= and =Allow= of the application's three routes in decision 19; compare a manifest's =:query= with the fragment's parameters. For WP19: dispatch the three routes from their descriptors; =capability-spec= has no fragment slot; =make-application= takes no build version; a =json-object= is no literal in a compiled file. For WP20: a gate =503= names no operation; fail a non-JSON answer with no =Content-Type=. For WP21: a fake has no subject, so a paginated one gives a fixed cursor scope; =:false= is true in Lisp. For Phase 3: the transport stage drops the client address |
+| 2026-12-26 | WP15a, with a read-only review | =konbini.app=: a handler's refusal, a plain status from 200 to 399, the cache default, the headers withheld from services; =konbini.lib.http=: a manifest's =:query=, and the query names and the patch object checked in stage 5 | Built test-first by one builder, reviewed read-only, corrected by the builder and the foreman. The review found the package's own text against ADR 0003 and ADR 0018: the library's checks run before an anonymous operation's budget. The owner left that to Phase 3, where the budget gets its own slot. It also found a second =Cache-Control= line for a header named in mixed case, an older defect by which an empty header value swallows the next header, a =500= with no event, a Problem of 300 kB for a request of 9 kB, and 12 of its 42 planted defects alive, the worst that no test held the cache default on a JSON answer. All corrected (FL-APP-12; MD-LIF-72) | For stages C and D: a handler answers =(STATUS HEADERS BODY)= with a status from 200 to 399, or a refusal; a header name is an upper-case keyword given once, with a value that is not empty; an operation declares its query names, =limit= and =cursor= included. A service is still given =x-csrf-token= and =x-real-ip=. The count of =konbini.app='s assertions varies with one Phase 1 race test. Stage C starts with WP16 and decision 17 |

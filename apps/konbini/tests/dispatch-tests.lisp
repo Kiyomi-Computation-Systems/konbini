@@ -151,7 +151,8 @@ whose handler factory is FACTORY."
   (list :method :get :template path
         :operation-id (format nil "held.op~A" (remove-if-not #'alphanumericp path))
         :kind :non-json :policy :dp-policy :contract "dp.contract"
-        :request '(:authentication :none)
+        :request (list :authentication :none
+                       :query (and (string= path "/ok") (list "a")))
         :handler-factory factory))
 
 (defun dp-capability (&optional (routes #'dp-routes))

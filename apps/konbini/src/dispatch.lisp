@@ -105,10 +105,16 @@ In order:
     The handler is called as (HANDLER CONTEXT REQUEST INPUT). What the stages
     answer:
 
-    - :HANDLED: HANDLER-RESPONSE of the handler's result for the operation's
-      kind; for a :HEAD request that found a GET route, the GET's status and
-      headers with an empty body. No response gives the Problem internal_error
-      and the event \"request_failed\".
+    - :HANDLED: a handler that answers a refusal is answered as :REFUSED is,
+      but one whose status is 500 also gives the event \"request_failed\".
+      Else HANDLER-RESPONSE of the handler's result for the operation's
+      kind, and for an operation that declares authentication :REQUIRED,
+      Cache-Control \"private, no-store\" when the handler set none (ADR 0003,
+      \"Cache and privacy headers\"). For a :HEAD request that found a GET
+      route, the GET's status and headers with an empty body; a Problem is
+      returned whole, and the server sends none of its body. No response, a
+      status outside 200 to 399 included, gives the Problem internal_error and
+      the event \"request_failed\".
     - :REFUSED: the Problem of the refusal's code and issues, with its Allow
       and Retry-After as headers, and WWW-Authenticate with a 401. A body that
       cannot be read is malformed_request. A code the catalog lacks gives the
@@ -258,8 +264,8 @@ never looked up, and no service is touched."
                        :if-match (header-value headers "if-match"))))
 
 (defun %refusal-response (application owner request-id refusal)
-  "The response of REFUSAL, a stage's: its Problem with its Allow and
-Retry-After, or the generic 500 reported against OWNER when the catalog lacks
+  "The response of REFUSAL, a stage's or a handler's: its Problem with its Allow
+and Retry-After, or the generic 500 reported against OWNER when the catalog lacks
 its code."
   (if (find-catalog-entry (%catalog-of application) (refusal-code refusal))
       (problem-response (refusal-problem (%catalog-of application) refusal request-id)
@@ -274,11 +280,19 @@ limits\")."
   (konbini.lib.config:config-value (application-runtime-configuration application)
                                    "application.request.max-body-bytes"))
 
+(defun %credential-header? (header)
+  "True when HEADER, a (NAME . VALUE) of a request, carries a credential or
+what a proxy says of the client, which no service is given."
+  (let ((name (car header)))
+    (or (member name '("authorization" "proxy-authorization" "cookie" "forwarded") :test #'string=)
+        (alexandria:starts-with-subseq "x-forwarded-" name))))
+
 (defun %make-request (application arrived path-parameters)
-  "The request value, the one thing of a request that a service's functions are
-given. It is made here and nowhere else. It is plain data, a fresh property
-list that a provider reads with GETF and ASSOC and that needs no symbol of the
-application:
+  "Two values: the request value that a service's functions are given, and the
+same with every header, which only the application's own stage functions,
+transport and authentication, are given. The request value is made here and
+nowhere else. It is plain data, a fresh property list that a provider reads
+with GETF and ASSOC and that needs no symbol of the application:
 
   (:method KEYWORD :path STRING :path-parameters ALIST :query ALIST
    :headers ALIST :request-id STRING :peer-address STRING
@@ -291,7 +305,9 @@ application:
   name is there each time.
 - :HEADERS: (NAME . VALUE) strings, the name in lowercase, as the server gave
   them: it joins with a comma the lines of most names it knows, and leaves the
-  lines of another name apart.
+  lines of another name apart. A service's functions are not given
+  authorization, proxy-authorization, cookie, forwarded or any name that
+  begins x-forwarded-.
 - :REQUEST-ID: the request identifier.
 - :PEER-ADDRESS: the address of the connection's other end, never a forwarded
   one.
@@ -300,14 +316,18 @@ application:
   (destructuring-bind (&key method path query headers request-id peer-address
                        &allow-other-keys)
       arrived
-    (list :method method
-          :path path
-          :path-parameters path-parameters
-          :query query
-          :headers headers
-          :request-id request-id
-          :peer-address peer-address
-          :cancelled? (lambda () (application-runtime-requests-cancelled? application)))))
+    (flet ((request-value (headers)
+             (list :method method
+                   :path path
+                   :path-parameters path-parameters
+                   :query query
+                   :headers headers
+                   :request-id request-id
+                   :peer-address peer-address
+                   :cancelled? (lambda ()
+                                 (application-runtime-requests-cancelled? application)))))
+      (values (request-value (remove-if #'%credential-header? headers))
+              (request-value headers)))))
 
 (defun %transfer-coding-taken? (headers)
   "True when HEADERS name no transfer coding, or \"chunked\" and no other, in
@@ -317,7 +337,8 @@ any case, with white space around it. The one coding the application reads."
         (string-equal "chunked" (string-trim '(#\Space #\Tab) value)))))
 
 (defun %transport-stage (application request)
-  "The transport stage (ADR 0014) for REQUEST, the request value: the refusal
+  "The transport stage (ADR 0014) for REQUEST, the request value with every
+header (see %MAKE-REQUEST): the refusal
 of TRANSPORT-DECISION, or a pass. The client address and the scheme are not
 kept: no later stage of today reads them."
   (let ((headers (getf request :headers)))
@@ -345,10 +366,11 @@ seconds left of the subject's window."
 
 (defun %request-application-stages (application request admitted?)
   "The application's four stage functions for REQUEST, as closures (ADR 0018):
-admission passes when ADMITTED? and else refuses \"service_unavailable\"
-with Retry-After 1, transport is %TRANSPORT-STAGE, authentication is the
-application's authenticator, and the rate limit is %RATE-LIMIT-STAGE. The closures hold
-APPLICATION and REQUEST."
+REQUEST being the request value with every header (see %MAKE-REQUEST):
+admission passes when ADMITTED? and else refuses \"service_unavailable\" with
+Retry-After 1, transport is %TRANSPORT-STAGE, authentication is the
+application's authenticator, and the rate limit is %RATE-LIMIT-STAGE. The
+closures hold APPLICATION and REQUEST."
   (make-application-stages
    :admit (lambda ()
             (if admitted?
@@ -369,28 +391,62 @@ service that owns it, or NIL. Handles ERROR and nothing else."
   (destructuring-bind (&key method path &allow-other-keys) arrived
     (multiple-value-bind (answer found parameters) (find-route table method path)
       (let* ((route (and (eq answer :found) found))
-             (entry (and route (gethash route stages)))
-             (request (%make-request application arrived (and route parameters))))
-        (multiple-value-bind (outcome value)
-            (handler-case
-                (run-request-stages (%request-application-stages application request t)
-                                    (%request-head arrived length)
-                                    answer
-                                    :route route
-                                    :allow (and (eq answer :method-not-allowed) found)
-                                    :request request
-                                    :operation-stages (car entry)
-                                    :max-body-bytes (request-body-limit-bytes application)
-                                    :read-chunk (%gathered-reader
-                                                 (getf arrived :read-chunk)
-                                                 (request-body-limit-bytes application)
-                                                 (lambda ()
-                                                   (application-runtime-requests-cancelled?
-                                                    application))))
-              (request-body-unreadable ()
-                (values :refused (make-refusal "malformed_request")))
-              (error (condition) (values :failed condition)))
-          (values outcome value route (cdr entry)))))))
+             (entry (and route (gethash route stages))))
+        (multiple-value-bind (request whole-request)
+            (%make-request application arrived (and route parameters))
+          (multiple-value-bind (outcome value)
+              (handler-case
+                  (run-request-stages (%request-application-stages application whole-request t)
+                                      (%request-head arrived length)
+                                      answer
+                                      :route route
+                                      :allow (and (eq answer :method-not-allowed) found)
+                                      :request request
+                                      :operation-stages (car entry)
+                                      :max-body-bytes (request-body-limit-bytes application)
+                                      :read-chunk (%gathered-reader
+                                                   (getf arrived :read-chunk)
+                                                   (request-body-limit-bytes application)
+                                                   (lambda ()
+                                                     (application-runtime-requests-cancelled?
+                                                      application))))
+                (request-body-unreadable ()
+                  (values :refused (make-refusal "malformed_request")))
+                (error (condition) (values :failed condition)))
+            (values outcome value route (cdr entry))))))))
+
+(defun %handler-refusal-response (application owner request-id refusal)
+  "The response of REFUSAL, one a handler of OWNER answered: that of
+%REFUSAL-RESPONSE, except that a Problem of status 500 is a fault of the
+service, answered and reported by %FAILED-REQUEST!."
+  (let ((entry (find-catalog-entry (%catalog-of application) (refusal-code refusal))))
+    (if (and entry (= 500 (entry-status entry)))
+        (%failed-request! application owner request-id)
+        (%refusal-response application owner request-id refusal))))
+
+(defun %handled-response (application owner request-id method operation value)
+  "The response of VALUE, what the handler of OPERATION answered for OWNER to a
+request of METHOD: its Problem when it is a refusal; else the response
+HANDLER-RESPONSE makes of it, private to the subject for an authenticated
+operation and with no body for :HEAD, or the generic 500 when it makes none."
+  (if (refusal? value)
+      (%handler-refusal-response application owner request-id value)
+      (let ((response (handler-response value (operation-kind operation))))
+        (if (null response)
+            (%failed-request! application owner request-id)
+            (destructuring-bind (status headers body)
+                (if (eq :required (operation-authentication operation))
+                    (%private response)
+                    response)
+              (list status headers (if (eq method :head) "" body)))))))
+
+(defun %private (response)
+  "RESPONSE with Cache-Control \"private, no-store\" when it names none: the
+default of an authenticated answer (ADR 0003, \"Cache and privacy headers\")."
+  (destructuring-bind (status headers body) response
+    (if (getf headers :cache-control)
+        response
+        (list status (list* :cache-control "private, no-store" headers) body))))
 
 (defun %answer-admitted! (application table stages arrived length)
   "The values of %ANSWER! for an admitted request: what the stages make of it
@@ -407,12 +463,7 @@ lock."
                  (response
                    (ecase outcome
                      ((:handled :replayed)
-                      (let ((response (handler-response value (operation-kind operation))))
-                        (cond ((null response)
-                               (%failed-request! application owner request-id))
-                              ((eq method :head)
-                               (list (first response) (second response) ""))
-                              (t response))))
+                      (%handled-response application owner request-id method operation value))
                      (:refused
                       (%refusal-response application owner request-id value))
                      (:failed

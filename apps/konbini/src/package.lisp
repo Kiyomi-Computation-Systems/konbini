@@ -20,7 +20,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
                 #:make-operation-stages #:make-cursor-key
                 #:make-application-stages #:make-request-head #:run-request-stages
                 #:make-refusal #:refusal-code #:refusal-allow #:refusal-retry-after
-                #:refusal-problem #:operation-kind
+                #:refusal-problem #:refusal? #:operation-kind #:operation-authentication
                 #:+problem-type-prefix+ #:+problem-media-type+ #:read-problem-catalog
                 #:find-catalog-entry #:entry-status #:catalog-invalid #:make-problem
                 #:problem #:problem-status

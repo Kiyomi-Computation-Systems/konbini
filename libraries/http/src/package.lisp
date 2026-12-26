@@ -20,7 +20,7 @@ package to do it.")
   (:import-from #:konbini.lib.json
                 #:snake-case-name? #:json-value? #:json-object-from-alist
                 #:json-array-from-list #:parse-json #:json-malformed
-                #:json-object #:json-array? #:write-json)
+                #:json-object #:json-object? #:json-array? #:write-json)
   (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
   (:export
    ;; conditions
@@ -50,7 +50,7 @@ package to do it.")
    #:operation-id #:operation-kind #:operation-policy #:operation-contract
    #:operation-handler-factory
    #:operation-authentication #:operation-validator #:operation-body
-   #:operation-idempotency-key
+   #:operation-idempotency-key #:operation-query
    ;; table
    #:route-table #:route-table? #:compose-route-table #:route-table-routes
    #:route #:route? #:route-method #:route-path-template #:route-capability

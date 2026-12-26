@@ -396,15 +396,8 @@ constructed."
 
 (defun %make-stages! (application tag entry capability route)
   "The OPERATION-STAGES of ROUTE, an operation of CAPABILITY of the service ENTRY:
-its handler factory is called with the service's value and a fresh context, a
-property list:
-
-  :URL-BUILDER  the capability's URL builder
-  :CURSOR-KEY   the KONBINI.LIB.HTTP:CURSOR-KEY of this start
-  :WALL-CLOCK   a function of no arguments returning Unix milliseconds, for
-                the issue time and the expiry of a cursor
-
-A factory that signals an ERROR,
+its handler factory is called with the service's value and a fresh context, the
+property list that MAKE-SERVICE-SPEC documents. A factory that signals an ERROR,
 or answers no OPERATION-STAGES, ends the startup with \"routes_invalid\"
 against the service; the report names the operation and nothing of the
 condition."

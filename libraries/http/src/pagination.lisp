@@ -51,8 +51,9 @@ for, or NIL; and the issue code when they ask for none."
   "The validation issues of the parameters of QUERY, (NAME . VALUE) strings,
 whose name is not in ALLOWED, a list of strings compared as they are: a query
 issue \"unknown_parameter\" for each such name once, in order of first
-appearance. An operation refuses them (ADR 0003, \"Query parameter names and
-values\"), by giving them to READ-PAGE-REQUEST as :ISSUES. A parameter with no
+appearance. They are refused (ADR 0003, \"Query parameter names and values\"):
+RUN-REQUEST-STAGES does it for the names an operation's manifest does not
+declare, so an operation run by it has nothing to do here. A parameter with no
 name, or one a Problem cannot carry, is named \"(empty)\"."
   (check-type query list)
   (check-type allowed list)
@@ -79,8 +80,9 @@ by the stage protocol, so an operation's VALIDATE function can return it as it
 is: (values :pass PAGE-REQUEST) or (values :refuse REFUSAL).
 
 QUERY is the request's query, (NAME . VALUE) strings; other parameters are not
-looked at: allowing them (UNKNOWN-PARAMETER-ISSUES), and putting the effective
-filters into SCOPE, is the operation's. ISSUES are the validation issues the
+looked at: RUN-REQUEST-STAGES has refused those the operation does not declare
+\(limit and cursor among them), and putting the effective filters into SCOPE is
+the operation's. ISSUES are the validation issues the
 operation found itself; any makes the answer validation_error, which holds
 them first, then limit's and cursor's. A Problem sorts its issues
 (MAKE-PROBLEM). KEY, SCOPE, NOW and MAX-AGE are as DECODE-CURSOR takes them.
