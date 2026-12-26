@@ -82,6 +82,7 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "mounts-tests")
                (:file "boundary-tests")
                (:file "stage-tests")
+               (:file "collection-tests")
                (:file "target-tests")
                (:file "environment-tests")
                (:file "serve-tests")

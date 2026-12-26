@@ -587,7 +587,8 @@ and ON-EVENT the event function."
       (is equal +fk-names+ (mapcar #'first constructions))
       (is = 32 (length generation))
       (is string= "01010101010101010101010101010101" generation)
-      (is = 1 (fk-world-generation-counter world))
+      ;; the generation and the cursor key
+      (is = 2 (fk-world-generation-counter world))
       (let ((configuration (assemble-profile-configuration
                             profile :reader (lambda () (fk-database-pairs profile)))))
         (mapc (lambda (construction)
@@ -609,7 +610,8 @@ and ON-EVENT the event function."
     (start-application! second)
     (true (string/= (application-process-generation first)
                     (application-process-generation second)))
-    (is = 2 (fk-world-generation-counter world))))
+    ;; a generation and a cursor key for each
+    (is = 4 (fk-world-generation-counter world))))
 
 ;;; Failure at each step
 
@@ -1596,14 +1598,14 @@ of four passes its constructors, and the counts the source was asked for."
                                                               :initial-element 0))))))
     (start-application! application)
     (let ((jitter (getf (first (fk-world-constructor-calls world)) :jitter)))
-      (is equal '(16) counts)
+      (is equal '(32 16) counts)
       (values (funcall jitter) (funcall jitter) counts))))
 
 (define-test coordinator-the-default-jitter-is-four-octets-over-two-to-the-32
   (multiple-value-bind (first second counts) (fk-default-jitter '(1 2 3 4))
     (is = (/ #x01020304 (expt 2 32)) first)
     (is = first second)
-    (is equal '(4 4 16) counts))
+    (is equal '(4 4 32 16) counts))
   (multiple-value-bind (value) (fk-default-jitter '(255 255 255 255))
     (is = (/ #xFFFFFFFF (expt 2 32)) value)
     (true (< value 1)))
@@ -1613,10 +1615,11 @@ of four passes its constructors, and the counts the source was asked for."
   (multiple-value-bind (world profile application) (fk-setup)
     (declare (ignore profile))
     (start-application! application)
-    (is = 1 (fk-world-generation-counter world))
+    ;; the process generation and the cursor key
+    (is = 2 (fk-world-generation-counter world))
     (let ((value (funcall (getf (first (fk-world-constructor-calls world)) :jitter))))
-      (is = 2 (fk-world-generation-counter world))
-      (is = (/ (* 2 #x01010101) (expt 2 32)) value))
+      (is = 3 (fk-world-generation-counter world))
+      (is = (/ (* 3 #x01010101) (expt 2 32)) value))
     (stop-application! application)))
 
 (define-test coordinator-report-worker-event-refuses-what-it-does-not-know
@@ -2391,7 +2394,8 @@ order, with its service's value and a context holding the URL builder."
         (is eq (service-runtime-service (fk-entry application name))
             (cdr (assoc name (fk-world-routed world) :test #'string=)))
         (let ((context (cdr (assoc name contexts :test #'string=))))
-          (is equal '(:url-builder) (mapcar #'car (alexandria:plist-alist context)))
+          (is equal '(:cursor-key :url-builder :wall-clock)
+              (sort (mapcar #'car (alexandria:plist-alist context)) #'string<))
           (is equal (format nil "/api/v1/~A/items/7" name)
               (funcall (getf context :url-builder) "/items/7"))))
       (stop-application! application))))

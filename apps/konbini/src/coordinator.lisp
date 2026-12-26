@@ -397,7 +397,14 @@ constructed."
 (defun %make-stages! (application tag entry capability route)
   "The OPERATION-STAGES of ROUTE, an operation of CAPABILITY of the service ENTRY:
 its handler factory is called with the service's value and a fresh context, a
-property list of the capability's URL builder. A factory that signals an ERROR,
+property list:
+
+  :URL-BUILDER  the capability's URL builder
+  :CURSOR-KEY   the KONBINI.LIB.HTTP:CURSOR-KEY of this start
+  :WALL-CLOCK   a function of no arguments returning Unix milliseconds, for
+                the issue time and the expiry of a cursor
+
+A factory that signals an ERROR,
 or answers no OPERATION-STAGES, ends the startup with \"routes_invalid\"
 against the service; the report names the operation and nothing of the
 condition."
@@ -405,7 +412,9 @@ condition."
          (operation (route-operation route))
          (mounts (composition-mounts (application-runtime-composition application)))
          (context (list :url-builder (make-capability-url-builder
-                                      (mount-of mounts (capability-spec-id capability)))))
+                                      (mount-of mounts (capability-spec-id capability)))
+                        :cursor-key (application-runtime-cursor-key application)
+                        :wall-clock (application-runtime-wall-clock application)))
          (stages (handler-case (funcall (operation-handler-factory operation)
                                         (service-runtime-service entry) context)
                    (error ()
@@ -545,6 +554,13 @@ plus application.startup.deadline-ms."
               (%fail! application tag "application" "invalid_activation"))))
     (setf (application-runtime-generation application)
           (handler-case (make-process-generation (application-runtime-random-octets application))
+            (error () (%fail! application tag "application" "random_source_unavailable"))))
+    ;; The key that signs this start's cursors (ADR 0003, "Cursor properties";
+    ;; Phase 2, decision 15). Phase 3 replaces it with a secret reference, so
+    ;; that a cursor outlives its process. It is never reported.
+    (setf (application-runtime-cursor-key application)
+          (handler-case (make-cursor-key
+                         (funcall (application-runtime-random-octets application) 32))
             (error () (%fail! application tag "application" "random_source_unavailable"))))
     ;; Step 2
     (%checkpoint! application tag)

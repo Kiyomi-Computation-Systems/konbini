@@ -17,7 +17,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
   (:import-from #:konbini.lib.http
                 #:find-route #:route-table-routes #:route-capability #:route-operation
                 #:operation-handler-factory #:operation-id #:operation-stages?
-                #:make-operation-stages
+                #:make-operation-stages #:make-cursor-key
                 #:make-application-stages #:make-request-head #:run-request-stages
                 #:make-refusal #:refusal-code #:refusal-allow #:refusal-retry-after
                 #:refusal-problem #:operation-kind

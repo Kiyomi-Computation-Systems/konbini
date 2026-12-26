@@ -3,8 +3,9 @@
 route templates, route manifests and the composed route table (ADR 0003;
 the descriptor fields of ADR 0008); and Problem Details: the catalog check,
 the Problem value and its JSON, validation issues, and the shared outcome
-names of ADR 0018; and the request stages that take a request from the
-in-flight limit to the service operation.
+names of ADR 0018; the request stages that take a request from the
+in-flight limit to the service operation; and the wire conventions a provider
+uses: cursors, the collection envelope, entity tags and creation.
 
 Nothing here opens a socket, reads the clock or the environment, or keeps
 state. It reads a request body only through the function its caller gives,
@@ -18,7 +19,8 @@ package to do it.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.json
                 #:snake-case-name? #:json-value? #:json-object-from-alist
-                #:json-array-from-list #:parse-json #:json-malformed)
+                #:json-array-from-list #:parse-json #:json-malformed
+                #:json-object #:json-array? #:write-json)
   (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
   (:export
    ;; conditions
@@ -84,4 +86,16 @@ package to do it.")
    #:application-stages #:application-stages? #:make-application-stages
    #:operation-stages #:operation-stages? #:make-operation-stages
    #:read-body-within
-   #:run-request-stages))
+   #:run-request-stages
+   ;; cursors
+   #:+cursor-lifetime-ms+ #:+cursor-clock-skew-ms+ #:+cursor-maximum-length+ #:cursor-unencodable
+   #:cursor-key #:cursor-key? #:make-cursor-key
+   #:cursor-scope #:cursor-scope? #:make-cursor-scope
+   #:encode-cursor #:decode-cursor
+   ;; pagination
+   #:+page-limit-default+ #:+page-limit-maximum+
+   #:page-request #:page-request? #:page-request-limit #:page-request-after
+   #:read-page-request #:unknown-parameter-issues #:collection-envelope
+   ;; validators and creation
+   #:make-entity-tag #:if-none-match? #:retrieval-response #:created-response
+   #:no-content-response))

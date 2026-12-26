@@ -860,13 +860,13 @@ answers, but the value is reduced to :ISSUE."
   (is equal "urn:kcs:konbini:request:" +request-instance-prefix+)
   (is equal "application/problem+json" +problem-media-type+)
   (is equal '(:body :path :query :header) +issue-locations+)
-  (is equal '(400 401 404 405 406 409 412 413 415 422 428 500)
+  (is equal '(400 401 404 405 406 409 412 413 415 422 422 428 500)
       (mapcar #'cdr +required-problems+))
   (is equal '(("malformed_request" . 400) ("unauthorized" . 401) ("not_found" . 404)
               ("method_not_allowed" . 405) ("not_acceptable" . 406)
               ("idempotency_key_reused" . 409) ("precondition_failed" . 412)
               ("payload_too_large" . 413) ("unsupported_media_type" . 415)
-              ("validation_error" . 422) ("precondition_required" . 428)
+              ("validation_error" . 422) ("invalid_cursor" . 422) ("precondition_required" . 428)
               ("internal_error" . 500))
       +required-problems+)
   (is equal '(:subject-deleted :validation-failed :revision-precondition-failed
@@ -946,23 +946,24 @@ answers, but the value is reduced to :ISSUE."
                     "unsupported_media_type" "precondition_required"))
       (true (member code required :test #'string=)))
     ;; and nothing is required that the library does not answer with: the
-    ;; four outcomes, the two routing answers, the generic 500 and the five
-    (is = 12 (length required))
-    (is = 12 (length (remove-duplicates
+    ;; four outcomes, the two routing answers, the generic 500, the five and the
+    ;; invalid_cursor of READ-PAGE-REQUEST (WP15)
+    (is = 13 (length required))
+    (is = 13 (length (remove-duplicates
                       (append (mapcar #'outcome-problem-code
                                       (remove :unchanged +shared-outcomes+))
                               (mapcar #'route-answer-problem-code
                                       '(:not-found :method-not-allowed))
-                              (list "internal_error" "malformed_request" "not_acceptable"
-                                    "payload_too_large" "unsupported_media_type"
+                              (list "internal_error" "invalid_cursor" "malformed_request"
+                                    "not_acceptable" "payload_too_large" "unsupported_media_type"
                                     "precondition_required"))
                       :test #'string=)))
     (is equal (sort (copy-list required) #'string<)
         (sort (remove-duplicates
                (append (mapcar #'outcome-problem-code (remove :unchanged +shared-outcomes+))
                        (mapcar #'route-answer-problem-code '(:not-found :method-not-allowed))
-                       (list "internal_error" "malformed_request" "not_acceptable"
-                             "payload_too_large" "unsupported_media_type"
+                       (list "internal_error" "invalid_cursor" "malformed_request"
+                             "not_acceptable" "payload_too_large" "unsupported_media_type"
                              "precondition_required"))
                :test #'string=)
               #'string<))))
