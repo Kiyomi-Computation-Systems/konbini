@@ -78,6 +78,8 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
     "application.listener.port"
     "application.log.level"
     "application.proxy.trusted-addresses"
+    "application.rate-limit.requests-per-minute"
+    "application.request.max-body-bytes"
     "application.request.max-in-flight"
     "application.runtime.heap-mb"
     "application.shutdown.grace-ms"
@@ -127,6 +129,8 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
                 ("application.listener.port" . 5000)
                 ("application.log.level" . "info")
                 ("application.proxy.trusted-addresses" . "none")
+                ("application.rate-limit.requests-per-minute" . 600)
+                ("application.request.max-body-bytes" . 1048576)
                 ("application.request.max-in-flight" . 56)
                 ("application.runtime.heap-mb" . 1024)
                 ("application.service.spine-echo.enabled" . :true)
@@ -160,6 +164,10 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
     ("KONBINI_APPLICATION_SHUTDOWN_REQUEST_DRAIN_MS"
      "application.shutdown.request-drain-ms" 0 119000)
     ("KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT" "application.request.max-in-flight" 1 511)
+    ("KONBINI_APPLICATION_REQUEST_MAX_BODY_BYTES" "application.request.max-body-bytes"
+     1024 16777216)
+    ("KONBINI_APPLICATION_RATE_LIMIT_REQUESTS_PER_MINUTE"
+     "application.rate-limit.requests-per-minute" 60 60000)
     ("KONBINI_APPLICATION_HEALTH_READINESS_BUDGET_MS"
      "application.health.readiness-budget-ms" 100 5000)
     ("KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS" "application.worker.cancel-wait-ms" 1000 60000)
@@ -502,7 +510,7 @@ WINDOW and the cancel wait CANCEL-WAIT-MS, and ARGUMENTS for the assembly."
 (define-test the-application-slice-holds-only-application-keys
   (let ((slice (config-slice (config-of (list (echo) (store)) :reader (with-store))
                              "application")))
-    (is equal 19 (length slice))
+    (is equal 21 (length slice))
     (true (every (lambda (pair) (eql 0 (search "application." (car pair)))) slice))))
 
 (define-test an-unknown-owner-has-an-empty-slice

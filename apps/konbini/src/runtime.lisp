@@ -97,8 +97,16 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   ;; The listener's seam and the event function (see MAKE-APPLICATION).
   (listen-function nil :read-only t)
   (on-event nil :read-only t)
+  ;; Stage 1's function (see authentication.lisp).
+  (authenticator nil :read-only t)
   ;; Woken, with RECORD-MUTEX, whenever the shutdown request is set.
   (stop-queue (sb-thread:make-waitqueue :name "application stop request") :read-only t)
+  ;; Set at startup step 6 from the transport keys of ADR 0014: the trusted
+  ;; proxies, parsed once, and whether plain HTTP passes.
+  (trusted-addresses nil)
+  (allow-insecure? nil)
+  ;; Set at startup step 6: the windows of stage 3, one RATE-LIMITER.
+  (rate-limiter nil)
   ;; Set at startup step 6: the gate (closed until APP-04), the route table
   ;; and the function that stops the bound listener.
   (gate nil)
@@ -158,6 +166,7 @@ over 2^32, so a real number from 0 up to but not including 1."
 (defun make-application (profile configuration &key (clock #'monotonic-ms) random-octets
                                                  lock-function jitter listen-function
                                                  on-event (wall-clock #'%wall-clock-ms)
+                                                 (authenticator #'deny-all-authenticator)
                                                  (problems (application-problems)))
   "A fresh APPLICATION-RUNTIME in :NEW for PROFILE and CONFIGURATION, an
 EFFECTIVE-CONFIG assembled for that profile. It has no side effect: nothing
@@ -213,6 +222,8 @@ is read, opened, locked or constructed, and no random octet is drawn.
   request identifiers carry. CLOCK is monotonic and cannot serve.
 - PROBLEMS: the problem catalog as plain data (APPLICATION-PROBLEMS), read at
   startup step 2.
+- AUTHENTICATOR: the function of stage 1 (see authentication.lisp). The
+  default denies every request; a test gives a fixture's.
 
 TYPE-ERROR for an argument of another type."
   (check-type profile profile)
@@ -224,8 +235,9 @@ TYPE-ERROR for an argument of another type."
   (check-type listen-function (or null function))
   (check-type on-event (or null function))
   (check-type wall-clock function)
+  (check-type authenticator function)
   (%make-application-runtime
-   :wall-clock wall-clock :problems problems
+   :wall-clock wall-clock :problems problems :authenticator authenticator
    :listen-function (or listen-function (make-listen-function))
    :on-event (or on-event (lambda (level code &rest fields)
                             (declare (ignore level code fields))

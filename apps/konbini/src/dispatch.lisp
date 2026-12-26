@@ -15,6 +15,7 @@ START-LISTENER! describes: a request, answered by HANDLE-REQUEST!, or a
       (%note-server! application arrival)
       (handle-request! application (getf arrival :method) (getf arrival :target)
                        :headers (getf arrival :headers)
+                       :read-chunk (or (getf arrival :read-chunk) (constantly nil))
                        :peer-address (getf arrival :peer-address)
                        :server-status (getf arrival :server-status))))
 
@@ -45,7 +46,8 @@ condition, which can hold text of the request."
             konbini.lib.uuidv7:+uuidv7-random-octet-count+)))
 
 (defun handle-request! (application method target
-                        &key headers (peer-address "") server-status)
+                        &key headers (peer-address "") server-status
+                          (read-chunk (constantly nil)))
   "Answer one request to APPLICATION and return the response, a list (STATUS
 HEADERS BODY). It is what the listener's handler calls, on the request's
 thread, and a test may call it without a listener. Safe from any thread and in
@@ -53,9 +55,16 @@ every state of the application.
 
 METHOD is a keyword. TARGET is the raw request target, undecoded, query and
 all. HEADERS is an alist of (lowercase-name . value) strings as the server gave
-them. SERVER-STATUS is 400 or 500 when the server could not make a request of
-what it read and asks for the answer in its place: TARGET and HEADERS are then
-only for the record. Anything else is a TYPE-ERROR.
+them. PEER-ADDRESS is the address of the connection's other end. SERVER-STATUS
+is 400 or 500 when the server could not make a request of what it read and asks
+for the answer in its place: TARGET and HEADERS are then only for the record.
+READ-CHUNK gives the body as KONBINI.LIB.HTTP:READ-BODY-WITHIN asks: an octet
+vector at each call, NIL at the end; it may signal REQUEST-BODY-UNREADABLE.
+Anything else is a TYPE-ERROR.
+
+The body is read through %GATHERED-READER: the library is given one piece, and
+once the application has asked request work to stop no more is read and the
+request is malformed_request.
 
 One request identifier is made before anything else is looked at. Every
 response carries it as X-Request-ID, and a Problem as its request_id and
@@ -66,7 +75,8 @@ In order:
 
 - SERVER-STATUS: the Problem malformed_request (400) or internal_error (500).
 - PARSE-REQUEST-TARGET refuses the target, or DECLARED-LENGTH the
-  Content-Length: the Problem malformed_request.
+  Content-Length, or there is a Transfer-Encoding that is not \"chunked\": the
+  Problem malformed_request.
 - By CLASSIFY-REQUEST of METHOD and the decoded path:
   - :HEALTH: LIVE-RESPONSE, always, in every state. It takes no lock of the
     application, asks no service and does not touch the gate, so it is answered
@@ -79,17 +89,20 @@ In order:
     CALL-WITH-ADMISSION, before the route is looked up and before a service is
     touched. Refused, which is whenever the gate is closed (before APP-04, and
     from APP-09 or APP-10 on), or the count equals
-    application.request.max-in-flight, or the application has no gate yet:
-    UNAVAILABLE-RESPONSE. Admitted: FIND-ROUTE of the library in the
-    application's route table, then RUN-REQUEST-STAGES with its answer, the
-    route's operation stages (made by the handler factory at startup step 6),
-    the request value of %MAKE-REQUEST, a head of the declared length,
-    Content-Type, Accept and If-Match, and the application's stage functions,
-    made for this request as closures: admission and transport pass,
-    authentication refuses \"unauthorized\" (the deny-all authenticator: an
-    operation that declares authentication :NONE never reaches it) and the rate
-    limit passes. The handler is called as (HANDLER CONTEXT REQUEST INPUT), and
-    CONTEXT and INPUT are NIL for the operations of today. What the stages
+    application.request.max-in-flight, or the application has no gate yet.
+    Admitted or refused, the stages run in RUN-REQUEST-STAGES, in the
+    library's order, with the application's stage functions made for this
+    request as closures. Refused, the admission stage answers
+    service_unavailable with Retry-After 1, and no route is looked up.
+    Admitted: FIND-ROUTE of the library in the application's route table gives
+    the library its answer; with a route go its operation stages (made by the
+    handler factory at startup step 6), the request value of %MAKE-REQUEST, a
+    head of the declared length, Content-Type, Accept and If-Match, the limit
+    application.request.max-body-bytes and READ-CHUNK. The application's
+    stages are transport (%TRANSPORT-STAGE, ADR 0014), authentication (the
+    application's authenticator; an operation that declares authentication
+    :NONE never reaches it) and the rate limit (%RATE-LIMIT-STAGE, ADR 0003).
+    The handler is called as (HANDLER CONTEXT REQUEST INPUT). What the stages
     answer:
 
     - :HANDLED: HANDLER-RESPONSE of the handler's result for the operation's
@@ -97,8 +110,9 @@ In order:
       headers with an empty body. No response gives the Problem internal_error
       and the event \"request_failed\".
     - :REFUSED: the Problem of the refusal's code and issues, with its Allow
-      and Retry-After as headers. A code the catalog lacks gives the Problem
-      internal_error and the event.
+      and Retry-After as headers, and WWW-Authenticate with a 401. A body that
+      cannot be read is malformed_request. A code the catalog lacks gives the
+      Problem internal_error and the event.
     - A handler or a stage function that signals an ERROR gives the generic
       500 Problem and the event. Nothing but ERROR is handled: a storage
       condition in a handler is not caught here (ADR 0015, \"Failing
@@ -118,6 +132,7 @@ every admitted path would be unknown; no request is admitted then."
   (check-type headers list)
   (check-type peer-address string)
   (check-type server-status (or null (member 400 500)))
+  (check-type read-chunk function)
   (let ((began (%now application)))
     (multiple-value-bind (request-id failure)
         (handler-case (%new-request-id application)
@@ -131,7 +146,7 @@ every admitted path would be unknown; no request is admitted then."
                 (progn
                   (%record-client-id! application headers request-id)
                   (%answer! application request-id method target headers peer-address
-                            server-status))
+                            server-status read-chunk))
               (error (condition)
                 (%failed-request! application "application" request-id condition)))
           (destructuring-bind (status response-headers body) response
@@ -178,7 +193,8 @@ CONDITION; the event holds its type."
                           (unexpected-condition-problem catalog condition request-id)
                           (make-problem catalog "internal_error" request-id)))))
 
-(defun %answer! (application request-id method target headers peer-address server-status)
+(defun %answer! (application request-id method target headers peer-address server-status
+                 read-chunk)
   "Three values: the response without its X-Request-ID, and the operation
 identifier and the service's name when a route was found. See HANDLE-REQUEST!."
   (if server-status
@@ -187,7 +203,7 @@ identifier and the service's name when a route was found. See HANDLE-REQUEST!."
           (%failed-request! application "application" request-id))
       (multiple-value-bind (path query) (parse-request-target target)
         (multiple-value-bind (length length?) (declared-length headers)
-          (if (or (null path) (not length?))
+          (if (or (null path) (not length?) (not (%transfer-coding-taken? headers)))
               (%problem-answer application request-id "malformed_request")
               (ecase (classify-request method path)
                 (:health (live-response))
@@ -198,7 +214,8 @@ identifier and the service's name when a route was found. See HANDLE-REQUEST!."
                 (:api (%handle-api! application
                                     (list :method method :path path :query query
                                           :headers headers :request-id request-id
-                                          :peer-address peer-address)
+                                          :peer-address peer-address
+                                          :read-chunk read-chunk)
                                     length))))))))
 
 (defun %handle-api! (application arrived length)
@@ -211,18 +228,51 @@ called. The values of %ANSWER!."
         (values (application-runtime-gate application)
                 (application-runtime-route-table application)
                 (application-runtime-route-stages application)))
-    (if (null gate)
-        (unavailable-response)
-        (call-with-admission
-         gate
-         (lambda () (%answer-admitted! application table stages arrived length))
-         #'unavailable-response))))
+    (flet ((refused () (%answer-unadmitted! application arrived length)))
+      (if (null gate)
+          (refused)
+          (call-with-admission
+           gate
+           (lambda () (%answer-admitted! application table stages arrived length))
+           #'refused)))))
 
-(defun request-body-limit-bytes ()
+(defun %answer-unadmitted! (application arrived length)
+  "The values of %ANSWER! for a request the gate did not admit: the stages are
+run with an admission function that refuses \"service_unavailable\", so a
+full gate answers through the same Problem path as every refusal. The route is
+never looked up, and no service is touched."
+  (let ((request-id (getf arrived :request-id)))
+    (multiple-value-bind (outcome refusal)
+        (run-request-stages (%request-application-stages application '() nil)
+                            (%request-head arrived length)
+                            :not-found)
+      (declare (ignore outcome))
+      (values (%refusal-response application "application" request-id refusal) nil nil))))
+
+(defun %request-head (arrived length)
+  "The head of the request ARRIVED, whose declared length is LENGTH."
+  (let ((headers (getf arrived :headers)))
+    (make-request-head :content-length length
+                       :content-type (header-value headers "content-type")
+                       :accept (header-value headers "accept")
+                       :if-match (header-value headers "if-match"))))
+
+(defun %refusal-response (application owner request-id refusal)
+  "The response of REFUSAL, a stage's: its Problem with its Allow and
+Retry-After, or the generic 500 reported against OWNER when the catalog lacks
+its code."
+  (if (find-catalog-entry (%catalog-of application) (refusal-code refusal))
+      (problem-response (refusal-problem (%catalog-of application) refusal request-id)
+                        :allow (refusal-allow refusal)
+                        :retry-after (refusal-retry-after refusal))
+      (%failed-request! application owner request-id)))
+
+(defun request-body-limit-bytes (application)
   "The most octets of a request body that the stages read: the one body limit of
-the application. Interim: 0 until the body limit key and the body reader of
-WP14, which no operation of today declares a use for."
-  0)
+the application, application.request.max-body-bytes (ADR 0003, \"Request
+limits\")."
+  (konbini.lib.config:config-value (application-runtime-configuration application)
+                                   "application.request.max-body-bytes"))
 
 (defun %make-request (application arrived path-parameters)
   "The request value, the one thing of a request that a service's functions are
@@ -247,7 +297,9 @@ application:
   one.
 - :CANCELLED?: a function of no arguments, true once the application has asked
   request work to stop (after APP-11; see STOP-APPLICATION!)."
-  (destructuring-bind (&key method path query headers request-id peer-address) arrived
+  (destructuring-bind (&key method path query headers request-id peer-address
+                       &allow-other-keys)
+      arrived
     (list :method method
           :path path
           :path-parameters path-parameters
@@ -257,21 +309,56 @@ application:
           :peer-address peer-address
           :cancelled? (lambda () (application-runtime-requests-cancelled? application)))))
 
-(defun %request-application-stages (application request)
+(defun %transfer-coding-taken? (headers)
+  "True when HEADERS name no transfer coding, or \"chunked\" and no other, in
+any case, with white space around it. The one coding the application reads."
+  (let ((value (header-value headers "transfer-encoding")))
+    (or (null value)
+        (string-equal "chunked" (string-trim '(#\Space #\Tab) value)))))
+
+(defun %transport-stage (application request)
+  "The transport stage (ADR 0014) for REQUEST, the request value: the refusal
+of TRANSPORT-DECISION, or a pass. The client address and the scheme are not
+kept: no later stage of today reads them."
+  (let ((headers (getf request :headers)))
+    (multiple-value-bind (decision code)
+        (transport-decision (application-runtime-trusted-addresses application)
+                            (application-runtime-allow-insecure? application)
+                            (getf request :peer-address)
+                            (header-value headers "x-forwarded-for")
+                            (header-value headers "x-forwarded-proto")
+                            (getf request :path))
+      (ecase decision
+        (:pass (values :pass nil))
+        (:refuse (values :refuse (make-refusal code)))))))
+
+(defun %rate-limit-stage (application context)
+  "The rate limit stage for CONTEXT, the request context authentication gave:
+count the request against its subject, or refuse \"rate_limited\" with the
+seconds left of the subject's window."
+  (let ((retry-after (take-rate-slot! (application-runtime-rate-limiter application)
+                                      (context-subject-id context)
+                                      (%now application))))
+    (if retry-after
+        (values :refuse (make-refusal "rate_limited" :retry-after retry-after))
+        (values :pass nil))))
+
+(defun %request-application-stages (application request admitted?)
   "The application's four stage functions for REQUEST, as closures (ADR 0018):
-admission and transport pass, authentication is the deny-all authenticator and
-refuses \"unauthorized\", and the rate limit passes. The closures hold
-APPLICATION and REQUEST for the stages that WP13 and WP14 build on them."
-  (declare (ignorable application request))
+admission passes when ADMITTED? and else refuses \"service_unavailable\"
+with Retry-After 1, transport is %TRANSPORT-STAGE, authentication is the
+application's authenticator, and the rate limit is %RATE-LIMIT-STAGE. The closures hold
+APPLICATION and REQUEST."
   (make-application-stages
-   :admit (lambda () (values :pass nil))
-   :transport (lambda () (values :pass nil))
+   :admit (lambda ()
+            (if admitted?
+                (values :pass nil)
+                (values :refuse (make-refusal "service_unavailable" :retry-after 1))))
+   :transport (lambda () (%transport-stage application request))
    :authenticate (lambda (route head)
-                   (declare (ignore route head))
-                   (values :refuse (make-refusal "unauthorized")))
-   :rate-limit (lambda (context)
-                 (declare (ignore context))
-                 (values :pass nil))))
+                   (funcall (application-runtime-authenticator application)
+                            route head request))
+   :rate-limit (lambda (context) (%rate-limit-stage application context))))
 
 (defun %run-stages! (application table stages arrived length)
   "Take the request through FIND-ROUTE and RUN-REQUEST-STAGES. Four values:
@@ -279,26 +366,29 @@ the outcome, :HANDLED, :REPLAYED, :REFUSED or :FAILED (a handler or stage
 function signalled an ERROR, or the stages were given no stages for a route);
 the result, refusal or condition; the ROUTE, or NIL; and the name of the
 service that owns it, or NIL. Handles ERROR and nothing else."
-  (destructuring-bind (&key method path headers &allow-other-keys) arrived
+  (destructuring-bind (&key method path &allow-other-keys) arrived
     (multiple-value-bind (answer found parameters) (find-route table method path)
       (let* ((route (and (eq answer :found) found))
              (entry (and route (gethash route stages)))
              (request (%make-request application arrived (and route parameters))))
         (multiple-value-bind (outcome value)
             (handler-case
-                (run-request-stages (%request-application-stages application request)
-                                    (make-request-head
-                                     :content-length length
-                                     :content-type (header-value headers "content-type")
-                                     :accept (header-value headers "accept")
-                                     :if-match (header-value headers "if-match"))
+                (run-request-stages (%request-application-stages application request t)
+                                    (%request-head arrived length)
                                     answer
                                     :route route
                                     :allow (and (eq answer :method-not-allowed) found)
                                     :request request
                                     :operation-stages (car entry)
-                                    :max-body-bytes (request-body-limit-bytes)
-                                    :read-chunk (constantly nil))
+                                    :max-body-bytes (request-body-limit-bytes application)
+                                    :read-chunk (%gathered-reader
+                                                 (getf arrived :read-chunk)
+                                                 (request-body-limit-bytes application)
+                                                 (lambda ()
+                                                   (application-runtime-requests-cancelled?
+                                                    application))))
+              (request-body-unreadable ()
+                (values :refused (make-refusal "malformed_request")))
               (error (condition) (values :failed condition)))
           (values outcome value route (cdr entry)))))))
 
@@ -324,12 +414,7 @@ lock."
                                (list (first response) (second response) ""))
                               (t response))))
                      (:refused
-                      (if (find-catalog-entry (%catalog-of application) (refusal-code value))
-                          (problem-response
-                           (refusal-problem (%catalog-of application) value request-id)
-                           :allow (refusal-allow value)
-                           :retry-after (refusal-retry-after value))
-                          (%failed-request! application owner request-id)))
+                      (%refusal-response application owner request-id value))
                      (:failed
                       (%failed-request! application owner request-id value)))))
             (values response (and operation (operation-id operation)) service))))))

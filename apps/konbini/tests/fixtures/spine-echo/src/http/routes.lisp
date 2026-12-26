@@ -94,11 +94,37 @@ to the application."
                            (declare (ignore context))
                            (make-operation-stages :handler (funcall handler-for echo)))))
 
+(defun %submit (context request input)
+  "The /submit operation (WP14): answer \"submitted\" once the stages have read
+and parsed the JSON body."
+  (declare (ignore context request input))
+  (list 200 '(:content-type "text/plain") "submitted"))
+
+(defun %private (context request input)
+  "The /private operation (WP14): answer \"private\". The stages give it a
+request only with a principal."
+  (declare (ignore context request input))
+  (list 200 '(:content-type "text/plain") "private"))
+
+(defun %post-operation (id template handler authentication)
+  "The data of one non-JSON POST operation of spine-echo that takes a JSON body
+and declares AUTHENTICATION, as %OPERATION describes the rest."
+  (list :method :post
+        :template template
+        :operation-id (concatenate 'string "spine-echo." id)
+        :kind :non-json
+        :policy :spine-open
+        :contract (concatenate 'string "spine-echo/" id)
+        :request (list :authentication authentication :body :json)
+        :handler-factory (lambda (echo context)
+                           (declare (ignore echo context))
+                           (make-operation-stages :handler handler))))
+
 (defun spine-echo-manifest ()
   "The route manifest of the echo fixture, as plain data for the application to
-read (a fresh list on each call): seven unauthenticated GET operations of the
-non-JSON kind, with the opaque policy :SPINE-OPEN and a contract reference
-each.
+read (a fresh list on each call): seven unauthenticated GET operations and two
+POST operations with a JSON body, all of the non-JSON kind, with the opaque
+policy :SPINE-OPEN and a contract reference each.
 
 - /ping (\"spine-echo.ping\"): 200, text/plain, \"pong\", at once.
 - /hold (\"spine-echo.hold\"): the request is held in the echo (see %HOLD).
@@ -111,6 +137,9 @@ each.
   error nothing handles; 200, \"spawned\".
 - /collect (\"spine-echo.collect\"): one full collection over about 275 MiB of
   live conses; 200, \"collected\".
+- POST /submit (\"spine-echo.submit\"): unauthenticated; 200, \"submitted\".
+- POST /private (\"spine-echo.private\"): the one operation of the fixtures that
+  requires authentication; 200, \"private\". A built profile denies it.
 
 The handler factory of each is called with the echo, a SPINE-ECHO, and the
 context of the application, and answers the operation's stages. A handler
@@ -126,4 +155,6 @@ BODY)."
               (%operation "exhaustHeapSlowly" "/exhaust-heap-slowly"
                           (constantly #'%exhaust-heap-slowly))
               (%operation "spawnError" "/spawn-error" (constantly #'%spawn-error))
-              (%operation "collect" "/collect" (constantly #'%collect)))))
+              (%operation "collect" "/collect" (constantly #'%collect))
+              (%post-operation "submit" "/submit" #'%submit :none)
+              (%post-operation "private" "/private" #'%private :required))))

@@ -196,3 +196,45 @@ encoding undone: three values. NIL when TEXT holds no status line."
 HC-PARSE-RESPONSE."
   (hc-parse-response (hc-exchange port (hc-request-text :get path)
                                   :timeout timeout)))
+
+(defun st-allowing-insecure (pairs)
+  "PAIRS, (KEY . TEXT) of configuration, with plain HTTP allowed unless PAIRS
+says otherwise: the tests that are about something else send no forwarded
+headers, and the default refuses every /api/v1 request without them."
+  (if (assoc "application.transport.allow-insecure" pairs :test #'string=)
+      pairs
+      (cons '("application.transport.allow-insecure" . "true") pairs)))
+
+(defun st-without-insecure-warning (pairs on-event)
+  "ON-EVENT, a function or NIL, but deaf to the start's warning that plain
+HTTP is allowed when it was ST-ALLOWING-INSECURE that allowed it: the tests
+that list every event of a start are about something else."
+  (if (or (null on-event)
+          (assoc "application.transport.allow-insecure" pairs :test #'string=))
+      on-event
+      (lambda (level code &rest fields)
+        (unless (string= code "insecure_transport_allowed")
+          (apply on-event level code fields)))))
+
+;;; The fixture authenticator (ADR 0004: "Tests may use a fixture constructor").
+;;; It is test code: no build profile holds it.
+
+(defvar *st-contexts* '()
+  "The request contexts the fixture authenticator made, newest first. Set, not
+bound: it runs on the listener's request threads.")
+
+(defun st-bearer (subject-id)
+  "The Authorization value the fixture authenticator takes for SUBJECT-ID."
+  (concatenate 'string "Bearer " subject-id))
+
+(defun st-authenticate (route head request)
+  "An authenticator for tests: the request's Authorization is \"Bearer \" and
+the subject identifier. The context carries the request's own identifier."
+  (declare (ignore route head))
+  (let ((authorization (cdr (assoc "authorization" (getf request :headers) :test (function string=)))))
+    (if (and authorization (alexandria:starts-with-subseq "Bearer " authorization))
+        (let ((context (fixture-request-context :subject-id (subseq authorization 7)
+                                                :request-id (getf request :request-id))))
+          (sb-ext:atomic-push context (symbol-value '*st-contexts*))
+          (values :pass context))
+        (values :refuse (konbini.lib.http:make-refusal "unauthorized")))))

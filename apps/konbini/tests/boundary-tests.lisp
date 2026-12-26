@@ -17,10 +17,10 @@ bound: the handlers run on the listener's request threads.")
   "What the handler of /tick calls.")
 
 (defun bd-operation (id method template &key (kind :normal) (authentication :none) body
-                                          validate handler)
+                                          validate handler (capability "bd"))
   "The data of one operation of BD."
   (list :method method :template template
-        :operation-id (concatenate 'string "bd." id)
+        :operation-id (concatenate 'string capability "." id)
         :kind kind :policy :bd-policy :contract "bd.contract"
         :request (append (list :authentication authentication)
                          (and body (list :body body)))
@@ -131,22 +131,26 @@ bound: the handlers run on the listener's request threads.")
                                          :manifest (lambda ()
                                                      (list :operations (bd-operations)))))))))
 
-(defun bd-application (port world &rest arguments &key pairs &allow-other-keys)
-  "A new application of BD over the real listener at PORT, reporting to WORLD."
-  (let* ((profile (bd-profile))
+(defun bd-application (port world &rest arguments &key pairs profile &allow-other-keys)
+  "A new application of BD, or of PROFILE, over the real listener at PORT,
+reporting to WORLD."
+  (let* ((profile (or profile (bd-profile)))
          (variables (mapcar (lambda (pair)
                               (cons (konbini.lib.config:environment-name (car pair)) (cdr pair)))
-                            (append pairs
-                                    (list (cons "application.listener.address" "127.0.0.1")
-                                          (cons "application.listener.port"
-                                                (format nil "~D" port))
-                                          (cons "application.listener.max-threads" "16")
-                                          (cons "application.listener.io-timeout-seconds" "3")))))
+                            (append (st-allowing-insecure pairs)
+                                    (remove-if
+                                     (lambda (default) (assoc (car default) pairs :test #'string=))
+                                     (list (cons "application.listener.address" "127.0.0.1")
+                                           (cons "application.listener.port"
+                                                 (format nil "~D" port))
+                                           (cons "application.listener.max-threads" "16")
+                                           (cons "application.listener.io-timeout-seconds" "3"))))))
          (application (apply #'make-application profile
                              (assemble-profile-configuration profile
                                                              :reader (lambda () variables))
-                             :on-event (fk-recording-on-event world)
-                             (alexandria:remove-from-plist arguments :pairs))))
+                             :on-event (st-without-insecure-warning
+                                        pairs (fk-recording-on-event world))
+                             (alexandria:remove-from-plist arguments :pairs :profile))))
     (setf (fk-world-application world) application)
     application))
 
@@ -399,7 +403,10 @@ by bare line feeds, get no answer at all."
       (is = 0 (length *bd-requests*))
       (dolist (value '("0" "000" "   0   "))
         (is eql 200 (bd-send port (post (format nil "Content-Length: ~A" value))) value))
-      (bd-problem port 413 "payload_too_large" (post "Content-Length: 1"))
+      ;; the limit is application.request.max-body-bytes, 1 MiB by default;
+      ;; POST /post takes no body, which is never read
+      (is eql 200 (bd-send port (post "Content-Length: 1048576")))
+      (bd-problem port 413 "payload_too_large" (post "Content-Length: 1048577"))
       (bd-problem port 413 "payload_too_large"
                   (post "Content-Length: 99999999999999999999")))))
 
@@ -483,7 +490,8 @@ and keeps another name's lines apart; Clack's table keeps the last of them."
                                (bd-lines "POST /health/ready HTTP/1.1" "Host: h"))))
       (is equal "GET" (bd-header headers "allow")))
     (bd-problem port 400 "malformed_request" (bd-lines "OPTIONS * HTTP/1.1" "Host: h"))
-    (bd-problem port 401 "unauthorized" (bd-target "/api/v1/bd/secret"))
+    (let ((headers (bd-problem port 401 "unauthorized" (bd-target "/api/v1/bd/secret"))))
+      (is equal "Bearer" (bd-header headers "www-authenticate")))
     (let ((headers (bd-problem port 503 "service_unavailable" (bd-target "/api/v1/bd/busy"))))
       (is equal "7" (bd-header headers "retry-after")))
     (multiple-value-bind (headers body)
@@ -574,7 +582,7 @@ identifier's: the source and a function of no argument giving the count."
                    (dp-wait-until (lambda () (= 1 (application-in-flight application))))
                    (multiple-value-bind (status headers body) (bd-get port "/api/v1/bd/ok")
                      (is eql 503 status)
-                     (is equal "" body "the gate's 503 keeps its empty body until WP14")
+                     (is equal (bd-header headers "x-request-id") (bd-member body "request_id"))
                      (is equal "1" (bd-header headers "retry-after"))
                      (true (konbini.lib.uuidv7:uuidv7? (bd-header headers "x-request-id")))
                      (push (bd-header headers "x-request-id") seen)))

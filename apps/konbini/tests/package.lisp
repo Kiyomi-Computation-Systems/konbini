@@ -14,6 +14,9 @@
                 #:operation-context-deadline-ms #:operation-context-stop-requested?
                 #:preflight-service! #:record-handle! #:service-health
                 #:service-transition #:start-service! #:stop-service!)
+  (:import-from #:konbini.lib.identity #:context-subject-id #:context-request-id)
+  (:import-from #:konbini.lib.identity.fixture
+                #:fixture-request-context #:+fixture-subject-id+)
   (:import-from #:konbini.lib.sqlite #:database-lock-held)
   (:import-from #:konbini.lib.test-support
                 #:check-property #:gen-choice #:gen-integer #:gen-tuple)

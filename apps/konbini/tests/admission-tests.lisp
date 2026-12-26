@@ -297,15 +297,21 @@ test process."
     (is = 0 reads)))
 
 (define-test admission-wait-with-the-deadline-reached-is-false-at-once
-  (let ((gate (ad-open-gate 2))
-        (cell (cons 100 0)))
+  (let ((gate (ad-open-gate 2)))
     (admit-request! gate)
-    (let ((start (get-internal-real-time)))
-      (false (wait-for-admitted-requests! gate (ad-fake-clock cell) 100))
-      (false (wait-for-admitted-requests! gate (ad-fake-clock cell) 50))
-      (true (< (- (get-internal-real-time) start)
-               (* 0.015 internal-time-units-per-second))))
-    (true (plusp (cdr cell)))
+    ;; A wait is a second reading of the clock. The later readings are far
+    ;; ahead, so that a wait that should not be ends and is seen here.
+    (flet ((wait (deadline)
+             (let ((reads 0))
+               (false (wait-for-admitted-requests!
+                       gate (lambda () (if (= 1 (incf reads)) 100 1000000)) deadline))
+               (is = 1 reads))))
+      (let ((start (get-internal-real-time)))
+        (wait 100)
+        (wait 50)
+        ;; wide: it only catches a sleep before the clock is read, and a
+        ;; loaded machine holds a thread far longer than the calls take
+        (true (< (- (get-internal-real-time) start) internal-time-units-per-second))))
     (is = 1 (admission-in-flight gate))
     (true (admission-gate-open? gate))))
 

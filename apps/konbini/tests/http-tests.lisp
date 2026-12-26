@@ -88,15 +88,10 @@ name, with no extra header) and BODY."
   (dolist (bad '(:live :unknown nil t "ready" 0 :READY-X))
     (fail (readiness-response bad) 'type-error)))
 
-(define-test http-unavailable-response-has-retry-after-and-no-body
-  (ht-check-response (unavailable-response) 503
-                     '(:retry-after "1" :cache-control "no-store") ""))
-
 (define-test http-every-response-function-returns-a-fresh-response-that-is-a-response
   (dolist (maker (list #'live-response (lambda () (readiness-response :ready))
                        (lambda () (readiness-response :degraded))
-                       (lambda () (readiness-response :not-ready))
-                       #'unavailable-response))
+                       (lambda () (readiness-response :not-ready))))
     (let ((first (funcall maker)))
       (true (response? first))
       (is equal first (funcall maker))
@@ -207,3 +202,41 @@ name, with no extra header) and BODY."
     (dolist (code (append (mapcar #'car konbini.lib.http:+required-problems+)
                           '("service_unavailable")))
       (true (konbini.lib.http:find-catalog-entry catalog code) code))))
+
+(define-test http-only-a-401-carries-a-challenge
+  (let* ((catalog (konbini.lib.http:read-problem-catalog (application-problems)))
+         (identifier "00000000-0000-7000-8000-000000000001"))
+    (dolist (entry (application-problems))
+      (let* ((code (getf entry :code))
+             (problem (konbini.lib.http:make-problem catalog code identifier))
+             (headers (second (problem-response problem))))
+        (is equal (if (= 401 (getf entry :status)) "Bearer" nil)
+            (getf headers :www-authenticate)
+            code)))))
+
+(define-test http-a-catalog-without-a-code-the-application-answers-with-is-refused
+  (dolist (code '("malformed_request" "unauthorized" "insecure_transport" "not_found"
+                  "method_not_allowed" "payload_too_large" "rate_limited" "internal_error"
+                  "service_unavailable"))
+    (let ((without (remove code (application-problems)
+                           :key (lambda (entry) (getf entry :code)) :test #'string=))
+          (wrong (mapcar (lambda (entry)
+                           (if (string= code (getf entry :code))
+                               (list* :status 418 (alexandria:remove-from-plist entry :status))
+                               entry))
+                         (application-problems))))
+      (is eq nil (konbini.app::read-application-catalog without) code)
+      (is eq nil (konbini.app::read-application-catalog wrong) code))))
+
+(define-test http-the-boot-check-names-every-code-the-application-answers-with
+  ;; The library requires some of these itself (unauthorized and
+  ;; payload_too_large among them), so only the list tells that the
+  ;; application holds them to their status too.
+  (dolist (row '(("malformed_request" . 400) ("unauthorized" . 401)
+                 ("insecure_transport" . 403) ("not_found" . 404)
+                 ("method_not_allowed" . 405) ("payload_too_large" . 413)
+                 ("rate_limited" . 429) ("internal_error" . 500)
+                 ("service_unavailable" . 503)))
+    (is equal (cdr row)
+        (cdr (assoc (car row) (konbini.app::%application-problem-statuses) :test #'string=))
+        (car row))))

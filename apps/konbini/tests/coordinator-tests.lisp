@@ -399,7 +399,7 @@ and ON-EVENT the event function."
                                                                 (car pair))
                                                                (cdr pair))
                                                          pair))
-                                                   pairs)))))
+                                                   (st-allowing-insecure pairs))))))
          (application (make-application profile configuration
                                         :clock (or clock (fk-clock world))
                                         :jitter jitter
@@ -407,7 +407,7 @@ and ON-EVENT the event function."
                                         :lock-function (fk-lock-function world)
                                         :listen-function (or listen-function
                                                              (fk-null-listen-function))
-                                        :on-event on-event)))
+                                        :on-event (st-without-insecure-warning pairs on-event))))
     (setf (fk-world-application world) application)
     application))
 

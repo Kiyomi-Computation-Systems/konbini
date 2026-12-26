@@ -419,6 +419,7 @@ done
 # (i) With the request pool saturated /health/ready is 503 but /health is 200,
 # so the probe passes. serve-test.sh saturates the pool the same way.
 start sat -v "$volume:/app/data" -e "$dbvar" -p 127.0.0.1::5000 \
+  -e KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true \
   -e KONBINI_SPINE_STORE_DATABASE_POOL_SIZE=1 -e KONBINI_SPINE_STORE_TEST_HOLD_CONNECTION_MS=20000 "$image"
 sat=$cname
 check "probe: the saturating container becomes ready" wait_code "$sat" 5000 /health/ready 200 "$ready_wait"
