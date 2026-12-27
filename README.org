@@ -29,7 +29,7 @@ and every command that starts SBCL goes through =scripts/sbcl-sealed.sh=.
 
 *** With Guix
 
-The pinned container supplies SBCL, SQLite and libargon2:
+The pinned container supplies SBCL, SQLite, libargon2 and libyaml:
 
 #+begin_src sh
 scripts/guix-env make ocicl                  # once: build the pinned ocicl
@@ -42,7 +42,7 @@ scripts/guix-env make build PROFILE=spine    # build/konbini-spine
 *** Without Guix
 
 Install the SBCL and ocicl versions the =Makefile= pins, the SQLite version
-=make doctor= checks for (3.53.1) and libargon2, then run the same =make=
+=make doctor= checks for (3.53.1), libargon2 and libyaml, then run the same =make=
 targets directly. =make help=
 lists them all.
 

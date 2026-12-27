@@ -52,6 +52,14 @@ RUN sh /tmp/sqlite-ci/ci/install-sqlite.sh /opt/sqlite && rm -rf /tmp/sqlite-ci
 
 FROM ${TOOLCHAIN_BASE} AS toolchain
 
+# libyaml, for the OpenAPI source reader (ADR 0008). The build stage below is
+# FROM this one and has it; the runtime image does not. It is installed here,
+# not in the build stage, which runs with no network, and not in
+# toolchain-base, so that the image holding SBCL keeps its key.
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends libyaml-0-2 \
+ && rm -rf /var/lib/apt/lists/*
+
 ENV OCICL_PREFIX=/src/.guix-env/ \
     XDG_DATA_HOME=/src/.guix-env/share \
     XDG_CONFIG_HOME=/src/.guix-env/config \

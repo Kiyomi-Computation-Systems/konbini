@@ -265,16 +265,25 @@ operation of. The empty list when there is no such system."
                  (asdf:component-depends-on test-op aggregate))
         '())))
 
-(defun boundary-findings (root observe)
+(defun external-dependencies (name)
+  "The names the registered or findable system NAME depends on directly, or
+the empty list when ASDF knows no such system."
+  (let ((system (find-system-quietly name)))
+    (if system (direct-dependencies system) '())))
+
+(defun boundary-findings (root observe &key (external #'external-dependencies))
   "Every boundary check on the repository at ROOT, a truename. OBSERVE is a
 function of a system name and a mode that returns the LOAD-OBSERVATION of
 that system; it is called once for each entry of the load plan, in order.
+EXTERNAL is the function BINARY-FINDINGS asks for the systems that are not
+the project's.
 Return three values: the BOUNDARY-FINDINGs, the number of project systems,
 each name counted once, and the number of systems observed."
   (let* ((facts (system-facts root))
          (plan (load-plan facts)))
     (values (append (layout-findings facts (definition-files root) root)
                     (dependency-findings facts)
+                    (binary-findings facts external)
                     (aggregation-findings facts (aggregated-test-systems))
                     (mappend (lambda (entry)
                                (ematch entry

@@ -1021,3 +1021,59 @@ imports from IMPORTS."
   (is equal "sibling-service: a: depends on b"
       (boundary-finding-text (make-boundary-finding :rule :sibling-service :subject "a"
                                                     :detail "depends on b"))))
+
+;;; The source reader stays out of the binary (Phase 2 plan, decision 17): no
+;;; application or profile system reaches cl-libyaml.
+
+(defun binary-findings-of (facts &optional (external (constantly '())))
+  "The (RULE SUBJECT) lists of the binary findings of FACTS, each a list
+(NAME DEPENDENCY...)."
+  (findings-of
+   (binary-findings (mapcar (lambda (entry)
+                              (fact (first entry) "/repo/x/x.asd" :depends-on (rest entry)))
+                            facts)
+                    external)))
+
+(define-test an-application-that-reaches-cl-libyaml-is-found
+  (is equal '((:binary-reaches-libyaml "konbini.app"))
+      (binary-findings-of '(("konbini.app" "cl-libyaml"))))
+  (is equal '((:binary-reaches-libyaml "konbini.app/full"))
+      (binary-findings-of '(("konbini.app/full" "konbini.lib.openapi/source")
+                            ("konbini.lib.openapi/source" "cffi" "cl-libyaml"))))
+  ;; through several project systems, and through one that is not the project's
+  (is equal '((:binary-reaches-libyaml "konbini.app"))
+      (binary-findings-of '(("konbini.app" "konbini.lib.a")
+                            ("konbini.lib.a" "konbini.lib.b")
+                            ("konbini.lib.b" "cl-libyaml"))))
+  (is equal '((:binary-reaches-libyaml "konbini.app"))
+      (binary-findings-of '(("konbini.app" "third-party"))
+                          (lambda (name)
+                            (if (string= name "third-party") '("cl-libyaml") '()))))
+  (let ((finding (first (binary-findings (list (fact "konbini.app" "/repo/x/x.asd"
+                                                     :depends-on '("konbini.lib.a"))
+                                               (fact "konbini.lib.a" "/repo/x/x.asd"
+                                                     :depends-on '("cl-libyaml")))
+                                         (constantly '())))))
+    (is equal "its dependencies reach cl-libyaml through konbini.lib.a"
+        (boundary-finding-detail finding))))
+
+(define-test what-is-no-part-of-a-binary-may-reach-cl-libyaml
+  (is equal '()
+      (binary-findings-of '(("konbini.app/tests" "cl-libyaml")
+                            ("konbini.lib.openapi/source" "cl-libyaml")
+                            ("konbini.lib.openapi/tests" "konbini.lib.openapi/source")
+                            ("konbini.app" "konbini.lib.openapi")
+                            ("konbini.lib.openapi" "konbini.lib.json"))))
+  ;; a cycle of dependencies ends
+  (is equal '()
+      (binary-findings-of '(("konbini.app" "konbini.lib.a")
+                            ("konbini.lib.a" "konbini.app")))))
+
+(define-test a-dependency-already-searched-does-not-end-the-search-of-its-siblings
+  ;; konbini.lib.c is searched under konbini.lib.a; under konbini.lib.b it is
+  ;; met again, with the way to cl-libyaml after it.
+  (is equal '((:binary-reaches-libyaml "konbini.app"))
+      (binary-findings-of '(("konbini.app" "konbini.lib.a" "konbini.lib.b")
+                            ("konbini.lib.a" "konbini.lib.c")
+                            ("konbini.lib.c")
+                            ("konbini.lib.b" "konbini.lib.c" "cl-libyaml")))))

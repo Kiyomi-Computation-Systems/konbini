@@ -112,5 +112,20 @@ asdf_reports "$asdf_pinned" "doctor: ok asdf-version ($asdf_pinned)"
 asdf_reports 9.9.9 "doctor: FAILED asdf-version: SBCL's ASDF is '$asdf_pinned', pinned '9.9.9'"
 asdf_reports "${asdf_pinned}0" "doctor: FAILED asdf-version: SBCL's ASDF is '$asdf_pinned', pinned '${asdf_pinned}0'"
 
+# libyaml (check 6): the sealed SBCL, and the same behind a stub that cannot
+# load it. Only the libyaml line is looked at.
+libyaml_reports() {
+  out=$(SBCL=$1 SBCL_VERSION=none ASDF_VERSION=none SQLITE_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'libyaml')
+  case $out in
+    *"$2"*) pass=$((pass + 1)); printf 'ok   libyaml: %s\n' "$2" ;;
+    *) fail=$((fail + 1)); printf 'FAIL libyaml should report "%s", got: %s\n' "$2" "$out" >&2 ;;
+  esac
+}
+real_sbcl=$(command -v "${SBCL:-sbcl}")
+printf '#!/bin/sh\ncase ${DOCTOR_LIBRARY:-} in libyaml*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real_sbcl" >"$stubs/no-libyaml"
+chmod +x "$stubs/no-libyaml"
+libyaml_reports "$real_sbcl" "doctor: ok libyaml (libyaml-0.so.2)"
+libyaml_reports "$stubs/no-libyaml" "doctor: FAILED libyaml: SBCL cannot load libyaml-0.so.2 or libyaml.so"
+
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

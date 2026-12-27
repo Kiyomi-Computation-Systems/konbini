@@ -156,6 +156,10 @@ into the repository by `make ocicl`, and Lisp libraries come only from
   - Ironclad: SHA-256 digests, HMAC-SHA-256 and `constant-time-equal`
     only. Do not use its random generator or its Argon2
   - CFFI: bindings to pinned native libraries (SQLite, `libargon2`)
+  - cl-libyaml: the YAML events under `konbini.lib.openapi/source`, which
+    reads the OpenAPI sources (ADR 0008). Use its event stream only, not
+    `cl-yaml`. No build profile may depend on it: libyaml is a library of
+    the build and the tests, never of the image
   - Parachute: tests only
 - A library named in an accepted decision record is also approved (for
   example `cl-sqlite` in ADR 0005).

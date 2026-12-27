@@ -75,6 +75,8 @@
          "sqlite"
          ;; libargon2, for Koseki's password hashing (ADR 0015).
          "argon2"
+         ;; libyaml, for the OpenAPI source reader (ADR 0008): build and tests only.
+         "libyaml"
          ;; What the Makefile and scripts shell out to. The container has
          ;; nothing else.
          "bash" "coreutils" "make" "git" "grep" "sed" "gawk" "findutils"

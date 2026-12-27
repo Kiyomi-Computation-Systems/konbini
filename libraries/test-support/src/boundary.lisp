@@ -425,6 +425,59 @@ never runs it (ADR 0002, \"Test systems and aggregation\")."
                             "the product test aggregate does not run its tests"))))))
              facts)))
 
+(alexandria:define-constant +libyaml-system+ "cl-libyaml"
+  :test #'equal
+  :documentation "The system that binds libyaml. A library of the build and the tests, never
+of the image (ADR 0008 reads the sources at build time; Phase 2 plan,
+decision 17).")
+
+(defun %application-binary? (name)
+  "True when NAME is the application's system or one of its profiles: what a
+built executable holds. Its tests system is not."
+  (multiple-value-bind (kind primary facet) (system-family name)
+    (declare (ignore primary))
+    (and (eq kind :application) (not (equal facet "tests")))))
+
+(defun %way-to (target name dependencies-of seen)
+  "The names on a way from the system NAME to TARGET, NAME left out and TARGET
+last, by DEPENDENCIES-OF, a function of a name; or NIL when there is none.
+SEEN is a table of the names already searched, which this adds to."
+  (nlet next ((remaining (funcall dependencies-of name)))
+    (if (endp remaining)
+        nil
+        (let ((dependency (first remaining)))
+          (cond ((string= dependency target) (list dependency))
+                ((gethash dependency seen) (next (rest remaining)))
+                (t (setf (gethash dependency seen) t)
+                   (let ((way (%way-to target dependency dependencies-of seen)))
+                     (if way
+                         (cons dependency way)
+                         (next (rest remaining))))))))))
+
+(defun binary-findings (facts external-dependencies)
+  "The BOUNDARY-FINDINGs of the rule that the binary holds no source reader:
+no application or profile system among FACTS, a list of SYSTEM-FACTs, reaches
+cl-libyaml through the systems it depends on, however many stand between
+(:BINARY-REACHES-LIBYAML). EXTERNAL-DEPENDENCIES is a function of the name of
+a system that no fact describes, which answers the names it depends on."
+  (check-type facts list)
+  (check-type external-dependencies function)
+  (let ((by-name (%dependencies-by-name facts)))
+    (flet ((dependencies-of (name)
+             (multiple-value-bind (known present?) (gethash name by-name)
+               (if present? known (funcall external-dependencies name)))))
+      (mappend (lambda (name)
+                 (when (%application-binary? name)
+                   (let ((way (%way-to +libyaml-system+ name #'dependencies-of
+                                       (make-hash-table :test 'equal))))
+                     (when way
+                       (list (%boundary-finding
+                              :binary-reaches-libyaml name
+                              (format nil "its dependencies reach cl-libyaml~@[ through ~{~A~^, ~}~]"
+                                      (butlast way))))))))
+               (remove-duplicates (mapcar #'system-fact-name facts) :test #'string=
+                                                                    :from-end t)))))
+
 (defun load-plan (facts)
   "The systems of FACTS, a list of SYSTEM-FACTs, to observe in a fresh
 process, as a list of (NAME MODE) lists in the order of FACTS: every
