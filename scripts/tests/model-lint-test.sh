@@ -89,4 +89,56 @@ else
   grep -av '^;' "$tmp/out" >&2
 fi
 
+# The lint entry point, run as `make lint` runs it, on a repository of its
+# own: a copy of scripts/lint.lisp lints the directory above it. The fixture
+# tree with one clean source file must exit 0, so that nothing else can pass
+# for the finding; with a self-call of an nlet outside tail position it must
+# exit 1 and name the file and the line.
+lint_tree() {
+  mkdir -p "$1/scripts" "$1/libraries/probe/src"
+  cp "$root/scripts/lint.lisp" "$1/scripts/lint.lisp"
+  "$root/scripts/sbcl-sealed.sh" --non-interactive --load "$1/scripts/lint.lisp" \
+    </dev/null >"$tmp/out" 2>&1
+}
+
+plant "$tmp/tail"
+mkdir -p "$tmp/tail/libraries/probe/src"
+echo '(defun f () (serapeum:nlet next () (when (g) (next))))' \
+  >"$tmp/tail/libraries/probe/src/probe.lisp"
+lint_tree "$tmp/tail"
+check $? 0 "the lint passes a repository whose nlet self-calls are in tail position"
+
+plant "$tmp/nontail"
+mkdir -p "$tmp/nontail/libraries/probe/src"
+printf '(defun f ()\n  (serapeum:nlet next () (1+ (next))))\n' \
+  >"$tmp/nontail/libraries/probe/src/probe.lisp"
+lint_tree "$tmp/nontail"
+check $? 1 "make lint fails an nlet self-call outside tail position"
+if grep -aq '^libraries/probe/src/probe\.lisp:2: nlet self-call to NEXT ' "$tmp/out"; then
+  echo "ok   the finding is printed with its file and line"
+else
+  fail=1
+  echo "FAIL the lint did not print the nlet finding:" >&2
+  grep -av '^;' "$tmp/out" >&2
+fi
+
+# A bad form in a test file and one in a system definition are caught too.
+plant "$tmp/places"
+mkdir -p "$tmp/places/libraries/probe/src" "$tmp/places/libraries/probe/tests"
+printf '(defun f ()\n  (serapeum:nlet next () (next)))\n' \
+  >"$tmp/places/libraries/probe/src/probe.lisp"
+printf '(serapeum:nlet next ()\n  (list (next)))\n' \
+  >"$tmp/places/libraries/probe/tests/probe-tests.lisp"
+printf '\n(serapeum:nlet next () (~> 1 next))\n' >"$tmp/places/konbini.product.asd"
+lint_tree "$tmp/places"
+check $? 1 "make lint fails a bad nlet in a test file and in a system definition"
+if grep -aq '^libraries/probe/tests/probe-tests\.lisp:2: nlet ' "$tmp/out" \
+   && grep -aq '^konbini\.product\.asd:2: ' "$tmp/out"; then
+  echo "ok   both findings are printed with their file and line"
+else
+  fail=1
+  echo "FAIL the lint did not print both findings:" >&2
+  grep -av '^;' "$tmp/out" >&2
+fi
+
 exit $fail

@@ -9,7 +9,8 @@ CHECK-PROPERTY. Assert on it from a Parachute test:
 The test runner behind `make test`: RUN-PACKAGE-TESTS! and TEST-COMMAND!.
 
 The structural checks behind `make lint` and `make verify-sealed`:
-KEYWORD-LOOP-LINES and SEAL-VIOLATIONS.
+KEYWORD-LOOP-LINES, NLET-PROBLEMS (an NLET self-call outside tail position)
+and SEAL-VIOLATIONS.
 
 The boundary checks behind `make check-boundaries` (ADR 0002, \"Enforcement
 and verification\"): the pure decisions LAYOUT-FINDINGS, DEPENDENCY-FINDINGS
@@ -75,6 +76,16 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:loop-finding-file
    #:loop-finding-line
    #:lint-command!
+   ;; The nlet lint
+   #:nlet-problems
+   #:nlet-findings
+   #:nlet-finding
+   #:nlet-finding-file
+   #:nlet-finding-line
+   #:nlet-finding-name
+   #:nlet-finding-kind
+   #:nlet-finding-reason
+   #:nlet-finding-operator
    ;; The Org reader of the model lint
    #:org-document
    #:org-document?

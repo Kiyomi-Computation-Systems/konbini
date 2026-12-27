@@ -236,6 +236,15 @@ Pick the first row that fits:
 
 - **Never recurse to a depth proportional to a collection's length
   unless the call is in tail position.**
+- **An `nlet` self-call is a jump, not a call.** `nlet` binds its name as
+  a local macro, so a self-call outside tail position does not recurse: it
+  abandons what was still to be done and returns a wrong value, with no
+  error and no warning. `(nlet rec ((n 3)) (if (zerop n) 0 (1+ (rec (1- n)))))`
+  returns 0. Use plain recursion when work remains after the call.
+- Inside an `nlet`, use the loop's name only as the operator of a
+  self-call. Do not pass it to `~>`, quote it, take `#'` of it, or give a
+  variable the same name. Do not bind a special variable as a loop
+  variable.
 - A call is *not* in tail position inside `unwind-protect`,
   `handler-case`, `handler-bind`, `catch`, `multiple-value-prog1`, a
   `let` that binds a special variable, or any `with-…` macro that
@@ -268,7 +277,11 @@ Pick the first row that fits:
   policy change that breaks tail calls fails the build. It must also pin
   the declared-return-type cases of "Recursion and iteration", so an SBCL
   upgrade that changes them fails the build.
-- `make lint` must fail on any keyword `loop`.
+- `make lint` must fail on any keyword `loop`, and on any `nlet` whose
+  name stands anywhere but as the operator of a self-call in tail
+  position. It knows the tail positions of a fixed list of forms (see
+  `libraries/test-support/src/nlet-lint.lisp`) and refuses a self-call
+  inside any other; it does not expand macros.
 
 ### Collection performance
 

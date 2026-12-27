@@ -784,9 +784,17 @@ SELECT count(*) FROM items WHERE label = 'begin'"))))))
     (raw-run! path "INSERT INTO bad (s) VALUES (CAST(X'FF' AS TEXT))")
     path))
 
+(define-test text-without-refuses-an-empty-part
+  (is string= "ac" (text-without "b" "abcb"))
+  ;; With no refusal the loop over an empty part never ends.
+  (is eq :refused
+      (handler-case (sb-ext:with-timeout 5 (text-without "" "abc") :returned)
+        (sb-ext:timeout () :looped)
+        (simple-error () :refused))))
+
 (define-test text-that-is-not-utf-8-is-a-statement-failure-with-the-text-encoding-code
   (with-temporary-directory (directory)
-    (let ((path (invalid-text-database directory "enc.db")))
+    (let ((path (invalid-text-database directory "FF-enc.db")))
       (let ((connection (open-connection! path :worker)))
         (dolist (function (list (lambda () (query-rows connection "SELECT s FROM bad"))
                                 (lambda () (query-value connection "SELECT s FROM bad"))
@@ -796,7 +804,12 @@ SELECT count(*) FROM items WHERE label = 'begin'"))))))
             (when condition
               (is eq :text-encoding (database-statement-failed-code condition))
               (is string= path (database-error-path condition))
-              (false (text-contains? "FF" (report-of condition))))))
+              ;; The report names the database, and its path is the test's own:
+              ;; the directory's name is random and the file's holds FF on
+              ;; purpose. What must not be there is the value's octet.
+              (let ((rest (string-downcase (text-without path (report-of condition)))))
+                (false (text-contains? "ff" rest))
+                (false (text-contains? "255" rest))))))
         (is = 0 (connection-busy-statement-count connection))
         (is = 1 (query-value connection "SELECT count(*) FROM bad"))
         (true (clean? connection))
