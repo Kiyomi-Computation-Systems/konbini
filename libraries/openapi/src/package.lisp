@@ -11,6 +11,10 @@ document; what needs several of them, or the schema, is composition.")
                 #:json-array? #:json-value?)
   (:import-from #:konbini.lib.http
                 #:parse-route-template #:template-invalid #:template-invalid-reason)
+  (:import-from #:konbini.lib.json
+                #:json-equal? #:parse-json #:format-wire-timestamp #:parse-wire-timestamp
+                #:wire-timestamp-malformed)
+  (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
   (:import-from #:serapeum #:nlet)
   (:export
    ;; canonical form
@@ -33,4 +37,24 @@ document; what needs several of them, or the schema, is composition.")
    #:document-invalid-pointer
    #:document-invalid-detail
    #:fragment-invalid
-   #:base-invalid))
+   #:base-invalid
+   ;; schema evaluator
+   #:+schema-profiles+
+   #:check-schema
+   #:validate
+   #:violation
+   #:violation?
+   #:violation-instance-pointer
+   #:violation-schema-pointer
+   #:violation-keyword
+   #:+violation-limit+
+   #:schema-invalid
+   #:schema-invalid-reason
+   #:schema-invalid-pointer
+   #:schema-invalid-keyword
+   ;; the official schema
+   #:+official-schema-name+
+   #:+official-schema-digest+
+   #:official-schema
+   #:check-structure
+   #:structure-invalid))

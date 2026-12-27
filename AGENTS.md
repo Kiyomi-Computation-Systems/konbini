@@ -160,6 +160,11 @@ into the repository by `make ocicl`, and Lisp libraries come only from
     reads the OpenAPI sources (ADR 0008). Use its event stream only, not
     `cl-yaml`. No build profile may depend on it: libyaml is a library of
     the build and the tests, never of the image
+  - cl-ppcre: the matcher under `compile-pattern` in `konbini.lib.openapi`,
+    for the patterns of the project's own OpenAPI documents. Do not hand
+    it a pattern's text: it answers wrongly on nested counts and exhausts
+    the stack on some repeated groups (FL-OAS-02). Never run it over
+    request text
   - Parachute: tests only
 - A library named in an accepted decision record is also approved (for
   example `cl-sqlite` in ADR 0005).
