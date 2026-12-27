@@ -72,7 +72,7 @@ expect_empty() { # NAME FILE
 # --version: the version, the profile and the heap, with no source at hand.
 run -- --version
 expect_status version 0
-if sed -n 1p "$tmp/out" | grep -Eq '^konbini [0-9]+\.[0-9]+\.[0-9]+$'; then ok "version: line 1 is 'konbini X.Y.Z'"
+if sed -n 1p "$tmp/out" | grep -Eq '^konbini [0-9]+\.[0-9]+\.[0-9]+-dev$'; then ok "version: line 1 is 'konbini X.Y.Z-dev'"
 else bad "version: line 1 is '$(sed -n 1p "$tmp/out")'"; fi
 expect_line version out 2 'profile: spine'
 expect_line version out 3 'heap-mib: 1024'

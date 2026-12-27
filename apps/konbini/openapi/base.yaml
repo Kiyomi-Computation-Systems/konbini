@@ -1,0 +1,313 @@
+# The application's base document (ADR 0008): the one OpenAPI entry document.
+# It holds what every deployment has: the application's own three operations,
+# the security schemes, the shared schemas, the Problem responses and the
+# pagination components. Each enabled capability adds its fragment. It omits
+# servers, so the paths are relative to where the document was retrieved.
+# info.version is replaced at composition by the build's version.
+# JSON-compatible YAML only.
+openapi: "3.1.2"
+info:
+  title: "Konbini API"
+  version: "0.0.0-dev"
+tags:
+  - name: "operational"
+    description: "Liveness, readiness and discovery of this document."
+paths:
+  /health:
+    get:
+      operationId: "operational.health"
+      summary: "Liveness"
+      description: "Answers while the listener can dispatch it. It reads no dependency."
+      tags: ["operational"]
+      security: []
+      responses:
+        "200":
+          description: "The application is live."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HealthLive"}
+        "400": {$ref: "#/components/responses/MalformedRequestResponse"}
+        "500": {$ref: "#/components/responses/InternalErrorResponse"}
+  /health/ready:
+    get:
+      operationId: "operational.ready"
+      summary: "Readiness"
+      description: "Whether the application takes requests now."
+      tags: ["operational"]
+      security: []
+      responses:
+        "200":
+          description: "The application is ready, or ready and degraded."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HealthReady"}
+        "503":
+          description: "The application is not ready."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HealthNotReady"}
+        "400": {$ref: "#/components/responses/MalformedRequestResponse"}
+        "500": {$ref: "#/components/responses/InternalErrorResponse"}
+  /openapi.json:
+    get:
+      operationId: "operational.openapi"
+      summary: "This document"
+      description: "The OpenAPI document of this application, in its canonical form (RFC 8785)."
+      tags: ["operational"]
+      security: []
+      parameters:
+        - name: "If-None-Match"
+          in: "header"
+          required: false
+          description: "Entity tags of the copies the client holds, or *."
+          schema: {type: "string"}
+      responses:
+        "200":
+          description: "The document."
+          headers:
+            ETag:
+              description: "The SHA-256 digest of the document: sha256: and 64 hexadecimal digits, in double quotes."
+              schema: {type: "string"}
+            Cache-Control: {$ref: "#/components/headers/NoCache"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {type: "object"}
+        "304":
+          description: "The client's copy is current. There is no body."
+          headers:
+            ETag:
+              description: "The SHA-256 digest of the document: sha256: and 64 hexadecimal digits, in double quotes."
+              schema: {type: "string"}
+            Cache-Control: {$ref: "#/components/headers/NoCache"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "400": {$ref: "#/components/responses/MalformedRequestResponse"}
+        "500": {$ref: "#/components/responses/InternalErrorResponse"}
+components:
+  securitySchemes:
+    sessionCookie:
+      type: "apiKey"
+      in: "cookie"
+      name: "__Host-konbini_session"
+      description: "The browser session cookie. An unsafe request with a session also needs the session's synchronizer token in the X-CSRF-Token header and a valid Origin header; a request that fails either check is refused with 403 forbidden."
+    bearerToken:
+      type: "http"
+      scheme: "bearer"
+      description: "An API token in the Authorization header."
+  schemas:
+    Uuid:
+      type: "string"
+      format: "uuid"
+      description: "A UUIDv7 in lower case."
+    RequestId:
+      $ref: "#/components/schemas/Uuid"
+      description: "The identifier of one request, also the X-Request-ID header."
+    HealthLive:
+      type: "object"
+      properties:
+        status: {type: "string", const: "live"}
+      required: ["status"]
+      additionalProperties: false
+    HealthReady:
+      type: "object"
+      properties:
+        status: {type: "string", const: "ready"}
+        degraded: {type: "boolean", const: true}
+      required: ["status"]
+      additionalProperties: false
+    HealthNotReady:
+      type: "object"
+      properties:
+        status: {type: "string", const: "not_ready"}
+      required: ["status"]
+      additionalProperties: false
+    Problem:
+      type: "object"
+      description: "An RFC 9457 Problem."
+      properties:
+        type: {type: "string"}
+        title: {type: "string"}
+        status: {type: "integer"}
+        detail: {type: "string"}
+        instance: {type: "string"}
+        code: {type: "string"}
+        request_id: {$ref: "#/components/schemas/RequestId"}
+        errors:
+          type: "array"
+          items: {$ref: "#/components/schemas/ValidationIssue"}
+      required: ["type", "title", "status", "detail", "instance", "code", "request_id"]
+    ValidationIssue:
+      type: "object"
+      properties:
+        location: {type: "string", enum: ["body", "path", "query", "header"]}
+        pointer: {type: "string"}
+        parameter: {type: "string"}
+        code: {type: "string"}
+        detail: {type: "string"}
+      required: ["location", "code", "detail"]
+    CursorPage:
+      type: "object"
+      description: "The page member of a collection."
+      properties:
+        limit: {type: "integer", minimum: 1, maximum: 100}
+        next_cursor: {type: ["string", "null"]}
+      required: ["limit", "next_cursor"]
+  parameters:
+    PageLimit:
+      name: "limit"
+      in: "query"
+      required: false
+      description: "The most items to answer."
+      schema: {type: "integer", minimum: 1, maximum: 100, default: 50}
+    PageCursor:
+      name: "cursor"
+      in: "query"
+      required: false
+      description: "The next_cursor of the previous page."
+      schema: {type: "string"}
+  headers:
+    XRequestId:
+      description: "The identifier of the request."
+      schema: {$ref: "#/components/schemas/RequestId"}
+    NoStore:
+      schema: {type: "string", const: "no-store"}
+    NoCache:
+      description: "The client revalidates with the ETag."
+      schema: {type: "string", const: "no-cache"}
+    ETag:
+      description: "A strong validator of the representation: an opaque string in double quotes."
+      schema: {type: "string"}
+    RetryAfter:
+      description: "Seconds to wait before another request."
+      schema: {type: "integer", minimum: 0}
+    Allow:
+      description: "The methods the path supports."
+      schema: {type: "string"}
+    WwwAuthenticate:
+      schema: {type: "string", const: "Bearer"}
+  responses:
+    ProblemResponse:
+      description: "A Problem."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    ServiceUnavailableResponse:
+      description: "service_unavailable: the server cannot handle the request now, as when too many requests are in flight."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        Retry-After: {$ref: "#/components/headers/RetryAfter"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    MalformedRequestResponse:
+      description: "malformed_request: the request could not be read."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    UnauthorizedResponse:
+      description: "unauthorized: authentication is missing or not valid."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        WWW-Authenticate: {$ref: "#/components/headers/WwwAuthenticate"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    ForbiddenResponse:
+      description: "insecure_transport: the request must use an encrypted connection. forbidden: the authenticated subject lacks permission, or a session request failed its origin or CSRF check."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NotAcceptableResponse:
+      description: "not_acceptable: no supported representation is acceptable."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    PayloadTooLargeResponse:
+      description: "payload_too_large: the request body is over the limit."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    UnsupportedMediaTypeResponse:
+      description: "unsupported_media_type: the request media type is not supported."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    ValidationErrorResponse:
+      description: "validation_error: the input breaks the operation's rules. invalid_cursor: the cursor is not valid."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    PreconditionRequiredResponse:
+      description: "precondition_required: If-Match is required."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    RateLimitedResponse:
+      description: "rate_limited: a request limit was exceeded."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        Retry-After: {$ref: "#/components/headers/RetryAfter"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    InternalErrorResponse:
+      description: "internal_error: the server could not handle the request."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NotFoundResponse:
+      description: "not_found: the route or resource does not exist."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    MethodNotAllowedResponse:
+      description: "method_not_allowed: the path does not support the method."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        Allow: {$ref: "#/components/headers/Allow"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}

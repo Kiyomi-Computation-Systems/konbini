@@ -235,7 +235,7 @@ whose handler factory is FACTORY."
   "The capability of the fake NAME: id NAME, default mount /api/v1/NAME, and a
 manifest of the one operation GET /x made by FACTORY, or MANIFEST, a function
 of no argument, when it is given."
-  (make-capability-spec :id (fk-id name)
+  (make-test-capability :id (fk-id name)
                         :default-mount (format nil "/api/v1/~A" name)
                         :manifest (or manifest (lambda () (fk-manifest name factory)))))
 
@@ -2056,10 +2056,19 @@ alpha, exit 1 and every handle released once."
     (is = 0 (fk-listener-stops listener))
     (is eq nil (fk-gate-open? application))))
 
+(defun fk-race-fixture-starts? ()
+  "True when the application of the race below starts with nothing reported."
+  (multiple-value-bind (world profile application) (fk-setup :names '("alpha"))
+    (declare (ignore world profile))
+    (prog1 (eq :running (start-application! application))
+      (stop-application! application))))
+
 (define-test coordinator-a-terminal-condition-racing-app-04-is-app-17-or-app-10-never-both
   (let ((startup-won 0)
         (running-won 0))
-    (dotimes (round 200)
+    ;; A start that is refused never signals the gate, and each round would
+    ;; wait out its reporter's 10 seconds: ask once first.
+    (dotimes (round (if (true (fk-race-fixture-starts?)) 200 0))
       (let ((gate (sb-thread:make-semaphore)))
         (multiple-value-bind (world profile application)
             (fk-setup :names '("alpha") :scripts (fk-one-service-scripts
@@ -3372,7 +3381,7 @@ FIND-ROUTE answered."
   "The capability ID, a keyword, mounted by default at /api/v1/<id>, with one
 operation GET /x made by FACTORY."
   (let ((name (string-downcase (symbol-name id))))
-    (make-capability-spec
+    (make-test-capability
      :id id :default-mount (format nil "/api/v1/~A" name)
      :manifest (lambda ()
                  (list :operations (list (fk-operation name "/x" :handler-factory factory)))))))

@@ -3,7 +3,8 @@
 canonical form of a JSON value (RFC 8785) and its SHA-256 digest, and the
 checks of the application base document and of one capability fragment. A
 document is a konbini.lib.json value; this package reads no source, no file
-and no environment, and keeps no state. The checks here are those of one
+and no environment, and keeps no state. The one exception is
+EMBEDDED-DOCUMENT, which reads the JSON of a source while it is compiled. The checks here are those of one
 document; what needs several of them, or the schema, is composition.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.json
@@ -83,4 +84,7 @@ document; what needs several of them, or the schema, is composition.")
    #:composition-failed-reason
    #:composition-failed-capability
    #:composition-failed-pointer
-   #:composition-failed-detail))
+   #:composition-failed-detail
+   #:embedded-document #:generated-document-path
+   #:embedded-document-unavailable #:embedded-document-unavailable-source
+   #:embedded-document-unavailable-reason))

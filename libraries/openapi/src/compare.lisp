@@ -4,14 +4,18 @@
 ;;;; "Route manifest and coverage gate"). Plain triples, as the record states
 ;;;; them; every function is pure.
 
+(defparameter *method-names* (mapcar #'cons konbini.lib.http:+route-methods+ *methods*)
+  "Each keyword of +ROUTE-METHODS+ with the name a path item gives it. Never
+modified. The names are written out, not made by downcasing the keyword: in a
+built executable a keyword's name may be a string of another type than the
+compiler took it to be, and SBCL then refuses its own result (FL-OAS-04).")
+
 (defun %method-name (method)
   "The name a path item gives METHOD, a keyword of +ROUTE-METHODS+ or its
 name in either case, or NIL when METHOD is neither."
-  (let ((keyword (typecase method
-                   (keyword (find method konbini.lib.http:+route-methods+))
-                   (string (find method konbini.lib.http:+route-methods+
-                                 :test #'string-equal)))))
-    (and keyword (string-downcase keyword))))
+  (typecase method
+    (keyword (cdr (assoc method *method-names*)))
+    (string (find method *methods* :test #'string-equal))))
 
 (defun %route-method-designator? (value)
   (and (%method-name value) t))

@@ -159,7 +159,7 @@ whose handler factory is FACTORY."
   "The capability :held, mounted at /api/v1/held, with one operation for each of
 the routes of ROUTES, a function of the service that answers the old list of
 (METHOD PATH HANDLER) with handlers of the request."
-  (make-capability-spec
+  (make-test-capability
    :id :held :default-mount "/api/v1/held"
    :manifest (lambda ()
                (list :operations

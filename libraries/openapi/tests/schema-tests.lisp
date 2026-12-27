@@ -439,7 +439,7 @@ the schema with the members KEYWORDS, or :OTHER when something else fails."
 (define-test notes-hold-for-everything
   (is equal '() (schema-found "{'$comment':1,'title':'t','description':'d','default':{'bogus':1},
                                 'example':2,'examples':[3],'deprecated':true,'readOnly':true,
-                                'writeOnly':true,'discriminator':{},'externalDocs':{},'x-a':{'$ref':5}}"
+                                'writeOnly':true,'discriminator':{},'externalDocs':{}}"
                               "1"))
   (is equal '() (schema-found "{'$comment':'c','$defs':{'a':{'bogus':1}},'$id':'i','$schema':'s',
                                 '$dynamicAnchor':'a','default':1,'description':'d'}"
@@ -617,7 +617,7 @@ the schema with the members KEYWORDS, or :OTHER when something else fails."
     ("exclusiveMinimum" "0") ("exclusiveMaximum" "0") ("allOf" "[true]") ("anyOf" "[true]")
     ("oneOf" "[true]") ("not" "true") ("title" "'t'") ("description" "'d'") ("default" "1")
     ("example" "1") ("examples" "[1]") ("deprecated" "true") ("readOnly" "true")
-    ("writeOnly" "true") ("discriminator" "{}") ("externalDocs" "{}") ("x-anything" "1")))
+    ("writeOnly" "true") ("discriminator" "{}") ("externalDocs" "{}")))
 
 (defparameter *schema-official-keyword-rows*
   '(("$comment" "'c'") ("$defs" "{}") ("$dynamicAnchor" "'m'") ("$dynamicRef" "'#t'")
@@ -709,7 +709,7 @@ the schema with the members KEYWORDS, or :OTHER when something else fails."
                  '("$id" "$schema" "$anchor" "$anchor-x" "$dynamicRef" "$dynamicAnchor"
                    "$recursiveRef" "$defs" "nullable" "unevaluatedProperties" "patternProperties"
                    "propertyNames" "if" "then" "else" "dependentSchemas" "multipleOf" "bogus"
-                   "Type" "x" "X-a")))
+                   "Type" "x" "X-a" "x-" "x-a" "x-anything")))
   (is equal '()
       (remove-if (lambda (name)
                    (eq :unknown-keyword (schema-keyword-reason name "true" :official)))

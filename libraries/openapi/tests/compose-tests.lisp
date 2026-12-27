@@ -70,12 +70,14 @@ capability to a list of (METHOD TEMPLATE OPERATION-ID . REQUEST): two values."
     "PayloadTooLargeResponse" "UnsupportedMediaTypeResponse" "ValidationErrorResponse"
     "PreconditionRequiredResponse" "RateLimitedResponse" "InternalErrorResponse"))
 
-(defun compose-base-operation (id)
-  (format nil "{get: {operationId: ~A, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}" id))
+(defun compose-base-operation (id &optional callback-id)
+  "The path item of a base operation ID; with CALLBACK-ID it has a callback
+whose operation has that identifier."
+  (format nil "{get: {operationId: ~A, tags: [Operations], security: [], responses: {\"200\": {description: ok}}~@[, callbacks: {c: {e: {post: {operationId: ~A}}}}~]}}" id callback-id))
 
 (defun compose-base-source (&key (info "info: {title: Konbini, version: \"0.0.0-base\", description: d}")
                                  (tags "tags: [{name: Operations}]")
-                                 (health (compose-base-operation "application.health"))
+                                 (health (compose-base-operation "operational.health"))
                                  (schemas "") (responses "") (schemes "") schemes-first
                                  (sections '()))
   (join-lines
@@ -84,11 +86,11 @@ capability to a list of (METHOD TEMPLATE OPERATION-ID . REQUEST): two values."
     (and tags (list tags))
     (list "paths:"
           (format nil "  /health: ~A" health)
-          (format nil "  /health/ready: ~A" (compose-base-operation "application.ready"))
-          (format nil "  /openapi.json: ~A" (compose-base-operation "application.openapi"))
+          (format nil "  /health/ready: ~A" (compose-base-operation "operational.ready"))
+          (format nil "  /openapi.json: ~A" (compose-base-operation "operational.openapi"))
           "components:")
     (let ((named (list (format nil "  schemas: {Problem: {type: object}, Uuid: {type: string}, RequestId: {type: string}, HealthLive: {type: object}, HealthReady: {type: object}, HealthNotReady: {type: object}~A}" schemas)
-                       (format nil "  responses: {ProblemResponse: {description: problem}, ServiceUnavailableResponse: {description: unavailable, headers: {Retry-After: {schema: {type: integer}}}, content: {application/problem+json: {schema: {$ref: \"#/components/schemas/Problem\"}}}}, ~{~A: {description: added}~^, ~}~A}"
+                       (format nil "  responses: {ProblemResponse: {description: problem}, NotFoundResponse: {description: none}, MethodNotAllowedResponse: {description: none}, ServiceUnavailableResponse: {description: unavailable, headers: {Retry-After: {schema: {type: integer}}}, content: {application/problem+json: {schema: {$ref: \"#/components/schemas/Problem\"}}}}, ~{~A: {description: added}~^, ~}~A}"
                   *compose-response-names* responses)))
           (secured (format nil "  securitySchemes: {session: {type: apiKey, name: sid, in: cookie}, bearer: {type: http, scheme: bearer}~A}" schemes)))
       (if schemes-first
@@ -308,9 +310,9 @@ from the code it judges.")
 info: {title: Konbini, version: \"9.9\", description: d}
 tags: [{name: Operations}, {name: Archives}, {name: Weather}]
 paths:
-  /health: {get: {operationId: application.health, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
-  /health/ready: {get: {operationId: application.ready, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
-  /openapi.json: {get: {operationId: application.openapi, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
+  /health: {get: {operationId: operational.health, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
+  /health/ready: {get: {operationId: operational.ready, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
+  /openapi.json: {get: {operationId: operational.openapi, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
   /api/v1/archives/b: {get: {operationId: archives.a, tags: [Archives], security: [{session: []}], responses: {\"200\": {description: ok}, \"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"401\": {$ref: \"#/components/responses/UnauthorizedResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"429\": {$ref: \"#/components/responses/RateLimitedResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}, summary: s}, summary: item}
   /api/v1/weather/c: {get: {operationId: weather.a, tags: [Weather], security: [], responses: {\"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}}}
 ")
@@ -537,15 +539,21 @@ paths:
            (compose-outcome (list (compose-one)) :base (apply #'compose-base base-arguments))))
     (let ((expected '(:duplicate-operation-id "archives" "/paths/~1b/get/operationId" "archives.a")))
       ;; a base operation with a fragment's identifier
-      (is equal expected (taken :health (compose-base-operation "archives.a")))
+      (is equal '(:duplicate-operation-id "operational" "/paths/~1b/get/operationId"
+                  "operational.health")
+          (compose-outcome
+           (list (compose-one :capability "operational"
+                              :paths (format nil "{/b: {get: ~A}}" (compose-op "operational.health"))
+                              :operations '((:get "/b" "operational.health"))))))
       ;; a path item and a callback of the base's components
       (is equal expected (taken :sections '("  pathItems: {Item: {get: {operationId: archives.a}}}")))
       (is equal expected (taken :sections '("  callbacks: {Done: {\"e\": {post: {operationId: archives.a}}}}")))
       ;; a callback of a base operation
-      (is equal expected (taken :health "{get: {operationId: application.health, security: [], callbacks: {c: {e: {post: {operationId: archives.a}}}}}}"))))
+      (is equal expected (taken :health (compose-base-operation "operational.health" "archives.a")))))
   ;; two of the base's
-  (is equal '(:duplicate-operation-id nil "/paths/~1health~1ready/get/operationId" "application.ready")
-      (compose-outcome '() :base (compose-base :health (compose-base-operation "application.ready")))))
+  (is equal '(:duplicate-operation-id nil "/paths/~1health~1ready/get/operationId" "operational.ready")
+      (compose-outcome '() :base (compose-base :health (compose-base-operation "operational.health"
+                                                              "operational.ready")))))
 
 (define-test two-paths-of-one-structure-fail
   (flet ((paths (first-path second-path)
@@ -805,7 +813,7 @@ paths:
 ;; named schema inside a note of it is no Schema Object of its own.
 (define-test a-schema-member-inside-a-schema-is-not-judged-by-itself
   (is eq :composed
-      (compose-cycle "{schemas: {archives.S: {x-note: {schema: {bogus: 1}}}}}")))
+      (compose-cycle "{schemas: {archives.S: {externalDocs: {url: \"https://x\", schema: {bogus: 1}}}}}")))
 
 ;;; Service names
 
@@ -819,7 +827,8 @@ paths:
     (named "{schemas: {archives.S: {example: {a: [myTenkiThing]}}}}" "/components/schemas/archives.S/example/a/0")
     (named "{schemas: {archives.S: {enum: [myAkaibuThing]}}}" "/components/schemas/archives.S/enum/0")
     (named "{examples: {archives.E: {value: {Akaibu: 1}}}}" "/components/examples/archives.E/value/Akaibu")
-    (named "{schemas: {archives.S: {x-note: akaibu}}}" "/components/schemas/archives.S/x-note"))
+    (named "{schemas: {archives.S: {externalDocs: {url: \"https://x\", description: akaibu}}}}"
+           "/components/schemas/archives.S/externalDocs/description"))
   (is equal '(:service-name "archives" "/paths/~1api~1v1~1archives~1akaibu" nil)
       (compose-outcome (list (compose-one :paths (format nil "{/akaibu: {get: ~A}}" (compose-op "archives.a"))
                                           :operations '((:get "/akaibu" "archives.a"))))))
@@ -830,6 +839,62 @@ paths:
   (is equal '(:service-name nil "/info/version" nil)
       (compose-outcome '() :version "akaibu-1"))
   (is eq :composed (compose-outcome (compose-four))))
+
+;;; Deployment details (ADR 0008: the document "does not contain environment
+;;; names, absolute listener URLs, database paths, ... secret references")
+
+(defun compose-deployed (&key components (base (compose-base)))
+  (compose-outcome (list (compose-one :components components)) :base base))
+
+(define-test no-deployment-detail-stands-anywhere
+  (flet ((fragment (components pointer detail)
+           (is equal (list :deployment-detail "archives" pointer detail)
+               (compose-deployed :components components)
+               "~A" components))
+         (base (pointer detail &rest arguments)
+           (is equal (list :deployment-detail nil pointer detail)
+               (compose-deployed :base (apply #'compose-base arguments))
+               "~A" arguments)))
+    (dolist (row '(("set KONBINI_DB" "KONBINI_") ("from env:TOKEN" "env:")
+                   ("at file:/var/db" "file:/")))
+      (destructuring-bind (text detail) row
+        ;; a value of the fragment, a member name, data
+        (fragment (format nil "{schemas: {archives.S: {description: ~S}}}" text)
+                  "/components/schemas/archives.S/description" detail)
+        (fragment (format nil "{schemas: {archives.S: {properties: {~S: {}}}}}" text)
+                  (format nil "/components/schemas/archives.S/properties/~A"
+                          (cl-ppcre:regex-replace-all "/" text "~1"))
+                  detail)
+        (fragment (format nil "{schemas: {archives.S: {example: [~S]}}}" text)
+                  "/components/schemas/archives.S/example/0" detail)
+        (base "/info/title" detail
+              :info (format nil "info: {title: ~S}" text))
+        (base (format nil "/components/schemas/~A" (cl-ppcre:regex-replace-all "/" text "~1"))
+              detail
+              :schemas (format nil ", ~S: {}" text))))
+    (fragment "{schemas: {archives.S: {externalDocs: {url: \"http://listener:8080/x\"}}}}"
+              "/components/schemas/archives.S/externalDocs/url" "externalDocs")
+    (fragment "{schemas: {archives.S: {externalDocs: {url: \"/relative\"}}}}"
+              "/components/schemas/archives.S/externalDocs/url" "externalDocs")
+    (is equal '(:deployment-detail "archives" "/tags/1/externalDocs/url" "externalDocs")
+        (compose-outcome
+         (list (compose-one :tags "[{name: Archives, externalDocs: {url: \"http://x\"}}]"))))
+    (is equal '(:deployment-detail nil "/tags/0/externalDocs/url" "externalDocs")
+        (compose-deployed
+         :base (compose-base :tags "tags: [{name: Operations, externalDocs: {url: \"ftp://x\"}}]")))))
+
+(define-test a-document-with-no-deployment-detail-composes
+  (is eq :composed
+      (compose-deployed
+       :components "{schemas: {archives.S: {description: \"The environment and the profile: of a file. konbini_x ENV\", externalDocs: {url: \"https://example.org/x\"}, properties: {externalDocs: {type: object}}}}}")))
+
+(define-test a-service-name-comes-before-a-deployment-detail
+  (is eq :service-name
+      (first (compose-deployed
+              :components "{schemas: {archives.A: {description: \"env:X\"}, archives.B: {description: akaibu}}}")))
+  (is eq :deployment-detail
+      (first (compose-deployed
+              :components "{responses: {archives.R: {content: {env:x/y: {}}}}}"))))
 
 ;;; Structure
 
@@ -861,13 +926,13 @@ paths:
     ;; duplicate tag, duplicate operation identifier
     (is eq :duplicate-tag
         (compose-reason (list (compose-one :tags two-tags))
-                        :base (compose-base :health (compose-base-operation "archives.a"))))
+                        :base (compose-base :health (compose-base-operation "operational.health" "archives.a"))))
     ;; duplicate operation identifier, duplicate path
     (let ((paths (format nil "{\"/a/{x}\": {get: ~A}, \"/a/{y}\": {get: ~A}}" (compose-op "archives.a")
                          (compose-op "archives.b"))))
       (is eq :duplicate-operation-id
           (compose-reason (list (compose-one :paths paths :operations '((:get "/a/{x}" "archives.a"))))
-                          :base (compose-base :health (compose-base-operation "archives.a"))))
+                          :base (compose-base :health (compose-base-operation "operational.health" "archives.a"))))
       ;; duplicate path, comparison
       (is eq :duplicate-path
           (compose-reason (list (compose-one :paths paths :operations '()))))))
@@ -893,7 +958,7 @@ paths:
     (is eq :schema-outside-profile
         (reason "{schemas: {archives.A: {description: akaibu}, archives.B: {bogus: 1}}}"))
     ;; service name, structure
-    (is eq :service-name (reason "{responses: {archives.R: {x-a: akaibu}}}"))))
+    (is eq :service-name (reason "{responses: {archives.R: {content: {akaibu/x: {}}}}}"))))
 
 (define-test a-bad-schema-is-reported-in-the-order-of-capabilities
   (flet ((outcome (archives reader)
@@ -972,7 +1037,7 @@ paths:
     (true (compare-routes (append (table-triples table)
                                   (mapcar (lambda (path id) (make-route-triple "get" path id))
                                           '("/health" "/health/ready" "/openapi.json")
-                                          '("application.health" "application.ready" "application.openapi")))
+                                          '("operational.health" "operational.ready" "operational.openapi")))
                           (document-triples document)))
     (is = (+ 3 (length (table-triples table))) (length (document-triples document)))))
 
@@ -1064,7 +1129,7 @@ paths:
   ;; one of the base, of a component path item, and of another capability
   (is eq :composed
       (compose-outcome
-       (list (compose-one :components "{links: {archives.L: {operationId: application.health}, archives.M: {operationId: reader.a}, archives.N: {operationId: archives.c}}, pathItems: {archives.I: {get: {operationId: archives.c, tags: [Archives]}}}}")
+       (list (compose-one :components "{links: {archives.L: {operationId: operational.health}, archives.M: {operationId: reader.a}, archives.N: {operationId: archives.c}}, pathItems: {archives.I: {get: {operationId: archives.c, tags: [Archives]}}}}")
              (compose-reader)))))
 
 (define-test the-kind-of-a-reference-is-looked-at-after-its-target-and-before-rings
@@ -1267,7 +1332,7 @@ EXTRA more members of the operation and REQUEST the manifest's."
 
 (define-test a-note-of-a-media-types-schema-holds-no-schema-object
   (is eq :composed
-      (compose-cycle "{responses: {archives.R: {description: d, content: {a/b: {schema: {x-note: {schema: {bogus: 1}}}}}}}}")))
+      (compose-cycle "{responses: {archives.R: {description: d, content: {a/b: {schema: {externalDocs: {url: \"https://x\", schema: {bogus: 1}}}}}}}}")))
 
 (define-test a-base-section-that-is-no-object-is-left-to-the-structure
   (is equal '(:structure nil "/components/headers")

@@ -51,10 +51,9 @@ as much again as the limit.")
     "allOf" "anyOf" "oneOf" "not"
     "title" "description" "default" "example" "examples" "deprecated" "readOnly"
     "writeOnly" "discriminator" "externalDocs")
-  "The keywords of the :FRAGMENT profile. A member whose name begins with x-
-is allowed too and is a note. $id, $schema, $anchor, $dynamicRef,
-$dynamicAnchor, $recursiveRef, $defs, nullable and every other name are
-refused.")
+  "The keywords of the :FRAGMENT profile. $id, $schema, $anchor, $dynamicRef,
+$dynamicAnchor, $recursiveRef, $defs, nullable, every member whose name begins
+x- and every other name are refused (no extension: the owner's decision 21).")
 
 (defstruct (violation (:constructor %make-violation (instance-pointer schema-pointer keyword))
                       (:predicate violation?)
@@ -275,8 +274,7 @@ names."
 (defun %keyword? (name profile)
   (ecase profile
     (:official (and (member name *official-keywords* :test #'string=) t))
-    (:fragment (or (and (member name *fragment-keywords* :test #'string=) t)
-                   (alexandria:starts-with-subseq "x-" name)))))
+    (:fragment (and (member name *fragment-keywords* :test #'string=) t))))
 
 (defun %judge-keyword (context name value pointer)
   "Signals SCHEMA-INVALID when the member NAME with VALUE of the schema object
@@ -955,9 +953,8 @@ In place
 Notes, which hold for everything
   $comment, $defs, $id, $schema, $dynamicAnchor, default, description,
   title, example, examples, deprecated, readOnly, writeOnly, discriminator,
-  externalDocs and, under :FRAGMENT, any member named x-...; their values
-  are not looked into, except that the schemas under $defs are judged by
-  CHECK-SCHEMA.
+  externalDocs; their values are not looked into, except that the schemas under
+  $defs are judged by CHECK-SCHEMA.
 
 A $dynamicAnchor that is no string names nothing. A minLength above a
 maxLength, and the like, are not faults of the schema: no string holds to both."

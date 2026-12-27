@@ -146,12 +146,15 @@ revision() {
   git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown
 }
 
-# The application's version: the :version of apps/konbini/konbini.app.asd.
+# The application's version, as the executable reports it: the :version of
+# apps/konbini/konbini.app.asd with "-dev", which scripts/build.lisp appends
+# to every build until a release process drops it. The two must agree:
+# docker-smoke compares the image's label with the binary's answer.
 version() {
   asd=apps/konbini/konbini.app.asd
   value=$(sed -n 's/^[[:space:]]*:version[[:space:]]*"\([^"]*\)".*/\1/p' "$root/$asd" 2>/dev/null | head -n 1)
   [ -n "$value" ] || { echo "docker-image: no :version in $asd" >&2; exit 1; }
-  printf '%s\n' "$value"
+  printf '%s-dev\n' "$value"
 }
 
 case ${1:-} in

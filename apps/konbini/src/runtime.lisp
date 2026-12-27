@@ -68,6 +68,14 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   (sb-thread:with-mutex ((service-runtime-record-mutex entry))
     (reverse (service-runtime-applied-rows entry))))
 
+(defstruct (publication (:constructor %make-publication (octets entity-tag))
+                        (:copier nil))
+  "The document the application publishes: the UTF-8 OCTETS of its canonical
+JSON and the ENTITY-TAG, its digest in double quotes. Immutable; the octets are
+never changed."
+  (octets nil :read-only t)
+  (entity-tag "" :read-only t))
+
 (defstruct (application-runtime (:constructor %make-application-runtime) (:copier nil)
                                 (:predicate application-runtime?))
   "One application instance. Use the exported readers."
@@ -119,6 +127,12 @@ fresh list, for example (\"SVC-01\" \"SVC-02\" \"SVC-03\" \"SVC-04\"
   (route-stages nil)
   ;; Set at step 2, by the starting thread alone: the COMPOSITION.
   (composition nil)
+  ;; The base document's octets and the build's version, for step 2.
+  (base nil :read-only t)
+  (build-version "" :read-only t)
+  ;; Set once at step 2, under RECORD-MUTEX: the PUBLICATION that GET
+  ;; /openapi.json answers for the life of the process.
+  (publication nil)
   (listener-stop nil)
   ;; True once request work has been asked to stop (after APP-11); every
   ;; request's :CANCELLED? function reads it.
@@ -169,7 +183,9 @@ over 2^32, so a real number from 0 up to but not including 1."
                                                  lock-function jitter listen-function
                                                  on-event (wall-clock #'%wall-clock-ms)
                                                  (authenticator #'deny-all-authenticator)
-                                                 (problems (application-problems)))
+                                                 (problems (application-problems))
+                                                 (base (application-base-document))
+                                                 (build-version "0.0.0-dev"))
   "A fresh APPLICATION-RUNTIME in :NEW for PROFILE and CONFIGURATION, an
 EFFECTIVE-CONFIG assembled for that profile. It has no side effect: nothing
 is read, opened, locked or constructed, and no random octet is drawn.
@@ -226,6 +242,11 @@ is read, opened, locked or constructed, and no random octet is drawn.
   monotonic and cannot serve.
 - PROBLEMS: the problem catalog as plain data (APPLICATION-PROBLEMS), read at
   startup step 2.
+- BASE: the octets of the base document, composed with the fragments of the
+  enabled capabilities at startup step 2 (ADR 0008); the default is the
+  compiled-in APPLICATION-BASE-DOCUMENT.
+- BUILD-VERSION: a non-empty string, the composed document's info.version; the
+  default \"0.0.0-dev\" is a build with no release version.
 - AUTHENTICATOR: the function of stage 1 (see authentication.lisp). The
   default denies every request; a test gives a fixture's.
 
@@ -240,7 +261,10 @@ TYPE-ERROR for an argument of another type."
   (check-type on-event (or null function))
   (check-type wall-clock function)
   (check-type authenticator function)
+  (check-type base (vector (unsigned-byte 8)))
+  (check-type build-version (and string (not (string 0)) (satisfies %scalar-text?)))
   (%make-application-runtime
+   :base base :build-version (copy-seq build-version)
    :wall-clock wall-clock :problems problems :authenticator authenticator
    :listen-function (or listen-function (make-listen-function))
    :on-event (or on-event (lambda (level code &rest fields)

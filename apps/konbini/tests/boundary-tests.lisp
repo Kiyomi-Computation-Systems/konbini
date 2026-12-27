@@ -128,7 +128,7 @@ bound: the handlers run on the listener's request threads.")
                     :id :bd :required? t :default-enabled? t
                     :constructor (lambda (&rest arguments &key &allow-other-keys)
                                    (apply #'dp-make-service arguments))
-                    :capabilities (list (make-capability-spec
+                    :capabilities (list (make-test-capability
                                          :id :bd :default-mount "/api/v1/bd"
                                          :manifest (lambda ()
                                                      (list :operations (bd-operations)))))))))
@@ -496,10 +496,10 @@ and keeps another name's lines apart; Clack's table keeps the last of them."
       (is equal "POST" (bd-header headers "allow")))
     (let ((headers (bd-problem port 405 "method_not_allowed"
                                (bd-lines "POST /health HTTP/1.1" "Host: h"))))
-      (is equal "GET" (bd-header headers "allow")))
+      (is equal "GET, HEAD" (bd-header headers "allow")))
     (let ((headers (bd-problem port 405 "method_not_allowed"
                                (bd-lines "POST /health/ready HTTP/1.1" "Host: h"))))
-      (is equal "GET" (bd-header headers "allow")))
+      (is equal "GET, HEAD" (bd-header headers "allow")))
     (bd-problem port 400 "malformed_request" (bd-lines "OPTIONS * HTTP/1.1" "Host: h"))
     (let ((headers (bd-problem port 401 "unauthorized" (bd-target "/api/v1/bd/secret"))))
       (is equal "Bearer" (bd-header headers "www-authenticate")))
@@ -552,6 +552,15 @@ and keeps another name's lines apart; Clack's table keeps the last of them."
       (is eql 200 status)
       (true (bd-header headers "x-request-id"))
       (is equal "" body))))
+
+(define-test boundary-head-on-the-applications-own-routes-has-no-body
+  (bd-with (port world application)
+    (dolist (path '("/health" "/health/ready" "/openapi.json"))
+      (multiple-value-bind (status headers body)
+          (bd-send port (bd-lines (format nil "HEAD ~A HTTP/1.1" path) "Host: h"))
+        (is eql 200 status path)
+        (true (bd-header headers "x-request-id") path)
+        (is equal "" body path)))))
 
 ;;; The request identifier
 

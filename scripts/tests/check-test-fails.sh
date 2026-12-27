@@ -57,3 +57,32 @@ if [ -e "$marker" ]; then
   exit 1
 fi
 echo "check-test-fails: no SYSTEM or NAME value passes, runs tests or runs a command"
+
+# A run that SIGTERM ends before its own exit is not a pass. SBCL ends such a
+# run with status 0 by itself, and with no summary. The slow system is defined
+# on the command line, so the run is scripts/run-tests.lisp as it is. $! is
+# SBCL: scripts/sbcl-sealed.sh execs it.
+scripts/sbcl-sealed.sh --non-interactive \
+  --eval '(asdf:defsystem "konbini.slow-fixture" :perform (asdf:test-op (o c) (write-line "slow-fixture: sleeping") (finish-output) (sleep 60)))' \
+  --load scripts/run-tests.lisp --end-toplevel-options concise konbini.slow-fixture \
+  >"$tmp/out" 2>&1 </dev/null &
+pid=$!
+tries=0
+until grep -q '^slow-fixture: sleeping' "$tmp/out"; do
+  if [ "$tries" -ge 600 ] || ! kill -0 "$pid" 2>/dev/null; then
+    echo "check-test-fails: the slow fixture did not start:" >&2
+    cat "$tmp/out" >&2
+    kill "$pid" 2>/dev/null
+    exit 1
+  fi
+  tries=$((tries + 1))
+  sleep 0.1
+done
+kill -TERM "$pid"
+wait "$pid"
+status=$?
+if [ "$status" = 0 ]; then
+  echo "check-test-fails: a run of the tests that SIGTERM ended exited 0" >&2
+  exit 1
+fi
+echo "check-test-fails: a run of the tests that SIGTERM ends exits $status"

@@ -141,7 +141,7 @@ Set, not bound: the stages run on the listener's request threads.")
                     :id :st :required? t :default-enabled? t
                     :constructor (lambda (&rest arguments &key &allow-other-keys)
                                    (apply #'dp-make-service arguments))
-                    :capabilities (list (make-capability-spec
+                    :capabilities (list (make-test-capability
                                          :id :st :default-mount "/api/v1/st"
                                          :manifest (lambda ()
                                                      (list :operations

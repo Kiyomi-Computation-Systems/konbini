@@ -827,3 +827,35 @@ ordinary 404, and ADR 0009: it rejects its owned configuration."
            (is equal '(503 "service_unavailable") (dp-summary response))
            (is equal "application/problem+json" (dp-header response :content-type)))
          (stop-application! application))))))
+
+(defun spine-document (path &rest pairs)
+  "The document the spine profile with PAIRS set serves, started on PATH."
+  (let ((application (apply #'spine-application path pairs)))
+    (is eq :running (start-application! application))
+    (prog1 (oa-document (oa-ask application))
+      (stop-application! application))))
+
+(defun spine-document-names (document)
+  "The paths, the tag names and the schema names of DOCUMENT, as one list."
+  (append (mapcar #'car (konbini.lib.json:json-object-members (oa-at document "paths")))
+          (map 'list (lambda (tag) (oa-at tag "name")) (oa-at document "tags"))
+          (mapcar #'car (konbini.lib.json:json-object-members
+                         (oa-at document "components" "schemas")))))
+
+(define-test the-spine-profile-composes-and-compares-with-the-echo-and-without-it
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (concatenate 'string directory "app.db"))
+           (echo '("spine-echo" "/api/v1/spine-echo/ping" "spine-echo.Pong")))
+       (spine-migrate! path)
+       (flet ((found (names)
+                (remove-if-not (lambda (name) (member name names :test #'string=)) echo))
+              (mentions-echo? (names)
+                (some (lambda (name) (search "spine-echo" name)) names)))
+         (let ((with (spine-document-names (spine-document path)))
+               (without (spine-document-names
+                         (spine-document
+                          path (cons (service-enabled-key "spine-echo") "false")))))
+           (is equal echo (found with))
+           (false (mentions-echo? without))
+           (true (member "spine-store" without :test #'string=))))))))
