@@ -160,7 +160,7 @@ readme: ## Regenerate the list of KONBINI_* variables in README.org from the dec
 check-worker-storage: ## Prove a storage condition in a worker thread ends the process, nonzero and with no prompt
 	@SEALED="$(SEALED)" sh scripts/tests/worker-storage-test.sh
 
-lint: check-help ## Fail on a keyword loop, a Makefile target without help, or a finding of the model, traceability or conformance lint
+lint: check-help ## Fail on a keyword loop, an nlet self-call outside tail position, a Makefile target without help, or a finding of the model, traceability or conformance lint
 	@sh scripts/tests/model-lint-test.sh
 	@sh scripts/tests/conformance-lint-test.sh
 	@$(LISP) --load scripts/lint.lisp </dev/null

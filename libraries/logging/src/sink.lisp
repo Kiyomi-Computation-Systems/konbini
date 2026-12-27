@@ -31,10 +31,10 @@ A MINIMUM-LEVEL that is not a level signals INVALID-EVENT with reason
 (defun %plist-to-alist (plist)
   "The alist of the names and values of PLIST, a list of even length.
 Signal INVALID-EVENT with reason :FIELDS when its length is odd."
-  (nlet pairs ((rest plist) (pairs '()))
+  (nlet next ((rest plist) (pairs '()))
     (cond ((endp rest) (nreverse pairs))
           ((endp (rest rest)) (error 'invalid-event :reason :fields))
-          (t (pairs (cddr rest) (cons (cons (first rest) (second rest)) pairs))))))
+          (t (next (cddr rest) (cons (cons (first rest) (second rest)) pairs))))))
 
 (defun log-event! (sink level code &rest fields)
   "Log one event to SINK. FIELDS is a property list of names and values,

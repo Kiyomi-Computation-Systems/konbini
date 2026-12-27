@@ -231,6 +231,18 @@ visible; true when it became true within SECONDS."
   "True when NEEDLE occurs in TEXT."
   (and (search needle text) t))
 
+(defun text-without (part text)
+  "TEXT with every occurrence of PART, a string that is not empty, left out."
+  ;; The loop below would never get past an empty part.
+  (assert (plusp (length part)) () "text-without: the part is empty")
+  (with-output-to-string (stream)
+    (serapeum:nlet next ((start 0))
+      (let ((found (search part text :start2 start)))
+        (cond (found
+               (write-string text stream :start start :end found)
+               (next (+ found (length part))))
+              (t (write-string text stream :start start)))))))
+
 (defmacro ignore-errors-for-test (&body body)
   "BODY, and a DATABASE-ERROR it signals is the expected outcome."
   `(handler-case (progn ,@body)

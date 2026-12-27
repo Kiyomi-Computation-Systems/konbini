@@ -140,34 +140,3 @@ UTF-8 Lisp source files, in the order of FILES and then of line."
              (mapcar (lambda (line) (make-loop-finding :file (pathname file) :line line))
                      (keyword-loop-lines (uiop:read-file-string file))))
            files))
-
-(defun lisp-files (root)
-  "The Lisp source and system definition files of the repository at ROOT, a
-directory pathname: every .lisp and .asd file under apps/, services/,
-libraries/, scripts/ and spikes/, and the .asd files in ROOT itself. The
-vendored ocicl/ tree is not ours to lint."
-  (flet ((under (directory type)
-           (directory (merge-pathnames (format nil "~A/**/*.~A" directory type) root))))
-    (append (directory (merge-pathnames "*.asd" root))
-            (mappend (lambda (directory)
-                       (append (under directory "lisp") (under directory "asd")))
-                     '("apps" "services" "libraries" "scripts" "spikes")))))
-
-(defun lint-command! (root)
-  "Lint the repository at ROOT, a directory pathname, and return the process
-exit status: 0 when it has files to lint and none holds a keyword LOOP;
-otherwise 1, after printing each keyword LOOP as FILE:LINE to
-*ERROR-OUTPUT*."
-  (check-type root pathname)
-  (let* ((files (lisp-files root))
-         (findings (keyword-loop-findings files)))
-    (dolist (finding findings)
-      (format *error-output* "~&~A:~D: keyword LOOP is banned; see AGENTS.md, \"Recursion and iteration\"~%"
-              (enough-namestring (loop-finding-file finding) root)
-              (loop-finding-line finding)))
-    (cond (findings 1)
-          ((endp files)
-           (format *error-output* "~&lint: found no Lisp file under ~A~%" root)
-           1)
-          (t (format t "~&lint: no keyword LOOP in ~D file~:P~%" (length files))
-             0))))
