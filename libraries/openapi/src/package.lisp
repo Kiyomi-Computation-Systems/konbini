@@ -10,7 +10,12 @@ document; what needs several of them, or the schema, is composition.")
                 #:json-object? #:json-object-get #:json-object-members
                 #:json-array? #:json-value?)
   (:import-from #:konbini.lib.http
-                #:parse-route-template #:template-invalid #:template-invalid-reason)
+                #:parse-route-template #:template-invalid #:template-invalid-reason
+                #:mount-map #:mount-map-entries
+                #:route-table #:route-table-routes #:route-method #:route-path-template
+                #:route-operation
+                #:operation-id #:operation-kind #:operation-authentication
+                #:operation-validator #:operation-body)
   (:import-from #:konbini.lib.json
                 #:json-equal? #:parse-json #:format-wire-timestamp #:parse-wire-timestamp
                 #:wire-timestamp-malformed)
@@ -57,4 +62,25 @@ document; what needs several of them, or the schema, is composition.")
    #:+official-schema-digest+
    #:official-schema
    #:check-structure
-   #:structure-invalid))
+   #:structure-invalid
+   ;; route comparison
+   #:route-triple
+   #:route-triple?
+   #:make-route-triple
+   #:triple-method
+   #:triple-template
+   #:triple-operation-id
+   #:table-triples
+   #:document-triples
+   #:compare-routes
+   #:comparison-failed
+   #:comparison-failed-reason
+   #:comparison-failed-triple
+   ;; composition
+   #:+added-responses+
+   #:compose
+   #:composition-failed
+   #:composition-failed-reason
+   #:composition-failed-capability
+   #:composition-failed-pointer
+   #:composition-failed-detail))
