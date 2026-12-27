@@ -287,13 +287,23 @@
 (defparameter *unavailable-source*
   "ServiceUnavailableResponse: {headers: {Retry-After: {}}, content: {application/problem+json: {}}}")
 
+(defparameter *other-added-responses*
+  '("MalformedRequestResponse" "UnauthorizedResponse" "ForbiddenResponse" "NotAcceptableResponse"
+    "PayloadTooLargeResponse" "UnsupportedMediaTypeResponse" "ValidationErrorResponse"
+    "PreconditionRequiredResponse" "RateLimitedResponse" "InternalErrorResponse")
+  "The response components of +ADDED-RESPONSES+ but the 503's.")
+
+(defun other-responses-source (&optional (names *other-added-responses*))
+  (format nil "~{~A: {}~^, ~}" names))
+
 (defun base-source (&key (openapi "openapi: \"3.1.2\"") (info "info: {title: Konbini, version: \"0.0.0-dev\"}")
                          (tags "tags: [{name: Operations}]")
-                         (paths (join-lines '("/health: {get: {security: []}}"
-                                              "/health/ready: {get: {security: []}}"
-                                              "/openapi.json: {get: {security: []}}")))
+                         (paths (join-lines '("/health: {get: {operationId: application.get, security: []}}"
+                                              "/health/ready: {get: {operationId: application.get, security: []}}"
+                                              "/openapi.json: {get: {operationId: application.get, security: []}}")))
                          (schemas "Problem: {}, Uuid: {}, RequestId: {}, HealthLive: {}, HealthReady: {}, HealthNotReady: {}")
-                         (responses (concatenate 'string "ProblemResponse: {}, " *unavailable-source*))
+                         (responses (concatenate 'string "ProblemResponse: {}, " *unavailable-source*
+                                                        ", " (other-responses-source)))
                          (security "session: {type: apiKey}")
                          (extra ""))
   (format nil "~@[~A~%~]~@[~A~%~]~@[~A~%~]~@[paths:~%~A~]components:~%  schemas: {~A}~%  responses: {~A}~%  securitySchemes: {~A}~%~A"
@@ -328,28 +338,41 @@
   (is equal '(:missing-member "") (base-outcome (base-source :paths nil)))
   (check-each-missing-path '("/health" "/health/ready" "/openapi.json"))
   (is equal '(:forbidden-path "/paths/~1debug")
-      (base-outcome (base-source :paths (join-lines '("/health: {get: {security: []}}"
-                                                      "/health/ready: {get: {security: []}}"
-                                                      "/openapi.json: {get: {security: []}}"
-                                                      "/debug: {get: {security: []}}"))))))
+      (base-outcome (base-source :paths (join-lines '("/health: {get: {operationId: application.get, security: []}}"
+                                                      "/health/ready: {get: {operationId: application.get, security: []}}"
+                                                      "/openapi.json: {get: {operationId: application.get, security: []}}"
+                                                      "/debug: {get: {operationId: application.get, security: []}}"))))))
 
 (defun check-each-missing-path (names)
   (dolist (missing names)
-    (let ((paths (join-lines (mapcar (lambda (name) (format nil "~A: {get: {security: []}}" name))
+    (let ((paths (join-lines (mapcar (lambda (name) (format nil "~A: {get: {operationId: application.get, security: []}}" name))
                                      (remove missing names :test #'string=)))))
       (is equal '(:missing-path "/paths") (base-outcome (base-source :paths paths)) "~A" missing))))
 
 (define-test the-base-operations-are-anonymous
   (flet ((health (item)
            (base-outcome (base-source :paths (join-lines (list (format nil "/health: ~A" item)
-                                                               "/health/ready: {get: {security: []}}"
-                                                               "/openapi.json: {get: {security: []}}"))))))
+                                                               "/health/ready: {get: {operationId: application.get, security: []}}"
+                                                               "/openapi.json: {get: {operationId: application.get, security: []}}"))))))
     (is equal '(:not-anonymous "/paths/~1health/get") (health "{get: {}}"))
     (is equal '(:not-anonymous "/paths/~1health/get/security") (health "{get: {security: [{session: []}]}}"))
     (is equal '(:missing-operation "/paths/~1health") (health "{}"))
-    (is equal '(:forbidden-member "/paths/~1health/post") (health "{get: {security: []}, post: {}}"))
-    (is eq :accepted (health "{get: {security: []}, head: {security: []}}"))
-    (is equal '(:not-anonymous "/paths/~1health/head") (health "{get: {security: []}, head: {}}"))))
+    (is equal '(:forbidden-member "/paths/~1health/post") (health "{get: {operationId: application.get, security: []}, post: {}}"))
+    (is eq :accepted (health "{get: {operationId: application.get, security: []}, head: {security: []}}"))
+    (is equal '(:not-anonymous "/paths/~1health/head") (health "{get: {operationId: application.get, security: []}, head: {}}"))))
+
+(define-test every-operation-of-the-base-has-an-identifier
+  (flet ((outcome (path member)
+           (base-outcome
+            (base-source :paths (join-lines
+                                 (mapcar (lambda (name)
+                                           (format nil "~A: {get: {~@[~A, ~]security: []}}" name
+                                                   (if (string= name path) member "operationId: a.b")))
+                                         '("/health" "/health/ready" "/openapi.json")))))))
+    (dolist (path '("/health" "/health/ready" "/openapi.json"))
+      (dolist (member '(nil "operationId: ''" "operationId: 1" "operationId: null"))
+        (is equal (list :missing-operation-id (format nil "/paths/~A/get" (pointer-token path)))
+            (outcome path member) "~A ~A" path member)))))
 
 (define-test the-base-supplies-the-shared-components
   (dolist (name '("Problem" "Uuid" "RequestId" "HealthLive" "HealthReady" "HealthNotReady"))
@@ -363,6 +386,15 @@
       (base-outcome (base-source :responses *unavailable-source*)))
   (is equal '(:missing-component "/components/responses/ServiceUnavailableResponse")
       (base-outcome (base-source :responses "ProblemResponse: {}")))
+  (dolist (name *other-added-responses*)
+    (is equal (list :missing-component (format nil "/components/responses/~A" name))
+        (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ~A, ~A" *unavailable-source*
+                                                      (other-responses-source
+                                                       (remove name *other-added-responses* :test #'string=)))))
+        "~A" name))
+  ;; each component of +ADDED-RESPONSES+ is one of these
+  (is equal (sort (cons "ServiceUnavailableResponse" (copy-list *other-added-responses*)) #'string<)
+      (sort (mapcar #'second +added-responses+) #'string<))
   (is equal '(:missing-component "/components/responses/ServiceUnavailableResponse/headers/Retry-After")
       (base-outcome (base-source :responses "ProblemResponse: {}, ServiceUnavailableResponse: {}")))
   (is equal '(:missing-component "/components/securitySchemes")
@@ -377,8 +409,8 @@
       (base-outcome (base-source :schemas "Problem: {$ref: \"https://x\"}, Uuid: {}, RequestId: {}, HealthLive: {}, HealthReady: {}, HealthNotReady: {}")))
   (is equal '(:server-url "/paths/~1health/servers")
       (base-outcome (base-source :paths (join-lines '("/health: {servers: [], get: {security: []}}"
-                                                      "/health/ready: {get: {security: []}}"
-                                                      "/openapi.json: {get: {security: []}}"))))))
+                                                      "/health/ready: {get: {operationId: application.get, security: []}}"
+                                                      "/openapi.json: {get: {operationId: application.get, security: []}}"))))))
 
 ;;; Application-owned paths (ADR 0008: "A fragment must not declare ... an
 ;;; application-owned path")
@@ -554,7 +586,8 @@
   (is equal '(:capability-prefix "/components/schemas/archives.X")
       (base-outcome (base-source :schemas "Problem: {}, Uuid: {}, RequestId: {}, HealthLive: {}, HealthReady: {}, HealthNotReady: {}, archives.X: {}")))
   (is equal '(:capability-prefix "/components/responses/reader.X")
-      (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ~A, reader.X: {}" *unavailable-source*))))
+      (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ~A, ~A, reader.X: {}"
+                                                    *unavailable-source* (other-responses-source)))))
   (is equal '(:capability-prefix "/components/securitySchemes/my-thing.session")
       (base-outcome (base-source :security "my-thing.session: {type: apiKey}")))
   (is eq :accepted
@@ -580,14 +613,14 @@
 (define-test a-null-security-is-not-anonymous
   (is equal '(:not-anonymous "/paths/~1health/get/security")
       (base-outcome (base-source :paths (join-lines '("/health: {get: {security: null}}"
-                                                      "/health/ready: {get: {security: []}}"
-                                                      "/openapi.json: {get: {security: []}}"))))))
+                                                      "/health/ready: {get: {operationId: application.get, security: []}}"
+                                                      "/openapi.json: {get: {operationId: application.get, security: []}}"))))))
 
 (define-test a-base-path-item-is-no-reference
   (is equal '(:forbidden-member "/paths/~1health/$ref")
       (base-outcome (base-source :paths (join-lines '("/health: {$ref: \"#/components/pathItems/H\", get: {security: []}}"
-                                                      "/health/ready: {get: {security: []}}"
-                                                      "/openapi.json: {get: {security: []}}"))))))
+                                                      "/health/ready: {get: {operationId: application.get, security: []}}"
+                                                      "/openapi.json: {get: {operationId: application.get, security: []}}"))))))
 
 (define-test a-fragment-tag-may-have-external-documentation
   (is eq :accepted

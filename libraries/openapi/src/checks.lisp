@@ -71,7 +71,27 @@ Never modified.")
 public vocabulary\"). Never modified.")
 
 (defparameter *base-responses* '("ProblemResponse" "ServiceUnavailableResponse")
-  "The response components the base supplies. Never modified.")
+  "The response components the base supplies that CHECK-BASE looks for first.
+It looks for the other components of +ADDED-RESPONSES+ (compose.lisp) after
+the 503's shape. Never modified.")
+
+;;; Lists
+
+(defun %proper-list-of? (value member?)
+  "True when VALUE is a proper list of which MEMBER? holds for every element.
+Ends for a circular list: the fast end goes two conses for the slow end's
+one."
+  (nlet walk ((slow value) (fast value))
+    (cond ((null fast) t)
+          ((not (and (consp fast) (funcall member? (car fast)))) nil)
+          (t (let ((second (cdr fast)))
+               (cond ((null second) t)
+                     ((not (and (consp second) (funcall member? (car second)))) nil)
+                     (t (let ((behind (cdr slow))
+                              (ahead (cdr second)))
+                          (if (and ahead (eq behind ahead))
+                              nil
+                              (walk behind ahead))))))))))
 
 ;;; Faults and pointers
 
@@ -503,7 +523,10 @@ empty security array."
         (%fault 'base-invalid :missing-operation pointer))
       (dolist (member (json-object-members item))
         (when (member (car member) '("get" "head") :test #'string=)
-          (%check-anonymous (cdr member) (%pointer pointer (car member))))))))
+          (%check-anonymous (cdr member) (%pointer pointer (car member)))))
+      (let ((id (values (%get (%get item "get") "operationId"))))
+        (unless (and (stringp id) (plusp (length id)))
+          (%fault 'base-invalid :missing-operation-id (%pointer pointer "get")))))))
 
 (defun %check-supplied (components section names)
   "Refuses COMPONENTS unless its SECTION holds each of NAMES."
@@ -538,6 +561,7 @@ fragments' (\"Every fragment-owned component key has the exact prefix\")."
         (%fault 'base-invalid :missing-component
                 (%pointer "/components/responses/ServiceUnavailableResponse/content"
                           "application/problem+json")))))
+  (%check-supplied components "responses" (%added-components))
   (let ((schemes (%get components "securitySchemes")))
     (unless (and (json-object? schemes) (json-object-members schemes))
       (%fault 'base-invalid :missing-component "/components/securitySchemes")))
@@ -553,12 +577,14 @@ only openapi, info, tags, paths and components, so no servers
 \(:FORBIDDEN-MEMBER); openapi is the string 3.1.2 and info an object
 \(:MISSING-MEMBER, :OPENAPI-VERSION, :BAD-TYPE); no reference is external and
 no server URL or nullable stands anywhere; its paths are /health,
-/health/ready and /openapi.json and no other, each with an anonymous GET
-\(:FORBIDDEN-PATH, :MISSING-PATH, :MISSING-OPERATION, :NOT-ANONYMOUS); it has
-tags as CHECK-FRAGMENT has them; and it supplies the shared schemas, the two
-response components, the 503's Retry-After header and Problem content and at
-least one security scheme (:MISSING-COMPONENT); and no component of it has a
-capability's prefix (:CAPABILITY-PREFIX)."
+/health/ready and /openapi.json and no other, each with an anonymous GET that
+has an operationId \(:FORBIDDEN-PATH, :MISSING-PATH, :MISSING-OPERATION,
+:NOT-ANONYMOUS, :MISSING-OPERATION-ID); it has
+tags as CHECK-FRAGMENT has them; and it supplies the shared schemas, the
+response components ProblemResponse and ServiceUnavailableResponse, the 503's
+Retry-After header and Problem content, every response component of
++ADDED-RESPONSES+ and at least one security scheme (:MISSING-COMPONENT); and
+no component of it has a capability's prefix (:CAPABILITY-PREFIX)."
   (check-type value (satisfies json-object?))
   (%check-only 'base-invalid value "" *base-members*)
   (%check-wherever 'base-invalid value "")

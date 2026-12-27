@@ -67,3 +67,57 @@ carries the place and the rule, and nothing of the values.")
                      (schema-invalid-pointer condition)
                      (schema-invalid-reason condition)
                      (schema-invalid-keyword condition)))))
+
+;;; The triple stands here because the report below reads it.
+(defstruct (route-triple (:constructor %make-route-triple (method template operation-id))
+                         (:predicate route-triple?)
+                         (:conc-name triple-)
+                         (:copier nil))
+  "(HTTP method, canonical path template, operationId)."
+  (method "" :type string :read-only t)
+  (template "" :type string :read-only t)
+  (operation-id "" :type string :read-only t))
+
+(define-condition comparison-failed (error)
+  ((reason :initarg :reason :initform :unspecified :reader comparison-failed-reason
+           :documentation "One of ADR 0008's three names: :DOCUMENTED-ROUTE-MISSING,
+:UNDOCUMENTED-ROUTE and :OPERATION-CONTRACT-MISMATCH.")
+   (triple :initarg :triple :initform nil :reader comparison-failed-triple
+           :documentation "The ROUTE-TRIPLE at fault: the documented operation that
+has no route, the route that has no operation, or, for a mismatch, the
+route."))
+  (:documentation "The routes and the documented operations are not the same
+set (ADR 0008, \"Route manifest and coverage gate\"). It carries public
+names only.")
+  (:report (lambda (condition stream)
+             (let ((triple (comparison-failed-triple condition)))
+               (format stream "The routes and the document disagree (~(~A~))~@[: ~A ~A ~A~]."
+                       (comparison-failed-reason condition)
+                       (and triple (string-upcase (triple-method triple)))
+                       (and triple (triple-template triple))
+                       (and triple (triple-operation-id triple)))))))
+
+(define-condition composition-failed (error)
+  ((reason :initarg :reason :initform :unspecified :reader composition-failed-reason
+           :documentation "A keyword that says which rule is broken; COMPOSE lists
+them.")
+   (capability :initarg :capability :initform nil :reader composition-failed-capability
+               :documentation "The capability, a string, whose fragment is at fault, or
+NIL when the fault is the base's or no one fragment's.")
+   (pointer :initarg :pointer :initform "" :reader composition-failed-pointer
+            :documentation "The JSON Pointer of the place: in the fragment when
+CAPABILITY is given and the fault is found before the fragments are joined,
+otherwise in the composed document.")
+   (detail :initarg :detail :initform nil :reader composition-failed-detail
+           :documentation "A public name that tells the fault apart, a string, or NIL:
+the tag, the component key, the operation identifier, the status, the
+reference."))
+  (:documentation "The document cannot be composed (ADR 0008, \"Composition
+and boot contract\"). It carries places and public names, and nothing else of
+the values.")
+  (:report (lambda (condition stream)
+             (format stream "The document cannot be composed (~(~A~))~@[, capability ~A~] at ~S~@[: ~A~]."
+                     (composition-failed-reason condition)
+                     (composition-failed-capability condition)
+                     (composition-failed-pointer condition)
+                     (composition-failed-detail condition)))))

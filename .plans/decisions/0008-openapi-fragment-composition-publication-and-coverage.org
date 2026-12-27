@@ -19,6 +19,13 @@ Amended on 2026-12-23, an owner decision for the Phase 2 plan
 =GET /openapi.json= is served as =application/json=, with no =charset=
 parameter, as ADR 0003 requires of every JSON response.
 
+Amended on 2026-12-27, owner decisions for Phase 2 work package 18
+(=phase-02-front-door.org=, decisions 19 and 20; failure ledger MD-LIF-75):
+the composer adds the responses the request path answers before a handler,
+by the facts of the route manifest, and a fragment declares none of them;
+the =HEAD= the application answers for a =GET= is that =GET='s operation
+and is left out of the route comparison.
+
 Amended on 2026-12-19: every operation under =/api= documents the =503=
 Problem that the ADR 0007 in-flight admission limit returns, through one
 base-owned response component.
@@ -116,9 +123,15 @@ these names, but may not redefine them.
 The base also owns the response component =ServiceUnavailableResponse=: the
 ADR 0003 =503 service_unavailable= Problem with a =Retry-After= header. It
 describes the answer the ADR 0007 admission gate gives an =/api= request over
-=application.request.max-in-flight=. Every operation whose composed path is
-under =/api= declares a ="503"= response that references this component. The
-composer rejects an =/api= operation without it and never adds it silently.
+=application.request.max-in-flight=. The base also owns one response
+component for each status the request path can answer before a handler runs:
+=400=, =401=, =403=, =406=, =413=, =415=, =422=, =428=, =429=, =500= and
+=503=. A fragment's operation does not declare these statuses. The composer
+adds to each fragment operation a reference to the base component for each
+status that the operation's route manifest calls for, by a fixed rule, and
+rejects a fragment operation that declares one of them. The =403= and =422=
+components describe every problem code of that status, since a capability
+answers them too. The composer adds nothing else to an operation.
 =/health=, =/health/ready=, and =/openapi.json= are exempt from the gate and
 do not declare it for that reason; =/health/ready= keeps its own ADR 0007
 =503=.
@@ -228,6 +241,11 @@ failure; a descriptor that lacks an OpenAPI operation is an
 =operationId= is =operation-contract-mismatch=. The comparison detects a
 literal-versus-parameter ambiguity before listener startup rather than treating
 the router's registration order as the specification.
+
+The =HEAD= that the application answers for a =GET= under ADR 0003 has no
+descriptor and no operation of its own: it is its =GET='s operation and is
+left out of the comparison. A =HEAD= that a provider declares, with its own
+=operationId=, is a public descriptor and is compared like any other.
 
 Transport plumbing is represented separately with =:transport= route kind and
 has no public =operationId=. The initial allowlist contains only the
@@ -453,8 +471,9 @@ Implementation is complete only after watched-failure demonstrations establish:
 - [ ] A route registered outside the descriptor path or an undeclared transport
   route fails structural validation; the allowed CORS preflight cannot dispatch a
   domain operation.
-- [ ] An =/api= operation whose fragment omits the ="503"= response that
-  references =ServiceUnavailableResponse= fails composition; a request refused
+- [ ] A fragment operation that declares a composer-owned status fails
+  composition, and every composed =/api= operation carries the ="503"=
+  response that references =ServiceUnavailableResponse=; a request refused
   by the ADR 0007 in-flight limit validates against that response, including
   its =Retry-After= header.
 - [ ] A resolved operation example validates against its request or response

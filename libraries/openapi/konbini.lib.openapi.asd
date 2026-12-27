@@ -1,9 +1,10 @@
 (defsystem "konbini.lib.openapi"
   :description "The OpenAPI contract as pure values (ADR 0008): the
-canonical form of a JSON value (RFC 8785) and its SHA-256 digest, and the
-checks of the application base document and of one capability fragment. It
-takes konbini.lib.json values and reads no source: see
-konbini.lib.openapi/source."
+canonical form of a JSON value (RFC 8785) and its SHA-256 digest, the checks
+of the application base document and of one capability fragment, the schema
+evaluator and the official structural schema, composition, and the
+comparison of routes with operations. It takes konbini.lib.json values and
+reads no source: see konbini.lib.openapi/source."
   :license "BSD-3-Clause"
   :depends-on ("cl-ppcre" "konbini.lib.http" "konbini.lib.json" "konbini.lib.uuidv7"
                "ironclad/digest/sha256" "serapeum")
@@ -15,7 +16,9 @@ konbini.lib.openapi/source."
                (:file "checks")
                (:file "formats")
                (:file "schema")
-               (:file "official"))
+               (:file "official")
+               (:file "compare")
+               (:file "compose"))
   :in-order-to ((test-op (test-op "konbini.lib.openapi/tests"))))
 
 (defsystem "konbini.lib.openapi/source"
@@ -34,7 +37,7 @@ profile depends on it."
 (defsystem "konbini.lib.openapi/tests"
   :description "The tests of konbini.lib.openapi and of its source reader."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.openapi" "konbini.lib.openapi/source"
+  :depends-on ("cl-ppcre" "konbini.lib.http" "konbini.lib.openapi" "konbini.lib.openapi/source"
                "konbini.lib.json" "konbini.lib.test-support" "parachute")
   :pathname "tests/"
   :serial t
@@ -44,7 +47,9 @@ profile depends on it."
                (:file "checks-tests")
                (:file "formats-tests")
                (:file "schema-tests")
-               (:file "official-tests"))
+               (:file "official-tests")
+               (:file "compare-tests")
+               (:file "compose-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.OPENAPI.TESTS")))
