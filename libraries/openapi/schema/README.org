@@ -1,0 +1,16 @@
+#+title: The official OpenAPI 3.1 structural schema
+
+=oas-3.1-schema-2025-09-15.json= is the copy ADR 0008 asks for ("Validation,
+artifacts, and publication"): an audit input, used by =konbini.lib.openapi=
+as a structural check of the composed document. The OpenAPI text stays the
+contract; this copy is not the authority for what the text leaves open.
+
+| Source   | =https://spec.openapis.org/oas/3.1/schema/2025-09-15=, fetched 2026-12-27                |
+| What     | "The description of OpenAPI v3.1.x Documents without Schema Object validation"         |
+| Licence  | Apache License 2.0, as the OpenAPI Initiative's =OAI/OpenAPI-Specification= repository |
+| SHA-256  | =d0a3955182364c7b5fdebfd0583ecad259a870b4a2fe86a1b0fe8785f8224fed=                       |
+
+The file is byte for byte what the source served. Do not reformat it: a
+test compares its digest with the one above and with the one compiled into
+the library. It changes only through a reviewed change of the OpenAPI
+version (ADR 0008).

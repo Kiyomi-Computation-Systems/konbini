@@ -5,13 +5,17 @@ checks of the application base document and of one capability fragment. It
 takes konbini.lib.json values and reads no source: see
 konbini.lib.openapi/source."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.http" "konbini.lib.json" "ironclad/digest/sha256" "serapeum")
+  :depends-on ("cl-ppcre" "konbini.lib.http" "konbini.lib.json" "konbini.lib.uuidv7"
+               "ironclad/digest/sha256" "serapeum")
   :pathname "src/"
   :serial t
   :components ((:file "package")
                (:file "conditions")
                (:file "canonical")
-               (:file "checks"))
+               (:file "checks")
+               (:file "formats")
+               (:file "schema")
+               (:file "official"))
   :in-order-to ((test-op (test-op "konbini.lib.openapi/tests"))))
 
 (defsystem "konbini.lib.openapi/source"
@@ -37,7 +41,10 @@ profile depends on it."
   :components ((:file "package")
                (:file "source-tests")
                (:file "canonical-tests")
-               (:file "checks-tests"))
+               (:file "checks-tests")
+               (:file "formats-tests")
+               (:file "schema-tests")
+               (:file "official-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.OPENAPI.TESTS")))
