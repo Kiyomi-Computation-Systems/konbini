@@ -165,6 +165,58 @@ kill "$holder" 2>/dev/null
 wait "$holder" 2>/dev/null
 rm -f "$tmp/stdin"
 
+# The binary holds no source reader: neither cl-libyaml's packages nor
+# libyaml among its foreign libraries (Phase 2 plan, decision 17). The
+# executable takes no form to evaluate, so its bytes are searched. A saved
+# image holds a string as one byte or as four for each character; without its
+# NUL bytes both read as text. Each mark is one that only loaded code holds,
+# in the case it is held: the reader's package, a package of cl-libyaml and a
+# function of libyaml. A system's definition names "cl-libyaml" without any
+# of them.
+
+# reader_marks FILE: print, one a line, each of the marks of the reader that
+# the saved image FILE holds.
+reader_marks() {
+  tr -d '\000' <"$1" >"$tmp/text"
+  for name in KONBINI.LIB.OPENAPI.SOURCE LIBYAML.PARSER yaml_parser_parse; do
+    if LC_ALL=C grep -a -F -q -- "$name" "$tmp/text"; then printf '%s\n' "$name"; fi
+  done
+  rm -f "$tmp/text"
+}
+
+tr -d '\000' <"$exe_in_tree" >"$tmp/text"
+holds() { LC_ALL=C grep -a -F -q -- "$1" "$tmp/text"; }
+if holds 'KONBINI.LIB.SQLITE' && holds 'sqlite3_libversion' && holds 'libsqlite3.so'; then
+  ok 'the search of the binary finds its packages and foreign libraries'
+else bad 'the search of the binary does not find the names of konbini.lib.sqlite'; fi
+found=$(reader_marks "$exe_in_tree" | tr '\n' ' ')
+if [ -z "$found" ]; then ok 'the binary holds no source reader'
+else bad "the binary holds the source reader: $found"; fi
+
+# The search is sound both ways, shown on two scratch images. The library
+# without its reader registers konbini.lib.openapi/source in ASDF, whose
+# definition names cl-libyaml, and ASDF's registry is saved with an image:
+# that is not the reader. With the reader loaded, the search finds it.
+if [ -n "${SEALED:-}" ]; then
+  for image in openapi openapi/source; do
+    if ! (cd "$root" && "$SEALED" --non-interactive \
+            --eval "(asdf:load-system \"konbini.lib.$image\")" \
+            --eval "(sb-ext:save-lisp-and-die \"$tmp/scratch-image\")") \
+         >"$tmp/out" 2>"$tmp/err" </dev/null || [ ! -s "$tmp/scratch-image" ]; then
+      bad "the scratch image of konbini.lib.$image was not saved"; tail -5 "$tmp/err" >&2
+      continue
+    fi
+    found=$(reader_marks "$tmp/scratch-image" | tr '\n' ' ')
+    case $image:$found in
+      openapi:) ok 'the search finds no reader in an image of konbini.lib.openapi' ;;
+      openapi/source:'KONBINI.LIB.OPENAPI.SOURCE LIBYAML.PARSER yaml_parser_parse ')
+        ok 'the search finds the reader in an image of konbini.lib.openapi/source' ;;
+      *) bad "the search of an image of konbini.lib.$image found: ${found:-nothing}" ;;
+    esac
+    rm -f "$tmp/scratch-image"
+  done
+fi
+
 # The build refuses test code in what it is about to save (ADR 0002,
 # "Dependency-boundary checks": no Parachute in a profile's closure), and
 # a refused build leaves no executable behind.

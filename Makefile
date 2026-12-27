@@ -124,10 +124,12 @@ test-system: ## Run one system's tests (make test-system SYSTEM=konbini.lib.test
 # The JSON tests run here as well as in `make test`: SBCL 2.6.4 at speed 3
 # miscompiled Jzon's number reader, so that 0.1 was read as 0.0625
 # (FL-JSN-02). SBCL 2.6.11 does not, and these tests fail if a later
-# compiler or a later Jzon does again.
-test-production: ## Run the deep-recursion tests and the JSON tests compiled under the production policy
+# compiler or a later Jzon does again. The OpenAPI library's canonical writer,
+# which formats doubles itself, is in the binary at speed 3 too.
+test-production: ## Run the deep-recursion, JSON and OpenAPI tests compiled under the production policy
 	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.test-support/tail-calls </dev/null
 	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.json/tests </dev/null
+	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.openapi/tests </dev/null
 
 repl: ## Start a sealed REPL with a profile loaded (make repl PROFILE=spine)
 	@sh scripts/checked-name.sh profile "$$PROFILE"

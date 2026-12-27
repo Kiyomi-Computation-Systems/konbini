@@ -5,7 +5,7 @@
 #   sh scripts/doctor.sh sqlite-version-ok VERSION    (exit 0 or 1; for tests)
 #
 # It checks that SBCL is the pinned version, that the ASDF it loads is the
-# pinned version, that ocicl is the pinned release, that SBCL can load SQLite and libargon2 by the names CFFI asks
+# pinned version, that ocicl is the pinned release, that SBCL can load SQLite, libargon2 and libyaml by the names CFFI asks
 # for, that SQLite is the pinned release and one ADR 0005 accepts, and that every library in
 # ocicl.csv has been restored. Every check runs; each failure names its
 # check and what to do, and the exit status is non-zero if any failed.
@@ -129,7 +129,15 @@ else
   bad "argon2: SBCL cannot load libargon2.so.1 or libargon2.so"
 fi
 
-# 6. Every library pinned in ocicl.csv has been restored into ocicl/.
+# 6. libyaml loads, by a name cl-libyaml asks CFFI for. The OpenAPI source
+# reader (ADR 0008) needs it to build and test; the runtime image does not.
+if library=$(load_library libyaml-0.so.2 libyaml.so); then
+  ok "libyaml ($library)"
+else
+  bad "libyaml: SBCL cannot load libyaml-0.so.2 or libyaml.so"
+fi
+
+# 7. Every library pinned in ocicl.csv has been restored into ocicl/.
 if [ -f ocicl.csv ]; then
   missing=$(awk -F', *' 'NF >= 3 { print $3 }' ocicl.csv | while IFS= read -r asd; do
     [ -f "ocicl/$asd" ] || printf '%s\n' "$asd"

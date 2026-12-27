@@ -581,3 +581,23 @@ application, and the number of facts of that system."
      (multiple-value-bind (status errors) (command-result #'boundary-command! root)
        (is = 1 status)
        (true (search "found no project system" errors))))))
+
+;; The real repository, with alexandria, which the application depends on,
+;; answering that it depends on cl-libyaml: a definition file cannot stand in
+;; for konbini.app, which this image may hold.
+(define-test boundary-findings-include-an-application-that-reaches-cl-libyaml
+  (flet ((binary-findings-with (external)
+           (only :binary-reaches-libyaml
+                 (konbini.lib.test-support::boundary-findings
+                  (uiop:truenamize (repository-root))
+                  (lambda (name mode)
+                    (make-load-observation :system name :mode mode :loaded-systems (list name)))
+                  :external external))))
+    (is equal '() (binary-findings-with #'konbini.lib.test-support::external-dependencies))
+    (is equal '((:binary-reaches-libyaml "konbini.app")
+                (:binary-reaches-libyaml "konbini.app/spine"))
+        (binary-findings-with
+         (lambda (name)
+           (if (string= name "alexandria")
+               '("cl-libyaml")
+               (konbini.lib.test-support::external-dependencies name)))))))

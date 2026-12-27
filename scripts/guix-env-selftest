@@ -80,9 +80,9 @@ else
   bad "dlopen-by-name: sbcl cannot load libcrypto.so by bare name; is LD_LIBRARY_PATH set?"
 fi
 
-# Assertion 6: the profile has SQLite and libargon2, and SBCL loads each by
-# the bare name CFFI asks for.
-for lib in libsqlite3.so libargon2.so; do
+# Assertion 6: the profile has SQLite, libargon2 and libyaml, and SBCL loads
+# each by the bare name CFFI asks for.
+for lib in libsqlite3.so libargon2.so libyaml.so; do
   if [ -e "$GUIX_ENVIRONMENT/lib/$lib" ]; then
     ok "library-in-profile ($GUIX_ENVIRONMENT/lib/$lib)"
   else

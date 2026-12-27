@@ -3,8 +3,8 @@
 # emulation.
 #
 # SBCL and SQLite are the pinned releases, built from checksummed source and
-# cached (ADR 0015, ADR 0005): Ubuntu packages neither. libargon2 is
-# Ubuntu's; `make doctor` checks only that it loads.
+# cached (ADR 0015, ADR 0005): Ubuntu packages neither. libargon2 and
+# libyaml are Ubuntu's; `make doctor` checks only that they load.
 #
 # The image's toolchain is two images of its own, each named after a hash of
 # what it is made from (scripts/docker-image.sh): the pinned Debian with the
@@ -139,8 +139,9 @@ jobs:
       - name: Build the pinned SQLite unless restored
         run: sh ci/install-sqlite.sh "$SQLITE_PREFIX"
 
-      - name: Install libargon2
-        run: sudo apt-get install -y -qq --no-install-recommends libargon2-1
+      # libyaml is for the OpenAPI source reader (ADR 0008).
+      - name: Install libargon2 and libyaml
+        run: sudo apt-get install -y -qq --no-install-recommends libargon2-1 libyaml-0-2
 
       - name: Put SBCL and ocicl on PATH
         run: |

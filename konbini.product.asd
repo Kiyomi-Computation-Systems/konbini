@@ -20,6 +20,7 @@
                                   "konbini.lib.json/tests"
                                   "konbini.lib.identity/tests"
                                   "konbini.lib.http/tests"
+                                  "konbini.lib.openapi/tests"
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"
                                   "konbini.service.spine-echo/tests"))))
