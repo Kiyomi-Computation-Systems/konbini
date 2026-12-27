@@ -121,3 +121,16 @@ the values.")
                      (composition-failed-capability condition)
                      (composition-failed-pointer condition)
                      (composition-failed-detail condition)))))
+
+(define-condition embedded-document-unavailable (error)
+  ((source :initarg :source :reader embedded-document-unavailable-source)
+   (reason :initarg :reason :reader embedded-document-unavailable-reason))
+  (:documentation "EMBEDDED-DOCUMENT could not read the JSON of a source
+document while compiling. SOURCE is the source's name from the repository
+root; REASON is :NO-ROOT, :NO-SOURCE, :NOT-GENERATED or :STALE.")
+  (:report (lambda (condition stream)
+             (format stream "The OpenAPI source ~A cannot be compiled in (~(~A~)): run `make ~
+                             openapi-sources`, and name the source in the Makefile's ~
+                             OPENAPI_SOURCES."
+                     (embedded-document-unavailable-source condition)
+                     (embedded-document-unavailable-reason condition)))))

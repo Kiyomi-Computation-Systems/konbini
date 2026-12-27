@@ -7,7 +7,7 @@
 ;;;; A response is a list (STATUS HEADERS BODY): STATUS an integer, HEADERS a
 ;;;; property list of keyword names and string values as Clack takes it
 ;;;; (:CONTENT-TYPE, :CACHE-CONTROL, :RETRY-AFTER, :ALLOW, :WWW-AUTHENTICATE,
-;;;; :X-REQUEST-ID), BODY
+;;;; :ETAG, :X-REQUEST-ID), BODY
 ;;;; NIL, a string or an octet vector. Every function below returns a fresh
 ;;;; list.
 ;;;;
@@ -17,14 +17,32 @@
 
 (in-package #:konbini.app)
 
+(defparameter *operational-routes*
+  '((:get "/health" "operational.health" :health)
+    (:get "/health/ready" "operational.ready" :ready)
+    (:get "/openapi.json" "operational.openapi" :openapi))
+  "The application's own routes: (METHOD PATH OPERATION-ID KIND). They are not
+routes of the route table. CLASSIFY-REQUEST dispatches by them and
+%OPERATIONAL-TRIPLES gives their part of the comparison with the document, so
+the two cannot drift apart. Never modified.")
+
+(defun %operational-triples ()
+  "The ROUTE-TRIPLEs of *OPERATIONAL-ROUTES*, fresh."
+  (mapcar (lambda (route)
+            (destructuring-bind (method path operation-id kind) route
+              (declare (ignore kind))
+              (make-route-triple method path operation-id)))
+          *operational-routes*))
+
 (defun classify-request (method path)
   "What kind of request METHOD and PATH are. METHOD is a keyword as Clack
 gives it (:GET, :POST, ...); PATH is the path of the request target without
 its query string, as received. One of:
 
-- :HEALTH: :GET of exactly \"/health\";
-- :READY: :GET of exactly \"/health/ready\";
-- :METHOD-NOT-ALLOWED: any other method on one of those two paths;
+- :HEALTH: :GET or :HEAD of exactly \"/health\";
+- :READY: :GET or :HEAD of exactly \"/health/ready\";
+- :OPENAPI: :GET or :HEAD of exactly \"/openapi.json\";
+- :METHOD-NOT-ALLOWED: any other method on one of those three paths;
 - :API: any method on \"/api\" or on a path that begins \"/api/\";
 - :NOT-FOUND: everything else, which includes \"/health/\" and every other
   descendant of \"/health\" (the application reserves them and serves
@@ -35,12 +53,19 @@ is decoded and nothing is normalized. A METHOD that is not a keyword or a PATH
 that is not a string is a TYPE-ERROR."
   (check-type method keyword)
   (check-type path string)
-  (cond ((string= path "/health") (if (eq method :get) :health :method-not-allowed))
-        ((string= path "/health/ready") (if (eq method :get) :ready :method-not-allowed))
-        ((or (string= path "/api")
-             (and (> (length path) 4) (string= path "/api/" :end1 5)))
-         :api)
-        (t :not-found)))
+  (let ((route (find path *operational-routes* :key #'second :test #'string=)))
+    (cond (route (destructuring-bind (allowed template operation-id kind) route
+                   (declare (ignore template operation-id))
+                   ;; HEAD is the bodyless form of a documented GET
+                   ;; (ADR 0003): it is no operation of its own
+                   (if (or (eq method allowed)
+                           (and (eq method :head) (eq allowed :get)))
+                       kind
+                       :method-not-allowed)))
+          ((or (string= path "/api")
+               (and (> (length path) 4) (string= path "/api/" :end1 5)))
+           :api)
+          (t :not-found))))
 
 (defun %json-headers ()
   "A fresh header plist for a JSON answer that must not be cached."
@@ -67,6 +92,21 @@ path, reason or state."
     (:ready (list 200 (%json-headers) "{\"status\":\"ready\"}"))
     (:degraded (list 200 (%json-headers) "{\"status\":\"ready\",\"degraded\":true}"))
     (:not-ready (list 503 (%json-headers) "{\"status\":\"not_ready\"}"))))
+
+(defun openapi-response (request-headers entity-tag body)
+  "The answer of GET /openapi.json (ADR 0008, \"Validation, artifacts, and
+publication\") for REQUEST-HEADERS, (NAME . VALUE) strings with lowercase
+names: 200 with BODY, the octets of the canonical document, Content-Type
+\"application/json\", or 304 with no body when If-None-Match matches
+ENTITY-TAG. Both carry ETag ENTITY-TAG, the quoted digest, and Cache-Control
+\"no-cache\"."
+  (check-type request-headers list)
+  (check-type entity-tag string)
+  (check-type body (vector (unsigned-byte 8)))
+  (let ((headers (list :etag (copy-seq entity-tag) :cache-control "no-cache")))
+    (if (if-none-match? request-headers entity-tag)
+        (list 304 headers nil)
+        (list 200 (list* :content-type "application/json" headers) body))))
 
 (defun %allow-text (methods)
   "The value of an Allow header for METHODS, a list of method keywords: the names

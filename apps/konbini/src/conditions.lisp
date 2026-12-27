@@ -80,3 +80,27 @@ report names the capability and the reason, never a mount."))
   (:report "A request was released that the admission gate does not count.")
   (:documentation "RELEASE-REQUEST! was called on a gate that counts no
 request. It is a defect of the caller."))
+
+(define-condition profile-documents-invalid (error)
+  ((reason :initarg :reason :reader profile-documents-invalid-reason
+           :documentation "One of :BASE-UNREADABLE (the base is no JSON
+object), :BASE-INVALID (CHECK-BASE refuses it), :FRAGMENT-UNREADABLE (a
+capability's fragment function signals, or answers no JSON object),
+:FRAGMENT-INVALID (CHECK-FRAGMENT refuses it) and :CAPABILITY-MISMATCH (the
+fragment declares another capability than the one it was given for).")
+   (service :initarg :service :initform nil :reader profile-documents-invalid-service
+            :documentation "The name of the service at fault, or NIL for the base.")
+   (capability :initarg :capability :initform nil
+               :reader profile-documents-invalid-capability
+               :documentation "The name of the capability at fault, or NIL for
+the base.")
+   (detail :initarg :detail :reader profile-documents-invalid-detail
+           :documentation "One line: a fault and its JSON Pointer, or the
+capability the fragment declares. It holds no value of a document."))
+  (:report (lambda (condition stream)
+             (format stream "The OpenAPI documents are invalid: ~(~A~)~@[ at capability ~A~]: ~A"
+                     (profile-documents-invalid-reason condition)
+                     (profile-documents-invalid-capability condition)
+                     (profile-documents-invalid-detail condition))))
+  (:documentation "A base document or a fragment of a profile is refused
+(ADR 0008). The build and the start both signal it."))

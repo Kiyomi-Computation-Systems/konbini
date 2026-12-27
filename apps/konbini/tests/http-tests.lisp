@@ -10,8 +10,12 @@
   (is eq :health (classify-request :get "/health"))
   (is eq :ready (classify-request :get "/health/ready")))
 
+(define-test http-classify-the-two-health-paths-by-head
+  (is eq :health (classify-request :head "/health"))
+  (is eq :ready (classify-request :head "/health/ready")))
+
 (define-test http-classify-any-other-method-on-a-health-path-is-not-allowed
-  (dolist (method '(:post :put :patch :delete :head :options :trace :connect :propfind))
+  (dolist (method '(:post :put :patch :delete :options :trace :connect :propfind))
     (is eq :method-not-allowed (classify-request method "/health"))
     (is eq :method-not-allowed (classify-request method "/health/ready"))))
 

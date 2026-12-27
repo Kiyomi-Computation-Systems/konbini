@@ -136,10 +136,10 @@ which an operation of kind :ADMINISTRATION belongs to."
                     :constructor (lambda (&rest arguments &key &allow-other-keys)
                                    (apply #'dp-make-service arguments))
                     :capabilities
-                    (list (make-capability-spec
+                    (list (make-test-capability
                            :id :st :default-mount "/api/v1/st"
                            :manifest (lambda () (list :operations (cp-operations))))
-                          (make-capability-spec
+                          (make-test-capability
                            :id :admin :default-mount "/api/v1/admin"
                            :manifest (lambda ()
                                        (list :operations (cp-admin-operations)))))))))

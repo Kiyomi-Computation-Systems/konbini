@@ -22,6 +22,12 @@ get /health
 check "serve: GET /health is 200" [ "$code" = 200 ]
 check "serve: GET /health says live" grep -q '^{"status":"live"}$' "$dir/reply"
 check "serve: GET /health is not cached" grep -qi '^cache-control: no-store$' "$dir/reply"
+
+get /openapi.json
+check "serve: GET /openapi.json is 200" [ "$code" = 200 ]
+check "serve: the document says the build's version" grep -q '"version":"0.0.0-dev"' "$dir/reply"
+check "serve: the document has the spine paths" grep -q '"/api/v1/spine-echo/ping"' "$dir/reply"
+check "serve: the document has a strong ETag" grep -qiE '^etag: "sha256:[0-9a-f]{64}"$' "$dir/reply"
 check "serve: the connection is not kept" grep -qi '^connection: close$' "$dir/reply"
 get /health/ready
 check "serve: GET /health/ready says ready" grep -q '^{"status":"ready"}$' "$dir/reply"
@@ -30,8 +36,6 @@ check "serve: the echo's route answers" [ "$code" = 200 ]
 check "serve: the echo's route says pong" grep -q '^pong$' "$dir/reply"
 get /api/v1/spine-echo/nothing
 check "serve: an unknown route is 404" [ "$code" = 404 ]
-get /openapi.json
-check "serve: no /openapi.json in this phase" [ "$code" = 404 ]
 
 # ADR 0007 AC 48: the request pool saturated by a request.
 get_to "$dir/held-connection" /api/v1/spine-store/hold-connection 20

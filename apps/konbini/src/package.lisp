@@ -25,8 +25,22 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
                 #:find-catalog-entry #:entry-status #:catalog-invalid #:make-problem
                 #:problem #:problem-status
                 #:problem-json #:unexpected-condition-problem
-                #:validate-mounts #:mount-of #:read-route-manifest #:compose-route-table
-                #:http-surface-error)
+                #:validate-mounts #:mount-of #:mount-map-entries #:read-route-manifest
+                #:compose-route-table
+                #:http-surface-error
+                #:if-none-match?)
+  (:import-from #:konbini.lib.openapi
+                #:embedded-document #:check-base #:check-fragment #:fragment-capability
+                #:compose #:canonical-json #:canonical-digest #:make-route-triple
+                #:table-triples #:document-triples #:compare-routes
+                #:document-invalid #:document-invalid-reason #:document-invalid-pointer
+                #:composition-failed #:composition-failed-reason
+                #:composition-failed-capability #:composition-failed-pointer
+                #:comparison-failed #:comparison-failed-reason #:comparison-failed-triple
+                #:canonical-unwritable #:canonical-unwritable-reason
+                #:triple-method #:triple-operation-id)
+  (:import-from #:konbini.lib.json #:parse-json #:json-malformed #:json-malformed-reason
+                #:json-object?)
   (:export
    #:configured-service
    #:make-configured-service
@@ -57,6 +71,12 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:service-spec-constructor #:service-spec-capabilities
    #:capability-spec #:make-capability-spec #:capability-spec-id
    #:capability-spec-default-mount #:capability-spec-manifest #:capability-spec-name
+   #:capability-spec-fragment
+   ;; The OpenAPI documents (ADR 0008)
+   #:application-base-document #:check-profile-documents
+   #:profile-documents-invalid #:profile-documents-invalid-reason
+   #:profile-documents-invalid-service #:profile-documents-invalid-capability
+   #:profile-documents-invalid-detail
    #:capability-mount-key #:capability-declarations
    #:service-spec-database? #:service-spec-depends-on
    #:service-spec-declarations #:service-spec-rules
@@ -89,7 +109,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:call-with-admission #:wait-for-admitted-requests!
    #:admission-not-held
    ;; Requests, responses and routes
-   #:classify-request #:live-response #:readiness-response
+   #:classify-request #:live-response #:readiness-response #:openapi-response
    #:response? #:handler-response #:problem-response
    #:application-problems #:handle-arrival!
    #:parse-request-target #:declared-length #:client-request-id?

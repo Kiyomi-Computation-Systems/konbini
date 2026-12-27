@@ -62,13 +62,25 @@ provider name\"). Never modified.")
   "The operation members of a path item: ADR 0003's methods but OPTIONS.
 Never modified.")
 
-(defparameter *base-paths* '("/health" "/health/ready" "/openapi.json")
+(defparameter *base-operations*
+  '(("/health" . "operational.health")
+    ("/health/ready" . "operational.ready")
+    ("/openapi.json" . "operational.openapi"))
+  "The application-owned paths, each with the operationId of its GET (the
+owner's decision 21). Never modified.")
+
+(defparameter *base-paths* (mapcar #'car *base-operations*)
   "The application-owned paths. Never modified.")
 
 (defparameter *base-schemas*
   '("Problem" "Uuid" "RequestId" "HealthLive" "HealthReady" "HealthNotReady")
   "The schemas the base supplies (\"The application base owns the shared
 public vocabulary\"). Never modified.")
+
+(defparameter *routing-responses* '("NotFoundResponse" "MethodNotAllowedResponse")
+  "The response components with which the base describes routing's 404 and 405,
+once; they are added to no operation (the owner's decision 20). Never
+modified.")
 
 (defparameter *base-responses* '("ProblemResponse" "ServiceUnavailableResponse")
   "The response components the base supplies that CHECK-BASE looks for first.
@@ -222,15 +234,27 @@ rejected\")."
         ((member name *name-maps* :test #'string=) :names)
         (t :object)))
 
-(defun %check-wherever (condition value pointer &optional (role :object))
+(defun %extension? (name)
+  "True when NAME is that of a specification extension."
+  (uiop:string-prefix-p "x-" name))
+
+(defun %check-wherever (condition value pointer &optional (role :object) extensions?)
   "Refuses, in VALUE and everything in it: a reference that is not local
 (\"Fragments use only local JSON Pointer references\"; \"File, HTTP(S),
 data-URI, package-resource, and other external references are rejected\"), a
 server URL (\"omits servers\", AC 1) and nullable (\"nullable= is
-forbidden\"). Which member names are keywords is told by ROLE, what VALUE is:
+forbidden\"). With EXTENSIONS? it refuses too, as :EXTENSION, a member whose name
+begins x- where that is no name of a map and no data (the owner's decision 21);
+the root's x-konbini-fragment is no fault. Which member names are keywords is
+told by ROLE, what VALUE is:
 
   :OBJECT         an object whose member names are keywords.
   :NAMES          a map from names, each of an :OBJECT.
+  :RESPONSES      a map from statuses, as :NAMES, but no status begins x-: such
+                  a member is an extension.
+  :LINKS          a map from names, each of a :LINK.
+  :LINK           a Link Object: as :OBJECT, its parameters and requestBody
+                  holding no extension, their member names being data.
   :COMPONENTS     the Components Object, a map from sections.
   :CALLBACKS      a map from names, each of a :CALLBACK.
   :CALLBACK       a Callback Object, a map from expressions to path items; a
@@ -240,49 +264,75 @@ forbidden\"). Which member names are keywords is told by ROLE, what VALUE is:
   :DISCRIMINATOR  a Discriminator Object, whose mapping holds references.
 
 The values of example, default, const and enum, JSON Schema's array of
-examples and the value of an Example Object are data and are not looked at. In
-a map from names, a reference member that holds no object is a reference: no
+examples and the value of an Example Object are data and are not looked at.
+For extensions alone, a Link Object's parameters and requestBody, a security
+requirement and the scopes of a flow are data too.
+In a map from names, a reference member that holds no object is a reference: no
 map has a named thing that is a string. The recursion is as deep as the value,
 which KONBINI.LIB.JSON bounds."
   (cond ((json-object? value)
          (dolist (member (json-object-members value))
            (destructuring-bind (name . item) member
              (let ((here (%pointer pointer name)))
-               (flet ((walk (role)
-                        (%check-wherever condition item here role))
+               (flet ((walk (role &optional (judged? extensions?))
+                        (%check-wherever condition item here role judged?))
+                      (extension! ()
+                        (when (and extensions? (%extension? name)
+                                   (not (and (string= pointer "")
+                                             (string= name "x-konbini-fragment"))))
+                          (%fault condition :extension here)))
                       (keyword! ()
                         (%check-keyword condition name item here)))
                  (ecase role
-                   ((:object :example :discriminator)
+                   ((:object :example :discriminator :link)
+                    (extension!)
                     (cond ((and (eq role :example) (string= name "value")))
                           ((and (eq role :discriminator) (string= name "mapping"))
                            (%check-mapping condition item here))
                           (t
                            (keyword!)
-                           (let ((inner (if (and (string= name "components") (string= pointer ""))
-                                            :components
-                                            (%member-role name item))))
+                           (let ((inner (cond ((and (string= name "components")
+                                                    (string= pointer ""))
+                                               :components)
+                                              ((and (string= name "responses")
+                                                    (not (json-array? item)))
+                                               :responses)
+                                              ((string= name "links") :links)
+                                              (t (%member-role name item)))))
                              (when inner
-                               (walk inner))))))
-                   ((:names :callbacks :examples)
+                               (walk inner
+                                     (and extensions?
+                                          (not (member name '("security" "scopes")
+                                                       :test #'string=))
+                                          (not (and (eq role :link)
+                                                    (member name '("parameters" "requestBody")
+                                                            :test #'string=))))))))))
+                   ((:names :responses :callbacks :examples :links)
+                    (when (eq role :responses)
+                      (extension!))
                     (when (and (member name *reference-members* :test #'string=)
                                (not (json-object? item)))
                       (keyword!))
                     (walk (ecase role
-                            (:names :object)
+                            ((:names :responses) :object)
                             (:callbacks :callback)
-                            (:examples :example))))
+                            (:examples :example)
+                            (:links :link))))
                    (:callback
+                    (extension!)
                     (unless (json-object? item)
                       (keyword!))
                     (walk :object))
                    (:components
+                    (extension!)
                     (walk (cond ((string= name "examples") :examples)
                                 ((string= name "callbacks") :callbacks)
+                                ((string= name "links") :links)
                                 (t :names))))))))))
         ((json-array? value)
          (dotimes (index (length value))
-           (%check-wherever condition (svref value index) (%pointer pointer index))))))
+           (%check-wherever condition (svref value index) (%pointer pointer index) :object
+                            extensions?)))))
 
 ;;; Tags
 
@@ -367,9 +417,6 @@ fragment.\""
   "Checks one operation and those of its callbacks; IDS is the table of the
 identifiers read in the fragment, which this adds to."
   (%check-object 'fragment-invalid operation pointer)
-  (dolist (member (json-object-members operation))
-    (when (and (> (length (car member)) 1) (string= "x-" (car member) :end2 2))
-      (%fault 'fragment-invalid :forbidden-member (%pointer pointer (car member)))))
   (multiple-value-bind (id present?) (json-object-get operation "operationId")
     (unless present?
       (%fault 'fragment-invalid :missing-operation-id pointer))
@@ -393,10 +440,8 @@ one in paths, unless it is a reference."
   (if (%member? callback "$ref")
       (%check-only 'fragment-invalid callback pointer '("$ref" "summary" "description"))
       (dolist (member (json-object-members callback))
-        (let ((here (%pointer pointer (car member))))
-          (when (uiop:string-prefix-p "x-" (car member))
-            (%fault 'fragment-invalid :forbidden-member here))
-          (%check-path-item (cdr member) here capability declared ids)))))
+        (%check-path-item (cdr member) (%pointer pointer (car member))
+                          capability declared ids))))
 
 (defun %check-path-item (item pointer capability declared ids)
   (%check-object 'fragment-invalid item pointer)
@@ -462,8 +507,9 @@ In order: a root member outside x-konbini-fragment, capability, tags, paths
 and components (:FORBIDDEN-MEMBER); the marker, which is the integer 1
 \(:MISSING-MARKER, :BAD-MARKER); the capability, a lowercase identifier that is
 no service's name (:MISSING-MEMBER, :BAD-CAPABILITY, :SERVICE-NAME); then,
-anywhere in the document outside data, :BAD-REFERENCE, :SERVER-URL and
-:NULLABLE; tags and
+anywhere in the document outside data, :BAD-REFERENCE, :SERVER-URL,
+:NULLABLE and :EXTENSION (a member whose name begins x- and is no name of a
+map, the marker apart); tags and
 paths present (:MISSING-MEMBER); tags as tag objects with distinct names
 \(:BAD-TYPE, :BAD-TAG, :DUPLICATE-TAG); paths as mount-relative templates
 \(:APPLICATION-PATH, or :BAD-PATH with the detail); path items and operations,
@@ -485,7 +531,7 @@ component keys (:BAD-COMPONENT-NAME)."
       (%fault 'fragment-invalid :bad-capability "/capability"))
     (when (member capability *service-names* :test #'string=)
       (%fault 'fragment-invalid :service-name "/capability"))
-    (%check-wherever 'fragment-invalid value "")
+    (%check-wherever 'fragment-invalid value "" :object t)
     (%check-required 'fragment-invalid value "" '("tags" "paths"))
     (let ((declared (%tag-names 'fragment-invalid (%get value "tags") "/tags"
                                 :extra '("description" "externalDocs")))
@@ -526,7 +572,9 @@ empty security array."
           (%check-anonymous (cdr member) (%pointer pointer (car member)))))
       (let ((id (values (%get (%get item "get") "operationId"))))
         (unless (and (stringp id) (plusp (length id)))
-          (%fault 'base-invalid :missing-operation-id (%pointer pointer "get")))))))
+          (%fault 'base-invalid :missing-operation-id (%pointer pointer "get")))
+        (unless (string= id (cdr (assoc path *base-operations* :test #'string=)))
+          (%fault 'base-invalid :bad-operation-id (%pointer pointer "get")))))))
 
 (defun %check-supplied (components section names)
   "Refuses COMPONENTS unless its SECTION holds each of NAMES."
@@ -561,7 +609,7 @@ fragments' (\"Every fragment-owned component key has the exact prefix\")."
         (%fault 'base-invalid :missing-component
                 (%pointer "/components/responses/ServiceUnavailableResponse/content"
                           "application/problem+json")))))
-  (%check-supplied components "responses" (%added-components))
+  (%check-supplied components "responses" (append (%added-components) *routing-responses*))
   (let ((schemes (%get components "securitySchemes")))
     (unless (and (json-object? schemes) (json-object-members schemes))
       (%fault 'base-invalid :missing-component "/components/securitySchemes")))
@@ -579,11 +627,14 @@ only openapi, info, tags, paths and components, so no servers
 no server URL or nullable stands anywhere; its paths are /health,
 /health/ready and /openapi.json and no other, each with an anonymous GET that
 has an operationId \(:FORBIDDEN-PATH, :MISSING-PATH, :MISSING-OPERATION,
-:NOT-ANONYMOUS, :MISSING-OPERATION-ID); it has
+:NOT-ANONYMOUS, :MISSING-OPERATION-ID), the identifiers being
+operational.health, operational.ready and operational.openapi in that order of
+paths (:BAD-OPERATION-ID); it has
 tags as CHECK-FRAGMENT has them; and it supplies the shared schemas, the
 response components ProblemResponse and ServiceUnavailableResponse, the 503's
 Retry-After header and Problem content, every response component of
-+ADDED-RESPONSES+ and at least one security scheme (:MISSING-COMPONENT); and
++ADDED-RESPONSES+, NotFoundResponse and MethodNotAllowedResponse, and at least
+one security scheme (:MISSING-COMPONENT); and
 no component of it has a capability's prefix (:CAPABILITY-PREFIX)."
   (check-type value (satisfies json-object?))
   (%check-only 'base-invalid value "" *base-members*)

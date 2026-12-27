@@ -147,7 +147,7 @@ not bound: the handlers run on any thread.")
                     :id :col :required? t :default-enabled? t
                     :constructor (lambda (&rest arguments &key &allow-other-keys)
                                    (apply #'dp-make-service arguments))
-                    :capabilities (list (make-capability-spec
+                    :capabilities (list (make-test-capability
                                          :id :col :default-mount "/api/v1/col"
                                          :manifest (lambda ()
                                                      (list :operations (col-operations)))))))))

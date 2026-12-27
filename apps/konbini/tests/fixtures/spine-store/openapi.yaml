@@ -1,0 +1,31 @@
+# The fragment of the test fixture spine-store (ADR 0008). JSON-compatible YAML only.
+x-konbini-fragment: 1
+capability: "spine-store"
+tags:
+  - name: "spine-store"
+    description: "The store test fixture."
+paths:
+  /hold-connection:
+    get:
+      operationId: "spine-store.holdConnection"
+      summary: "Hold a connection"
+      tags: ["spine-store"]
+      security: []
+      responses:
+        "200":
+          description: "The count of connections held."
+          content:
+            text/plain:
+              schema: {type: "string"}
+  /arm-worker-fault:
+    get:
+      operationId: "spine-store.armWorkerFault"
+      summary: "Arm the worker fault"
+      tags: ["spine-store"]
+      security: []
+      responses:
+        "200":
+          description: "The text armed."
+          content:
+            text/plain:
+              schema: {type: "string"}

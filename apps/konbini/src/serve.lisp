@@ -206,6 +206,7 @@ logging through WRITER, and return the exit status."
                         (make-application
                        profile configuration
                        :clock clock
+                       :build-version (if facts (build-facts-version facts) "0.0.0-dev")
                        :listen-function listen-function
                        :on-event (lambda (level code &rest fields)
                                    (apply #'konbini.lib.logging:log-event!

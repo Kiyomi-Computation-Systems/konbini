@@ -38,7 +38,8 @@ profile is named for it and is never released.")
           (list (make-capability-spec
                  :id :spine-store
                  :default-mount "/api/v1/spine-store"
-                 :manifest #'konbini.service.spine-store.http:spine-store-manifest))
+                 :manifest #'konbini.service.spine-store.http:spine-store-manifest
+                 :fragment #'konbini.service.spine-store.http:spine-store-fragment))
           :declarations (konbini.service.spine-store:spine-store-declarations "spine-store"))
          (make-service-spec
           :id :spine-echo
@@ -50,5 +51,6 @@ profile is named for it and is never released.")
           (list (make-capability-spec
                  :id :spine-echo
                  :default-mount "/api/v1/spine-echo"
-                 :manifest #'konbini.service.spine-echo.http:spine-echo-manifest))
+                 :manifest #'konbini.service.spine-echo.http:spine-echo-manifest
+                 :fragment #'konbini.service.spine-echo.http:spine-echo-fragment))
           :declarations (konbini.service.spine-echo:spine-echo-declarations "spine-echo")))))

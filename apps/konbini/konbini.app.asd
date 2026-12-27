@@ -7,7 +7,8 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "chunga" "clack-handler-hunchentoot" "com.inuoe.jzon" "hunchentoot"
                "konbini.lib.config" "konbini.lib.http" "konbini.lib.identity" "konbini.lib.json"
-               "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.random" "konbini.lib.sqlite"
+               "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.openapi"
+               "konbini.lib.random" "konbini.lib.sqlite"
                "konbini.lib.uuidv7"
                (:require "sb-bsd-sockets") "serapeum" "trivia")
   :pathname "src/"
@@ -17,6 +18,10 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
                (:file "transport")
                (:file "configuration")
                (:file "profile")
+               ;; The base document is compiled into documents.lisp: an edit of
+               ;; the YAML compiles the file again.
+               (:static-file "base.yaml" :pathname "../openapi/base.yaml")
+               (:file "documents" :depends-on ("base.yaml"))
                (:file "mounts")
                (:file "activation")
                (:file "generation")
@@ -59,19 +64,22 @@ released. Included: spine-store (required, default-enabled) and spine-echo
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "konbini.app" "konbini.app/spine" "konbini.lib.config"
                "konbini.lib.http" "konbini.lib.identity" "konbini.lib.identity/fixture"
-               "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.random"
+               "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.openapi"
+               "konbini.lib.openapi/source" "konbini.lib.random"
                "konbini.lib.test-support" "konbini.lib.uuidv7" "parachute"
                (:require "sb-bsd-sockets"))
   :pathname "tests/"
   :serial t
   :components ((:file "package")
                (:file "http-client")
+               (:file "fragment-support")
                (:file "skeleton-tests")
                (:file "configuration-tests")
                (:file "profile-tests")
                (:file "activation-tests")
                (:file "generation-tests")
                (:file "coordinator-tests")
+               (:file "openapi-tests")
                (:file "history-tests")
                (:file "spine-tests")
                (:file "command-tests")

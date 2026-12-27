@@ -17,11 +17,14 @@ It is a test fixture and is never released."
 (defsystem "konbini.service.spine-store/http"
   :description "The HTTP facet of konbini.service.spine-store."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.http" "konbini.service.spine-store")
+  :depends-on ("konbini.lib.http" "konbini.lib.openapi" "konbini.service.spine-store")
   :pathname "src/http/"
   :serial t
   :components ((:file "package")
-               (:file "routes")))
+               (:file "routes")
+               ;; The fragment is compiled into fragment.lisp.
+               (:static-file "openapi.yaml" :pathname "../../openapi.yaml")
+               (:file "fragment" :depends-on ("openapi.yaml"))))
 
 (defsystem "konbini.service.spine-store/tests"
   :description "The tests of konbini.service.spine-store."

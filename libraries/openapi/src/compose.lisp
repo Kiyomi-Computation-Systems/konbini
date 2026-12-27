@@ -908,34 +908,81 @@ fault."
                  (list (list (cdr fault) (string-downcase (symbol-name (car fault)))))))
            faults)))
 
-;;; Service names and structure
+;;; Service names, deployment details and structure
 
-(defun %named-place (value pointer)
-  "The pointer of the first member name or string in VALUE, at POINTER, that
-holds a service's name, or NIL."
-  (cond ((stringp value) (and (%service-name-in? value) pointer))
-        ((json-object? value)
-         (some (lambda (member)
-                 (let ((here (%pointer pointer (car member))))
-                   (if (%service-name-in? (car member))
-                       here
-                       (%named-place (cdr member) here))))
-               (json-object-members value)))
-        ((json-array? value)
-         (nlet next ((index 0))
-           (if (= index (length value))
-               nil
-               (or (%named-place (svref value index) (%pointer pointer index))
-                   (next (1+ index))))))))
+(defun %first-fault (text-fault member-fault value pointer)
+  "The first fault of VALUE, at POINTER, or NIL. TEXT-FAULT is called with each
+member name and string value and MEMBER-FAULT with the name, the value and the
+pointer of each member; what either answers that is not NIL is the fault.
+TEXT-FAULT's answer is given as (POINTER . ANSWER), MEMBER-FAULT's as it is."
+  (flet ((at (text place)
+           (let ((found (funcall text-fault text)))
+             (and found (cons place found)))))
+    (cond ((stringp value) (at value pointer))
+          ((json-object? value)
+           (some (lambda (member)
+                   (destructuring-bind (name . item) member
+                     (let ((here (%pointer pointer name)))
+                       (or (at name here)
+                           (funcall member-fault name item here)
+                           (%first-fault text-fault member-fault item here)))))
+                 (json-object-members value)))
+          ((json-array? value)
+           (nlet next ((index 0))
+             (if (= index (length value))
+                 nil
+                 (or (%first-fault text-fault member-fault (svref value index)
+                                   (%pointer pointer index))
+                     (next (1+ index)))))))))
+
+(defun %first-unit-fault (units text-fault member-fault)
+  "Two values: the first fault, as %FIRST-FAULT, of UNITS, their names
+included, and the capability of its unit; or NIL."
+  (nlet next ((rest units))
+    (if (endp rest)
+        nil
+        (let* ((unit (first rest))
+               (name (%unit-name unit))
+               (found (and name (funcall text-fault name)))
+               (fault (if found
+                          (cons (%unit-pointer unit) found)
+                          (%first-fault text-fault member-fault
+                                        (%unit-value unit) (%unit-pointer unit)))))
+          (if fault
+              (values fault (%unit-capability unit))
+              (next (cdr rest)))))))
 
 (defun %check-service-names (units)
-  (dolist (unit units)
-    (let* ((name (%unit-name unit))
-           (place (if (and name (%service-name-in? name))
-                      (%unit-pointer unit)
-                      (%named-place (%unit-value unit) (%unit-pointer unit)))))
-      (when place
-        (%compose-fault :service-name (%unit-capability unit) place)))))
+  (multiple-value-bind (fault capability)
+      (%first-unit-fault units #'%service-name-in? (constantly nil))
+    (when fault
+      (%compose-fault :service-name capability (car fault)))))
+
+(defparameter *deployment-marks* '("KONBINI_" "env:" "file:/")
+  "What no name or string of the published document holds: an environment name,
+and the two forms of a secret reference, the second a path too (ADR 0008).
+Never modified.")
+
+(defun %deployment-mark (text)
+  "The mark of *DEPLOYMENT-MARKS* that TEXT holds, or NIL."
+  (find-if (lambda (mark) (search mark text)) *deployment-marks*))
+
+(defun %external-url-fault (name value pointer)
+  "The fault of the member NAME of VALUE at POINTER when it is an externalDocs
+object with a url that does not begin https://."
+  (when (and (string= name "externalDocs") (json-object? value))
+    (multiple-value-bind (url present?) (json-object-get value "url")
+      (when (and present?
+                 (not (and (stringp url) (uiop:string-prefix-p "https://" url))))
+        (cons (%pointer pointer "url") "externalDocs")))))
+
+(defun %check-deployment-details (units)
+  "\"The canonical document does not contain environment names, absolute
+listener URLs, database paths, ... secret references\"."
+  (multiple-value-bind (fault capability)
+      (%first-unit-fault units #'%deployment-mark #'%external-url-fault)
+    (when fault
+      (%compose-fault :deployment-detail capability (car fault) (cdr fault)))))
 
 (defun %check-composed-structure (document units)
   (handler-case (check-structure document)
@@ -1102,6 +1149,13 @@ operation's pointer in the fragment.
                             composed document, data included, that holds a
                             name of *SERVICE-NAMES* in any case. Pointer: of
                             the member or the value.
+  :DEPLOYMENT-DETAIL        a member name or a string value anywhere in the
+                            composed document, data included, that holds
+                            KONBINI_, env: or file:/; or a member externalDocs
+                            that is an object whose url does not begin https://.
+                            Detail: \"KONBINI_\", \"env:\", \"file:/\" or
+                            \"externalDocs\". Pointer: of the member or the
+                            string.
   :STRUCTURE                CHECK-STRUCTURE refuses the composed document.
                             Pointer: the place; detail: the schema pointer."
   (check-type base base)
@@ -1144,5 +1198,6 @@ operation's pointer in the fragment.
           (%check-rings units events faults)
           (%check-profile units faults))
         (%check-service-names units)
+        (%check-deployment-details units)
         (%check-composed-structure document units)
         (%fresh document)))))

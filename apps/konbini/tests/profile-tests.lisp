@@ -8,7 +8,7 @@
 
 (defun capability (id &optional (mount (format nil "/api/v1/~(~A~)" id)))
   "A capability spec of ID, with the default mount MOUNT and an empty manifest."
-  (make-capability-spec :id id :default-mount mount
+  (make-test-capability :id id :default-mount mount
                         :manifest (lambda () (list :operations '()))))
 
 (defun assembly-problems (profile &rest arguments)
@@ -194,15 +194,22 @@ signals, or :VALID."
 (define-test make-capability-spec-checks-its-types-and-holds-its-fields
   (let* ((manifest (lambda () (list :operations '())))
          (made (make-capability-spec :id :spine-echo :default-mount "/api/v1/e"
-                                     :manifest manifest)))
+                                     :manifest manifest :fragment #'vector)))
     (is eq :spine-echo (capability-spec-id made))
     (is string= "spine-echo" (capability-spec-name made))
     (is string= "/api/v1/e" (capability-spec-default-mount made))
-    (is eq manifest (capability-spec-manifest made)))
+    (is eq manifest (capability-spec-manifest made))
+    (is eq #'vector (capability-spec-fragment made)))
   (dolist (id (list "a" nil 'a :|a b| :a_b :|a| :-a :a-))
-    (fail (make-capability-spec :id id :default-mount "/m" :manifest #'identity) type-error))
-  (fail (make-capability-spec :id :a :default-mount :m :manifest #'identity) type-error)
-  (fail (make-capability-spec :id :a :default-mount "/m" :manifest 'identity) type-error))
+    (fail (make-capability-spec :id id :default-mount "/m" :manifest #'identity :fragment #'identity)
+          type-error))
+  (fail (make-capability-spec :id :a :default-mount :m :manifest #'identity :fragment #'identity)
+        type-error)
+  (fail (make-capability-spec :id :a :default-mount "/m" :manifest 'identity :fragment #'identity)
+        type-error)
+  (fail (make-capability-spec :id :a :default-mount "/m" :manifest #'identity :fragment 'identity)
+        type-error)
+  (fail (make-capability-spec :id :a :default-mount "/m" :manifest #'identity) type-error))
 
 (define-test the-mount-key-of-a-capability-is-declared-and-defaults-to-its-mount
   "ADR 0009: the application declares application.capability.<name>.mount, a

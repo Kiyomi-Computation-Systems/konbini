@@ -5,4 +5,4 @@ the request pool. Loading this system registers nothing: the application reads
 the manifest.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.http #:make-operation-stages)
-  (:export #:spine-store-manifest))
+  (:export #:spine-store-manifest #:spine-store-fragment))

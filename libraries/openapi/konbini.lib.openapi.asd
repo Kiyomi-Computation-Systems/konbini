@@ -18,7 +18,8 @@ reads no source: see konbini.lib.openapi/source."
                (:file "schema")
                (:file "official")
                (:file "compare")
-               (:file "compose"))
+               (:file "compose")
+               (:file "embedded"))
   :in-order-to ((test-op (test-op "konbini.lib.openapi/tests"))))
 
 (defsystem "konbini.lib.openapi/source"
@@ -37,7 +38,7 @@ profile depends on it."
 (defsystem "konbini.lib.openapi/tests"
   :description "The tests of konbini.lib.openapi and of its source reader."
   :license "BSD-3-Clause"
-  :depends-on ("cl-ppcre" "konbini.lib.http" "konbini.lib.openapi" "konbini.lib.openapi/source"
+  :depends-on ("alexandria" "cl-ppcre" "konbini.lib.http" "konbini.lib.openapi" "konbini.lib.openapi/source"
                "konbini.lib.json" "konbini.lib.test-support" "parachute")
   :pathname "tests/"
   :serial t
@@ -49,7 +50,8 @@ profile depends on it."
                (:file "schema-tests")
                (:file "official-tests")
                (:file "compare-tests")
-               (:file "compose-tests"))
+               (:file "compose-tests")
+               (:file "embedded-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.OPENAPI.TESTS")))

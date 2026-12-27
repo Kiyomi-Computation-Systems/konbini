@@ -13,7 +13,8 @@
 configuration says another. See MAKE-CAPABILITY-SPEC."
   (id nil :read-only t :type keyword)
   (default-mount "" :read-only t :type string)
-  (manifest nil :read-only t :type function))
+  (manifest nil :read-only t :type function)
+  (fragment nil :read-only t :type function))
 
 (defun %capability-id? (object)
   "True when OBJECT is a keyword whose downcased name is lowercase letters, digits
@@ -23,7 +24,7 @@ an identifier prefix (ADR 0008) and a segment of a configuration key."
        (%service-name? (string-downcase (symbol-name object)))
        (string= (symbol-name object) (string-upcase (symbol-name object)))))
 
-(defun make-capability-spec (&key id default-mount manifest)
+(defun make-capability-spec (&key id default-mount manifest fragment)
   "The specification of one capability.
 
 - ID: a keyword whose name, in uppercase as the reader makes it, is the
@@ -38,13 +39,20 @@ an identifier prefix (ADR 0008) and a segment of a configuration key."
   manifest, as the plain data KONBINI.LIB.HTTP:READ-ROUTE-MANIFEST reads
   (ADR 0003, \"Provider route validation\"). The application calls it once,
   at startup step 2, and only for a capability of an enabled service.
+- FRAGMENT: a function of no argument that answers the provider's OpenAPI
+  fragment (ADR 0008) as JSON octets, as EMBEDDED-DOCUMENT of
+  KONBINI.LIB.OPENAPI gives them. It is called at startup step 2 for a
+  capability of an enabled service, and by CHECK-PROFILE-DOCUMENTS, at build
+  time, for every capability of a profile. Required.
 
 A capability belongs to one service, and no two capabilities of a profile have
 one id (MAKE-PROFILE). Anything of another type is a TYPE-ERROR."
   (check-type id (satisfies %capability-id?))
   (check-type default-mount string)
   (check-type manifest function)
-  (%make-capability-spec :id id :default-mount (copy-seq default-mount) :manifest manifest))
+  (check-type fragment function)
+  (%make-capability-spec :id id :default-mount (copy-seq default-mount) :manifest manifest
+                         :fragment fragment))
 
 (defun capability-spec-name (capability)
   "The name of CAPABILITY: its id's name, downcased."

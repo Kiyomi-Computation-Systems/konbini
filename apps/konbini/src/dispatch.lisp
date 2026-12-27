@@ -83,7 +83,13 @@ In order:
     while every admitted request is blocked.
   - :READY: READINESS-RESPONSE of APPLICATION-READINESS. It does not touch the
     gate and is never counted.
-  - :METHOD-NOT-ALLOWED (with Allow \"GET\") and :NOT-FOUND: the Problem of
+  - :OPENAPI: the document composed at startup step 2 (OPENAPI-RESPONSE), in
+    every state from then on, draining and stopped included; before that the
+    Problem service_unavailable with Retry-After 1. It does not touch the gate
+    and is never counted. It reads no file and composes nothing.
+  - :HEAD of the three routes above: the status and headers of the GET, with
+    no body.
+  - :METHOD-NOT-ALLOWED (with Allow \"GET, HEAD\") and :NOT-FOUND: the Problem of
     that name. Not counted.
   - :API: the request goes through the application's admission gate with
     CALL-WITH-ADMISSION, before the route is looked up and before a service is
@@ -212,10 +218,13 @@ identifier and the service's name when a route was found. See HANDLE-REQUEST!."
           (if (or (null path) (not length?) (not (%transfer-coding-taken? headers)))
               (%problem-answer application request-id "malformed_request")
               (ecase (classify-request method path)
-                (:health (live-response))
-                (:ready (readiness-response (application-readiness application)))
+                (:health (%bodyless method (live-response)))
+                (:ready (%bodyless method (readiness-response
+                                           (application-readiness application))))
+                (:openapi (%bodyless method (%answer-openapi application request-id headers)))
                 (:method-not-allowed
-                 (%problem-answer application request-id "method_not_allowed" :allow '(:get)))
+                 (%problem-answer application request-id "method_not_allowed"
+                                  :allow '(:get :head)))
                 (:not-found (%problem-answer application request-id "not_found"))
                 (:api (%handle-api! application
                                     (list :method method :path path :query query
@@ -223,6 +232,26 @@ identifier and the service's name when a route was found. See HANDLE-REQUEST!."
                                           :peer-address peer-address
                                           :read-chunk read-chunk)
                                     length))))))))
+
+(defun %bodyless (method response)
+  "RESPONSE, of one of the application's own routes, as METHOD is answered it:
+the same status and headers, and for :HEAD no body."
+  (if (eq method :head)
+      (destructuring-bind (status headers body) response
+        (declare (ignore body))
+        (list status headers ""))
+      response))
+
+(defun %answer-openapi (application request-id headers)
+  "The :OPENAPI case of HANDLE-REQUEST!: the retained document
+(OPENAPI-RESPONSE), or before it exists the Problem service_unavailable with
+Retry-After 1. It never touches the gate."
+  (let ((publication (sb-thread:with-mutex ((application-runtime-record-mutex application))
+                       (application-runtime-publication application))))
+    (if publication
+        (openapi-response headers (publication-entity-tag publication)
+                          (publication-octets publication))
+        (%problem-answer application request-id "service_unavailable" :retry-after 1))))
 
 (defun %handle-api! (application arrived length)
   "The :API case of HANDLE-REQUEST!, for ARRIVED, a property list of what is

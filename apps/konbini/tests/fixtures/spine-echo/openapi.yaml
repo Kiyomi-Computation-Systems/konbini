@@ -1,0 +1,108 @@
+# The fragment of the test fixture spine-echo (ADR 0008). JSON-compatible YAML only.
+x-konbini-fragment: 1
+capability: "spine-echo"
+tags:
+  - name: "spine-echo"
+    description: "The echo test fixture."
+paths:
+  /ping:
+    get:
+      operationId: "spine-echo.ping"
+      summary: "Answer at once"
+      tags: ["spine-echo"]
+      security: []
+      responses:
+        "200":
+          description: "The text pong."
+          content:
+            text/plain:
+              schema: {$ref: "#/components/schemas/spine-echo.Pong"}
+  /hold:
+    get:
+      operationId: "spine-echo.hold"
+      summary: "Hold the request"
+      tags: ["spine-echo"]
+      security: []
+      responses:
+        "200":
+          description: "The text held, once the request is released."
+          content:
+            text/plain:
+              schema: {type: "string"}
+  /exhaust:
+    get:
+      operationId: "spine-echo.exhaust"
+      summary: "Exhaust the control stack"
+      tags: ["spine-echo"]
+      security: []
+  /exhaust-heap:
+    get:
+      operationId: "spine-echo.exhaustHeap"
+      summary: "Exhaust the heap with large arrays"
+      tags: ["spine-echo"]
+      security: []
+  /exhaust-heap-slowly:
+    get:
+      operationId: "spine-echo.exhaustHeapSlowly"
+      summary: "Exhaust the heap with small objects"
+      tags: ["spine-echo"]
+      security: []
+  /spawn-error:
+    get:
+      operationId: "spine-echo.spawnError"
+      summary: "Start a thread that fails"
+      tags: ["spine-echo"]
+      security: []
+      responses:
+        "200":
+          description: "The text spawned."
+          content:
+            text/plain:
+              schema: {type: "string"}
+  /collect:
+    get:
+      operationId: "spine-echo.collect"
+      summary: "Run one full collection"
+      tags: ["spine-echo"]
+      security: []
+      responses:
+        "200":
+          description: "The text collected."
+          content:
+            text/plain:
+              schema: {type: "string"}
+  /submit:
+    post:
+      operationId: "spine-echo.submit"
+      summary: "Take a JSON body"
+      tags: ["spine-echo"]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json: {}
+      responses:
+        "200":
+          description: "The text submitted."
+          content:
+            text/plain:
+              schema: {type: "string"}
+  /private:
+    post:
+      operationId: "spine-echo.private"
+      summary: "Answer a signed-in subject"
+      tags: ["spine-echo"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json: {}
+      responses:
+        "200":
+          description: "The text private."
+          content:
+            text/plain:
+              schema: {type: "string"}
+components:
+  schemas:
+    spine-echo.Pong: {type: "string"}

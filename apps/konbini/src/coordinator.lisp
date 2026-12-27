@@ -311,8 +311,8 @@ whose health signals, ends the startup."
       (%fail! application tag (service-runtime-name entry) "not_ready"))))
 
 (defun %refuse-start! (application tag reason component report &optional key)
-  "End the startup with REASON, \"mounts_invalid\", \"routes_invalid\" or
-\"problems_invalid\", recorded
+  "End the startup with REASON, \"mounts_invalid\", \"routes_invalid\",
+\"openapi_invalid\" or \"problems_invalid\", recorded
 against COMPONENT, \"application\" or a service's name. The log gets the event
 \"startup_refused\" with the component, the reason and REPORT, a string that
 names a capability or an operation and never a mount's text. KEY, when given,
@@ -392,6 +392,99 @@ constructed."
                                      (princ-to-string condition))))))
     (setf (application-runtime-composition application)
           (%make-composition :table table :mounts mounts :capabilities entries))
+    (values)))
+
+(defun %masked-pointer (pointer mounts)
+  "POINTER, of a composed document, with the mount of MOUNTS, a MOUNT-MAP, that
+begins its path written {mount}: a report holds no mount's text. A mount is
+matched only as whole segments directly after \"/paths/\", the longest one
+where several are."
+  (let ((start (length "/paths/")))
+    (flet ((escaped (entry)
+             (format nil "~{~A~^~~1~}" (uiop:split-string (cdr entry) :separator "/")))
+           (begins? (mount)
+             (let ((end (+ start (length mount))))
+               (and (<= end (length pointer))
+                    (string= mount pointer :start2 start :end2 end)
+                    (or (= end (length pointer))
+                        (char= #\/ (char pointer end))
+                        (eql end (search "~1" pointer :start2 end)))))))
+      (let ((found (and (uiop:string-prefix-p "/paths/" pointer)
+                        (reduce (lambda (best mount)
+                                  (if (and (begins? mount) (> (length mount) (length best)))
+                                      mount
+                                      best))
+                                (mapcar #'escaped (mount-map-entries mounts))
+                                :initial-value ""))))
+        (if (plusp (length found))
+            (concatenate 'string "/paths/{mount}" (subseq pointer (+ start (length found))))
+            pointer)))))
+
+(defun %capability-owner (capability entries)
+  "The name of the service of the capability named CAPABILITY, a string or
+NIL, among ENTRIES, the (CAPABILITY-SPEC . SERVICE-SPEC) of the enabled
+services; else \"application\"."
+  (let ((entry (and capability
+                    (find capability entries
+                          :key (lambda (entry) (capability-spec-name (car entry)))
+                          :test #'string=))))
+    (if entry (service-spec-name (cdr entry)) "application")))
+
+(defun %refuse-comparison-start! (application tag condition entries)
+  "Refuse the start for CONDITION, a COMPARISON-FAILED, naming the operation
+and no path."
+  (let* ((triple (comparison-failed-triple condition))
+         (id (and triple (triple-operation-id triple))))
+    (%refuse-start! application tag "openapi_invalid"
+                    (%capability-owner (and id (subseq id 0 (position #\. id))) entries)
+                    (format nil "~(~A~)~@[ for ~A ~A~]" (comparison-failed-reason condition)
+                            (and triple (triple-method triple)) id))))
+
+(defun %compose-document! (application tag)
+  "Startup step 2, right after %COMPOSE-ROUTES! and before anything is
+constructed or listens (ADR 0008, \"Composition and boot contract\"): check the
+base and the fragment of each capability of the enabled services, compose them
+with the mounts and the route table, compare the route table and the
+application's own routes with the composed document, and keep its canonical
+octets and digest on APPLICATION. Nothing is read or composed again. A refusal
+ends the startup as \"openapi_invalid\", against the service of the capability at
+fault, else \"application\"; the report names the fault and a pointer or an
+operation, and no mount's text."
+  (let* ((composition (application-runtime-composition application))
+         (entries (composition-capabilities composition))
+         (table (composition-table composition))
+         (mounts (composition-mounts composition)))
+    (handler-case
+        (let* ((base (%checked-base (application-runtime-base application)))
+               (fragments (mapcar (lambda (entry)
+                                    (%checkpoint! application tag)
+                                    (%checked-fragment (cdr entry) (car entry)))
+                                  entries))
+               (document (compose base fragments mounts table
+                                  :version (application-runtime-build-version application))))
+          (compare-routes (append (table-triples table) (%operational-triples))
+                          (document-triples document))
+          (let ((publication (%make-publication
+                              (sb-ext:string-to-octets (canonical-json document)
+                                                       :external-format :utf-8)
+                              (format nil "\"~A\"" (canonical-digest document)))))
+            (sb-thread:with-mutex ((application-runtime-record-mutex application))
+              (setf (application-runtime-publication application) publication))))
+      (profile-documents-invalid (condition)
+        (%refuse-start! application tag "openapi_invalid"
+                        (or (profile-documents-invalid-service condition) "application")
+                        (princ-to-string condition)))
+      (composition-failed (condition)
+        (%refuse-start! application tag "openapi_invalid"
+                        (%capability-owner (composition-failed-capability condition) entries)
+                        (format nil "~(~A~) at ~S" (composition-failed-reason condition)
+                                (%masked-pointer (composition-failed-pointer condition)
+                                                 mounts))))
+      (comparison-failed (condition)
+        (%refuse-comparison-start! application tag condition entries))
+      (canonical-unwritable ()
+        (%refuse-start! application tag "openapi_invalid" "application"
+                        "the document cannot be written")))
     (values)))
 
 (defun %make-stages! (application tag entry capability route)
@@ -560,6 +653,7 @@ plus application.startup.deadline-ms."
     (%read-catalog! application tag)
     (%take-locks! application tag)
     (%compose-routes! application tag)
+    (%compose-document! application tag)
     ;; Step 3
     (%checkpoint! application tag)
     (%apply-application! application :serve-starts)
@@ -1005,7 +1099,10 @@ The steps, with the rows they apply:
    mounts and the routes (ADR 0003): for the capabilities of the enabled
    services, rule 9 (CHECK-CAPABILITY-PROVIDERS) and VALIDATE-MOUNTS of the
    configured mounts (application.capability.<name>.mount), READ-ROUTE-MANIFEST
-   of each capability's manifest and COMPOSE-ROUTE-TABLE. A refusal ends the
+   of each capability's manifest and COMPOSE-ROUTE-TABLE. Then the OpenAPI
+   document (ADR 0008): the base and the fragment of each of those
+   capabilities are checked, composed and compared with the routes, and its
+   canonical octets and digest are kept. A refusal ends the
    startup with a reason and a log line (see the table below), before any
    service is constructed. No handler factory is called here.
 3. APP-01, then each enabled service is constructed in start order (SVC-01)
@@ -1072,6 +1169,7 @@ never a mount's text. The safe reasons, each recorded against
 | a mount is refused (MOUNT-INVALID, or rule 9) at step 2 | \"mounts_invalid\" | the service of the capability, or application when it is about two capabilities; the event names the key. Rule 9 cannot be reached through configuration (a key exists only for a capability of an enabled service); its row is kept as a check of the profile and the code |
 | the configuration has no key for a capability of the profile (one assembled for another profile) at step 2 | \"invalid_activation\" | application |
 | a manifest function signals, a manifest is refused or the manifests do not compose, at step 2 | \"routes_invalid\" | the service of the capability, or application when it is about two |
+| the base document or a fragment is refused, the composition fails, or the routes and the composed document differ, at step 2 | \"openapi_invalid\" | the service of the capability at fault, else application |
 | a handler factory signals, or answers no OPERATION-STAGES, at step 6 | \"routes_invalid\" | the service whose factory it was |
 | the listen function signals an ERROR, or returns what is not a function | \"listener_bind_failed\" | application |
 | a critical worker reports a terminal condition while the application is :STARTING | \"worker_restart_budget_exhausted\" | the service that reported (APP-17) |

@@ -111,7 +111,7 @@
     (is equal '(:bad-tag "/tags/0") (tags "tags: [{name: ''}]"))
     (is equal '(:bad-tag "/tags/0") (tags "tags: [{name: 1}]"))
     (is equal '(:duplicate-tag "/tags/1") (tags "tags: [{name: Archives}, {name: Archives}]"))
-    (is equal '(:forbidden-member "/tags/0/x-a") (tags "tags: [{name: Archives, x-a: 1}]"))
+    (is equal '(:extension "/tags/0/x-a") (tags "tags: [{name: Archives, x-a: 1}]"))
     (is eq :accepted (tags "tags: [{name: Archives}, {name: Other}]"))))
 
 ;;; Paths (AC 2)
@@ -163,7 +163,7 @@
     (is eq :accepted (item "summary: s" "description: d" "parameters: []"))
     (is equal '(:forbidden-member "/paths/~1b/options") (item "options: {}"))
     (is equal '(:forbidden-member "/paths/~1b/trace") (item "trace: {}"))
-    (is equal '(:forbidden-member "/paths/~1b/x-a") (item "x-a: 1"))
+    (is equal '(:extension "/paths/~1b/x-a") (item "x-a: 1"))
     (is equal '(:server-url "/paths/~1b/servers") (item "servers: [{url: \"https://x\"}]"))
     (is equal '(:bad-type "/paths/~1b/get") (item "get: 1"))
     (is equal '(:bad-type "/paths/~1b") (fragment-outcome (fragment-source :paths "/b: 1
@@ -208,8 +208,79 @@
   (is equal '(:undeclared-tag "/paths/~1b/get/tags/0") (operation-outcome "operationId: archives.a" "tags: [1]")))
 
 (define-test an-operation-has-no-extension
-  (is equal '(:forbidden-member "/paths/~1b/get/x-a")
+  (is equal '(:extension "/paths/~1b/get/x-a")
       (operation-outcome "operationId: archives.a" "tags: [Archives]" "x-a: 1")))
+
+;;; No extension anywhere (owner decision 21, point 6)
+
+(define-test a-fragment-holds-no-extension
+  (flet ((operation (member pointer)
+           (is equal (list :extension (concatenate 'string "/paths/~1b/get" pointer))
+               (operation-outcome "operationId: archives.a" "tags: [Archives]" member)
+               "~A" member))
+         (components (text pointer)
+           (is equal (list :extension (concatenate 'string "/components" pointer))
+               (components-outcome text)
+               "~A" text)))
+    (is equal '(:extension "/paths/x-p") (fragment-outcome (fragment-source :paths "x-p: {}
+")))
+    (is equal '(:extension "/tags/0/externalDocs/x-a")
+        (fragment-outcome (fragment-source :tags "tags: [{name: Archives, externalDocs: {url: \"https://x\", x-a: 1}}]")))
+    (operation "externalDocs: {url: \"https://x\", x-a: 1}" "/externalDocs/x-a")
+    (operation "parameters: [{name: q, in: query, x-a: 1}]" "/parameters/0/x-a")
+    (operation "requestBody: {content: {}, x-a: 1}" "/requestBody/x-a")
+    (operation "requestBody: {content: {a/b: {x-a: 1}}}" "/requestBody/content/a~1b/x-a")
+    (operation "requestBody: {content: {a/b: {encoding: {f: {x-a: 1}}}}}"
+               "/requestBody/content/a~1b/encoding/f/x-a")
+    (operation "responses: {x-a: {}}" "/responses/x-a")
+    (operation "responses: {\"200\": {x-a: 1}}" "/responses/200/x-a")
+    (operation "responses: {\"200\": {headers: {H: {x-a: 1}}}}" "/responses/200/headers/H/x-a")
+    (operation "responses: {\"200\": {links: {l: {x-a: 1}}}}" "/responses/200/links/l/x-a")
+    (operation "callbacks: {c: {x-a: {}}}" "/callbacks/c/x-a")
+    (operation "callbacks: {c: {e: {x-a: 1}}}" "/callbacks/c/e/x-a")
+    (components "x-a: 1" "/x-a")
+    (components "parameters: {archives.P: {name: q, in: query, x-a: 1}}" "/parameters/archives.P/x-a")
+    (components "requestBodies: {archives.B: {x-a: 1}}" "/requestBodies/archives.B/x-a")
+    (components "responses: {archives.R: {x-a: 1}}" "/responses/archives.R/x-a")
+    (components "headers: {archives.H: {x-a: 1}}" "/headers/archives.H/x-a")
+    (components "links: {archives.L: {x-a: 1}}" "/links/archives.L/x-a")
+    (components "links: {archives.L: {server: {x-a: 1}}}" "/links/archives.L/server/x-a")
+    (components "examples: {archives.E: {value: 1, x-a: 1}}" "/examples/archives.E/x-a")
+    (components "pathItems: {archives.I: {x-a: 1}}" "/pathItems/archives.I/x-a")
+    (components "callbacks: {archives.C: {x-a: {}}}" "/callbacks/archives.C/x-a")
+    (components "schemas: {archives.S: {x-a: 1}}" "/schemas/archives.S/x-a")
+    (components "schemas: {archives.S: {properties: {a: {x-a: 1}}}}" "/schemas/archives.S/properties/a/x-a")
+    (components "schemas: {archives.S: {externalDocs: {url: \"https://x\", x-a: 1}}}"
+                "/schemas/archives.S/externalDocs/x-a")
+    (components "schemas: {archives.S: {discriminator: {propertyName: k, x-a: 1}}}"
+                "/schemas/archives.S/discriminator/x-a")
+    ;; the marker is the root's and no other object's
+    (operation "x-konbini-fragment: 1" "/x-konbini-fragment")
+    ;; a path item hidden in an extension of a parameter (the WP18 review)
+    (operation "parameters: [{name: q, in: query, x-p: {get: {operationId: archives.h}}}]"
+               "/parameters/0/x-p")))
+
+(define-test a-name-or-data-that-begins-x-is-no-extension
+  (flet ((components (&rest lines)
+           (is eq :accepted (apply #'components-outcome lines) "~A" lines))
+         (operation (member)
+           (is eq :accepted (operation-outcome "operationId: archives.a" "tags: [Archives]" member)
+               "~A" member)))
+    (components "schemas: {archives.S: {properties: {x-thing: {type: string}}, required: [x-thing]}}")
+    (components "schemas: {archives.S: {patternProperties: {x-t: {}}, $defs: {x-d: {}}, dependentSchemas: {x-s: {}}, dependentRequired: {x-r: []}}}")
+    (components "schemas: {archives.S: {discriminator: {propertyName: k, mapping: {x-k: \"#/components/schemas/archives.S\"}}}}")
+    (components "schemas: {archives.S: {example: {x-a: 1}, default: {x-a: 1}, const: {x-a: 1}, enum: [{x-a: 1}], examples: [{x-a: 1}]}}")
+    (components "examples: {archives.E: {value: {x-a: 1}}}")
+    (components "links: {archives.L: {operationId: archives.a, parameters: {x-a: {x-b: 1}}, requestBody: {x-a: 1}}}")
+    (operation "responses: {\"200\": {links: {x-l: {parameters: {x-a: 1}}}}}")
+    (operation "responses: {\"200\": {content: {x-custom/type: {encoding: {x-f: {}}, examples: {x-e: {value: 1}}}}, headers: {X-Rate: {}, x-rate: {}}}}")
+    (operation "callbacks: {x-c: {}}")
+    (operation "security: [{x-scheme: [x-scope]}]")
+    (is eq :accepted
+        (fragment-outcome
+         (fragment-source :capability "capability: x-y"
+                          :paths (paths-source "/b" (join-lines '("operationId: x-y.a" "tags: [Archives]")))
+                          :components (join-lines '("schemas: {x-y.S: {}}")))))))
 
 ;;; Components
 
@@ -231,7 +302,7 @@
 (define-test only-the-component-sections-of-a-fragment-are-allowed
   (is equal '(:forbidden-member "/components/securitySchemes")
       (components-outcome "securitySchemes: {archives.x: {}}"))
-  (is equal '(:forbidden-member "/components/x-a") (components-outcome "x-a: 1"))
+  (is equal '(:extension "/components/x-a") (components-outcome "x-a: 1"))
   (is equal '(:bad-type "/components/schemas") (components-outcome "schemas: 1")))
 
 (define-test a-path-item-in-the-components-is-checked-as-one-in-paths
@@ -296,13 +367,23 @@
 (defun other-responses-source (&optional (names *other-added-responses*))
   (format nil "~{~A: {}~^, ~}" names))
 
+(defparameter *routing-sources* "NotFoundResponse: {}, MethodNotAllowedResponse: {}")
+
+(defun base-operation-source (path)
+  "The path item of the base's operation at PATH."
+  (format nil "~A: {get: {operationId: ~A, security: []}}" path
+          (cdr (assoc path '(("/health" . "operational.health")
+                             ("/health/ready" . "operational.ready")
+                             ("/openapi.json" . "operational.openapi"))
+                      :test #'string=))))
+
 (defun base-source (&key (openapi "openapi: \"3.1.2\"") (info "info: {title: Konbini, version: \"0.0.0-dev\"}")
                          (tags "tags: [{name: Operations}]")
-                         (paths (join-lines '("/health: {get: {operationId: application.get, security: []}}"
-                                              "/health/ready: {get: {operationId: application.get, security: []}}"
-                                              "/openapi.json: {get: {operationId: application.get, security: []}}")))
+                         (paths (join-lines (mapcar #'base-operation-source
+                                                    '("/health" "/health/ready" "/openapi.json"))))
                          (schemas "Problem: {}, Uuid: {}, RequestId: {}, HealthLive: {}, HealthReady: {}, HealthNotReady: {}")
                          (responses (concatenate 'string "ProblemResponse: {}, " *unavailable-source*
+                                                        ", " *routing-sources*
                                                         ", " (other-responses-source)))
                          (security "session: {type: apiKey}")
                          (extra ""))
@@ -338,36 +419,37 @@
   (is equal '(:missing-member "") (base-outcome (base-source :paths nil)))
   (check-each-missing-path '("/health" "/health/ready" "/openapi.json"))
   (is equal '(:forbidden-path "/paths/~1debug")
-      (base-outcome (base-source :paths (join-lines '("/health: {get: {operationId: application.get, security: []}}"
-                                                      "/health/ready: {get: {operationId: application.get, security: []}}"
-                                                      "/openapi.json: {get: {operationId: application.get, security: []}}"
-                                                      "/debug: {get: {operationId: application.get, security: []}}"))))))
+      (base-outcome (base-source :paths (join-lines (list (base-operation-source "/health")
+                                                          (base-operation-source "/health/ready")
+                                                          (base-operation-source "/openapi.json")
+                                                          "/debug: {get: {operationId: a.b, security: []}}"))))))
 
 (defun check-each-missing-path (names)
   (dolist (missing names)
-    (let ((paths (join-lines (mapcar (lambda (name) (format nil "~A: {get: {operationId: application.get, security: []}}" name))
+    (let ((paths (join-lines (mapcar #'base-operation-source
                                      (remove missing names :test #'string=)))))
       (is equal '(:missing-path "/paths") (base-outcome (base-source :paths paths)) "~A" missing))))
 
 (define-test the-base-operations-are-anonymous
   (flet ((health (item)
            (base-outcome (base-source :paths (join-lines (list (format nil "/health: ~A" item)
-                                                               "/health/ready: {get: {operationId: application.get, security: []}}"
-                                                               "/openapi.json: {get: {operationId: application.get, security: []}}"))))))
+                                                               (base-operation-source "/health/ready")
+                                                               (base-operation-source "/openapi.json")))))))
     (is equal '(:not-anonymous "/paths/~1health/get") (health "{get: {}}"))
     (is equal '(:not-anonymous "/paths/~1health/get/security") (health "{get: {security: [{session: []}]}}"))
     (is equal '(:missing-operation "/paths/~1health") (health "{}"))
-    (is equal '(:forbidden-member "/paths/~1health/post") (health "{get: {operationId: application.get, security: []}, post: {}}"))
-    (is eq :accepted (health "{get: {operationId: application.get, security: []}, head: {security: []}}"))
-    (is equal '(:not-anonymous "/paths/~1health/head") (health "{get: {operationId: application.get, security: []}, head: {}}"))))
+    (is equal '(:forbidden-member "/paths/~1health/post") (health "{get: {operationId: operational.health, security: []}, post: {}}"))
+    (is eq :accepted (health "{get: {operationId: operational.health, security: []}, head: {security: []}}"))
+    (is equal '(:not-anonymous "/paths/~1health/head") (health "{get: {operationId: operational.health, security: []}, head: {}}"))))
 
 (define-test every-operation-of-the-base-has-an-identifier
   (flet ((outcome (path member)
            (base-outcome
             (base-source :paths (join-lines
                                  (mapcar (lambda (name)
-                                           (format nil "~A: {get: {~@[~A, ~]security: []}}" name
-                                                   (if (string= name path) member "operationId: a.b")))
+                                           (if (string= name path)
+                                               (format nil "~A: {get: {~@[~A, ~]security: []}}" name member)
+                                               (base-operation-source name)))
                                          '("/health" "/health/ready" "/openapi.json")))))))
     (dolist (path '("/health" "/health/ready" "/openapi.json"))
       (dolist (member '(nil "operationId: ''" "operationId: 1" "operationId: null"))
@@ -388,7 +470,8 @@
       (base-outcome (base-source :responses "ProblemResponse: {}")))
   (dolist (name *other-added-responses*)
     (is equal (list :missing-component (format nil "/components/responses/~A" name))
-        (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ~A, ~A" *unavailable-source*
+        (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ~A, ~A, ~A" *unavailable-source*
+                                                      *routing-sources*
                                                       (other-responses-source
                                                        (remove name *other-added-responses* :test #'string=)))))
         "~A" name))
@@ -400,6 +483,40 @@
   (is equal '(:missing-component "/components/securitySchemes")
       (base-outcome (base-source :security ""))))
 
+(define-test the-base-describes-the-answers-of-routing
+  ;; owner decision 20: they are in the base and are added to no operation
+  (dolist (name '("NotFoundResponse" "MethodNotAllowedResponse"))
+    (is equal (list :missing-component (format nil "/components/responses/~A" name))
+        (base-outcome
+         (base-source :responses (format nil "ProblemResponse: {}, ~A, ~A, ~A: {}" *unavailable-source*
+                                         (other-responses-source)
+                                         (if (string= name "NotFoundResponse")
+                                             "MethodNotAllowedResponse"
+                                             "NotFoundResponse"))))
+        "~A" name)
+    (false (member name (mapcar #'second +added-responses+) :test #'string=))))
+
+(define-test the-base-operations-have-the-operational-identifiers
+  (dolist (path '("/health" "/health/ready" "/openapi.json"))
+    (dolist (id '("application.health" "operational.other" "operational.Health"
+                  ;; the identifier of another of the three
+                  "other"))
+      (is equal (list :bad-operation-id (format nil "/paths/~A/get" (pointer-token path)))
+          (base-outcome
+           (base-source
+            :paths (join-lines
+                    (mapcar (lambda (name)
+                              (if (string= name path)
+                                  (format nil "~A: {get: {operationId: ~A, security: []}}" name
+                                          (if (string= id "other")
+                                              (if (string= path "/health")
+                                                  "operational.ready"
+                                                  "operational.health")
+                                              id))
+                                  (base-operation-source name)))
+                            '("/health" "/health/ready" "/openapi.json")))))
+          "~A ~A" path id))))
+
 (define-test the-base-tags-are-distinct-tag-objects
   (is equal '(:duplicate-tag "/tags/1") (base-outcome (base-source :tags "tags: [{name: A}, {name: A}]")))
   (is equal '(:bad-tag "/tags/0") (base-outcome (base-source :tags "tags: [{}]"))))
@@ -408,9 +525,9 @@
   (is equal '(:bad-reference "/components/schemas/Problem/$ref")
       (base-outcome (base-source :schemas "Problem: {$ref: \"https://x\"}, Uuid: {}, RequestId: {}, HealthLive: {}, HealthReady: {}, HealthNotReady: {}")))
   (is equal '(:server-url "/paths/~1health/servers")
-      (base-outcome (base-source :paths (join-lines '("/health: {servers: [], get: {security: []}}"
-                                                      "/health/ready: {get: {operationId: application.get, security: []}}"
-                                                      "/openapi.json: {get: {operationId: application.get, security: []}}"))))))
+      (base-outcome (base-source :paths (join-lines (list "/health: {servers: [], get: {security: []}}"
+                                                      (base-operation-source "/health/ready")
+                                                      (base-operation-source "/openapi.json")))))))
 
 ;;; Application-owned paths (ADR 0008: "A fragment must not declare ... an
 ;;; application-owned path")
@@ -528,7 +645,7 @@
         (callback-operation-outcome "tags: [Archives]"))
     (is equal (list :missing-tags *callback-pointer*)
         (callback-operation-outcome "operationId: archives.done"))
-    (is equal (list :forbidden-member (at "/x-foo"))
+    (is equal (list :extension (at "/x-foo"))
         (callback-operation-outcome "operationId: archives.done" "tags: [Archives]" "x-foo: 1"))
     ;; a callback of a callback
     (is equal (list :duplicate-operation-id
@@ -546,7 +663,7 @@
     (is equal '(:bad-type "/paths/~1b/get/callbacks/c") (callback "{c: 1}"))
     (is equal '(:bad-type "/paths/~1b/get/callbacks/c/e") (callback "{c: {e: 1}}"))
     (is equal '(:forbidden-member "/paths/~1b/get/callbacks/c/e/trace") (callback "{c: {e: {trace: {}}}}"))
-    (is equal '(:forbidden-member "/paths/~1b/get/callbacks/c/x-a") (callback "{c: {x-a: {}}}"))))
+    (is equal '(:extension "/paths/~1b/get/callbacks/c/x-a") (callback "{c: {x-a: {}}}"))))
 
 (define-test a-component-callback-is-checked-as-an-inline-one
   (flet ((pointer (member) (concatenate 'string "/components/callbacks/archives.C/e" member))
@@ -560,8 +677,8 @@
     (is equal (list :duplicate-operation-id (pointer "/get/operationId"))
         (component "      get:" "        operationId: archives.listBookmarks" "        tags: [Archives]"))
     (is equal (list :forbidden-member (pointer "/trace")) (component "      trace: {}"))
-    (is equal (list :forbidden-member (pointer "/x-foo")) (component "      x-foo: 1")))
-  (is equal '(:forbidden-member "/components/callbacks/archives.C/x-foo")
+    (is equal (list :extension (pointer "/x-foo")) (component "      x-foo: 1")))
+  (is equal '(:extension "/components/callbacks/archives.C/x-foo")
       (components-outcome "callbacks: {archives.C: {x-foo: {}}}"))
   (is equal '(:duplicate-operation-id "/components/callbacks/archives.D/e/get/operationId")
       (components-outcome "callbacks:"
@@ -586,8 +703,9 @@
   (is equal '(:capability-prefix "/components/schemas/archives.X")
       (base-outcome (base-source :schemas "Problem: {}, Uuid: {}, RequestId: {}, HealthLive: {}, HealthReady: {}, HealthNotReady: {}, archives.X: {}")))
   (is equal '(:capability-prefix "/components/responses/reader.X")
-      (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ~A, ~A, reader.X: {}"
-                                                    *unavailable-source* (other-responses-source)))))
+      (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ~A, ~A, ~A, reader.X: {}"
+                                                    *unavailable-source* *routing-sources*
+                                                    (other-responses-source)))))
   (is equal '(:capability-prefix "/components/securitySchemes/my-thing.session")
       (base-outcome (base-source :security "my-thing.session: {type: apiKey}")))
   (is eq :accepted
@@ -612,15 +730,15 @@
 
 (define-test a-null-security-is-not-anonymous
   (is equal '(:not-anonymous "/paths/~1health/get/security")
-      (base-outcome (base-source :paths (join-lines '("/health: {get: {security: null}}"
-                                                      "/health/ready: {get: {operationId: application.get, security: []}}"
-                                                      "/openapi.json: {get: {operationId: application.get, security: []}}"))))))
+      (base-outcome (base-source :paths (join-lines (list "/health: {get: {security: null}}"
+                                                      (base-operation-source "/health/ready")
+                                                      (base-operation-source "/openapi.json")))))))
 
 (define-test a-base-path-item-is-no-reference
   (is equal '(:forbidden-member "/paths/~1health/$ref")
-      (base-outcome (base-source :paths (join-lines '("/health: {$ref: \"#/components/pathItems/H\", get: {security: []}}"
-                                                      "/health/ready: {get: {operationId: application.get, security: []}}"
-                                                      "/openapi.json: {get: {operationId: application.get, security: []}}"))))))
+      (base-outcome (base-source :paths (join-lines (list "/health: {$ref: \"#/components/pathItems/H\", get: {security: []}}"
+                                                      (base-operation-source "/health/ready")
+                                                      (base-operation-source "/openapi.json")))))))
 
 (define-test a-fragment-tag-may-have-external-documentation
   (is eq :accepted
@@ -632,6 +750,6 @@
 
 (define-test an-expression-of-a-callback-is-no-keyword
   (dolist (expression '("example" "default" "enum"))
-    (is equal (list :nullable (format nil "/components/callbacks/archives.C/~A/x-n/nullable" expression))
-        (components-outcome (format nil "callbacks: {archives.C: {~A: {x-n: {nullable: true}}}}" expression))
+    (is equal (list :nullable (format nil "/components/callbacks/archives.C/~A/n/nullable" expression))
+        (components-outcome (format nil "callbacks: {archives.C: {~A: {n: {nullable: true}}}}" expression))
         "~A" expression)))

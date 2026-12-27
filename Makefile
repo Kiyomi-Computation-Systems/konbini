@@ -58,11 +58,23 @@ PROFILE  ?=
 REVISION ?=
 export SYSTEM NAME PROFILE REVISION
 
+# The OpenAPI source documents (ADR 0008): the application's base and one
+# fragment for each provider. `make openapi-sources` reads each and writes its
+# JSON under build/openapi/, and the systems compile that JSON in
+# (konbini.lib.openapi:embedded-document): no build profile holds the YAML
+# reader. Every target that compiles a system has it as a prerequisite. A
+# source that is not named here fails the compilation of the file that asks
+# for it.
+OPENAPI_SOURCES := apps/konbini/openapi/base.yaml \
+                   apps/konbini/tests/fixtures/spine-store/openapi.yaml \
+                   apps/konbini/tests/fixtures/spine-echo/openapi.yaml
+OPENAPI_STAMP   := build/openapi/.stamp
+
 # One SBCL at a time compiles into a fasl cache: two at once fail, loudly,
 # on each other's half-written files.
 .NOTPARALLEL:
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries check-scripts check-test-fails check check-guix check-guix-inside spike
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries check-scripts check-openapi-sources check-test-fails check check-guix check-guix-inside spike openapi-sources
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -111,13 +123,20 @@ deps: ## Restore the Lisp libraries pinned in ocicl.csv into ocicl/
 	@command -v ocicl >/dev/null || { echo "deps: no ocicl on PATH (in the container: make ocicl)" >&2; exit 1; }
 	@ocicl install </dev/null
 
-test: ## Run the product test suite with a concise report
+openapi-sources: $(OPENAPI_STAMP) ## Read the OpenAPI source documents and write their JSON under build/openapi/
+
+$(OPENAPI_STAMP): $(OPENAPI_SOURCES) scripts/openapi-sources.lisp Makefile \
+		$(wildcard libraries/openapi/src/*.lisp libraries/openapi/source/*.lisp libraries/json/src/*.lisp)
+	@$(LISP) --load scripts/openapi-sources.lisp --end-toplevel-options $(OPENAPI_SOURCES) </dev/null
+	@mkdir -p $(dir $@) && touch $@
+
+test: openapi-sources ## Run the product test suite with a concise report
 	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options concise konbini.product </dev/null
 
-test-verbose: ## Run the product test suite with a line for every assertion
+test-verbose: openapi-sources ## Run the product test suite with a line for every assertion
 	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options verbose konbini.product </dev/null
 
-test-system: ## Run one system's tests (make test-system SYSTEM=konbini.lib.test-support)
+test-system: openapi-sources ## Run one system's tests (make test-system SYSTEM=konbini.lib.test-support)
 	@sh scripts/checked-name.sh system "$$SYSTEM"
 	@$(LISP) --load scripts/run-tests.lisp --end-toplevel-options concise "$$SYSTEM" </dev/null
 
@@ -126,16 +145,16 @@ test-system: ## Run one system's tests (make test-system SYSTEM=konbini.lib.test
 # (FL-JSN-02). SBCL 2.6.11 does not, and these tests fail if a later
 # compiler or a later Jzon does again. The OpenAPI library's canonical writer,
 # which formats doubles itself, is in the binary at speed 3 too.
-test-production: ## Run the deep-recursion, JSON and OpenAPI tests compiled under the production policy
+test-production: openapi-sources ## Run the deep-recursion, JSON and OpenAPI tests compiled under the production policy
 	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.test-support/tail-calls </dev/null
 	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.json/tests </dev/null
 	@SEALED_EXPECTED_POLICY=production $(SEALED) --production --non-interactive --load scripts/run-tests.lisp --end-toplevel-options concise konbini.lib.openapi/tests </dev/null
 
-repl: ## Start a sealed REPL with a profile loaded (make repl PROFILE=spine)
+repl: openapi-sources ## Start a sealed REPL with a profile loaded (make repl PROFILE=spine)
 	@sh scripts/checked-name.sh profile "$$PROFILE"
 	@$(SEALED) --load scripts/repl.lisp --end-toplevel-options "$$PROFILE"
 
-build: ## Build a profile's standalone executable into build/ (make build PROFILE=spine [REVISION=commit])
+build: openapi-sources ## Build a profile's standalone executable into build/ (make build PROFILE=spine [REVISION=commit])
 	@sh scripts/checked-name.sh profile "$$PROFILE"
 	@sh scripts/checked-name.sh revision "$$REVISION"
 	@$(SEALED) --production --non-interactive --load scripts/build.lisp --end-toplevel-options "$$PROFILE" $${REVISION:+"$$REVISION"} </dev/null
@@ -154,22 +173,22 @@ check-runtime: check-executable ## Run the built spine executable's runtime safe
 check-operator: check-executable ## Run the built spine executable's operator commands: migrate, verify-db, backup, restore, under a running serve and real signals
 	@SEALED="$(SEALED)" sh scripts/tests/operator-test.sh build/konbini-spine
 
-readme: ## Regenerate the list of KONBINI_* variables in README.org from the declarations
+readme: openapi-sources ## Regenerate the list of KONBINI_* variables in README.org from the declarations
 	@$(SEALED) --non-interactive --load scripts/readme-variables.lisp
 
-check-worker-storage: ## Prove a storage condition in a worker thread ends the process, nonzero and with no prompt
+check-worker-storage: openapi-sources ## Prove a storage condition in a worker thread ends the process, nonzero and with no prompt
 	@SEALED="$(SEALED)" sh scripts/tests/worker-storage-test.sh
 
-lint: check-help ## Fail on a keyword loop, an nlet self-call outside tail position, a Makefile target without help, or a finding of the model, traceability or conformance lint
+lint: check-help openapi-sources ## Fail on a keyword loop, an nlet self-call outside tail position, a Makefile target without help, or a finding of the model, traceability or conformance lint
 	@sh scripts/tests/model-lint-test.sh
 	@sh scripts/tests/conformance-lint-test.sh
 	@$(LISP) --load scripts/lint.lisp </dev/null
 
-verify-sealed: ## Prove SBCL starts sealed and every dependency resolves inside the allowed roots
+verify-sealed: openapi-sources ## Prove SBCL starts sealed and every dependency resolves inside the allowed roots
 	@sh scripts/tests/sbcl-sealed-test.sh
 	@$(LISP) --load scripts/verify-sealed.lisp </dev/null
 
-check-boundaries: ## Fail on a system that breaks a layout, dependency or load rule of ADR 0002
+check-boundaries: openapi-sources ## Fail on a system that breaks a layout, dependency or load rule of ADR 0002
 	@$(LISP) --load scripts/check-boundaries.lisp </dev/null
 
 check-scripts: ## Run the tests of the shell scripts that need no SBCL
@@ -179,10 +198,14 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 	@sh scripts/tests/ci-paths-test.sh
 	@sh scripts/tests/ci-gate-test.sh
 
-check-test-fails: ## Prove the test commands can fail: a failing fixture must fail them, by name
+# Not part of check-scripts, which needs no SBCL.
+check-openapi-sources: ## Run the tests of scripts/openapi-sources.lisp
+	@sh scripts/tests/openapi-sources-test.sh
+
+check-test-fails: openapi-sources ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: doctor lint check-scripts test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
+check: doctor lint check-scripts check-openapi-sources test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 # Docker runs on the host, not in the Guix container, so this is not part of

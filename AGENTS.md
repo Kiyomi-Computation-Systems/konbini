@@ -93,6 +93,11 @@ The repository also holds the build toolchain and the spikes:
   `check-guix` (see "Guix development container")
 - Every target that starts SBCL goes through `scripts/sbcl-sealed.sh`.
   Never call `sbcl` directly.
+- `make openapi-sources` reads the OpenAPI sources named in the Makefile's
+  `OPENAPI_SOURCES` and writes their JSON under `build/openapi/`; the
+  systems compile that JSON in (ADR 0008). Every target that compiles
+  runs it first. Name a new source there. Loading a system without `make`
+  after editing a source stops with a line that says so.
 
 ### Testing & mutation discipline
 
@@ -322,6 +327,13 @@ Pick the first row that fits:
 - **Double-float printing:** `(princ-to-string 40.7d0)` returns
   `"40.7d0"`, including the `d0` suffix. When building URLs or external
   API strings, use `(format nil "~F" val)`.
+
+- **A string made from a constant keyword:** SBCL gives
+  `(string-downcase keyword)` a result type from the keyword's name as it
+  is when the file is compiled, and checks it. In a built executable the
+  name can be a string of another type, and the check then fails at run
+  time, in the executable only (FL-OAS-04). Write the strings out in a
+  table.
 
 ## Closing ritual
 

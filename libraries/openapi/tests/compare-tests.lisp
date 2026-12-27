@@ -62,6 +62,13 @@ for the rows ROUTES and OPERATIONS."
                   (konbini.lib.openapi::place-key "/a/{x}")))
   (fail (konbini.lib.openapi::place-key :a) type-error))
 
+;;; The method names
+
+(define-test each-route-method-is-paired-with-its-own-name-in-lower-case
+  (is equal (mapcar (lambda (method) (cons method (string-downcase (symbol-name method))))
+                    konbini.lib.http:+route-methods+)
+      konbini.lib.openapi::*method-names*))
+
 ;;; MAKE-ROUTE-TRIPLE
 
 (define-test a-route-triple-holds-the-method-in-lower-case-and-the-path-as-given
