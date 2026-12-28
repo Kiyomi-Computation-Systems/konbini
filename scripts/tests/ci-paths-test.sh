@@ -50,6 +50,25 @@ answer true 'a document under verification needs a run' .plans/verification/deep
 answer false 'a document below a state model name needs no run' .plans/characterization/x/a-state-model.org
 answer false 'a document below an ADR 0007 name needs no run' .plans/decisions/0007-x/a.org
 
+# Documents that `make check` reads beside the plans: the README, which holds
+# the list of variables, and every document under the product's directories.
+answer true 'the README needs a run' README.org
+answer true 'a README of a library needs a run' libraries/openapi/schema/README.org
+answer true 'a document fixture of a library needs a run' libraries/test-support/tests/fixtures/model-lint/a.org
+answer true 'a markdown file under apps needs a run' apps/konbini/notes.md
+answer true 'a document under scripts needs a run' scripts/notes.org
+answer false 'a README.org below another directory needs no run' spikes/x/README.org
+answer false 'a directory that only ends in apps needs no run' docs/apps/a.org
+
+# A name is read as it is written.
+answer true 'a name that ends in a blank is not a document' 'AGENTS.md '
+got=$(printf 'AGENTS.md\nMakefile' | sh "$root/scripts/ci-paths.sh" 2>/dev/null)
+if [ "$got" = true ]; then
+  pass=$((pass + 1)); printf 'ok   a last line without a newline is read\n'
+else
+  fail=$((fail + 1)); printf 'FAIL a last line without a newline is read: expected true, got %s\n' "$got" >&2
+fi
+
 # When it cannot tell, it asks for the run.
 got=$(sh "$root/scripts/ci-paths.sh" </dev/null 2>/dev/null)
 if [ "$got" = true ]; then
@@ -70,7 +89,14 @@ expected="      - '**'
       - '.plans/decisions/0007-*.org'
       - '.plans/decisions/0018-*.org'
       - '.plans/state-machine-verification.org'
-      - '.plans/verification/**'"
+      - '.plans/verification/**'
+      - 'README.org'
+      - 'apps/**/*.org'
+      - 'apps/**/*.md'
+      - 'libraries/**/*.org'
+      - 'libraries/**/*.md'
+      - 'scripts/**/*.org'
+      - 'scripts/**/*.md'"
 listed=$(awk '/^  push:/ {p=1; next} p && /^    paths:/ {q=1; next} q && /^      - / {print; next} q {exit}' \
   "$root/.github/workflows/ci.yml")
 if [ "$listed" = "$expected" ]; then

@@ -219,19 +219,23 @@ fi
 
 # The build refuses test code in what it is about to save (ADR 0002,
 # "Dependency-boundary checks": no Parachute in a profile's closure), and
-# a refused build leaves no executable behind.
+# a refused build leaves no executable behind. It runs in a copy of the tree,
+# as the executable was built (scripts/process-build.sh), whose cache holds the
+# libraries compiled.
 if [ -n "${SEALED:-}" ]; then
-  before=$(cksum <"$exe_in_tree")
-  if (cd "$root" && "$SEALED" --production --non-interactive \
-        --eval '(asdf:load-system "parachute")' \
-        --load scripts/build.lisp --end-toplevel-options spine) >"$tmp/out" 2>"$tmp/err" </dev/null; then
+  if (cd "$root" && sh scripts/process-build.sh --run sh -c '
+        "$0" --production --non-interactive --eval "(asdf:load-system \"parachute\")" \
+          --load scripts/build.lisp --end-toplevel-options spine
+        status=$?
+        [ ! -e build/konbini-spine ] || echo "made an executable"
+        exit $status' "$SEALED") >"$tmp/out" 2>"$tmp/err" </dev/null; then
     bad 'a build with Parachute loaded succeeded'
   elif ! grep -q 'holds test code: parachute' "$tmp/err"; then
     bad 'a build with Parachute loaded did not say why it stopped'; tail -5 "$tmp/err" >&2
-  elif [ "$(cksum <"$exe_in_tree")" != "$before" ]; then
-    bad 'a refused build changed the executable'
+  elif grep -qx 'made an executable' "$tmp/out"; then
+    bad 'a refused build made an executable'
   else
-    ok 'a build with Parachute loaded is refused and changes nothing'
+    ok 'a build with Parachute loaded is refused and makes no executable'
   fi
 fi
 

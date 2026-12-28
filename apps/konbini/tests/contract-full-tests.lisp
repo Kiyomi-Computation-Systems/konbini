@@ -7,8 +7,9 @@
 ;;;; Arranged observations, which no client can cause at will: ten 500s (the three
 ;;;; operational operations and seven of the fakes'), made by the listener's
 ;;;; status (+CT-SERVER-STATUS-HEADER+); and, by taking the one connection of
-;;;; fake-koseki's pool, the readiness 503 and the 500 of accounts.getStatus,
-;;;; which its handler really signals.
+;;;; fake-koseki's pool and then closing the pool, the readiness 503 and the 503
+;;;; and 500 of accounts.getStatus, which its handler really signals
+;;;; (CTF-NOT-READY!). The 503 of a busy database is not arranged (CTF-BUSY!).
 
 (in-package #:konbini.app.tests)
 
@@ -69,7 +70,7 @@ transport's and the gate's."
                          :headers (cons (cons "Accept" "text/html") headers) :body body)
               (ct-check! recorder port method target 413 id
                          :headers (append headers (list (cons "Content-Length" "99999999"))))
-              ;; getStatus's own 500 is made by CTF-NOT-READY!
+              ;; getStatus's own 500 is made by CTF-NOT-READY!, by a closed pool
               (unless (string= id "accounts.getStatus")
                 ;; arranged: no client can cause it at will, for each of the
                 ;; other seven operations of the fakes
@@ -222,16 +223,48 @@ is filled by a creation whose body is yet to come."
     (true limited "no 429 in 80 requests of a limit of 60")))
 
 (defun ctf-not-ready! (recorder application port)
-  "The 503 of readiness, and the 500 of getStatus, which waits for a connection
-and gets none, while the one connection of the required service's pool is taken.
-Arranged: the test takes the connection from the service's own pool, an internal
-slot, since no request of the fakes holds one."
-  (konbini.lib.sqlite:with-pooled-connection
-      (connection (konbini.service.fake-koseki::%pool
-                   (spine-service application "fake-koseki")))
-    (declare (ignore connection))
-    (ct-check! recorder port :get "/health/ready" 503 "operational.ready")
+  "The 503 of readiness and of getStatus, which waits for a connection and gets
+none, while the one connection of the required service's pool is taken; then the
+500 of getStatus, whose pool is closed. Both are arranged: no request of the
+fakes holds a connection or closes a pool, so the test does both to the
+service's own pool, an internal slot. The handler really signals each
+condition."
+  (let ((pool (konbini.service.fake-koseki::%pool
+               (spine-service application "fake-koseki"))))
+    (konbini.lib.sqlite:with-pooled-connection (connection pool)
+      (declare (ignore connection))
+      (ct-check! recorder port :get "/health/ready" 503 "operational.ready")
+      (ct-check! recorder port :get "/api/v1/accounts/status" 503 "accounts.getStatus"))
+    (konbini.lib.sqlite:close-pool! pool)
     (ct-check! recorder port :get "/api/v1/accounts/status" 500 "accounts.getStatus")))
+
+(defun ctf-degraded! (recorder application port)
+  "The 200 of readiness that says degraded, held to the document: the required
+service's pool has lost a connection, which the test breaks."
+  (rd-lose-connection! (konbini.service.fake-koseki::%pool
+                        (spine-service application "fake-koseki")))
+  (multiple-value-bind (status operation findings headers octets)
+      (ct-send! recorder port :get "/health/ready")
+    (declare (ignore headers))
+    (is eql 200 status)
+    (is equal "operational.ready" operation)
+    (is equal '() (ct-findings-text findings))
+    (is eq :true (oa-at (konbini.lib.json:parse-json octets) "degraded"))))
+
+(defun ctf-busy! (recorder application port path)
+  "The 503 of the two writes of fake-akaibu from a busy database, PATH, which a
+second connection holds; not arranged: each handler's own write waits the busy
+timeout out. The test lowers that timeout (BZ-SHORTEN!)."
+  (multiple-value-bind (item tag) (ctf-create! recorder port "before")
+    (bz-shorten! application)
+    (bz-call-holding-write!
+     path
+     (lambda ()
+       (ct-check! recorder port :post "/api/v1/archives/items" 503 "archives.createItem"
+                  :headers (ct-post-headers) :body "{\"title\":\"a\"}")
+       (ct-check! recorder port :put item 503 "archives.replaceItem"
+                  :headers (ct-post-headers (cons "If-Match" tag))
+                  :body "{\"title\":\"b\"}")))))
 
 (defun ctf-migrate! (directory name registry)
   "Bring a database NAME.db of DIRECTORY up to REGISTRY's history; its path."
@@ -241,10 +274,10 @@ slot, since no request of the fakes holds one."
      registry (constantly "2026-01-01T00:00:00Z") "test")
     path))
 
-(defun ctf-call-with-application (directory pairs function)
+(defun ctf-call-with-application (directory pairs function &key on-event)
   "Call FUNCTION with a started full application whose two databases are new
 files under DIRECTORY, migrated, with a real listener and its port, the
-configuration PAIRS set besides."
+configuration PAIRS set besides. ON-EVENT is the application's event function."
   (let ((koseki (ctf-migrate! directory "koseki"
                                   (konbini.service.fake-koseki:fake-koseki-registry)))
         (akaibu (ctf-migrate! directory "akaibu"
@@ -261,7 +294,7 @@ configuration PAIRS set besides."
                               (st-allowing-insecure pairs)))))
          (assemble-profile-configuration (konbini.app.full:make-full-profile)
                                          :reader (lambda () variables))))
-     function)))
+     function :on-event on-event)))
 
 (defun ctf-directory (directory name)
   "A new directory NAME under DIRECTORY, as a namestring ending in a slash."
@@ -285,14 +318,18 @@ configuration PAIRS set besides."
           (ctf-archives! recorder port)
           (ctf-routing! recorder port)
           (ctf-gate! recorder application port)
-          (ctf-rate-limit! recorder port)))
+          (ctf-rate-limit! recorder port)
+          (ctf-degraded! recorder application port)))
        (ctf-call-with-application
         (ctf-directory directory "pool")
         '(("fake-koseki.database.pool-size" . "1")
           ("fake-koseki.database.checkout-timeout-ms" . "200")
-          ("fake-koseki.database.readiness-timeout-ms" . "200"))
+          ("fake-koseki.database.readiness-timeout-ms" . "200")
+          ("fake-akaibu.database.pool-size" . "1"))
         (lambda (application port)
-          (ctf-not-ready! recorder application port)))
+          (ctf-not-ready! recorder application port)
+          (ctf-busy! recorder application port
+                     (concatenate 'string directory "pool/akaibu.db"))))
        (ctf-call-with-application
         (ctf-directory directory "plain")
         '(("application.transport.allow-insecure" . "false"))

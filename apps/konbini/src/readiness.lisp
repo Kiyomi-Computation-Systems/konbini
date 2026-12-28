@@ -45,11 +45,13 @@ set), so each service receives what is left of the budget. The answer is
 Otherwise the application's state is read once more, and the answer is
 :NOT-READY when it is no longer :RUNNING: an answer begun before a shutdown
 never says ready after it. Else it is :DEGRADED when at least one service's
-HEALTH is DEGRADED?, and :READY when none is. A disabled service is not in the registry and is
+HEALTH is DEGRADED?, and :READY when none is. With :DEGRADED there is a second
+value, for the log: a list of (NAME . REASONS), one for each service that is
+degraded, in the order they were asked. A disabled service is not in the registry and is
 never asked. With no service at all a running application is :READY.
 
-Nothing of a service's answer but those two flags leaves this function: no
-name, reason or state."
+The first value is all that GET /health/ready tells a client: no name, reason
+or state."
   (check-type application application-runtime)
   (if (not (eq :running (application-state application)))
       :not-ready
@@ -57,12 +59,12 @@ name, reason or state."
              (deadline-ms (+ (funcall clock) (%readiness-budget-ms application)))
              (context (konbini.lib.lifecycle:make-operation-context
                        :deadline-ms deadline-ms :clock clock)))
-        (nlet ask ((entries (application-services application)) (degraded? nil))
+        (nlet ask ((entries (application-services application)) (degraded '()))
           (cond ((endp entries)
                  ;; The services took time to answer: a shutdown that began
                  ;; meanwhile decides.
                  (cond ((not (eq :running (application-state application))) :not-ready)
-                       (degraded? :degraded)
+                       (degraded (values :degraded (reverse degraded)))
                        (t :ready)))
                 ((>= (funcall clock) deadline-ms) :not-ready)
                 ((not (eq :running (%service-state (first entries)))) :not-ready)
@@ -70,7 +72,12 @@ name, reason or state."
                  (let ((answer (%ask-health (first entries) context)))
                    (cond ((or (null answer) (not (first answer))) :not-ready)
                          ((>= (funcall clock) deadline-ms) :not-ready)
-                         (t (ask (rest entries) (or degraded? (second answer))))))))))))
+                         (t (ask (rest entries)
+                                 (if (second answer)
+                                     (cons (cons (service-runtime-name (first entries))
+                                                 (third answer))
+                                           degraded)
+                                     degraded)))))))))))
 
 (defun application-health-report (application)
   "The internal health report of APPLICATION: a fresh list with one property

@@ -456,3 +456,31 @@
           (true (typep condition 'database-pool-exhausted))
           (true (>= ms 950) "waited ~D ms" ms)
           (true (< ms 1800) "waited ~D ms: the timeout was applied twice" ms))))))
+
+;;; Losses
+
+(define-test a-pool-counts-the-connections-it-has-lost
+  (with-temporary-directory (directory)
+    (with-pool (pool (pool-database directory) 3 1000)
+      (is = 0 (pool-lost-count pool))
+      (with-pooled-connection (connection pool)
+        (declare (ignore connection))
+        (is = 0 (pool-lost-count pool) "a leased connection is no loss"))
+      (with-pooled-connection (connection pool)
+        (raw-execute connection "BEGIN IMMEDIATE"))
+      (is = 0 (pool-lost-count pool) "one rolled back goes back")
+      (with-pooled-connection (connection pool)
+        (close-connection! connection))
+      (is = 1 (pool-lost-count pool))
+      (is = 2 (pool-idle-count pool))
+      (with-pooled-connection (connection pool)
+        (close-connection! connection))
+      (is = 2 (pool-lost-count pool)))))
+
+(define-test a-connection-returned-to-a-closed-pool-is-no-loss
+  (with-temporary-directory (directory)
+    (let ((pool (make-pool! (pool-database directory) 2 1000)))
+      (with-pooled-connection (connection pool)
+        (declare (ignore connection))
+        (close-pool! pool))
+      (is = 0 (pool-lost-count pool)))))

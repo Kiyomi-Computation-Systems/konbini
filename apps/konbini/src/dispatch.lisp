@@ -81,8 +81,9 @@ In order:
   - :HEALTH: LIVE-RESPONSE, always, in every state. It takes no lock of the
     application, asks no service and does not touch the gate, so it is answered
     while every admitted request is blocked.
-  - :READY: READINESS-RESPONSE of APPLICATION-READINESS. It does not touch the
-    gate and is never counted.
+  - :READY: READINESS-RESPONSE of APPLICATION-READINESS, and when the degraded
+    services have changed, the events of %REPORT-READINESS!. It does not
+    touch the gate and is never counted.
   - :OPENAPI: the document composed at startup step 2 (OPENAPI-RESPONSE), in
     every state from then on, draining and stopped included; before that the
     Problem service_unavailable with Retry-After 1. It does not touch the gate
@@ -126,8 +127,10 @@ In order:
       cannot be read is malformed_request. A code the catalog lacks gives the
       Problem internal_error and the event.
     - A handler or a stage function that signals an ERROR gives the generic
-      500 Problem and the event. Nothing but ERROR is handled: a storage
-      condition in a handler is not caught here (ADR 0015, \"Failing
+      500 Problem and the event, except a DATABASE-BUSY or a
+      DATABASE-POOL-EXHAUSTED, which gives the Problem service_unavailable without
+      Retry-After and the event \"request_busy\" (see %FAILED-REQUEST!). Nothing but
+      ERROR is handled: a storage condition in a handler is not caught here (ADR 0015, \"Failing
       safely\"), and no response or event follows.
 
     The request is released when the stages end or are unwound.
@@ -197,13 +200,25 @@ before that the application's own."
 (defun %failed-request! (application owner request-id &optional condition)
   "Report the event \"request_failed\" for OWNER, a service's name or
 \"application\", and answer the generic 500 Problem, which says nothing of
-CONDITION; the event holds its type."
-  (apply #'%emit! application :error "request_failed" "service" owner "request_id" request-id
-         (and condition (list "condition" (%condition-type condition))))
-  (let ((catalog (%catalog-of application)))
-    (problem-response (if condition
-                          (unexpected-condition-problem catalog condition request-id)
-                          (make-problem catalog "internal_error" request-id)))))
+CONDITION; the event holds its type.
+
+A CONDITION that is a DATABASE-BUSY or a DATABASE-POOL-EXHAUSTED is not a
+failure of the request but a passing state of the database: a statement waited
+out SQLite's busy timeout (Phase 2 decision 37), or no connection came free
+within the checkout timeout (ADR 0016, ADR 0017). It is answered by the Problem
+service_unavailable, without Retry-After since there is no estimate, and
+reported by the event \"request_busy\" at :WARN, whose condition field says
+which. A closed pool is a failure. This is the one place for every service."
+  (let ((busy? (typep condition '(or konbini.lib.sqlite:database-busy
+                                  konbini.lib.sqlite:database-pool-exhausted))))
+    (apply #'%emit! application (if busy? :warn :error) (if busy? "request_busy" "request_failed")
+           "service" owner "request_id" request-id
+           (and condition (list "condition" (%condition-type condition))))
+    (cond (busy? (%problem-answer application request-id "service_unavailable"))
+          (condition (problem-response (unexpected-condition-problem
+                                        (%catalog-of application) condition request-id)))
+          (t (problem-response (make-problem (%catalog-of application)
+                                             "internal_error" request-id))))))
 
 (defun %answer! (application request-id method target headers peer-address server-status
                  read-chunk)
@@ -219,8 +234,7 @@ identifier and the service's name when a route was found. See HANDLE-REQUEST!."
               (%problem-answer application request-id "malformed_request")
               (ecase (classify-request method path)
                 (:health (%bodyless method (live-response)))
-                (:ready (%bodyless method (readiness-response
-                                           (application-readiness application))))
+                (:ready (%bodyless method (%answer-readiness application)))
                 (:openapi (%bodyless method (%answer-openapi application request-id headers)))
                 (:method-not-allowed
                  (%problem-answer application request-id "method_not_allowed"
@@ -241,6 +255,50 @@ the same status and headers, and for :HEAD no body."
         (declare (ignore body))
         (list status headers ""))
       response))
+
+(defun %reasons-text (reasons)
+  "REASONS, the reasons of one degraded service, as the text of an event: their
+names in one order, so that two sets of the same reasons are one text."
+  (format nil "~{~A~^,~}"
+          (sort (mapcar (lambda (reason) (string-downcase (symbol-name reason))) reasons)
+                #'string<)))
+
+(defun %report-readiness! (application asked degraded)
+  "Report what has changed in the degraded services of APPLICATION, given the
+answer DEGRADED of the probe numbered ASKED: an event \"readiness_degraded\" for
+each service whose reasons are new or different, \"readiness_recovered\" for
+each that has none left. An answer asked before the last one reported is
+dropped: it is older news. The events are written under the report mutex, so
+they are in the order of the changes; the record mutex is not held."
+  (sb-thread:with-mutex ((application-runtime-readiness-mutex application))
+    (when (> asked (application-runtime-readiness-reported application))
+      (let ((before (application-runtime-readiness-reasons application))
+            (now (mapcar (lambda (entry) (cons (car entry) (%reasons-text (cdr entry))))
+                         degraded)))
+        (dolist (entry (application-services application))
+          (let* ((name (service-runtime-name entry))
+                 (old (cdr (assoc name before :test #'string=)))
+                 (new (cdr (assoc name now :test #'string=))))
+            (cond ((and new (not (equal new old)))
+                   (%emit! application :warn "readiness_degraded"
+                           "service" name "reasons" new))
+                  ((and old (not new))
+                   (%emit! application :info "readiness_recovered"
+                           "service" name)))))
+        ;; after the events: what is kept is what has been reported
+        (setf (application-runtime-readiness-reported application) asked
+              (application-runtime-readiness-reasons application) now)))))
+
+(defun %answer-readiness (application)
+  "The :READY case of HANDLE-REQUEST!. The client is told no service name and no
+reason: those go to the events, on a change only (%REPORT-READINESS!). An
+answer that is not ready ends at the first service that is not, so it says
+nothing about the others and reports no change."
+  (let ((asked (1+ (sb-ext:atomic-incf (application-runtime-readiness-asked application)))))
+    (multiple-value-bind (readiness degraded) (application-readiness application)
+      (unless (eq readiness :not-ready)
+        (%report-readiness! application asked degraded))
+      (readiness-response readiness))))
 
 (defun %answer-openapi (application request-id headers)
   "The :OPENAPI case of HANDLE-REQUEST!: the retained document

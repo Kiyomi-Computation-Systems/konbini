@@ -42,7 +42,7 @@ an object or a condition of the cl-sqlite binding.")
    #:with-read-transaction #:with-write-transaction
    ;; pool
    #:pool #:make-pool! #:close-pool! #:pool-closed? #:pool-size #:pool-idle-count
-   #:pool-waiter-count #:call-with-pooled-connection #:with-pooled-connection
+   #:pool-waiter-count #:pool-lost-count #:call-with-pooled-connection #:with-pooled-connection
    ;; readiness
    #:readiness-probe #:open-readiness-probe! #:close-readiness-probe!
    #:check-database-readiness

@@ -5,7 +5,8 @@
 #
 # Reads one changed path a line and prints `true` or `false`. A change to
 # documents or to a spike's recorded output alone needs no run, except the
-# documents that `make check` reads. This is the rule the workflow's own
+# documents that `make check` reads: some of the plans, README.org, and any
+# document under apps/, libraries/ or scripts/. This is the rule the workflow's own
 # filter applies to a push to main (.github/workflows/ci.yml);
 # scripts/tests/ci-paths-test.sh holds the two together.
 #
@@ -16,6 +17,8 @@ set -u
 needs_run() {
   case $1 in
     '') return 0 ;;
+    README.org) return 0 ;;
+    apps/*.org|apps/*.md|libraries/*.org|libraries/*.md|scripts/*.org|scripts/*.md) return 0 ;;
     .plans/verification/*|.plans/state-machine-verification.org) return 0 ;;
     .plans/characterization/*-state-model.org)
       case ${1#.plans/characterization/} in */*) ;; *) return 0 ;; esac ;;

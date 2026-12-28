@@ -2,7 +2,8 @@
 # The runtime safety of the built executable (Phase 1 plan, WP11a: ADR 0015,
 # "Heap size", "Garbage collection", "Failing safely" and "Randomness and
 # encoding", AC 7, 8, 13 (the request identifiers), 14 and 15; ADR 0007
-# AC 16, generation half, and AC 24).
+# AC 16, generation half, and AC 24; Phase 2 plan, WP21b: ADR 0007's startup
+# deadline, stalls and degraded readiness, CD-24).
 # `make check-runtime` runs this, inside the container, after it built the
 # executable.
 #
@@ -436,6 +437,276 @@ wait_exit "$pid" 30
 show a
 check "chunked: the process exits 0" [ "$status" = 0 ]
 check "chunked: nothing on standard error" no test -s "$dir/a.err"
+
+# What the cases below share. now_ms: the wall clock in milliseconds, the clock
+# of the events' "time". event_ms NAME EVENT N: the time of the Nth line of
+# EVENT in NAME's output. body_is TEXT: a line of the last reply is TEXT.
+now_ms()   { echo $(($(date +%s%N) / 1000000)); }
+event_ms() {
+  time=$(grep "\"event\":\"$2\"" "$dir/$1.out" | sed -n "$3p" | sed 's/^{"time":"\([^"]*\)".*/\1/')
+  [ -n "$time" ] && echo $(($(date -d "$time" +%s%N) / 1000000))
+}
+events()   { grep -c "\"event\":\"$2\"" "$dir/$1.out"; }
+body_is()  { grep -qxF "$1" "$dir/reply"; }
+ready_body='{"status":"ready"}'
+degraded_body='{"status":"ready","degraded":true}'
+# The waits below are long beside what a healthy machine needs, so that a
+# loaded one does not fail them; each ends as soon as what it awaits is there.
+# wait_body TEXT LIMIT: true when /health/ready answers 200 with the body TEXT
+# within LIMIT seconds.
+wait_body() {
+  body_deadline=$(($(date +%s) + $2))
+  while kill -0 "$pid" 2>/dev/null; do
+    get /health/ready 5
+    [ "$code" = 200 ] && body_is "$1" && return 0
+    [ "$(date +%s)" -gt "$body_deadline" ] && break
+    sleep 0.1
+  done
+  return 1
+}
+
+### 16. The startup deadline (ADR 0007, APP-06 and "Startup and partial-failure
+### ordering"; AC 21's deadline half; CD-24). The store's start holds for longer
+### than application.startup.deadline-ms, which it observes.
+new_case
+began=$(now_ms)
+# 6 s: the start must reach the store's start, which holds, before the deadline.
+serve a KONBINI_APPLICATION_STARTUP_DEADLINE_MS=6000 \
+  KONBINI_SPINE_STORE_TEST_HOLD_START_MS=60000
+# Every 50 ms until the process ends: does it hold a listening socket?
+listened=no
+tries=0
+while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 600 ]; do
+  listens "$pid" "$port" && listened=yes
+  sleep 0.05; tries=$((tries + 1))
+done
+wait_exit "$pid" 10
+elapsed=$(($(now_ms) - began))
+show a
+check "startup deadline: the process ends by itself" [ "$status" != running ]
+check "startup deadline: the exit status is 1" [ "$status" = 1 ]
+check "startup deadline: not before the deadline ($elapsed ms)" [ "$elapsed" -ge 6000 ]
+# A start that does not heed the deadline ends when the 60 s hold does.
+check "startup deadline: long before the hold ends ($elapsed ms)" [ "$elapsed" -lt 30000 ]
+check "startup deadline: no listener at any moment" [ "$listened" = no ]
+check "startup deadline: it never ran" no grep -q '"event":"application_running"' "$dir/a.out"
+check "startup deadline: the service and the application say so" last_has "$dir/a.out" \
+  '"failures":"spine-store:deadline_exceeded,application:startup_deadline_exceeded"'
+check "startup deadline: what was opened is released" last_has "$dir/a.out" '"complete":true.*"unreleased":""'
+check "startup deadline: only events on standard output" only_json "$dir/a.out"
+check "startup deadline: nothing on standard error" no test -s "$dir/a.err"
+serve b
+check "startup deadline: a second start on the same database is ready" wait_code /health/ready 200 30
+kill -TERM "$pid"
+wait_exit "$pid" 30
+show b
+check "startup deadline: the second start exits 0" [ "$status" = 0 ]
+
+# A start that ends inside the deadline serves, and the deadline no longer
+# applies once it runs. The case takes 16 s: it must see the deadline pass, and
+# a loaded machine needs most of those 15 s to start.
+new_case
+began=$(now_ms)
+serve a KONBINI_APPLICATION_STARTUP_DEADLINE_MS=15000 \
+  KONBINI_SPINE_STORE_TEST_HOLD_START_MS=3500
+check "inside the deadline: ready" wait_code /health/ready 200 30
+check "inside the deadline: it says it runs" wait_event a application_running 30
+while [ $(($(now_ms) - began)) -lt 16000 ]; do sleep 0.1; done
+get /health/ready 5
+check "inside the deadline: still ready after the deadline has passed" [ "$code" = 200 ]
+kill -TERM "$pid"
+wait_exit "$pid" 30
+show a
+check "inside the deadline: the exit status is 0" [ "$status" = 0 ]
+
+### 17. A critical worker that stalls and heeds its cancellation (ADR 0007,
+### "Workers and supervision"; CD-24): unready, restarted under the budget, and
+### the budget spent ends the process (APP-10). The store's stall threshold is
+### 2 s; the window must exceed restart-max (2) times 2 + 1 + 60. Two restarts,
+### so that the second backoff, 2 to 4 s, is long enough to be seen unready by
+### a loaded machine.
+new_case
+serve a KONBINI_SPINE_STORE_TEST_WORKER_FAULT=stall \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false \
+  KONBINI_APPLICATION_WORKER_RESTART_MAX=2 KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS=130 \
+  KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS=1000
+check "stall: ready" wait_code /health/ready 200 30
+check "stall: it says it runs" wait_event a application_running 30
+armed=$(now_ms)
+get /api/v1/spine-store/arm-worker-fault 10
+check "stall: the fault is armed" [ "$code" = 200 ]
+# 2 s to the stall, then the backoff: the answer is 503 for that long.
+check "stall: unready while the worker is stalled" wait_code /health/ready 503 30
+check "stall: the body names nothing" body_is '{"status":"not_ready"}'
+check "stall: the application has not begun to shut down" no grep -q '"event":"shutdown_started"' "$dir/a.out"
+# Three stalls of 2 s and backoffs of 1 to 2 and 2 to 4 s: about 10 s.
+wait_exit "$pid" 60
+show a
+check "stall: the process ends by itself" [ "$status" != running ]
+check "stall: the exit status is 1" [ "$status" = 1 ]
+check "stall: three failures, one for each generation" [ "$(events a worker_failure)" = 3 ]
+check "stall: then one terminal condition" [ "$(events a worker_terminal)" = 1 ]
+first=$(event_ms a worker_failure 1)
+second=$(event_ms a worker_failure 2)
+check "stall: not found before the threshold ($((${first:-0} - armed)) ms)" \
+  [ $((${first:-0} - armed)) -ge 2000 ]
+third=$(event_ms a worker_failure 3)
+# From one stall found to the next: the backoff, at least 1 s and then 2 s, the
+# start, and 2 s without a heartbeat. Load only adds to it; the 100 ms are for
+# the two clocks (the events' wall clock, the supervisor's monotonic one).
+check "stall: the next generation started after the backoff and stalled ($((${second:-0} - ${first:-0})) ms)" \
+  [ $((${second:-0} - ${first:-0})) -ge 2900 ]
+check "stall: the backoff grew ($((${third:-0} - ${second:-0})) ms)" \
+  [ $((${third:-0} - ${second:-0})) -ge 3900 ]
+check "stall: the shutdown's cause is the worker's terminal condition" \
+  grep -q '"event":"shutdown_started","cause":"worker_terminal"' "$dir/a.out"
+check "stall: the report names the failure" \
+  last_has "$dir/a.out" '"failures":"spine-store:worker_restart_budget_exhausted"'
+check "stall: the shutdown is complete" last_has "$dir/a.out" '"complete":true'
+check "stall: only events on standard output" only_json "$dir/a.out"
+
+### 18. A critical worker that stalls and ignores its cancellation: no
+### replacement, and once application.worker.cancel-wait-ms has passed the
+### same end. Its thread never ends, so the stop runs to the grace period.
+new_case
+serve a KONBINI_SPINE_STORE_TEST_WORKER_FAULT=stall-ignoring-cancel \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false \
+  KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS=10000 \
+  KONBINI_APPLICATION_SHUTDOWN_GRACE_MS=2000 \
+  KONBINI_APPLICATION_SHUTDOWN_REQUEST_DRAIN_MS=500
+check "stuck: ready" wait_code /health/ready 200 30
+check "stuck: it says it runs" wait_event a application_running 30
+get /api/v1/spine-store/arm-worker-fault 10
+check "stuck: the fault is armed" [ "$code" = 200 ]
+check "stuck: unready while the cancellation is awaited" wait_code /health/ready 503 30
+check "stuck: no shutdown during the cancel wait" no grep -q '"event":"shutdown_started"' "$dir/a.out"
+# 2 s to the stall, 10 s of cancel wait, which leaves a loaded machine the
+# time to be answered before the shutdown, and 2 s of grace.
+wait_exit "$pid" 60
+show a
+check "stuck: the process ends by itself" [ "$status" != running ]
+check "stuck: the exit status is 1" [ "$status" = 1 ]
+check "stuck: one failure and no second generation's" [ "$(events a worker_failure)" = 1 ]
+check "stuck: one terminal condition" [ "$(events a worker_terminal)" = 1 ]
+found=$(event_ms a worker_failure 1)
+given_up=$(event_ms a worker_terminal 1)
+check "stuck: not given up before the cancel wait ($((${given_up:-0} - ${found:-0})) ms)" \
+  [ $((${given_up:-0} - ${found:-0})) -ge 9900 ]
+ended=$(event_ms a application_stopped 1)
+# The default grace period is 30 s; the one given here is 2 s.
+check "stuck: ended at the grace period given ($((${ended:-0} - ${given_up:-0})) ms)" \
+  [ $((${ended:-0} - ${given_up:-0})) -lt 25000 ]
+check "stuck: the report is incomplete" last_has "$dir/a.out" '"complete":false'
+check "stuck: it lists the worker as not released" last_has "$dir/a.out" '"unreleased":"spine-store:[^"]*worker'
+check "stuck: it names the budget" last_has "$dir/a.out" 'spine-store:worker_restart_budget_exhausted'
+check "stuck: it names the grace period" last_has "$dir/a.out" 'application:shutdown_deadline_exceeded'
+check "stuck: only events on standard output" only_json "$dir/a.out"
+
+### 19. A noncritical worker that fails: ready and degraded, and ready again
+### when its replacement runs (ADR 0007, "Liveness, readiness, and
+### degradation"; CD-24). Three faulty generations: 7 to 14 s of backoff, so that
+### a loaded machine is answered within it.
+new_case
+serve a KONBINI_SPINE_STORE_TEST_WORKER_CRITICAL=false \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT=error-after-report \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_GENERATIONS=3 \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false
+check "degraded: ready" wait_code /health/ready 200 30
+check "degraded: plain ready first" body_is "$ready_body"
+get /api/v1/spine-store/arm-worker-fault 10
+check "degraded: the fault is armed" [ "$code" = 200 ]
+check "degraded: /health/ready is 200, ready and degraded" wait_body "$degraded_body" 30
+check "degraded: the event names the service and the worker" grep -q \
+  '"level":"warn","event":"worker_failure","service":"spine-store","worker":"note-keeper","critical":false' \
+  "$dir/a.out"
+# Three backoffs, 14 s at most.
+check "degraded: plain ready again" wait_body "$ready_body" 45
+check "degraded: three generations failed" [ "$(events a worker_failure)" = 3 ]
+check "degraded: no terminal condition and no shutdown" \
+  no grep -q '"event":"worker_terminal"\|"event":"shutdown_started"' "$dir/a.out"
+kill -TERM "$pid"
+wait_exit "$pid" 30
+show a
+check "degraded: the exit status is 0" [ "$status" = 0 ]
+
+# A noncritical worker given up: the service stays degraded and nothing exits.
+new_case
+serve a KONBINI_SPINE_STORE_TEST_WORKER_CRITICAL=false \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT=stall-ignoring-cancel \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false \
+  KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS=1000
+check "noncritical given up: ready" wait_code /health/ready 200 30
+get /api/v1/spine-store/arm-worker-fault 10
+# 2 s to the stall and 1 s of cancel wait.
+check "noncritical given up: the terminal condition is logged" wait_event a worker_terminal 30
+get /health/ready 5
+check "noncritical given up: still 200, ready and degraded" [ "$code" = 200 ]
+check "noncritical given up: the body says degraded" body_is "$degraded_body"
+check "noncritical given up: no shutdown" no grep -q '"event":"shutdown_started"' "$dir/a.out"
+# Its thread never ends: a stop would only wait out the grace period.
+kill -9 "$pid"
+wait_exit "$pid" 10
+
+### 20. A noncritical worker that exhausts its restart budget: the service stays
+### degraded and nothing exits (ADR 0007, "Workers and supervision").
+new_case
+serve a KONBINI_SPINE_STORE_TEST_WORKER_CRITICAL=false \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT=error-after-report \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false \
+  KONBINI_APPLICATION_WORKER_RESTART_MAX=1 KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS=70 \
+  KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS=1000
+check "noncritical budget: ready" wait_code /health/ready 200 30
+get /api/v1/spine-store/arm-worker-fault 10
+check "noncritical budget: the terminal condition is logged" wait_event a worker_terminal 30
+check "noncritical budget: it names the worker as noncritical" grep -q \
+  '"event":"worker_terminal","service":"spine-store","worker":"note-keeper","critical":false' "$dir/a.out"
+get /health/ready 5
+check "noncritical budget: still 200" [ "$code" = 200 ]
+check "noncritical budget: ready and degraded" body_is "$degraded_body"
+check "noncritical budget: no shutdown" no grep -q '"event":"shutdown_started"' "$dir/a.out"
+kill -TERM "$pid"
+wait_exit "$pid" 30
+show a
+check "noncritical budget: SIGTERM then gives 0" [ "$status" = 0 ]
+check "noncritical budget: the report is complete" last_has "$dir/a.out" '"complete":true'
+
+### 21. A terminal condition during the shutdown (APP-18): recorded, the
+### teardown goes on, and the exit status is nonzero. A held request keeps the
+### application draining its requests, its workers still supervised, while the
+### worker spends its budget: two restarts, 3 to 6 s of backoff.
+# connected: a connection to the case's port is established.
+connected() {
+  awk -v port=":$(printf '%04X' "$port")" \
+    '$4 == "01" && substr($2, length($2) - 4) == port { found = 1 } END { exit !found }' /proc/net/tcp
+}
+new_case
+serve a KONBINI_SPINE_STORE_TEST_WORKER_FAULT=error-after-report \
+  KONBINI_SPINE_STORE_TEST_WORKER_FAULT_ARMED=false \
+  KONBINI_APPLICATION_WORKER_RESTART_MAX=2 KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS=130 \
+  KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS=1000 KONBINI_SPINE_ECHO_TEST_HOLD_MS=10000
+check "during shutdown: ready" wait_code /health/ready 200 30
+get_to "$dir/held" /api/v1/spine-echo/hold 60
+tries=0
+while ! connected && [ "$tries" -lt 600 ]; do sleep 0.05; tries=$((tries + 1)); done
+# from connected to admitted
+sleep 1
+get_to "$dir/armed" /api/v1/spine-store/arm-worker-fault 30
+check "during shutdown: the fault is armed" wait_file "$dir/armed" 30
+kill -TERM "$pid"
+wait_exit "$pid" 60
+show a
+check "during shutdown: the held request is answered" \
+  eval 'wait_file "$dir/held" 10 && grep -q "^HTTP/1.1 200" "$dir/held"'
+check "during shutdown: the exit status is 1" [ "$status" = 1 ]
+check "during shutdown: the signal began it" \
+  grep -q '"event":"shutdown_started","cause":"stop_request"' "$dir/a.out"
+check "during shutdown: the terminal condition came after" \
+  [ "$(grep -n '"event":"shutdown_started"' "$dir/a.out" | head -1 | cut -d: -f1)" -lt \
+    "$(grep -n '"event":"worker_terminal"' "$dir/a.out" | head -1 | cut -d: -f1)" ]
+check "during shutdown: the report names the failure" \
+  last_has "$dir/a.out" '"failures":"spine-store:worker_restart_budget_exhausted"'
+check "during shutdown: the teardown went on to the end" \
+  last_has "$dir/a.out" '"complete":true.*"unreleased":""'
 
 printf 'runtime-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

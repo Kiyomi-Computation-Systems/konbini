@@ -46,9 +46,12 @@ is refused."
         (sb-bsd-sockets:socket-close socket)))))
 
 (defun hc-send (client text)
-  "Write TEXT (a string) to CLIENT as UTF-8. The test writes CR LF itself."
-  (check-type text string)
-  (let ((octets (sb-ext:string-to-octets text :external-format :utf-8)))
+  "Write TEXT to CLIENT: a string as UTF-8, or a vector of octets as they are.
+The test writes CR LF itself."
+  (check-type text (or string (vector (unsigned-byte 8))))
+  (let ((octets (if (stringp text)
+                    (sb-ext:string-to-octets text :external-format :utf-8)
+                    text)))
     (serapeum:nlet send ((start 0))
       (when (< start (length octets))
         (let ((sent (sb-bsd-sockets:socket-send (hc-client-socket client)

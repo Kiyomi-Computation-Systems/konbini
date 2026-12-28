@@ -373,6 +373,16 @@ log event. This test pins what a client gets today."
         (is equal (refused "400 Bad Request" "Non-ASCII character in request line")
             (answer (bd-lines (format nil "GET /~C HTTP/1.1" (code-char code)) "Host: h"))
             "character ~D" code))
+      ;; bytes as they are: one that is no UTF-8, and a query with a high byte
+      (dolist (target (list (list "/health" #xFF) (list "/api/v1/bd/ok?q=" #xC3 #xA9)))
+        (is equal (refused "400 Bad Request" "Non-ASCII character in request line")
+            (answer (concatenate '(vector (unsigned-byte 8))
+                                 (sb-ext:string-to-octets
+                                  (concatenate 'string "GET " (first target)))
+                                 (rest target)
+                                 (sb-ext:string-to-octets
+                                  (bd-lines " HTTP/1.1" "Host: h"))))
+            "~S" target))
       (dolist (line '("GET /a HTTP/9.9" "GET /a b HTTP/1.1"))
         (is equal (refused "505 Version not supported") (answer (bd-lines line "Host: h")) line)))
     (is = before (bd-completed world)))))
