@@ -6,6 +6,11 @@
 ;;;   scripts/sbcl-sealed.sh --non-interactive --load scripts/boundary-probe.lisp \
 ;;;     --end-toplevel-options SYSTEM MODE OUTPUT [DEFINITION-FILE...]
 ;;;
+;;; or, for a profile (see "The profile observation" below):
+;;;
+;;;     --end-toplevel-options SYSTEM profile OUTPUT PACKAGE FACTORY COUNT \
+;;;       PROVIDER... [DEFINITION-FILE...]
+;;;
 ;;; MODE is load or test. The probe loads each DEFINITION-FILE, for systems
 ;;; outside the source registry; then every dependency of SYSTEM; takes a
 ;;; snapshot; and then loads SYSTEM (MODE load) or loads it and runs its
@@ -244,6 +249,175 @@ before anything else this function does could open one."
       (prin1 plist stream)
       (terpri stream))))
 
+;;; The profile observation
+;;;
+;;; SYSTEM is a profile's system, PACKAGE and FACTORY its factory, and the
+;;; PROVIDERs the COUNT /http systems of its closure. The application is loaded
+;;; first, so that the router is there to be changed; then each provider, then
+;;; SYSTEM, each load compared with what the router read just before it. The
+;;; output is
+;;;
+;;;   (:manifest-packages (NAME ...) :router-changes ((SYSTEM PLACE) ...))
+;;;
+;;; "What a router reads" is every value, function and property list of a
+;;; symbol whose home is a project package that exists before the load, and the
+;;; methods of HUNCHENTOOT:ACCEPTOR-DISPATCH-REQUEST, the server's dispatch.
+;;;
+;;; Not compared, though the listener reaches it: a method a load adds to
+;;; another Hunchentoot generic function, HANDLE-REQUEST or PROCESS-REQUEST
+;;; for one. That is closed elsewhere: no service system may declare a
+;;; dependency on the server or a router (:SERVICE-DEPENDS-ON-SERVER), and the
+;;; independent load of each /http system fails when it uses a server it does
+;;; not declare. It stays open where konbini.lib.http, or another dependency,
+;;; already loads what the provider uses, and for code that finds a symbol of
+;;; the server at run time.
+;;;
+;;; Not seen either: any other third-party global, a package made by the load,
+;;; or a change one provider makes to another that loads after it.
+
+(defun fingerprint (value identities)
+  "VALUE as a fresh tree that is EQUAL to another such tree when the two
+values hold the same: conses, strings, vectors, hash tables, structures and
+instances by content, and functions, classes and whatever else is opaque by
+identity, numbered in IDENTITIES, an EQ table shared by the calls that are
+to be compared."
+  (let ((seen (make-hash-table :test 'eq)))
+    (labels ((identity-of (object)
+               (or (gethash object identities)
+                   (setf (gethash object identities) (hash-table-count identities))))
+             (walk (object)
+               (typecase object
+                 ((or number character symbol string pathname package) object)
+                 (t (let ((again (gethash object seen)))
+                      (if again
+                          (list :seen again)
+                          (progn
+                            (setf (gethash object seen) (hash-table-count seen))
+                            (content object)))))))
+             (content (object)
+               (typecase object
+                 ((or function class generic-function method)
+                  (list :identity (identity-of object)))
+                 (cons (conses object))
+                 (vector (cons :vector (map 'list #'walk object)))
+                 (hash-table
+                  (let ((entries '()))
+                    (maphash (lambda (key entry)
+                               (push (list (walk key) (walk entry)) entries))
+                             object)
+                    (cons :table (sort entries #'string< :key #'prin1-to-string))))
+                 ((or structure-object standard-object)
+                  (list* :instance (class-name (class-of object))
+                         (mapcar (lambda (slot)
+                                   (let ((name (sb-mop:slot-definition-name slot)))
+                                     (if (slot-boundp object name)
+                                         (list name (walk (slot-value object name)))
+                                         (list name))))
+                                 (sb-mop:class-slots (class-of object)))))
+                 (t (list :identity (identity-of object)))))
+             (conses (list)
+               (do ((tail (cdr list) (cdr tail))
+                    (heads (list (walk (car list))) (cons (walk (car tail)) heads)))
+                   ((or (atom tail) (gethash tail seen))
+                    (list :list (reverse heads) (walk tail)))
+                 (setf (gethash tail seen) (hash-table-count seen)))))
+      (walk value))))
+
+(defun dispatch-methods ()
+  "The methods of the server's dispatch function, or the empty list when the
+server is not loaded."
+  (let* ((package (find-package "HUNCHENTOOT"))
+         (name (and package (find-symbol "ACCEPTOR-DISPATCH-REQUEST" package))))
+    (if (and name (fboundp name))
+        (copy-list (sb-mop:generic-function-methods (fdefinition name)))
+        '())))
+
+(defun router-state (identities)
+  "What a router reads now, as a list of (PLACE FINGERPRINT): see the head of
+this section."
+  (cons
+   (list "HUNCHENTOOT:ACCEPTOR-DISPATCH-REQUEST methods"
+         (fingerprint (dispatch-methods) identities))
+   (append-map
+    (lambda (package)
+      (append-map
+       (lambda (symbol)
+         (if (eq (symbol-package symbol) package)
+             (flet ((place (kind value)
+                      (list (format nil "~A::~A ~A" (package-name package) (symbol-name symbol)
+                                    kind)
+                            (fingerprint value identities))))
+               (list (place "value" (if (boundp symbol) (list (symbol-value symbol)) '()))
+                     (place "function" (if (and (fboundp symbol)
+                                                (not (macro-function symbol))
+                                                (not (special-operator-p symbol)))
+                                           (fdefinition symbol)
+                                           nil))
+                     (place "plist" (symbol-plist symbol))))
+             '()))
+       (package-symbols package)))
+    (remove-if-not #'project-package? (list-all-packages)))))
+
+(defun changed-places (before after)
+  "The places of BEFORE, a ROUTER-STATE, whose fingerprint in AFTER differs."
+  (let ((now (make-hash-table :test 'equal)))
+    (dolist (entry after)
+      (setf (gethash (first entry) now) (second entry)))
+    (distinct-names
+     (mapcar #'first
+             (remove-if (lambda (entry)
+                          (equal (second entry) (gethash (first entry) now)))
+                        before)))))
+
+(defun load-watching-router! (system)
+  "Load SYSTEM, taking the systems loaded already as done, and answer the
+(SYSTEM PLACE) lists of what that changed of what a router reads."
+  (let* ((identities (make-hash-table :test 'eq))
+         (before (router-state identities)))
+    (asdf:load-system system :force-not (asdf:already-loaded-systems))
+    (mapcar (lambda (place) (list system place))
+            (changed-places before (router-state identities)))))
+
+(defun manifest-package (manifest)
+  "The name of the home package of the name of MANIFEST, a function, or the
+empty string when it has none."
+  (let ((name (nth-value 2 (function-lambda-expression manifest))))
+    (if (and (symbolp name) name (symbol-package name))
+        (package-name (symbol-package name))
+        "")))
+
+(defun manifest-packages (profile)
+  "The MANIFEST-PACKAGE of every capability of PROFILE, in profile order."
+  (append-map
+   (lambda (service)
+     (mapcar (lambda (capability)
+               (manifest-package
+                (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-MANIFEST" capability)))
+             (uiop:symbol-call "KONBINI.APP" "SERVICE-SPEC-CAPABILITIES" service)))
+   (uiop:symbol-call "KONBINI.APP" "PROFILE-SERVICES" profile)))
+
+(defun observe-profile! (system output package factory providers definition-files)
+  "Observe the profile of SYSTEM and write what was seen to OUTPUT. Return the
+exit status: 0, or 1 after printing the error, with nothing written."
+  (handler-case
+      (progn
+        (dolist (file definition-files)
+          (asdf:load-asd (uiop:parse-native-namestring file)))
+        (asdf:load-system "konbini.app")
+        ;; One after the other, in order: APPEND-MAP calls its function from
+        ;; the last element to the first.
+        (let* ((changes (reduce #'append
+                                (mapcar #'load-watching-router! (append providers (list system)))
+                                :from-end t :initial-value '()))
+               (profile (uiop:symbol-call package factory)))
+          (write-observation! (list :manifest-packages (manifest-packages profile)
+                                    :router-changes changes)
+                              output)
+          0))
+    (error (condition)
+      (format *error-output* "~&boundary-probe: profile ~A: ~A~%" system condition)
+      1)))
+
 ;;; The steps
 
 (defun prepare! (system definition-files)
@@ -306,6 +480,17 @@ the open descriptors cannot be listed."
           2))
       2))
 
+(defun probe-profile! (arguments)
+  "Run the profile observation that ARGUMENTS, the command line, asks for.
+Return the exit status, or NIL when it asks for none."
+  (if (and (>= (length arguments) 6) (string= (second arguments) "profile"))
+      (destructuring-bind (system mode output package factory count &rest more) arguments
+        (declare (ignore mode))
+        (let ((providers (parse-integer count)))
+          (observe-profile! system (uiop:parse-native-namestring output) package factory
+                            (subseq more 0 providers) (nthcdr providers more))))
+      nil))
+
 (defun probe! (arguments)
   "Run the probe that ARGUMENTS, the command line, asks for. Return the exit
 status."
@@ -316,10 +501,13 @@ status."
                   (uiop:parse-native-namestring output) definition-files))
       (progn
         (format *error-output*
-                "~&usage: boundary-probe SYSTEM (load|test) OUTPUT [DEFINITION-FILE...]~%")
+                "~&usage: boundary-probe SYSTEM (load|test) OUTPUT [DEFINITION-FILE...]~@
+                   ~7@Tboundary-probe SYSTEM profile OUTPUT PACKAGE FACTORY COUNT ~
+                   PROVIDER... [DEFINITION-FILE...]~%")
         2)))
 
-(let ((status (probe! (uiop:command-line-arguments))))
+(let ((status (let ((arguments (uiop:command-line-arguments)))
+                (or (probe-profile! arguments) (probe! arguments)))))
   (finish-output *standard-output*)
   (finish-output *error-output*)
   ;; Exit without unwinding: a thread the step left running was observed

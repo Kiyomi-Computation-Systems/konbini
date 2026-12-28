@@ -88,6 +88,7 @@ and fake-tenki (optional, default-enabled)."
   :serial t
   :components ((:file "package")
                (:file "http-client")
+               (:file "name-scan-support")
                (:file "fragment-support")
                (:file "skeleton-tests")
                (:file "configuration-tests")
@@ -121,6 +122,12 @@ and fake-tenki (optional, default-enabled)."
                (:file "contract-tests")
                (:file "full-tests")
                (:file "contract-full-tests")
+               (:file "provider-support")
+               (:file "name-scan-tests")
+               (:file "swap-tests")
+               (:file "predecessor-tests")
+               (:static-file "predecessor-routes.sexp"
+                :pathname "fixtures/predecessor-routes.sexp")
                (:file "busy-tests")
                (:file "readiness-tests")
                (:file "resources-tests"))

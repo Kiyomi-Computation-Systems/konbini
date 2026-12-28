@@ -7,18 +7,28 @@
 
 (defstruct (ct-recorder (:copier nil))
   "DOCUMENT, the composed document the responses are held to, and OBSERVATIONS,
-the ledger: (OPERATION-ID STATUS CONTENT-TYPE), newest first."
+the ledger: (OPERATION-ID STATUS CONTENT-TYPE), newest first. LEAKS holds what
+the name scan found in the answers, (OPERATION-ID STATUS PLACE NAME), and
+SCANNED counts the answers it read."
   (document nil :read-only t)
-  (observations '()))
+  (observations '())
+  (leaks '())
+  (scanned 0))
 
 (defun ct-record! (recorder operation-id status headers body &key head?)
   "Hold the response STATUS, HEADERS (an alist of (lowercase-name . value)) and
 BODY (octets or NIL) to the document of RECORDER, as an answer of OPERATION-ID,
 or of none when NIL, and add it to the ledger when it is one's. The answer to a
 HEAD request (HEAD?) is held to the document and left out of the ledger: its
-bodyless pair is no pair of the GET it is derived from. The findings of
+bodyless pair is no pair of the GET it is derived from. Every answer, whatever
+it is of, is read by the name scan (NS-ANSWER-LEAKS) into the recorder's LEAKS:
+a new operation's answers are scanned because they are recorded. The findings of
 RESPONSE-FINDINGS."
   (let ((content-type (cdr (assoc "content-type" headers :test #'string=))))
+    (incf (ct-recorder-scanned recorder))
+    (mapc (lambda (leak)
+            (push (list* operation-id status leak) (ct-recorder-leaks recorder)))
+          (ns-answer-leaks headers body))
     (when (and operation-id (not head?))
       (push (list operation-id status content-type) (ct-recorder-observations recorder)))
     (konbini.lib.openapi:response-findings (ct-recorder-document recorder) operation-id

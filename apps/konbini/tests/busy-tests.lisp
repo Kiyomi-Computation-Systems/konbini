@@ -20,13 +20,14 @@ arguments that answers the events so far, oldest first, each (LEVEL CODE
               (sb-ext:atomic-push (list* level code fields) (car cell)))
             (lambda () (reverse (car cell))))))
 
-(defun bz-shorten! (application)
-  "Lower the busy timeout of the one pooled connection of fake-akaibu. The
+(defun bz-shorten! (application &optional (name "fake-akaibu"))
+  "Lower the busy timeout of the one pooled connection of fake-akaibu, the
+service NAME of APPLICATION. The
 library lowers it for a readiness probe only, so the test sets it under the
 library, on the connection's handle, as SET-CONNECTION-BUSY-TIMEOUT! does."
   (konbini.lib.sqlite:with-pooled-connection
       (connection (konbini.service.fake-akaibu::%pool
-                   (spine-service application "fake-akaibu")))
+                   (spine-service application name)))
     (konbini.lib.sqlite::with-sqlite-floats
       (sqlite:set-busy-timeout (konbini.lib.sqlite::connection-handle connection)
                                +bz-wait-ms+))))

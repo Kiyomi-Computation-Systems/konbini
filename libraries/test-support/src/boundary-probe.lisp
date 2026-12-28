@@ -47,13 +47,50 @@ or reached through a symbolic link shows where it really is."
      (mappend #'system-source-files (asdf:component-children component)))
     (asdf:component '())))
 
+(defun %in-order-to-names (component)
+  "The names of the systems that the :IN-ORDER-TO of COMPONENT, an ASDF
+component, or of any component below it names for an operation other than the
+test operation, which builds nothing."
+  (append
+   (mappend (lambda (entry)
+              (ematch entry
+                ((cons operation steps)
+                 (if (eq operation 'asdf:test-op)
+                     '()
+                     (mappend (lambda (step)
+                                (ematch step
+                                  ((cons _ targets)
+                                   (mappend (lambda (target)
+                                              (if (typep target 'asdf:component)
+                                                  (list (asdf:component-name target))
+                                                  (dependency-names target)))
+                                            targets))))
+                              steps)))))
+            (asdf/component:component-in-order-to component))
+   (if (typep component 'asdf:parent-component)
+       (mappend #'%in-order-to-names (asdf:component-children component))
+       '())))
+
+(defun system-reach (system)
+  "The names of the systems that building SYSTEM, an ASDF system, can involve
+directly: its dependencies, those of its definition, its weak dependencies,
+and what :IN-ORDER-TO names."
+  (remove (asdf:component-name system)
+          (remove-duplicates
+           (append (direct-dependencies system)
+                   (mappend #'dependency-names (asdf:system-weakly-depends-on system))
+                   (%in-order-to-names system))
+           :test #'string= :from-end t)
+          :test #'string=))
+
 (defun read-system-fact (name)
   "The SYSTEM-FACT of the registered system NAME."
   (let ((system (asdf:registered-system name)))
     (make-system-fact :name name
                       :file (uiop:truenamize (asdf:system-source-file system))
                       :depends-on (direct-dependencies system)
-                      :component-files (system-source-files system))))
+                      :component-files (system-source-files system)
+                      :reaches (system-reach system))))
 
 (defun systems-defined-in (file)
   "The names of the registered systems whose definition file is FILE now."
@@ -140,18 +177,18 @@ in the file is evaluated."
            (let ((*read-eval* nil))
              (read stream nil nil))))))
 
-(defun probe-command (root name mode output definition-files)
+(defun probe-command (root name mode output arguments)
   "The command line that runs scripts/boundary-probe.lisp of the repository
-at ROOT on the system NAME in MODE, writing to OUTPUT, after it loads
-DEFINITION-FILES."
+at ROOT on the system NAME in MODE, writing to OUTPUT, with ARGUMENTS, strings,
+after those."
   (list* (uiop:native-namestring (merge-pathnames "scripts/sbcl-sealed.sh" root))
          "--non-interactive"
          "--load" (uiop:native-namestring (merge-pathnames "scripts/boundary-probe.lisp" root))
          "--end-toplevel-options"
          name
-         (ecase mode (:load "load") (:test "test"))
+         (ecase mode (:load "load") (:test "test") (:profile "profile"))
          (uiop:native-namestring output)
-         (mapcar #'uiop:native-namestring definition-files)))
+         arguments))
 
 (defun wait-or-kill! (process time-limit)
   "Wait for PROCESS, a UIOP process, to exit, for TIME-LIMIT seconds at
@@ -187,6 +224,35 @@ failed test, and its standard error, from the file ERRORS."
   (pass-on-probe-file! "its standard output" output)
   (pass-on-probe-file! "its standard error" errors))
 
+(defun %run-probe! (root name mode arguments time-limit observe)
+  "Run the probe of the repository at ROOT, a truename, on the system NAME in
+MODE with ARGUMENTS, and return what OBSERVE, a function of the exit status
+and the plist the probe wrote, makes of it. The status is
++PROBE-KILLED-STATUS+ when TIME-LIMIT seconds passed first, and the plist NIL.
+When the observation's status, the second value of OBSERVE, is not 0, the
+process's standard output and standard error are passed on to *ERROR-OUTPUT*."
+  (uiop:with-temporary-file (:pathname output)
+    (uiop:with-temporary-file (:pathname errors)
+      (uiop:with-temporary-file (:pathname printed)
+        (let* ((process (uiop:launch-program
+                         (probe-command root name mode output arguments)
+                         :input nil
+                         :output printed :if-output-exists :supersede
+                         :error-output errors :if-error-output-exists :supersede))
+               (status (wait-or-kill! process time-limit))
+               (plist (and status (read-probe-output output))))
+          (multiple-value-bind (observation seen)
+              (funcall observe (or status +probe-killed-status+) plist)
+            (unless (zerop seen)
+              (pass-on-probe-errors!
+               name mode seen
+               (cond ((null status)
+                      (format nil "killed when it passed its time limit of ~D seconds" time-limit))
+                     ((and (zerop status) (null plist))
+                      "it exited 0 but wrote no observation"))
+               printed errors))
+            observation))))))
+
 (defun observe-load! (root name mode &key definition-files (time-limit +probe-time-limit+))
   "Start a fresh sealed SBCL through scripts/sbcl-sealed.sh of the
 repository at ROOT, and have it load the dependencies of the system NAME,
@@ -205,27 +271,69 @@ not 0, the process's standard output and standard error are passed on to
   (check-type mode (member :load :test))
   (check-type definition-files list)
   (check-type time-limit (real (0)))
-  (let ((root (uiop:truenamize root)))
-    (uiop:with-temporary-file (:pathname output)
-      (uiop:with-temporary-file (:pathname errors)
-        (uiop:with-temporary-file (:pathname printed)
-          (let* ((process (uiop:launch-program
-                           (probe-command root name mode output definition-files)
-                           :input nil
-                           :output printed :if-output-exists :supersede
-                           :error-output errors :if-error-output-exists :supersede))
-                 (status (wait-or-kill! process time-limit))
-                 (plist (and status (read-probe-output output)))
-                 (observation (probe-observation name mode (or status +probe-killed-status+) plist)))
-            (unless (zerop (load-observation-status observation))
-              (pass-on-probe-errors!
-               name mode (load-observation-status observation)
-               (cond ((null status)
-                      (format nil "killed when it passed its time limit of ~D seconds" time-limit))
-                     ((and (zerop status) (null plist))
-                      "it exited 0 but wrote no observation"))
-               printed errors))
-            observation))))))
+  (%run-probe! (uiop:truenamize root) name mode
+               (mapcar #'uiop:native-namestring definition-files)
+               time-limit
+               (lambda (status plist)
+                 (let ((observation (probe-observation name mode status plist)))
+                   (values observation (load-observation-status observation))))))
+
+(defun %profile-probe-observation (system status plist)
+  "The PROFILE-OBSERVATION of the profile SYSTEM, from the exit STATUS of the
+probe and the PLIST it wrote, or NIL when it wrote none."
+  (ematch plist
+    ((type null)
+     (make-profile-observation :system system
+                               :status (if (zerop status) +probe-wrote-nothing-status+ status)))
+    ((list :manifest-packages (and packages (type list))
+           :router-changes (and changes (type list)))
+     (make-profile-observation :system system :status status
+                               :manifest-packages (probe-strings packages)
+                               :router-changes (mapcar #'probe-strings changes)))))
+
+(defun observe-profile! (root declaration providers
+                         &key definition-files (time-limit +probe-time-limit+))
+  "Start a fresh sealed SBCL as OBSERVE-LOAD! does, and have it load the
+application, then each of PROVIDERS, the /http systems of the profile of
+DECLARATION, then the profile's system, comparing after each load what a
+router reads with what it read before, and then make the profile value. Return
+the PROFILE-OBSERVATION. The other arguments are as for OBSERVE-LOAD!."
+  (check-type root pathname)
+  (check-type declaration profile-declaration)
+  (check-type providers list)
+  (check-type definition-files list)
+  (check-type time-limit (real (0)))
+  (let ((system (profile-declaration-system declaration)))
+    (%run-probe! (uiop:truenamize root) system :profile
+                 (append (list (profile-declaration-package declaration)
+                               (profile-declaration-factory declaration)
+                               (princ-to-string (length providers)))
+                         providers
+                         (mapcar #'uiop:native-namestring definition-files))
+                 time-limit
+                 (lambda (status plist)
+                   (let ((observation (%profile-probe-observation system status plist)))
+                     (values observation (profile-observation-status observation)))))))
+
+(defun read-profile-declarations (root)
+  "A PROFILE-DECLARATION for each profile of scripts/profiles.lisp of the
+repository at ROOT, in the table's order, or the empty list when the file is
+not there. An entry's :BUILD-ONLY names the /http systems it compiles in
+without a capability."
+  (check-type root pathname)
+  (let ((table (merge-pathnames "scripts/profiles.lisp" root)))
+    (if (probe-file table)
+        (progn
+          (load table)
+          (mapcar (lambda (name)
+                    (let ((entry (uiop:symbol-call "KONBINI.BUILD" "PROFILE-ENTRY" name)))
+                      (ematch (getf entry :factory)
+                        ((list package factory)
+                         (make-profile-declaration
+                          :system (getf entry :system) :package package :factory factory
+                          :build-only (getf entry :build-only))))))
+                  (uiop:symbol-call "KONBINI.BUILD" "PROFILE-NAMES")))
+        '())))
 
 (defun report-boundary-findings! (findings system-count observed-count root)
   "Report the boundary checks of the repository at ROOT, which found
@@ -266,25 +374,42 @@ operation of. The empty list when there is no such system."
         '())))
 
 (defun external-dependencies (name)
-  "The names the registered or findable system NAME depends on directly, or
-the empty list when ASDF knows no such system."
+  "The names the registered or findable system NAME reaches directly, as
+SYSTEM-REACH answers them, or the empty list when ASDF knows no such system."
   (let ((system (find-system-quietly name)))
-    (if system (direct-dependencies system) '())))
+    (if system (system-reach system) '())))
 
-(defun boundary-findings (root observe &key (external #'external-dependencies))
+(defun boundary-findings (root observe
+                          &key (external #'external-dependencies)
+                               (profiles (read-profile-declarations root))
+                               (observe-profile
+                                (lambda (declaration providers)
+                                  (observe-profile! root declaration providers))))
   "Every boundary check on the repository at ROOT, a truename. OBSERVE is a
 function of a system name and a mode that returns the LOAD-OBSERVATION of
 that system; it is called once for each entry of the load plan, in order.
-EXTERNAL is the function BINARY-FINDINGS asks for the systems that are not
-the project's.
+EXTERNAL is the function BINARY-FINDINGS and CLOSURE-FINDINGS ask for the
+systems that are not the project's. PROFILES are the PROFILE-DECLARATIONs to
+judge, and OBSERVE-PROFILE a function of one of them and its /http systems
+that returns its PROFILE-OBSERVATION.
 Return three values: the BOUNDARY-FINDINGs, the number of project systems,
 each name counted once, and the number of systems observed."
   (let* ((facts (system-facts root))
          (plan (load-plan facts)))
     (values (append (layout-findings facts (definition-files root) root)
                     (dependency-findings facts)
+                    (closure-findings facts external)
                     (binary-findings facts external)
                     (aggregation-findings facts (aggregated-test-systems))
+                    (profile-findings
+                     facts profiles
+                     (mapcar (lambda (declaration)
+                               (funcall observe-profile declaration
+                                        (provider-systems facts
+                                                          (profile-declaration-system declaration)
+                                                          external)))
+                             profiles)
+                     external)
                     (mappend (lambda (entry)
                                (ematch entry
                                  ((list (and name (type string)) mode)

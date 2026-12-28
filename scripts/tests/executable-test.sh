@@ -239,6 +239,28 @@ if [ -n "${SEALED:-}" ]; then
   fi
 fi
 
+# A /fixture and a /conformance system are test code too, however they were
+# loaded: the boundary checks read declarations, and this refusal is what
+# catches a system that code loaded while the profile was built.
+if [ -n "${SEALED:-}" ]; then
+  for loaded in konbini.lib.identity/fixture konbini.lib.http/conformance; do
+    if (cd "$root" && LOADED=$loaded sh scripts/process-build.sh --run sh -c '
+          "$0" --production --non-interactive --eval "(asdf:load-system \"$LOADED\")" \
+            --load scripts/build.lisp --end-toplevel-options spine
+          status=$?
+          [ ! -e build/konbini-spine ] || echo "made an executable"
+          exit $status' "$SEALED") >"$tmp/out" 2>"$tmp/err" </dev/null; then
+      bad "a build with $loaded loaded succeeded"
+    elif ! grep 'holds test code:' "$tmp/err" | grep -q "$loaded"; then
+      bad "a build with $loaded loaded did not name it"; tail -5 "$tmp/err" >&2
+    elif grep -qx 'made an executable' "$tmp/out"; then
+      bad "a build with $loaded loaded made an executable"
+    else
+      ok "a build with $loaded loaded is refused and makes no executable"
+    fi
+  done
+fi
+
 # Nothing was written beside it: no fasl, no cache, no core.
 if [ -z "$(ls -A "$tmp/empty")" ]; then ok 'the working directory is still empty'
 else bad "the working directory holds: $(ls -A "$tmp/empty")"; fi

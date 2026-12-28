@@ -169,7 +169,11 @@ into the repository by `make ocicl`, and Lisp libraries come only from
   - Trivia: pattern matching
   - cl-transducers: single-pass collection pipelines
   - Jzon: JSON encoding and decoding
-  - Clack and Ningle: HTTP server interface and routing
+  - Clack and Ningle: HTTP server interface and routing. Only the
+    application and `konbini.lib.http` depend on them: a service system
+    may not depend on Hunchentoot, Clack, Lack, Ningle or Myway, since a
+    provider returns a manifest and owns no route (`make
+    check-boundaries`)
   - Hunchentoot: the HTTP server behind Clack, built with
     `:hunchentoot-no-ssl` (the reverse proxy terminates TLS)
   - Chunga: the stream under Hunchentoot. Use only
