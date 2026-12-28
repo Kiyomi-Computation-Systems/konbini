@@ -1,0 +1,333 @@
+;;;; The HTTP contract suite on the full profile (ADR 0008 AC 10 and 12; Phase 2
+;;;; plan, WP21 and decision 33): the four fakes behind their capability mounts
+;;;; on a real listener, each answer held to the composed document, and at the
+;;;; end the same ledger as the spine's. The test authenticator answers for the
+;;;; subject that the executable's, which denies all, cannot.
+;;;;
+;;;; Arranged observations, which no client can cause at will: ten 500s (the three
+;;;; operational operations and seven of the fakes'), made by the listener's
+;;;; status (+CT-SERVER-STATUS-HEADER+); and, by taking the one connection of
+;;;; fake-koseki's pool, the readiness 503 and the 500 of accounts.getStatus,
+;;;; which its handler really signals.
+
+(in-package #:konbini.app.tests)
+
+(alexandria:define-constant +ct-full-ledger-exemptions+ '()
+  :test #'equal
+  :documentation "The documented (OPERATION-ID STATUS CONTENT-TYPE REASON) of
+the full profile no test can honestly produce (decision 27). None.")
+
+(alexandria:define-constant +ct-full-item-id+ "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"
+  :test #'string=
+  :documentation "A well-formed identifier that names no item.")
+
+(alexandria:define-constant +ct-full-item+ "{\"title\":\"a\",\"note\":\"n\"}" :test #'string=)
+
+(defun ctf-operations ()
+  "(METHOD TARGET OPERATION-ID) of each operation of the four fakes, each with a
+query of its own when it needs one."
+  (let ((item (concatenate 'string "/api/v1/archives/items/" +ct-full-item-id+)))
+    (list (list :get "/api/v1/accounts/status" "accounts.getStatus")
+          (list :get "/api/v1/accounts/session" "accounts.getSession")
+          (list :get "/api/v1/archives/items" "archives.listItems")
+          (list :post "/api/v1/archives/items" "archives.createItem")
+          (list :get item "archives.getItem")
+          (list :put item "archives.replaceItem")
+          (list :get "/api/v1/reader/feeds" "reader.listFeeds")
+          (list :get "/api/v1/weather/current?latitude=35.6&longitude=139.7"
+                "weather.getCurrent"))))
+
+(alexandria:define-constant +ct-full-tag+ "\"tag\""
+  :test #'string=
+  :documentation "A well-formed entity tag of no item, for requests refused
+before the item is read.")
+
+(defun ctf-request-of (method)
+  "The headers and body of a good request of METHOD, as two values: the
+subject's authorization, and for a body its media type and, for a
+replacement, an If-Match that names no item's tag."
+  (case method
+    (:post (values (ct-post-headers (ct-authorization)) +ct-full-item+))
+    (:put (values (ct-post-headers (ct-authorization) (cons "If-Match" +ct-full-tag+)) +ct-full-item+))
+    (t (values (list (ct-authorization)) nil))))
+
+(defun ctf-with-query (target query)
+  "TARGET with the parameter text QUERY added to it."
+  (concatenate 'string target (if (find #\? target) "&" "?") query))
+
+(defun ctf-before-handler! (recorder port)
+  "Every refusal made before the handler of every operation of the fakes, but
+transport's and the gate's."
+  (mapc (lambda (entry)
+          (destructuring-bind (method target id) entry
+            (multiple-value-bind (headers body) (ctf-request-of method)
+              (ct-check! recorder port method (ctf-with-query target "a=%zz") 400 id
+                         :headers headers :body body)
+              (ct-check! recorder port method (ctf-with-query target "colour=red") 422 id
+                         :headers headers :body body)
+              (ct-check! recorder port method target 406 id
+                         :headers (cons (cons "Accept" "text/html") headers) :body body)
+              (ct-check! recorder port method target 413 id
+                         :headers (append headers (list (cons "Content-Length" "99999999"))))
+              ;; getStatus's own 500 is made by CTF-NOT-READY!
+              (unless (string= id "accounts.getStatus")
+                ;; arranged: no client can cause it at will, for each of the
+                ;; other seven operations of the fakes
+                (ct-check! recorder port method target 500 id
+                           :headers (append headers
+                                            (list (cons +ct-server-status-header+ "1")))
+                           :body body)))))
+        (ctf-operations))
+  (mapc (lambda (entry)
+          (destructuring-bind (method target id) entry
+            (when (member method '(:post :put))
+              (ct-check! recorder port method target 415 id
+                         :headers (list (cons "Content-Type" "text/plain") (cons "If-Match" +ct-full-tag+))
+                         :body "hello")
+              (ct-check! recorder port method target 400 id
+                         :headers (ct-post-headers (cons "If-Match" +ct-full-tag+)) :body "{")
+              ;; an empty title: the handler refuses it, and the document's
+              ;; schema does too (the judgement of a 422)
+              (ct-check! recorder port method target 422 id
+                         :headers (ct-post-headers (cons "If-Match" +ct-full-tag+))
+                         :body "{\"title\":\"\"}"))))
+        (ctf-operations))
+  (ct-check! recorder port :get "/api/v1/accounts/session" 401 "accounts.getSession"))
+
+(defun ctf-next-cursor (recorder port target)
+  "GET TARGET, a page of the list: the number of its items and the next cursor
+or :NULL."
+  (multiple-value-bind (status operation findings headers octets)
+      (ct-send! recorder port :get target)
+    (declare (ignore headers))
+    (is eql 200 status "~A" target)
+    (is equal "archives.listItems" operation)
+    (is equal '() (ct-findings-text findings) "~A" target)
+    (let ((page (konbini.lib.json:parse-json octets)))
+      (values (length (oa-at page "items"))
+              (oa-at page "page" "next_cursor")))))
+
+(defun ctf-create! (recorder port title)
+  "Create the item TITLE: its path and its entity tag."
+  (let ((headers (ct-check! recorder port :post "/api/v1/archives/items" 201
+                            "archives.createItem"
+                            :headers (ct-post-headers)
+                            :body (format nil "{\"title\":~S}" title))))
+    (values (cdr (assoc "location" headers :test #'string=))
+            (cdr (assoc "etag" headers :test #'string=)))))
+
+(defun ctf-archives! (recorder port)
+  "The one resource: list, create, read and replace, with their refusals."
+  (multiple-value-bind (items next)
+      (ctf-next-cursor recorder port "/api/v1/archives/items")
+    (is = 0 items)
+    (is eq :null next))
+  (multiple-value-bind (first tag) (ctf-create! recorder port "one")
+    (let ((second (ctf-create! recorder port "two"))
+          (absent (concatenate 'string "/api/v1/archives/items/" +ct-full-item-id+)))
+      (ctf-create! recorder port "three")
+      (true (and first second) "a 201 names what it made")
+      (ct-check! recorder port :post "/api/v1/archives/items" 409 "archives.createItem"
+                 :headers (ct-post-headers) :body "{\"title\":\"one\"}")
+      (multiple-value-bind (items next)
+          (ctf-next-cursor recorder port "/api/v1/archives/items?limit=2")
+        (is = 2 items)
+        (true (stringp next) "a cursor to the next page")
+        (when (stringp next)
+          (multiple-value-bind (more after)
+              (ctf-next-cursor recorder port
+                                   (format nil "/api/v1/archives/items?limit=2&cursor=~A" next))
+            (is = 1 more)
+            (is eq :null after))))
+      ;; any string is a cursor to the document
+      (ct-check! recorder port :get "/api/v1/archives/items?cursor=nonsense" 422
+                 "archives.listItems" :expect-request :unjudged)
+      (ct-check! recorder port :get first 200 "archives.getItem")
+      (ct-check! recorder port :head first 200 "archives.getItem")
+      (ct-check! recorder port :get first 304 "archives.getItem"
+                 :headers (list (cons "If-None-Match" tag)))
+      (ct-check! recorder port :get absent 404 "archives.getItem")
+      (ct-check! recorder port :put first 428 "archives.replaceItem"
+                 :headers (ct-post-headers) :body "{\"title\":\"uno\"}")
+      (ct-check! recorder port :put first 412 "archives.replaceItem"
+                 :headers (ct-post-headers (cons "If-Match" "\"stale\""))
+                 :body "{\"title\":\"uno\"}")
+      (ct-check! recorder port :put absent 404 "archives.replaceItem"
+                 :headers (ct-post-headers (cons "If-Match" +ct-full-tag+)) :body "{\"title\":\"uno\"}")
+      (ct-check! recorder port :put first 409 "archives.replaceItem"
+                 :headers (ct-post-headers (cons "If-Match" tag)) :body "{\"title\":\"two\"}")
+      (ct-check! recorder port :put first 200 "archives.replaceItem"
+                 :headers (ct-post-headers (cons "If-Match" tag)) :body "{\"title\":\"uno\"}")))
+  (ctf-bounds! recorder port))
+
+(defun ctf-bounds! (recorder port)
+  "The edges of what the document says is accepted: each side of the title's
+bound, a member it does not name and the member it requires."
+  (flet ((create (status body)
+           (ct-check! recorder port :post "/api/v1/archives/items" status "archives.createItem"
+                      :headers (ct-post-headers) :body body)))
+    (create 201 (format nil "{\"title\":\"~A\"}" (make-string 200 :initial-element #\x)))
+    (create 422 (format nil "{\"title\":\"~A\"}" (make-string 201 :initial-element #\y)))
+    (create 422 "{\"title\":\"u\",\"extra\":1}")
+    (create 422 "{\"note\":\"n\"}")))
+
+(defun ctf-successes! (recorder port)
+  "The success of each operation of the other three fakes."
+  (ct-check! recorder port :get "/api/v1/accounts/status" 200 "accounts.getStatus")
+  (ct-check! recorder port :get "/api/v1/accounts/session" 200 "accounts.getSession"
+             :headers (list (ct-authorization)))
+  (ct-check! recorder port :get "/api/v1/reader/feeds" 200 "reader.listFeeds")
+  (ct-check! recorder port :get "/api/v1/weather/current?latitude=35.6&longitude=139.7" 200
+             "weather.getCurrent")
+  ;; the edges of the place: accepted at 90 and 180, refused past 90, and
+  ;; longitude is required
+  (ct-check! recorder port :get "/api/v1/weather/current?latitude=90&longitude=180" 200
+             "weather.getCurrent")
+  (ct-check! recorder port :get "/api/v1/weather/current?latitude=91&longitude=0" 422
+             "weather.getCurrent")
+  (ct-check! recorder port :get "/api/v1/weather/current?latitude=1" 422
+             "weather.getCurrent"))
+
+(defun ctf-routing! (recorder port)
+  "404 and 405 from routing, and no route under a provider's identifier."
+  (ct-check! recorder port :get "/api/v1/archives/nothing" 404 nil)
+  (ct-check! recorder port :get "/api/v1/fake-akaibu/items" 404 nil)
+  (ct-check! recorder port :delete "/api/v1/archives/items" 405 nil))
+
+(defun ctf-gate! (recorder application port)
+  "The 503 of every operation of the fakes from a full admission gate. The gate
+is filled by a creation whose body is yet to come."
+  (let ((body "{\"title\":\"held\"}"))
+    (ct-held!
+     recorder application port :post "/api/v1/archives/items" "archives.createItem"
+     (lambda ()
+       (ct-gate-refusals! recorder port (ctf-operations) #'ctf-request-of)
+       (lambda () nil))
+     :headers (ct-post-headers (cons "Content-Length" (princ-to-string (length body))))
+     :rest body
+     :status 201)))
+
+(defun ctf-rate-limit! (recorder port)
+  "The 429 of the one authenticated operation: its subject's window filled."
+  (let ((limited (serapeum:nlet next ((sent 0))
+                   (multiple-value-bind (status id findings)
+                       (ct-send! recorder port :get "/api/v1/accounts/session"
+                                 :headers (list (ct-authorization)))
+                     (cond ((eql status 429)
+                            (is equal "accounts.getSession" id)
+                            (is equal '() (ct-findings-text findings))
+                            t)
+                           ((< sent 80) (next (1+ sent)))
+                           (t nil))))))
+    (true limited "no 429 in 80 requests of a limit of 60")))
+
+(defun ctf-not-ready! (recorder application port)
+  "The 503 of readiness, and the 500 of getStatus, which waits for a connection
+and gets none, while the one connection of the required service's pool is taken.
+Arranged: the test takes the connection from the service's own pool, an internal
+slot, since no request of the fakes holds one."
+  (konbini.lib.sqlite:with-pooled-connection
+      (connection (konbini.service.fake-koseki::%pool
+                   (spine-service application "fake-koseki")))
+    (declare (ignore connection))
+    (ct-check! recorder port :get "/health/ready" 503 "operational.ready")
+    (ct-check! recorder port :get "/api/v1/accounts/status" 500 "accounts.getStatus")))
+
+(defun ctf-migrate! (directory name registry)
+  "Bring a database NAME.db of DIRECTORY up to REGISTRY's history; its path."
+  (let ((path (concatenate 'string directory name ".db")))
+    (konbini.lib.sqlite:migrate-database!
+     (konbini.lib.sqlite:acquire-database-lock! path)
+     registry (constantly "2026-01-01T00:00:00Z") "test")
+    path))
+
+(defun ctf-call-with-application (directory pairs function)
+  "Call FUNCTION with a started full application whose two databases are new
+files under DIRECTORY, migrated, with a real listener and its port, the
+configuration PAIRS set besides."
+  (let ((koseki (ctf-migrate! directory "koseki"
+                                  (konbini.service.fake-koseki:fake-koseki-registry)))
+        (akaibu (ctf-migrate! directory "akaibu"
+                                  (konbini.service.fake-akaibu:fake-akaibu-registry))))
+    (ct-call-with-served-application
+     (konbini.app.full:make-full-profile)
+     (lambda (port)
+       (let ((variables
+               (mapcar (lambda (pair)
+                         (cons (konbini.lib.config:environment-name (car pair)) (cdr pair)))
+                       (list* (cons "fake-koseki.database.path" koseki)
+                              (cons "fake-akaibu.database.path" akaibu)
+                              (cons "application.listener.port" (princ-to-string port))
+                              (st-allowing-insecure pairs)))))
+         (assemble-profile-configuration (konbini.app.full:make-full-profile)
+                                         :reader (lambda () variables))))
+     function)))
+
+(defun ctf-directory (directory name)
+  "A new directory NAME under DIRECTORY, as a namestring ending in a slash."
+  (let ((path (concatenate 'string directory name "/")))
+    (ensure-directories-exist path)
+    path))
+
+(define-test every-answer-of-the-full-profile-holds-to-the-document-and-the-ledger-covers-it
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((recorder nil))
+       (ctf-call-with-application
+        (ctf-directory directory "gate")
+        '(("application.request.max-in-flight" . "1")
+          ("application.rate-limit.requests-per-minute" . "60"))
+        (lambda (application port)
+          (setf recorder (make-ct-recorder :document (ct-document port)))
+          (ct-operational! recorder port)
+          (ctf-before-handler! recorder port)
+          (ctf-successes! recorder port)
+          (ctf-archives! recorder port)
+          (ctf-routing! recorder port)
+          (ctf-gate! recorder application port)
+          (ctf-rate-limit! recorder port)))
+       (ctf-call-with-application
+        (ctf-directory directory "pool")
+        '(("fake-koseki.database.pool-size" . "1")
+          ("fake-koseki.database.checkout-timeout-ms" . "200")
+          ("fake-koseki.database.readiness-timeout-ms" . "200"))
+        (lambda (application port)
+          (ctf-not-ready! recorder application port)))
+       (ctf-call-with-application
+        (ctf-directory directory "plain")
+        '(("application.transport.allow-insecure" . "false"))
+        (lambda (application port)
+          (declare (ignore application))
+          (ct-insecure! recorder port (ctf-operations) #'ctf-request-of)))
+       (is equal '()
+           (ct-findings-text
+            (konbini.lib.openapi:ledger-findings
+             (ct-recorder-document recorder) (ct-recorder-observations recorder)
+             :exemptions +ct-full-ledger-exemptions+)))))))
+
+;;; The judgement of a request (ADR 0008 AC 10: the document says what is
+;;; accepted, and the suite holds what it sends to that)
+
+(defun ctf-recorder ()
+  (make-ct-recorder :document (compose-profile-document
+                               (konbini.app.full:make-full-profile)
+                               '(:fake-koseki :fake-akaibu :fake-shimbun :fake-tenki)
+                               "0.0.0-dev")))
+
+(defun ctf-judged (status body &optional expect)
+  "The reasons of the judgement of a creation answered STATUS whose body is BODY."
+  (mapcar #'first
+          (ct-request-judgement (ctf-recorder) "archives.createItem" "/api/v1/archives/items"
+                                (ct-post-headers) body status expect)))
+
+(define-test a-request-answered-with-success-must-hold-to-the-document
+  (is equal '() (ctf-judged 201 "{\"title\":\"a\"}"))
+  (is equal '(:invalid-body) (ctf-judged 201 "{\"note\":\"n\"}"))
+  (is equal '() (ctf-judged 409 "{\"note\":\"n\"}")))
+
+(define-test a-request-that-provokes-a-422-must-break-the-document
+  (is equal '() (ctf-judged 422 "{\"note\":\"n\"}"))
+  (is equal '(:request-not-invalid) (ctf-judged 422 "{\"title\":\"a\"}"))
+  (is equal '() (ctf-judged 422 "{\"title\":\"a\"}" :unjudged))
+  (is equal '(:request-not-invalid) (ctf-judged 201 "{\"title\":\"a\"}" :invalid))
+  (is equal '(:invalid-body) (ctf-judged 422 "{\"note\":\"n\"}" :valid)))

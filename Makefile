@@ -67,14 +67,18 @@ export SYSTEM NAME PROFILE REVISION
 # for it.
 OPENAPI_SOURCES := apps/konbini/openapi/base.yaml \
                    apps/konbini/tests/fixtures/spine-store/openapi.yaml \
-                   apps/konbini/tests/fixtures/spine-echo/openapi.yaml
+                   apps/konbini/tests/fixtures/spine-echo/openapi.yaml \
+                   apps/konbini/tests/fixtures/fake-koseki/openapi.yaml \
+                   apps/konbini/tests/fixtures/fake-akaibu/openapi.yaml \
+                   apps/konbini/tests/fixtures/fake-shimbun/openapi.yaml \
+                   apps/konbini/tests/fixtures/fake-tenki/openapi.yaml
 OPENAPI_STAMP   := build/openapi/.stamp
 
 # One SBCL at a time compiles into a fasl cache: two at once fail, loudly,
 # on each other's half-written files.
 .NOTPARALLEL:
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries openapi check-openapi check-scripts check-openapi-sources check-openapi-command check-test-fails check check-guix check-guix-inside spike openapi-sources
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-full check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries openapi check-openapi check-profile-names check-scripts check-openapi-sources check-openapi-command check-test-fails check check-guix check-guix-inside spike openapi-sources
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -175,6 +179,12 @@ check-serve: check-executable ## Run the built spine executable's serve command 
 	@PROFILE=spine $(MAKE) --no-print-directory openapi
 	@SEALED="$(SEALED)" sh scripts/tests/serve-test.sh build/konbini-spine
 
+check-full: ## Build the full executable and run the process tests against it
+	@rm -f build/konbini-full
+	@PROFILE=full $(MAKE) --no-print-directory build
+	@PROFILE=full $(MAKE) --no-print-directory openapi
+	@SEALED="$(SEALED)" sh scripts/tests/full-test.sh build/konbini-full
+
 check-runtime: check-executable ## Run the built spine executable's runtime safety: heap check, exhaustion, failed threads, collections
 	@SEALED="$(SEALED)" sh scripts/tests/runtime-test.sh build/konbini-spine
 
@@ -199,12 +209,17 @@ verify-sealed: openapi-sources ## Prove SBCL starts sealed and every dependency 
 check-boundaries: openapi-sources ## Fail on a system that breaks a layout, dependency or load rule of ADR 0002
 	@$(LISP) --load scripts/check-boundaries.lisp </dev/null
 
+check-profile-names: ## Fail when the two allowlists of profile names differ
+	@SEALED="$(SEALED)" sh scripts/tests/profile-names-test.sh
+
 check-scripts: ## Run the tests of the shell scripts that need no SBCL
 	@sh scripts/tests/guix-env-launcher.sh
 	@sh scripts/tests/doctor-test.sh
 	@sh scripts/tests/checked-name-test.sh
 	@sh scripts/tests/ci-paths-test.sh
 	@sh scripts/tests/ci-gate-test.sh
+	@sh scripts/tests/gates-test.sh
+	@sh scripts/tests/serve-lib-test.sh
 
 # Not part of check-scripts, which needs no SBCL.
 check-openapi-sources: ## Run the tests of scripts/openapi-sources.lisp
@@ -216,13 +231,13 @@ check-openapi-command: ## Run the tests of `make openapi`
 check-test-fails: openapi-sources ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: doctor lint check-scripts check-openapi-sources check-openapi-command check-openapi test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
+check: doctor lint check-scripts check-openapi-sources check-openapi-command check-openapi check-profile-names test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-full check-runtime check-operator check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 # Docker runs on the host, not in the Guix container, so this is not part of
 # `make check`. CI runs both (ADR 0015, "Continuous integration").
 docker-smoke: ## Build a profile's image and test it with Docker, on the host (make docker-smoke [PROFILE=spine])
-	@sh scripts/checked-name.sh profile "$${PROFILE:-spine}"
+	@sh scripts/checked-name.sh image-profile "$${PROFILE:-spine}"
 	@sh scripts/docker-image.sh build "$${PROFILE:-spine}"
 	@sh scripts/tests/docker-smoke.sh "konbini-$${PROFILE:-spine}:smoke" "$$(sh scripts/docker-image.sh revision)"
 

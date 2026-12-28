@@ -5,6 +5,10 @@
 ;;; one. Each fault is one line that names the profile, the enabled services,
 ;;; the reason, the pointer and the detail; any ends the run with status 1.
 ;;;
+;;; `--profile-names` prints the names of the profile table, one a line, and
+;;; does nothing else: scripts/tests/profile-names-test.sh holds the shell's
+;;; allowlist to them.
+;;;
 ;;; The tests of this script give it, after --end-toplevel-options, `--root
 ;;; DIR`, to look for the generated documents under DIR/build/openapi/, and
 ;;; `--base FILE`, a base document to hold to the rules in place of the one
@@ -54,6 +58,11 @@
                              '()))))
       (mapc (lambda (fault) (format *error-output* "~&~A~%" (fault-line name fault))) faults)
       (length faults))))
+
+(when (member "--profile-names" (uiop:command-line-arguments) :test #'string=)
+  (format t "~{~A~%~}" (profile-names))
+  (finish-output)
+  (uiop:quit 0))
 
 (let ((faults (reduce #'+ (mapcar #'check-profile (profile-names)))))
   (format t "~&check-openapi: ~D fault~:P~%" faults)

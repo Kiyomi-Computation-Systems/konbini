@@ -254,7 +254,7 @@ exit 0
 FAKE
 chmod +x "$tmp/fake-sbcl"
 for target in build repl; do
-  for profile in full nope '' 'spine"; touch '"$tmp"'/injected; echo "' 'konbini.app/spine' 'spine x'; do
+  for profile in Full nope '' 'spine"; touch '"$tmp"'/injected; echo "' 'konbini.app/spine' 'spine x' 'spine|full'; do
     rm -f "$tmp/sbcl-started"
     if (cd "$root" && SBCL=$tmp/fake-sbcl $make --no-print-directory "$target" PROFILE="$profile") \
          >"$tmp/out" 2>"$tmp/err" </dev/null; then

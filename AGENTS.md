@@ -105,6 +105,11 @@ The repository also holds the build toolchain and the spikes:
   contract-tests.lisp`) holds every answer to the document and keeps a
   ledger that fails both ways: a new operation needs a test for each
   status and media type it documents.
+- There are two profiles, `spine` and `full`. `scripts/profiles.lisp`
+  holds the table and `scripts/checked-name.sh` the same names; `make
+  check-profile-names` holds the two equal. `make check-full` builds the
+  `full` executable and runs the process tests against it. Only `spine`
+  has an image: `make docker-smoke` refuses another profile.
 
 ### Testing & mutation discipline
 

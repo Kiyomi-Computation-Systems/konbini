@@ -1,0 +1,157 @@
+# The fragment of the fake provider of archives (ADR 0008). JSON-compatible YAML only.
+x-konbini-fragment: 1
+capability: "archives"
+tags:
+  - name: "archives"
+    description: "Saved items."
+paths:
+  /items:
+    get:
+      operationId: "archives.listItems"
+      summary: "List items"
+      description: "Items in the order of their identifiers. An item created while a client pages may sort before the client's cursor, and is then not shown."
+      tags: ["archives"]
+      security: []
+      parameters:
+        - {$ref: "#/components/parameters/PageLimit"}
+        - {$ref: "#/components/parameters/PageCursor"}
+      responses:
+        "200":
+          description: "A page of items."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/archives.ItemPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", title: "First item", note: "Read later.", created_at: "2026-09-13T14:25:31.482Z"}]
+                page: {limit: 50, next_cursor: null}
+    post:
+      operationId: "archives.createItem"
+      summary: "Create an item"
+      tags: ["archives"]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/archives.ItemInput"}
+            example: {title: "First item", note: "Read later."}
+      responses:
+        "201":
+          description: "The item created."
+          headers:
+            Location: {$ref: "#/components/headers/archives.Location"}
+            ETag: {$ref: "#/components/headers/archives.ETag"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/archives.Item"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", title: "First item", note: "Read later.", created_at: "2026-09-13T14:25:31.482Z"}
+        "409": {$ref: "#/components/responses/ProblemResponse"}
+  /items/{item_id}:
+    parameters:
+      - name: "item_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    get:
+      operationId: "archives.getItem"
+      summary: "Read an item"
+      tags: ["archives"]
+      security: []
+      parameters:
+        - name: "If-None-Match"
+          in: "header"
+          required: false
+          description: "Entity tags of the copies the client holds, or *."
+          schema: {type: "string"}
+      responses:
+        "200":
+          description: "The item."
+          headers:
+            ETag: {$ref: "#/components/headers/archives.ETag"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/archives.Item"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", title: "First item", created_at: "2026-09-13T14:25:31.482Z"}
+        "304":
+          description: "The client's copy is current. There is no body."
+          headers:
+            ETag: {$ref: "#/components/headers/archives.ETag"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+    put:
+      operationId: "archives.replaceItem"
+      summary: "Replace an item"
+      description: "Replaces the title and the note. A note left out is removed."
+      tags: ["archives"]
+      security: []
+      parameters:
+        - name: "If-Match"
+          in: "header"
+          required: true
+          description: "The entity tag of the item as last read, or a list of entity tags."
+          schema: {type: "string"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/archives.ItemInput"}
+            example: {title: "First item, revised"}
+      responses:
+        "200":
+          description: "The item as it now is."
+          headers:
+            ETag: {$ref: "#/components/headers/archives.ETag"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/archives.Item"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", title: "First item, revised", created_at: "2026-09-13T14:25:31.482Z"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+        "409": {$ref: "#/components/responses/ProblemResponse"}
+        "412": {$ref: "#/components/responses/archives.PreconditionFailed"}
+components:
+  schemas:
+    archives.Item:
+      type: "object"
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        title: {type: "string", minLength: 1, maxLength: 200}
+        note: {type: "string", maxLength: 2000}
+        created_at: {type: "string", format: "date-time"}
+      required: ["id", "title", "created_at"]
+    archives.ItemInput:
+      type: "object"
+      properties:
+        title: {type: "string", minLength: 1, maxLength: 200}
+        note: {type: "string", maxLength: 2000}
+      required: ["title"]
+      additionalProperties: false
+    archives.ItemPage:
+      type: "object"
+      properties:
+        items: {type: "array", items: {$ref: "#/components/schemas/archives.Item"}}
+        page: {$ref: "#/components/schemas/CursorPage"}
+      required: ["items", "page"]
+  headers:
+    archives.ETag:
+      required: true
+      description: "A strong validator of the item: an opaque string in double quotes."
+      schema: {type: "string"}
+    archives.Location:
+      required: true
+      description: "The path of the item created."
+      schema: {type: "string"}
+  responses:
+    archives.PreconditionFailed:
+      description: "precondition_failed: the entity tag is not the item's current one."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:precondition-failed", title: "Precondition failed", status: 412, detail: "The resource validator is stale.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "precondition_failed", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}

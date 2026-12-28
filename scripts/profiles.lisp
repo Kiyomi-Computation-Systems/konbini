@@ -8,8 +8,9 @@
 ;;; scripts/checked-name.sh holds the same allowlist and refuses another
 ;;; name before SBCL starts.
 ;;;
-;;; `spine` is the test-artifact profile of the Phase 1 plan. `full` joins
-;;; the table when the system exists (Phase 2).
+;;; `spine` is the test-artifact profile of the Phase 1 plan. `full` is the
+;;; production composition of ADR 0002; until Phases 3 to 6 its four providers
+;;; are fakes and it is not released (Phase 2 plan, decision 22).
 
 (defpackage #:konbini.build
   (:use #:common-lisp)
@@ -32,7 +33,17 @@
              ;; root; a source is also named in the Makefile's OPENAPI_SOURCES.
              :fragment-sources
              (("spine-store" . "apps/konbini/tests/fixtures/spine-store/openapi.yaml")
-              ("spine-echo" . "apps/konbini/tests/fixtures/spine-echo/openapi.yaml"))))
+              ("spine-echo" . "apps/konbini/tests/fixtures/spine-echo/openapi.yaml")))
+    ;; The four fake providers of the Phase 2 plan's WP21: not a released
+    ;; profile (decision 22).
+    ("full" :system "konbini.app/full"
+            :factory ("KONBINI.APP.FULL" "MAKE-FULL-PROFILE")
+            :artifact "build/konbini-full"
+            :fragment-sources
+            (("accounts" . "apps/konbini/tests/fixtures/fake-koseki/openapi.yaml")
+             ("archives" . "apps/konbini/tests/fixtures/fake-akaibu/openapi.yaml")
+             ("reader" . "apps/konbini/tests/fixtures/fake-shimbun/openapi.yaml")
+             ("weather" . "apps/konbini/tests/fixtures/fake-tenki/openapi.yaml"))))
   "Profile name, then the system that holds the profile, the package and
 name of its factory function, the executable's path under the repository root,
 the operation identifiers `make check-openapi` allows no response of their own,

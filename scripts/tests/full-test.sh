@@ -1,0 +1,283 @@
+#!/bin/sh
+# The process tests of the built `full` executable (Phase 2 plan, WP21; ADR
+# 0002, "Standalone checks" and AC 8; ADR 0003, "Initial default mounts" and AC
+# 14; ADR 0007 AC 2; CD-06, CD-61). `make check-full` builds the executable,
+# writes the profile's document with `make openapi` and runs this file, inside
+# the container:
+#
+#   full-test.sh build/konbini-full
+#
+# The executable is copied alone to an empty directory and run from there, with
+# an environment of its own that holds nothing but the loader's path to the
+# native libraries. The repository stays readable by absolute path, so this
+# does not show that the executable reads nothing of it.
+PORT_BASE=14000
+. "$(dirname -- "$0")/serve-lib.sh"
+
+if [ ! -x "$exe" ]; then
+  echo "full-test: no executable at $exe (make build PROFILE=full)" >&2
+  exit 1
+fi
+cp "$exe" "$tmp/konbini"
+exe=$tmp/konbini
+mkdir "$tmp/empty"
+
+# full_case: a fresh directory and a port; the two database paths, not yet
+# migrated.
+full_case() {
+  case=$((case + 1))
+  dir=$tmp/case$case
+  mkdir "$dir"
+  koseki=$dir/koseki.db
+  akaibu=$dir/akaibu.db
+  port=$((base + case))
+}
+
+# in_empty [VARIABLE=VALUE ...] -- ARGUMENT...: replace this shell with the
+# executable, in the empty directory, with the case's two database paths.
+in_empty() {
+  cd "$tmp/empty" || exit 99
+  variables=
+  while [ "$1" != -- ]; do variables="$variables $1"; shift; done
+  shift
+  # unquoted on purpose: no value here holds a space
+  exec env -i "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
+    KONBINI_FAKE_KOSEKI_DATABASE_PATH="$koseki" KONBINI_FAKE_AKAIBU_DATABASE_PATH="$akaibu" \
+    $variables "$exe" "$@"
+}
+
+# run NAME ARGUMENT...: one command in the foreground; its output is
+# $dir/NAME.out and $dir/NAME.err and $status its exit status.
+run() {
+  name=$1; shift
+  (in_empty -- "$@") </dev/null >"$dir/$name.out" 2>"$dir/$name.err"
+  status=$?
+  show "$name"
+}
+
+migrate_both() {
+  run migrate-koseki migrate fake-koseki
+  [ "$status" = 0 ] || { bad "cannot migrate fake-koseki"; return 1; }
+  run migrate-akaibu migrate fake-akaibu
+  [ "$status" = 0 ] || { bad "cannot migrate fake-akaibu"; return 1; }
+}
+
+# serve NAME [VARIABLE=VALUE ...]: `serve` in the background; $pid its id.
+serve() {
+  name=$1; shift
+  (in_empty KONBINI_APPLICATION_LISTENER_PORT="$port" \
+     KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true "$@" -- serve) \
+    <"$tmp/stdin" >"$dir/$name.out" 2>"$dir/$name.err" &
+  pid=$!
+  pids="$pids $pid"
+  server=$pid
+  server_port=$port
+  cp /dev/null "$dir/out"; cp /dev/null "$dir/err"
+}
+
+stop() {
+  kill -TERM "$pid"
+  wait_exit "$pid" 30
+  show "$1"
+}
+
+# document_of FILE: the body of $dir/reply, a chunked body joined: the document
+# holds no line end, so a chunked body's lines are sizes and data in turn.
+document_of() {
+  awk 'body { if (!chunked || ++line % 2 == 0) printf "%s", $0; next }
+       tolower($0) == "transfer-encoding: chunked" { chunked = 1 }
+       $0 == "" { body = 1 }' "$dir/reply" >"$1"
+}
+
+document_has() { grep -q -F "\"$1\"" "$dir/served.json"; }
+# opened PATH: the process $pid holds an open descriptor on PATH or a file
+# beside it that begins with its name.
+opened() { ls -l "/proc/$pid/fd" 2>/dev/null | grep -q -F -- "-> $1"; }
+nothing_at() { for leftover in "$1"*; do [ -e "$leftover" ] && return 1; done; return 0; }
+status_of() { # PATH CODE
+  get "$1"
+  check "GET $1 is $2 (was $code)" [ "$code" = "$2" ]
+}
+
+### 0. The facts of the artifact.
+full_case
+run version --version
+check "version: exit 0" [ "$status" = 0 ]
+check "version: the profile is full" grep -qx 'profile: full' "$dir/version.out"
+check "version: the version is a development one" \
+  sh -c 'head -1 "$1" | grep -Eq "^konbini [0-9]+\.[0-9]+\.[0-9]+-dev$"' sh "$dir/version.out"
+check "version: nothing on stderr" no test -s "$dir/version.err"
+
+### 1. The default activation: four capabilities at their default mounts.
+full_case
+migrate_both
+serve a
+check "ready within 30 seconds" wait_code /health/ready 200 30
+# The first failing test of WP21.
+status_of /api/v1/archives/items 200
+status_of /api/v1/accounts/status 200
+status_of /api/v1/accounts/session 401
+status_of /api/v1/reader/feeds 200
+status_of '/api/v1/weather/current?latitude=35.6&longitude=139.7' 200
+# The mounts are the capabilities' names, never a provider's identifier.
+for path in /api/v1/fake-akaibu /api/v1/fake-akaibu/items /api/v1/fake-koseki/status \
+  /api/v1/fake-shimbun/feeds '/api/v1/fake-tenki/current?latitude=1&longitude=2'; do
+  status_of "$path" 404
+done
+status_of /openapi.json 200
+document_of "$dir/served.json"
+check "the served document is the one make openapi PROFILE=full writes" \
+  cmp -s "$dir/served.json" "$root/build/openapi/openapi.json"
+for path in /api/v1/accounts/status /api/v1/accounts/session /api/v1/archives/items \
+  '/api/v1/archives/items/{item_id}' /api/v1/reader/feeds /api/v1/weather/current; do
+  check "the document has $path" document_has "$path"
+done
+check "the document has no path under a provider's name" no grep -q '"/api/v1/fake-' "$dir/served.json"
+check "the executable has the koseki database open" opened "$koseki"
+check "the executable has the akaibu database open" opened "$akaibu"
+stop a
+check "SIGTERM: exit 0" [ "$status" = 0 ]
+check "SIGTERM: the report is complete" last_has "$dir/a.out" '"complete":true'
+check "only events on standard output" only_json "$dir/a.out"
+check "the build reports the profile" \
+  sh -c 'head -1 "$1" | grep -q "\"event\":\"application_starting\".*\"profile\":\"full\""' sh "$dir/a.out"
+check "nothing was written in the working directory" [ -z "$(ls -A "$tmp/empty")" ]
+
+### 2. A mount moved by configuration moves the routes and the document.
+full_case
+migrate_both
+serve a KONBINI_APPLICATION_CAPABILITY_ARCHIVES_MOUNT=/api/v1/library
+check "moved: ready" wait_code /health/ready 200 30
+status_of /api/v1/library/items 200
+status_of /api/v1/archives/items 404
+status_of /openapi.json 200
+document_of "$dir/served.json"
+check "moved: the document has the new mount" document_has /api/v1/library/items
+check "moved: the document has not the old mount" no grep -q '"/api/v1/archives' "$dir/served.json"
+stop a
+
+### 3. CD-06: a disabled optional service that owns a database. Its path is
+### given, as ADR 0009 has it apply while disabled, and nothing is at it.
+full_case
+run migrate-koseki migrate fake-koseki
+check "disabled: koseki migrates" [ "$status" = 0 ]
+serve a KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
+check "disabled: ready without the archives" wait_code /health/ready 200 30
+status_of /api/v1/archives/items 404
+status_of /api/v1/accounts/status 200
+status_of /api/v1/reader/feeds 200
+status_of /openapi.json 200
+document_of "$dir/served.json"
+check "disabled: the document has the accounts" document_has /api/v1/accounts/status
+check "disabled: the document has no archives operation" \
+  no grep -q -e '"/api/v1/archives' -e '"archives\.' "$dir/served.json"
+check "disabled: the koseki database is open" opened "$koseki"
+check "disabled: the akaibu database is not open" no opened "$akaibu"
+check "disabled: no file of the akaibu database was made" nothing_at "$akaibu"
+stop a
+check "disabled: exit 0" [ "$status" = 0 ]
+check "disabled: no file of the akaibu database after the stop" nothing_at "$akaibu"
+
+# The same when the disabled service's database is there already: the file and
+# what is beside it keep their bytes and their times.
+full_case
+migrate_both
+# snapshot PATH: the name, size, time and digest of PATH and each file beside
+# it whose name begins with its own.
+snapshot() { stat -c '%n %s %y' "$1"*; sha256sum "$1"*; }
+snapshot "$akaibu" >"$dir/before"
+serve a KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
+check "disabled, database present: ready" wait_code /health/ready 200 30
+status_of /api/v1/archives/items 404
+check "disabled, database present: it is not open" no opened "$akaibu"
+stop a
+snapshot "$akaibu" >"$dir/after"
+check "disabled, database present: it is unchanged" cmp -s "$dir/before" "$dir/after"
+
+# Every legal enablement serves the document composed for it.
+(cd "$root" && "$sealed" --non-interactive --load scripts/tests/composed-digests.lisp) \
+  </dev/null >"$tmp/digests" 2>"$tmp/digests.err" || cat "$tmp/digests.err" >&2
+check "there are eight enablements" [ "$(grep -c ' sha256:' "$tmp/digests")" = 8 ]
+full_case
+migrate_both
+while read -r with_akaibu with_shimbun with_tenki digest; do
+  which="akaibu=$with_akaibu shimbun=$with_shimbun tenki=$with_tenki"
+  serve a KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED="$with_akaibu" \
+    KONBINI_APPLICATION_SERVICE_FAKE_SHIMBUN_ENABLED="$with_shimbun" \
+    KONBINI_APPLICATION_SERVICE_FAKE_TENKI_ENABLED="$with_tenki"
+  check "$which: ready" wait_code /health/ready 200 30
+  get /openapi.json
+  document_of "$dir/served.json"
+  check "$which: the served document is the composed one" \
+    [ "sha256:$(sha256sum <"$dir/served.json" | cut -d' ' -f1)" = "$digest" ]
+  stop a
+done <"$tmp/digests"
+
+### 4. The required service cannot be disabled.
+full_case
+migrate_both
+serve a KONBINI_APPLICATION_SERVICE_FAKE_KOSEKI_ENABLED=false
+wait_exit "$pid" 30
+show a
+check "required: the start fails with status 1" [ "$status" = 1 ]
+check "required: the enable key is named" \
+  grep -q 'application.service.fake-koseki.enabled' "$dir/a.out"
+check "required: only events" only_json "$dir/a.out"
+get /health 3
+check "required: nothing listens" [ "$code" = refused ]
+
+### 5. ADR 0007 AC 2: two capabilities at one mount prevent admission, and no
+### database is created: the lock files are all that the start made (ADR 0005).
+full_case
+serve a KONBINI_APPLICATION_CAPABILITY_READER_MOUNT=/api/v1/weather
+wait_exit "$pid" 30
+show a
+check "collision: the start fails with status 1" [ "$status" = 1 ]
+check "collision: the reason is mounts_invalid" grep -q '"reason":"mounts_invalid"' "$dir/a.out"
+check "collision: it never ran" no grep -q '"event":"application_running"' "$dir/a.out"
+check "collision: no koseki database" no test -e "$koseki"
+check "collision: no akaibu database" no test -e "$akaibu"
+get /health 3
+check "collision: nothing listens" [ "$code" = refused ]
+
+### 6. CD-61: two database owners, each migrated, verified, backed up and
+### restored.
+full_case
+for service in fake-koseki fake-akaibu; do
+  run "migrate-$service" migrate "$service"
+  check "$service: migrate exits 0" [ "$status" = 0 ]
+  check "$service: migration_completed" \
+    grep -q "\"event\":\"migration_completed\".*\"service\":\"$service\"" "$dir/migrate-$service.out"
+  run "verify-$service" verify-db "$service"
+  check "$service: verify-db exits 0" [ "$status" = 0 ]
+  check "$service: sound and current" \
+    sh -c 'grep -q "\"sound\":true" "$1" && grep -q "\"history\":\"current\"" "$1"' sh "$dir/verify-$service.out"
+  run "backup-$service" backup "$service" "$dir/$service.backup"
+  check "$service: backup exits 0" [ "$status" = 0 ]
+  check "$service: backup_completed" grep -q '"event":"backup_completed"' "$dir/backup-$service.out"
+  check "$service: the backup and its manifest" \
+    test -s "$dir/$service.backup" -a -s "$dir/$service.backup.manifest.json"
+done
+check "the two databases are two files" no cmp -s "$koseki" "$akaibu"
+check "the two backups are two files" \
+  no cmp -s "$dir/fake-koseki.backup" "$dir/fake-akaibu.backup"
+for service in fake-koseki fake-akaibu; do
+  case $service in fake-koseki) other=$akaibu ;; *) other=$koseki ;; esac
+  other_before=$(sha256sum "$other")
+  run "restore-$service" restore "$service" "$dir/$service.backup" \
+    --backup "$dir/$service.previous" --confirm
+  check "$service: restore exits 0" [ "$status" = 0 ]
+  check "$service: restore_completed" \
+    grep -q '"event":"restore_completed"' "$dir/restore-$service.out"
+  check "$service: the previous database is kept" test -s "$dir/$service.previous"
+  check "$service: restore leaves the other database alone" \
+    [ "$(sha256sum "$other")" = "$other_before" ]
+  run "restored-$service" verify-db "$service"
+  check "$service: sound after the restore" \
+    grep -q '"sound":true' "$dir/restored-$service.out"
+done
+run migrate-unknown migrate fake-shimbun
+check "a service without a database has no operator command" [ "$status" = 1 ]
+
+printf 'full-test: %d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

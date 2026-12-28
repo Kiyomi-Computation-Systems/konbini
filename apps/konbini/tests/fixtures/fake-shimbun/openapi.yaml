@@ -1,0 +1,40 @@
+# The fragment of the fake provider of the reader (ADR 0008). JSON-compatible YAML only.
+x-konbini-fragment: 1
+capability: "reader"
+tags:
+  - name: "reader"
+    description: "Feeds."
+paths:
+  /feeds:
+    get:
+      operationId: "reader.listFeeds"
+      summary: "List the feeds"
+      description: "The whole list in one page."
+      tags: ["reader"]
+      security: []
+      responses:
+        "200":
+          description: "The feeds."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/reader.FeedPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", title: "Example feed", url: "https://example.org/feed.xml"}]
+                page: {limit: 50, next_cursor: null}
+components:
+  schemas:
+    reader.Feed:
+      type: "object"
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        title: {type: "string"}
+        url: {type: "string"}
+      required: ["id", "title", "url"]
+    reader.FeedPage:
+      type: "object"
+      properties:
+        items: {type: "array", items: {$ref: "#/components/schemas/reader.Feed"}}
+        page: {$ref: "#/components/schemas/CursorPage"}
+      required: ["items", "page"]

@@ -771,6 +771,174 @@ made before a route is found names no operation).
                  (%undeclared-findings document operation-id status response pointer headers))
          (list (%make-finding reason pointer detail))))))
 
+;;; A request against the document
+
+(defparameter *conditional-headers* '("if-match" "if-none-match")
+  "The request headers an operation must declare to be sent one (they change
+what is answered). Never modified.")
+
+(defun %parameters (document pointer)
+  "The parameters of the operation at POINTER and of its path, each as (OBJECT .
+POINTER), references followed; the operation's own replaces the path's of the
+same name and place."
+  (let ((path-pointer (subseq pointer 0 (position #\/ pointer :from-end t))))
+    (flet ((of (at)
+             (multiple-value-bind (holder found?) (%resolve document at)
+               (let ((parameters (and found? (values (%get holder "parameters")))))
+                 (if (json-array? parameters)
+                     (%parameters-in-array document parameters (%pointer at "parameters"))
+                     '())))))
+      (let ((own (of pointer)))
+        (append own
+                (remove-if (lambda (entry)
+                             (find-if (lambda (other)
+                                        (and (equal (%get (car other) "name")
+                                                    (%get (car entry) "name"))
+                                             (equal (%get (car other) "in")
+                                                    (%get (car entry) "in"))))
+                                      own))
+                           (of path-pointer)))))))
+
+(defun %parameters-in-array (document parameters pointer)
+  "The parameter objects of the array PARAMETERS at POINTER, as %PARAMETERS
+answers them."
+  (nlet next ((index 0) (found '()))
+    (if (= index (length parameters))
+        (nreverse found)
+        (multiple-value-bind (object at)
+            (%deref document (aref parameters index)
+                    (%pointer pointer (format nil "~D" index)) "parameters")
+          (next (1+ index)
+                (if (json-object? object) (cons (cons object at) found) found))))))
+
+(defun %parameter-holds? (document parameter pointer value)
+  "True when VALUE, the text of a parameter, holds to the schema of PARAMETER, at
+POINTER, or it has none."
+  (or (not (%member? parameter "schema"))
+      (let ((schema-pointer (%pointer pointer "schema")))
+        (%header-holds? document schema-pointer
+                        (%numeric-schema? document (values (%get parameter "schema"))
+                                          schema-pointer)
+                        value))))
+
+(defun %sent-findings (document declared name values)
+  "The findings of the VALUES sent for the parameter NAME, of which DECLARED is
+the (OBJECT . POINTER) or NIL."
+  (flet ((found (reason)
+           (list (%make-finding reason (if declared (cdr declared) "")
+                                (if declared
+                                    (values (%get (car declared) "name"))
+                                    name)))))
+    (cond ((null declared) (found :undeclared-parameter))
+          ((rest values) (found :repeated-parameter))
+          ((not (%parameter-holds? document (car declared) (cdr declared) (first values)))
+           (found :invalid-parameter))
+          (t '()))))
+
+(defun %parameter-findings (document parameters place sent same?)
+  "The findings of the parameters of PLACE, \"query\" or \"header\": SENT is an
+alist of (name . value), and SAME? compares two names."
+  (let* ((declared (remove-if-not (lambda (entry) (equal place (values (%get (car entry) "in"))))
+                                  parameters))
+         (names (remove-duplicates (mapcar #'car sent) :test same? :from-end t)))
+    (flet ((entry (name)
+             (find name declared
+                   :key (lambda (entry) (values (%get (car entry) "name")))
+                   :test same?))
+           (values-of (name)
+             (mapcar #'cdr (remove name sent :key #'car :test-not same?))))
+      (append
+       (alexandria:mappend
+        (lambda (name)
+          (let ((found (entry name)))
+            ;; an undeclared header is the server's to ignore, but for the
+            ;; conditional ones
+            (if (or found
+                    (string= place "query")
+                    (member name *conditional-headers* :test #'string-equal))
+                (%sent-findings document found name (values-of name))
+                '())))
+        names)
+       (alexandria:mappend
+        (lambda (entry)
+          (let ((name (values (%get (car entry) "name"))))
+            (if (and (eq :true (values (%get (car entry) "required")))
+                     (null (values-of name)))
+                (list (%make-finding :missing-parameter (cdr entry) name))
+                '())))
+        declared)))))
+
+(defun %request-body-findings (document operation pointer content-type body)
+  "The findings of the body of a request for OPERATION at POINTER."
+  (multiple-value-bind (declared present?) (json-object-get operation "requestBody")
+    (multiple-value-bind (request at)
+        (if present?
+            (%deref document declared (%pointer pointer "requestBody") "requestBodies")
+            (values nil nil))
+      (let ((body? (and body (plusp (length body)))))
+        (flet ((found (reason where detail) (list (%make-finding reason where detail))))
+          (cond ((not (json-object? request))
+                 (if body? (found :undocumented-body pointer nil) '()))
+                ((not body?)
+                 (if (eq :true (values (%get request "required")))
+                     (found :missing-body at nil)
+                     '()))
+                (t
+                 (let* ((type (and content-type
+                                   (string-right-trim
+                                    " " (subseq content-type 0 (position #\; content-type)))))
+                        (media (and type (assoc type (%entries-of request "content")
+                                                :test #'string=))))
+                   (if (null media)
+                       (found :undocumented-media-type at nil)
+                       (let* ((media-pointer (%pointer at "content" type))
+                              (detail (and (%member? (cdr media) "schema")
+                                           (%invalid-body-detail
+                                            document (%pointer media-pointer "schema")
+                                            type body))))
+                         (if detail
+                             (found :invalid-body media-pointer detail)
+                             '())))))))))))
+
+(defun request-findings (document operation-id query headers content-type body)
+  "The faults of one request against what DOCUMENT says of the operation
+OPERATION-ID; NIL when it holds. QUERY is an alist of (name . value), the
+parameters of the query, decoded, in the order sent. HEADERS is an alist of
+(name . value) strings, names compared without case. CONTENT-TYPE is the value
+of the Content-Type header or NIL; BODY the octets of the body or NIL. Nothing
+is changed; anything else is a TYPE-ERROR. Path parameters are not looked at.
+
+The parameters are those of the path and of the operation.
+
+- :UNKNOWN-OPERATION: OPERATION-ID is no operationId of DOCUMENT. Detail: it.
+- :UNDECLARED-PARAMETER: a query parameter, or an If-Match or If-None-Match
+  header, that is not declared. Any other undeclared header passes. Detail: the
+  name.
+- :REPEATED-PARAMETER: a declared parameter sent twice. Detail: the name.
+- :INVALID-PARAMETER: a value its schema refuses, read as RESPONSE-FINDINGS
+  reads a header's. Detail: the name.
+- :MISSING-PARAMETER: a query or header parameter declared with required true
+  and not sent. Detail: the name.
+- :UNDOCUMENTED-BODY: a body for an operation with no requestBody.
+- :MISSING-BODY: no body for a requestBody with required true.
+- :UNDOCUMENTED-MEDIA-TYPE: the media type, parameters aside, is not a key of
+  the requestBody's content, or there is none.
+- :INVALID-BODY: the body does not hold to the media type's schema, read as
+  RESPONSE-FINDINGS reads one. Detail: likewise."
+  (check-type document (satisfies json-object?))
+  (check-type operation-id string)
+  (check-type query (satisfies %header-alist?))
+  (check-type headers (satisfies %header-alist?))
+  (check-type content-type (or null string))
+  (check-type body (or null (vector (unsigned-byte 8))))
+  (multiple-value-bind (operation pointer) (%operation-named document operation-id)
+    (if (null operation)
+        (list (%make-finding :unknown-operation "" operation-id))
+        (let ((parameters (%parameters document pointer)))
+          (append (%parameter-findings document parameters "query" query #'string=)
+                  (%parameter-findings document parameters "header" headers #'string-equal)
+                  (%request-body-findings document operation pointer content-type body))))))
+
 ;;; The ledger
 
 (defun %observation? (value)

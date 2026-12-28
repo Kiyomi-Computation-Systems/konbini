@@ -59,10 +59,26 @@ released. Included: spine-store (required, default-enabled) and spine-echo
   :serial t
   :components ((:file "spine")))
 
+(defsystem "konbini.app/full"
+  :description "The full profile (Phase 2 plan, WP21): the four capabilities,
+each bound to a fake provider until Phases 3 to 6, so it is not released.
+Included: fake-koseki (required, default-enabled), fake-akaibu, fake-shimbun
+and fake-tenki (optional, default-enabled)."
+  :license "BSD-3-Clause"
+  :depends-on ("konbini.app"
+               "konbini.service.fake-koseki" "konbini.service.fake-koseki/http"
+               "konbini.service.fake-akaibu" "konbini.service.fake-akaibu/http"
+               "konbini.service.fake-shimbun" "konbini.service.fake-shimbun/http"
+               "konbini.service.fake-tenki" "konbini.service.fake-tenki/http")
+  :pathname "src/profiles/"
+  :serial t
+  :components ((:file "full")))
+
 (defsystem "konbini.app/tests"
   :description "The tests of konbini.app."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "konbini.app" "konbini.app/spine" "konbini.lib.config"
+  :depends-on ("alexandria" "konbini.app" "konbini.app/full" "konbini.app/spine"
+               "konbini.lib.config"
                "konbini.lib.http" "konbini.lib.identity" "konbini.lib.identity/fixture"
                "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.openapi"
                "konbini.lib.openapi/source" "konbini.lib.random"
@@ -102,7 +118,9 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "operator-tests")
                (:file "effective-config-tests")
                (:file "contract-support")
-               (:file "contract-tests"))
+               (:file "contract-tests")
+               (:file "full-tests")
+               (:file "contract-full-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

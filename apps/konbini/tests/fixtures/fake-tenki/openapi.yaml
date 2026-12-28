@@ -1,0 +1,42 @@
+# The fragment of the fake provider of the weather (ADR 0008). JSON-compatible YAML only.
+x-konbini-fragment: 1
+capability: "weather"
+tags:
+  - name: "weather"
+    description: "The weather of a place."
+paths:
+  /current:
+    get:
+      operationId: "weather.getCurrent"
+      summary: "Read the weather now"
+      tags: ["weather"]
+      security: []
+      parameters:
+        - name: "latitude"
+          in: "query"
+          required: true
+          description: "Degrees north, in decimal digits."
+          schema: {type: "number", minimum: -90, maximum: 90}
+        - name: "longitude"
+          in: "query"
+          required: true
+          description: "Degrees east, in decimal digits."
+          schema: {type: "number", minimum: -180, maximum: 180}
+      responses:
+        "200":
+          description: "The weather."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/weather.Current"}
+              example: {temperature_c: 12.5, conditions: "clear", observed_at: "2026-09-13T14:25:31.482Z"}
+components:
+  schemas:
+    weather.Current:
+      type: "object"
+      properties:
+        temperature_c: {type: "number"}
+        conditions: {type: "string"}
+        observed_at: {type: "string", format: "date-time"}
+      required: ["temperature_c", "conditions", "observed_at"]
