@@ -500,7 +500,8 @@ application, and the number of facts of that system."
                     root
                     (lambda (name mode)
                       (vector-push-extend (list name mode) recorded)
-                      (make-load-observation :system name :mode mode :status 3))))
+                      (make-load-observation :system name :mode mode :status 3))
+                    :profiles '()))
          (calls (coerce recorded 'list)))
     (is equal (load-plan (system-facts root)) calls)
     (true calls)
@@ -592,7 +593,8 @@ application, and the number of facts of that system."
                   (uiop:truenamize (repository-root))
                   (lambda (name mode)
                     (make-load-observation :system name :mode mode :loaded-systems (list name)))
-                  :external external))))
+                  :external external
+                  :profiles '()))))
     (is equal '() (binary-findings-with #'konbini.lib.test-support::external-dependencies))
     (is equal '((:binary-reaches-libyaml "konbini.app")
                 (:binary-reaches-libyaml "konbini.app/full")
@@ -602,3 +604,248 @@ application, and the number of facts of that system."
            (if (string= name "alexandria")
                '("cl-libyaml")
                (konbini.lib.test-support::external-dependencies name)))))))
+;;; The dependencies a closure follows, read through ASDF, and the profile
+;;; checks against a fresh process (CD-01, CD-02, CD-05).
+
+(define-test system-facts-reads-every-dependency-a-closure-follows
+  (call-with-probe-fixtures
+   '(("libraries/r/konbini.lib.probe-reach.asd"
+      . "(defsystem \"konbini.lib.probe-reach\"
+  :defsystem-depends-on (\"alexandria\")
+  :depends-on (\"serapeum\")
+  :weakly-depends-on (\"trivia\")
+  :in-order-to ((test-op (test-op \"konbini.lib.probe-reach/tests\"))
+                (load-op (load-op \"parachute\")))
+  :components ((:module \"m\" :in-order-to ((compile-op (load-op \"chunga\")))
+                             :components ())))"))
+   (lambda (root)
+     (let ((fact (first (system-facts root))))
+       (is equal '("alexandria" "chunga" "parachute" "serapeum" "trivia")
+           (sort (copy-list (system-fact-reaches fact)) #'string<))
+       ;; The other rules still read the declared dependencies alone.
+       (is equal '("alexandria" "serapeum") (system-fact-depends-on fact))))))
+
+(define-test the-profile-declarations-are-those-of-the-profile-table
+  (is equal '(("konbini.app/spine" "KONBINI.APP.SPINE" "MAKE-SPINE-PROFILE" ())
+              ("konbini.app/full" "KONBINI.APP.FULL" "MAKE-FULL-PROFILE" ()))
+      (mapcar (lambda (declaration)
+                (list (profile-declaration-system declaration)
+                      (profile-declaration-package declaration)
+                      (profile-declaration-factory declaration)
+                      (profile-declaration-build-only declaration)))
+              (read-profile-declarations (repository-root))))
+  (is equal '()
+      (call-with-probe-fixtures '(("plans/readme.txt" . "no table"))
+                                #'read-profile-declarations)))
+
+(defun probe-profile-declaration (system)
+  (make-profile-declaration :system system
+                            :package (string-upcase (substitute #\. #\/ system))
+                            :factory "MAKE-PROBE-PROFILE"))
+
+(defun profile-definition (name &rest depends-on)
+  "An .asd of the profile system NAME and its source, profile.lisp, a pair of
+fixture files under services/probe-profile/."
+  (format nil "(defsystem ~S :depends-on ~S :components ((:file \"profile\")))"
+          name (cons "konbini.app" depends-on)))
+
+(defun profile-source (name services)
+  "The source of the profile system NAME, whose factory MAKE-PROBE-PROFILE
+answers a profile of SERVICES, the text of zero or more make-service-spec forms."
+  (let ((package (string-upcase (substitute #\. #\/ name))))
+    (format nil "(defpackage #:~A (:use #:common-lisp) (:export #:make-probe-profile))
+(in-package #:~A)
+(defun make-probe-profile ()
+  (konbini.app:make-profile :id :probe :services (list ~A)))" package package services)))
+
+(defun service-form (id manifest)
+  "A make-service-spec form of the service ID, whose one capability, ID, has the
+manifest function MANIFEST, a symbol as text."
+  (format nil "(konbini.app:make-service-spec
+   :id ~(~S~) :constructor #'identity
+   :capabilities (list (konbini.app:make-capability-spec
+                        :id ~(~S~) :default-mount \"/api/v1/~(~A~)\"
+                        :manifest #'~A :fragment #'~A)))" id id id manifest manifest))
+
+(define-test a-profile-whose-closure-holds-an-unnamed-http-system-is-found
+  ;; probe-cap's capability takes its manifest from the primary system, so
+  ;; nothing names probe-cap/http; probe-named's takes it from its /http
+  ;; system.
+  (let ((files
+          (list (cons "services/probe-cap/konbini.service.probe-cap.asd"
+                      "(defsystem \"konbini.service.probe-cap\" :components ((:file \"cap\")))
+(defsystem \"konbini.service.probe-cap/http\" :depends-on (\"konbini.service.probe-cap\")
+  :components ((:file \"cap-http\")))")
+                (cons "services/probe-cap/cap.lisp"
+                      "(defpackage #:konbini.service.probe-cap (:use #:common-lisp) (:export #:manifest))
+(in-package #:konbini.service.probe-cap)
+(defun manifest () (list :operations '()))")
+                (cons "services/probe-cap/cap-http.lisp"
+                      "(defpackage #:konbini.service.probe-cap.http (:use #:common-lisp))")
+                (cons "services/probe-named/konbini.service.probe-named.asd"
+                      "(defsystem \"konbini.service.probe-named\")
+(defsystem \"konbini.service.probe-named/http\" :components ((:file \"named-http\")))")
+                (cons "services/probe-named/named-http.lisp"
+                      "(defpackage #:konbini.service.probe-named.http (:use #:common-lisp) (:export #:manifest))
+(in-package #:konbini.service.probe-named.http)
+(defun manifest () (list :operations '()))")
+                (cons "services/probe-profile/konbini.service.probe-profile.asd"
+                      (profile-definition "konbini.service.probe-profile"
+                                          "konbini.service.probe-cap/http"
+                                          "konbini.service.probe-named/http"))
+                (cons "services/probe-profile/profile.lisp"
+                      (profile-source
+                       "konbini.service.probe-profile"
+                       (format nil "~A ~A"
+                               (service-form :cap "konbini.service.probe-cap:manifest")
+                               (service-form :named "konbini.service.probe-named.http:manifest")))))))
+    (call-with-probe-fixtures
+     files
+     (lambda (root)
+       (let* ((definitions (mapcar (lambda (file) (merge-pathnames (car file) root))
+                                   (remove-if-not (lambda (file)
+                                                    (string= "asd" (pathname-type (car file))))
+                                                  files)))
+              (findings (konbini.lib.test-support::boundary-findings
+                         root
+                         (lambda (name mode)
+                           (make-load-observation :system name :mode mode
+                                                  :loaded-systems (list name)))
+                         :profiles (list (probe-profile-declaration "konbini.service.probe-profile"))
+                         :observe-profile (lambda (declaration providers)
+                                            (observe-profile! (repository-root) declaration providers
+                                                              :definition-files definitions)))))
+         (is equal '((:provider-not-represented "konbini.service.probe-profile"))
+             (only :provider-not-represented findings))
+         (is equal '() (only :load-failed findings))
+         (is equal '() (only :load-changes-router findings))
+         (let ((finding (find :provider-not-represented findings :key #'boundary-finding-rule)))
+           (true (and finding (search "konbini.service.probe-cap/http"
+                                      (boundary-finding-detail finding))))))))))
+
+(defun observe-router-changes (source)
+  "The PROFILE-OBSERVATION of a profile whose one provider,
+konbini.service.probe-reg/http, has the source SOURCE, and whose profile value
+has no service."
+  (let ((files (list (cons "services/probe-reg/konbini.service.probe-reg.asd"
+                           "(defsystem \"konbini.service.probe-reg\")
+(defsystem \"konbini.service.probe-reg/http\" :components ((:file \"reg\")))")
+                     (cons "services/probe-reg/reg.lisp" source)
+                     (cons "services/probe-profile/konbini.service.probe-profile.asd"
+                           (profile-definition "konbini.service.probe-profile"
+                                               "konbini.service.probe-reg/http"))
+                     (cons "services/probe-profile/profile.lisp"
+                           (profile-source "konbini.service.probe-profile" "")))))
+    (call-with-probe-fixtures
+     files
+     (lambda (root)
+       (observe-profile! (repository-root)
+                         (probe-profile-declaration "konbini.service.probe-profile")
+                         '("konbini.service.probe-reg/http")
+                         :definition-files
+                         (mapcar (lambda (file) (merge-pathnames (car file) root))
+                                 (remove-if-not (lambda (file)
+                                                  (string= "asd" (pathname-type (car file))))
+                                                files)))))))
+
+(define-test observe-profile-sees-a-route-registered-at-load
+  ;; FL-BND-02's ways to register, each into something a router reads: a new
+  ;; list, a change in place, a function of the router replaced, and a method
+  ;; on the server's dispatch.
+  (dolist (case '(("KONBINI.APP::*OPERATIONAL-ROUTES* value"
+                   "(let ((routes (find-symbol \"*OPERATIONAL-ROUTES*\" \"KONBINI.APP\")))
+  (setf (symbol-value routes)
+        (append (symbol-value routes) (list (list :get \"/probe\" \"probe.x\" :health)))))")
+                  ("KONBINI.APP::*OPERATIONAL-ROUTES* value"
+                   "(setf (second (first (symbol-value
+                        (find-symbol \"*OPERATIONAL-ROUTES*\" \"KONBINI.APP\"))))
+      \"/probe\")")
+                  ("KONBINI.LIB.HTTP::FIND-ROUTE function"
+                   "(let* ((name (find-symbol \"FIND-ROUTE\" \"KONBINI.LIB.HTTP\"))
+       (found (fdefinition name)))
+  (setf (fdefinition name) (lambda (&rest arguments) (apply found arguments))))")
+                  ("HUNCHENTOOT:ACCEPTOR-DISPATCH-REQUEST methods"
+                   "(defclass cl-user::probe-acceptor () ())
+(defmethod hunchentoot:acceptor-dispatch-request ((acceptor cl-user::probe-acceptor) request)
+  (declare (ignore request))
+  nil)")))
+    (destructuring-bind (place source) case
+      (let ((observation (observe-router-changes source)))
+        (is = 0 (profile-observation-status observation))
+        (is equal (list (list "konbini.service.probe-reg/http" place))
+            (profile-observation-router-changes observation))))))
+
+(define-test observe-profile-of-a-provider-that-registers-nothing-is-clean
+  (let ((observation (observe-router-changes
+                      "(defpackage #:konbini.service.probe-reg.http (:use #:common-lisp))
+(in-package #:konbini.service.probe-reg.http)
+(defvar *own* (list 1))")))
+    (is = 0 (profile-observation-status observation))
+    (is equal '() (profile-observation-router-changes observation))
+    (is equal '() (profile-observation-manifest-packages observation))))
+
+(define-test observe-profile-of-the-real-profiles-is-clean
+  (is = 2 (length (read-profile-declarations (repository-root))))
+  (dolist (declaration (read-profile-declarations (repository-root)))
+    (let ((observation (observe-profile!
+                        (repository-root) declaration
+                        (provider-systems (system-facts (repository-root))
+                                          (profile-declaration-system declaration)
+                                          #'konbini.lib.test-support::external-dependencies))))
+      (is = 0 (profile-observation-status observation))
+      (is equal '() (profile-observation-router-changes observation))
+      (true (profile-observation-manifest-packages observation)))))
+
+(define-test boundary-findings-include-the-closure-findings
+  (call-with-probe-fixtures
+   '(("services/probe-alone/konbini.service.probe-alone.asd"
+      . "(defsystem \"konbini.service.probe-alone\")
+(defsystem \"konbini.service.probe-alone/standalone\" :weakly-depends-on (\"parachute\"))"))
+   (lambda (root)
+     (let ((findings (konbini.lib.test-support::boundary-findings
+                      root
+                      (lambda (name mode)
+                        (make-load-observation :system name :mode mode
+                                               :loaded-systems (list name))))))
+       (is equal '((:closure-holds-test-code "konbini.service.probe-alone/standalone"))
+           (only :closure-holds-test-code findings))))))
+
+(define-test boundary-findings-judge-the-profiles-of-the-table-in-a-process
+  (flet ((quiet (name mode)
+           (make-load-observation :system name :mode mode :loaded-systems (list name))))
+    (let ((seen '()))
+      (konbini.lib.test-support::boundary-findings
+       (uiop:truenamize (repository-root)) #'quiet
+       :observe-profile (lambda (declaration providers)
+                          (push (list (profile-declaration-system declaration)
+                                      (and providers t))
+                                seen)
+                          (make-profile-observation
+                           :system (profile-declaration-system declaration))))
+      (is equal '(("konbini.app/spine" t) ("konbini.app/full" t)) (reverse seen)))
+    ;; Without a stand-in, each profile is observed in a process of its own,
+    ;; which fails for a system that is not there.
+    (let ((findings (let ((*error-output* (make-broadcast-stream)))
+                      (konbini.lib.test-support::boundary-findings
+                       (uiop:truenamize (repository-root)) #'quiet
+                       :profiles (list (probe-profile-declaration
+                                        "konbini.service.probe-absent"))))))
+      (is equal '((:load-failed "konbini.service.probe-absent"))
+          (only :load-failed findings)))))
+
+(defun build-script-facets ()
+  "The facets that scripts/build.lisp refuses in a loaded system, read from
+the script without running it, or NIL when it names none."
+  (with-open-file (stream (merge-pathnames "scripts/build.lisp" (repository-root)))
+    (let ((*read-eval* nil)
+          (*package* (find-package "KONBINI.LIB.TEST-SUPPORT.TESTS")))
+      (nlet next ()
+        (let ((form (read stream nil :end)))
+          (cond ((eq form :end) nil)
+                ((and (consp form) (consp (rest form)) (symbolp (second form))
+                      (string= "*TEST-ONLY-FACETS*" (symbol-name (second form))))
+                 (second (third form)))
+                (t (next))))))))
+
+(define-test the-build-refuses-the-facets-the-closure-rule-refuses
+  (is equal konbini.lib.test-support::+test-only-facets+ (build-script-facets)))

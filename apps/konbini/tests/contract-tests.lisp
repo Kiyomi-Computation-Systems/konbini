@@ -206,6 +206,11 @@ document gives as its example."
         (lambda (application port)
           (declare (ignore application))
           (ct-insecure! recorder port (ct-operations) #'ct-request-of)))
+       ;; ADR 0003: no provider's name in any answer, headers or body
+       (true (plusp (ct-recorder-scanned recorder)))
+       (is equal '()
+           (remove-duplicates (ct-recorder-leaks recorder) :test #'equal)
+           "a provider's name in an answer")
        (is equal '()
            (ct-findings-text
             (konbini.lib.openapi:ledger-findings

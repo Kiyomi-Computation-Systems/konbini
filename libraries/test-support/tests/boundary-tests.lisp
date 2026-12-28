@@ -1077,3 +1077,181 @@ imports from IMPORTS."
                             ("konbini.lib.a" "konbini.lib.c")
                             ("konbini.lib.c")
                             ("konbini.lib.b" "konbini.lib.c" "cl-libyaml")))))
+
+;;; The dependency closure of a binary (ADR 0002, "Dependency-boundary
+;;; checks"; CD-05): what a profile or a /standalone system builds holds no
+;;; /tests, /fixture or /conformance system and no Parachute.
+
+(defun closure-facts (entries)
+  "The facts of ENTRIES, each a list (NAME DEPENDS-ON REACHES)."
+  (mapcar (lambda (entry)
+            (destructuring-bind (name &optional depends-on reaches) entry
+              (make-system-fact :name name :file #p"/repo/x/x.asd"
+                                :depends-on depends-on :reaches reaches)))
+          entries))
+
+(defun closure-findings-of (entries &optional (external (constantly '())))
+  (findings-of (closure-findings (closure-facts entries) external)))
+
+(define-test a-binary-whose-closure-holds-test-code-is-found
+  (dolist (name '("konbini.service.a/tests" "konbini.lib.b/fixture" "konbini.lib.b/conformance"
+                  "konbini.lib.b/conformance/extra" "parachute"))
+    (is equal '((:closure-holds-test-code "konbini.app/full"))
+        (closure-findings-of `(("konbini.app/full" ("konbini.service.a"))
+                               ("konbini.service.a" ("konbini.lib.b"))
+                               ("konbini.lib.b" (,name))))))
+  ;; a /standalone system is a binary too, and the application itself
+  (is equal '((:closure-holds-test-code "konbini.app"))
+      (closure-findings-of '(("konbini.app" ("konbini.lib.b/fixture")))))
+  (is equal '((:closure-holds-test-code "konbini.service.a/standalone"))
+      (closure-findings-of '(("konbini.service.a/standalone" ("parachute"))))))
+
+(define-test the-closure-follows-what-the-facts-reach-and-other-systems
+  ;; REACHES holds the weak and :IN-ORDER-TO dependencies; a system that is
+  ;; not the project's is asked about.
+  (is equal '((:closure-holds-test-code "konbini.app/full"))
+      (closure-findings-of '(("konbini.app/full" () ("konbini.lib.b/fixture")))))
+  (is equal '((:closure-holds-test-code "konbini.app/full"))
+      (closure-findings-of '(("konbini.app/full" ("third-party")))
+                           (lambda (name)
+                             (if (string= name "third-party") '("parachute") '()))))
+  (let ((finding (first (closure-findings
+                         (closure-facts '(("konbini.app/full" ("konbini.lib.a"))
+                                          ("konbini.lib.a" ("konbini.lib.b/fixture"))))
+                         (constantly '())))))
+    (is equal "its closure holds konbini.lib.b/fixture through konbini.lib.a"
+        (and finding (boundary-finding-detail finding)))))
+
+(define-test a-closure-without-test-code-is-not-found-for-where-its-systems-live
+  ;; The fakes of the profiles live under tests/fixtures/ (decision 22 of the
+  ;; Phase 2 plan) and are judged by name alone; a cycle ends; test systems,
+  ;; libraries and services are not binaries.
+  (is equal '()
+      (closure-findings-of
+       '(("konbini.app/full" ("konbini.service.fake-x" "konbini.service.fake-x/http"))
+         ("konbini.service.fake-x" ("konbini.lib.a"))
+         ("konbini.service.fake-x/http" ("konbini.service.fake-x"))
+         ("konbini.lib.a" ("konbini.app/full"))
+         ("konbini.app/tests" ("parachute" "konbini.lib.b/fixture"))
+         ("konbini.service.fake-x/tests" ("parachute"))))))
+
+;;; Every compiled provider is represented (ADR 0002, "Profile and activation
+;;; checks"; CD-01), and loading one changes no router ("Load-side-effect
+;;; checks"; CD-02).
+
+(defun profile-findings-of (closure packages &key build-only (status 0) changes)
+  "The (RULE SUBJECT) lists of one profile konbini.app/probe, whose system
+depends on CLOSURE and whose capabilities' manifests are in PACKAGES."
+  (findings-of
+   (profile-findings
+    (closure-facts `(("konbini.app/probe" ,closure)))
+    (list (make-profile-declaration :system "konbini.app/probe" :package "X" :factory "Y"
+                                    :build-only build-only))
+    (list (make-profile-observation :system "konbini.app/probe" :status status
+                                    :manifest-packages packages :router-changes changes))
+    (constantly '()))))
+
+(define-test a-compiled-http-system-that-no-capability-names-is-found
+  (is equal '((:provider-not-represented "konbini.app/probe"))
+      (profile-findings-of '("konbini.service.a/http") '()))
+  ;; The match is by the whole system name: a capability that names the
+  ;; primary system, or another system of the service, does not stand for
+  ;; its /http system.
+  (is equal '((:provider-not-represented "konbini.app/probe"))
+      (profile-findings-of '("konbini.service.a" "konbini.service.a/http")
+                           '("KONBINI.SERVICE.A")))
+  (is equal '((:provider-not-represented "konbini.app/probe"))
+      (profile-findings-of '("konbini.service.a/http") '("KONBINI.SERVICE.A.ADMIN-HTTP")))
+  (is equal '((:provider-not-represented "konbini.app/probe"))
+      (profile-findings-of '("konbini.service.a/http" "konbini.service.b/http")
+                           '("KONBINI.SERVICE.A.HTTP")))
+  (is equal '()
+      (profile-findings-of '("konbini.service.a/http") '("KONBINI.SERVICE.A.HTTP")))
+  (is equal '()
+      (profile-findings-of '("konbini.service.a/http") '("KONBINI.SERVICE.A.HTTP.ROUTES"))))
+
+(define-test a-build-only-provider-is-marked-and-a-stale-mark-is-found
+  (is equal '()
+      (profile-findings-of '("konbini.service.a/http") '()
+                           :build-only '("konbini.service.a/http")))
+  (is equal '((:build-only-marker-stale "konbini.app/probe"))
+      (profile-findings-of '() '() :build-only '("konbini.service.a/http")))
+  (is equal '((:build-only-marker-stale "konbini.app/probe"))
+      (profile-findings-of '("konbini.service.a/http") '("KONBINI.SERVICE.A.HTTP")
+                           :build-only '("konbini.service.a/http"))))
+
+(define-test a-load-that-changes-what-a-router-reads-is-found
+  (is equal '((:load-changes-router "konbini.app/probe"))
+      (profile-findings-of '() '() :changes '(("konbini.service.a/http" "KONBINI.APP::X value"))))
+  (is equal '((:load-failed "konbini.app/probe"))
+      (profile-findings-of '("konbini.service.a/http") '() :status 1)))
+
+(define-test a-profile-system-without-a-declaration-is-found
+  (is equal '((:profile-not-declared "konbini.app/extra"))
+      (findings-of (profile-findings (closure-facts '(("konbini.app") ("konbini.app/extra")
+                                                      ("konbini.app/tests")))
+                                     '() '() (constantly '())))))
+
+(define-test a-weak-dependency-of-the-project-on-cl-libyaml-is-found
+  (is equal '((:binary-reaches-libyaml "konbini.app/full"))
+      (findings-of (binary-findings (closure-facts '(("konbini.app/full" () ("cl-libyaml"))))
+                                    (constantly '())))))
+
+(define-test every-http-facet-of-a-service-is-a-provider
+  (dolist (facet '("http-admin" "http/admin"))
+    (let ((name (concatenate 'string "konbini.service.a/" facet)))
+      (is equal '((:provider-not-represented "konbini.app/probe"))
+          (profile-findings-of (list name) '()))
+      ;; Naming its /http sibling does not stand for it.
+      (is equal '((:provider-not-represented "konbini.app/probe"))
+          (profile-findings-of (list name "konbini.service.a/http")
+                               '("KONBINI.SERVICE.A.HTTP")))))
+  (is equal '()
+      (profile-findings-of '("konbini.service.a/http-admin") '("KONBINI.SERVICE.A.HTTP-ADMIN")))
+  (is equal '()
+      (profile-findings-of '("konbini.service.a/http/admin") '("KONBINI.SERVICE.A.HTTP.ADMIN")))
+  ;; No facet of its own: a package below .HTTP belongs to /http.
+  (is equal '()
+      (profile-findings-of '("konbini.service.a/http") '("KONBINI.SERVICE.A.HTTP.ADMIN")))
+  ;; A facet that only starts with the letters is none.
+  (is equal '()
+      (profile-findings-of '("konbini.service.a/httpd") '())))
+
+(define-test a-project-system-name-is-all-lower-case
+  (dolist (name '("konbini.service.a/Tests" "Konbini.service.a"))
+    (is equal (list (list :system-name-case name))
+        (only :system-name-case
+              (layout (fact name "/repo/services/a/konbini.service.a.asd")))))
+  (is equal '()
+      (only :system-name-case
+            (layout (fact "konbini.service.a/tests" "/repo/services/a/konbini.service.a.asd")))))
+
+;;; A provider supplies a manifest and owns no route or listener (ADR 0003,
+;;; acceptance criterion 5): no service system names the server or the router.
+
+(defun server-findings-of (entries)
+  "The :SERVICE-DEPENDS-ON-SERVER findings of the facts ENTRIES, as for
+CLOSURE-FACTS."
+  (only :service-depends-on-server (dependency-findings (closure-facts entries))))
+
+(define-test a-service-may-not-depend-on-the-server-or-the-router
+  (dolist (server '("hunchentoot" "ningle" "myway" "clack" "clack-handler-hunchentoot" "clack/util"
+                    "lack" "lack-component" "lack/request"))
+    (dolist (name '("konbini.service.a" "konbini.service.a/http" "konbini.service.a/standalone"))
+      (is equal (list (list :service-depends-on-server name))
+          (server-findings-of (list (list name (list server)))))
+      ;; a weak or an :IN-ORDER-TO edge too
+      (is equal (list (list :service-depends-on-server name))
+          (server-findings-of (list (list name '() (list server))))))))
+
+(define-test only-a-service-that-names-the-server-itself-is-found
+  ;; Test systems, libraries and the application may; a service reaches
+  ;; Ningle through konbini.lib.http; and other names are no server.
+  (is equal '()
+      (server-findings-of '(("konbini.service.a/tests" ("hunchentoot" "clack"))
+                            ("konbini.service.a/fixture" ("ningle"))
+                            ("konbini.service.a/conformance" ("lack"))
+                            ("konbini.lib.http" ("ningle" "lack-component" "myway"))
+                            ("konbini.app" ("hunchentoot" "clack-handler-hunchentoot"))
+                            ("konbini.service.a/http" ("konbini.lib.http"))
+                            ("konbini.service.a" ("clackety" "lacquer" "hunchentoot-errors"))))))

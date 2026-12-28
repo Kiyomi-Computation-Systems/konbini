@@ -134,6 +134,16 @@ for path in /api/v1/accounts/status /api/v1/accounts/session /api/v1/archives/it
   check "the document has $path" document_has "$path"
 done
 check "the document has no path under a provider's name" no grep -q '"/api/v1/fake-' "$dir/served.json"
+# ADR 0003, "Enforcement and verification": no provider's name in what a client
+# reads, neither in the document nor in the headers (or bodies) of answers.
+names='akaibu|shimbun|koseki|tenki'
+check "the served document holds no provider's name" no grep -qiE "$names" "$dir/served.json"
+for path in /health /health/ready /openapi.json /api/v1/accounts/status /api/v1/archives/items \
+  /api/v1/reader/feeds '/api/v1/weather/current?latitude=35.6&longitude=139.7' /api/v1/nothing; do
+  get "$path"
+  check "GET $path was answered (was $code)" grep -q '^HTTP/' "$dir/reply"
+  check "GET $path: no provider's name in the answer" no grep -qiE "$names" "$dir/reply"
+done
 check "the executable has the koseki database open" opened "$koseki"
 check "the executable has the akaibu database open" opened "$akaibu"
 stop a

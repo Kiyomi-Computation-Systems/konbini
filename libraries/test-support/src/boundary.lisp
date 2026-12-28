@@ -10,11 +10,14 @@
   "What ASDF says of one project system: its NAME, the definition FILE that
 defines it, the names of the systems it DEPENDS-ON directly (build-time
 dependencies included), and the pathname of every source file among its
-components, COMPONENT-FILES."
+components, COMPONENT-FILES. REACHES names every system whose building can
+involve it: DEPENDS-ON, its weak dependencies, and what :IN-ORDER-TO of it
+or of a component names for an operation other than the test operation."
   (name "" :read-only t :type string)
   (file nil :read-only t :type pathname)
   (depends-on '() :read-only t :type list)
-  (component-files '() :read-only t :type list))
+  (component-files '() :read-only t :type list)
+  (reaches '() :read-only t :type list))
 
 (defstruct (package-fact (:copier nil))
   "A package that loading one system created: its NAME, the names of the
@@ -276,6 +279,17 @@ nested below an owner's directory is the case: the owner's
                                "a system defined in the repository root has components"))))
            facts))
 
+(defun %name-case-findings (facts)
+  "The :SYSTEM-NAME-CASE findings of FACTS: a project system, in any case of
+its konbini. prefix, whose name is not all lower case. The other rules compare
+names as written, so such a system would slip past them."
+  (mappend (lambda (name)
+             (when (and (uiop:string-prefix-p "konbini." (string-downcase name))
+                        (some #'upper-case-p name))
+               (list (%boundary-finding :system-name-case name
+                                        "a project system's name is all lower case"))))
+           (remove-duplicates (mapcar #'system-fact-name facts) :test #'string= :from-end t)))
+
 (defun layout-findings (facts definition-files root)
   "The BOUNDARY-FINDINGs of ADR 0002's layout and naming checks among
 FACTS, a list of SYSTEM-FACTs, given DEFINITION-FILES, the pathname of
@@ -284,7 +298,8 @@ every project .asd file, and ROOT, the repository's directory."
   (check-type definition-files list)
   (check-type root pathname)
   (let ((judged (remove-if-not #'%konbini-fact? facts)))
-    (append (%asd-basename-findings judged definition-files)
+    (append (%name-case-findings facts)
+            (%asd-basename-findings judged definition-files)
             (%secondary-file-findings judged)
             (%owner-directory-findings judged root)
             (%component-escape-findings judged)
@@ -370,6 +385,32 @@ of them names."
             (append (system-fact-depends-on fact)
                     (gethash (system-fact-name fact) table))))))
 
+(defun %server-system? (name)
+  "True when NAME is a system of the HTTP server or of a router: hunchentoot,
+ningle, myway, or clack or lack or a system of theirs."
+  (or (and (member name '("hunchentoot" "ningle" "myway" "clack" "lack") :test #'string=) t)
+      (some (lambda (prefix) (uiop:string-prefix-p prefix name))
+            '("clack-" "clack/" "lack-" "lack/"))))
+
+(defun %server-dependency-findings (facts)
+  "The :SERVICE-DEPENDS-ON-SERVER findings of FACTS: a system of a service,
+one that is not test-only, names the HTTP server or a router in a dependency
+of any form. A provider supplies a manifest and cannot own process routes or
+the listener (ADR 0003, acceptance criterion 5; the owner's decision of
+2026-12-28, plan decision 41). Only what the service declares itself is
+judged: it reaches the router through konbini.lib.http, which may name it."
+  (let ((table (%reach-table facts)))
+    (mappend
+     (lambda (name)
+       (when (and (eq (system-family name) :service)
+                  (not (%test-only-system? name)))
+         (mapcar (lambda (server)
+                   (%boundary-finding :service-depends-on-server name
+                                      (format nil "depends on ~A" server)))
+                 (remove-duplicates (remove-if-not #'%server-system? (gethash name table))
+                                    :test #'string= :from-end t))))
+     (%system-names facts))))
+
 (defun dependency-findings (facts)
   "The BOUNDARY-FINDINGs of the dependency rules that the declared
 dependencies of FACTS, a list of SYSTEM-FACTs, break. Each dependency must
@@ -378,7 +419,9 @@ dependency can break an owner rule, a /conformance rule and the /fixture
 rule; each is reported."
   (check-type facts list)
   (let ((dependencies-by-name (%dependencies-by-name facts)))
-    (mappend
+    (append
+     (%server-dependency-findings facts)
+     (mappend
      (lambda (fact)
        (let ((name (system-fact-name fact)))
          (multiple-value-bind (kind primary) (system-family name)
@@ -397,7 +440,7 @@ rule; each is reported."
                                                          dependencies-by-name)
                                       (%fixture-rule name dependency))))))
             (system-fact-depends-on fact)))))
-     facts)))
+     facts))))
 
 (defun aggregation-findings (facts aggregated)
   "The BOUNDARY-FINDINGs of the aggregation rule among FACTS, a list of
@@ -457,12 +500,12 @@ SEEN is a table of the names already searched, which this adds to."
 (defun binary-findings (facts external-dependencies)
   "The BOUNDARY-FINDINGs of the rule that the binary holds no source reader:
 no application or profile system among FACTS, a list of SYSTEM-FACTs, reaches
-cl-libyaml through the systems it depends on, however many stand between
+cl-libyaml through the systems it depends on or reaches, however many stand between
 (:BINARY-REACHES-LIBYAML). EXTERNAL-DEPENDENCIES is a function of the name of
 a system that no fact describes, which answers the names it depends on."
   (check-type facts list)
   (check-type external-dependencies function)
-  (let ((by-name (%dependencies-by-name facts)))
+  (let ((by-name (%reach-table facts)))
     (flet ((dependencies-of (name)
              (multiple-value-bind (known present?) (gethash name by-name)
                (if present? known (funcall external-dependencies name)))))
@@ -477,6 +520,257 @@ a system that no fact describes, which answers the names it depends on."
                                       (butlast way))))))))
                (remove-duplicates (mapcar #'system-fact-name facts) :test #'string=
                                                                     :from-end t)))))
+
+(defstruct (profile-declaration (:copier nil))
+  "A build profile as the checks need it: the SYSTEM of the profile, the
+PACKAGE and name of its FACTORY, and BUILD-ONLY, the names of the /http
+systems it compiles in on purpose without naming them in a capability (ADR
+0002, \"Profile and activation checks\": build-only infrastructure)."
+  (system "" :read-only t :type string)
+  (package "" :read-only t :type string)
+  (factory "" :read-only t :type string)
+  (build-only '() :read-only t :type list))
+
+(defstruct (profile-observation (:copier nil))
+  "What a fresh sealed SBCL saw when it loaded the application, then each /http
+system of the profile SYSTEM, then the profile, and made the profile value.
+STATUS is that process's exit status. MANIFEST-PACKAGES names the home package
+of each capability's manifest function, in profile order, the empty string for
+a function without one. ROUTER-CHANGES holds, as (SYSTEM PLACE) lists, each
+thing a router reads that loading SYSTEM changed: PLACE names a global or
+function of a project package, or a method list."
+  (system "" :read-only t :type string)
+  (status 0 :read-only t :type integer)
+  (manifest-packages '() :read-only t :type list)
+  (router-changes '() :read-only t :type list))
+
+;;; The closure of a binary
+
+(alexandria:define-constant +test-only-facets+ '("tests" "fixture" "conformance")
+  :test #'equal
+  :documentation "The facets, the first part of a system name after its
+slash, of the systems no binary may hold.")
+
+(defun %facet-head (name)
+  "The text of the system name NAME between its first slash and the next, or
+NIL when it has no slash."
+  (let ((facet (nth-value 1 (%split-system-name name))))
+    (and facet (subseq facet 0 (position #\/ facet)))))
+
+(defun %test-only-system? (name)
+  "True when NAME is a system that is for tests alone: a /tests, /fixture or
+/conformance system, or one below it, or Parachute. It is judged by its name,
+never by the directory that holds it: a profile's providers may be fakes that
+live under tests/fixtures/."
+  (or (string= name "parachute")
+      (and (member (%facet-head name) +test-only-facets+ :test #'equal) t)))
+
+(defun %binary-root? (name)
+  "True when the system NAME is what a built executable is made from: the
+application or a profile of it, or a service's /standalone system (ADR 0002,
+\"Dependency-boundary checks\")."
+  (or (%application-binary? name)
+      (multiple-value-bind (kind primary facet) (system-family name)
+        (declare (ignore primary))
+        (and (eq kind :service) (equal facet "standalone")))))
+
+(defun %reach-table (facts)
+  "A table from the name of each of FACTS to every system it depends on or
+reaches. A name that several facts share maps to what any of them names."
+  (let ((table (make-hash-table :test 'equal)))
+    (dolist (fact facts table)
+      (setf (gethash (system-fact-name fact) table)
+            (append (system-fact-depends-on fact)
+                    (system-fact-reaches fact)
+                    (gethash (system-fact-name fact) table))))))
+
+(defun %closure-walk (root table external-dependencies)
+  "Two values: the names of the systems of ROOT's closure, ROOT left out, in
+the order first met, and a table from each to the name it was first met
+under. TABLE is a %REACH-TABLE; EXTERNAL-DEPENDENCIES answers for a name it
+lacks. A test-only system is listed but not walked past: what it needs is
+its own."
+  (let ((parents (make-hash-table :test 'equal)))
+    (setf (gethash root parents) nil)
+    (nlet walk ((stack (list root))
+                (met '()))
+      (if (endp stack)
+          (values (nreverse met) parents)
+          (let* ((name (first stack))
+                 (next (if (and (%test-only-system? name) (string/= name root))
+                           '()
+                           (multiple-value-bind (known present?) (gethash name table)
+                             (if present? known (funcall external-dependencies name)))))
+                 (new (remove-if (lambda (dependency)
+                                   (nth-value 1 (gethash dependency parents)))
+                                 (remove-duplicates next :test #'string= :from-end t))))
+            (dolist (dependency new)
+              (setf (gethash dependency parents) name))
+            (walk (append new (rest stack))
+                  (revappend new met)))))))
+
+(defun %way-from-root (name parents)
+  "The names between the root of a closure and NAME, root side first, both
+left out, by PARENTS, the table of %CLOSURE-WALK."
+  (nlet back ((at (gethash name parents))
+              (way '()))
+    (if (null (gethash at parents))
+        way
+        (back (gethash at parents) (cons at way)))))
+
+(defun %system-names (facts)
+  "The names of FACTS, each once, in order."
+  (remove-duplicates (mapcar #'system-fact-name facts) :test #'string= :from-end t))
+
+(defun closure-findings (facts external-dependencies)
+  "The BOUNDARY-FINDINGs of ADR 0002, \"Dependency-boundary checks\", over the
+whole closure of each application, profile and /standalone system among
+FACTS: it holds no /tests, /fixture or /conformance system and no Parachute
+(:CLOSURE-HOLDS-TEST-CODE). The closure follows what each system depends on
+and reaches. EXTERNAL-DEPENDENCIES is a function of the name of a system that
+no fact describes, which answers the names it depends on.
+
+The walk reads declarations only. What a build loads by code, in a :PERFORM
+method or with a call of ASDF:LOAD-SYSTEM, is not in it: scripts/build.lisp
+catches that when the executable is built, by the systems that are loaded."
+  (check-type facts list)
+  (check-type external-dependencies function)
+  (let ((table (%reach-table facts)))
+    (mappend
+     (lambda (root)
+       (multiple-value-bind (met parents) (%closure-walk root table external-dependencies)
+         (mappend (lambda (name)
+                    (when (%test-only-system? name)
+                      (list (%boundary-finding
+                             :closure-holds-test-code root
+                             (format nil "its closure holds ~A~@[ through ~{~A~^, ~}~]"
+                                     name (%way-from-root name parents))))))
+                  met)))
+     (remove-if-not #'%binary-root? (%system-names facts)))))
+
+;;; The providers of a profile
+
+(defun %provider-facet? (facet)
+  "True when FACET, the text after a system name's first slash or NIL, is that
+of a route provider: http, or one that starts http/ or http-."
+  (and facet
+       (or (string= facet "http")
+           (uiop:string-prefix-p "http/" facet)
+           (uiop:string-prefix-p "http-" facet))))
+
+(defun provider-systems (facts system external-dependencies)
+  "The provider systems, /http and those %PROVIDER-FACET? takes, in the closure of SYSTEM, a profile's system among FACTS,
+sorted. EXTERNAL-DEPENDENCIES is as for CLOSURE-FINDINGS."
+  (check-type facts list)
+  (check-type system string)
+  (check-type external-dependencies function)
+  (sort (remove-if-not (lambda (name)
+                         (multiple-value-bind (kind primary facet) (system-family name)
+                           (declare (ignore primary))
+                           (and (eq kind :service) (%provider-facet? facet))))
+                       (%closure-walk system (%reach-table facts) external-dependencies))
+        #'string<))
+
+(defun %system-of-package (package-name)
+  "The name of the service system that the package named PACKAGE-NAME mirrors,
+dots for slashes, \"konbini.service.x/http/y\" for KONBINI.SERVICE.X.HTTP.Y,
+or NIL for a package of no service or of its primary system."
+  (multiple-value-bind (kind primary) (%package-owner package-name)
+    (when (eq kind :service)
+      (let ((rest (subseq (string-downcase package-name) (length primary))))
+        (when (> (length rest) 1)
+          (concatenate 'string primary "/" (substitute #\/ #\. (subseq rest 1))))))))
+
+(defun %represented-provider (package-name providers)
+  "The one of PROVIDERS, provider systems, that the package named PACKAGE-NAME
+belongs to, or NIL: the one with the longest name that is the system the
+package mirrors, or above it. A package below .HTTP with no system of its own
+thus belongs to /http, and /http-admin never to /http."
+  (let ((system (%system-of-package package-name)))
+    (when system
+      (reduce (lambda (best provider)
+                (if (and (or (string= provider system)
+                             (uiop:string-prefix-p (concatenate 'string provider "/") system))
+                         (> (length provider) (length best)))
+                    provider
+                    best))
+              providers :initial-value nil))))
+
+(defun %provider-findings (declaration observation providers)
+  "The :PROVIDER-NOT-REPRESENTED and :BUILD-ONLY-MARKER-STALE findings of the
+profile of DECLARATION, whose closure holds PROVIDERS, provider systems, and
+whose value OBSERVATION saw. A provider is represented by the capability
+whose manifest function is defined in it, matched by its whole name."
+  (let ((system (profile-declaration-system declaration))
+        (build-only (profile-declaration-build-only declaration))
+        (named (remove nil (mapcar (lambda (package)
+                                     (%represented-provider package providers))
+                                   (profile-observation-manifest-packages observation)))))
+    (append
+     (mappend (lambda (provider)
+                (unless (or (member provider named :test #'string=)
+                            (member provider build-only :test #'string=))
+                  (list (%boundary-finding
+                         :provider-not-represented system
+                         (format nil "its closure holds ~A, and no capability's manifest is a ~
+                                      named function of its own, defined in it (a lambda or ~
+                                      another system's function does not count), and no ~
+                                      build-only mark names it" provider)))))
+              providers)
+     (mappend (lambda (marked)
+                (when (or (member marked named :test #'string=)
+                          (not (member marked providers :test #'string=)))
+                  (list (%boundary-finding
+                         :build-only-marker-stale system
+                         (format nil "marks ~A build-only, which ~:[is not in its closure~;a ~
+                                      capability names~]"
+                                 marked (member marked named :test #'string=))))))
+              build-only))))
+
+(defun profile-findings (facts declarations observations external-dependencies)
+  "The BOUNDARY-FINDINGs of the profiles (ADR 0002, \"Profile and activation
+checks\" and \"Load-side-effect checks\"), over FACTS. DECLARATIONS are the
+PROFILE-DECLARATIONs and OBSERVATIONS the PROFILE-OBSERVATION of each, in the
+same order. EXTERNAL-DEPENDENCIES is as for CLOSURE-FINDINGS.
+
+- :PROFILE-NOT-DECLARED: a profile system of the application, one with a
+  facet other than tests, has no declaration, so nothing below judges it.
+- :LOAD-FAILED: the observing process did not succeed.
+- :PROVIDER-NOT-REPRESENTED: an /http system of the profile's closure is
+  named by no capability of its value and marked by no build-only entry.
+- :BUILD-ONLY-MARKER-STALE: a build-only entry that is no /http system of the
+  closure, or that a capability names.
+- :LOAD-CHANGES-ROUTER: loading a system changed something a router reads."
+  (check-type facts list)
+  (check-type declarations list)
+  (check-type observations list)
+  (check-type external-dependencies function)
+  (let ((declared (mapcar #'profile-declaration-system declarations)))
+    (append
+     (mappend (lambda (name)
+                (multiple-value-bind (kind primary facet) (system-family name)
+                  (declare (ignore primary))
+                  (when (and (eq kind :application) facet (string/= facet "tests")
+                             (not (member name declared :test #'string=)))
+                    (list (%boundary-finding :profile-not-declared name
+                                             "scripts/profiles.lisp has no profile of it")))))
+              (%system-names facts))
+     (mappend
+      (lambda (declaration observation)
+        (let ((system (profile-declaration-system declaration))
+              (status (profile-observation-status observation)))
+          (if (/= 0 status)
+              (list (%boundary-finding :load-failed system
+                                       (format nil "exit status ~D" status)))
+              (append
+               (%provider-findings declaration observation
+                                   (provider-systems facts system external-dependencies))
+               (mapcar (lambda (change)
+                         (destructuring-bind (loaded place) change
+                           (%boundary-finding :load-changes-router system
+                                              (format nil "loading ~A changed ~A" loaded place))))
+                       (profile-observation-router-changes observation))))))
+      declarations observations))))
 
 (defun load-plan (facts)
   "The systems of FACTS, a list of SYSTEM-FACTs, to observe in a fresh

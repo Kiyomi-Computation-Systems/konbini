@@ -19,13 +19,27 @@
   (format *error-output* "~&build: ~?~%" control arguments)
   (uiop:quit 1))
 
+(defparameter *test-only-facets* '("tests" "fixture" "conformance")
+  "The facets, the first part of a system name after its slash, of the systems
+only test code may load. `make check-boundaries` refuses them in a closure it
+reads from declarations; a test holds its list equal to this one.")
+
+(defun test-only-facet? (name)
+  "True when the facet of the system name NAME is one of *TEST-ONLY-FACETS*."
+  (let ((slash (position #\/ name)))
+    (and slash
+         (member (subseq name (1+ slash) (position #\/ name :start (1+ slash)))
+                 *test-only-facets* :test #'string=)
+         t)))
+
 (defun loaded-test-systems ()
   "The names of the loaded systems that only test code may load (ADR 0002,
-\"Dependency-boundary checks\")."
+\"Dependency-boundary checks\"), however they came to be loaded: by a
+declaration, a :PERFORM method or a call in code."
   (remove-if-not (lambda (name)
                    (or (string= name "parachute")
                        (uiop:string-prefix-p "konbini.lib.test-support" name)
-                       (uiop:string-suffix-p name "/tests")))
+                       (test-only-facet? name)))
                  (asdf:already-loaded-systems)))
 
 (multiple-value-bind (name entry more) (selected-profile-entry "build" :optional 1)

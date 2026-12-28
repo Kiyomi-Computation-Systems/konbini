@@ -14,8 +14,9 @@ and SEAL-VIOLATIONS.
 
 The boundary checks behind `make check-boundaries` (ADR 0002, \"Enforcement
 and verification\"): the pure decisions LAYOUT-FINDINGS, DEPENDENCY-FINDINGS
-and LOAD-FINDINGS, and SYSTEM-FACTS, OBSERVE-LOAD! and BOUNDARY-COMMAND!,
-which read the facts they judge.
+LOAD-FINDINGS, CLOSURE-FINDINGS and PROFILE-FINDINGS, and SYSTEM-FACTS,
+OBSERVE-LOAD!, OBSERVE-PROFILE!, READ-PROFILE-DECLARATIONS and
+BOUNDARY-COMMAND!, which read the facts they judge.
 
 The model and traceability lint behind `make lint` (verification plan,
 \"Layer 0\"): READ-ORG-DOCUMENT, the checks TRANSITION-ID-FINDINGS,
@@ -228,6 +229,24 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:system-fact-file
    #:system-fact-depends-on
    #:system-fact-component-files
+   #:system-fact-reaches
+   #:profile-declaration
+   #:make-profile-declaration
+   #:profile-declaration-system
+   #:profile-declaration-package
+   #:profile-declaration-factory
+   #:profile-declaration-build-only
+   #:profile-observation
+   #:make-profile-observation
+   #:profile-observation-system
+   #:profile-observation-status
+   #:profile-observation-manifest-packages
+   #:profile-observation-router-changes
+   #:closure-findings
+   #:provider-systems
+   #:profile-findings
+   #:read-profile-declarations
+   #:observe-profile!
    #:package-fact
    #:make-package-fact
    #:package-fact-name

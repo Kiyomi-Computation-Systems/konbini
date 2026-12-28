@@ -47,7 +47,10 @@
   "Profile name, then the system that holds the profile, the package and
 name of its factory function, the executable's path under the repository root,
 the operation identifiers `make check-openapi` allows no response of their own,
-and for each capability name the path of its fragment's source.")
+and for each capability name the path of its fragment's source. An entry may
+also hold :BUILD-ONLY, the /http systems it compiles in on purpose without a
+capability, which `make check-boundaries` otherwise reports (ADR 0002,
+\"Profile and activation checks\"). No profile has one.")
 
 (defparameter *repository-root*
   (uiop:pathname-parent-directory-pathname

@@ -274,25 +274,35 @@ timeout out. The test lowers that timeout (BZ-SHORTEN!)."
      registry (constantly "2026-01-01T00:00:00Z") "test")
     path))
 
-(defun ctf-call-with-application (directory pairs function &key on-event)
+(defun ctf-call-with-application (directory pairs function
+                                  &key on-event
+                                    (make-profile #'konbini.app.full:make-full-profile)
+                                    (archives-name "fake-akaibu"))
   "Call FUNCTION with a started full application whose two databases are new
 files under DIRECTORY, migrated, with a real listener and its port, the
-configuration PAIRS set besides. ON-EVENT is the application's event function."
+configuration PAIRS set besides. ON-EVENT is the application's event function.
+MAKE-PROFILE answers the profile, which has fake-koseki and an archives
+provider named ARCHIVES-NAME that owns the second database, or none when
+ARCHIVES-NAME is NIL."
   (let ((koseki (ctf-migrate! directory "koseki"
                                   (konbini.service.fake-koseki:fake-koseki-registry)))
-        (akaibu (ctf-migrate! directory "akaibu"
-                                  (konbini.service.fake-akaibu:fake-akaibu-registry))))
+        (akaibu (and archives-name
+                     (ctf-migrate! directory "akaibu"
+                                   (konbini.service.fake-akaibu:fake-akaibu-registry)))))
     (ct-call-with-served-application
-     (konbini.app.full:make-full-profile)
+     (funcall make-profile)
      (lambda (port)
        (let ((variables
                (mapcar (lambda (pair)
                          (cons (konbini.lib.config:environment-name (car pair)) (cdr pair)))
-                       (list* (cons "fake-koseki.database.path" koseki)
-                              (cons "fake-akaibu.database.path" akaibu)
-                              (cons "application.listener.port" (princ-to-string port))
-                              (st-allowing-insecure pairs)))))
-         (assemble-profile-configuration (konbini.app.full:make-full-profile)
+                       (append
+                        (list (cons "fake-koseki.database.path" koseki)
+                              (cons "application.listener.port" (princ-to-string port)))
+                        (and archives-name
+                             (list (cons (concatenate 'string archives-name ".database.path")
+                                         akaibu)))
+                        (st-allowing-insecure pairs)))))
+         (assemble-profile-configuration (funcall make-profile)
                                          :reader (lambda () variables))))
      function :on-event on-event)))
 
@@ -336,6 +346,11 @@ configuration PAIRS set besides. ON-EVENT is the application's event function."
         (lambda (application port)
           (declare (ignore application))
           (ct-insecure! recorder port (ctf-operations) #'ctf-request-of)))
+       ;; ADR 0003: no provider's name in any answer, headers or body
+       (true (plusp (ct-recorder-scanned recorder)))
+       (is equal '()
+           (remove-duplicates (ct-recorder-leaks recorder) :test #'equal)
+           "a provider's name in an answer")
        (is equal '()
            (ct-findings-text
             (konbini.lib.openapi:ledger-findings
