@@ -41,8 +41,10 @@ open)."))
   (:report (lambda (condition stream)
              (format stream "The database ~A is locked by another connection."
                      (database-error-path condition))))
-  (:documentation "SQLite answered busy or locked: a lock was not had within
-the connection's busy timeout, or could not be waited for at all."))
+  (:documentation "SQLite answered busy (SQLITE_BUSY, 5): a lock was not had
+within the connection's busy timeout, or could not be waited for at all.
+SQLite's locked (SQLITE_LOCKED, 6) is not this: %SIGNAL-FOR-CODE, in
+connection.lisp, makes it a DATABASE-STATEMENT-FAILED with the code :LOCKED."))
 
 (define-condition database-constraint-violation (database-error) ()
   (:report (lambda (condition stream)

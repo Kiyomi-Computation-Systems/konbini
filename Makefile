@@ -78,7 +78,7 @@ OPENAPI_STAMP   := build/openapi/.stamp
 # on each other's half-written files.
 .NOTPARALLEL:
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-full check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries openapi check-openapi check-profile-names check-scripts check-openapi-sources check-openapi-command check-test-fails check check-guix check-guix-inside spike openapi-sources
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-full check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries openapi check-openapi check-profile-names check-repl check-standalone check-process-build process-build-spine process-build-full check-scripts check-openapi-sources check-openapi-command check-test-fails check check-guix check-guix-inside spike openapi-sources
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -170,18 +170,25 @@ openapi: openapi-sources ## Write a profile's composed document and its digest t
 check-openapi: openapi-sources ## Fail on a profile whose document, under any legal enablement, does not compose or breaks a publication rule
 	@$(LISP) --load scripts/check-openapi.lisp </dev/null
 
-check-executable: ## Build the spine executable and run the process tests against it
-	@rm -f build/konbini-spine
-	@PROFILE=spine $(MAKE) --no-print-directory build
+# The executables of the process tests are built once each, in a copy of the
+# tree that is removed afterwards (scripts/process-build.sh), so that every
+# check-* target that runs one shows it without its sources. Make runs a
+# target once in a run, whatever asks for it. `make build` still builds in the
+# tree.
+process-build-spine: openapi-sources ## Build the spine executable of the process tests, where no source tree remains
+	@MAKE="$(MAKE)" sh scripts/process-build.sh spine
+
+process-build-full: openapi-sources ## Build the full executable of the process tests, where no source tree remains
+	@MAKE="$(MAKE)" sh scripts/process-build.sh full
+
+check-executable: process-build-spine ## Run the process tests against the spine executable
 	@MAKE="$(MAKE)" SEALED="$(SEALED)" sh scripts/tests/executable-test.sh build/konbini-spine
 
 check-serve: check-executable ## Run the built spine executable's serve command under real signals and requests
 	@PROFILE=spine $(MAKE) --no-print-directory openapi
 	@SEALED="$(SEALED)" sh scripts/tests/serve-test.sh build/konbini-spine
 
-check-full: ## Build the full executable and run the process tests against it
-	@rm -f build/konbini-full
-	@PROFILE=full $(MAKE) --no-print-directory build
+check-full: process-build-full ## Run the process tests against the full executable
 	@PROFILE=full $(MAKE) --no-print-directory openapi
 	@SEALED="$(SEALED)" sh scripts/tests/full-test.sh build/konbini-full
 
@@ -193,6 +200,15 @@ check-operator: check-executable ## Run the built spine executable's operator co
 
 readme: openapi-sources ## Regenerate the list of KONBINI_* variables in README.org from the declarations
 	@$(SEALED) --non-interactive --load scripts/readme-variables.lisp
+
+check-repl: openapi-sources ## Run `make repl` for every profile, with no terminal, and refuse a name that is none
+	@MAKE="$(MAKE)" sh scripts/tests/repl-test.sh
+
+check-standalone: process-build-spine process-build-full ## Run every profile's executable where reading a source would hang it
+	@SEALED="$(SEALED)" sh scripts/tests/standalone-test.sh
+
+check-process-build: ## Run the tests of scripts/process-build.sh: a kept cache never gives an executable of older sources
+	@sh scripts/tests/process-build-test.sh
 
 check-worker-storage: openapi-sources ## Prove a storage condition in a worker thread ends the process, nonzero and with no prompt
 	@SEALED="$(SEALED)" sh scripts/tests/worker-storage-test.sh
@@ -218,6 +234,7 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 	@sh scripts/tests/checked-name-test.sh
 	@sh scripts/tests/ci-paths-test.sh
 	@sh scripts/tests/ci-gate-test.sh
+	@sh scripts/tests/ci-workflow-test.sh
 	@sh scripts/tests/gates-test.sh
 	@sh scripts/tests/serve-lib-test.sh
 
@@ -231,7 +248,7 @@ check-openapi-command: ## Run the tests of `make openapi`
 check-test-fails: openapi-sources ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: doctor lint check-scripts check-openapi-sources check-openapi-command check-openapi check-profile-names test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-full check-runtime check-operator check-worker-storage ## Run every gate required before a commit
+check: doctor lint check-scripts check-openapi-sources check-openapi-command check-openapi check-profile-names check-process-build test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-full check-runtime check-operator check-standalone check-repl check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 # Docker runs on the host, not in the Guix container, so this is not part of

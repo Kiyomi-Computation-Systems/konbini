@@ -93,9 +93,13 @@ CONFIG-SLICE returns it. It has no side effect: no file, connection or thread."
                            (konbini.lib.lifecycle:operation-remaining-ms context)
                            (%readiness-timeout-ms service))
                        (%readiness-timeout-ms service))))
-          (if (eq answer :ready)
-              (konbini.lib.lifecycle:make-health :ready? t)
-              (konbini.lib.lifecycle:make-health :reasons (list answer))))
+          (cond ((not (eq answer :ready))
+                 (konbini.lib.lifecycle:make-health :reasons (list answer)))
+                ;; a pool never replaces a lost connection
+                ((plusp (konbini.lib.sqlite:pool-lost-count pool))
+                 (konbini.lib.lifecycle:make-health :ready? t :degraded? t
+                                                    :reasons '(:pool-shrunken)))
+                (t (konbini.lib.lifecycle:make-health :ready? t))))
         (konbini.lib.lifecycle:make-health :reasons '(:not-started)))))
 
 (defmethod konbini.lib.lifecycle:drain-service! ((service fake-koseki))

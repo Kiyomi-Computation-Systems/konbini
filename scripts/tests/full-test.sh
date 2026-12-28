@@ -10,7 +10,8 @@
 # The executable is copied alone to an empty directory and run from there, with
 # an environment of its own that holds nothing but the loader's path to the
 # native libraries. The repository stays readable by absolute path, so this
-# does not show that the executable reads nothing of it.
+# does not show that the executable reads nothing of it: standalone-test.sh
+# does, for both profiles.
 PORT_BASE=14000
 . "$(dirname -- "$0")/serve-lib.sh"
 

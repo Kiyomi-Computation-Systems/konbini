@@ -19,7 +19,8 @@ name: CI
 # alone does not run the heavy jobs. The exceptions are the documents that `make check`
 # reads: the model lint reads the four state models, the lifecycle tables of
 # ADR 0007, the verification plan and the files under .plans/verification,
-# and a test compares one of those files with a table of ADR 0018. A later
+# a test compares one of those files with a table of ADR 0018, and others read
+# README.org and documents under apps/, libraries/ and scripts/. A later
 # pattern overrides an earlier one, so those are listed last.
 #
 # A push to main is filtered here. A pull request is not: a ruleset on main
@@ -41,6 +42,17 @@ on:
       - '.plans/decisions/0018-*.org'
       - '.plans/state-machine-verification.org'
       - '.plans/verification/**'
+      - 'README.org'
+      - 'apps/**/*.org'
+      - 'apps/**/*.md'
+      - 'libraries/**/*.org'
+      - 'libraries/**/*.md'
+      - 'scripts/**/*.org'
+      - 'scripts/**/*.md'
+  # The default events: opened, synchronize, reopened. Not `edited`: a change
+  # of a title or description raises it too and would run everything again.
+  # So a pull request opened against another branch and then retargeted keeps
+  # the gate it got there (FL-CI-01, owner's decision of 2026-12-28).
   pull_request:
 
 permissions:
@@ -66,7 +78,9 @@ jobs:
           persist-credentials: false
 
       # A renamed file counts under both of its names. If the list cannot be
-      # read, the step fails and the gate with it.
+      # read, the step fails and the gate with it. A pull request brings its
+      # own scripts/ci-paths.sh, so a change to the CI scripts or to .github/
+      # runs the heavy jobs whatever that script says.
       - name: Decide whether the heavy jobs run
         id: decide
         env:
@@ -80,6 +94,9 @@ jobs:
             gh api "repos/$REPOSITORY/pulls/$NUMBER/files" --paginate \
               --jq '.[] | .filename, (.previous_filename // empty)' >changed-paths
             run=$(sh scripts/ci-paths.sh <changed-paths)
+            if grep -qE '^(scripts/ci-|scripts/tests/ci-|\.github/)' changed-paths; then
+              run=true
+            fi
           else
             run=true
           fi

@@ -1359,3 +1359,12 @@ role, runs transactions, migrates, verifies, backs up, probes and pools."
             (is eq :journal-mode (database-setting-rejected-setting condition))))
         (is = 0 (length (read-octets path)) "role ~A left the file empty" role)
         (is equal '("empty.db") (directory-names directory))))))
+
+(define-test sqlite-locked-is-a-failed-statement-and-not-busy
+  "SQLITE_LOCKED (6) is a conflict inside one connection or a shared cache, not
+a wait that another try would end: it is not DATABASE-BUSY."
+  (let ((condition (handler-case (konbini.lib.sqlite::%signal-for-code :locked "/x/y.db" :statement)
+                     (database-error (condition) condition))))
+    (true (typep condition 'database-statement-failed))
+    (false (typep condition 'database-busy))
+    (is eq :locked (database-statement-failed-code condition))))

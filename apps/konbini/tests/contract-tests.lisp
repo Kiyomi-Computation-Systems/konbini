@@ -70,7 +70,7 @@ but transport's and the gate's."
                          :headers headers :body body)
               (ct-check! recorder port method target 413 id
                          :headers (append headers (list (cons "Content-Length" "99999999"))))
-              ;; holdConnection's own 500 is made by CT-SATURATED-POOL!
+              ;; holdConnection's own 500 is made by CT-SATURATED-POOL!, by a closed pool
               (unless (string= id "spine-store.holdConnection")
                 ;; arranged: no client can cause it at will, for each of
                 ;; submit, private, ping, hold, the exhausting three, spawnError,
@@ -136,8 +136,10 @@ the success of hold, the request that fills it."
 
 (defun ct-saturated-pool! (recorder application port)
   "The success of holdConnection, and while it holds the one connection of the
-pool, the 503 of readiness and the 500 of a second holdConnection, which waits
-for the connection and gets none. The body of the success is the text the
+pool, the 503 of readiness and of a second holdConnection, which waits for the
+connection and gets none; then the 500 of holdConnection, whose pool the test
+has closed (arranged: no request closes a pool, but the handler really signals).
+The body of the success is the text the
 document gives as its example."
   (let ((body (ct-held!
                recorder application port :get "/api/v1/spine-store/hold-connection"
@@ -146,7 +148,7 @@ document gives as its example."
                  (true (dp-wait-until
                         (lambda () (eql 503 (nth-value 0 (hc-get port "/health/ready"))))))
                  (ct-check! recorder port :get "/health/ready" 503 "operational.ready")
-                 (ct-check! recorder port :get "/api/v1/spine-store/hold-connection" 500
+                 (ct-check! recorder port :get "/api/v1/spine-store/hold-connection" 503
                             "spine-store.holdConnection")
                  (lambda ()
                    (konbini.service.spine-store:release-held-connections!
@@ -155,7 +157,11 @@ document gives as its example."
         (oa-at (ct-recorder-document recorder) "paths" "/api/v1/spine-store/hold-connection"
                "get" "responses" "200" "content" "text/plain" "example")
         (and body (sb-ext:octets-to-string body :external-format :utf-8))
-        "the example of holdConnection is what a fresh application answers")))
+        "the example of holdConnection is what a fresh application answers"))
+  (konbini.lib.sqlite:close-pool!
+   (konbini.service.spine-store:spine-store-pool (spine-service application "spine-store")))
+  (ct-check! recorder port :get "/api/v1/spine-store/hold-connection" 500
+             "spine-store.holdConnection"))
 
 (defun ct-rate-limit! (recorder port)
   "The 429 of the one authenticated operation: its subject's window filled."

@@ -208,7 +208,9 @@ operation context of the call, or NIL."
          (action (if override
                      (cdr override)
                      (getf (fk-service-script service) :health :ok))))
-    (case action
+    (case (if (functionp action) :given action)
+      ;; a test's own health: a function that answers the HEALTH
+      (:given (funcall action))
       (:not-ready (make-health :ready? nil :reasons '(:fake)))
       (:degraded (make-health :ready? t :degraded? t :reasons '(:fake-degraded)))
       (t (fk-act! world action nil)

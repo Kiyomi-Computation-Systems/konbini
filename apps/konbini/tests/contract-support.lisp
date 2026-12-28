@@ -170,16 +170,18 @@ can cause at will.")
 (defun ct-authorization ()
   (cons "Authorization" (st-bearer +fixture-subject-id+)))
 
-(defun ct-call-with-served-application (profile make-configuration function &key release)
+(defun ct-call-with-served-application (profile make-configuration function
+                                        &key release on-event)
   "Call FUNCTION with a started application of PROFILE, its authenticator the
 fixture's and its listener real, and the port. MAKE-CONFIGURATION is a function
 of the port that answers the configuration. RELEASE, a function of the
 application, lets go of whatever a held request holds; the application is then
-stopped."
+stopped. ON-EVENT, when not NIL, is the application's event function."
   (let* ((port (hc-free-port))
          (application (make-application profile (funcall make-configuration port)
                                         :authenticator #'st-authenticate
-                                        :listen-function (ct-listen-function))))
+                                        :listen-function (ct-listen-function)
+                                        :on-event on-event)))
     (unwind-protect
          (progn
            (is eq :running (start-application! application))

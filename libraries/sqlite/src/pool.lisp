@@ -12,6 +12,7 @@
   (available nil :read-only t)
   (idle '() :type list)
   (waiters 0 :type (integer 0))
+  (lost 0 :type (integer 0))
   (closed? nil :type boolean))
 
 (defmethod print-object ((pool pool) stream)
@@ -92,6 +93,14 @@ pool does nothing. Return no value."
   (check-type pool pool)
   (pool-waiters pool))
 
+(defun pool-lost-count (pool)
+  "The number of connections POOL has lost: ones a borrower closed or broke,
+so that they were closed on return and not put back (see %RELEASE!). The pool
+never replaces one. A leased connection is no loss, and neither is one closed
+because the pool is closed. It takes no lease and does not wait."
+  (check-type pool pool)
+  (pool-lost pool))
+
 (defun call-with-pooled-connection (pool function)
   "Check a connection out of POOL, call FUNCTION with it, return it to the
 pool whatever way FUNCTION leaves, and return FUNCTION's values.
@@ -156,13 +165,14 @@ it is open, the rollback did not signal, and SQLite reports no transaction."
 (defun %release! (pool connection)
   "Put CONNECTION back, or close it when POOL is closed or it is not usable."
   (let* ((usable? (%usable-on-return? connection))
-         (keep? (and usable?
-                     (sb-thread:with-mutex ((pool-lock pool))
-                       (and (not (pool-closed? pool))
-                            (progn (setf (pool-idle pool)
-                                         (cons connection (pool-idle pool)))
-                                   (sb-thread:condition-notify (pool-available pool))
-                                   t))))))
+         (keep? (sb-thread:with-mutex ((pool-lock pool))
+                  (cond ((pool-closed? pool) nil)
+                        (usable?
+                         (setf (pool-idle pool) (cons connection (pool-idle pool)))
+                         (sb-thread:condition-notify (pool-available pool))
+                         t)
+                        (t (incf (pool-lost pool))
+                           nil)))))
     (unless keep?
       (handler-case (close-connection! connection)
         (database-error () nil)))))

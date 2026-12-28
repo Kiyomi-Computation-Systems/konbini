@@ -105,6 +105,14 @@ never changed."
   ;; The listener's seam and the event function (see MAKE-APPLICATION).
   (listen-function nil :read-only t)
   (on-event nil :read-only t)
+  ;; What /health/ready has reported (see %REPORT-READINESS!). ASKED numbers
+  ;; the probes. REPORTED, the number of the last probe whose answer was
+  ;; taken, and REASONS, an alist from the name of a degraded service to its
+  ;; reasons' text, are changed only under READINESS-MUTEX.
+  (readiness-asked 0 :type sb-ext:word)
+  (readiness-mutex (sb-thread:make-mutex :name "application readiness") :read-only t)
+  (readiness-reported 0 :type unsigned-byte)
+  (readiness-reasons '() :type list)
   ;; Stage 1's function (see authentication.lisp).
   (authenticator nil :read-only t)
   ;; Set at startup step 1: the CURSOR-KEY of this start. A secret.
@@ -228,6 +236,9 @@ is read, opened, locked or constructed, and no random octet is drawn.
   | :WARN \"worker_failure\" \"service\" S \"worker\" W \"critical\" B | REPORT-WORKER-EVENT!, after its mutex was released |
   | :ERROR \"worker_terminal\" and the same fields | likewise |
   | :ERROR \"request_failed\" \"service\" S \"request_id\" I | a request could not be answered: 500 |
+  | :WARN \"request_busy\" and the same fields, with \"condition\" C | a database stayed busy, or no connection came free in time: 503 |
+  | :WARN \"readiness_degraded\" \"service\" S \"reasons\" R | /health/ready found S degraded, and before it was not, or for other reasons |
+  | :INFO \"readiness_recovered\" \"service\" S | /health/ready found S, reported degraded, no longer so |
   | :INFO \"request_completed\" | each request (see HANDLE-REQUEST!) |
   | :INFO \"client_request_id\" | a client's own identifier, recorded apart |
   | :WARN \"server_warning\" | a warning on a request thread |

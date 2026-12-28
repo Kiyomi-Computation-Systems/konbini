@@ -120,7 +120,10 @@ and fake-tenki (optional, default-enabled)."
                (:file "contract-support")
                (:file "contract-tests")
                (:file "full-tests")
-               (:file "contract-full-tests"))
+               (:file "contract-full-tests")
+               (:file "busy-tests")
+               (:file "readiness-tests")
+               (:file "resources-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

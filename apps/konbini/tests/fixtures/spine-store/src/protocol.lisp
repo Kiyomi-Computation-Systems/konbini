@@ -98,6 +98,16 @@ operation before each slice, so an abort or a deadline ends the wait."
                      (konbini.lib.lifecycle:operation-remaining-ms context)
                      (%store-readiness-timeout-ms store))))
 
+(defun %with-pool-losses (pool health)
+  "HEALTH, degraded with the reason :POOL-SHRUNKEN besides when it is ready and
+POOL has lost a connection, which it never replaces."
+  (if (and (konbini.lib.lifecycle:health-ready? health)
+           (plusp (konbini.lib.sqlite:pool-lost-count pool)))
+      (konbini.lib.lifecycle:make-health
+       :ready? t :degraded? t
+       :reasons (append (konbini.lib.lifecycle:health-reasons health) '(:pool-shrunken)))
+      health))
+
 (defun %store-health (store budget-ms)
   "The HEALTH of STORE, decided within BUDGET-MS milliseconds, what is left of
 the application's readiness budget, and within the store's own readiness
@@ -115,9 +125,13 @@ degradation\")."
                    (supervisor (%store-supervisor store)))
                (cond ((not (eq answer :ready))
                       (konbini.lib.lifecycle:make-health :reasons (list answer)))
-                     ;; The database answers: the workers decide the rest.
-                     (supervisor (konbini.lib.lifecycle:supervisor-health supervisor))
-                     (t (konbini.lib.lifecycle:make-health :ready? t))))))))
+                     ;; The database answers: the workers decide the rest, and a
+                     ;; pool that has lost a connection adds to it.
+                     (t (%with-pool-losses
+                         pool
+                         (if supervisor
+                             (konbini.lib.lifecycle:supervisor-health supervisor)
+                             (konbini.lib.lifecycle:make-health :ready? t))))))))))
 
 (defmethod konbini.lib.lifecycle:drain-service! ((store spine-store))
   ;; The worker is cancelled before a fault a test asked for: a failed drain
