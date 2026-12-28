@@ -138,7 +138,35 @@ applicability\"); the empty list for a service without a database."
                 (declare-key "readiness-timeout-ms" '(:integer 1 5000) 2000 t))))
       '()))
 
-(defun application-rules (services &key (stall-threshold-seconds 0) stall-threshold-name)
+(defun %window-rules (stall-threshold-seconds service-stall-thresholds stall-threshold-name)
+  "The restart-window rules of APPLICATION-RULES: one over
+STALL-THRESHOLD-SECONDS, which no enable key turns off, and one for each
+service of SERVICE-STALL-THRESHOLDS, which holds while the service is disabled.
+So a failure names the enable key of each enabled service whose threshold the
+window cannot hold, and an enable key that does not parse leaves the other
+services' rules to be judged."
+  (let ((keys (list "application.worker.restart-window-seconds"
+                    "application.worker.restart-max"
+                    "application.worker.cancel-wait-ms")))
+    (flet ((holds? (window restart-max cancel-wait-ms threshold)
+             (> window (* restart-max (+ threshold (ceiling cancel-wait-ms 1000) 60)))))
+      (cons (make-rule keys
+                       (lambda (window restart-max cancel-wait-ms)
+                         (holds? window restart-max cancel-wait-ms stall-threshold-seconds))
+                       :names (if stall-threshold-name
+                                  (append keys (list stall-threshold-name))
+                                  keys))
+            (mapcar (lambda (entry)
+                      (destructuring-bind (name . threshold) entry
+                        (make-rule (append keys (list (service-enabled-key name)))
+                                   (lambda (window restart-max cancel-wait-ms enabled)
+                                     (or (not (eq enabled :true))
+                                         (holds? window restart-max cancel-wait-ms
+                                                 threshold))))))
+                    service-stall-thresholds)))))
+
+(defun application-rules (services &key (stall-threshold-seconds 0) stall-threshold-name
+                                        (service-stall-thresholds '()))
   "The cross-key rules of the application's own keys, for a profile that
 compiles in SERVICES:
 
@@ -151,32 +179,26 @@ compiles in SERVICES:
 - application.worker.restart-window-seconds is greater than
   application.worker.restart-max times the sum of STALL-THRESHOLD-SECONDS,
   application.worker.cancel-wait-ms rounded up to whole seconds, and 60; a
-  failure names the window key, the restart-max key and the cancel-wait
-  key, then STALL-THRESHOLD-NAME when it is given (ADR 0007, AC 29).
-  STALL-THRESHOLD-SECONDS is the largest stall threshold any worker of an
-  enabled service declares, 0 when there is no worker;
+  failure names the window key, the restart-max key and the cancel-wait key
+  (ADR 0007, AC 29). The thresholds are those of the workers of the enabled
+  services. STALL-THRESHOLD-SECONDS, 0 when not given, is one that no enable
+  key turns off, and its failure names STALL-THRESHOLD-NAME too when that is
+  given. SERVICE-STALL-THRESHOLDS is an alist of (SERVICE-NAME . SECONDS): a
+  service that is enabled and whose SECONDS the window cannot hold is a
+  failure that names its enable key too;
 - for each required service, its enable key is not false; a failure names
   that key (ADR 0002, activation rule 4)."
   (check-type services list)
   (check-type stall-threshold-seconds (integer 0))
   (check-type stall-threshold-name (or null string))
+  (check-type service-stall-thresholds list)
   (append
    (list
     (make-rule '("application.shutdown.request-drain-ms" "application.shutdown.grace-ms")
                (lambda (drain grace) (<= drain (- grace 1000))))
     (make-rule '("application.request.max-in-flight" "application.listener.max-threads")
-               (lambda (in-flight max-threads) (< in-flight max-threads)))
-    (make-rule '("application.worker.restart-window-seconds"
-                 "application.worker.restart-max"
-                 "application.worker.cancel-wait-ms")
-               (lambda (window restart-max cancel-wait-ms)
-                 (> window (* restart-max (+ stall-threshold-seconds
-                                             (ceiling cancel-wait-ms 1000)
-                                             60))))
-               :names (append '("application.worker.restart-window-seconds"
-                                "application.worker.restart-max"
-                                "application.worker.cancel-wait-ms")
-                              (if stall-threshold-name (list stall-threshold-name) '()))))
+               (lambda (in-flight max-threads) (< in-flight max-threads))))
+   (%window-rules stall-threshold-seconds service-stall-thresholds stall-threshold-name)
    (mapcar (lambda (service)
              (let ((key (service-enabled-key (configured-service-name service))))
                (make-rule (list key) (lambda (enabled) (not (eq enabled :false))))))
@@ -226,7 +248,8 @@ configuration."
 
 (defun assemble-application-configuration
     (services &key reader resolver (service-declarations '()) (service-rules '())
-                (stall-threshold-seconds 0) stall-threshold-name)
+                (stall-threshold-seconds 0) stall-threshold-name
+                (service-stall-thresholds '()))
   "The effective configuration of the application and of SERVICES, a list of
 CONFIGURED-SERVICEs: APPLICATION-DECLARATIONS, the DATABASE-DECLARATIONS of
 each service, and SERVICE-DECLARATIONS, the other declarations the services
@@ -245,7 +268,8 @@ signals."
    :resolver resolver
    :rules (append (application-rules services
                                      :stall-threshold-seconds stall-threshold-seconds
-                                     :stall-threshold-name stall-threshold-name)
+                                     :stall-threshold-name stall-threshold-name
+                                     :service-stall-thresholds service-stall-thresholds)
                   (mappend #'database-rules services)
                   service-rules)
    :context-function (lambda (lookup) (activation-context services lookup))))

@@ -1,10 +1,11 @@
 ;;; The product convenience systems (ADR 0002). This file holds no source.
-;;; konbini.product will depend on konbini.app/full once that profile
-;;; exists; until then it aggregates tests only.
+;;; konbini.product depends on konbini.app/full (ADR 0002). Its providers are
+;;; fakes until Phases 3 to 6.
 
 (defsystem "konbini.product"
   :description "Konbini: the default product system."
   :license "BSD-3-Clause"
+  :depends-on ("konbini.app/full")
   :in-order-to ((test-op (test-op "konbini.product/tests"))))
 
 (defsystem "konbini.product/tests"
@@ -23,4 +24,8 @@
                                   "konbini.lib.openapi/tests"
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"
-                                  "konbini.service.spine-echo/tests"))))
+                                  "konbini.service.spine-echo/tests"
+                                  "konbini.service.fake-koseki/tests"
+                                  "konbini.service.fake-akaibu/tests"
+                                  "konbini.service.fake-shimbun/tests"
+                                  "konbini.service.fake-tenki/tests"))))

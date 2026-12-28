@@ -1,0 +1,86 @@
+;;;; The full profile (ADR 0002, "Profile selection"; ADR 0003, "Initial default
+;;;; mounts"; Phase 2 plan, WP21): the four capabilities of the product, each
+;;;; bound to a provider. All four providers are fakes until Phases 3 to 6, so
+;;;; the profile is not released (decision 22). Loading this file changes no
+;;;; registry: the profile is a value that MAKE-FULL-PROFILE returns.
+
+(defpackage #:konbini.app.full
+  (:documentation "The full profile of konbini.app/full (ADR 0002, \"Static
+closure\"; Phase 2 plan, WP21 and decisions 22, 23, 33 and 34).
+
+| Service | Required | Default-enabled | Database | Capability | Default mount |
+| fake-koseki | yes | yes | yes | :accounts | /api/v1/accounts |
+| fake-akaibu | no | yes | yes | :archives | /api/v1/archives |
+| fake-shimbun | no | yes | no | :reader | /api/v1/reader |
+| fake-tenki | no | yes | no | :weather | /api/v1/weather |
+
+The three optional services start after fake-koseki. A public mount is the
+capability's, never the provider's identifier (ADR 0003). The providers are
+fakes until Phases 3 to 6, so the profile is not released. The administration
+mount of ADR 0003 is Phase 3.")
+  (:use #:common-lisp)
+  (:import-from #:konbini.app #:make-profile #:make-service-spec #:make-capability-spec)
+  (:export #:make-full-profile))
+
+(in-package #:konbini.app.full)
+
+(defun make-full-profile ()
+  "The full profile, a fresh value on each call."
+  (make-profile
+   :id :full
+   :services
+   (list (make-service-spec
+          :id :fake-koseki
+          :required? t
+          :default-enabled? t
+          :database? t
+          :migration-registry #'konbini.service.fake-koseki:fake-koseki-registry
+          :constructor #'konbini.service.fake-koseki:make-fake-koseki
+          :capabilities
+          (list (make-capability-spec
+                 :id :accounts
+                 :default-mount "/api/v1/accounts"
+                 :manifest #'konbini.service.fake-koseki.http:fake-koseki-manifest
+                 :fragment #'konbini.service.fake-koseki.http:fake-koseki-fragment))
+          :declarations (konbini.service.fake-koseki:fake-koseki-declarations "fake-koseki"))
+         (make-service-spec
+          :id :fake-akaibu
+          :required? nil
+          :default-enabled? t
+          :database? t
+          :depends-on '(:fake-koseki)
+          :migration-registry #'konbini.service.fake-akaibu:fake-akaibu-registry
+          :constructor #'konbini.service.fake-akaibu:make-fake-akaibu
+          :capabilities
+          (list (make-capability-spec
+                 :id :archives
+                 :default-mount "/api/v1/archives"
+                 :manifest #'konbini.service.fake-akaibu.http:fake-akaibu-manifest
+                 :fragment #'konbini.service.fake-akaibu.http:fake-akaibu-fragment))
+          :declarations (konbini.service.fake-akaibu:fake-akaibu-declarations "fake-akaibu"))
+         (make-service-spec
+          :id :fake-shimbun
+          :required? nil
+          :default-enabled? t
+          :depends-on '(:fake-koseki)
+          :constructor #'konbini.service.fake-shimbun:make-fake-shimbun
+          :capabilities
+          (list (make-capability-spec
+                 :id :reader
+                 :default-mount "/api/v1/reader"
+                 :manifest #'konbini.service.fake-shimbun.http:fake-shimbun-manifest
+                 :fragment #'konbini.service.fake-shimbun.http:fake-shimbun-fragment))
+          :declarations (konbini.service.fake-shimbun:fake-shimbun-declarations "fake-shimbun"))
+         (make-service-spec
+          :id :fake-tenki
+          :required? nil
+          :default-enabled? t
+          :depends-on '(:fake-koseki)
+          :constructor #'konbini.service.fake-tenki:make-fake-tenki
+          :capabilities
+          (list (make-capability-spec
+                 :id :weather
+                 :default-mount "/api/v1/weather"
+                 :manifest #'konbini.service.fake-tenki.http:fake-tenki-manifest
+                 :fragment #'konbini.service.fake-tenki.http:fake-tenki-fragment))
+          :declarations (konbini.service.fake-tenki:fake-tenki-declarations "fake-tenki")))))

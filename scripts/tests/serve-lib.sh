@@ -34,9 +34,14 @@ case=0
 exe_args=
 # Options of env(1) for one case, such as -u LANG: unquoted on purpose.
 env_options=
-# Ports of this run: sixteen from a base that differs between runs, below
-# the range the kernel gives to outgoing connections (32768 and up).
-base=$((${PORT_BASE:-12000} + ($$ % 600) * 16))
+# Ports of this run: from a random base, sixteen apart, below the range the
+# kernel gives to outgoing connections (32768 and up). Random octets and not
+# the process id, which a fresh container makes nearly the same each time.
+low=${PORT_BASE:-12000}
+base=$((low + $(od -An -N2 -tu2 /dev/urandom) % ((32768 - 32 - low) / 16) * 16))
+# The process `serve` last started, and its port: what wait_code waits on.
+server=
+server_port=
 
 ok()    { pass=$((pass + 1)); printf 'ok   %s\n' "$1"; }
 bad()   { fail=$((fail + 1)); printf 'FAIL %s\n' "$1" >&2
@@ -74,6 +79,8 @@ serve() {
     "$exe" ${exe_args:-} serve <"$tmp/stdin" >"$dir/$name.out" 2>"$dir/$name.err" &
   pid=$!
   pids="$pids $pid"
+  server=$pid
+  server_port=$port
   cp /dev/null "$dir/out"; cp /dev/null "$dir/err"
 }
 
@@ -97,14 +104,39 @@ get_to() {
   pids="$pids $!"
 }
 
-# wait_code PATH CODE LIMIT: true when PATH answers CODE within LIMIT seconds.
-wait_code() {
-  tries=0
-  while [ "$tries" -lt $(($3 * 4)) ]; do
-    get "$1" 5
-    [ "$code" = "$2" ] && return 0
-    sleep 0.25; tries=$((tries + 1))
+# listens PID PORT: PID holds the socket that listens on PORT.
+listens() {
+  hex=$(printf '%04X' "$2")
+  for inode in $(awk -v port=":$hex" \
+      '$4 == "0A" && substr($2, length($2) - 4) == port { print $10 }' /proc/net/tcp); do
+    ls -l "/proc/$1/fd" 2>/dev/null | grep -q -F "socket:[$inode]" && return 0
   done
+  return 1
+}
+
+# wait_code PATH CODE LIMIT: true when PATH answers CODE within LIMIT seconds
+# by the clock, and, after `serve`, the process it started is the one that
+# listens: a run beside this one may hold the port. It gives up at once when
+# that process has ended.
+wait_code() {
+  deadline=$(($(date +%s) + $3))
+  other=
+  while :; do
+    if [ -n "$server" ] && ! kill -0 "$server" 2>/dev/null; then
+      printf 'serve-lib: the process %s ended while %s %s was awaited\n' "$server" "$1" "$2" >&2
+      return 1
+    fi
+    get "$1" 5
+    if [ "$code" = "$2" ]; then
+      [ -z "$server" ] && return 0
+      listens "$server" "$server_port" && return 0
+      other=yes
+    fi
+    [ "$(date +%s)" -gt "$deadline" ] && break
+    sleep 0.25
+  done
+  [ -n "$other" ] &&
+    printf 'serve-lib: another process is listening on port %s\n' "$server_port" >&2
   return 1
 }
 

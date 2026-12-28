@@ -662,3 +662,74 @@
        (response-findings
         (contract-source :paths "{/p: {get: {operationId: a.p, security: [], responses: {\"200\": {description: d, headers: {X-N: {schema: {type: [string, integer]}}}}}}}}")
         "a.p" 200 nil '(("x-n" . "abc")) nil))))
+
+;;; REQUEST-FINDINGS
+
+(defun contract-asks ()
+  (contract-source
+   :paths "{\"/api/v1/a/{thing_id}\": {
+  parameters: [{name: thing_id, in: path, required: true, schema: {type: string}}],
+  put: {operationId: a.put,
+    parameters: [{$ref: \"#/components/parameters/Limit\"},
+                 {name: place, in: query, required: true, schema: {type: number, maximum: 90}},
+                 {name: word, in: query, schema: {type: string, maxLength: 3}},
+                 {name: If-Match, in: header, required: true, schema: {type: string, maxLength: 4}},
+                 {name: If-None-Match, in: header, schema: {type: string}}],
+    requestBody: {required: true, content: {application/json: {schema: {$ref: \"#/components/schemas/Input\"}}}},
+    responses: {\"200\": {description: d}}},
+  get: {operationId: a.get, responses: {\"200\": {description: d}}},
+  post: {operationId: a.post,
+    requestBody: {content: {application/json: {schema: {type: object}}}},
+    responses: {\"200\": {description: d}}}}}"
+   :components "{parameters: {Limit: {name: limit, in: query, schema: {type: integer, minimum: 1}}},
+ schemas: {Input: {type: object, properties: {title: {type: string, maxLength: 3}},
+                   required: [title], additionalProperties: false}}}"))
+
+(defun contract-asked (&key (id "a.put") (query '(("place" . "90")))
+                            (headers '(("if-match" . "\"a\"")))
+                            (content-type "application/json") (body "{\"title\":\"abc\"}"))
+  "(REASON DETAIL) of each finding of a request."
+  (mapcar (lambda (finding) (list (finding-reason finding) (finding-detail finding)))
+          (request-findings (contract-asks) id query headers content-type
+                            (and body (contract-octets body)))))
+
+(define-test a-request-that-holds-has-no-finding
+  (is equal '() (contract-asked))
+  (is equal '() (contract-asked :query '(("place" . "-1.5") ("limit" . "2") ("word" . "abc"))))
+  ;; a header the operation does not declare is nobody's, but for the conditional ones
+  (is equal '() (contract-asked :headers '(("if-match" . "\"a\"") ("host" . "h"))))
+  (is equal '() (contract-asked :id "a.get" :query '() :headers '() :content-type nil :body nil))
+  (is equal '() (contract-asked :id "a.post" :query '() :headers '() :content-type nil :body nil)))
+
+(define-test a-request-against-the-documents-parameters-is-found
+  (is equal '((:undeclared-parameter "colour"))
+      (contract-asked :query '(("place" . "1") ("colour" . "red"))))
+  (is equal '((:invalid-parameter "place")) (contract-asked :query '(("place" . "91"))))
+  (is equal '((:invalid-parameter "place")) (contract-asked :query '(("place" . "north"))))
+  (is equal '((:invalid-parameter "limit"))
+      (contract-asked :query '(("place" . "1") ("limit" . "0"))))
+  (is equal '((:invalid-parameter "word"))
+      (contract-asked :query '(("place" . "1") ("word" . "abcd"))))
+  (is equal '((:repeated-parameter "place"))
+      (contract-asked :query '(("place" . "1") ("place" . "2"))))
+  (is equal '((:missing-parameter "place")) (contract-asked :query '()))
+  (is equal '((:missing-parameter "If-Match")) (contract-asked :headers '()))
+  (is equal '((:invalid-parameter "If-Match"))
+      (contract-asked :headers '(("if-match" . "\"abc\""))))
+  (is equal '((:undeclared-parameter "if-none-match"))
+      (contract-asked :id "a.get" :query '() :headers '(("if-none-match" . "\"a\""))
+                      :content-type nil :body nil)))
+
+(define-test a-request-against-the-documents-body-is-found
+  (is equal '(:invalid-body) (mapcar #'first (contract-asked :body "{\"title\":\"abcd\"}")))
+  (is equal '(:invalid-body) (mapcar #'first (contract-asked :body "{\"title\":\"a\",\"x\":1}")))
+  (is equal '(:invalid-body) (mapcar #'first (contract-asked :body "{}")))
+  (is equal '(:invalid-body) (mapcar #'first (contract-asked :body "{")))
+  (is equal '((:missing-body nil)) (contract-asked :content-type nil :body nil))
+  (is equal '((:undocumented-media-type nil)) (contract-asked :content-type "text/plain"))
+  (is equal '((:undocumented-media-type nil)) (contract-asked :content-type nil))
+  (is equal '((:undocumented-body nil))
+      (contract-asked :id "a.get" :query '() :headers '())))
+
+(define-test a-request-of-no-operation-of-the-document-is-found
+  (is equal '((:unknown-operation "a.gone")) (contract-asked :id "a.gone")))

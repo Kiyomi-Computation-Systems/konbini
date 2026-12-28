@@ -81,21 +81,62 @@ findings, the headers and the body's octets."
               headers
               octets))))
 
-(defun ct-send! (recorder port method target &key headers body)
-  "Send one request to PORT and record its answer: the values of CT-ANSWER!."
-  (ct-answer! recorder method target
-              (hc-exchange port (ct-request-text method target headers body) :timeout 30)))
+(defun ct-send! (recorder port method target &key headers body expect-request)
+  "Send one request to PORT and record its answer: the values of CT-ANSWER!.
+The request is held to the document too (CT-REQUEST-JUDGEMENT, whose EXPECT is
+EXPECT-REQUEST), and a finding fails the test."
+  (multiple-value-bind (status operation findings response-headers octets)
+      (ct-answer! recorder method target
+                  (hc-exchange port (ct-request-text method target headers body) :timeout 30))
+    (when status
+      (is equal '() (ct-request-judgement recorder operation target headers body status
+                                          expect-request)
+          "the request of ~A ~A answered ~D" method target status))
+    (values status operation findings response-headers octets)))
 
 (defun ct-check! (recorder port method target expected-status expected-operation
-                  &key headers body)
+                  &key headers body expect-request)
   "Send one request and assert its status, its operation and that it holds to
 the document. The response's headers."
   (multiple-value-bind (status operation findings response-headers)
-      (ct-send! recorder port method target :headers headers :body body)
+      (ct-send! recorder port method target :headers headers :body body
+                                            :expect-request expect-request)
     (is eql expected-status status "~A ~A" method target)
     (is equal expected-operation operation "the operation of ~A ~A" method target)
     (is equal '() (ct-findings-text findings) "~A ~A answered ~D" method target status)
     response-headers))
+
+;;; The request against the document
+
+(defun ct-request-judgement (recorder operation-id target headers body status &optional expect)
+  "What is wrong with a request of OPERATION-ID, or of no operation when NIL,
+for TARGET with HEADERS, (NAME . VALUE) strings, and BODY, a string or NIL, that
+was answered STATUS: a list of (REASON POINTER DETAIL), empty when nothing is.
+EXPECT says what the request is to the document:
+
+- :VALID, it holds to what the document says (KONBINI.LIB.OPENAPI:REQUEST-FINDINGS);
+- :INVALID, it breaks it, so that no finding is :REQUEST-NOT-INVALID;
+- :UNJUDGED, neither.
+
+NIL, the default, is :VALID for a status below 400, :INVALID for 422 and
+:UNJUDGED for another: a refusal made for what is not a parameter or a body
+says nothing of them. A request whose path or query the application cannot
+read is unjudged."
+  (multiple-value-bind (path query) (parse-request-target target)
+    (let ((expect (or expect (cond ((< status 400) :valid)
+                                   ((= status 422) :invalid)
+                                   (t :unjudged)))))
+      (if (or (null operation-id) (null path) (eq expect :unjudged))
+          '()
+          (let ((findings (konbini.lib.openapi:request-findings
+                           (ct-recorder-document recorder) operation-id query headers
+                           (cdr (assoc "Content-Type" headers :test #'string-equal))
+                           (and body (sb-ext:string-to-octets body :external-format :utf-8)))))
+            (ecase expect
+              (:valid (ct-findings-text findings))
+              (:invalid (if findings
+                            '()
+                            (list (list :request-not-invalid "" operation-id))))))))))
 
 ;;; The listener with one addition
 
@@ -120,3 +161,118 @@ can cause at will.")
                               (list* :server-status 500 :read-chunk (constantly nil) arrival)
                               arrival)))
                settings context))))
+
+;;; What the suites of both profiles do
+
+(defun ct-post-headers (&rest extra)
+  (append (list (cons "Content-Type" "application/json")) extra))
+
+(defun ct-authorization ()
+  (cons "Authorization" (st-bearer +fixture-subject-id+)))
+
+(defun ct-call-with-served-application (profile make-configuration function &key release)
+  "Call FUNCTION with a started application of PROFILE, its authenticator the
+fixture's and its listener real, and the port. MAKE-CONFIGURATION is a function
+of the port that answers the configuration. RELEASE, a function of the
+application, lets go of whatever a held request holds; the application is then
+stopped."
+  (let* ((port (hc-free-port))
+         (application (make-application profile (funcall make-configuration port)
+                                        :authenticator #'st-authenticate
+                                        :listen-function (ct-listen-function))))
+    (unwind-protect
+         (progn
+           (is eq :running (start-application! application))
+           (funcall function application port))
+      (when release (funcall release application))
+      (stop-application! application))))
+
+(defun ct-document (port)
+  "The composed document the application at PORT serves."
+  (multiple-value-bind (status headers body) (hc-get port "/openapi.json")
+    (declare (ignore headers))
+    (is = 200 status)
+    (konbini.lib.json:parse-json (sb-ext:string-to-octets body :external-format :utf-8))))
+
+(defun ct-operational! (recorder port)
+  "The success and every refusal of the application's own three operations."
+  (ct-check! recorder port :get "/health" 200 "operational.health")
+  (ct-check! recorder port :head "/health" 200 "operational.health")
+  (ct-check! recorder port :get "/health/ready" 200 "operational.ready")
+  (let ((tag (cdr (assoc "etag"
+                         (ct-check! recorder port :get "/openapi.json" 200 "operational.openapi")
+                         :test #'string=))))
+    (ct-check! recorder port :head "/openapi.json" 200 "operational.openapi")
+    (ct-check! recorder port :get "/openapi.json" 304 "operational.openapi"
+               :headers (list (cons "If-None-Match" tag))))
+  (mapc (lambda (entry)
+          (destructuring-bind (path id) entry
+            (ct-check! recorder port :get (concatenate 'string path "?a=%zz") 400 id)
+            ;; arranged: no client can cause it at will, for health, ready and
+            ;; openapi each
+            (ct-check! recorder port :get path 500 id
+                       :headers (list (cons +ct-server-status-header+ "1")))))
+        '(("/health" "operational.health")
+          ("/health/ready" "operational.ready")
+          ("/openapi.json" "operational.openapi"))))
+
+(defun ct-held! (recorder application port method target operation run
+                 &key headers (rest "") (status 200))
+  "Send a request that is held, call RUN, then let it go with RELEASE, the value
+RUN answers, send REST, what HEADERS left the request short of, and record the
+held answer: STATUS of OPERATION. The octets of its body."
+  (let ((client (hc-open port)))
+    (unwind-protect
+         (progn
+           (hc-send client (ct-request-text method target headers nil))
+           (true (dp-wait-until (lambda () (= 1 (application-in-flight application))))
+                 "~A is held" target)
+           (let ((release (funcall run)))
+             (funcall release))
+           (hc-send client rest)
+           (multiple-value-bind (answered id findings response-headers octets)
+               (ct-answer! recorder method target (hc-read-all client :timeout 30))
+             (declare (ignore response-headers))
+             (is equal '() (ct-request-judgement
+                            recorder id target headers
+                            (and (plusp (length rest)) rest) answered)
+                 "the held request of ~A" target)
+             (is eql status answered "the held ~A" target)
+             (is equal operation id)
+             (is equal '() (ct-findings-text findings))
+             octets))
+      (hc-close client))))
+
+(defun ct-gate-refusals! (recorder port operations request-of)
+  "The 503 of every one of OPERATIONS, (METHOD TARGET OPERATION-ID), from a full
+admission gate. REQUEST-OF is a function of a method that answers the headers
+and body of a good request of it."
+  (mapc (lambda (entry)
+          (destructuring-bind (method target id) entry
+            (multiple-value-bind (headers body) (funcall request-of method)
+              (multiple-value-bind (status operation findings response-headers octets)
+                  (ct-send! recorder port method target :headers headers :body body)
+                (is eql 503 status "~A" target)
+                ;; ADR 0007: what the admission limit always sends
+                (is equal "1" (cdr (assoc "retry-after" response-headers :test #'string=))
+                    "the gate's Retry-After on ~A" target)
+                (is equal id operation)
+                (is equal '() (ct-findings-text findings) "~A" target)
+                ;; no handler answered it: it holds too as the 503 of no
+                ;; operation
+                (is equal '()
+                    (ct-findings-text
+                     (konbini.lib.openapi:response-findings
+                      (ct-recorder-document recorder) nil status
+                      (cdr (assoc "content-type" response-headers :test #'string=))
+                      response-headers octets))
+                    "~A" target)))))
+        operations))
+
+(defun ct-insecure! (recorder port operations request-of)
+  "The 403 of every one of OPERATIONS over plain HTTP."
+  (mapc (lambda (entry)
+          (destructuring-bind (method target id) entry
+            (multiple-value-bind (headers body) (funcall request-of method)
+              (ct-check! recorder port method target 403 id :headers headers :body body))))
+        operations))

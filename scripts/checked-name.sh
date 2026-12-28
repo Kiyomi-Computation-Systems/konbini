@@ -4,6 +4,7 @@
 #   sh scripts/checked-name.sh system VALUE   a konbini.* ASDF system name
 #   sh scripts/checked-name.sh spike VALUE    a directory name under spikes/
 #   sh scripts/checked-name.sh profile VALUE  a build profile on the allowlist
+#   sh scripts/checked-name.sh image-profile VALUE  a profile an image is built from
 #
 # Exit 0 when VALUE is acceptable; otherwise print why and exit 2. The whole
 # value is matched, a newline included: `case` does not work line by line.
@@ -38,10 +39,19 @@ case $kind in
     ;;
   profile)
     # The allowlist of ADR 0002, "Profile selection". scripts/profiles.lisp
-    # holds the same names; `full` joins both when its system exists.
+    # holds the same names, and `make check-profile-names` holds the arm below
+    # to them, letter for letter.
+    case $value in
+      spine|full) ;;
+      *) refuse "PROFILE must be one of: spine, full (make build PROFILE=spine)" ;;
+    esac
+    ;;
+  image-profile)
+    # The profiles an image is built from: spine alone. `full` holds fakes
+    # and has no image until it holds services (Phase 2 plan, decision 23).
     case $value in
       spine) ;;
-      *) refuse "PROFILE must be one of: spine (make build PROFILE=spine)" ;;
+      *) refuse "docker-smoke: PROFILE must be spine: no other profile has an image (make docker-smoke PROFILE=spine)" ;;
     esac
     ;;
   revision)

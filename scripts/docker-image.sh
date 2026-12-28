@@ -176,7 +176,7 @@ case ${1:-} in
   build)
     [ $# -eq 2 ] || usage
     profile=$2
-    sh "$root/scripts/checked-name.sh" profile "$profile" || exit 2
+    sh "$root/scripts/checked-name.sh" image-profile "$profile" || exit 2
     tag=$(ensure_toolchain | tail -n 1)
     app_version=$(version)
     created=$(date -u +%Y-%m-%dT%H:%M:%SZ)

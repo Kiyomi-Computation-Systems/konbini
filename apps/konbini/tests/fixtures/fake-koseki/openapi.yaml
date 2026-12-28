@@ -1,0 +1,49 @@
+# The fragment of the fake provider of accounts (ADR 0008). JSON-compatible YAML only.
+x-konbini-fragment: 1
+capability: "accounts"
+tags:
+  - name: "accounts"
+    description: "Accounts and sessions."
+paths:
+  /status:
+    get:
+      operationId: "accounts.getStatus"
+      summary: "Count the accounts"
+      tags: ["accounts"]
+      security: []
+      responses:
+        "200":
+          description: "The number of accounts."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Status"}
+              example: {account_count: 0}
+  /session:
+    get:
+      operationId: "accounts.getSession"
+      summary: "Read the session of the signed-in subject"
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "200":
+          description: "The session."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Session"}
+              example: {authenticated: true}
+components:
+  schemas:
+    accounts.Status:
+      type: "object"
+      properties:
+        account_count: {type: "integer", minimum: 0}
+      required: ["account_count"]
+    accounts.Session:
+      type: "object"
+      properties:
+        authenticated: {type: "boolean", const: true}
+      required: ["authenticated"]

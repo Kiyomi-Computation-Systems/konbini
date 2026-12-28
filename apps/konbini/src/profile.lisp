@@ -202,7 +202,7 @@ and single hyphens, begins with a letter and does not end in a hyphen."
 - STALL-THRESHOLDS-SECONDS: a list of positive integers, one for each worker
   the service declares: the number of seconds without a heartbeat after which
   that worker counts as stalled. The list is copied. The largest one over
-  all the services of a profile is what the restart-window rule takes
+  the enabled services of a profile is what the restart-window rule takes
   (ASSEMBLE-PROFILE-CONFIGURATION); the default is the empty list.
 
 Anything of another type is a TYPE-ERROR, a DEPENDS-ON that is not a list of
@@ -387,8 +387,8 @@ capabilities\"). The value is not checked here: startup step 2 validates it."
 with the DECLARATIONS and RULES of every service spec as the service
 declarations and rules, and the mount key of every capability of the profile
 (CAPABILITY-DECLARATIONS). The restart-window rule takes the largest of
-the stall thresholds that the profile's services declare, 0 when there is
-none. READER and RESOLVER are passed on. Signals what that function
+the stall thresholds that the profile's enabled services declare, 0 when
+there is none (ADR 0007). READER and RESOLVER are passed on. Signals what that function
 signals."
   (check-type profile profile)
   (let ((services (profile-services profile)))
@@ -399,6 +399,10 @@ signals."
      :service-declarations (append (mappend #'service-spec-declarations services)
                                    (mappend #'capability-declarations services))
      :service-rules (mappend #'service-spec-rules services)
-     :stall-threshold-seconds (reduce #'max (mappend #'service-spec-stall-thresholds-seconds
-                                                      services)
-                                      :initial-value 0))))
+     :service-stall-thresholds
+     (mapcan (lambda (spec)
+               (let ((thresholds (service-spec-stall-thresholds-seconds spec)))
+                 (if thresholds
+                     (list (cons (service-spec-name spec) (reduce #'max thresholds)))
+                     '())))
+             services))))

@@ -595,6 +595,7 @@ application, and the number of facts of that system."
                   :external external))))
     (is equal '() (binary-findings-with #'konbini.lib.test-support::external-dependencies))
     (is equal '((:binary-reaches-libyaml "konbini.app")
+                (:binary-reaches-libyaml "konbini.app/full")
                 (:binary-reaches-libyaml "konbini.app/spine"))
         (binary-findings-with
          (lambda (name)

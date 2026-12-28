@@ -35,12 +35,6 @@ before a handler runs or by the fixtures' own keys.")
 
 (alexandria:define-constant +ct-json+ "{\"message\":\"hello\"}" :test #'string=)
 
-(defun ct-post-headers (&rest extra)
-  (append (list (cons "Content-Type" "application/json")) extra))
-
-(defun ct-authorization ()
-  (cons "Authorization" (st-bearer +fixture-subject-id+)))
-
 (defun ct-request-of (method &key (authorize? t))
   "The headers and body of a good request of METHOD, as two values."
   (if (eq method :post)
@@ -51,53 +45,18 @@ before a handler runs or by the fixtures' own keys.")
   "Call FUNCTION with a started spine application on PATH with a real listener
 and its port, the configuration PAIRS set besides; stop it afterwards."
   (spine-migrate! path)
-  (let* ((port (hc-free-port))
-         (application
-           (make-application
-            (konbini.app.spine:make-spine-profile)
-            (apply #'spine-configuration path
-                   (cons "application.listener.port" (princ-to-string port))
-                   pairs)
-            :authenticator #'st-authenticate
-            :listen-function (ct-listen-function))))
-    (unwind-protect
-         (progn
-           (is eq :running (start-application! application))
-           (funcall function application port))
-      (konbini.service.spine-echo:release-held-requests!
-       (spine-service application "spine-echo"))
-      (konbini.service.spine-store:release-held-connections!
-       (spine-service application "spine-store"))
-      (stop-application! application))))
-
-(defun ct-document (port)
-  "The composed document the application at PORT serves."
-  (multiple-value-bind (status headers body) (hc-get port "/openapi.json")
-    (declare (ignore headers))
-    (is = 200 status)
-    (konbini.lib.json:parse-json (sb-ext:string-to-octets body :external-format :utf-8))))
-
-(defun ct-operational! (recorder port)
-  "The success and every refusal of the application's own three operations."
-  (ct-check! recorder port :get "/health" 200 "operational.health")
-  (ct-check! recorder port :head "/health" 200 "operational.health")
-  (ct-check! recorder port :get "/health/ready" 200 "operational.ready")
-  (let ((tag (cdr (assoc "etag"
-                         (ct-check! recorder port :get "/openapi.json" 200 "operational.openapi")
-                         :test #'string=))))
-    (ct-check! recorder port :head "/openapi.json" 200 "operational.openapi")
-    (ct-check! recorder port :get "/openapi.json" 304 "operational.openapi"
-               :headers (list (cons "If-None-Match" tag))))
-  (mapc (lambda (entry)
-          (destructuring-bind (path id) entry
-            (ct-check! recorder port :get (concatenate 'string path "?a=%zz") 400 id)
-            ;; arranged: no client can cause it at will, for health, ready and
-            ;; openapi each
-            (ct-check! recorder port :get path 500 id
-                       :headers (list (cons +ct-server-status-header+ "1")))))
-        '(("/health" "operational.health")
-          ("/health/ready" "operational.ready")
-          ("/openapi.json" "operational.openapi"))))
+  (ct-call-with-served-application
+   (konbini.app.spine:make-spine-profile)
+   (lambda (port)
+     (apply #'spine-configuration path
+            (cons "application.listener.port" (princ-to-string port))
+            pairs))
+   function
+   :release (lambda (application)
+              (konbini.service.spine-echo:release-held-requests!
+               (spine-service application "spine-echo"))
+              (konbini.service.spine-store:release-held-connections!
+               (spine-service application "spine-store")))))
 
 (defun ct-before-handler! (recorder port)
   "Every refusal made before the handler, of every operation of the fixtures,
@@ -164,54 +123,13 @@ but transport's and the gate's."
   (ct-check! recorder port :delete "/api/v1/spine-echo/ping" 405 nil)
   (ct-check! recorder port :post "/openapi.json" 405 nil))
 
-(defun ct-held! (recorder application port method target operation run)
-  "Send a request that is held, call RUN, then let it go with RELEASE, the value
-RUN answers, and record the held answer: 200 of OPERATION. The octets of its
-body."
-  (let ((client (hc-open port)))
-    (unwind-protect
-         (progn
-           (hc-send client (ct-request-text method target '() nil))
-           (true (dp-wait-until (lambda () (= 1 (application-in-flight application))))
-                 "~A is held" target)
-           (let ((release (funcall run)))
-             (funcall release))
-           (multiple-value-bind (status id findings headers octets)
-               (ct-answer! recorder method target (hc-read-all client :timeout 30))
-             (declare (ignore headers))
-             (is eql 200 status "the held ~A" target)
-             (is equal operation id)
-             (is equal '() (ct-findings-text findings))
-             octets))
-      (hc-close client))))
-
 (defun ct-full-gate! (recorder application port)
   "The 503 of every operation of the fixtures from a full admission gate, and
 the success of hold, the request that fills it."
   (ct-held!
    recorder application port :get "/api/v1/spine-echo/hold" "spine-echo.hold"
    (lambda ()
-     (mapc (lambda (entry)
-             (destructuring-bind (method target id) entry
-               (multiple-value-bind (headers body) (ct-request-of method)
-                 (multiple-value-bind (status operation findings response-headers octets)
-                     (ct-send! recorder port method target :headers headers :body body)
-                   (is eql 503 status "~A" target)
-                   ;; ADR 0007: what the admission limit always sends
-                   (is equal "1" (cdr (assoc "retry-after" response-headers :test #'string=))
-                       "the gate's Retry-After on ~A" target)
-                   (is equal id operation)
-                   (is equal '() (ct-findings-text findings) "~A" target)
-                   ;; no handler answered it: it holds too as the 503 of no
-                   ;; operation
-                   (is equal '()
-                       (ct-findings-text
-                        (konbini.lib.openapi:response-findings
-                         (ct-recorder-document recorder) nil status
-                         (cdr (assoc "content-type" response-headers :test #'string=))
-                         response-headers octets))
-                       "~A" target)))))
-           (ct-operations))
+     (ct-gate-refusals! recorder port (ct-operations) #'ct-request-of)
      (lambda ()
        (konbini.service.spine-echo:release-held-requests!
         (spine-service application "spine-echo"))))))
@@ -253,14 +171,6 @@ document gives as its example."
                            (t nil))))))
     (true limited "no 429 in 80 requests of a limit of 60")))
 
-(defun ct-insecure! (recorder port)
-  "The 403 of every operation of the fixtures over plain HTTP."
-  (mapc (lambda (entry)
-          (destructuring-bind (method target id) entry
-            (multiple-value-bind (headers body) (ct-request-of method)
-              (ct-check! recorder port method target 403 id :headers headers :body body))))
-        (ct-operations)))
-
 (define-test every-answer-holds-to-the-document-and-the-ledger-covers-it
   (call-with-spine-directory
    (lambda (directory)
@@ -289,7 +199,7 @@ document gives as its example."
         '(("application.transport.allow-insecure" . "false"))
         (lambda (application port)
           (declare (ignore application))
-          (ct-insecure! recorder port)))
+          (ct-insecure! recorder port (ct-operations) #'ct-request-of)))
        (is equal '()
            (ct-findings-text
             (konbini.lib.openapi:ledger-findings

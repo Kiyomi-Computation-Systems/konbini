@@ -1,0 +1,73 @@
+(in-package #:konbini.service.fake-koseki.tests)
+
+;;;; The service without HTTP.
+
+(define-test the-service-declares-no-key-of-its-own
+  (is equal '() (fake-koseki-declarations "fake-koseki")))
+
+(define-test the-registry-names-the-service-and-is-fresh
+  (false (eq (fake-koseki-registry) (fake-koseki-registry)))
+  (is equal "fake-koseki" (konbini.lib.sqlite:registry-service (fake-koseki-registry)))
+  (is equal '("0001-accounts")
+      (mapcar #'konbini.lib.sqlite:migration-id
+              (konbini.lib.sqlite:registry-migrations (fake-koseki-registry)))))
+
+(define-test construction-has-no-side-effect
+  (with-temporary-directory (directory)
+    (service-at (concatenate 'string directory "app.db"))
+    (is equal '() (uiop:directory-files directory))))
+
+(define-test preflight-requires-a-migrated-database
+  (with-temporary-directory (directory)
+    (let ((path (concatenate 'string directory "app.db")))
+      (fail (preflight-service! (service-at path) (open-context))
+          'konbini.lib.sqlite:database-unavailable)
+      (is equal '() (uiop:directory-files directory)))
+    (let ((path (migrated-database directory)))
+      (is eq nil (multiple-value-list (preflight-service! (service-at path) (open-context)))))))
+
+(define-test preflight-refuses-a-database-without-the-history
+  (with-temporary-directory (directory)
+    (let* ((path (concatenate 'string directory "app.db"))
+           (connection (konbini.lib.sqlite:open-connection! path :migration)))
+      (unwind-protect (konbini.lib.sqlite:execute! connection "CREATE TABLE other (x)")
+        (konbini.lib.sqlite:close-connection! connection))
+      (fail (preflight-service! (service-at path) (open-context))))))
+
+(define-test preflight-refuses-a-database-with-a-pending-migration
+  (with-temporary-directory (directory)
+    (let ((path (concatenate 'string directory "app.db")))
+      (konbini.lib.sqlite:migrate-database!
+       (konbini.lib.sqlite:acquire-database-lock! path)
+       (konbini.lib.sqlite:make-registry "fake-koseki" '())
+       (constantly "2026-01-01T00:00:00Z") "test")
+      (fail (preflight-service! (service-at path) (open-context))
+          'konbini.service.fake-koseki::fake-koseki-history-not-current))))
+
+(define-test health-follows-the-start-and-the-release
+  (with-temporary-directory (directory)
+    (let ((service (service-at (migrated-database directory)))
+          (ledger (make-handle-ledger)))
+      (is equal '(:not-started) (health-reasons (service-health service)))
+      (start-service! service (open-context) ledger)
+      (true (health-ready? (service-health service)))
+      (is equal '(:request-pool :readiness-probe) (ledger-held-kinds ledger))
+      (drain-service! service)
+      (stop-service! service (open-context))
+      (release-handles! ledger)
+      (is equal '() (ledger-held-kinds ledger))
+      (is equal '(:not-started) (health-reasons (service-health service)))
+      (fail (account-count service) 'fake-koseki-not-started))))
+
+(define-test the-count-is-read-from-the-database
+  (with-temporary-directory (directory)
+    (let ((path (migrated-database directory)))
+      (with-started-service (service path)
+        (is = 0 (account-count service))
+        (let ((connection (konbini.lib.sqlite:open-connection! path :migration)))
+          (unwind-protect (konbini.lib.sqlite:execute!
+                           connection "INSERT INTO accounts (id) VALUES ('a'), ('b')")
+            (konbini.lib.sqlite:close-connection! connection)))
+        (is = 2 (account-count service))))
+    (fail (account-count (service-at (concatenate 'string directory "app.db")))
+        'fake-koseki-not-started)))

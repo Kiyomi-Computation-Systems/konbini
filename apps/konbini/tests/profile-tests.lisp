@@ -322,6 +322,11 @@ string, for each capability of the profile."
      "application.worker.restart-max" "application.worker.cancel-wait-ms"))
   "The problem of a restart window that is too short.")
 
+(defun window-conflict (name)
+  "The restart-window failure that the threshold of the service NAME makes."
+  (list (append (first +window-conflict+)
+                (list (format nil "application.service.~A.enabled" name)))))
+
 (define-test a-service-spec-declares-the-stall-thresholds-of-its-workers
   (is equal '() (service-spec-stall-thresholds-seconds (spec :a)))
   (let* ((thresholds (list 30 3000))
@@ -341,8 +346,8 @@ string, for each capability of the profile."
                                :services (list (spec :a :stall-thresholds-seconds '(40 3000 20))
                                                (spec :b :stall-thresholds-seconds '(100))
                                                (spec :c)))))
-    (is equal +window-conflict+ (assembly-problems profile :reader (reader-of)))
-    (is equal +window-conflict+ (assembly-problems profile :reader (window-reader 15350)))
+    (is equal (window-conflict "a") (assembly-problems profile :reader (reader-of)))
+    (is equal (window-conflict "a") (assembly-problems profile :reader (window-reader 15350)))
     (is eq :assembled (assembly-problems profile :reader (window-reader 15351)))))
 
 (define-test the-largest-threshold-is-taken-over-every-service-not-summed-or-first
@@ -350,12 +355,12 @@ string, for each capability of the profile."
                                :services (list (spec :a :stall-thresholds-seconds '(100))
                                                (spec :b :stall-thresholds-seconds '(3000))
                                                (spec :c :stall-thresholds-seconds '(200))))))
-    (is equal +window-conflict+ (assembly-problems profile :reader (reader-of)))
+    (is equal (window-conflict "b") (assembly-problems profile :reader (reader-of)))
     (is eq :assembled (assembly-problems profile :reader (window-reader 15351)))
     ;; 5 * (100 + 10 + 60) = 850 would not conflict with the default window
     (let ((small (make-profile :id :p :services (list (spec :a :stall-thresholds-seconds '(100))))))
       (is eq :assembled (assembly-problems small :reader (reader-of)))
-      (is equal +window-conflict+ (assembly-problems small :reader (window-reader 850)))
+      (is equal (window-conflict "a") (assembly-problems small :reader (window-reader 850)))
       (is eq :assembled (assembly-problems small :reader (window-reader 851))))))
 
 (define-test a-profile-without-workers-has-no-stall-threshold
@@ -365,3 +370,51 @@ string, for each capability of the profile."
     (is equal +window-conflict+ (assembly-problems profile :reader (window-reader 350))))
   (is eq :assembled (assembly-problems (make-profile :id :p :services '())
                                        :reader (window-reader 351))))
+
+;;; CD-09 (MD-LIF-52): ADR 0007's rule reads the enabled services
+
+(define-test a-disabled-services-stall-threshold-is-not-in-the-restart-window-rule
+  ;; 5 restarts times (100 + 10 + 60) is 850; with 3000 in place of 100 it is
+  ;; 15350.  :a is enabled, :b has the largest threshold and is turned off or on.
+  (flet ((problems (b-default window &optional b-setting)
+           (assembly-problems
+            (make-profile :id :p
+                          :services (list (spec :a :stall-thresholds-seconds '(100))
+                                          (spec :b :default-enabled? b-default
+                                                   :stall-thresholds-seconds '(3000))))
+            :reader (lambda ()
+                      (append (list (cons "KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS"
+                                          (princ-to-string window)))
+                              (when b-setting
+                                (list (cons "KONBINI_APPLICATION_SERVICE_B_ENABLED"
+                                            b-setting))))))))
+    ;; disabled by a setting, and by default
+    (is equal :assembled (problems t 851 "false"))
+    (is equal :assembled (problems nil 851))
+    (is equal (window-conflict "a") (problems t 850 "false"))
+    ;; enabled by default, and by a setting
+    (is equal (window-conflict "b") (problems t 15350))
+    (is equal :assembled (problems t 15351))
+    (is equal (window-conflict "b") (problems nil 15350 "true"))
+    (is equal :assembled (problems nil 15351 "true"))))
+
+(define-test a-restart-window-failure-names-the-enable-key-of-each-service-too-long-for-it
+  ;; 850 is what :a needs, 15350 what :b needs; each enabled service whose
+  ;; threshold the window cannot hold is named, and the others are not
+  (let ((profile (make-profile :id :p
+                               :services (list (spec :a :stall-thresholds-seconds '(100))
+                                               (spec :b :stall-thresholds-seconds '(3000))))))
+    (is equal (window-conflict "b") (assembly-problems profile :reader (window-reader 851)))
+    (is equal (append (window-conflict "a") (window-conflict "b"))
+        (assembly-problems profile :reader (window-reader 850)))))
+
+(define-test a-malformed-enable-key-does-not-hide-another-services-window-conflict
+  (let* ((profile (make-profile :id :p
+                                :services (list (spec :a :stall-thresholds-seconds '(100))
+                                                (spec :b :stall-thresholds-seconds '(3000)))))
+         (problems (assembly-problems
+                    profile
+                    :reader (reader-of '("KONBINI_APPLICATION_SERVICE_A_ENABLED" . "perhaps")))))
+    (true (member (first (window-conflict "b")) problems :test #'equal))
+    (true (find "application.service.a.enabled" (remove :conflict problems :key #'first)
+                :key #'second :test #'equal))))

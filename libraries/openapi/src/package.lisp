@@ -87,7 +87,8 @@ document; what needs several of them, or the schema, is composition.")
    #:composition-failed-pointer
    #:composition-failed-detail
    #:finding #:finding? #:finding-reason #:finding-pointer #:finding-detail
-   #:publication-findings #:find-operation #:response-findings #:ledger-findings
+   #:publication-findings #:find-operation #:request-findings #:response-findings
+   #:ledger-findings
    #:embedded-document #:generated-document-path
    #:embedded-document-unavailable #:embedded-document-unavailable-source
    #:embedded-document-unavailable-reason))
