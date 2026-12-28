@@ -7,9 +7,16 @@
 
 Approved by the owner on 2026-12-23.
 
-Decisions 1 to 5 under "Open decisions" are needed before work starts. The
-owner decided all five on 2026-12-23; each is marked there. Every
-other decision (6 to 24) is put to the owner when the package that names it starts.
+Decisions 1 to 5 under "Open decisions" were needed before work started. The
+owner decided all five on 2026-12-23; each is marked there. Every other
+decision was put to the owner when the package that names it started, and
+those that a review raised when it raised them: 42 in all, each decided.
+
+Built between 2026-12-23 and 2026-12-28 as the 23 numbered packages, with
+WP2a, WP15a and the =nlet= lint added on the way and WP21 built in two
+halves. The exit review of 2026-12-28 and what it changed are in "Review
+record". Phase 3 inherits the rows of "Out of scope" and of "Moved, with the
+phase".
 
 * Purpose
 
@@ -187,6 +194,21 @@ The owner's non-goals for this phase, proposed:
 | The backup file synced before the change it protects; the old write-ahead log checkpointed under the lock before a restore (FL-APP-05) | 3, at its start | decision 5 |
 | A release gate that =full= holds no fixture or fake; the ADR 0008 release baseline (AC 13) | 7 | approach, "Phase 7" |
 | CORS (ADR 0003, "CORS"; ADR 0008 AC 8, second sentence) | before the first client, in a work package of its own in the phase before the first release | owner, 2026-12-24: a browser client on another origin will be one of the first clients. Until then no package closes off a preflight answered before authentication from the composed route table. Open when that package starts: the configuration key names, the preflight response's headers and max age, and whether =OPTIONS= is in the =Allow= header of a =405= |
+| =/metrics=, and with it the surface for the internal observations (CD-22) | 7 | owner, 2026-12-28, at the exit review |
+| =If-Match= in the effective request; a malformed =Idempotency-Key= (MD-LIF-24) | 3 | MD-LIF-62 |
+| A manifest fact for an operation that refuses API tokens; real credentials in the contract suite; examples of parameters and headers judged | 3 | decision 26; the WP21a review |
+| A place in the profile for the application's own =admin= capability, and for a remote provider | 3; 4 | the WP11 review |
+| The client address handed on by the transport stage; a service no longer given =x-csrf-token= | 3 | stage B checkpoint; MD-LIF-72 |
+| Stage 1 rules that read the body; the conformance probes after stages 2 and 6 | 3 | the WP8 and WP9 reviews |
+| The conformance lint on a real service: =lint-the-real-repository-has-no-service-to-judge= changes with the first service, the first probe compiles a service's closure within 120 s, and an assignment cannot yet say "runs none of the groups" | 3 | the WP10 review |
+| The repeats decision 4 gives Phase 3, as its exit criteria: the process test of the request stages, ADR 0015 AC 13 and ADR 0007 AC 43, each with Koseki | 3 | decision 4 |
+| Plural resource names and stable string identifiers (ADR 0003 AC 6): no check holds them; they are judged when the first real fragment is reviewed | 3 | exit review |
+| A shared refusal of unknown members of a request body: each provider refuses them itself, and only its contract tests show an omission | 3 | exit review |
+| A =429= and a =406= shown on a built executable | 3 | exit review: a =429= needs an authenticated subject |
+| A schema pattern over request text; =unevaluatedProperties= for a closed schema built with =allOf= | 3, 4 | the WP17 review |
+| The cost of a route lookup, measured before the real services add their routes; composition time, which is quadratic (10 s at 1,000 operations) | 4 | the WP11 review; FL-OAS-03 |
+| A second provider of the archives written apart from the first (ADR 0003 EV 3 is shown with one fragment) | 4 | the WP22 review |
+| The executable started with no network (ADR 0008 AC 11); the mount collision in the container image (ADR 0007 AC 2); an operator document that names the reverse proxy's header limit (MD-LIF-68) | 7 | exit review |
 
 Spike code is never copied into the product.
 
@@ -215,7 +237,7 @@ would reach early:
 - a JSON Schema check inside the image at every start;
 - a second profile through the build, the image and CI.
 
-*Size.* This phase is about twice Phase 1: 24 packages against 13. The
+*Size.* This phase is about twice Phase 1: 23 packages against 13. The
 OpenAPI stage alone is five. Decision 1 proposes five stages, each ending
 with a review of the interfaces it leaves for later phases, so that a
 change of course costs one stage.
@@ -257,31 +279,31 @@ the tree unless marked. An item the closing package fixed is not listed.
 | CD-09 | The restart-window rule takes the largest stall threshold of the whole profile; ADR 0007 says of the enabled services. No ledger row records it, and a docstring says "enabled" | Done in WP21a: computed from the enabled services, and a failure names their enable keys (MD-LIF-52, MD-LIF-78) |
 | CD-10 | No gate runs =make repl PROFILE== successfully | Done in WP21b: =make check-repl= |
 | CD-11 | The seal checks T12 to T14 have no recorded watched failure | Done in WP2: FL-BND-04 |
-| CD-12 | The path arrives decoded, so ADR 0003's refusal of encoded separators needs the raw target | WP12, first failing test |
-| CD-13 | Hunchentoot's own headers, pages and chunking; the empty 503 | WP12, WP14 |
-| CD-14 | Hunchentoot and Clack can print text that is not JSON on standard error | WP12 |
-| CD-15 | Routes are matched exactly under =/api/<service name>= | WP6, WP11 |
+| CD-12 | The path arrives decoded, so ADR 0003's refusal of encoded separators needs the raw target | Done in WP12, first failing test |
+| CD-13 | Hunchentoot's own headers, pages and chunking; the empty 503 | Done in WP12, WP14 |
+| CD-14 | Hunchentoot and Clack can print text that is not JSON on standard error | Done in WP12 |
+| CD-15 | Routes are matched exactly under =/api/<service name>= | Done in WP6, WP11 |
 | CD-16 | Where the wire refuses a NUL and a lone surrogate, which the store refuses | Done in WP4: the parser refuses both (decision 6; MD-LIF-56; FL-JSN-01) |
-| CD-17 | MD-LIF-24: =If-Match= in "the effective request", a malformed =Idempotency-Key=, and the place of the fence | WP8, decision 10 |
-| CD-18 | MD-LIF-20 and 21: what the request-stage suite cannot see | WP9: stated in the suite |
-| CD-19 | =application.listener.address= accepts =::=, which does not bind | WP12 |
-| CD-21 | Listener and admission gaps: "never counted" holds only by structure; the reserve of one thread is never exercised; the timing tests were not run under load | WP14 |
-| CD-22 | The internal observations have no route; ADR 0003 reserves =/metrics= | decision 16, at WP12 |
-| CD-23 | ADR 0009's =effective-config= command is not built | decision 16, at WP12 |
+| CD-17 | MD-LIF-24: =If-Match= in "the effective request", a malformed =Idempotency-Key=, and the place of the fence | Done in WP8 for the order of the fence (decision 10). The two other points of MD-LIF-24, =If-Match= in the effective request and a malformed =Idempotency-Key=, are Phase 3 (MD-LIF-62; "Out of scope") |
+| CD-18 | MD-LIF-20 and 21: what the request-stage suite cannot see | Done in WP9: stated in the suite |
+| CD-19 | =application.listener.address= accepts =::=, which does not bind | Done in WP12 |
+| CD-21 | Listener and admission gaps: "never counted" holds only by structure; the reserve of one thread is never exercised; the timing tests were not run under load | Done in WP14 |
+| CD-22 | The internal observations have no route; ADR 0003 reserves =/metrics= | Decision 16, at WP12: the observations wait for =/metrics=, which the owner gave to Phase 7 on 2026-12-28 ("Out of scope") |
+| CD-23 | ADR 0009's =effective-config= command is not built | Done by decision 16, at WP12 |
 | CD-24 | No process case for the startup deadline, a stall or degraded readiness | Done in WP21b: on the =spine= executable, with a terminal condition in shutdown and a noncritical worker out of budget (FL-APP-16) |
 | CD-28 | No test of =:database-busy= or of a shrunken pool at readiness | Done in WP21b: a database held in recovery is =:database-busy=; a pool that lost a connection is ready and degraded (decision 38) |
-| CD-31 | Test hygiene that can flake: a thread-count baseline, a global function swapped in a test, a probe connection left open | WP1 |
-| CD-38 | ADR 0005 AC 5: the race test passes when neither =migrate= is refused | WP1 |
-| CD-47 | FL-BND-03: the boundary probe discards its child's output | WP1, first |
-| CD-48 | The lint does not check that a test named in the coverage manifest exists | WP1 |
-| CD-49 | A helper defined in two files of one system replaces the first silently | WP1 |
+| CD-31 | Test hygiene that can flake: a thread-count baseline, a global function swapped in a test, a probe connection left open | Done in WP1, and in WP23 for the thread counts of the serve and listener tests |
+| CD-38 | ADR 0005 AC 5: the race test passes when neither =migrate= is refused | Done in WP1 |
+| CD-47 | FL-BND-03: the boundary probe discards its child's output | Done in WP1, first |
+| CD-48 | The lint does not check that a test named in the coverage manifest exists | Done in WP1 |
+| CD-49 | A helper defined in two files of one system replaces the first silently | Done in WP1 |
 | CD-51 | FL-CI-01 has had no review | Done in WP21b: reviewed; its first invariant was false and is corrected (FL-CI-01) |
 | CD-52 | CI runs on pull requests and pushes to =main=; ADR 0015 says every push | Done: ADR 0015 amended (MD-LIF-53, decided 2026-12-23) |
-| CD-53 | Ledger entries cite ADR 0005 headings that do not exist | WP1 |
-| CD-54 | FL-SQL-01 says a refused close cannot be retried; a test shows it can | WP1 |
-| CD-57 | The SBCL comparison of =make doctor= has no test | WP1 |
+| CD-53 | Ledger entries cite ADR 0005 headings that do not exist | Done in WP1 |
+| CD-54 | FL-SQL-01 says a refused close cannot be retried; a test shows it can | Done in WP1 |
+| CD-57 | The SBCL comparison of =make doctor= has no test | Done in WP1 |
 | CD-61 | Composition is proved with one database-owning service only | Done in WP21a: two owners migrate, verify, back up and restore (FL-APP-15) |
-| CD-62 | The reader and evaluator the OpenAPI library needs | decisions 17 and 18 |
+| CD-62 | The reader and evaluator the OpenAPI library needs | Done by decisions 17 and 18 |
 
 ** Moved, with the phase
 
@@ -665,7 +687,7 @@ body limit for all (take it from one function of the application).
   checks", bullet 2, for the fixture systems (CD-02).
 - *Watched failure:* mount validation placed after construction.
 - *Decisions at start:* 7 and 9. Both were decided at WP6 (MD-LIF-59).
-  Built on 2026-12-25 (FL-APP-06); the foreman's choices are in
+  Built on 2026-12-25 (FL-APP-17); the foreman's choices are in
   MD-LIF-67, and ADR 0009 is amended for the mount key.
 - *Run alone.*
 - *From the stage A checkpoint:* the factory's contract above is fixed
@@ -1086,65 +1108,75 @@ Phase 2 cannot meet with fakes is in "Out of scope", not here.
 
 ** Mounts and routes (ADR 0003, ADR 0001, ADR 0002, ADR 0007)
 
-- [ ] ADR 0003 AC 1 and 3 to 6; AC 2 for the four capability mounts, the
-  Administration mount being Phase 3; AC 13; EV 1, 3 to 9 and P (WP6,
-  WP11, WP19, WP22).
+- [X] ADR 0003 AC 1 and 3 to 5; AC 6 for letter case, hyphens and the
+  trailing slash (plural resource names and stable string identifiers are
+  held by review, not by a check: "Out of scope"); AC 2 for the four
+  capability mounts, the Administration mount being Phase 3; AC 13; EV 1,
+  3 to 9 and P (WP6, WP11, WP19, WP22, WP23).
 - [X] ADR 0003 EV 2 in a test profile that gives a fake the internal
   identifier =akaibu=, marked provisional until Phase 4 (WP22).
-- [ ] ADR 0001 EV 13, 14 and 15 (WP11, WP18, WP22).
-- [ ] ADR 0002 AC 12 (WP11).
-- [ ] ADR 0007 AC 2, the mount case, in the image and against the =full=
-  executable (WP11, WP21).
+- [X] ADR 0001 EV 13, 14 and 15 (WP11, WP18, WP22).
+- [X] ADR 0002 AC 12 (WP11, WP21, WP22).
+- [X] ADR 0007 AC 2, the mount case, in process (the coordinator's
+  tests) and against the built =full= executable (WP11, WP21). The
+  container image has no mount case: =make docker-smoke= builds =spine=
+  only (decision 23; "Out of scope", Phase 7).
 
 ** The request path (ADR 0003, ADR 0014, ADR 0018, ADR 0004)
 
-- [ ] ADR 0003, "Canonical path grammar": the refusals of the decoded
+- [X] ADR 0003, "Canonical path grammar": the refusals of the decoded
   target, and one request identifier in the header and the Problem body,
-  on the built executable (WP12).
-- [ ] ADR 0003 EV 15 to 18 (WP6, WP8, WP14).
-- [ ] ADR 0003, "Request limits": the body limit and the rate limit, the
+  on the built executable (WP12, WP23).
+- [X] ADR 0003 EV 15 to 18 (WP6, WP8, WP14).
+- [X] ADR 0003, "Request limits": the body limit and the rate limit, the
   second with a fixture subject (WP8, WP14).
-- [ ] ADR 0015 AC 13, the UUIDv7 half (WP12, on the built executable;
+- [X] ADR 0015 AC 13, the UUIDv7 half (WP12, on the built executable;
   decision 4). WP3 shows the library's share: every random bit of an
   identifier comes from the octets the caller passes (FL-UID-01).
-- [ ] ADR 0014 AC 36, 57, 58 and 59 (WP13, WP15).
-- [ ] ADR 0018: the stage function for stages A to 6 with a test per
+- [X] ADR 0014 AC 36, 57, 58 and 59 (WP13, WP15).
+- [X] ADR 0018: the stage function for stages A to 6 with a test per
   adjacent pair; the outcome mapping (WP7, WP8).
-- [ ] The verification plan's process test of the real order, for stages
-  A and B and a deny-all stage 1 (WP14).
-- [ ] ADR 0007 AC 43: the =503= Problem, and the gate before the
+- [X] The verification plan's process test of the real order, for stages
+  A and B and a deny-all stage 1 (WP14). Transport before routing is shown
+  in process only.
+- [X] ADR 0007 AC 43: the =503= Problem, and the gate before the
   authenticator (WP14).
-- [ ] ADR 0015: a body over the limit is refused while streaming (WP14).
+- [X] ADR 0015: a body over the limit is refused while streaming (WP14).
 - [X] ADR 0004: the request-context value and its constructor boundary
   (WP5; FL-IDN-01). The library half of AC 9 only: each capability's
   operations are Phases 3 to 6.
 
 ** Wire conventions (ADR 0003)
 
-- [ ] AC 9 and 10 (WP7, WP15).
-- [ ] EV 19 to 22, 23 for errors the application makes, 24, 25 and 27 to
-  31 (WP4, WP7, WP12, WP15).
-- [ ] EV 12 (the =Location= half) and EV 14 (WP15).
-- [ ] The first half of EV 36 and the second half of EV 37 (WP8).
+- [X] AC 9 and 10 (WP7, WP15).
+- [X] EV 19 (the values of a header's schema excepted, being HTTP
+  tokens), 20 to 22, 23 for errors the application makes (the readiness
+  =503= excepted, whose body ADR 0007 fixes), 24, 25 and 27 to 31 (WP4,
+  WP7, WP12, WP15, WP20, WP23).
+- [X] EV 12 (the =Location= half) and EV 14 (WP15).
+- [X] The first half of EV 36 and the second half of EV 37 (WP8).
 
 ** OpenAPI (ADR 0008, ADR 0003)
 
-- [ ] ADR 0008 AC 1, 2, 4 to 7, 9, 11 and 12 (WP16 to WP20).
-- [ ] ADR 0008 AC 3 with fake providers; AC 8, first sentence; AC 10, all
-  but security (WP18 to WP21).
-- [ ] ADR 0003 EV 38 to 40, for the base and the fake fragments (WP18,
+- [X] ADR 0008 AC 1, 2, 4 to 7, 9, 11 and 12 (WP16 to WP21, WP23). AC 11
+  without its network clause, which nothing shows ("Out of scope", Phase
+  7).
+- [X] ADR 0008 AC 3 with fake providers that share one fragment; AC 8,
+  first half, for service systems and their manifests; AC 10, all but
+  security (WP18 to WP22).
+- [X] ADR 0003 EV 38 to 40, for the base and the fake fragments (WP18,
   WP20).
-- [ ] ADR 0007 AC 43, the document part: =/openapi.json= answers while
+- [X] ADR 0007 AC 43, the document part: =/openapi.json= answers while
   the gate refuses (WP19).
 
 ** Libraries and conformance (ADR 0018, ADR 0002)
 
 - [X] ADR 0002, "Dependency-boundary checks", bullet 4 and the first
   sentence of bullet 5 (WP2; FL-BND-04). The closure sentence of bullet 5
-  is WP22 (CD-05).
-- [ ] The =request-stage-order= group exists and was watched failing
+  was done in WP22 (CD-05; FL-BND-06).
+- [X] The =request-stage-order= group exists and was watched failing
   against a fixture adapter. No service runs it yet (WP9).
-- [ ] ADR 0018 AC 7 and ADR 0002 "Conformance checks", bullets 2 and 4, by
+- [X] ADR 0018 AC 7 and ADR 0002 "Conformance checks", bullets 2 and 4, by
   the lint and its four negative rehearsals. The lint reads =services/=,
   which is empty, so it judges no service yet (WP10; decision 24).
 
@@ -1162,7 +1194,7 @@ Phase 2 cannot meet with fakes is in "Out of scope", not here.
 
 ** Carried debt
 
-- [ ] Every row of "Done in Phase 2" is closed or moved by a recorded
+- [X] Every row of "Done in Phase 2" is closed or moved by a recorded
   owner decision.
 
 * Open decisions
@@ -1215,24 +1247,24 @@ text changes only on the owner's word (AGENTS.md).
 | # | Package | Decision | Recommendation |
 |---+---------+----------+----------------|
 | 6 | WP4 | Where the wire refuses a NUL or a lone surrogate in a string; the parser's safety limits, which ADR 0003 requires for nesting, members, strings and arrays without giving values | Refuse both in the parser; limits fixed in code (depth 64; the others proposed at the start), not keys . Decided by the owner, 2026-12-24: both refused in the parser; depth 64; a number of at most 100 digits and an exponent of at most five; no other limit (MD-LIF-56) |
-| 7 | WP6, WP11 | ADR 0003 already says a provider's manifest comes before its handlers, with a handler factory for each operation; Phase 1's provider does not do this. Open: ADR 0008's descriptor includes the handler, and the comparison would run at step 2, before handlers exist | The manifest is read at step 2 and the factories are called at step 6; the comparison uses the manifest's facts, by a ledger row |
-| 8 | WP6, WP8 | ADR 0018 fixes one function for stages A to 6 and what an adapter declares. Open: the data form of the manifest, which every later service writes | Plain data validated by the library, so a provider needs no symbol of it; marked provisional until Phase 4 |
-| 9 | WP6, WP11 | How Ningle is used, and the mount keys. Ningle's matcher takes the first route registered; registering the validated table in a computed order meets ADR 0003's literal-first rule. The open point is its request layer, which by its source reads the body before routing. No record declares a mount key | Test first, then choose: Ningle whole, with Konbini's checks in front and the body withheld from it, if the test shows no early read can happen; otherwise Ningle's matcher (myway) called directly, which AGENTS.md would then name. Keys =application.capability.<capability>.mount=, by an amendment to ADR 0009 |
-| 10 | WP8, WP14 | Four places where the stage records are silent or disagree: =406= has no stage though ADR 0018 AC 6 says every refusal has one; MD-LIF-24; the order of the refusals before routing; an operation that declares =Idempotency-Key= before the library exists | =406= in stage B after =413= and =415=; the order is identifier, decode, gate, ADR 0014's refusals for every path under =/api/v1=, then =404= or =405=, then framing, which keeps Phase 1's gate-first test; a manifest that declares the key fails composition until Phase 3; ledger rows for each |
-| 11 | WP7 | The Problem body's members and the catalog's additions | All seven members always present; add =insecure_transport=, =invalid_cursor= and =idempotency_key_reused=; the library holds the five outcome names, the application the catalog |
-| 12 | WP13 | =application.transport.allow-insecure?= cannot be declared: the key grammar allows no =?= | Rename it =application.transport.allow-insecure=, by an amendment to ADR 0014 |
-| 13 | WP12 | What Konbini does when the HTTP library answers a malformed request itself | Shown by a test first; if it cannot be intercepted, record it as a stated limit, as ADR 0015 does for the bare =503= |
-| 14 | WP2, WP9 | The group and run protocol that four later libraries inherit. Also: ADR 0002 and ADR 0018 allow a suite only its library, =konbini.lib.sqlite=, Parachute and the property harness, so no Alexandria, Serapeum or Trivia | The protocol lives in test-support and uses the table's adapter labels. Keep the records' rule: WP2 builds it as written, and an amendment is asked for only if WP9 shows a suite cannot be written so |
-| 15 | WP14, WP15 | The authenticator before Koseki; the rate-limit window; the cursor key | Deny-all in every built profile, =401= with =WWW-Authenticate: Bearer=, with fixture and fake operations declared unauthenticated so that they answer; a fixed 60 s window for each subject; the codec takes the key as an argument and the secret is decided in Phase 3 |
-| 16 | WP12 | A surface for the internal observations and for =effective-config= (CD-22, CD-23) | =effective-config= as an operator command in this phase; the observations wait for =/metrics=, with no route now |
+| 7 | WP6, WP11 | ADR 0003 already says a provider's manifest comes before its handlers, with a handler factory for each operation; Phase 1's provider does not do this. Open: ADR 0008's descriptor includes the handler, and the comparison would run at step 2, before handlers exist | The manifest is read at step 2 and the factories are called at step 6; the comparison uses the manifest's facts, by a ledger row. Decided by the owner on 2026-12-24 (MD-LIF-59) |
+| 8 | WP6, WP8 | ADR 0018 fixes one function for stages A to 6 and what an adapter declares. Open: the data form of the manifest, which every later service writes | Plain data validated by the library, so a provider needs no symbol of it; marked provisional until Phase 4. Decided by the owner on 2026-12-24 (MD-LIF-59) |
+| 9 | WP6, WP11 | How Ningle is used, and the mount keys. Ningle's matcher takes the first route registered; registering the validated table in a computed order meets ADR 0003's literal-first rule. The open point is its request layer, which by its source reads the body before routing. No record declares a mount key | Test first, then choose: Ningle whole, with Konbini's checks in front and the body withheld from it, if the test shows no early read can happen; otherwise Ningle's matcher (myway) called directly, which AGENTS.md would then name. Keys =application.capability.<capability>.mount=, by an amendment to ADR 0009. Decided by the owner on 2026-12-24 (MD-LIF-59) |
+| 10 | WP8, WP14 | Four places where the stage records are silent or disagree: =406= has no stage though ADR 0018 AC 6 says every refusal has one; MD-LIF-24; the order of the refusals before routing; an operation that declares =Idempotency-Key= before the library exists | =406= in stage B after =413= and =415=; the order is identifier, decode, gate, ADR 0014's refusals for every path under =/api/v1=, then =404= or =405=, then framing, which keeps Phase 1's gate-first test; a manifest that declares the key fails composition until Phase 3; ledger rows for each. Decided by the owner on 2026-12-24 (MD-LIF-62) |
+| 11 | WP7 | The Problem body's members and the catalog's additions | All seven members always present; add =insecure_transport=, =invalid_cursor= and =idempotency_key_reused=; the library holds the five outcome names, the application the catalog. Decided by the owner on 2026-12-24 (MD-LIF-61) |
+| 12 | WP13 | =application.transport.allow-insecure?= cannot be declared: the key grammar allows no =?= | Rename it =application.transport.allow-insecure=, by an amendment to ADR 0014. Decided by the owner on 2026-12-25 (MD-LIF-69) |
+| 13 | WP12 | What Konbini does when the HTTP library answers a malformed request itself | Shown by a test first; if it cannot be intercepted, record it as a stated limit, as ADR 0015 does for the bare =503=. Decided by the owner on 2026-12-25 (MD-LIF-68) |
+| 14 | WP2, WP9 | The group and run protocol that four later libraries inherit. Also: ADR 0002 and ADR 0018 allow a suite only its library, =konbini.lib.sqlite=, Parachute and the property harness, so no Alexandria, Serapeum or Trivia | The protocol lives in test-support and uses the table's adapter labels. Keep the records' rule: WP2 builds it as written, and an amendment is asked for only if WP9 shows a suite cannot be written so. Decided by the owner on 2026-12-23 for the dependency rule and 2026-12-24 for the protocol (MD-LIF-54, MD-LIF-64) |
+| 15 | WP14, WP15 | The authenticator before Koseki; the rate-limit window; the cursor key | Deny-all in every built profile, =401= with =WWW-Authenticate: Bearer=, with fixture and fake operations declared unauthenticated so that they answer; a fixed 60 s window for each subject; the codec takes the key as an argument and the secret is decided in Phase 3. Decided by the owner on 2026-12-25 (MD-LIF-70, MD-LIF-71) |
+| 16 | WP12 | A surface for the internal observations and for =effective-config= (CD-22, CD-23) | =effective-config= as an operator command in this phase; the observations wait for =/metrics=, with no route now. Decided by the owner on 2026-12-25 (MD-LIF-68) |
 | 17 | WP16 | The source format. ADR 0008 says JSON-compatible YAML read by one pinned YAML reader; none is approved, and one built on a C library would put that library in the image | Decided by the owner, 2026-12-23: look first, then choose. WP16 starts by listing the YAML readers ocicl carries and testing whether one that needs no C library can refuse what the record lists (anchors, aliases, tags, merge keys, duplicate keys, several documents). If none can, the fallback is sources in JSON syntax read with Jzon, by an amendment to ADR 0008. *Decided by the owner, 2026-12-26, after the look* (MD-LIF-73): =cl-libyaml=, read through its event stream by an adapter of the project, with libyaml as a library of the build and the tests and not of the image. The limit to readers with no C library was this plan's wording and not the owner's. Of the readers with none, =nyaml= is too slow and cannot be restored by the pinned ocicl, =yamson= hides anchors and aliases, and =cl-safe-yaml= drops a second document and misreads valid text; =cl-yaml= accepts everything the record forbids |
 | 18 | WP17 | The schema check at every start needs a JSON Schema evaluator; no agreed library has one | Decided by the owner, 2026-12-23: look first. WP17 starts by listing the JSON Schema libraries ocicl carries and running each against the pinned schema. A project evaluator is the fallback, and either way a new dependency is asked for by name. cl-ppcre as a direct dependency is asked for then too. *Decided by the owner, 2026-12-26, after the look* (MD-LIF-73): a project evaluator for the keywords the pinned schema uses; a fragment's own schemas are held to the fragment profile's keywords and not to the 2020-12 meta-schema. No library serves: =cl-jschema= cannot read the official schema (a reference to a reference), =json-schema= refuses a valid document, =cl-json-schema= ignores references |
 | 19 | WP18, WP19 | Two conflicts between records: ADR 0008 serves the document as =application/json; charset=utf-8= and ADR 0003 says exactly =application/json=; ADR 0003 gives every =GET= a =HEAD= and ADR 0008 needs every route documented | The media type is decided, 2026-12-23: ADR 0003's =application/json=, and ADR 0008 is amended. Open for WP18: =HEAD= on a =GET= counted as the same operation, by an amendment to ADR 0008. *Decided by the owner, 2026-12-27:* the =HEAD= the application adds to a =GET= counts as that =GET='s operation: fragments document the =GET= alone and the comparison leaves that =HEAD= out, by an amendment to ADR 0008 drafted when WP18 starts. A =HEAD= a service declares with an operation identifier of its own is documented and compared. Decided with it: the "reference cycle" the composer rejects is a ring of in-place keywords, which can never end; recursion through =properties= or =items= is allowed, and the wording of ADR 0008 is left |
 | 20 | WP18 | How the refusals made before a handler are documented: of them, only the =503= has a response component that every operation must reference | A base response for each, required in each operation as the =503= is; headers every response carries are listed once. *Decided by the owner, 2026-12-27, otherwise:* the composer adds them. A fragment's operation lists only its own responses; the composer adds a reference to a base response for each status the request path can answer before the handler, by what the operation's manifest declares: =400=, =403=, =413=, =422=, =500= and =503= on every operation; =406= on kinds =:normal= and =:administration=; =415= with a body; =401= and =429= with authentication =:required=; =428= with a validator =:required=. A fragment that writes one of these statuses itself fails composition. The base responses for =403= and =422= describe every code of that status (=insecure_transport= and =forbidden=; =validation_error= and =invalid_cursor=), since a service answers them too. Routing's =404= and =405= belong to no operation and are described once in the base. A service's own =409= and =412= stay the fragment author's. ADR 0008's criterion that a fragment omitting the =503= fails composition is amended with it; the draft is put to the owner when WP18 starts |
-| 21 | WP19 | Smaller choices of the document: names of the application's own operations, =Cache-Control=, the canonical form, the digest's form, the version of a development build, extensions | =operational.*= names; =no-cache=; RFC 8785; =sha256:= and 64 hex digits; =0.0.0-dev=; no extension in a fragment but the required marker |
+| 21 | WP19 | Smaller choices of the document: names of the application's own operations, =Cache-Control=, the canonical form, the digest's form, the version of a development build, extensions | =operational.*= names; =no-cache=; RFC 8785; =sha256:= and 64 hex digits; =0.0.0-dev=; no extension in a fragment but the required marker. Decided by the owner on 2026-12-27 (MD-LIF-76) |
 | 22 | WP21 | ADR 0002 AC 8 says =full= "includes all four service HTTP providers"; fakes cannot meet that as worded. Whether =full= with fakes is the first released profile | Tick it as "=full= binds a provider to each capability; all four are fakes until Phases 3 to 6"; it is not a released profile, and a release gate against fakes is Phase 7 work. *Decided by the owner on 2026-12-28:* as recommended |
 | 23 | WP21 | The fakes' names; whether an image of =full= is built and smoked | =fake-koseki=, =fake-akaibu=, =fake-shimbun= and =fake-tenki=, so the name scan catches a leak; no image of =full= yet: =docker-smoke= stays on =spine= and the =full= executable is tested in =make check=. Smoking both about doubles the image job. *Decided by the owner on 2026-12-28:* as recommended |
-| 24 | WP10 | What the conformance lint judges. Its fourth rehearsal refuses a service that consumes a library with a suite and has no assignment, and no fixture can have an assignment row | The lint reads systems under =services/= only; fixtures and fakes are outside it, by a ledger row |
+| 24 | WP10 | What the conformance lint judges. Its fourth rehearsal refuses a service that consumes a library with a suite and has no assignment, and no fixture can have an assignment row | The lint reads systems under =services/= only; fixtures and fakes are outside it, by a ledger row. Decided by the owner on 2026-12-24 (MD-LIF-65) |
 | 25 | WP20 | ADR 0008 has every public operation declare examples; no package checked that they are there | Decided by the owner on 2026-12-27: every request body and response body of the composed document has at least one example, =make check-openapi= enforces it, and WP20 writes them for the base and the fixtures |
 | 26 | WP20 | Which security alternatives an authenticated operation offers. The composer takes the session alone, the bearer alone or both; ADR 0008 says the session-or-bearer alternatives; ADR 0004 has operations that refuse an API token | Decided by the owner on 2026-12-27: =make check-openapi= requires both alternatives on every authenticated operation. The manifest fact for an operation that refuses tokens waits for Phase 3 |
 | 27 | WP20 | ADR 0008's ledger fails a pair that a test observed and the document lacks. It does not say what holds for a documented pair no test produced | Decided by the owner on 2026-12-27: the ledger fails both ways, with a short written list of exemptions, each with its reason |
@@ -1250,6 +1282,7 @@ text changes only on the owner's word (AGENTS.md).
 | 39 | WP21 | The check that a boot invokes no ASDF and compiles nothing built both executables a second time, 75 to 150 s for each architecture | Decided by the owner on 2026-12-28, after the review: one build for each profile, made in a copy of the tree that is then deleted, serves every process test |
 | 40 | WP21 | A pull request opened against another branch with documents only, then retargeted to =main=, keeps the gate it got. The =edited= event would close that and would run everything on each change of a title or description; skipping on a plain edit is unsafe, since a skipped required check counts as passed | Decided by the owner on 2026-12-28: no =edited=; the hole is recorded in FL-CI-01 |
 | 41 | WP22 | A provider that defines a method on one of Hunchentoot's generic functions when it loads adds a route the listener serves, and the comparison around a load does not see it. It takes an author who names the server on purpose, most likely when predecessor code is ported in Phases 3 to 6 | Decided by the owner on 2026-12-28, after the review: no service system may depend on Hunchentoot, Clack, Lack, Ningle or Myway (ADR 0003 AC 5: a provider supplies a manifest and cannot own process routes or the listener). The comparison is not widened |
+| 42 | WP23 | Decision 16 made the internal observations wait for =/metrics= (CD-22), and no phase had =/metrics= | Decided by the owner on 2026-12-28, at the exit review: Phase 7 (MD-LIF-82) |
 
 * Risks
 
@@ -1291,7 +1324,7 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-24 | WP9, with a read-only review | =konbini.lib.test-support=: the group and run protocol. =konbini.lib.http/conformance=: the =request-stage-order= group and its adapter | Built test-first by one builder, reviewed read-only, corrected by the builder. Decision 14's protocol half as recommended; the foreman's choices in MD-LIF-64. The first design recorded runs at load, which =make check-boundaries= refuses; a run is now held by its Parachute test. The review built five wrong services that the group passed and left 12 of its 15 planted defects alive. All corrected from failing tests (FL-HTP-04) | For WP10: the note "From WP9". The probes after stages 2 and 6, the =request-stage-fence= group and the idempotency gate's cases are not built. No service runs the group in this phase. WP10 remains in stage A, and its interface review and the owner's checkpoint follow it |
 | 2026-12-24 | WP10, with a read-only review | =konbini.lib.test-support=: the conformance lint and its probe, called from =make lint=. A suite's =conformance-groups= | Built test-first by one builder, reviewed read-only, corrected by the builder. Decision 24 as recommended; the foreman's choices in MD-LIF-65. The review found the probe sound and five wrong services that the lint passed, and 12 of its 13 planted defects alive; the foreman's brief had left out part of ADR 0002's text. All corrected (FL-BND-05) | For Phase 3: the lint judges its first service then, and the first probe compiles a service's whole closure inside its time limit of 120 seconds. The assignment cannot record that a service runs none of a suite's groups. Stage A's packages are built; its read-only interface review and the owner's checkpoint are next |
 | 2026-12-24 | Stage A, the read-only interface review and the owner's checkpoint | The exported interfaces of =konbini.lib.uuidv7=, =konbini.lib.json=, =konbini.lib.identity=, =konbini.lib.http=, its conformance system, and the protocol and lint in =konbini.lib.test-support=, walked through the packages of stages B, C and D | Fit to build stage B on, with no library change. One point blocked a package as written: provider-facing pieces placed in the application, which no service may depend on. Four more were cheap to settle before fixtures and fakes are written. The owner decided all five as recommended (MD-LIF-66) | The notes "From the stage A checkpoint" at the head of stage B and on WP11, WP12, WP14, WP15, WP18, WP19 and WP21. =konbini.lib.http= gains Ironclad in WP15. Stage B starts with WP11 and decisions 7 and 9 |
-| 2026-12-25 | WP11, with a read-only review | =konbini.app=: capabilities in the profile, the mount keys, composition at startup step 2, factories at step 6, dispatch through the library's route table and stage function; the two fixtures as manifests | Built test-first by one builder, reviewed read-only, corrected by the builder. The review found no wrong behaviour and 10 of its 22 planted defects alive, chiefly because no test had a capability named otherwise than its service. All corrected (FL-APP-06; MD-LIF-67). ADR 0009 amended | For WP12: a refusal's empty body and the handler's Phase 1 answer are interim, and the request value gains its documented shape there. For WP14: the application stages pass and the authenticator denies all. For Phase 3: a capability lives in a service's spec, which leaves no place yet for the application's own =:admin= capability or a remote provider. CD-02's half for this package rests on the table being built from manifest data only |
+| 2026-12-25 | WP11, with a read-only review | =konbini.app=: capabilities in the profile, the mount keys, composition at startup step 2, factories at step 6, dispatch through the library's route table and stage function; the two fixtures as manifests | Built test-first by one builder, reviewed read-only, corrected by the builder. The review found no wrong behaviour and 10 of its 22 planted defects alive, chiefly because no test had a capability named otherwise than its service. All corrected (FL-APP-17; MD-LIF-67). ADR 0009 amended | For WP12: a refusal's empty body and the handler's Phase 1 answer are interim, and the request value gains its documented shape there. For WP14: the application stages pass and the authenticator denies all. For Phase 3: a capability lives in a service's spec, which leaves no place yet for the application's own =:admin= capability or a remote provider. CD-02's half for this package rests on the table being built from manifest data only |
 | 2026-12-25 | WP12, with a read-only review | =konbini.app=: the raw request target decoded once, the query and headers, the strict declared length, a UUIDv7 identifier on every response, the application's Problem catalog and its boot check, a Problem for every error, the server's own answers taken over, the request log event, =effective-config= | Built test-first by one builder, reviewed read-only, corrected by the builder. The review ended the built process with one request (an unreadable =Content-Type= with a declared length of 3 GB), and found a wrong status (=insecure_transport=), a =500= for an IPv6 =Host=, a handler's answer that escaped as the server's own =500=, a missing test on the executable and 22 of its 27 planted defects alive. All corrected (FL-APP-08; MD-LIF-68). CD-19's premise was wrong: the listener binds on =::=; the application's probe was IPv4 only, and is corrected | For WP13: which repeated header lines Hunchentoot merges depends on the names interned in the image, and with =::= an IPv4 peer appears as an IPv4-mapped IPv6 address. For WP14: the gate's =503= body, =WWW-Authenticate=, the body limit, a =204= with chunked framing. For WP18: =HEAD /health= is =405=. The stated limits of MD-LIF-68, chiefly that nothing bounds a header before the libraries parse it |
 | 2026-12-25 | WP13, with a read-only review | =konbini.app=: the trusted list of addresses and ranges, the client address and the scheme of a request, the two refusals, the two keys and the start's warning; a pure file, not yet in the request path | Built test-first by one builder, reviewed read-only, corrected by the builder. The review's own reference, written from ADR 0014, agreed on 400,050 cases but for one stated restriction; it found no wrong trust decision and no cost above linear. Of its 41 planted defects eight survived that needed a test, one of them a mapped address judged on part of its bits. All corrected (FL-APP-09; MD-LIF-69). ADR 0014 amended | For WP14: read both headers with =header-value=, never Hunchentoot's own client address; pass the decoded path; turn the flag into a boolean with =config-true?=; parse the list once at start and keep the value; the process tests must allow insecure transport or name a proxy, since the defaults refuse every =/api/v1= request. Serapeum's =string-prefix-p= and =string-suffix-p= ignore case |
 | 2026-12-25 | WP14, with a read-only review | =konbini.app=: the gate's =503= as a Problem; the transport rules, the body limit and its reader, the deny-all authenticator and the rate limiter as the application's stages; the two keys =application.request.max-body-bytes= and =application.rate-limit.requests-per-minute= | Built test-first by one builder, reviewed read-only, corrected by the builder. The builder found that the server library's chunked reader lets one request end the process and wrote a bounded one. The review found the order and every status right, and ended the built process with a body of one-octet chunks; a slow body outlasted shutdown; the README was wrong; 21 of its 55 planted defects survived. All corrected (FL-APP-11; MD-LIF-70) | For WP15: the fixture authenticator is given to =make-application= as =:authenticator=, and the application tests' helpers allow insecure transport. For WP18: the three exempt paths pass no gate, transport rule or limiter, but a transfer coding other than =chunked= is =400= on them too. Stated limits: a body costs up to about three times the limit; a client that sends nothing is ended by the read timeout; the =503= past the accept limit has no body |
@@ -1307,3 +1340,5 @@ text changes only on the owner's word (AGENTS.md).
 | 2026-12-28 | WP21a, with a read-only review | Four fake providers under =apps/konbini/tests/fixtures/=, two with a database; =konbini.app/full=; =full= in the scripts, the =Makefile= and =konbini.product=; =make check-full= against the built executable; the contract suite on =full=, and requests held to the document (=request-findings=); the restart window over the enabled services | Decisions 22, 23 and 33 to 35 before the start, 36 after the review (MD-LIF-78). Two builders on disjoint files from one table of names. The foreman's first whole check failed on a boundary test's list of applications, which neither builder's files held; corrected, and the check passed before the review. The review ran the fakes on the executable: all eight enablements serve the composed document, a disabled owner opens no database, no provider's name reached a client. It found that a stale =If-Match= replaced an item (=*= as any element, tags split inside quotes), that no test held a request to the document or the writes to one transaction, that the test of the two allowlists could be passed with a comment, and that the process tests took ports from a process id that is nearly constant in the container. All corrected (FL-APP-15) | For WP21b: CD-03, CD-04, CD-10, CD-24, CD-28, CD-51; "Standalone checks" for =full= (nothing shows that boot invokes no ASDF or compiler); a test that sees the pool closed at release, and health that follows the pool; reported by the review and to be reproduced there before a ledger row: a write that waits out SQLite's busy timeout answers =500= where ADR 0003 reads =503=, and a raw byte above ASCII in the request line gets Hunchentoot's own plain =400=. For WP22: a provider's name in a response header is caught by nothing; whether the closure walk judges a fixture by its place; the four fakes' test support is largely one file and could be a =/fixture= system. Measured: the whole =make check= from cleared caches took 520 s on the build machine with =full= in it |
 | 2026-12-28 | WP21b, with a read-only review | A request that meets a busy database or an exhausted pool answers =503=; a pool that lost a connection is ready and degraded, with events on a change of readiness; tests around real constructors and of the paths a profile holds open; on the =spine= executable the startup deadline, a stall, a worker that ignores its cancel, degraded readiness, a terminal condition in shutdown and a noncritical worker out of budget; =make check-standalone=, =make check-repl=; one build of each profile for every process test; the review of FL-CI-01 and its corrections | Decision 37 before the start, 38 to 40 after the review (MD-LIF-79). The busy =500= the WP21a review reported was reproduced first (5.03 s, =internal_error=). The review found the =503= clean (rolled back, the connection returned), and found: an exhausted pool answered =500= against ADR 0016 and ADR 0017, which is corrected without a decision since both are accepted; =README.org= alone skipped CI though =make check= reads it; the constructor tests passed a constructor that read the environment and cleaned up; three time limits of the process cases failed under load. All corrected (FL-APP-16). The plain =400= for a byte above ASCII in the request line is MD-LIF-68, already pinned; no new row | For WP22: unchanged from WP21a's row. For WP23: the image half of ADR 0007 AC 2 needs a look at what =docker-smoke= shows. Left, written beside the tests: without a tracer of system calls the standalone check does not see a form compiled in memory or a child that ends at once; a step that ignores the startup deadline is held by nothing, the coordinator looking between steps; a stall while starting and APP-17 are held in the image only; the workflow's job conditions are held as text and by this package's own run. Measured: the whole =make check= from cleared caches, 692 s on the build machine (520 s after WP21a) |
 | 2026-12-28 | WP22, with a read-only review | In =make check-boundaries=: the closure walk of each binary, every provider represented or marked build-only, state and dispatch methods compared around each load, no service depending on the server, a project system name in lower case. In the application's tests: the scan of every recorded answer, the route table, the operation identifiers and the served document for the four provider names, on both profiles; a provider with the identifier =akaibu=; the swap of the archives provider; the 89 predecessor routes, absent | No open decision at the start; decision 41 after the review (MD-LIF-80). Two builders on disjoint files. The composer already refused the four names in fragments, operation identifiers and mounted paths; headers and bodies were guarded by nothing. No leak was found. The review found no wrong behavior of the application and no false finding, and found: a provider's =handle-request= method served =/backdoor= with every check passing; a weak dependency on =cl-libyaml= and a =/fixture= system loaded by a =:perform= method entered the =full= executable; no test tied the predecessor fixture to the inventory; a provider system named =/http-admin= or in another letter case was unseen; the spine suite scanned and asserted nothing. All corrected (FL-BND-06) | For WP23: the boxes that cite WP22 with other packages (ADR 0003 AC 1 and 3 to 6 with EV 3; ADR 0001 EV 14) have WP22's share; the fakes meet ADR 0002's letter, and a production profile made of fixtures rests on decision 22 alone. Left, written beside the code: the walk reads declarations, so a load made by code is caught only by the build; a provider that uses a router its own dependency loads, or finds a server symbol at run time, is unseen; the scan does not read the status line's reason phrase or encoded content; a legacy path kept below a mount is not reported, on purpose; the second archives provider shares the fragment, so it shows the composer adds nothing of a provider, not that two written apart agree |
+| 2026-12-28 | Three read-only auditors, then the owner | The exit review: every criterion a box cites, against its test and its ledger entry; the decision table; what each review row handed on | No criterion was unmet outright, and the ticks already made were honest. Weaker than their boxes: no check read the value of an enum (ADR 0003 EV 19); one of five kinds of malformed target was shown on the executable; the ETag was checked there for its shape only; no start showed a document that cannot compose exiting 1 (ADR 0008 AC 12); the search for the YAML reader never ran on =full=, though two reviews had handed it on; thread counts were still compared by number (CD-31); "in the image" for the mount collision meant the process, not the container; plural names and stable identifiers (ADR 0003 AC 6) and the network clause of ADR 0008 AC 11 are held by nothing. Records: decision 2's two promises were not carried out; two ledger headings shared a number; eleven decisions had no date in the table; some twenty items handed on had no row | The owner chose on 2026-12-28 to close the first six with tests in WP23, to reword the three boxes that overstate, to make the repairs, and gave =/metrics= to Phase 7 (decision 42) |
+| 2026-12-28 | WP23, with a read-only review | The naming rule for the values of =enum= and =const= and for the keys of a discriminator's mapping; four more malformed targets, the ETag against the octets served, a document that cannot compose, and the reader search on =full=, each on an executable; =/api/v1/health= and =/health= as a mount; the threads a stop leaves, by object; the records: the status, the dates of the decisions, the debt rows, fifteen rows in "Out of scope", every exit box, the approach plan's exit sentence, MD-LIF-81 and 82, FL-APP-17 renumbered, AGENTS.md and the README | The rule over the whole document refused three header tokens of the base document, so the schema of a header is excepted (MD-LIF-82), a choice of the build reported to the owner. The review found no wrong behavior and none of its 16 planted defects passed every check. It found: the thread count that waits for two equal readings failed an intact relay and passed a leaking one when another thread ended meanwhile; five assertions of the composition case passed for any failed start, the databases not being migrated; a discriminator's mapping was not judged; the review record had no row for the exit review; eight ledger rows were a cell short. All corrected (FL-APP-18) | Phase 2 is closed. Phase 3 has no plan yet; it inherits "Out of scope" and "Moved, with the phase". The four fakes' test support stays four files: the fakes are replaced in Phases 3 to 6. A package-qualified symbol with no import is still unseen by the import rules (FL-IDN-01) |

@@ -520,6 +520,14 @@ and keeps another name's lines apart; Clack's table keeps the last of them."
       (declare (ignore headers))
       (true (search "\"errors\":[{\"location\":\"query\",\"parameter\":\"q\"" body)))))
 
+(define-test boundary-process-health-is-not-under-the-versioned-api
+  "ADR 0003, acceptance criterion 13: the health routes are the application's
+own and have no second address below the API version root."
+  (bd-with (port world application)
+    (is eql 200 (bd-get port "/health"))
+    (bd-problem port 404 "not_found" (bd-target "/api/v1/health"))
+    (bd-problem port 404 "not_found" (bd-target "/api/v1/health/ready"))))
+
 (define-test boundary-a-handler-error-is-a-problem-that-says-nothing
   (bd-with (port world application)
     (dolist (path '("/api/v1/bd/boom" "/api/v1/bd/uncatalogued" "/api/v1/bd/json-bad"

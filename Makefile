@@ -191,6 +191,7 @@ check-serve: check-executable ## Run the built spine executable's serve command 
 check-full: process-build-full ## Run the process tests against the full executable
 	@PROFILE=full $(MAKE) --no-print-directory openapi
 	@SEALED="$(SEALED)" sh scripts/tests/full-test.sh build/konbini-full
+	@sh scripts/tests/executable-test.sh --reader-search build/konbini-full
 
 check-runtime: check-executable ## Run the built spine executable's runtime safety: heap check, exhaustion, failed threads, collections
 	@SEALED="$(SEALED)" sh scripts/tests/runtime-test.sh build/konbini-spine

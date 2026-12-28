@@ -123,16 +123,18 @@ stop it afterwards."
       (is = (+ before 3) (relay-row-count application "APP-16")))))
 
 (define-test relay-stopping-it-ends-its-thread
-  (let ((threads-before (length (sb-thread:list-all-threads)))
+  (let ((threads-before (sb-thread:list-all-threads))
         (box (make-signal-box)) (application (relay-stopped-application)))
     (is = 0 (length (relay-threads)))
     (let ((relay (start-signal-relay! box application)))
       (true (signal-relay? relay))
       (is = 1 (length (relay-threads)))
-      (is = (1+ threads-before) (length (sb-thread:list-all-threads)))
+      (is = 1 (length (set-difference (sb-thread:list-all-threads) threads-before)))
       (is equal '() (multiple-value-list (stop-signal-relay! relay)))
+      ;; By name at once, so a stop that does not wait is seen; then every
+      ;; new thread, waited for, so one of another name is too.
       (is = 0 (length (relay-threads)))
-      (is = threads-before (length (sb-thread:list-all-threads))))))
+      (is equal '() (ls-threads-left threads-before)))))
 
 (define-test relay-a-second-stop-does-nothing
   (let* ((box (make-signal-box)) (application (relay-stopped-application))

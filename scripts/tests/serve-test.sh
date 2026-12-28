@@ -3,8 +3,8 @@
 # plan, WP10: ADR 0007 AC 13, 48, 49, 51, 52 and 53; ADR 0015, the listener,
 # and the request-thread half of AC 8). `make check-serve` runs this, inside
 # the container, after it built the executable. The in-image tests hold what
-# needs a raw connection or a full gate: ADR 0007 AC 43 and 44, ADR 0015 AC
-# 10 to 12.
+# needs a raw connection: ADR 0007 AC 44, ADR 0015 AC 10 to 12. A full gate
+# (ADR 0007 AC 43) is in runtime-test.sh, case 14.
 #
 #   serve-test.sh EXECUTABLE
 #
@@ -36,7 +36,11 @@ check "serve: the served document is the one make openapi writes" \
   cmp -s "$dir/served.json" "$root/build/openapi/openapi.json"
 check "serve: the document says the build's version" grep -q '"version":"0.0.0-dev"' "$dir/reply"
 check "serve: the document has the spine paths" grep -q '"/api/v1/spine-echo/ping"' "$dir/reply"
-check "serve: the document has a strong ETag" grep -qiE '^etag: "sha256:[0-9a-f]{64}"$' "$dir/reply"
+# The digest of the served octets is made by sha256sum, not read from the file
+# `make openapi` wrote: that one comes from the function that makes the tag.
+check "serve: the document's strong ETag is its digest" [ \
+  "$(sed -n 's/^[Ee][Tt][Aa][Gg]: //p' "$dir/reply")" = \
+  "\"sha256:$(sha256sum <"$dir/served.json" | cut -d' ' -f1)\"" ]
 check "serve: the connection is not kept" grep -qi '^connection: close$' "$dir/reply"
 get /health/ready
 check "serve: GET /health/ready says ready" grep -q '^{"status":"ready"}$' "$dir/reply"

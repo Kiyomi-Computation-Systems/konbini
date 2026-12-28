@@ -55,13 +55,14 @@ handler."
      (unwind-protect (progn ,@body)
        (stop-listener! ,listener (ls-context)))))
 
-(defun ls-thread-count ()
-  "The number of live threads once two readings 50 ms apart agree."
-  (serapeum:nlet settle ((previous -1) (tries 0))
-    (let ((count (length (sb-thread:list-all-threads))))
-      (if (or (= count previous) (> tries 100))
-          count
-          (progn (sleep 0.05) (settle count (1+ tries)))))))
+(defun ls-threads-left (before)
+  "Wait, for at most 5 s, until no live thread is outside BEFORE, a list of
+threads; the threads that still are, so that a failed assertion names them.
+Threads are compared, not counted: the end of one thread of BEFORE cannot hide
+another that was left."
+  (flet ((new () (set-difference (sb-thread:list-all-threads) before)))
+    (dp-wait-until (lambda () (endp (new))))
+    (new)))
 
 (defun ls-named-threads (fragment)
   (remove-if-not (lambda (thread)
@@ -251,7 +252,7 @@ stream. The global values are restored afterwards."
 (define-test listener-bind-failure-on-a-port-another-listener-holds
   (let ((log (make-ls-log)))
     (ls-with-listener (first-listener port (ls-handler log))
-      (let ((before (ls-thread-count)))
+      (let ((before (sb-thread:list-all-threads)))
         (multiple-value-bind (condition out err seconds)
             (let ((start (get-internal-real-time)))
               (multiple-value-bind (condition out err)
@@ -271,7 +272,7 @@ stream. The global values are restored afterwards."
             (is eq :bind-failed (listener-start-failed-reason condition)))
           (is equal "" out)
           (is equal "" err))
-        (is = before (ls-thread-count))
+        (is equal '() (ls-threads-left before))
         (is = 200 (hc-get port "/still"))
         (true (listener-alive? first-listener))))))
 
@@ -283,7 +284,7 @@ stream. The global values are restored afterwards."
            (setf (sb-bsd-sockets:sockopt-reuse-address socket) t)
            (sb-bsd-sockets:socket-bind socket (sb-bsd-sockets:make-inet-address "127.0.0.1") port)
            (sb-bsd-sockets:socket-listen socket 5)
-           (let ((before (ls-thread-count)))
+           (let ((before (sb-thread:list-all-threads)))
              (multiple-value-bind (condition out err)
                  (ls-call-capturing
                   (lambda ()
@@ -296,7 +297,7 @@ stream. The global values are restored afterwards."
                  (is eq :bind-failed (listener-start-failed-reason condition)))
                (is equal "" out)
                (is equal "" err))
-             (is = before (ls-thread-count))))
+             (is equal '() (ls-threads-left before))))
       (sb-bsd-sockets:socket-close socket))))
 
 (define-test listener-start-ends-on-an-abort-or-a-passed-deadline-and-frees-the-port
@@ -304,7 +305,7 @@ stream. The global values are restored afterwards."
                       (cons 'konbini.lib.lifecycle:operation-deadline-exceeded
                             (ls-context :seconds -1))))
     (let ((port (hc-free-port))
-          (before (ls-thread-count)))
+          (before (sb-thread:list-all-threads)))
       (multiple-value-bind (condition out err)
           (ls-call-capturing
            (lambda ()
@@ -314,7 +315,7 @@ stream. The global values are restored afterwards."
         (true (typep condition (car scenario)))
         (is equal "" out)
         (is equal "" err))
-      (is = before (ls-thread-count))
+      (is equal '() (ls-threads-left before))
       (is equal '() (ls-hunchentoot-threads port))
       ;; The port is free at once.
       (let ((listener (start-listener! (ls-handler (make-ls-log)) :address "127.0.0.1"
@@ -360,9 +361,9 @@ stream. The global values are restored afterwards."
       (is equal '() hunchentoot))
     (true (ls-refused? port))
     ;; A second call does nothing and returns true.
-    (let ((count (length (sb-thread:list-all-threads))))
+    (let ((before (sb-thread:list-all-threads)))
       (is eq t (stop-listener! listener (ls-context)))
-      (is = count (length (sb-thread:list-all-threads))))))
+      (is equal '() (ls-threads-left before)))))
 
 (define-test listener-two-threads-stopping-at-once-both-get-true
   (let* ((port (hc-free-port))
