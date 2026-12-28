@@ -74,7 +74,7 @@ OPENAPI_STAMP   := build/openapi/.stamp
 # on each other's half-written files.
 .NOTPARALLEL:
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries check-scripts check-openapi-sources check-test-fails check check-guix check-guix-inside spike openapi-sources
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries openapi check-openapi check-scripts check-openapi-sources check-openapi-command check-test-fails check check-guix check-guix-inside spike openapi-sources
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -83,7 +83,7 @@ help: ## Show this help message
 	  END { format = "  \033[36m%-" width "s\033[0m %s\n"; \
 	        for (i = 1; i <= n; i++) printf format, name[i], text[i]; \
 	        print ""; \
-	        print "  Variables: SYSTEM (test-system), PROFILE (build, repl, docker-smoke), REVISION (build), NAME (spike), SBCL (the binary to run)" }' $(MAKEFILE_LIST)
+	        print "  Variables: SYSTEM (test-system), PROFILE (build, repl, openapi, docker-smoke), REVISION (build), NAME (spike), SBCL (the binary to run)" }' $(MAKEFILE_LIST)
 
 check-help: ## Fail if a .PHONY target has no help text, or a target with help text is not in .PHONY
 	@missing=0; \
@@ -159,12 +159,20 @@ build: openapi-sources ## Build a profile's standalone executable into build/ (m
 	@sh scripts/checked-name.sh revision "$$REVISION"
 	@$(SEALED) --production --non-interactive --load scripts/build.lisp --end-toplevel-options "$$PROFILE" $${REVISION:+"$$REVISION"} </dev/null
 
+openapi: openapi-sources ## Write a profile's composed document and its digest to build/openapi/ (make openapi PROFILE=spine)
+	@sh scripts/checked-name.sh profile "$$PROFILE"
+	@$(LISP) --load scripts/openapi.lisp --end-toplevel-options "$$PROFILE" </dev/null
+
+check-openapi: openapi-sources ## Fail on a profile whose document, under any legal enablement, does not compose or breaks a publication rule
+	@$(LISP) --load scripts/check-openapi.lisp </dev/null
+
 check-executable: ## Build the spine executable and run the process tests against it
 	@rm -f build/konbini-spine
 	@PROFILE=spine $(MAKE) --no-print-directory build
 	@MAKE="$(MAKE)" SEALED="$(SEALED)" sh scripts/tests/executable-test.sh build/konbini-spine
 
 check-serve: check-executable ## Run the built spine executable's serve command under real signals and requests
+	@PROFILE=spine $(MAKE) --no-print-directory openapi
 	@SEALED="$(SEALED)" sh scripts/tests/serve-test.sh build/konbini-spine
 
 check-runtime: check-executable ## Run the built spine executable's runtime safety: heap check, exhaustion, failed threads, collections
@@ -202,10 +210,13 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 check-openapi-sources: ## Run the tests of scripts/openapi-sources.lisp
 	@sh scripts/tests/openapi-sources-test.sh
 
+check-openapi-command: ## Run the tests of `make openapi`
+	@MAKE="$(MAKE)" sh scripts/tests/openapi-test.sh
+
 check-test-fails: openapi-sources ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: doctor lint check-scripts check-openapi-sources test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
+check: doctor lint check-scripts check-openapi-sources check-openapi-command check-openapi test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-runtime check-operator check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
 
 # Docker runs on the host, not in the Guix container, so this is not part of

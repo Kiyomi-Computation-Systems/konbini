@@ -144,51 +144,81 @@ begin with a slash."
                               (car entry)))
             (setf (gethash key taken) t)))))))
 
-(defun %item-identifiers (item pointer)
-  "The conses (IDENTIFIER . POINTER) of the operations of the path item ITEM
-at POINTER and of their callbacks, in order."
+(defun %item-collect (function item pointer)
+  "A fresh list: what FUNCTION answers, a list, for each operation of the path
+item ITEM at POINTER and of their callbacks, in order, called with the
+operation and its pointer."
   (alexandria:mappend
    (lambda (member)
-     (let* ((operation (cdr member))
-            (here (%pointer pointer (car member)))
-            (id (and (json-object? operation) (values (%get operation "operationId")))))
+     (let ((operation (cdr member))
+           (here (%pointer pointer (car member))))
        (append
-        (if (stringp id) (list (cons id (%pointer here "operationId"))) '())
+        (funcall function operation here)
         (alexandria:mappend
          (lambda (callback)
-           (%callback-identifiers (cdr callback) (%pointer here "callbacks" (car callback))))
+           (%callback-collect function (cdr callback)
+                              (%pointer here "callbacks" (car callback))))
          (%entries-of operation "callbacks")))))
    (%item-operations item)))
 
-(defun %callback-identifiers (callback pointer)
+(defun %callback-collect (function callback pointer)
   (alexandria:mappend (lambda (member)
-                        (%item-identifiers (cdr member) (%pointer pointer (car member))))
+                        (%item-collect function (cdr member) (%pointer pointer (car member))))
                       (%entries-of callback)))
 
-(defun %document-identifiers (document)
-  "The conses (IDENTIFIER . POINTER) of every operation of DOCUMENT: of its
-paths and of the path items and callbacks of its components, in its order."
+(defun %document-collect (function document)
+  "%ITEM-COLLECT over every operation of DOCUMENT: of its paths and of the path
+items and callbacks of its components, in its order."
   (alexandria:mappend
    (lambda (member)
      (cond ((string= (car member) "paths")
             (alexandria:mappend (lambda (path)
-                                  (%item-identifiers (cdr path) (%pointer "/paths" (car path))))
+                                  (%item-collect function (cdr path)
+                                                 (%pointer "/paths" (car path))))
                                 (%entries-of (cdr member))))
            ((string= (car member) "components")
             (alexandria:mappend
              (lambda (section)
-               (let ((walk (cond ((string= (car section) "pathItems") #'%item-identifiers)
-                                 ((string= (car section) "callbacks") #'%callback-identifiers))))
+               (let ((walk (cond ((string= (car section) "pathItems") #'%item-collect)
+                                 ((string= (car section) "callbacks") #'%callback-collect))))
                  (if walk
                      (alexandria:mappend
                       (lambda (entry)
-                        (funcall walk (cdr entry)
+                        (funcall walk function (cdr entry)
                                  (%pointer "/components" (car section) (car entry))))
                       (%entries-of (cdr section)))
                      '())))
              (%entries-of (cdr member))))
            (t '())))
    (json-object-members document)))
+
+(defun %document-identifiers (document)
+  "The conses (IDENTIFIER . POINTER) of every operation of DOCUMENT, in its
+order."
+  (%document-collect (lambda (operation pointer)
+                       (let ((id (and (json-object? operation)
+                                      (values (%get operation "operationId")))))
+                         (if (stringp id)
+                             (list (cons id (%pointer pointer "operationId")))
+                             '())))
+                     document))
+
+(defun %check-response-keys (base-document fragments)
+  "A response key of an operation that is not three decimal digits names no
+status, so no answer can be held to it."
+  (flet ((check (capability document)
+           (%document-collect
+            (lambda (operation pointer)
+              (dolist (response (%entries-of operation "responses"))
+                (unless (%status-key? (car response))
+                  (%compose-fault :bad-response-key capability
+                                  (%pointer pointer "responses" (car response))
+                                  (car response))))
+              '())
+            document)))
+    (check nil base-document)
+    (dolist (fragment fragments)
+      (check (%fragment-capability fragment) (%fragment-document fragment)))))
 
 (defun %check-identifiers (base-document fragments)
   (let ((taken (make-hash-table :test 'equal)))
@@ -1046,7 +1076,7 @@ The caller owns step 1 of ADR 0008: one fragment for each enabled provider,
 its capability the provider's (the plan's WP19). The operations of callbacks
 are requests the application sends: they have no route, are given no added
 responses, may write those statuses, and their security, parameters and bodies
-are not compared. The ranges 4XX and 5XX and default are not composer-owned.
+are not compared.
 :MOUNT-IN-PATH, :DUPLICATE-COMPONENT and :MISSING-COMPONENT cannot be reached
 through CHECK-FRAGMENT and CHECK-BASE as they stand and are kept as guards.
 
@@ -1074,6 +1104,11 @@ through CHECK-FRAGMENT and CHECK-BASE as they stand and are kept as guards.
                             the path, in the fragment, with /$ref when that is
                             the cause.
   (the comparison stands here)
+  :BAD-RESPONSE-KEY         a response key of an operation, the base's and
+                            callbacks' included, that is not three decimal
+                            digits: 4XX, 5XX and default name no status.
+                            Detail: the key. Pointer: of the response, in its
+                            own document.
   :COMPOSER-OWNED-STATUS    a fragment's operation writes a response whose
                             status is in +ADDED-RESPONSES+. Detail: the
                             status. Pointer: in the fragment.
@@ -1178,6 +1213,7 @@ operation's pointer in the fragment.
                       (document-triples
                        (konbini.lib.json:json-object
                         "paths" (konbini.lib.json:json-object-from-alist (%unit-members paths)))))
+      (%check-response-keys root ordered)
       (%check-owned-statuses ordered)
       (%check-security ordered mounts routes
                        (values (%get (%get root "components") "securitySchemes")))

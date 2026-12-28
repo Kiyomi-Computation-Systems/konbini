@@ -17,6 +17,7 @@ paths:
           content:
             text/plain:
               schema: {$ref: "#/components/schemas/spine-echo.Pong"}
+              example: "pong"
   /hold:
     get:
       operationId: "spine-echo.hold"
@@ -29,6 +30,7 @@ paths:
           content:
             text/plain:
               schema: {type: "string"}
+              example: "held"
   /exhaust:
     get:
       operationId: "spine-echo.exhaust"
@@ -59,6 +61,7 @@ paths:
           content:
             text/plain:
               schema: {type: "string"}
+              example: "spawned\n"
   /collect:
     get:
       operationId: "spine-echo.collect"
@@ -71,6 +74,7 @@ paths:
           content:
             text/plain:
               schema: {type: "string"}
+              example: "collected\n"
   /submit:
     post:
       operationId: "spine-echo.submit"
@@ -80,13 +84,16 @@ paths:
       requestBody:
         required: true
         content:
-          application/json: {}
+          application/json:
+            schema: {}
+            example: {message: "hello"}
       responses:
         "200":
           description: "The text submitted."
           content:
             text/plain:
               schema: {type: "string"}
+              example: "submitted"
   /private:
     post:
       operationId: "spine-echo.private"
@@ -96,13 +103,16 @@ paths:
       requestBody:
         required: true
         content:
-          application/json: {}
+          application/json:
+            schema: {}
+            example: {message: "hello"}
       responses:
         "200":
           description: "The text private."
           content:
             text/plain:
               schema: {type: "string"}
+              example: "private"
 components:
   schemas:
     spine-echo.Pong: {type: "string"}

@@ -13,17 +13,30 @@
 
 (defpackage #:konbini.build
   (:use #:common-lisp)
-  (:export #:profile-entry #:selected-profile-entry #:repository-root))
+  (:export #:profile-entry #:selected-profile-entry #:repository-root
+           #:profile-names #:build-version #:stale-document))
 
 (in-package #:konbini.build)
 
 (defparameter *profiles*
   '(("spine" :system "konbini.app/spine"
              :factory ("KONBINI.APP.SPINE" "MAKE-SPINE-PROFILE")
-             :artifact "build/konbini-spine"))
+             :artifact "build/konbini-spine"
+             ;; Operations allowed no response of their own (Phase 2 plan,
+             ;; decision 28): each exhausts the stack or the heap, so the
+             ;; process ends before it answers, and a documented success would
+             ;; be untrue.
+             :own-response-exempt ("spine-echo.exhaust" "spine-echo.exhaustHeap"
+                                   "spine-echo.exhaustHeapSlowly")
+             ;; The source of each capability's fragment, from the repository
+             ;; root; a source is also named in the Makefile's OPENAPI_SOURCES.
+             :fragment-sources
+             (("spine-store" . "apps/konbini/tests/fixtures/spine-store/openapi.yaml")
+              ("spine-echo" . "apps/konbini/tests/fixtures/spine-echo/openapi.yaml"))))
   "Profile name, then the system that holds the profile, the package and
-name of its factory function, and the executable's path under the
-repository root.")
+name of its factory function, the executable's path under the repository root,
+the operation identifiers `make check-openapi` allows no response of their own,
+and for each capability name the path of its fragment's source.")
 
 (defparameter *repository-root*
   (uiop:pathname-parent-directory-pathname
@@ -37,6 +50,16 @@ repository root.")
 (defun profile-entry (name)
   "The property list of the profile NAME, a string, or NIL."
   (rest (assoc name *profiles* :test #'string=)))
+
+(defun profile-names ()
+  "The names of the profiles, a fresh list."
+  (mapcar #'first *profiles*))
+
+(defun build-version ()
+  "The version a build of today says it is: there is no release yet, so every
+build says it is not one. The release package adds the switch that drops the
+suffix."
+  (concatenate 'string (asdf:component-version (asdf:find-system "konbini.app")) "-dev"))
 
 (defun selected-profile-entry (program &key (optional 0))
   "The name and the property list of the profile the command line names,
@@ -52,3 +75,50 @@ exit with status 2."
               program (mapcar #'first *profiles*) optional)
       (uiop:quit 2))
     (values name entry (rest arguments))))
+
+(defun file-octets (path)
+  "The octets of the file PATH."
+  (with-open-file (in path :element-type '(unsigned-byte 8))
+    (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
+      (read-sequence octets in)
+      octets)))
+
+(defun compiled-in-documents (profile)
+  "The OpenAPI documents compiled into the systems of PROFILE, each as (NAME .
+OCTETS): the application's base and the fragment of every capability."
+  (cons (cons "the application"
+              (uiop:symbol-call "KONBINI.APP" "APPLICATION-BASE-DOCUMENT"))
+        (uiop:symbol-call
+         "ALEXANDRIA" "MAPPEND"
+         (lambda (service)
+           (mapcar (lambda (capability)
+                     (cons (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-NAME" capability)
+                           (funcall (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-FRAGMENT"
+                                                      capability))))
+                   (uiop:symbol-call "KONBINI.APP" "SERVICE-SPEC-CAPABILITIES" service)))
+         (uiop:symbol-call "KONBINI.APP" "PROFILE-SERVICES" profile))))
+
+(defun generated-file (source root)
+  "The file `make openapi-sources` writes under ROOT for SOURCE, a path from
+the repository root."
+  (merge-pathnames (uiop:symbol-call "KONBINI.LIB.OPENAPI" "GENERATED-DOCUMENT-PATH" source)
+                   root))
+
+(defun stale-document (profile entry &optional (root (repository-root)))
+  "The name of the first OpenAPI document compiled into the systems of
+PROFILE, of the table entry ENTRY, whose octets are not those of the file
+`make openapi-sources` wrote for its own source under ROOT, or NIL. A document
+whose source ENTRY does not name, or whose file is not there, is stale. A fasl
+cache can hold older octets when the generated JSON changed and its YAML did
+not (a change to the reader, the checks or the script): the systems name the
+YAML, not the JSON, as what they depend on."
+  (let ((sources (cons (cons "the application" "apps/konbini/openapi/base.yaml")
+                       (getf entry :fragment-sources))))
+    (car (find-if-not
+          (lambda (document)
+            (let* ((source (cdr (assoc (car document) sources :test #'string=)))
+                   (file (and source (generated-file source root))))
+              (and file
+                   (uiop:file-exists-p file)
+                   (equalp (cdr document) (file-octets file)))))
+          (compiled-in-documents profile)))))

@@ -19,6 +19,7 @@ reads no source: see konbini.lib.openapi/source."
                (:file "official")
                (:file "compare")
                (:file "compose")
+               (:file "contract")
                (:file "embedded"))
   :in-order-to ((test-op (test-op "konbini.lib.openapi/tests"))))
 
@@ -51,6 +52,7 @@ profile depends on it."
                (:file "official-tests")
                (:file "compare-tests")
                (:file "compose-tests")
+               (:file "contract-tests")
                (:file "embedded-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

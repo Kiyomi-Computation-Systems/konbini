@@ -100,7 +100,9 @@ released. Included: spine-store (required, default-enabled) and spine-echo
                (:file "documentation-tests")
                (:file "manifest-tests")
                (:file "operator-tests")
-               (:file "effective-config-tests"))
+               (:file "effective-config-tests")
+               (:file "contract-support")
+               (:file "contract-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

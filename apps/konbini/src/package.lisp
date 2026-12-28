@@ -36,9 +36,11 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
                 #:document-invalid #:document-invalid-reason #:document-invalid-pointer
                 #:composition-failed #:composition-failed-reason
                 #:composition-failed-capability #:composition-failed-pointer
+                #:composition-failed-detail
                 #:comparison-failed #:comparison-failed-reason #:comparison-failed-triple
                 #:canonical-unwritable #:canonical-unwritable-reason
-                #:triple-method #:triple-operation-id)
+                #:triple-method #:triple-operation-id
+                #:publication-findings #:finding-reason #:finding-pointer #:finding-detail)
   (:import-from #:konbini.lib.json #:parse-json #:json-malformed #:json-malformed-reason
                 #:json-object?)
   (:export
@@ -74,6 +76,9 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:capability-spec-fragment
    ;; The OpenAPI documents (ADR 0008)
    #:application-base-document #:check-profile-documents
+   #:compose-profile-document #:profile-enablements #:profile-publication-faults
+   #:publication-fault #:publication-fault? #:publication-fault-enabled
+   #:publication-fault-reason #:publication-fault-pointer #:publication-fault-detail
    #:profile-documents-invalid #:profile-documents-invalid-reason
    #:profile-documents-invalid-service #:profile-documents-invalid-capability
    #:profile-documents-invalid-detail

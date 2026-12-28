@@ -98,6 +98,13 @@ The repository also holds the build toolchain and the spikes:
   systems compile that JSON in (ADR 0008). Every target that compiles
   runs it first. Name a new source there. Loading a system without `make`
   after editing a source stops with a line that says so.
+- `make check-openapi` composes every legal enablement of every profile
+  and holds the result to the publication rules; `make openapi
+  PROFILE=…` writes the composed document and its digest under
+  `build/openapi/`. The HTTP contract suite (`apps/konbini/tests/
+  contract-tests.lisp`) holds every answer to the document and keeps a
+  ledger that fails both ways: a new operation needs a test for each
+  status and media type it documents.
 
 ### Testing & mutation discipline
 

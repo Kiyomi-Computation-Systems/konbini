@@ -28,30 +28,8 @@
                        (uiop:string-suffix-p name "/tests")))
                  (asdf:already-loaded-systems)))
 
-(defun file-octets (path)
-  "The octets of the file PATH."
-  (with-open-file (in path :element-type '(unsigned-byte 8))
-    (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
-      (read-sequence octets in)
-      octets)))
-
-(defun compiled-in-documents (profile)
-  "The OpenAPI documents compiled into the systems of PROFILE, each as (NAME .
-OCTETS): the application's base and the fragment of every capability."
-  (cons (cons "the application"
-              (uiop:symbol-call "KONBINI.APP" "APPLICATION-BASE-DOCUMENT"))
-        (uiop:symbol-call
-         "ALEXANDRIA" "MAPPEND"
-         (lambda (service)
-           (mapcar (lambda (capability)
-                     (cons (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-NAME" capability)
-                           (funcall (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-FRAGMENT"
-                                                      capability))))
-                   (uiop:symbol-call "KONBINI.APP" "SERVICE-SPEC-CAPABILITIES" service)))
-         (uiop:symbol-call "KONBINI.APP" "PROFILE-SERVICES" profile))))
-
 (multiple-value-bind (name entry more) (selected-profile-entry "build" :optional 1)
-  (destructuring-bind (&key system factory artifact
+  (destructuring-bind (&key system factory artifact &allow-other-keys
                        &aux (revision (or (first more) "unknown")))
       entry
     (unless (equal (uiop:getenv "SEALED_POLICY") "production")
@@ -77,32 +55,18 @@ OCTETS): the application's base and the fragment of every capability."
     ;; cache can hold older octets when the generated JSON changed and its
     ;; YAML did not (a change to the reader, the checks or the script): the
     ;; systems name the YAML, not the JSON, as what they depend on.
-    (let ((generated (mapcar #'file-octets
-                             (uiop:directory-files
-                              (merge-pathnames "build/openapi/" (repository-root))
-                              (make-pathname :directory '(:relative :wild-inferiors)
-                                             :name :wild :type "json")))))
-      (dolist (document (compiled-in-documents (uiop:symbol-call (first factory) (second factory))))
-        (unless (member (cdr document) generated :test #'equalp)
-          (fail! "the OpenAPI document compiled in for ~A is not one that `make openapi-sources` ~
-                  wrote: remove build/cache and build again"
-                 (car document)))))
+    (let ((stale (stale-document (uiop:symbol-call (first factory) (second factory)) entry)))
+      (when stale
+        (fail! "the OpenAPI document compiled in for ~A is not one that `make openapi-sources` ~
+                wrote: remove build/cache and build again"
+               stale)))
     ;; The executable reports the name the profile that was built gives
     ;; itself, and that is the name the table has for it.
     (let* ((built-name (string-downcase
                         (uiop:symbol-call "KONBINI.APP" "PROFILE-ID"
                                           (uiop:symbol-call (first factory) (second factory)))))
            (facts (uiop:symbol-call "KONBINI.APP" "MAKE-BUILD-FACTS"
-                                    :version
-                                    ;; There is no release yet, so every
-                                    ;; build says it is not one. The release
-                                    ;; package adds the switch that drops
-                                    ;; the suffix.
-                                    (concatenate
-                                     'string
-                                     (asdf:component-version
-                                      (asdf:find-system "konbini.app"))
-                                     "-dev")
+                                    :version (build-version)
                                     :profile built-name
                                     :revision revision
                                     :profile-factory
