@@ -25,6 +25,15 @@ check "serve: GET /health is not cached" grep -qi '^cache-control: no-store$' "$
 
 get /openapi.json
 check "serve: GET /openapi.json is 200" [ "$code" = 200 ]
+# The body, after the blank line, is what `make openapi` wrote: check-serve
+# runs it first, and default configuration changes nothing the document holds.
+# The reply may be chunked; the document holds no line end, so the lines of a
+# chunked body are a size and then its data, in turn.
+awk 'body { if (!chunked || ++line % 2 == 0) printf "%s", $0; next }
+     tolower($0) == "transfer-encoding: chunked" { chunked = 1 }
+     $0 == "" { body = 1 }' "$dir/reply" >"$dir/served.json"
+check "serve: the served document is the one make openapi writes" \
+  cmp -s "$dir/served.json" "$root/build/openapi/openapi.json"
 check "serve: the document says the build's version" grep -q '"version":"0.0.0-dev"' "$dir/reply"
 check "serve: the document has the spine paths" grep -q '"/api/v1/spine-echo/ping"' "$dir/reply"
 check "serve: the document has a strong ETag" grep -qiE '^etag: "sha256:[0-9a-f]{64}"$' "$dir/reply"

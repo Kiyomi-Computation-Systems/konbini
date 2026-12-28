@@ -555,3 +555,129 @@ JSON text MEMBERS as the further members of its 200."
                                                                 :operation-id "alpha.other")))))))
     (true (search "operation-contract-mismatch" report) "~A" report)
     (true (search "get alpha.x" report) "~A" report)))
+
+;;; Composing a profile's document, and what `make check-openapi` asks of it
+
+(defun cp-spine ()
+  (konbini.app.spine:make-spine-profile))
+
+(define-test the-composed-document-of-a-profile-is-the-one-a-start-serves
+  (call-with-spine-directory
+   (lambda (directory)
+     (let* ((path (concatenate 'string directory "app.db")))
+       (spine-migrate! path)
+       (let ((application (spine-application path)))
+         (is eq :running (start-application! application))
+         (is equalp (third (handle-request! application :get "/openapi.json"))
+             (octets-of-text
+              (konbini.lib.openapi:canonical-json
+               (compose-profile-document (cp-spine) '(:spine-store :spine-echo) "0.0.0-dev"))))
+         (stop-application! application))))))
+
+(define-test compose-profile-document-takes-mounts-and-leaves-out-the-disabled
+  (let ((document (compose-profile-document (cp-spine) '(:spine-store) "1.0.0"
+                                            :mounts '((:spine-store . "/api/v1/store")))))
+    (true (oa-at document "paths" "/api/v1/store/hold-connection"))
+    (false (oa-at document "paths" "/api/v1/spine-echo/ping"))
+    (is equal "1.0.0" (oa-at document "info" "version")))
+  (fail (compose-profile-document (cp-spine) '(:spine-echo) "1.0.0") 'activation-invalid)
+  (fail (compose-profile-document (cp-spine) '(:spine-store :nothing) "1.0.0")
+      'activation-invalid))
+
+(define-test profile-enablements-are-the-legal-ones
+  (is equal '((:spine-store :spine-echo) (:spine-store)) (profile-enablements (cp-spine))))
+
+(define-test the-spine-has-no-publication-fault
+  (is equal '()
+      (mapcar (lambda (fault)
+                (list (publication-fault-enabled fault) (publication-fault-reason fault)
+                      (publication-fault-pointer fault) (publication-fault-detail fault)))
+              (profile-publication-faults
+               (cp-spine) "0.0.0-dev"
+               :own-response-exempt '("spine-echo.exhaust" "spine-echo.exhaustHeap"
+                                      "spine-echo.exhaustHeapSlowly")))))
+
+(defun cp-clashing-profile ()
+  "A profile whose two fragments are each good and do not compose: both declare
+the tag shared."
+  (flet ((service (name)
+           (make-service-spec
+            :id (fk-id name) :constructor #'identity
+            :capabilities
+            (list (make-capability-spec
+                   :id (fk-id name) :default-mount (format nil "/api/v1/~A" name)
+                   :manifest (lambda () (list :operations '()))
+                   :fragment (lambda ()
+                               (octets-of-text
+                                (format nil "{\"x-konbini-fragment\":1,\"capability\":~S,~
+                                             \"tags\":[{\"name\":\"shared\"}],\"paths\":{}}"
+                                        name))))))))
+    (make-profile :id :clash :services (list (service "a") (service "b")))))
+
+(define-test a-profile-whose-fragments-do-not-compose-has-a-publication-fault
+  "CHECK-PROFILE-DOCUMENTS takes each fragment alone and passes it; only the
+composition of an enablement finds the clash (the WP19 review's hole)."
+  (let ((profile (cp-clashing-profile)))
+    (is eq profile (check-profile-documents profile))
+    (is equal '((("a" "b") :duplicate-tag "capability b shared"))
+        (mapcar (lambda (fault)
+                  (list (publication-fault-enabled fault) (publication-fault-reason fault)
+                        (publication-fault-detail fault)))
+                (profile-publication-faults profile "0.0.0-dev")))))
+
+(define-test the-publication-rules-reach-the-profiles-faults
+  "Without the exemptions, the three operations that end the process have no
+response of their own where their service is enabled; an exemption that names
+no operation is a fault too."
+  (flet ((faults (&rest exempt)
+           (mapcar (lambda (fault)
+                     (list (publication-fault-enabled fault) (publication-fault-reason fault)))
+                   (profile-publication-faults (cp-spine) "0.0.0-dev"
+                                               :own-response-exempt exempt))))
+    (is equal (make-list 3 :initial-element '(("spine-store" "spine-echo") :no-own-response))
+        (faults))
+    (is equal '((nil :unused-exemption))
+        (faults "spine-echo.exhaust" "spine-echo.exhaustHeap" "spine-echo.exhaustHeapSlowly"
+                "spine-echo.nothing"))))
+
+(defun pf-profile (&rest services)
+  (make-profile :id :cp :services services))
+
+(defun pf-service (name &key depends (required? nil) (template "/x") documented fragment)
+  "A service of one capability NAME that answers GET TEMPLATE and documents
+DOCUMENTED, else it, unless FRAGMENT is the text of another."
+  (make-service-spec
+   :id (fk-id name) :constructor #'identity :required? required?
+   :depends-on (mapcar #'fk-id depends)
+   :capabilities
+   (list (make-capability-spec
+          :id (fk-id name) :default-mount (format nil "/api/v1/~A" name)
+          :manifest (lambda () (fk-manifest name (lambda (service context)
+                                                   (declare (ignore service context)))))
+          :fragment (if fragment
+                        (lambda () (octets-of-text fragment))
+                        (oa-good-fragment name :template (or documented template)))))))
+
+(define-test an-enablement-without-a-dependency-is-not-listed
+  (is equal '((:a :b) (:a) ())
+      (profile-enablements (pf-profile (pf-service "a") (pf-service "b" :depends '("a"))))))
+
+(define-test a-route-mismatch-is-a-fault-that-names-the-route
+  (is equal '((("a") :undocumented-route "get a.x") (nil nil nil))
+      (let ((faults (profile-publication-faults
+                     (pf-profile (pf-service "a" :required? t :documented "/y")) "1")))
+        (append (mapcar (lambda (fault)
+                          (list (publication-fault-enabled fault) (publication-fault-reason fault)
+                                (publication-fault-detail fault)))
+                        faults)
+                '((nil nil nil))))))
+
+(define-test a-document-that-cannot-be-written-is-a-fault
+  (let ((faults (profile-publication-faults
+                 (pf-profile
+                  (pf-service "a" :required? t
+                                  :fragment "{\"x-konbini-fragment\":1,\"capability\":\"a\",\"tags\":[],\"paths\":{},\"components\":{\"schemas\":{\"a.N\":{\"const\":1152921504606846976}}}}"))
+                 "1")))
+    (is = 1 (length faults))
+    (is eq 'konbini.app:profile-documents-invalid (publication-fault-reason (first faults)))
+    (true (search "number-out-of-range" (publication-fault-detail (first faults))))))

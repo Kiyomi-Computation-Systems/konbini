@@ -242,7 +242,7 @@ whose operation has that identifier."
     "archives" :tags "[{name: Archives, description: Saved}, {name: Labels}]"
     :paths (format nil "{/bookmarks: {get: ~A, head: ~A}, \"/bookmarks/{bookmark_id}\": {parameters: [{name: bookmark_id, in: path, required: true, schema: {type: string}}], patch: ~A}}"
                    (compose-op "archives.listBookmarks"
-                               :responses "{\"200\": {$ref: \"#/components/responses/archives.Page\"}, default: {$ref: \"#/components/responses/ProblemResponse\"}}")
+                               :responses "{\"200\": {$ref: \"#/components/responses/archives.Page\"}, \"409\": {$ref: \"#/components/responses/ProblemResponse\"}}")
                    (compose-op "archives.probeBookmarks")
                    (compose-op "archives.changeBookmark" :tag "Labels"
                                :extra (format nil "~A, parameters: [~A]"
@@ -405,7 +405,7 @@ paths:
 
 (define-test responses-follow-the-operations-own-and-the-base-gets-none
   (let ((document (compose-run (compose-four))))
-    (is equal '("200" "default" "400" "401" "403" "406" "413" "422" "429" "500" "503")
+    (is equal '("200" "409" "400" "401" "403" "406" "413" "422" "429" "500" "503")
         (compose-statuses document "/api/v1/archives/bookmarks" "get"))
     ;; a declared HEAD has what its facts say
     (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "500" "503")
@@ -1345,9 +1345,19 @@ EXTRA more members of the operation and REQUEST the manifest's."
                (mapcar (lambda (i) (format nil "archives.S~D: {$ref: \"#/components/schemas/archives.S~D\"}" i (1+ i)))
                        (alexandria:iota 40))))))
 
-(define-test ranges-and-the-default-are-the-fragments
-  (is eq :composed
-      (compose-outcome (list (compose-one :paths (format nil "{/b: {get: ~A}}" (compose-op "archives.a" :responses "{\"4XX\": {description: c}, \"5XX\": {description: s}, default: {description: d}}")))))))
+(define-test a-response-key-that-is-no-status-fails
+  (dolist (key '("4XX" "5XX" "default" "20" "2000"))
+    (is equal (list :bad-response-key "archives"
+                    (format nil "/paths/~~1b/get/responses/~A" key) key)
+        (compose-outcome
+         (list (compose-one :paths (format nil "{/b: {get: ~A}}"
+                                           (compose-op "archives.a" :responses (format nil "{\"~A\": {description: d}}" key))))))
+        key))
+  (let ((callback "callbacks: {done: {\"{$request.body#/u}\": {post: {operationId: archives.done, tags: [Archives], responses: {default: {description: no}}}}}}"))
+    (is eq :bad-response-key
+        (first (compose-outcome
+                (list (compose-one :paths (format nil "{/b: {get: ~A}}"
+                                                  (compose-op "archives.a" :extra callback))))))))) 
 
 (define-test the-schemas-under-the-content-of-a-parameter-and-a-header-are-judged
   (is equal '(:schema-outside-profile "archives" "/paths/~1api~1v1~1archives~1b/get/parameters/0/content/a~1b/schema" "unknown-keyword")

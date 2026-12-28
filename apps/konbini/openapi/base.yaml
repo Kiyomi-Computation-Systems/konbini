@@ -29,6 +29,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/HealthLive"}
+              example: {status: "live"}
         "400": {$ref: "#/components/responses/MalformedRequestResponse"}
         "500": {$ref: "#/components/responses/InternalErrorResponse"}
   /health/ready:
@@ -47,6 +48,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/HealthReady"}
+              example: {status: "ready"}
         "503":
           description: "The application is not ready."
           headers:
@@ -55,6 +57,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/HealthNotReady"}
+              example: {status: "not_ready"}
         "400": {$ref: "#/components/responses/MalformedRequestResponse"}
         "500": {$ref: "#/components/responses/InternalErrorResponse"}
   /openapi.json:
@@ -75,6 +78,7 @@ paths:
           description: "The document."
           headers:
             ETag:
+              required: true
               description: "The SHA-256 digest of the document: sha256: and 64 hexadecimal digits, in double quotes."
               schema: {type: "string"}
             Cache-Control: {$ref: "#/components/headers/NoCache"}
@@ -82,10 +86,12 @@ paths:
           content:
             application/json:
               schema: {type: "object"}
+              example: {openapi: "3.1.2", info: {title: "Konbini API", version: "0.0.0-dev"}, paths: {}}
         "304":
           description: "The client's copy is current. There is no body."
           headers:
             ETag:
+              required: true
               description: "The SHA-256 digest of the document: sha256: and 64 hexadecimal digits, in double quotes."
               schema: {type: "string"}
             Cache-Control: {$ref: "#/components/headers/NoCache"}
@@ -176,23 +182,29 @@ components:
       schema: {type: "string"}
   headers:
     XRequestId:
+      required: true
       description: "The identifier of the request."
       schema: {$ref: "#/components/schemas/RequestId"}
     NoStore:
+      required: true
       schema: {type: "string", const: "no-store"}
     NoCache:
+      required: true
       description: "The client revalidates with the ETag."
       schema: {type: "string", const: "no-cache"}
     ETag:
       description: "A strong validator of the representation: an opaque string in double quotes."
       schema: {type: "string"}
     RetryAfter:
+      required: true
       description: "Seconds to wait before another request."
       schema: {type: "integer", minimum: 0}
     Allow:
+      required: true
       description: "The methods the path supports."
       schema: {type: "string"}
     WwwAuthenticate:
+      required: true
       schema: {type: "string", const: "Bearer"}
   responses:
     ProblemResponse:
@@ -203,15 +215,19 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:conflict", title: "Conflict", status: 409, detail: "The request conflicts with the current state.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "conflict", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     ServiceUnavailableResponse:
       description: "service_unavailable: the server cannot handle the request now, as when too many requests are in flight."
       headers:
         Cache-Control: {$ref: "#/components/headers/NoStore"}
         X-Request-ID: {$ref: "#/components/headers/XRequestId"}
-        Retry-After: {$ref: "#/components/headers/RetryAfter"}
+        Retry-After:
+          description: "Seconds to wait before another request. Always sent by the admission limit; otherwise only when there is a real estimate."
+          schema: {type: "integer", minimum: 0}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:service-unavailable", title: "Service unavailable", status: 503, detail: "The server cannot handle the request now.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "service_unavailable", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     MalformedRequestResponse:
       description: "malformed_request: the request could not be read."
       headers:
@@ -220,6 +236,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:malformed-request", title: "Malformed request", status: 400, detail: "The request could not be read.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "malformed_request", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     UnauthorizedResponse:
       description: "unauthorized: authentication is missing or not valid."
       headers:
@@ -229,6 +246,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:unauthorized", title: "Unauthorized", status: 401, detail: "Authentication is missing or not valid.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "unauthorized", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     ForbiddenResponse:
       description: "insecure_transport: the request must use an encrypted connection. forbidden: the authenticated subject lacks permission, or a session request failed its origin or CSRF check."
       headers:
@@ -237,6 +255,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:insecure-transport", title: "Insecure transport", status: 403, detail: "The request must use an encrypted connection.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "insecure_transport", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     NotAcceptableResponse:
       description: "not_acceptable: no supported representation is acceptable."
       headers:
@@ -245,6 +264,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:not-acceptable", title: "Not acceptable", status: 406, detail: "No supported representation is acceptable.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "not_acceptable", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     PayloadTooLargeResponse:
       description: "payload_too_large: the request body is over the limit."
       headers:
@@ -253,6 +273,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:payload-too-large", title: "Payload too large", status: 413, detail: "The request body is over the limit.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "payload_too_large", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     UnsupportedMediaTypeResponse:
       description: "unsupported_media_type: the request media type is not supported."
       headers:
@@ -261,6 +282,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:unsupported-media-type", title: "Unsupported media type", status: 415, detail: "The request media type is not supported.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "unsupported_media_type", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     ValidationErrorResponse:
       description: "validation_error: the input breaks the operation's rules. invalid_cursor: the cursor is not valid."
       headers:
@@ -269,6 +291,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:validation-error", title: "Validation error", status: 422, detail: "The input breaks the operation's rules.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "validation_error", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", errors: [{location: "query", parameter: "colour", code: "unknown_parameter", detail: "The operation has no parameter of this name."}]}
     PreconditionRequiredResponse:
       description: "precondition_required: If-Match is required."
       headers:
@@ -277,6 +300,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:precondition-required", title: "Precondition required", status: 428, detail: "If-Match is required.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "precondition_required", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     RateLimitedResponse:
       description: "rate_limited: a request limit was exceeded."
       headers:
@@ -286,6 +310,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:rate-limited", title: "Rate limited", status: 429, detail: "A request limit was exceeded.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "rate_limited", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     InternalErrorResponse:
       description: "internal_error: the server could not handle the request."
       headers:
@@ -294,6 +319,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:internal-error", title: "Internal error", status: 500, detail: "The server could not handle the request.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "internal_error", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     NotFoundResponse:
       description: "not_found: the route or resource does not exist."
       headers:
@@ -302,6 +328,7 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:not-found", title: "Not found", status: 404, detail: "The route or resource does not exist.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "not_found", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     MethodNotAllowedResponse:
       description: "method_not_allowed: the path does not support the method."
       headers:
@@ -311,3 +338,4 @@ components:
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:method-not-allowed", title: "Method not allowed", status: 405, detail: "The path does not support the method.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "method_not_allowed", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}

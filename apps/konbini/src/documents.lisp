@@ -1,6 +1,7 @@
 ;;;; The OpenAPI documents of the application and of a profile's capabilities
-;;;; (ADR 0008): the base compiled in, and the checks the build and the start
-;;;; share. Pure: the fragment functions only answer compiled-in octets.
+;;;; (ADR 0008): the base compiled in, the composition of a profile's document
+;;;; and the checks that the build, the start and `make check-openapi` share.
+;;;; Pure: the fragment and manifest functions only answer compiled-in data.
 
 (in-package #:konbini.app)
 
@@ -84,3 +85,185 @@ then each capability in profile order."
                 (service-spec-capabilities service)))
         (profile-services profile))
   profile)
+
+;;; Composition
+
+(defun %composed-document (base entries mounts table version
+                           &key (checkpoint (constantly nil)))
+  "The composed document of BASE, the octets of a base document, and the
+fragments of ENTRIES, (CAPABILITY-SPEC . SERVICE-SPEC), under MOUNTS and the
+route TABLE composed from them, with VERSION as info.version: check the base and
+each fragment (CHECKPOINT is called before each), compose them, and compare the
+routes, the application's own included, with the document. Signals
+PROFILE-DOCUMENTS-INVALID, COMPOSITION-FAILED, COMPARISON-FAILED or
+CANONICAL-UNWRITABLE, as each step does. The start and COMPOSE-PROFILE-DOCUMENT
+both compose here."
+  (let* ((checked-base (%checked-base base))
+         (fragments (mapcar (lambda (entry)
+                              (funcall checkpoint)
+                              (%checked-fragment (cdr entry) (car entry)))
+                            entries))
+         (document (compose checked-base fragments mounts table :version version)))
+    (compare-routes (append (table-triples table) (%operational-triples))
+                    (document-triples document))
+    document))
+
+(defun %id-list? (value)
+  "True when VALUE is a proper list of keywords."
+  (and (alexandria:proper-list-p value) (every #'keywordp value)))
+
+(defun %mount-lookup (profile mounts)
+  "A function of a capability's mount key that answers its mount: the one MOUNTS,
+(CAPABILITY-ID . MOUNT), gives it, else its default."
+  (let ((table (make-hash-table :test 'equal)))
+    (mapc (lambda (entry)
+            (let ((capability (car entry)))
+              (setf (gethash (capability-mount-key (capability-spec-name capability)) table)
+                    (or (cdr (assoc (capability-spec-id capability) mounts))
+                        (capability-spec-default-mount capability)))))
+          (mounted-capabilities (profile-services profile)))
+    (lambda (key) (values (gethash key table)))))
+
+(defun %enablement-settings (profile enabled)
+  "The settings MAKE-ACTIVATION-PLAN takes to enable exactly the services of
+ENABLED, ids, among PROFILE's; an id the profile lacks is a setting of its own,
+which the plan refuses."
+  (let ((services (profile-services profile)))
+    (append (mapcar (lambda (spec)
+                      (cons (service-spec-name spec)
+                            (and (member (service-spec-id spec) enabled) t)))
+                    services)
+            (mapcar (lambda (id) (cons (string-downcase (symbol-name id)) t))
+                    (remove-if (lambda (id) (find id services :key #'service-spec-id)) enabled)))))
+
+(defun compose-profile-document (profile enabled version
+                                 &key mounts (base (application-base-document)))
+  "The composed document, a transport value, that a start of PROFILE with the
+services of ENABLED, a list of service ids, and no other enabled would publish
+with VERSION, a non-empty string, as its build version. MOUNTS, an alist of
+\(CAPABILITY-ID . MOUNT), says another mount than a capability's default; BASE
+is the octets of the base document. Nothing is constructed.
+
+It signals what the start's steps signal: ACTIVATION-INVALID for an ENABLED
+that is no legal enablement, a KONBINI.LIB.HTTP:HTTP-SURFACE-ERROR for a mount
+or a manifest, what a manifest function signals, and
+PROFILE-DOCUMENTS-INVALID, COMPOSITION-FAILED, COMPARISON-FAILED or
+CANONICAL-UNWRITABLE."
+  (check-type profile profile)
+  (check-type enabled (satisfies %id-list?))
+  (check-type version string)
+  (check-type mounts list)
+  (check-type base (vector (unsigned-byte 8)))
+  (let* ((plan (make-activation-plan profile (%enablement-settings profile enabled)))
+         (specs (activation-plan-enabled plan))
+         (entries (mounted-capabilities specs))
+         (mount-map (validate-capability-mounts specs (%mount-lookup profile mounts)))
+         (manifests (mapcar (lambda (entry)
+                              (cons (capability-spec-id (car entry))
+                                    (read-route-manifest
+                                     (funcall (capability-spec-manifest (car entry))))))
+                            entries))
+         (table (compose-route-table mount-map manifests)))
+    (%composed-document base entries mount-map table version)))
+
+(defun %legal-enablement? (profile ids)
+  (handler-case (progn (make-activation-plan profile (%enablement-settings profile ids)) t)
+    (activation-invalid () nil)))
+
+(defun profile-enablements (profile)
+  "Every legal enablement of PROFILE, each the list of the enabled service ids
+in profile order: every required service, and each subset of the optional ones
+that MAKE-ACTIVATION-PLAN accepts."
+  (check-type profile profile)
+  (remove-if-not (lambda (ids) (%legal-enablement? profile ids))
+                 (reduce (lambda (spec subsets)
+                           (append (mapcar (lambda (ids) (cons (service-spec-id spec) ids))
+                                           subsets)
+                                   (if (service-spec-required? spec) '() subsets)))
+                         (profile-services profile)
+                         :from-end t
+                         :initial-value (list '()))))
+
+;;; What `make check-openapi` finds
+
+(defstruct (publication-fault (:constructor %make-publication-fault
+                                  (enabled reason pointer detail))
+                              (:predicate publication-fault?)
+                              (:copier nil))
+  "One fault of a profile's document. ENABLED holds the names of the enabled
+services, or NIL for a fault of no one enablement; REASON is a keyword or the
+name of a condition's type, POINTER a JSON Pointer or the empty string, DETAIL
+a string or NIL."
+  (enabled '() :read-only t :type list)
+  (reason nil :type symbol :read-only t)
+  (pointer "" :type string :read-only t)
+  (detail nil :type (or null string) :read-only t))
+
+(defun %condition-fault (names condition)
+  "The PUBLICATION-FAULT of CONDITION, signalled while the document of the
+services NAMES was made."
+  (typecase condition
+    (composition-failed
+     (%make-publication-fault names (composition-failed-reason condition)
+                              (composition-failed-pointer condition)
+                              (format nil "~@[capability ~A~]~@[ ~A~]"
+                                      (composition-failed-capability condition)
+                                      (composition-failed-detail condition))))
+    (comparison-failed
+     (let ((triple (comparison-failed-triple condition)))
+       (%make-publication-fault names (comparison-failed-reason condition) ""
+                                (and triple (format nil "~A ~A" (triple-method triple)
+                                                    (triple-operation-id triple))))))
+    (t (%make-publication-fault names (type-of condition) ""
+                                (let ((*print-pretty* nil)) (princ-to-string condition))))))
+
+(defun %document-operation-ids (document)
+  (mapcar #'triple-operation-id (document-triples document)))
+
+(defun %enablement-faults (profile ids version base exempt)
+  "Two values: the faults of the document of PROFILE with IDS enabled, and the
+operation identifiers of that document, NIL when it could not be made. EXEMPT
+is narrowed to the operations the document has, so that an exemption of a
+disabled service's operation is no fault."
+  (let ((names (mapcar (lambda (id) (string-downcase (symbol-name id))) ids)))
+    (handler-case
+        (let* ((document (compose-profile-document profile ids version :base base))
+               (present (%document-operation-ids document)))
+          (canonical-json document)
+          (values (mapcar (lambda (finding)
+                            (%make-publication-fault names (finding-reason finding)
+                                                     (finding-pointer finding)
+                                                     (finding-detail finding)))
+                          (publication-findings
+                           document
+                           :own-response-exempt
+                           (remove-if-not (lambda (id) (member id present :test #'string=))
+                                          exempt)))
+                  present))
+      (error (condition)
+        (values (list (%condition-fault names condition)) nil)))))
+
+(defun profile-publication-faults (profile version
+                                   &key own-response-exempt (base (application-base-document)))
+  "The faults of the documents of PROFILE, one PUBLICATION-FAULT each, over
+every legal enablement (PROFILE-ENABLEMENTS) in that order: what
+COMPOSE-PROFILE-DOCUMENT signals, else the PUBLICATION-FINDINGS of the document.
+OWN-RESPONSE-EXEMPT, operation identifiers, is passed on; one that names no
+operation of any enablement is an :UNUSED-EXEMPTION of no one enablement, unless
+a document could not be made. NIL when there is none."
+  (check-type profile profile)
+  (check-type version string)
+  (check-type own-response-exempt list)
+  (check-type base (vector (unsigned-byte 8)))
+  (let* ((results (mapcar (lambda (ids)
+                            (multiple-value-list
+                             (%enablement-faults profile ids version base own-response-exempt)))
+                          (profile-enablements profile)))
+         (faults (mappend #'first results)))
+    (if (every #'second results)
+        (let ((present (mappend #'second results)))
+          (append faults
+                  (mapcar (lambda (id) (%make-publication-fault '() :unused-exemption "" id))
+                          (remove-if (lambda (id) (member id present :test #'string=))
+                                     own-response-exempt))))
+        faults)))

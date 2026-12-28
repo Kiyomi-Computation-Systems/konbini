@@ -12,6 +12,7 @@ document; what needs several of them, or the schema, is composition.")
                 #:json-array? #:json-value?)
   (:import-from #:konbini.lib.http
                 #:parse-route-template #:template-invalid #:template-invalid-reason
+                #:+problem-type-prefix+ #:+problem-media-type+
                 #:mount-map #:mount-map-entries
                 #:route-table #:route-table-routes #:route-method #:route-path-template
                 #:route-operation
@@ -85,6 +86,8 @@ document; what needs several of them, or the schema, is composition.")
    #:composition-failed-capability
    #:composition-failed-pointer
    #:composition-failed-detail
+   #:finding #:finding? #:finding-reason #:finding-pointer #:finding-detail
+   #:publication-findings #:find-operation #:response-findings #:ledger-findings
    #:embedded-document #:generated-document-path
    #:embedded-document-unavailable #:embedded-document-unavailable-source
    #:embedded-document-unavailable-reason))

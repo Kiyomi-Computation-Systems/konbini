@@ -13,10 +13,11 @@ paths:
       security: []
       responses:
         "200":
-          description: "The count of connections held."
+          description: "The count of notes in the store, read once a held connection is let go."
           content:
             text/plain:
               schema: {type: "string"}
+              example: "0"
   /arm-worker-fault:
     get:
       operationId: "spine-store.armWorkerFault"
@@ -29,3 +30,4 @@ paths:
           content:
             text/plain:
               schema: {type: "string"}
+              example: "armed"

@@ -455,15 +455,10 @@ operation, and no mount's text."
          (table (composition-table composition))
          (mounts (composition-mounts composition)))
     (handler-case
-        (let* ((base (%checked-base (application-runtime-base application)))
-               (fragments (mapcar (lambda (entry)
-                                    (%checkpoint! application tag)
-                                    (%checked-fragment (cdr entry) (car entry)))
-                                  entries))
-               (document (compose base fragments mounts table
-                                  :version (application-runtime-build-version application))))
-          (compare-routes (append (table-triples table) (%operational-triples))
-                          (document-triples document))
+        (let ((document (%composed-document
+                         (application-runtime-base application) entries mounts table
+                         (application-runtime-build-version application)
+                         :checkpoint (lambda () (%checkpoint! application tag)))))
           (let ((publication (%make-publication
                               (sb-ext:string-to-octets (canonical-json document)
                                                        :external-format :utf-8)
