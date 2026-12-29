@@ -483,6 +483,99 @@
          :paths (format nil "{/p: {parameters: [{name: q, in: query, schema: ~A}], get: {operationId: a.p, security: [], parameters: [{name: r, in: query, schema: ~:*~A}], responses: {\"200\": {description: d, headers: {H: {schema: ~:*~A}}, content: {a/b: {schema: ~:*~A, example: {}}}}}}}}" s)
          :components (format nil "{parameters: {P: {name: p, in: query, schema: ~A}}, headers: {schema: {schema: ~:*~A}}, schemas: {security: ~:*~A}}" s)))))
 
+(define-test enum-and-const-strings-are-snake-case
+  (flet ((found (schema)
+           (contract-published :components (format nil "{schemas: {S: ~A}}" schema))))
+    (let ((at "/components/schemas/S"))
+      (is equal '() (found "{enum: [a, api_token, opml_import, v1]}"))
+      (is equal '() (found "{const: not_ready}"))
+      (is equal `((:enum-not-snake-case ,(format nil "~A/enum/1" at) nil)
+                  (:enum-not-snake-case ,(format nil "~A/enum/3" at) nil))
+          (found "{enum: [ok, apiToken, fine, \"a-b\"]}"))
+      (is equal `((:enum-not-snake-case ,(format nil "~A/const" at) nil))
+          (found "{const: NotReady}"))
+      (is equal `((:enum-not-snake-case ,(format nil "~A/enum/0" at) nil))
+          (found "{enum: [\"\"]}"))
+      ;; a value that is no string is not judged, and what it holds is data
+      (is equal '() (found "{enum: [1, true, null, [aB], {aB: C}]}"))
+      (is equal '() (found "{const: {const: aB, enum: [aB]}}"))
+      (is equal '() (found "{example: {const: aB, enum: [aB]}, default: {const: aB}}"))
+      ;; a member called enum or const is a property like another
+      (is equal '() (found "{properties: {enum: {}, const: {}}}"))
+      (is equal `((:enum-not-snake-case ,(format nil "~A/properties/a/items/enum/0" at) nil))
+          (found "{properties: {a: {items: {enum: [aB]}}}}"))))
+  (is equal '((:enum-not-snake-case "/paths/~1p/get/parameters/0/schema/const" nil))
+      (contract-published
+       :paths "{/p: {get: {operationId: a.p, security: [], parameters: [{name: r, in: query, schema: {const: aB}}], responses: {\"200\": {description: d}}}}}")))
+
+(define-test the-values-of-a-header-are-not-judged
+  (flet ((found (&key (paths "{}") (components "{}"))
+           (mapcar #'second (contract-published :paths paths :components components)))
+         (operation (&rest members)
+           (format nil "{/p: {get: {operationId: a.p, security: [], ~{~A~^, ~}}}}" members))
+         (parameter (place schema)
+           (format nil "parameters: [{name: q, in: ~A, schema: ~A}]" place schema))
+         (response (members)
+           (format nil "responses: {\"200\": {description: d, ~A}}" members)))
+    (let ((token "{const: no-store}")
+          (tokens "{enum: [no-store, no-cache]}")
+          (deep "{properties: {a: {items: {const: Bearer}}}}")
+          (ok "responses: {\"200\": {description: d}}"))
+      ;; a Header Object, wherever it stands
+      (is equal '() (found :components (format nil "{headers: {H: {schema: ~A}}}" token)))
+      (is equal '() (found :components (format nil "{headers: {H: {schema: ~A}}}" deep)))
+      (is equal '() (found :components (format nil "{headers: {H: {content: {a/b: {schema: ~A, example: x}}}}}" token)))
+      (is equal '() (found :paths (operation (response (format nil "headers: {H: {schema: ~A}}" tokens)))))
+      (is equal '() (found :paths (operation (response (format nil "content: {a/b: {schema: {}, example: {}, encoding: {p: {headers: {H: {schema: ~A}}}}}}" token)))))
+      ;; a parameter in the header
+      (is equal '() (found :paths (operation (parameter "header" tokens) ok)))
+      (is equal '() (found :paths (format nil "{/p: {~A}}" (parameter "header" deep))))
+      (is equal '() (found :components (format nil "{parameters: {P: {name: p, in: header, schema: ~A}}}" token)))
+      (is equal '() (found :paths (operation (format nil "parameters: [{name: q, in: header, content: {a/b: {schema: ~A}}}]" token) ok)))
+      ;; every other place is judged
+      (dolist (place '("query" "path" "cookie"))
+        (is equal '("/paths/~1p/get/parameters/0/schema/const")
+            (found :paths (operation (parameter place token) ok))
+            place))
+      (is equal '("/components/parameters/P/schema/const")
+          (found :components (format nil "{parameters: {P: {name: p, in: query, schema: ~A}}}" token)))
+      (is equal '("/paths/~1p/get/responses/200/content/a~1b/schema/const")
+          (found :paths (operation (response (format nil "content: {a/b: {schema: ~A, example: no-store}}" token)))))
+      (is equal '("/components/schemas/S/const")
+          (found :components (format nil "{schemas: {S: ~A}}" token)))
+      ;; a component that is merely called headers is no header
+      (is equal '("/components/responses/headers/content/a~1b/schema/const")
+          (found :components (format nil "{responses: {headers: {description: d, content: {a/b: {schema: ~A, example: no-store}}}}}" token)))
+      (is equal '("/components/requestBodies/headers/content/a~1b/schema/const")
+          (found :components (format nil "{requestBodies: {headers: {content: {a/b: {schema: ~A, example: no-store}}}}}" token)))
+      ;; a header's schema that refers to a component: judged where it is defined
+      (is equal '("/components/schemas/S/const")
+          (found :components (format nil "{headers: {H: {schema: {$ref: \"#/components/schemas/S\"}}}, schemas: {S: ~A}}" token)))
+      ;; names inside a header's schema are still names
+      (is equal '("/components/headers/H/schema/properties/aB")
+          (found :components "{headers: {H: {schema: {properties: {aB: {}}}}}}")))))
+
+(define-test the-keys-of-a-discriminator-mapping-are-values
+  (flet ((found (&key (paths "{}") (components "{}"))
+           (contract-published :paths paths :components components))
+         (mapped (&rest keys)
+           (format nil "{discriminator: {propertyName: kind, mapping: {~{~A: \"#/components/schemas/T\"~^, ~}}}}"
+                   keys)))
+    (let ((at "/components/schemas/S/discriminator/mapping"))
+      (is equal '() (found :components (format nil "{schemas: {S: ~A}}" (mapped "cat" "big_dog"))))
+      (is equal `((:enum-not-snake-case ,(format nil "~A/FooBar" at) nil)
+                  (:enum-not-snake-case ,(format nil "~A/a-b" at) nil))
+          (found :components (format nil "{schemas: {S: ~A}}" (mapped "FooBar" "ok" "a-b"))))
+      (is equal '() (found :components "{schemas: {S: {discriminator: {propertyName: kind}}}}"))
+      ;; a property called discriminator is a property like another
+      (is equal '() (found :components "{schemas: {S: {properties: {discriminator: {properties: {mapping: {}}}}}}}")))
+    ;; the header exemption holds for it too
+    (is equal '() (found :components (format nil "{headers: {H: {schema: ~A}}}" (mapped "FooBar"))))
+    (is equal '((:enum-not-snake-case
+                 "/paths/~1p/get/parameters/0/schema/discriminator/mapping/FooBar" nil))
+        (found :paths (format nil "{/p: {get: {operationId: a.p, security: [], parameters: [{name: q, in: query, schema: ~A}], responses: {\"200\": {description: d}}}}}"
+                              (mapped "FooBar"))))))
+
 (define-test publication-findings-are-in-the-order-of-the-document
   (is equal '(:no-own-response :not-snake-case :missing-example :not-snake-case)
       (contract-reasons

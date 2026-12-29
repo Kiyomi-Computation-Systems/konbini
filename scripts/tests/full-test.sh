@@ -129,6 +129,9 @@ status_of /openapi.json 200
 document_of "$dir/served.json"
 check "the served document is the one make openapi PROFILE=full writes" \
   cmp -s "$dir/served.json" "$root/build/openapi/openapi.json"
+check "the served document's strong ETag is its digest" [ \
+  "$(sed -n 's/^[Ee][Tt][Aa][Gg]: //p' "$dir/reply")" = \
+  "\"sha256:$(sha256sum <"$dir/served.json" | cut -d' ' -f1)\"" ]
 for path in /api/v1/accounts/status /api/v1/accounts/session /api/v1/archives/items \
   '/api/v1/archives/items/{item_id}' /api/v1/reader/feeds /api/v1/weather/current; do
   check "the document has $path" document_has "$path"
@@ -237,19 +240,42 @@ check "required: only events" only_json "$dir/a.out"
 get /health 3
 check "required: nothing listens" [ "$code" = refused ]
 
-### 5. ADR 0007 AC 2: two capabilities at one mount prevent admission, and no
-### database is created: the lock files are all that the start made (ADR 0005).
-full_case
-serve a KONBINI_APPLICATION_CAPABILITY_READER_MOUNT=/api/v1/weather
-wait_exit "$pid" 30
-show a
+### 5. ADR 0007 AC 2: two capabilities at one mount prevent admission. The
+### databases are migrated, so that the mounts are all that stops the start, and
+### the refused start leaves them and what is beside them as they were.
+# refused_start NAME VARIABLE=VALUE: a `serve` that must end by itself, with
+# the databases migrated; $status is its exit status and $answered is 0 when
+# it listened before it ended.
+refused_start() {
+  full_case
+  migrate_both
+  { snapshot "$koseki"; snapshot "$akaibu"; } >"$dir/before"
+  serve "$1" "$2"
+  wait_code /health 200 30 2>/dev/null
+  answered=$?
+  wait_exit "$pid" 30
+  { snapshot "$koseki"; snapshot "$akaibu"; } >"$dir/after"
+  show "$1"
+}
+refused_start a KONBINI_APPLICATION_CAPABILITY_READER_MOUNT=/api/v1/weather
 check "collision: the start fails with status 1" [ "$status" = 1 ]
 check "collision: the reason is mounts_invalid" grep -q '"reason":"mounts_invalid"' "$dir/a.out"
 check "collision: it never ran" no grep -q '"event":"application_running"' "$dir/a.out"
-check "collision: no koseki database" no test -e "$koseki"
-check "collision: no akaibu database" no test -e "$akaibu"
-get /health 3
-check "collision: nothing listens" [ "$code" = refused ]
+check "collision: the databases are unchanged" cmp -s "$dir/before" "$dir/after"
+check "collision: nothing listened" [ "$answered" != 0 ]
+
+# ADR 0008, acceptance criteria: a configuration whose document cannot compose
+# exits nonzero before public request admission. The mount is legal, and puts a
+# provider's name into the composed document, which the composer refuses.
+refused_start a KONBINI_APPLICATION_CAPABILITY_ARCHIVES_MOUNT=/api/v1/akaibu
+check "composition: the start fails with status 1" [ "$status" = 1 ]
+check "composition: the start is refused as openapi_invalid" grep -q \
+  '"event":"startup_refused","component":"fake-akaibu","reason":"openapi_invalid","report":"service-name ' \
+  "$dir/a.out"
+check "composition: it never ran" no grep -q '"event":"application_running"' "$dir/a.out"
+check "composition: the databases are unchanged" cmp -s "$dir/before" "$dir/after"
+check "composition: only events" only_json "$dir/a.out"
+check "composition: nothing listened" [ "$answered" != 0 ]
 
 ### 6. CD-61: two database owners, each migrated, verified, backed up and
 ### restored.

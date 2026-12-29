@@ -302,9 +302,17 @@ problem_with() {
     && grep -q "\"request_id\":\"$identifier\"" "$dir/reply" \
     && no grep -qi '^server:\|<html' "$dir/reply"
 }
-get /api/v1/spine-store/a%2Fb 10
-check "boundary: an encoded separator is 400, one identifier in header and body" \
-  problem_with 400
+# problem STATUS CODE: the reply is the Problem CODE with STATUS.
+problem() { problem_with "$1" && grep -q "\"code\":\"$2\"" "$dir/reply"; }
+
+# ADR 0003, "Canonical path grammar": refused as a malformed request before
+# routing. An encoded separator, NUL, a malformed escape, invalid UTF-8 and a
+# control character.
+for path in a%2Fb a%00b a%zzb a%FFb a%0Ab; do
+  get "/api/v1/spine-store/$path" 10
+  check "boundary: $path is 400 malformed_request, one identifier in header and body" \
+    problem 400 malformed_request
+done
 # A length the process could not allocate, with a Content-Type the server
 # cannot read.
 (cd "$root" && "$sealed" --non-interactive --load "$client" --end-toplevel-options \
@@ -331,9 +339,6 @@ request() {
 # send FILE [TIMEOUT]: send the octets of FILE; the reply is in $dir/reply and
 # $code, as get leaves them.
 send() { get "@$1" "${2:-10}"; }
-
-# problem STATUS CODE: the reply is the Problem CODE with STATUS.
-problem() { problem_with "$1" && grep -q "\"code\":\"$2\"" "$dir/reply"; }
 
 ### 13. Without the permission for plain HTTP the defaults refuse every /api/v1
 ### request (ADR 0014), and the health routes still answer.

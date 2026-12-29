@@ -82,10 +82,62 @@ single underscores, beginning with a letter."
        (not (search "__" name))
        (char/= #\_ (char name (1- (length name))))))
 
-(defun %property-findings (schema pointer)
-  "The :NOT-SNAKE-CASE findings of the Schema Object SCHEMA at POINTER and of
-every schema under its keywords. A reference is not followed: what it names
-is a Schema Object of its own."
+(defun %value-findings (schema pointer)
+  "The :ENUM-NOT-SNAKE-CASE findings of the string values of the enum and const
+of the Schema Object SCHEMA at POINTER, and of the keys of its discriminator's
+mapping, which are values of the discriminating member. A value that is no
+string is data."
+  (flet ((judged (value at)
+           (if (and (stringp value) (not (%snake-case? value)))
+               (list (%make-finding :enum-not-snake-case at nil))
+               '())))
+    (append
+     (let ((values (values (%get schema "enum"))))
+       (if (json-array? values)
+           (let ((at (%pointer pointer "enum")))
+             (mapcan (lambda (value index)
+                       (judged value (%pointer at (princ-to-string index))))
+                     (coerce values 'list)
+                     (alexandria:iota (length values))))
+           '()))
+     (multiple-value-bind (value present?) (json-object-get schema "const")
+       (if present?
+           (judged value (%pointer pointer "const"))
+           '()))
+     (mapcan (lambda (member)
+               (judged (car member)
+                       (%pointer pointer "discriminator" "mapping" (car member))))
+             (%entries-of schema "discriminator" "mapping")))))
+
+(defun %parent-pointer (pointer)
+  (subseq pointer 0 (position #\/ pointer :from-end t)))
+
+(defun %entry-of-map? (pointer name)
+  "True when what POINTER names is an entry of a member called NAME."
+  (let* ((map (%parent-pointer pointer))
+         (slash (position #\/ map :from-end t)))
+    (and slash (string= name map :start2 (1+ slash)))))
+
+(defun %header-holder? (document pointer)
+  "True when the object at POINTER is a Header Object, which is always an entry
+of a headers map, or a Parameter Object whose in is header."
+  (or (%entry-of-map? pointer "headers")
+      (equal "header" (values (%get (values (%resolve document pointer)) "in")))))
+
+(defun %header-schema? (document pointer)
+  "True when the Schema Object at POINTER, one that no other schema holds, is
+that of a header: the schema of a header holder, or of a media type under the
+content of one."
+  (let ((holder (%parent-pointer pointer)))
+    (or (%header-holder? document holder)
+        (and (%entry-of-map? holder "content")
+             (%header-holder? document (%parent-pointer (%parent-pointer holder)))))))
+
+(defun %property-findings (schema pointer &key values-judged?)
+  "The :NOT-SNAKE-CASE and :ENUM-NOT-SNAKE-CASE findings of the Schema Object
+SCHEMA at POINTER and of every schema under its keywords; those of enum, const
+and a discriminator's mapping only when VALUES-JUDGED?. A reference is not followed: what it names is a
+Schema Object of its own."
   (if (json-object? schema)
       (append
        (mapcan (lambda (member)
@@ -95,22 +147,24 @@ is a Schema Object of its own."
                                           (%pointer pointer "properties" (car member))
                                           nil))))
                (%entries-of schema "properties"))
+       (if values-judged? (%value-findings schema pointer) '())
        (alexandria:mappend
         (lambda (entry)
           (destructuring-bind (keyword at inner here?) entry
             (declare (ignore keyword here?))
-            (%property-findings inner at)))
+            (%property-findings inner at :values-judged? values-judged?)))
         (%subschemas schema pointer)))
       '()))
 
 (defun %event-findings (document events)
-  "The findings of the property names of the Schema Objects among EVENTS, as
+  "The naming findings of the Schema Objects among EVENTS, as
 %SCAN conses them: last first."
   (alexandria:mappend
    (lambda (event)
      (trivia:ematch event
        ((list :schema pointer)
-        (%property-findings (values (%resolve document pointer)) pointer))
+        (%property-findings (values (%resolve document pointer)) pointer
+                            :values-judged? (not (%header-schema? document pointer))))
        (_ '())))
    (reverse events)))
 
@@ -316,7 +370,7 @@ identifier to whether an operation has been seen with it."
 (defun %component-findings (document section name value)
   (let ((pointer (%pointer "/components" section name)))
     (if (string= section "schemas")
-        (%property-findings value pointer)
+        (%property-findings value pointer :values-judged? t)
         (append
          (cond ((or (string= section "requestBodies") (string= section "responses"))
                 (%content-findings document value pointer))
@@ -375,7 +429,17 @@ is a TYPE-ERROR.
   Object, anywhere a Schema Object stands, is not lowercase letters and
   digits in groups joined by single underscores, beginning with a letter.
   Pointer: the property. Also an example of a request body or a response with
-  such a member name in any object of it (pointer: the example)."
+  such a member name in any object of it (pointer: the example).
+- :ENUM-NOT-SNAKE-CASE (ADR 0003, Member and enum naming): a string value of
+  the enum or const of such a Schema Object does not follow the same rule. A
+  value that is no string is not judged. Pointer: the value. The keys of a
+  discriminator's mapping are such values too (pointer: the key).
+  Not judged: the values anywhere inside the schema of a Header Object or of a
+  parameter whose in is header. The ADR's rule stands under JSON representation
+  conventions, and a header's value is an HTTP token that other standards fix
+  (no-store, Bearer). A $ref from such a schema into components/schemas is
+  judged where the component is defined, so a component that a header and a
+  body share fails on a header token; that is intended."
   (check-type document (satisfies json-object?))
   (check-type own-response-exempt (satisfies %string-list?))
   (let ((schemes (sort (mapcar #'car (%entries-of document "components" "securitySchemes"))

@@ -977,7 +977,10 @@ Purpose: establish the new API boundary.
 - Where useful, translate new requests to legacy remote HTTP adapters during
   migration. Old public routes are not exposed as compatibility aliases.
 
-Exit: the new Konbini shell is deployable and its API conventions are fixed.
+Exit: the new Konbini shell is deployable, and every API convention that
+needs no subject and no real service is built and held by a test. The
+idempotency and revision contract tests are Phase 3's (Phase 2 plan,
+decision 2, 2026-12-23).
 
 ** Phase 3: Koseki vertical slice
 

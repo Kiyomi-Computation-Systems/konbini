@@ -5,6 +5,11 @@
 #
 #   sh scripts/tests/executable-test.sh build/konbini-spine
 #
+# `make check-full` runs only the search of the binary for the YAML reader,
+# against the full executable:
+#
+#   sh scripts/tests/executable-test.sh --reader-search build/konbini-full
+#
 # The executable is copied out of the repository and run from an empty
 # directory, with an environment of its own that holds nothing but the
 # loader's path to the native libraries, which are the packaging's part.
@@ -13,13 +18,15 @@ set -u
 
 make=${MAKE:-make}
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+reader_search_only=
+if [ "${1:-}" = --reader-search ]; then reader_search_only=yes; shift; fi
 exe_in_tree=${1:-}
 case $exe_in_tree in
   /*) ;;
   *) exe_in_tree=$root/$exe_in_tree ;;
 esac
 if [ ! -x "$exe_in_tree" ]; then
-  echo "executable-test: no executable at $exe_in_tree (make build PROFILE=spine)" >&2
+  echo "executable-test: no executable at $exe_in_tree (make build PROFILE=...)" >&2
   exit 1
 fi
 
@@ -68,6 +75,44 @@ expect_empty() { # NAME FILE
   if [ -s "$tmp/$2" ]; then bad "$1: $2 is not empty"; cat "$tmp/$2" >&2
   else ok "$1: nothing on $2"; fi
 }
+
+# The binary holds no source reader: neither cl-libyaml's packages nor
+# libyaml among its foreign libraries (Phase 2 plan, decision 17). The
+# executable takes no form to evaluate, so its bytes are searched. A saved
+# image holds a string as one byte or as four for each character; without its
+# NUL bytes both read as text. Each mark is one that only loaded code holds,
+# in the case it is held: the reader's package, a package of cl-libyaml and a
+# function of libyaml. A system's definition names "cl-libyaml" without any
+# of them.
+
+# reader_marks FILE: print, one a line, each of the marks of the reader that
+# the saved image FILE holds.
+reader_marks() {
+  tr -d '\000' <"$1" >"$tmp/text"
+  for name in KONBINI.LIB.OPENAPI.SOURCE LIBYAML.PARSER yaml_parser_parse; do
+    if LC_ALL=C grep -a -F -q -- "$name" "$tmp/text"; then printf '%s\n' "$name"; fi
+  done
+  rm -f "$tmp/text"
+}
+
+# search_for_reader: the search of $exe_in_tree, shown to find what is there.
+search_for_reader() {
+  tr -d '\000' <"$exe_in_tree" >"$tmp/text"
+  holds() { LC_ALL=C grep -a -F -q -- "$1" "$tmp/text"; }
+  if holds 'KONBINI.LIB.SQLITE' && holds 'sqlite3_libversion' && holds 'libsqlite3.so'; then
+    ok 'the search of the binary finds its packages and foreign libraries'
+  else bad 'the search of the binary does not find the names of konbini.lib.sqlite'; fi
+  found=$(reader_marks "$exe_in_tree" | tr '\n' ' ')
+  if [ -z "$found" ]; then ok 'the binary holds no source reader'
+  else bad "the binary holds the source reader: $found"; fi
+}
+
+if [ -n "$reader_search_only" ]; then
+  search_for_reader
+  printf 'executable-test: %d passed, %d failed\n' "$pass" "$fail"
+  [ "$fail" -eq 0 ]
+  exit
+fi
 
 # --version: the version, the profile and the heap, with no source at hand.
 run -- --version
@@ -165,33 +210,7 @@ kill "$holder" 2>/dev/null
 wait "$holder" 2>/dev/null
 rm -f "$tmp/stdin"
 
-# The binary holds no source reader: neither cl-libyaml's packages nor
-# libyaml among its foreign libraries (Phase 2 plan, decision 17). The
-# executable takes no form to evaluate, so its bytes are searched. A saved
-# image holds a string as one byte or as four for each character; without its
-# NUL bytes both read as text. Each mark is one that only loaded code holds,
-# in the case it is held: the reader's package, a package of cl-libyaml and a
-# function of libyaml. A system's definition names "cl-libyaml" without any
-# of them.
-
-# reader_marks FILE: print, one a line, each of the marks of the reader that
-# the saved image FILE holds.
-reader_marks() {
-  tr -d '\000' <"$1" >"$tmp/text"
-  for name in KONBINI.LIB.OPENAPI.SOURCE LIBYAML.PARSER yaml_parser_parse; do
-    if LC_ALL=C grep -a -F -q -- "$name" "$tmp/text"; then printf '%s\n' "$name"; fi
-  done
-  rm -f "$tmp/text"
-}
-
-tr -d '\000' <"$exe_in_tree" >"$tmp/text"
-holds() { LC_ALL=C grep -a -F -q -- "$1" "$tmp/text"; }
-if holds 'KONBINI.LIB.SQLITE' && holds 'sqlite3_libversion' && holds 'libsqlite3.so'; then
-  ok 'the search of the binary finds its packages and foreign libraries'
-else bad 'the search of the binary does not find the names of konbini.lib.sqlite'; fi
-found=$(reader_marks "$exe_in_tree" | tr '\n' ' ')
-if [ -z "$found" ]; then ok 'the binary holds no source reader'
-else bad "the binary holds the source reader: $found"; fi
+search_for_reader
 
 # The search is sound both ways, shown on two scratch images. The library
 # without its reader registers konbini.lib.openapi/source in ASDF, whose

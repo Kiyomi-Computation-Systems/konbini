@@ -2484,7 +2484,8 @@ mounts are validated before any service is constructed."
 bad mount ends the start as mounts_invalid against the service that owns the
 capability, and neither the log nor the report holds the mount's text."
   (dolist (mount '("/api/v1" "/api/v1/" "/api/v1/zq/" "/Api/v1/zq" "/api/V1/zq" "/api/v1/ZQ"
-                   "/api/v2/zq" "/zq" "api/v1/zq" "/api/v1/zq?x" "/api/v1/zq#x"
+                   "/api/v2/zq" "/zq" "/health" "/health/ready" "api/v1/zq" "/api/v1/zq?x"
+                   "/api/v1/zq#x"
                    "/api/v1/zq%2Fx" "/api/v1/zq\\x" "/api/v1/{zq}" "/api/v1/zq:x" "/api/v1/zq*"
                    "/api/v1//zq" "/api/v1/./zq" "/api/v1/../zq" "/api/v1/-zq" "/api/v1/zq_x"
                    "/api/v1/zq x"))
