@@ -356,13 +356,17 @@ that also lacks its validator is taken to the body stage with one."
                       "stages 5 and 6"
                       "belong to this group by ADR 0018 and have no case yet"
                       "cannot be composed until Phase 3"
-                      "request-only authorization has no case"
-                      "there is no refused-principal defect"
+                      "the part that needs only the principal has no case"
                       "refuses only with unauthorized and never calls OPERATION-ALLOWS?"
                       "a status is never compared, only a problem code"
                       "judged through the adapter's :result-code, which the suite must trust"
                       "stored-state authorization inside stage 9 has no case"
-                      "an unauthenticated operation's budget has no case"
+                      "a session is asked nothing, nor has its body read early"
+                      "leave the budget as it was"
+                      "given back after the idempotency gate refused or replayed"
+                      "not each rule or clause of the declaration"
+                      "two requests at once cannot both take the last one"
+                      "adapter's :budget-units, which the suite must trust"
                       "declared length only (413)"
                       "not by a media type (415) or Accept (406)"
                       "is the service's own entry"
@@ -386,8 +390,11 @@ that also lacks its validator is taken to the body stage with one."
     (fail (make :defects "defects") 'type-error)
     (fail (make :make-context :context) 'type-error)
     (fail (make :result-code 3) 'type-error)
+    (fail (make :make-token-context :context) 'type-error)
+    (fail (make :budget-units 3) 'type-error)
     (fail (konbini.lib.http.conformance:make-request-stage-adapter) 'type-error)
-    (is equal '(:no-validator :invalid-body :missing-target :stale-validator :handler-refuses)
+    (is equal '(:no-validator :invalid-body :missing-target :stale-validator :handler-refuses
+                :refused-by-rule :unparsable-body :budget-spent :unkeyed-body)
         konbini.lib.http.conformance:+request-defects+)))
 
 (define-test conformance-the-mutating-operations-are-the-cases-subject

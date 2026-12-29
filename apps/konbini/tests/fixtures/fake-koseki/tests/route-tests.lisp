@@ -15,12 +15,18 @@
     (is equal '((:get "/status" "accounts.getStatus" (:authentication :none))
                 (:get "/session" "accounts.getSession"
                  (:authentication :required :principal :session))
-                (:get "/audit" "accounts.getAudit" (:authentication :required)))
+                (:get "/audit" "accounts.getAudit" (:authentication :required))
+                (:put "/subjects/{subject_id}/state" "accounts.replaceState"
+                 (:authentication :required :validator :required :body :json
+                  :token-refused-when (((:member-equals "state" "active"))
+                                       ((:own-subject "subject_id")))))
+                (:post "/sessions" "accounts.createSession"
+                 (:authentication :none :body :json :budget :after-parse)))
         (mapcar (lambda (operation)
                   (list (getf operation :method) (getf operation :template)
                         (getf operation :operation-id) (getf operation :request)))
                 operations))
-    (is equal '(:public (:authentication) (:permission :admin))
+    (is equal '(:public (:authentication) (:permission :admin) (:authentication) :public)
         (mapcar (lambda (operation) (getf operation :policy)) operations))
     (dolist (operation operations)
       (is eq :normal (getf operation :kind)))
@@ -53,6 +59,52 @@
   (with-client (client :signed-in? nil)
     (is equal '(:refused "unauthorized")
         (subseq (multiple-value-list (request! client :get "/session")) 0 2))))
+
+(defun answer-of (values)
+  "The status, or the code of the refusal, of VALUES, a list of what REQUEST!
+answers."
+  (if (eq :refused (first values)) (second values) (first values)))
+
+(define-test the-state-is-refused-to-a-token-by-what-it-asks
+  (with-client (client)
+    (flet ((put-state (kind subject body &rest headers)
+             (setf (client-kind client) kind)
+             (answer-of (multiple-value-list
+                         (request! client :put (format nil "/subjects/~A/state" subject)
+                                   :body body :headers headers))))
+           (other () "00000000-0000-7000-8000-0000000000aa"))
+      (let ((tag '("if-match" . "\"t\""))
+            (active "{\"state\":\"active\"}")
+            (disabled "{\"state\":\"disabled\"}"))
+        (is equal "forbidden" (put-state :api-token (other) active))
+        (is equal "forbidden" (put-state :api-token (other) active tag))
+        (is equal "forbidden" (put-state :api-token +fixture-subject-id+ disabled tag))
+        (is equal "precondition_required" (put-state :api-token (other) disabled))
+        (is equal 200 (put-state :api-token (other) disabled tag))
+        (is equal "validation_error" (put-state :api-token (other) "{\"state\":\"x\"}" tag))
+        (is equal 200 (put-state :session +fixture-subject-id+ active tag))))))
+
+(define-test the-sign-in-is-held-to-its-budget
+  (with-client (client :signed-in? nil)
+    (flet ((sign-in (body)
+             (answer-of (multiple-value-list (request! client :post "/sessions" :body body)))))
+      (let ((good "{\"login_name\":\"ada\",\"password\":\"open sesame\"}")
+            (wrong "{\"login_name\":\"ada\",\"password\":\"no\"}"))
+        ;; what counts nothing: a success, a body without a key, one that is
+        ;; invalid otherwise
+        (dotimes (index 4)
+          (is equal 200 (sign-in good))
+          (is equal "malformed_request" (sign-in "{\"password\":\"no\"}"))
+          (is equal "validation_error" (sign-in "{\"login_name\":\"ada\"}")))
+        (dotimes (index 3)
+          (is equal "unauthorized" (sign-in wrong)))
+        ;; spent: before the validation, and for the right password too
+        (is equal "rate_limited" (sign-in wrong))
+        (is equal "rate_limited" (sign-in good))
+        (is equal "rate_limited" (sign-in "{\"login_name\":\"ada\"}"))
+        ;; another login name has its own
+        (is equal "unauthorized"
+            (sign-in "{\"login_name\":\"bob\",\"password\":\"no\"}"))))))
 
 (define-test the-document-asks-nothing-of-a-request
   (is equal '() (declared-parameters :get "/status"))

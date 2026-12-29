@@ -509,7 +509,8 @@ operation, and no mount's text."
   "The OPERATION-STAGES of ROUTE, an operation of CAPABILITY of the service ENTRY:
 its handler factory is called with the service's value and a fresh context, the
 property list that MAKE-SERVICE-SPEC documents. A factory that signals an ERROR,
-or answers no OPERATION-STAGES, ends the startup with \"routes_invalid\"
+answers no OPERATION-STAGES, or answers some whose budget is not what the manifest
+declares (OPERATION-STAGES-FIT?), ends the startup with \"routes_invalid\"
 against the service; the report names the operation and nothing of the
 condition."
   (let* ((name (service-runtime-name entry))
@@ -531,6 +532,11 @@ condition."
                       (format nil
                               "operation ~A: the handler factory answered no operation stages"
                               (operation-id operation))))
+    (unless (operation-stages-fit? operation stages)
+      (%refuse-start! application tag "routes_invalid" name
+                      (format nil
+                              "operation ~A: its stages and its manifest differ about a budget"
+                              (operation-id operation))))
     stages))
 
 (defun %bind-route-handlers! (application tag)
@@ -539,8 +545,8 @@ operation of the composed route table once, service by service in construction
 order, capability by capability and operation by operation in the order of
 the table, and keep the table with, for each of its routes, the stages the
 factory answered and the name of the service that owns it. A factory that
-signals an ERROR, or answers no OPERATION-STAGES, ends the startup with
-\"routes_invalid\" against its service."
+signals an ERROR, or answers no OPERATION-STAGES that fit the operation, ends the
+startup with \"routes_invalid\" against its service."
   (let* ((composition (application-runtime-composition application))
          (table (composition-table composition))
          (routes (route-table-routes table))

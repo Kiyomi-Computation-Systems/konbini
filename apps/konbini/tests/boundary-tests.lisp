@@ -17,9 +17,12 @@ bound: the handlers run on the listener's request threads.")
   "What the handler of /tick calls.")
 
 (defun bd-operation (id method template &key (kind :normal) (authentication :none) body query
-                                          policy principal validator validate handler (capability "bd"))
+                                          policy principal validator validate handler (capability "bd")
+                                          facts stages)
   "The data of one operation of BD. Its policy is POLICY, or the plainest one
-that AUTHENTICATION allows."
+that AUTHENTICATION allows. FACTS is a property list added to its :REQUEST.
+STAGES, a list, is given to MAKE-OPERATION-STAGES in place of VALIDATE and
+HANDLER."
   (list :method method :template template
         :operation-id (concatenate 'string capability "." id)
         :kind kind :policy (or policy (if (eq :none authentication) :public '(:authentication)))
@@ -28,16 +31,18 @@ that AUTHENTICATION allows."
                          (and body (list :body body))
                          (and query (list :query query))
                          (and principal (list :principal principal))
-                         (and validator (list :validator validator)))
+                         (and validator (list :validator validator))
+                         facts)
         :handler-factory
         (lambda (service context)
           (declare (ignore service context))
-          (konbini.lib.http:make-operation-stages
-           :validate validate
-           :handler (lambda (context request input)
-                      (declare (ignore context input))
-                      (sb-ext:atomic-push request (symbol-value '*bd-requests*))
-                      (funcall handler request))))))
+          (apply #'konbini.lib.http:make-operation-stages
+                 (or stages
+                     (list :validate validate
+                           :handler (lambda (context request input)
+                                      (declare (ignore context input))
+                                      (sb-ext:atomic-push request (symbol-value '*bd-requests*))
+                                      (funcall handler request))))))))
 
 (defun bd-text (body)
   "A handler answering 200 with the text BODY."
@@ -316,8 +321,9 @@ empty and missing values are distinct."
     (is eql 200 (bd-get port "/api/v1/bd/items/7?q=1" "X-Forwarded-For: 203.0.113.9"
                         "If-Match: \"a\""))
     (let ((request (first *bd-requests*)))
-      (is equal '(:method :path :path-parameters :query :headers :request-id :peer-address
-                  :cancelled?)
+      ;; and not the address the application decided: that is for the
+      ;; authenticator and a budget alone
+      (is equal '(:method :path :path-parameters :query :headers :request-id :cancelled?)
           (serapeum:plist-keys request))
       (is eq :get (getf request :method))
       (is equal "/api/v1/bd/items/7" (getf request :path))
@@ -327,7 +333,6 @@ empty and missing values are distinct."
       (is equal '(("host" . "h") ("if-match" . "\"a\""))
           (getf request :headers))
       (true (konbini.lib.uuidv7:uuidv7? (getf request :request-id)))
-      (is equal "127.0.0.1" (getf request :peer-address))
       (false (funcall (getf request :cancelled?))))))
 
 ;;; Shown first: what Hunchentoot and Clack do

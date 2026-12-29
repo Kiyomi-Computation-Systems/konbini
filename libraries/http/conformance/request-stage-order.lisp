@@ -13,7 +13,8 @@
 ;;;; own, which it can make refuse.
 
 (define-symbol-macro +request-defects+
-    '(:no-validator :invalid-body :missing-target :stale-validator :handler-refuses))
+    '(:no-validator :invalid-body :missing-target :stale-validator :handler-refuses
+      :refused-by-rule :unparsable-body :budget-spent :unkeyed-body))
 
 (defconstant +max-body-bytes+ 65536
   "The body limit the suite gives every request.")
@@ -22,7 +23,7 @@
 
 (defstruct (request-stage-adapter (:constructor %make-request-stage-adapter
                                       (%manifest %run %build-request %defects %make-context
-                                       %result-code))
+                                       %result-code %make-token-context %budget-units))
                                   (:copier nil)
                                   (:predicate request-stage-adapter?))
   "What a service supplies to run REQUEST-STAGE-ORDER. Immutable."
@@ -31,16 +32,19 @@
   (%build-request nil :read-only t)
   (%defects nil :read-only t)
   (%make-context nil :read-only t)
-  (%result-code nil :read-only t))
+  (%result-code nil :read-only t)
+  (%make-token-context nil :read-only t)
+  (%budget-units nil :read-only t))
 
 (defmethod print-object ((adapter request-stage-adapter) stream)
   (print-unreadable-object (adapter stream)
     (write-string "REQUEST-STAGE-ADAPTER" stream)))
 
 (defun make-request-stage-adapter (&key manifest run build-request defects make-context
-                                     result-code)
+                                     result-code make-token-context budget-units)
   "The adapter of a service for REQUEST-STAGE-ORDER. Every argument is
-required.
+required but the last two, which an operation with rules for a token, and one
+with a budget, need: the builders case reports one that is missing.
 
   MANIFEST       the service's ROUTE-MANIFEST (as READ-ROUTE-MANIFEST
                  answers).
@@ -56,15 +60,28 @@ required.
                  valid except for DEFECTS, a list, possibly empty, of
                  members of +REQUEST-DEFECTS+. READ-CHUNK is NIL for an
                  operation with no body. The body of :INVALID-BODY is
-                 well formed and breaks the operation's rules.
+                 well formed and breaks the operation's rules. For an
+                 operation that declares :TOKEN-REFUSED-WHEN,
+                 :REFUSED-BY-RULE is a request that a rule refuses to the
+                 subject of MAKE-TOKEN-CONTEXT and that a session may make;
+                 without it no rule refuses that subject. For one that
+                 declares a :BUDGET, :BUDGET-SPENT is a request whose key has
+                 no unit left, and the body of :UNKEYED-BODY is an object
+                 without the member the budget is keyed by. The body of
+                 :UNPARSABLE-BODY is not JSON.
   DEFECTS        a function (OPERATION-ID) answering the defects its
                  builder can make for that operation.
   MAKE-CONTEXT   a function of no argument answering a request context for
-                 the subject the requests are built for. The suite cannot
-                 make one: it may not use the identity library.
+                 the subject the requests are built for, whose principal is
+                 a session. The suite cannot make one: it may not use the
+                 identity library.
   RESULT-CODE    a function (RESULT) answering the problem code, a string,
                  that the service's HTTP facet gives for RESULT, the
                  handler's result, or NIL for a success.
+  MAKE-TOKEN-CONTEXT  as MAKE-CONTEXT, and the principal is an API token.
+  BUDGET-UNITS   a function (OPERATION-ID) answering the units that the
+                 operation's budget now holds reserved, over all keys, an
+                 integer.
 
 Signals a TYPE-ERROR for an argument that is missing or of the wrong type."
   (check-type manifest route-manifest)
@@ -73,7 +90,10 @@ Signals a TYPE-ERROR for an argument that is missing or of the wrong type."
   (check-type defects function)
   (check-type make-context function)
   (check-type result-code function)
-  (%make-request-stage-adapter manifest run build-request defects make-context result-code))
+  (check-type make-token-context (or null function))
+  (check-type budget-units (or null function))
+  (%make-request-stage-adapter manifest run build-request defects make-context result-code
+                               make-token-context budget-units))
 
 ;;; The stages and what a request needs to reach them
 
@@ -205,9 +225,9 @@ that names the type of what came back and never the value."
   "The name of the class of VALUE: all a finding says of a value."
   (class-name (class-of value)))
 
-(defun %application-stages (adapter refusing)
+(defun %application-stages (refusing make-context)
   "The APPLICATION-STAGES of the suite: each function passes unless its stage
-is in REFUSING. The authentication passes the adapter's context."
+is in REFUSING. The authentication passes the context MAKE-CONTEXT makes."
   (flet ((answer (stage)
            (if (member stage refusing :test #'eq)
                (values :refuse (make-refusal (%refusal-code stage)))
@@ -219,7 +239,7 @@ is in REFUSING. The authentication passes the adapter's context."
                      (declare (ignore route head connection))
                      (if (member :authentication refusing :test #'eq)
                          (answer :authentication)
-                         (values :pass (funcall (request-stage-adapter-%make-context adapter)))))
+                         (values :pass (funcall make-context))))
      :rate-limit (lambda (context)
                    (declare (ignore context))
                    (answer :rate-limit)))))
@@ -249,15 +269,17 @@ two values."
     (t (%make-observation :unrecognised nil nil reads
                           (format nil "an answer of type ~A" (%type-name kind))))))
 
-(defun %execute (adapter operation-id stages)
+(defun %execute (adapter operation-id stages
+                 &key defects (make-context (request-stage-adapter-%make-context adapter)))
   "Send one request to OPERATION-ID through the adapter's :RUN that only the
 refusals of STAGES, a list of stages, would refuse: the defect of each stage
 that has one, the suite's own function refusing for each application stage, and
 a declared length over the limit for framing. No stage is the valid request.
-Answers an OBSERVATION."
+DEFECTS are defects of the request besides, and MAKE-CONTEXT makes the context
+that the authentication passes. Answers an OBSERVATION."
   (multiple-value-bind (request head read-chunk)
       (funcall (request-stage-adapter-%build-request adapter) operation-id
-               (remove nil (mapcar #'%stage-defect stages)))
+               (append defects (remove nil (mapcar #'%stage-defect stages))))
     (let* ((reads (list 0))
            (counting (and read-chunk
                           (lambda ()
@@ -265,7 +287,7 @@ Answers an OBSERVATION."
                             (funcall read-chunk)))))
       (multiple-value-bind (kind value)
           (funcall (request-stage-adapter-%run adapter) operation-id
-                   (%application-stages adapter (remove-if-not #'%application-stage? stages))
+                   (%application-stages (remove-if-not #'%application-stage? stages) make-context)
                    (if (member :framing stages :test #'eq) (%oversize-head head) head)
                    request counting +max-body-bytes+)
         (%observe adapter kind value (car reads))))))
@@ -335,6 +357,20 @@ nothing is a failure."
   (unless (%mutating-operations adapter)
     (list "the manifest has no mutating operation, so the run checks nothing")))
 
+(defun %budgeted? (operation)
+  (not (eq :none (operation-budget operation))))
+
+(defun %keyed-by-body? (operation)
+  "True when the budget of OPERATION can be keyed by the body alone: it has no
+subject to be keyed by, and its budget comes right after the parse."
+  (and (%budgeted? operation) (eq :none (operation-authentication operation))))
+
+(defun %reads-for-token? (operation)
+  "True when a rule of OPERATION for a token looks at the body whatever the path
+names."
+  (some (lambda (rule) (notany (lambda (clause) (eq :own-subject (first clause))) rule))
+        (operation-token-rules operation)))
+
 (defun %builder-needs (operation)
   "The defects an operation's declaration calls for from its builder."
   (append (when (eq :required (operation-validator operation))
@@ -342,11 +378,30 @@ nothing is a failure."
           (unless (eq :none (operation-body operation))
             '(:invalid-body))
           (when (template-parameter-names (operation-template operation))
-            '(:missing-target))))
+            '(:missing-target))
+          (when (operation-token-rules operation)
+            '(:refused-by-rule))
+          (when (or (%reads-for-token? operation) (%budgeted? operation))
+            '(:unparsable-body))
+          (when (%budgeted? operation)
+            '(:budget-spent))
+          (when (%keyed-by-body? operation)
+            '(:unkeyed-body))))
+
+(defun %adapter-needs (adapter operation)
+  "The names of the optional functions of ADAPTER that OPERATION's declaration
+calls for and that it lacks."
+  (append (when (and (operation-token-rules operation)
+                     (null (request-stage-adapter-%make-token-context adapter)))
+            '(:make-token-context))
+          (when (and (%budgeted? operation)
+                     (null (request-stage-adapter-%budget-units adapter)))
+            '(:budget-units))))
 
 (defun %builders-case (adapter)
   "A finding for each defect that an operation's declaration calls for and its
-builder lacks, and for each operation that declares an idempotency key."
+builder lacks, for each function that it calls for and the adapter lacks, and
+for each operation that declares an idempotency key."
   (check-type adapter request-stage-adapter)
   (mapcan (lambda (operation)
             (let ((have (%operation-defects adapter operation)))
@@ -357,6 +412,11 @@ builder lacks, and for each operation that declares an idempotency key."
                                  (operation-id operation) defect))
                        (remove-if (lambda (defect) (member defect have :test #'eq))
                                   (%builder-needs operation)))
+               (mapcar (lambda (name)
+                         (format nil "~A: the adapter has no ~(~S~), which its declaration ~
+                                      calls for"
+                                 (operation-id operation) name))
+                       (%adapter-needs adapter operation))
                (when (eq :accepted (operation-idempotency-key operation))
                  (list (format nil "~A: it declares an idempotency key, and the idempotency ~
                                     gate has no case in this group until Phase 3"
@@ -434,6 +494,106 @@ stages were meant to refuse it, decides."
                   (mapcan (lambda (pair) (%pair-probes adapter (car pair) (cdr pair)))
                           (%all-pairs)))))
 
+;;; The rules for a token, and the budget
+;;;
+;;; Neither is a stage of its own: a rule belongs to stage 1 and a budget to stage
+;;; 5. Their requests are written out here, in place of pairs.
+
+(defun %expect (adapter operation label expected stages &rest keys)
+  "A list of the finding, if there is one, of a request sent as %EXECUTE sends it
+for STAGES and KEYS that must come back as EXPECTED, a list (KIND STAGE CODE), and,
+when a fourth element is there, with the body read that many times."
+  (destructuring-bind (kind stage code &optional reads) expected
+    (let ((observation (apply #'%execute adapter (operation-id operation) stages keys)))
+      (cond ((not (%matches? observation kind stage code))
+             (list (format nil "~A: ~A: expected ~A, came back ~A" (operation-id operation) label
+                           (%describe kind stage code) (%describe-observation observation))))
+            ((and reads (/= reads (observation-reads observation)))
+             (list (format nil "~A: ~A: the body was read ~D time~:P" (operation-id operation)
+                           label (observation-reads observation))))
+            (t '())))))
+
+(defun %rule-findings (adapter operation)
+  "The findings of the rules of OPERATION for a token."
+  (let ((forbidden '(:refused :authentication "forbidden"))
+        (body? (not (eq :none (operation-body operation))))
+        (validator? (eq :required (operation-validator operation))))
+    (flet ((token (label expected stages &rest defects)
+             (%expect adapter operation label expected stages
+                      :defects defects
+                      :make-context (request-stage-adapter-%make-token-context adapter)))
+           (session (label expected stages)
+             (%expect adapter operation label expected stages :defects '(:refused-by-rule))))
+      (append
+       (token "a token that no rule refuses" '(:handled nil nil) '())
+       (token "a rule for a token alone" forbidden '() :refused-by-rule)
+       (token "framing before a rule for a token" '(:refused :framing "payload_too_large" 0)
+              '(:framing) :refused-by-rule)
+       (token "authentication before a rule for a token"
+              '(:refused :authentication "unauthorized" 0) '(:authentication) :refused-by-rule)
+       (token "a rule for a token before rate-limit" forbidden '(:rate-limit) :refused-by-rule)
+       (when validator?
+         (token "a rule for a token before validator" forbidden '(:validator) :refused-by-rule))
+       (when body?
+         (token "a rule for a token before body" forbidden '(:body) :refused-by-rule))
+       (when (%reads-for-token? operation)
+         (token "a body that a rule needs and that cannot be parsed, before rate-limit"
+                '(:refused :authentication "malformed_request") '(:rate-limit) :unparsable-body))
+       (session "a session that asks what a token may not" '(:handled nil nil) '())
+       (when validator?
+         (session "validator for a session that asks what a token may not"
+                  '(:refused :validator "precondition_required" 0) '(:validator)))))))
+
+(defun %token-rules-case (adapter)
+  "The findings of each operation with rules for a token."
+  (check-type adapter request-stage-adapter)
+  (mapcan (lambda (operation)
+            (when (and (operation-token-rules operation)
+                       (request-stage-adapter-%make-token-context adapter))
+              (%rule-findings adapter operation)))
+          (%mutating-operations adapter)))
+
+(defun %budget-findings (adapter operation)
+  "The findings of the budget of OPERATION: its place, and what it counts."
+  (let ((spent '(:refused :body "rate_limited"))
+        (malformed '(:refused :body "malformed_request"))
+        (invalid (list :refused :body (%refusal-code :body)))
+        (units (request-stage-adapter-%budget-units adapter))
+        (have (%operation-defects adapter operation)))
+    (labels ((sent (label expected stages &rest defects)
+               (%expect adapter operation label expected stages :defects defects))
+             (uncounted (label expected stages &rest defects)
+               (let* ((before (funcall units (operation-id operation)))
+                      (findings (apply #'sent label expected stages defects))
+                      (after (funcall units (operation-id operation))))
+                 (if (eql before after)
+                     findings
+                     (append findings
+                             (list (format nil "~A: ~A: the budget counted it"
+                                           (operation-id operation) label)))))))
+      (append
+       (sent "a spent budget alone" spent '() :budget-spent)
+       (when (eq :required (operation-validator operation))
+         (sent "validator before a spent budget" '(:refused :validator "precondition_required" 0)
+               '(:validator) :budget-spent))
+       (if (eq :after-parse (operation-budget operation))
+           (sent "a spent budget before the validation" spent '(:body) :budget-spent)
+           (sent "the validation before a spent budget" invalid '(:body) :budget-spent))
+       (when (member :handler-refuses have :test #'eq)
+         (sent "a spent budget before handler" spent '(:handler) :budget-spent))
+       (uncounted "a body that cannot be parsed" malformed '() :unparsable-body)
+       (when (%keyed-by-body? operation)
+         (uncounted "a body without the budget's key" malformed '() :unkeyed-body))
+       (uncounted "a body that is not valid" invalid '(:body))))))
+
+(defun %budget-case (adapter)
+  "The findings of each operation with a budget."
+  (check-type adapter request-stage-adapter)
+  (mapcan (lambda (operation)
+            (when (and (%budgeted? operation) (request-stage-adapter-%budget-units adapter))
+              (%budget-findings adapter operation)))
+          (%mutating-operations adapter)))
+
 ;;; The group
 
 (defparameter *request-stage-order-documentation*
@@ -452,6 +612,16 @@ stage's refusal alone must also come back from that stage, so a defect that
 has no effect is a finding. And no body may be read for a request that a
 stage before the body refused.
 
+Two checks that are no stage of their own have a case each. For an operation
+with :TOKEN-REFUSED-WHEN, a request that a rule refuses to an API token is
+forbidden after framing and authentication and before the rate limit, the
+validator and the body; a body that a rule needs and that cannot be parsed is
+malformed there; and a session is asked nothing, nor has its body read early.
+For an operation with a :BUDGET, a spent budget refuses where the declaration
+places it, before or after the validation, after the validator and before the
+handler; and a body that cannot be parsed, one without the budget's key and one
+that is not valid leave the budget as it was.
+
 What this group cannot prove (ADR 0018, \"Request stages\" and the Groups
 table):
 - the order of the application's real functions for stage A, stage B,
@@ -466,18 +636,26 @@ table):
 - the pairs with no case, because no request fails both stages: stages 1 and 2
   for a request by API token to an operation with no request-only
   authorization, and stages 7 and 10 for a fenced create with no lookup;
-- request-only authorization has no case: the library decides whether a
-  principal may call an operation (KONBINI.LIB.HTTP:OPERATION-ALLOWS?, held by
-  that library's tests), but stage 1, which calls it, is the application's
-  function. The suite replaces that function with one that refuses only with
-  unauthorized and never calls OPERATION-ALLOWS?, so there is no
-  refused-principal defect here. That a refused principal is forbidden before
-  the later stages is held by the application's own tests;
+- of request-only authorization, the part that needs only the principal has no
+  case: the library decides whether a principal may call an operation
+  (KONBINI.LIB.HTTP:OPERATION-ALLOWS?, held by that library's tests), but stage
+  1, which calls it, is the application's function. The suite replaces that
+  function with one that refuses only with unauthorized and never calls
+  OPERATION-ALLOWS?. That a refused principal is forbidden before the later
+  stages is held by the application's own tests;
+- it tries one rule for a token, the one its builder breaks, and not each rule
+  or clause of the declaration, nor that the declaration is the one ADR 0014
+  asks for: the service's own tests hold those;
+- that a budget is given back after the idempotency gate refused or replayed: no
+  request here goes through the gate, and the library's own tests hold it;
+- how many units a budget has, what it is keyed by, when a unit is given back
+  after the handler was called, and that two requests at once cannot both take
+  the last one: the service's own tests hold those. What a budget holds is read
+  through the adapter's :budget-units, which the suite must trust;
 - a status is never compared, only a problem code, and the refusals inside
   the transaction are judged through the adapter's :result-code, which the
   suite must trust;
 - stored-state authorization inside stage 9 has no case;
-- an unauthenticated operation's budget has no case;
 - framing is tested by the declared length only (413), not by a media type
   (415) or Accept (406);
 - the adapter's :run is the service's own entry: the application's real
@@ -506,7 +684,9 @@ an adapter made by MAKE-REQUEST-STAGE-ADAPTER."
                 (cons (format nil "~(~A~) before ~(~A~)" earlier later)
                       (lambda (adapter) (%pair-case adapter earlier later)))))
             (%all-pairs))
-    (list (cons "no body read before the body stage" #'%no-body-read-case)))))
+    (list (cons "the rules for a token" #'%token-rules-case)
+          (cons "the budget" #'%budget-case)
+          (cons "no body read before the body stage" #'%no-body-read-case)))))
 
 (defun conformance-groups ()
   "The groups of this suite: a fresh list, which the conformance lint reads

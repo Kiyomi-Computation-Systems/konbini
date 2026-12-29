@@ -262,11 +262,11 @@ held answer: STATUS of OPERATION. The octets of its body."
 
 (defun ct-gate-refusals! (recorder port operations request-of)
   "The 503 of every one of OPERATIONS, (METHOD TARGET OPERATION-ID), from a full
-admission gate. REQUEST-OF is a function of a method that answers the headers
-and body of a good request of it."
+admission gate. REQUEST-OF is a function of a method and an operation identifier
+that answers the headers and body of a good request of it."
   (mapc (lambda (entry)
           (destructuring-bind (method target id) entry
-            (multiple-value-bind (headers body) (funcall request-of method)
+            (multiple-value-bind (headers body) (funcall request-of method id)
               (multiple-value-bind (status operation findings response-headers octets)
                   (ct-send! recorder port method target :headers headers :body body)
                 (is eql 503 status "~A" target)
@@ -290,6 +290,6 @@ and body of a good request of it."
   "The 403 of every one of OPERATIONS over plain HTTP."
   (mapc (lambda (entry)
           (destructuring-bind (method target id) entry
-            (multiple-value-bind (headers body) (funcall request-of method)
+            (multiple-value-bind (headers body) (funcall request-of method id)
               (ct-check! recorder port method target 403 id :headers headers :body body))))
         operations))

@@ -109,8 +109,10 @@ In order:
     stages are transport (%TRANSPORT-STAGE, ADR 0014), authentication
     (%AUTHENTICATION-STAGE: the application's authenticator, then the
     operation's principal and policy; an operation that declares authentication
-    :NONE never reaches it) and the rate limit (%RATE-LIMIT-STAGE, ADR 0003).
-    The handler is called as (HANDLER CONTEXT REQUEST INPUT). What the stages
+    :NONE never reaches it; the library then holds an API token to the
+    operation's rules for one, which may read the body) and the rate limit (%RATE-LIMIT-STAGE, ADR 0003).
+    The handler is called as (HANDLER CONTEXT REQUEST INPUT), with the ticket of
+    its budget besides when the operation declares one. What the stages
     answer:
 
     - :HANDLED: a handler that answers a refusal is answered as :REFUSED is,
@@ -368,25 +370,28 @@ limits\")."
   (konbini.lib.config:config-value (application-runtime-configuration application)
                                    "application.request.max-body-bytes"))
 
-(defun %credential-header? (header)
-  "True when HEADER, a (NAME . VALUE) of a request, carries a credential, the
-CSRF token that goes with a session, or what a proxy says of the client, which
-no service is given."
+(defun %withheld-header? (header)
+  "True when HEADER, a (NAME . VALUE) of a request, is one no service is given: a
+credential, the CSRF token that goes with a session, a header in which a proxy
+says who the client is (forwarded and x-forwarded-*, of which the application reads
+x-forwarded-for and x-forwarded-proto), or x-real-ip. The proxy's are withheld so that a service takes the application's
+answer. That is a convention that prevents mistakes and not a boundary: another
+header that a proxy adds on its own reaches the handler, by decision."
   (let ((name (car header)))
-    (or (member name '("authorization" "proxy-authorization" "cookie" "x-csrf-token" "forwarded")
+    (or (member name '("authorization" "proxy-authorization" "cookie" "x-csrf-token" "forwarded"
+                       "x-real-ip")
                 :test #'string=)
         (alexandria:starts-with-subseq "x-forwarded-" name))))
 
 (defun %make-request (application arrived path-parameters)
   "Two values: the request value that a service's functions are given, and the
-same with every header, which only the application's own stage functions,
-transport and authentication, are given. The request value is made here and
+same with every header and :PEER-ADDRESS, which only the application's own stage
+functions, transport and authentication, are given. The request value is made here and
 nowhere else. It is plain data, a fresh property list that a provider reads
 with GETF and ASSOC and that needs no symbol of the application:
 
   (:method KEYWORD :path STRING :path-parameters ALIST :query ALIST
-   :headers ALIST :request-id STRING :peer-address STRING
-   :cancelled? FUNCTION)
+   :headers ALIST :request-id STRING :cancelled? FUNCTION)
 
 - :METHOD: the request's method, :HEAD included.
 - :PATH: the path, percent-decoded once.
@@ -396,15 +401,22 @@ with GETF and ASSOC and that needs no symbol of the application:
 - :HEADERS: (NAME . VALUE) strings, the name in lowercase, as the server gave
   them: it joins with a comma the lines of most names it knows, and leaves the
   lines of another name apart. A service's functions are not given
-  authorization, proxy-authorization, cookie, x-csrf-token, forwarded or any
-  name that begins x-forwarded-.
+  authorization, proxy-authorization, cookie, x-csrf-token, forwarded, x-real-ip
+  or any name that begins x-forwarded- (%WITHHELD-HEADER?).
 - :REQUEST-ID: the request identifier.
-- :PEER-ADDRESS: the address of the connection's other end, never a forwarded
-  one. It is the client's own when no trusted proxy is configured. The client
-  address that the transport stage decided is given to the authenticator alone
-  (%AUTHENTICATION-STAGE).
 - :CANCELLED?: a function of no arguments, true once the application has asked
-  request work to stop (after APP-11; see STOP-APPLICATION!)."
+  request work to stop (after APP-11; see STOP-APPLICATION!).
+
+The application puts no address in it (the owner's decision, MD-LIF-98), and
+withholds the forwarding headers, those it reads to decide one among them, and
+x-real-ip; another header that a
+proxy adds on its own is among :HEADERS. The client address that the transport
+stage decided is given to the authenticator
+(%AUTHENTICATION-STAGE) and to the budget admission of an operation that declares
+a :BUDGET (KONBINI.LIB.HTTP:MAKE-OPERATION-STAGES), and to no handler. The
+address of the connection's other end is that same address when no trusted proxy
+is configured, so a service is not given it either: in the second value alone it
+is :PEER-ADDRESS, never a forwarded one."
   (destructuring-bind (&key method path query headers request-id peer-address
                        &allow-other-keys)
       arrived
@@ -415,11 +427,10 @@ with GETF and ASSOC and that needs no symbol of the application:
                    :query query
                    :headers headers
                    :request-id request-id
-                   :peer-address peer-address
                    :cancelled? (lambda ()
                                  (application-runtime-requests-cancelled? application)))))
-      (values (request-value (remove-if #'%credential-header? headers))
-              (request-value headers)))))
+      (values (request-value (remove-if #'%withheld-header? headers))
+              (list* :peer-address peer-address (request-value headers))))))
 
 (defun %transfer-coding-taken? (headers)
   "True when HEADERS name no transfer coding, or \"chunked\" and no other, in
@@ -433,7 +444,8 @@ any case, with white space around it. The one coding the application reads."
 header (see %MAKE-REQUEST): the refusal
 of TRANSPORT-DECISION, or a pass whose value is the client address it found, a
 string in canonical form, or NIL when there is none. The request stages hand
-that value to %AUTHENTICATION-STAGE. The scheme is not kept: no later stage of
+that value to %AUTHENTICATION-STAGE and to an operation's budget admission. The
+scheme is not kept: no later stage of
 today reads it."
   (let ((headers (getf request :headers)))
     (multiple-value-bind (decision answer)
@@ -453,7 +465,9 @@ ROUTE: the application's authenticator, which is given REQUEST with
 :CLIENT-ADDRESS, the CLIENT-ADDRESS of %TRANSPORT-STAGE, besides; and, for the
 context it passes, the kind of principal and the policy the operation of ROUTE
 declares. A context they do not allow is refused \"forbidden\" (ADR 0014,
-\"Where the check runs\": before the validator, the body and every lookup)."
+\"Where the check runs\": before the validator, the body and every lookup). The
+rules of the operation's :TOKEN-REFUSED-WHEN, which look at the path and the body,
+are evaluated after it by RUN-REQUEST-STAGES."
   (multiple-value-bind (outcome value)
       (funcall (application-runtime-authenticator application)
                route head (list* :client-address client-address request))

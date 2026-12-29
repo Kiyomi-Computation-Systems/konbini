@@ -59,6 +59,20 @@
       (is equal '(:not-started) (health-reasons (service-health service)))
       (fail (account-count service) 'fake-koseki-not-started))))
 
+(define-test an-attempt-is-counted-until-its-window-ends-or-it-is-refunded
+  (with-temporary-directory (directory)
+    (let ((service (service-at (concatenate 'string directory "app.db"))))
+      (dotimes (index 3)
+        (is eq nil (reserve-attempt! service '("ada" "192.0.2.4") (* 1000 index))))
+      (is = 57 (reserve-attempt! service '("ada" "192.0.2.4") 3000))
+      (is = 1 (reserve-attempt! service '("ada" "192.0.2.4") 59999))
+      ;; another address has its own count
+      (is eq nil (reserve-attempt! service '("ada" "192.0.2.5") 3000))
+      (refund-attempt! service '("ada" "192.0.2.4"))
+      (is eq nil (reserve-attempt! service '("ada" "192.0.2.4") 3000))
+      (is = 57 (reserve-attempt! service '("ada" "192.0.2.4") 3000))
+      (is eq nil (reserve-attempt! service '("ada" "192.0.2.4") 60000)))))
+
 (define-test the-count-is-read-from-the-database
   (with-temporary-directory (directory)
     (let ((path (migrated-database directory)))

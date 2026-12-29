@@ -48,7 +48,8 @@ is made with the internal constructor of the operation."
                          (operation-contract read) (operation-handler-factory read)
                          (operation-authentication read) (operation-validator read)
                          (operation-body read) :accepted (operation-query read)
-                         (operation-principal read))
+                         (operation-principal read) (operation-token-rules read)
+                         (operation-budget read))
                         read)))
     (konbini.lib.http::%make-route method (concatenate 'string "/api/v1/archives" template)
                                    :archives operation)))
@@ -109,7 +110,8 @@ functions of :ADMISSION, :TRANSPORT, :AUTHENTICATION, :FENCE-ENTRY,
 :BODY a body that is not JSON, or for an operation with no body a VALIDATE
 that refuses. OVERRIDES is an alist (NAME . FUNCTION): the recorded function
 NAME (:ADMIT :TRANSPORT :AUTHENTICATE :RATE-LIMIT :FENCE-ENTRY :VALIDATE
-:GATE :HANDLER) then answers what FUNCTION returns for its arguments. RAW is
+:GATE :HANDLER, and :BUDGET-ADMISSION and :BUDGET-RELEASE, which are given for an
+operation that declares a budget; the admission passes :TICKET) then answers what FUNCTION returns for its arguments. RAW is
 a list of keyword arguments that go first to RUN-REQUEST-STAGES. REQUEST-VALUE
 is the object given as the request. Answers a
 STAGES-RESULT: its outcome is :TYPE-ERROR or :VIOLATED (with the stage as
@@ -123,7 +125,8 @@ its value) when RUN-REQUEST-STAGES signals those."
                                 :if-match (if (member :validator refuse-at) nil "\"v1\""))))
          (answer (if (and (member :routing refuse-at) (eq answer :found)) :not-found answer))
          (route (stages-route :method method :kind kind :request request))
-         (body? (not (eq :none (operation-body (route-operation route))))))
+         (body? (not (eq :none (operation-body (route-operation route)))))
+         (budget? (not (eq :none (operation-budget (route-operation route))))))
     (labels ((refuse? (stage) (and (member stage refuse-at) t))
              (stage-function (name pass-value refuse?)
                (lambda (&rest arguments)
@@ -141,6 +144,9 @@ its value) when RUN-REQUEST-STAGES signals those."
                               :rate-limit (stage-function :rate-limit nil (refuse? :rate-limit)))
                              application))
             (operation (make-operation-stages
+                        :budget-admission (and budget?
+                                               (stage-function :budget-admission :ticket nil))
+                        :budget-release (and budget? (stage-function :budget-release nil nil))
                         :fence-entry (and fence?
                                           (stage-function :fence-entry nil (refuse? :fence-entry)))
                         :validate (and validate?
@@ -398,6 +404,19 @@ a cell whose first item counts the calls."
       (dolist (bad '(:x "f" 5))
         (is eq :type-error
             (stages-signal (lambda () (make-operation-stages key bad :handler function))))))
+    ;; the two functions of a budget come together
+    (true (operation-stages? (make-operation-stages :budget-admission function
+                                                    :budget-release function
+                                                    :handler function)))
+    (dolist (bad (list nil :x "f" 5))
+      (is eq :type-error
+          (stages-signal (lambda ()
+                           (make-operation-stages :budget-admission function :budget-release bad
+                                                  :handler function))))
+      (is eq :type-error
+          (stages-signal (lambda ()
+                           (make-operation-stages :budget-admission bad :budget-release function
+                                                  :handler function)))))
     (false (operation-stages? nil))))
 
 ;;; The body

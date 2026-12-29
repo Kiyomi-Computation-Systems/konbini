@@ -6,4 +6,5 @@ has no worker. It is a test fixture and is never released.")
   (:export
    #:fake-koseki #:make-fake-koseki
    #:fake-koseki-declarations #:fake-koseki-registry
-   #:fake-koseki-not-started #:account-count))
+   #:fake-koseki-not-started #:account-count
+   #:reserve-attempt! #:refund-attempt!))

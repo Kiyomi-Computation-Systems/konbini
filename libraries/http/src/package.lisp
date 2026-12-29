@@ -18,11 +18,11 @@ Phase 2 plan): a provider writes plain data and needs no symbol of this
 package to do it.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.identity
-                #:allows? #:context-principal-kind #:form-policy #:policy? #:policy-form)
+                #:allows? #:context-principal-kind #:context-subject-id #:form-policy #:policy? #:policy-form)
   (:import-from #:konbini.lib.json
                 #:snake-case-name? #:json-value? #:json-object-from-alist
                 #:json-array-from-list #:parse-json #:json-malformed
-                #:json-object #:json-object? #:json-array? #:write-json)
+                #:json-object #:json-object? #:json-object-get #:json-array? #:write-json)
   (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
   (:export
    ;; conditions
@@ -53,6 +53,7 @@ package to do it.")
    #:operation-handler-factory
    #:operation-authentication #:operation-validator #:operation-body
    #:operation-idempotency-key #:operation-query #:operation-principal
+   #:operation-token-rules #:operation-budget
    #:operation-allows?
    ;; table
    #:route-table #:route-table? #:compose-route-table #:route-table-routes
@@ -88,6 +89,7 @@ package to do it.")
    #:refusal-stage #:refusal-problem
    #:application-stages #:application-stages? #:make-application-stages
    #:operation-stages #:operation-stages? #:make-operation-stages
+   #:operation-stages-fit?
    #:read-body-within
    #:run-request-stages
    ;; cursors

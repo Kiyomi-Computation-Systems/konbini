@@ -6,32 +6,33 @@
 
 (alexandria:define-constant +added-responses+
     '(("400" "MalformedRequestResponse" :always)
-      ("401" "UnauthorizedResponse" :authenticated)
+      ("401" "UnauthorizedResponse" :authenticated-or-budgeted)
       ("403" "ForbiddenResponse" :always)
       ("406" "NotAcceptableResponse" :json-kind)
       ("413" "PayloadTooLargeResponse" :always)
       ("415" "UnsupportedMediaTypeResponse" :body)
       ("422" "ValidationErrorResponse" :always)
       ("428" "PreconditionRequiredResponse" :validator)
-      ("429" "RateLimitedResponse" :authenticated)
+      ("429" "RateLimitedResponse" :authenticated-or-budgeted)
       ("500" "InternalErrorResponse" :always)
       ("503" "ServiceUnavailableResponse" :always))
   :test #'equal
   :documentation "The responses the request path can answer before a handler
 runs, which COMPOSE adds to an operation and a fragment may not write (the
-owner's decision 20, 2026-12-27): lists (STATUS COMPONENT WHEN). COMPONENT is
+owner's decision 20, 2026-12-27, amended by decision 13 of Phase 3): lists (STATUS COMPONENT WHEN). COMPONENT is
 the key of a response component of the base. WHEN is the fact of the
 operation's manifest that calls for it:
 
   :ALWAYS         every operation of a fragment.
-  :AUTHENTICATED  OPERATION-AUTHENTICATION is :REQUIRED.
+  :AUTHENTICATED-OR-BUDGETED  OPERATION-AUTHENTICATION is :REQUIRED, or
+                  OPERATION-BUDGET is not :NONE: a sign-in answers both.
   :JSON-KIND      OPERATION-KIND is :NORMAL or :ADMINISTRATION.
   :BODY           OPERATION-BODY is not :NONE.
   :VALIDATOR      OPERATION-VALIDATOR is :REQUIRED.
 
 A status in this list belongs to the composer for every operation of a
 fragment, called for or not: an anonymous operation may not write a 401 of
-its own. The base's 403 and 422 components describe every code of that
+its own, with a budget or without. The base's 403 and 422 components describe every code of that
 status, since a service answers them too (insecure_transport and forbidden;
 validation_error and invalid_cursor).")
 
@@ -365,7 +366,9 @@ it, the base's entries and then each fragment's."
   "True when OPERATION, of a route manifest, has the FACT of +ADDED-RESPONSES+."
   (ecase fact
     (:always t)
-    (:authenticated (eq :required (operation-authentication operation)))
+    (:authenticated-or-budgeted
+     (or (eq :required (operation-authentication operation))
+         (not (eq :none (operation-budget operation)))))
     (:json-kind (and (member (operation-kind operation) '(:normal :administration)) t))
     (:body (not (eq :none (operation-body operation))))
     (:validator (eq :required (operation-validator operation)))))

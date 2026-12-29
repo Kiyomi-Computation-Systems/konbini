@@ -88,7 +88,7 @@ read now, so that no compiled copy of it can be stale."
 ;;; The requests
 
 (defstruct (client (:constructor %make-client (service context table)))
-  service context table (signed-in? t))
+  service context table (signed-in? t) (kind :session))
 
 (defun make-test-client (service &key (wall-clock (constantly 1789309531482))
                                       (key (make-array 32 :element-type '(unsigned-byte 8)
@@ -138,11 +138,12 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
                               (client-service client) (client-context client)))
              (application (konbini.lib.http:make-application-stages
                            :admit (lambda () (values :pass nil))
-                           :transport (lambda () (values :pass nil))
+                           :transport (lambda () (values :pass "192.0.2.4"))
                            :authenticate (lambda (route head connection)
                                            (declare (ignore route head connection))
                                            (if (client-signed-in? client)
-                                               (values :pass t)
+                                               (values :pass (fixture-request-context
+                                                              :principal-kind (client-kind client)))
                                                (values :refuse (konbini.lib.http:make-refusal
                                                                 "unauthorized"))))
                            :rate-limit (lambda (context)
@@ -179,7 +180,8 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
   (cdr (assoc code '(("conflict" . 409) ("not_found" . 404) ("not_acceptable" . 406)
                      ("precondition_failed" . 412) ("precondition_required" . 428)
                      ("validation_error" . 422) ("invalid_cursor" . 422)
-                     ("unauthorized" . 401) ("malformed_request" . 400))
+                     ("unauthorized" . 401) ("malformed_request" . 400)
+                     ("forbidden" . 403) ("rate_limited" . 429))
               :test #'string=)))
 
 (defun answered (method path response)
