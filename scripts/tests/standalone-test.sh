@@ -87,7 +87,8 @@ run() {
   exec $prefix env -i PATH="$dir/path" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" HOME="$dir/home" \
     XDG_CACHE_HOME="$dir/home/cache" XDG_CONFIG_DIRS="$dir/xdg" $databases \
     KONBINI_APPLICATION_LISTENER_PORT="$port" \
-    KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true "$exe" "$@"
+    KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true \
+    KONBINI_APPLICATION_PUBLIC_ORIGIN="$KONBINI_APPLICATION_PUBLIC_ORIGIN" "$exe" "$@"
 }
 # command ARGUMENT...: one command to its end, within 30 seconds; status 124
 # says it waited, as it does on one of the pipes.

@@ -56,6 +56,8 @@ ready_wait=60
 health_wait=90
 stop_wait=30
 dbvar=KONBINI_SPINE_STORE_DATABASE_PATH=/app/data/spine-store.db
+# Every configuration names its public origin (ADR 0014): given to every run.
+originvar=KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example
 
 ok()    { pass=$((pass + 1)); printf 'ok   %s\n' "$1"; }
 bad()   { fail=$((fail + 1)); printf 'FAIL %s\n' "$1" >&2
@@ -83,7 +85,7 @@ volumes="$volume"
 run_to() {
   label=$1; shift
   new_name "$label"
-  docker run --name "$cname" "$@" </dev/null >"$tmp/$label.out" 2>"$tmp/$label.err"
+  docker run --name "$cname" -e "$originvar" "$@" </dev/null >"$tmp/$label.out" 2>"$tmp/$label.err"
   status=$?
   ctx=$cname
 }
@@ -92,7 +94,7 @@ run_to() {
 start() {
   label=$1; shift
   new_name "$label"
-  docker run -d --name "$cname" "$@" >"$tmp/$label.id" 2>"$tmp/$label.err" </dev/null
+  docker run -d --name "$cname" -e "$originvar" "$@" >"$tmp/$label.id" 2>"$tmp/$label.err" </dev/null
   ctx=$cname
 }
 

@@ -157,7 +157,7 @@ not bound: the handlers run on any thread.")
 the collection holding five items, two of them of one creation time."
   `(let* ((profile (col-profile))
           (,application (make-application
-                         profile (assemble-profile-configuration
+                         profile (st-assemble-profile-configuration
                                   profile
                                   :reader (lambda ()
                                             (mapcar (lambda (pair)
@@ -355,7 +355,7 @@ of the draw."
 (defun col-application (random-octets)
   (let ((profile (col-profile)))
     (make-application
-     profile (assemble-profile-configuration
+     profile (st-assemble-profile-configuration
               profile
               :reader (lambda ()
                         (mapcar (lambda (pair)
@@ -397,3 +397,62 @@ of the draw."
       (is equal '(("application" . "random_source_unavailable"))
           (final-report-failures (application-final-report application)))
       (stop-application! application))))
+
+;;; The cursor key as a secret reference (WP4, decision 10)
+
+(alexandria:define-constant +col-key-one+
+  "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  :test #'string=)
+;; It differs from the first in the last digit only.
+(alexandria:define-constant +col-key-two+
+  "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1e"
+  :test #'string=)
+
+(defun col-keyed-configuration (profile secret)
+  "The configuration of PROFILE with the cursor key read from the variable
+COL_CURSOR_KEY, holding SECRET."
+  (let ((entries (list (format nil "COL_CURSOR_KEY=~A" secret)
+                       "KONBINI_APPLICATION_CURSOR_KEY_REF=env:COL_CURSOR_KEY"
+                       "KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example"
+                       "KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true")))
+    (assemble-profile-configuration
+     profile
+     :reader (make-environment-reader (lambda () entries))
+     :resolver (make-secret-resolver (lambda () entries)))))
+
+(defun col-call-with-keyed (secret function)
+  "Call FUNCTION with a fresh start of COL whose cursor key is SECRET."
+  (let* ((profile (col-profile))
+         (application (make-application
+                       profile (col-keyed-configuration profile secret)
+                       :listen-function (dp-null-listen-function)
+                       :wall-clock (lambda () *col-clock*)
+                       :authenticator #'st-authenticate)))
+    (setf *col-items* (list (cons 10 "a") (cons 20 "b") (cons 30 "c"))
+          *col-clock* 1800000000000)
+    (unwind-protect (progn (is eq :running (start-application! application))
+                           (funcall function application))
+      (stop-application! application))))
+
+(defun col-first-cursor (secret)
+  (col-call-with-keyed secret (lambda (application)
+                                (nth-value 1 (col-page application
+                                                       "/api/v1/col/items?limit=2")))))
+
+(defun col-answer-to (secret cursor)
+  "What a fresh start under SECRET answers to CURSOR: (STATUS BODY)."
+  (col-call-with-keyed secret
+                       (lambda (application)
+                         (col-request application :get
+                                      (format nil "/api/v1/col/items?limit=2&cursor=~A" cursor)))))
+
+(define-test collection-a-cursor-outlives-a-start-that-has-the-same-key
+  (let* ((cursor (col-first-cursor +col-key-one+))
+         (response (col-answer-to +col-key-one+ cursor)))
+    (is = 200 (first response) "~A" (third response))
+    (true (search "\"c\"" (third response)))))
+
+(define-test collection-a-start-with-another-key-refuses-the-cursor
+  (let* ((cursor (col-first-cursor +col-key-one+))
+         (response (col-answer-to +col-key-two+ cursor)))
+    (is equal '(422 "invalid_cursor") (col-refusal response))))

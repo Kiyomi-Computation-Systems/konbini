@@ -223,7 +223,7 @@ defaults to.")
 writing its log to OUTPUT and reading BOX; its result is the exit status."
   (dp-safe-thread (lambda ()
                     (serve! (dp-profile)
-                            :environment (lambda () entries)
+                            :environment (lambda () (st-entries entries))
                             :output output
                             :signal-box box
                             :install-signal-handlers? nil
@@ -258,7 +258,7 @@ writing its log to OUTPUT and reading BOX; its result is the exit status."
 application, when it reports application_running: after APP-04 and before
 START-APPLICATION! reads the state it returns."
   (let* ((profile (dp-profile))
-         (configuration (assemble-profile-configuration profile :reader (lambda () '())))
+         (configuration (st-assemble-profile-configuration profile :reader (lambda () '())))
          (cell (list nil))
          (application
            (make-application profile configuration
@@ -349,9 +349,10 @@ by the rows of a failure in :RUNNING."
   (let* ((output (make-string-output-stream))
          (status (serve! (dp-profile)
                          :environment (lambda ()
-                                        (list "KONBINI_NO_SUCH_KEY=sekret-value"
-                                              "KONBINI_APPLICATION_LISTENER_PORT=notanumber"
-                                              "HOME=/somewhere"))
+                                        (st-entries
+                                         (list "KONBINI_NO_SUCH_KEY=sekret-value"
+                                               "KONBINI_APPLICATION_LISTENER_PORT=notanumber"
+                                               "HOME=/somewhere")))
                          :output output
                          :install-signal-handlers? nil
                             :heap-bytes +sv-heap-bytes+
@@ -382,6 +383,27 @@ by the rows of a failure in :RUNNING."
     (false (search "/somewhere" text))
     (false (sv-line-with lines "application_stopped"))))
 
+(define-test serve-logs-the-limit-of-a-secret-over-it
+  (let* ((output (make-string-output-stream))
+         (secret (make-string 4097 :initial-element #\q))
+         (status (serve! (dp-profile)
+                         :environment
+                         (lambda ()
+                           (st-entries
+                            (list "KONBINI_APPLICATION_CURSOR_KEY_REF=env:SV_BIG"
+                                  (format nil "SV_BIG=~A" secret))))
+                         :output output
+                         :install-signal-handlers? nil
+                         :heap-bytes +sv-heap-bytes+
+                         :listen-function (dp-null-listen-function)))
+         (text (get-output-stream-string output))
+         (line (sv-line-with (sv-lines text) "configuration_problem")))
+    (is eql 1 status)
+    (true (search "\"class\":\"secret-too-large\"" line))
+    (true (search "\"names\":\"application.cursor-key-ref\"" line))
+    (true (search "\"limit\":4096" line))
+    (false (search "qqqq" text))))
+
 (define-test serve-honours-the-configured-log-level
   ;; At error, a clean run logs nothing: every event of it is info.
   (let* ((output (make-string-output-stream))
@@ -394,7 +416,7 @@ by the rows of a failure in :RUNNING."
 (define-test serve-a-failed-start-logs-the-failure-at-error-and-returns-1
   (let* ((output (make-string-output-stream))
          (status (serve! (dp-profile)
-                         :environment (lambda () '())
+                         :environment (lambda () (st-entries '()))
                          :output output
                          :install-signal-handlers? nil
                             :heap-bytes +sv-heap-bytes+
@@ -420,7 +442,7 @@ by the rows of a failure in :RUNNING."
     ;; The relay needs a look before the start reaches APP-04: the listen
     ;; function waits for the request, as a slow bind would.
     (let ((status (serve! (dp-profile)
-                          :environment (lambda () '())
+                          :environment (lambda () (st-entries '()))
                           :output output :signal-box box
                           :install-signal-handlers? nil
                             :heap-bytes +sv-heap-bytes+
@@ -450,7 +472,7 @@ arguments, when given. Return its exit status (or :TIMEOUT) and its lines."
                     ;; KEYS first: the first of two equal keywords wins.
                     (apply #'serve! (dp-profile)
                            (append keys
-                                   (list :environment (lambda () entries)
+                                   (list :environment (lambda () (st-entries entries))
                                          :output output
                                          :signal-box signal-box
                                          :install-signal-handlers? nil

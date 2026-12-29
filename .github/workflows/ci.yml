@@ -2,13 +2,13 @@
 # both supported architectures, each on a native runner. No job uses
 # emulation.
 #
-# SBCL and SQLite are the pinned releases, built from checksummed source and
-# cached (ADR 0015, ADR 0005): Ubuntu packages neither. libargon2 and
-# libyaml are Ubuntu's; `make doctor` checks only that they load.
+# SBCL, SQLite and libargon2 are the pinned releases, built from checksummed
+# source and cached (ADR 0015, ADR 0005): Ubuntu packages none of them.
+# libyaml is Ubuntu's; `make doctor` checks only that it loads.
 #
 # The image's toolchain is two images of its own, each named after a hash of
 # what it is made from (scripts/docker-image.sh): the pinned Debian with the
-# pinned SBCL and SQLite, and on top of it ocicl and the libraries of
+# pinned SBCL, SQLite and libargon2, and on top of it ocicl and the libraries of
 # ocicl.csv. CI is not free here: the job keeps both in the cache as tar
 # files and loads them, so SBCL is built in Docker only when a pin or its
 # stage changes, and the libraries only when ocicl.csv or theirs does.
@@ -121,8 +121,10 @@ jobs:
     env:
       SBCL_PREFIX: ${{ github.workspace }}/.ci/sbcl
       SQLITE_PREFIX: ${{ github.workspace }}/.ci/sqlite
-      # cl-sqlite asks for libsqlite3.so.0; this is where it is found.
-      LD_LIBRARY_PATH: ${{ github.workspace }}/.ci/sqlite/lib
+      ARGON2_PREFIX: ${{ github.workspace }}/.ci/argon2
+      # cl-sqlite asks for libsqlite3.so.0, and `make doctor` for
+      # libargon2.so.1; this is where they are found.
+      LD_LIBRARY_PATH: ${{ github.workspace }}/.ci/sqlite/lib:${{ github.workspace }}/.ci/argon2/lib
       # Where `make ocicl` installs ocicl and its runtime, as
       # scripts/guix-env-enter sets them in the development container.
       OCICL_PREFIX: ${{ github.workspace }}/.guix-env/
@@ -156,9 +158,20 @@ jobs:
       - name: Build the pinned SQLite unless restored
         run: sh ci/install-sqlite.sh "$SQLITE_PREFIX"
 
+      - name: Restore the pinned libargon2
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/argon2
+          key: argon2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/install-argon2.sh', 'ci/checksums.sha256', 'Makefile') }}
+          restore-keys: |
+            argon2-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the pinned libargon2 unless restored
+        run: sh ci/install-argon2.sh "$ARGON2_PREFIX"
+
       # libyaml is for the OpenAPI source reader (ADR 0008).
-      - name: Install libargon2 and libyaml
-        run: sudo apt-get install -y -qq --no-install-recommends libargon2-1 libyaml-0-2
+      - name: Install libyaml
+        run: sudo apt-get install -y -qq --no-install-recommends libyaml-0-2
 
       - name: Put SBCL and ocicl on PATH
         run: |
@@ -209,7 +222,7 @@ jobs:
           echo "libraries=$(sh scripts/docker-image.sh toolchain-tag)" >> "$GITHUB_OUTPUT"
 
       # Two saved images, so a change to ocicl.csv does not rebuild SBCL.
-      - name: Restore the base toolchain image (Debian, SBCL, SQLite)
+      - name: Restore the base toolchain image (Debian, SBCL, SQLite, libargon2)
         id: base
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

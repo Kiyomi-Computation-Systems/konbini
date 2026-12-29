@@ -1,7 +1,7 @@
 # The Konbini image (ADR 0015, "Image rules"). Four stages:
 #
-#   toolchain-base  the pinned Debian, its packages, SBCL and SQLite. It
-#                   changes only when one of those pins does.
+#   toolchain-base  the pinned Debian, its packages, SBCL, SQLite and
+#                   libargon2. It changes only when one of those pins does.
 #   toolchain       the base plus ocicl and the libraries of ocicl.csv. It
 #                   changes when a library does, and then SBCL is not rebuilt.
 #                   CI saves both as images (scripts/docker-image.sh keys them).
@@ -16,8 +16,8 @@
 # Build it through scripts/docker-image.sh, which passes the pins from the
 # Makefile, the toolchain images' tags, REVISION, VERSION and CREATED. A plain
 # `docker build --build-arg SBCL_VERSION=... --build-arg SQLITE_VERSION=...
-# --build-arg SQLITE_YEAR=... .` also works end to end: the stage names are
-# the defaults of TOOLCHAIN_BASE and TOOLCHAIN.
+# --build-arg SQLITE_YEAR=... --build-arg ARGON2_VERSION=... .` also works end
+# to end: the stage names are the defaults of TOOLCHAIN_BASE and TOOLCHAIN.
 ARG TOOLCHAIN_BASE=toolchain-base
 ARG TOOLCHAIN=toolchain
 
@@ -26,22 +26,23 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 ARG SBCL_VERSION
 ARG SQLITE_VERSION
 ARG SQLITE_YEAR
+ARG ARGON2_VERSION
 
 RUN set -eu; \
-    for name in SBCL_VERSION SQLITE_VERSION SQLITE_YEAR; do \
+    for name in SBCL_VERSION SQLITE_VERSION SQLITE_YEAR ARGON2_VERSION; do \
       eval "value=\${$name}"; \
       [ -n "$value" ] || { echo "toolchain: build argument $name is empty (use scripts/docker-image.sh)" >&2; exit 1; }; \
     done
 
 ENV SBCL_VERSION=${SBCL_VERSION} \
     SQLITE_VERSION=${SQLITE_VERSION} \
-    SQLITE_YEAR=${SQLITE_YEAR}
+    SQLITE_YEAR=${SQLITE_YEAR} \
+    ARGON2_VERSION=${ARGON2_VERSION}
 
-# What `make ocicl`, `make deps` and `make doctor` need besides the two
-# install scripts' own packages: git for the ocicl clone, libargon2 for the
-# doctor's check.
+# What `make ocicl` and `make deps` need besides the install scripts' own
+# packages: git for the ocicl clone.
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends git make ca-certificates libargon2-1 \
+ && apt-get install -y -qq --no-install-recommends git make ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 COPY ci/install-sbcl.sh ci/checksums.sha256 /tmp/sbcl-ci/ci/
@@ -49,6 +50,9 @@ RUN sh /tmp/sbcl-ci/ci/install-sbcl.sh /opt/sbcl && rm -rf /tmp/sbcl-ci
 
 COPY ci/install-sqlite.sh ci/checksums.sha256 /tmp/sqlite-ci/ci/
 RUN sh /tmp/sqlite-ci/ci/install-sqlite.sh /opt/sqlite && rm -rf /tmp/sqlite-ci
+
+COPY ci/install-argon2.sh ci/checksums.sha256 /tmp/argon2-ci/ci/
+RUN sh /tmp/argon2-ci/ci/install-argon2.sh /opt/argon2 && rm -rf /tmp/argon2-ci
 
 FROM ${TOOLCHAIN_BASE} AS toolchain
 
@@ -65,7 +69,7 @@ ENV OCICL_PREFIX=/src/.guix-env/ \
     XDG_CONFIG_HOME=/src/.guix-env/config \
     XDG_CACHE_HOME=/src/.guix-env/cache \
     PATH=/opt/sbcl/bin:/src/.guix-env/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    LD_LIBRARY_PATH=/opt/sqlite/lib \
+    LD_LIBRARY_PATH=/opt/sqlite/lib:/opt/argon2/lib \
     LANG=C.UTF-8
 
 WORKDIR /src
@@ -81,6 +85,8 @@ ARG REVISION=unknown
 
 COPY Makefile ocicl.csv konbini.product.asd /src/
 COPY scripts/ /src/scripts/
+# `make doctor` holds the loaded libargon2 to this file's line.
+COPY ci/checksums.sha256 /src/ci/checksums.sha256
 COPY apps/ /src/apps/
 COPY libraries/ /src/libraries/
 RUN make doctor

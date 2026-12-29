@@ -202,7 +202,7 @@ that binds nothing."
          (variables (mapcar (lambda (pair)
                               (cons (konbini.lib.config:environment-name (car pair)) (cdr pair)))
                             (st-allowing-insecure pairs)))
-         (configuration (assemble-profile-configuration profile
+         (configuration (st-assemble-profile-configuration profile
                                                         :reader (lambda () variables)))
          (application (apply #'make-application profile configuration
                              :listen-function (or listen-function (dp-null-listen-function))
@@ -394,7 +394,7 @@ return their threads."
                                                            (push (copy-list request) seen)
                                                            (list 200 '() "")))))))))))
          (application (make-application
-                       profile (assemble-profile-configuration
+                       profile (st-assemble-profile-configuration
                                 profile
                                 :reader (lambda ()
                                           '(("KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE"

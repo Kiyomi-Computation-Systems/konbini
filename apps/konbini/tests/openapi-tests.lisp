@@ -153,7 +153,7 @@ listener, as three values."
                    :id :oa
                    :services (list (fk-spec world "alpha" :capabilities (list capability)))))
          (application (apply #'make-application profile
-                             (assemble-profile-configuration
+                             (st-assemble-profile-configuration
                               profile
                               :reader (lambda () (append (fk-database-pairs profile)
                                                          (st-allowing-insecure pairs))))

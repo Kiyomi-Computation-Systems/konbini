@@ -13,10 +13,10 @@
 # image name. Two saved images keep a library change from rebuilding SBCL:
 #
 #   konbini-toolchain-base:KEY  the Dockerfile's toolchain-base stage (Debian,
-#     its packages, SBCL, SQLite). KEY is the first 16 hex digits of the
-#     SHA-256 of: that stage's text, ci/install-sbcl.sh, ci/install-sqlite.sh,
-#     ci/checksums.sha256, and the Makefile's SBCL_VERSION, SQLITE_VERSION and
-#     SQLITE_YEAR.
+#     its packages, SBCL, SQLite, libargon2). KEY is the first 16 hex digits of
+#     the SHA-256 of: that stage's text, ci/install-sbcl.sh,
+#     ci/install-sqlite.sh, ci/install-argon2.sh, ci/checksums.sha256, and the
+#     Makefile's SBCL_VERSION, SQLITE_VERSION, SQLITE_YEAR and ARGON2_VERSION.
 #   konbini-toolchain:KEY       the toolchain stage (ocicl and the libraries).
 #     KEY is the same hash of: the base KEY, that stage's text, ocicl.csv,
 #     scripts/sbcl-sealed.sh, the Makefile's OCICL_TAG, OCICL_COMMIT,
@@ -78,8 +78,9 @@ toolchain_base_key() {
     stage toolchain-base
     file_text ci/install-sbcl.sh
     file_text ci/install-sqlite.sh
+    file_text ci/install-argon2.sh
     file_text ci/checksums.sha256
-    for name in SBCL_VERSION SQLITE_VERSION SQLITE_YEAR; do
+    for name in SBCL_VERSION SQLITE_VERSION SQLITE_YEAR ARGON2_VERSION; do
       printf '%s=%s\n' "$name" "$(pin "$name")"
     done
   } | digest
@@ -117,6 +118,7 @@ ensure_toolchain_base() {
       --build-arg "SBCL_VERSION=$(pin SBCL_VERSION)" \
       --build-arg "SQLITE_VERSION=$(pin SQLITE_VERSION)" \
       --build-arg "SQLITE_YEAR=$(pin SQLITE_YEAR)" \
+      --build-arg "ARGON2_VERSION=$(pin ARGON2_VERSION)" \
       --tag "$tag" "$root" >&2
   fi
   printf '%s\n' "$tag"
@@ -133,6 +135,7 @@ ensure_toolchain() {
       --build-arg "SBCL_VERSION=$(pin SBCL_VERSION)" \
       --build-arg "SQLITE_VERSION=$(pin SQLITE_VERSION)" \
       --build-arg "SQLITE_YEAR=$(pin SQLITE_YEAR)" \
+      --build-arg "ARGON2_VERSION=$(pin ARGON2_VERSION)" \
       --tag "$tag" "$root" >&2
   fi
   printf '%s\n' "$tag"

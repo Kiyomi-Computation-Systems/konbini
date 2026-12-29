@@ -26,7 +26,7 @@ temporary directory, and remove it afterwards."
 (defun spine-configuration (path &rest pairs)
   "The configuration of the spine profile with the store's database at PATH
 and PAIRS, (KEY . TEXT), set besides."
-  (assemble-profile-configuration
+  (st-assemble-profile-configuration
    (konbini.app.spine:make-spine-profile)
    :reader (let ((variables (mapcar (lambda (pair)
                                       (cons (konbini.lib.config:environment-name (car pair))
@@ -212,7 +212,7 @@ and PAIRS, (KEY . TEXT), set besides."
             (application
               (make-application
                profile
-               (assemble-profile-configuration
+               (st-assemble-profile-configuration
                 profile
                 :reader (lambda ()
                           (list (cons "KONBINI_SPINE_STORE_DATABASE_PATH" path))))

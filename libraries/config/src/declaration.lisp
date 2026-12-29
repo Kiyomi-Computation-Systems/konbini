@@ -12,7 +12,10 @@ PARSE-CONFIG-VALUE takes it; an extra VALIDATOR of the parsed value, or NIL;
 its DEFAULT and whether it has one (DEFAULT?); a DEFAULT-FUNCTION that
 computes the default from other keys, or NIL; its SENSITIVITY, one of
 :PUBLIC, :SENSITIVE and :SECRET; and APPLICABLE?, a function of the
-configuration's context that says whether the key applies."
+configuration's context that says whether the key applies. For a secret
+reference, MAX-OCTETS is the greatest size of the secret and SECRET-VALIDATOR a
+function of the secret, or NIL; both are NIL for any other type. An OPTIONAL?
+key has no default and no value when its variable is unset."
   (key "" :read-only t :type string)
   (owner "" :read-only t :type string)
   (type nil :read-only t)
@@ -21,7 +24,10 @@ configuration's context that says whether the key applies."
   (default? nil :read-only t :type boolean)
   (default-function nil :read-only t :type (or null function))
   (sensitivity :public :read-only t :type (member :public :sensitive :secret))
-  (applicable? nil :read-only t :type function))
+  (applicable? nil :read-only t :type function)
+  (max-octets nil :read-only t :type (or null (integer 1)))
+  (secret-validator nil :read-only t :type (or null function))
+  (optional? nil :read-only t :type boolean))
 
 (defmethod print-object ((declaration key-declaration) stream)
   "Print the key and nothing else: a default may be sensitive."
@@ -91,7 +97,8 @@ for the textual types. TYPE must satisfy VALID-TYPE?."
      (and (stringp value) (find value choices :test #'string=) t))))
 
 (defun make-declaration (key &key owner type validator (default nil default?)
-                               default-function (sensitivity :public sensitivity?) applicable?)
+                               default-function (sensitivity :public sensitivity?) applicable?
+                               (max-octets nil max-octets?) secret-validator optional?)
   "A KEY-DECLARATION of KEY.
 
 KEY is one or more segments joined by dots; a segment is a lowercase letter
@@ -107,7 +114,15 @@ PARSE-CONFIG-VALUE would return it for TYPE (so :TRUE or :FALSE for a
 boolean), and must satisfy the type's range and VALIDATOR. DEFAULT-FUNCTION
 is a function of one argument, a lookup function of a key that returns the
 value of another key or NIL when that key has none; it returns the default.
-A declaration with neither is required when it applies.
+A declaration with neither is required when it applies, unless OPTIONAL? is
+true: then an unset key has no value, CONFIG-VALUE gives NIL, and no rule
+that names it is judged. OPTIONAL? goes with no default.
+
+MAX-OCTETS, a positive integer of octets, is for a secret reference only and
+defaults to 4096: a secret that is longer is refused (:SECRET-TOO-LARGE).
+SECRET-VALIDATOR, for a secret reference only, is a function of the resolved
+secret; a false result is an :INVALID-SECRET problem. It never signals, keeps
+or prints the secret.
 
 A declaration of type :SECRET-REFERENCE has sensitivity :SECRET, which is
 then also the default sensitivity, and has no default (ADR 0009: no literal
@@ -134,6 +149,13 @@ break any of this: :MISSING-APPLICABLE when APPLICABLE? is not given, and
           ((not (functionp applicable?)) (refuse :invalid-applicable)))
     (unless (member sensitivity '(:public :sensitive :secret)) (refuse :invalid-sensitivity))
     (when (and default? default-function) (refuse :default-and-default-function))
+    (when (and optional? (or default? default-function)) (refuse :optional-with-default))
+    (unless (eq type :secret-reference)
+      (when max-octets? (refuse :max-octets-on-non-reference))
+      (when secret-validator (refuse :secret-validator-on-non-reference)))
+    (when (and max-octets? (not (typep max-octets '(integer 1)))) (refuse :invalid-max-octets))
+    (unless (or (null secret-validator) (functionp secret-validator))
+      (refuse :invalid-secret-validator))
     (let* ((reference? (eq type :secret-reference))
            (effective-sensitivity (if reference? :secret sensitivity)))
       (when (and reference? sensitivity? (not (eq sensitivity :secret)))
@@ -151,23 +173,31 @@ break any of this: :MISSING-APPLICABLE when APPLICABLE? is not given, and
                          :default (fresh-value default) :default? (and default? t)
                          :default-function default-function
                          :sensitivity effective-sensitivity
-                         :applicable? applicable?))))
+                         :applicable? applicable?
+                         :max-octets (and reference?
+                                          (or max-octets +default-secret-max-octets+))
+                         :secret-validator secret-validator
+                         :optional? (and optional? t)))))
 
 (defun declaration-required? (declaration)
-  "True when DECLARATION has neither a default nor a default function, so a
-value must be supplied whenever it applies."
+  "True when DECLARATION has neither a default nor a default function and is
+not optional, so a value must be supplied whenever it applies."
   (check-type declaration key-declaration)
-  (not (or (declaration-default? declaration) (declaration-default-function declaration))))
+  (not (or (declaration-default? declaration)
+           (declaration-default-function declaration)
+           (declaration-optional? declaration))))
 
 (defun declaration-default-kind (declaration)
   "Two values that say what DECLARATION's default is, for documentation:
-:REQUIRED and NIL when it has none; :COMPUTED and NIL when a function
+:REQUIRED and NIL when it has none and a value must be given; :OPTIONAL and
+NIL when it has none and needs none; :COMPUTED and NIL when a function
 computes it from other keys; :LITERAL and a fresh copy of the default
 otherwise."
   (check-type declaration key-declaration)
   (cond ((declaration-default? declaration)
          (values :literal (fresh-value (declaration-default declaration))))
         ((declaration-default-function declaration) (values :computed nil))
+        ((declaration-optional? declaration) (values :optional nil))
         (t (values :required nil))))
 
 (defun declaration-environment-name (declaration)

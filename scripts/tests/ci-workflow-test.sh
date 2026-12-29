@@ -91,6 +91,27 @@ check "the decision is the output of the decide step" \
 check "make check is run" holds_line check '        run: make check'
 check "make docker-smoke is run" holds_line docker-smoke '        run: make docker-smoke'
 check "no failure is passed over" eval '! grep -q continue-on-error "$workflow"'
+# A job that runs the doctor or the tests on the runner needs the pinned
+# libargon2: built before that step, and on the library path (ADR 0015).
+runs_lisp() { job "$1" | grep -v ' name:' | grep -qE 'make (doctor|check|test)'; }
+builds_first() {
+  job "$1" | awk '/^        run: sh ci\/install-argon2\.sh "\$ARGON2_PREFIX"$/ { built = 1 }
+    !/ name:/ && /make (doctor|check|test)/ { early = !built; exit } END { exit early }'
+}
+argon2_on_path() {
+  job "$1" | grep '^      LD_LIBRARY_PATH: ' | grep -qF '${{ github.workspace }}/.ci/argon2/lib'
+}
+lisp_jobs=
+for name in $(awk '/^jobs:$/ { on = 1; next } on && /^  [a-z][a-z0-9_-]*:$/ { sub(/:$/, ""); print $1 }' "$workflow"); do
+  runs_lisp "$name" || continue
+  lisp_jobs="$lisp_jobs $name"
+  check "$name builds the pinned libargon2 before it needs it" builds_first "$name"
+  check "$name builds it into the prefix its cache keeps" \
+    holds_line "$name" '      ARGON2_PREFIX: ${{ github.workspace }}/.ci/argon2'
+  check "$name loads it from that prefix" argon2_on_path "$name"
+done
+check "the job that runs make check is among those looked at" \
+  eval 'case "$lisp_jobs " in *" check "*) true ;; *) false ;; esac'
 # The gate, whole: what it waits for, that it always runs, and which result
 # goes where.
 cat >"$tmp/gate" <<'GATE'

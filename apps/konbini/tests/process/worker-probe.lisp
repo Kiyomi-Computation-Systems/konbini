@@ -35,6 +35,9 @@
      (konbini.service.spine-store:spine-store-registry)
      (constantly "2026-01-01T00:00:00Z") "test")
     (let* ((variables (list (cons (konbini.lib.config:environment-name
+                                   "application.public-origin")
+                                  "https://konbini.example")
+                            (cons (konbini.lib.config:environment-name
                                    "spine-store.database.path")
                                   path)
                             (cons (konbini.lib.config:environment-name

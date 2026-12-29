@@ -148,7 +148,7 @@ reporting to WORLD."
                                            (cons "application.listener.max-threads" "16")
                                            (cons "application.listener.io-timeout-seconds" "3"))))))
          (application (apply #'make-application profile
-                             (assemble-profile-configuration profile
+                             (st-assemble-profile-configuration profile
                                                              :reader (lambda () variables))
                              :on-event (st-without-insecure-warning
                                         pairs (fk-recording-on-event world))
@@ -804,7 +804,7 @@ own. Nothing is constructed and nothing listens."
            (listener (make-fk-listener))
            (application (make-application
                          profile
-                         (assemble-profile-configuration
+                         (st-assemble-profile-configuration
                           profile :reader (lambda () (fk-database-pairs profile)))
                          :problems problems
                          :random-octets (fk-random world)

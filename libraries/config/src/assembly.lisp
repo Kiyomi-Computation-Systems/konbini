@@ -25,7 +25,8 @@ EFFECTIVE-CONFIG-REPORT. Its print form shows no key and no value."
 (defstruct (config-entry (:copier nil))
   "What an assembled configuration holds for one declaration: the
 DECLARATION, whether it applies (APPLICABLE?), the ORIGIN of its value
-(:ENVIRONMENT, :DEFAULT or :NONE) and the VALUE."
+(:ENVIRONMENT, :DEFAULT or :NONE, the last also for an unset optional key)
+and the VALUE."
   (declaration nil :read-only t :type key-declaration)
   (applicable? nil :read-only t :type boolean)
   (origin :none :read-only t :type (member :environment :default :none))
@@ -183,6 +184,8 @@ entry has a value, and a list of problems."
          (cond ((eq :failed default?)
                 (values (make-config-entry :declaration declaration :applicable? t)
                         nil (list (problem :malformed key))))
+               ((and (not default?) (declaration-optional? declaration))
+                (values (make-config-entry :declaration declaration :applicable? t) nil '()))
                ((not default?)
                 (values (make-config-entry :declaration declaration :applicable? t)
                         nil (list (problem :missing-required key))))
@@ -271,14 +274,35 @@ whitespace."
       (whitespace? (char secret 0))
       (whitespace? (char secret (1- (length secret))))))
 
+(defun resolve-secret (declaration reference resolver)
+  "Step 6 for one key. Two values: the secret, and NIL; or NIL and the
+CONFIG-PROBLEM of DECLARATION. RESOLVER gets REFERENCE with the declaration's
+limit."
+  (let* ((key (declaration-key declaration))
+         (limit (declaration-max-octets declaration))
+         (secret (handler-case (funcall resolver (limited-reference reference limit))
+                   (secret-over-limit () :over-limit)
+                   (error () nil)))
+         (validator (declaration-secret-validator declaration)))
+    (cond ((eq :over-limit secret)
+           (values nil (make-config-problem :class :secret-too-large :names (list key)
+                                            :limit limit)))
+          ((unresolvable-secret? secret)
+           (values nil (problem :unresolvable-secret key)))
+          ((and validator
+                (not (on-supplied-error nil (funcall validator (copy-seq secret)))))
+           (values nil (problem :invalid-secret key)))
+          (t (values secret nil)))))
+
 (defun resolve-secrets (entries resolver)
   "Step 6. Two values: a hash table from key to SECRET-HANDLE for each
-applicable secret reference ENTRIES holds, and the list of
-:UNRESOLVABLE-SECRET problems. The keys are resolved in sorted order."
+applicable secret reference ENTRIES holds, and the list of their problems. The
+keys are resolved in sorted order. An unset optional key has no reference."
   (let* ((secret-entries
            (sort (remove-if-not
                   (lambda (entry)
                     (and (config-entry-applicable? entry)
+                         (config-entry-value entry)
                          (eq :secret-reference
                              (declaration-type (config-entry-declaration entry)))))
                   (alexandria:hash-table-values entries))
@@ -289,12 +313,14 @@ applicable secret reference ENTRIES holds, and the list of
     (values
      handles
      (mappend (lambda (entry)
-                (let* ((key (declaration-key (config-entry-declaration entry)))
-                       (secret (on-supplied-error nil
-                                 (funcall resolver (config-entry-value entry)))))
-                  (cond ((unresolvable-secret? secret)
-                         (list (problem :unresolvable-secret key)))
-                        (t (setf (gethash key handles) (make-secret-handle secret))
+                (multiple-value-bind (secret problem)
+                    (resolve-secret (config-entry-declaration entry)
+                                    (config-entry-value entry)
+                                    resolver)
+                  (cond (problem (list problem))
+                        (t (setf (gethash (declaration-key (config-entry-declaration entry))
+                                          handles)
+                                 (make-secret-handle secret))
                            '()))))
               secret-entries))))
 
@@ -360,8 +386,11 @@ build profile, step 7 the construction of the services; neither is here):
 6. Only when no problem was found so far, resolve each applicable secret
    reference with RESOLVER. NIL, anything but a string, an empty string, a
    string that begins or ends with whitespace, or a resolver that signals an
-   error is :UNRESOLVABLE-SECRET. The value of the key becomes a
-   SECRET-HANDLE.
+   error is :UNRESOLVABLE-SECRET. The reference the resolver gets carries the
+   declaration's limit; a resolver that signals SECRET-OVER-LIMIT is
+   :SECRET-TOO-LARGE, and a secret the declaration's SECRET-VALIDATOR refuses
+   is :INVALID-SECRET. The value of the key becomes a SECRET-HANDLE. An
+   optional key with no variable has no value and is not resolved.
 
 When any problem was found, signal INVALID-CONFIGURATION with all of them,
 each distinct problem once, sorted by class name and then by names.
@@ -439,7 +468,8 @@ declaration has."
 (defun config-value (config key)
   "The value of KEY in CONFIG: the parsed value or the default, :TRUE or
 :FALSE for a boolean, a SECRET-HANDLE for a secret reference. A string is a
-fresh copy on each call: changing it changes nothing. Signals
+fresh copy on each call: changing it changes nothing. NIL for an optional key
+that is not set. Signals
 UNKNOWN-CONFIG-KEY for a key no declaration has and INAPPLICABLE-CONFIG-KEY
 for a key that does not apply."
   (check-type config effective-config)
@@ -464,7 +494,8 @@ INAPPLICABLE-CONFIG-KEY for a boolean key that does not apply."
 
 (defun config-slice (config owner)
   "The applicable keys of OWNER in CONFIG and their values, as a fresh list
-of (KEY . VALUE) pairs sorted by key, each string value a fresh copy: the
+of (KEY . VALUE) pairs sorted by key, each string value a fresh copy, an unset
+optional key left out: the
 slice a service constructor receives (ADR 0009, step 7)."
   (check-type config effective-config)
   (check-type owner string)
@@ -474,6 +505,7 @@ slice a service constructor receives (ADR 0009, step 7)."
           (sort (remove-if-not
                  (lambda (entry)
                    (and (config-entry-applicable? entry)
+                        (config-entry-value entry)
                         (string= owner (declaration-owner (config-entry-declaration entry)))))
                  (alexandria:hash-table-values (%effective-config-entries config)))
                 #'string< :key (lambda (entry)

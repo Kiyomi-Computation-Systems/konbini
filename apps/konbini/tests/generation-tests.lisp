@@ -62,7 +62,7 @@ RESULT, and a function that gives the recorded arguments."
 
 (defun level-configuration (&rest pairs)
   "The configuration of one service with the variables PAIRS set."
-  (assemble-profile-configuration (profile-of (spec :spine-echo))
+  (st-assemble-profile-configuration (profile-of (spec :spine-echo))
                                   :reader (lambda () pairs)))
 
 (define-test configured-log-level-is-info-by-default

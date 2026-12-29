@@ -19,11 +19,19 @@
     (:secret-reference "secret reference (env:NAME or file:/absolute/path)")
     ((list* :enumeration choices) (format nil "one of ~{~A~^, ~}" choices))))
 
+(defparameter +unset-words+
+  '(("application.cursor-key-ref" . "a random key at each start"))
+  "For an optional key, what the application does when it is unset, as (KEY .
+WORDS); a key not listed shows \"unset\".")
+
 (defun default-words (declaration)
   "The default of DECLARATION as an operator writes it in the environment."
   (multiple-value-bind (kind value) (konbini.lib.config:declaration-default-kind declaration)
     (ecase kind
       (:required "required")
+      (:optional (or (cdr (assoc (konbini.lib.config:declaration-key declaration)
+                                 +unset-words+ :test #'string=))
+                     "unset"))
       (:computed "computed")
       (:literal (ematch value
                   (:true "true")
@@ -43,7 +51,8 @@ declarations, sorted by environment variable name: a list of four strings,
    the config library has;
 4. the default, printed as an operator would write it in the environment;
    \"required\" for a required key; \"computed\" for a default that a
-   function computes; never the value of a secret.
+   function computes; for an optional key, what happens when it is unset;
+   never the value of a secret.
 
 It reads declarations only: no environment and no file."
   (check-type declarations list)

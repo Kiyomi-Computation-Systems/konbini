@@ -188,7 +188,7 @@ text that follows the head. The three values of HC-PARSE-RESPONSE."
   "A fresh application of ST over the listen function that binds nothing."
   (let ((profile (st-profile)))
     (make-application
-     profile (assemble-profile-configuration
+     profile (st-assemble-profile-configuration
               profile
               :reader (lambda ()
                         (mapcar (lambda (pair)
@@ -318,7 +318,7 @@ text that follows the head. The three values of HC-PARSE-RESPONSE."
 (define-test stages-a-fixture-authenticator-passes-with-the-requests-own-identifier
   (let* ((profile (st-profile))
          (application (make-application
-                       profile (assemble-profile-configuration
+                       profile (st-assemble-profile-configuration
                                 profile :reader (lambda ()
                                                   '(("KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE"
                                                      . "true"))))
@@ -397,7 +397,7 @@ requests a minute and the monotonic clock CLOCK, a list of one integer."
                                      (list (cons "application.rate-limit.requests-per-minute"
                                                  "60"))))))
          (application (make-application
-                       profile (assemble-profile-configuration profile
+                       profile (st-assemble-profile-configuration profile
                                                                :reader (lambda () variables))
                        :clock (lambda () (first clock))
                        :listen-function (dp-null-listen-function)

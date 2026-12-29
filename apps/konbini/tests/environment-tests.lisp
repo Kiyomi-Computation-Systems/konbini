@@ -369,3 +369,70 @@ temporary directory, and remove the directory afterwards."
 (define-test file-resolver-answers-nil-for-a-device
   ;; readable, empty, and not a regular file
   (is eq nil (funcall (make-secret-resolver (constantly '())) (file-reference "/dev/null"))))
+
+;;; The size limit of a secret (decision 11; CD-43). Helpers ENV-.
+
+(defclass env-counting-stream (sb-gray:fundamental-binary-input-stream)
+  ((size :initarg :size :reader env-stream-size)
+   (consumed :initform 0 :accessor env-stream-consumed))
+  (:documentation "A stream of SIZE octets of #\\a that counts what is read."))
+
+(defmethod stream-element-type ((stream env-counting-stream))
+  '(unsigned-byte 8))
+
+(defmethod sb-gray:stream-read-byte ((stream env-counting-stream))
+  (if (< (env-stream-consumed stream) (env-stream-size stream))
+      (progn (incf (env-stream-consumed stream)) 97)
+      :eof))
+
+(defun env-refusal (thunk)
+  "The SECRET-OVER-LIMIT that THUNK signals, or what it answers."
+  (handler-case (funcall thunk)
+    (konbini.lib.config:secret-over-limit (condition) condition)))
+
+(define-test file-resolver-refuses-a-file-one-octet-over-its-limit
+  (let ((refusal (env-refusal (lambda ()
+                                (secret-in-file (make-string 4097 :initial-element #\a))))))
+    (of-type konbini.lib.config:secret-over-limit refusal)
+    (when (typep refusal 'konbini.lib.config:secret-over-limit)
+      (is = 4096 (konbini.lib.config:secret-over-limit-limit refusal))
+      (false (search "aaaa" (princ-to-string refusal))))))
+
+(define-test file-resolver-reads-a-file-of-exactly-its-limit
+  (is = 4096 (length (secret-in-file (make-string 4096 :initial-element #\a)))))
+
+(define-test file-resolver-counts-octets-and-the-trailing-newline
+  ;; 4096 characters of two octets each is over the limit
+  (of-type konbini.lib.config:secret-over-limit
+           (env-refusal (lambda () (secret-in-file (make-string 4096 :initial-element #\ä)))))
+  (of-type konbini.lib.config:secret-over-limit
+           (env-refusal (lambda () (secret-in-file (format nil "~A~%" (make-string 4096 :initial-element #\a)))))))
+
+(define-test file-resolver-does-not-read-a-huge-file-whole
+  (let* ((stream (make-instance 'env-counting-stream :size 1000000))
+         (resolver (make-secret-resolver (constantly '())
+                                         :open-file (lambda (path function)
+                                                      (declare (ignore path))
+                                                      (funcall function stream)))))
+    (of-type konbini.lib.config:secret-over-limit
+             (env-refusal (lambda () (funcall resolver (file-reference "/nowhere/secret")))))
+    (true (<= (env-stream-consumed stream) 4097)
+          "~D octets were read" (env-stream-consumed stream))))
+
+(define-test env-resolver-refuses-a-value-over-its-limit
+  (let ((resolver (make-secret-resolver
+                   (constantly (list (format nil "T=~A" (make-string 4097 :initial-element #\a))
+                                     (format nil "U=~A" (make-string 4096 :initial-element #\a)))))))
+    (of-type konbini.lib.config:secret-over-limit
+             (env-refusal (lambda () (funcall resolver (env-reference "T")))))
+    (is = 4096 (length (funcall resolver (env-reference "U"))))))
+
+(define-test env-resolver-counts-octets-and-not-characters
+  (flet ((resolve (count)
+           (funcall (make-secret-resolver
+                     (constantly (list (format nil "T=~A"
+                                               (make-string count :initial-element #\ä)))))
+                    (env-reference "T"))))
+    (is = 2048 (length (resolve 2048)))
+    (of-type konbini.lib.config:secret-over-limit
+             (env-refusal (lambda () (resolve 2049))))))

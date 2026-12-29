@@ -31,6 +31,13 @@ ASDF_VERSION := 3.3.1
 SQLITE_VERSION := 3.53.1
 SQLITE_YEAR    := 2026
 
+# The one libargon2 release the project runs on (ADR 0015; the Phase 3 plan,
+# decision 12): the tag of P-H-C/phc-winner-argon2 that Guix's argon2 package
+# builds. channels.scm is what pins it in the container; CI and the image build
+# it with ci/install-argon2.sh; `make doctor` fails if the loaded library is
+# another version.
+ARGON2_VERSION := 20190702
+
 # The container's ocicl, pinned by tag AND commit. `make ocicl` refuses a tag
 # that has moved. Outside Guix, use your own ocicl of this version: nothing
 # else in this Makefile names .guix-env/.
@@ -109,7 +116,7 @@ check-help: ## Fail if a .PHONY target has no help text, or a target with help t
 	exit $$missing
 
 doctor: ## Verify the local tools: SBCL, ocicl, the native libraries and the restored dependencies
-	@SBCL_VERSION=$(SBCL_VERSION) ASDF_VERSION=$(ASDF_VERSION) SQLITE_VERSION=$(SQLITE_VERSION) OCICL_TAG=$(OCICL_TAG) sh scripts/doctor.sh
+	@SBCL_VERSION=$(SBCL_VERSION) ASDF_VERSION=$(ASDF_VERSION) SQLITE_VERSION=$(SQLITE_VERSION) ARGON2_VERSION=$(ARGON2_VERSION) OCICL_TAG=$(OCICL_TAG) sh scripts/doctor.sh
 
 ocicl: ## Build the pinned ocicl from source into .guix-env/bin
 	@set -eu; \
@@ -232,6 +239,7 @@ check-profile-names: ## Fail when the two allowlists of profile names differ
 check-scripts: ## Run the tests of the shell scripts that need no SBCL
 	@sh scripts/tests/guix-env-launcher.sh
 	@sh scripts/tests/doctor-test.sh
+	@sh scripts/tests/install-argon2-test.sh
 	@sh scripts/tests/checked-name-test.sh
 	@sh scripts/tests/ci-paths-test.sh
 	@sh scripts/tests/ci-gate-test.sh

@@ -36,6 +36,80 @@ to MAXIMUM with DEFAULT or DEFAULT-FUNCTION."
 below application.listener.max-threads and at least 1 (ADR 0015)."
   (max 1 (- (funcall lookup "application.listener.max-threads") 8)))
 
+(defun %origin-label? (label)
+  "True when LABEL is a label of a lowercase DNS name."
+  (and (<= 1 (length label) 63)
+       (char/= #\- (char label 0))
+       (char/= #\- (char label (1- (length label))))
+       (every (lambda (character)
+                (find character "abcdefghijklmnopqrstuvwxyz0123456789-"))
+              label)))
+
+(defun %numeric-label? (label)
+  "True when a browser reads a host that ends in LABEL as an IPv4 address: it
+is all digits or begins 0x."
+  (or (every (lambda (character) (find character "0123456789")) label)
+      (alexandria:starts-with-subseq "0x" label)))
+
+(defun %origin-host? (host)
+  "True when HOST is a lowercase DNS name of at most 253 octets whose last
+label is not numeric, or a dotted IPv4 address."
+  (let ((labels (uiop:split-string host :separator ".")))
+    (and (<= (length host) 253)
+         (every #'%origin-label? labels)
+         (or (not (%numeric-label? (car (last labels))))
+             (and (every (lambda (character) (find character "0123456789.")) host)
+                  (konbini.lib.config:parse-config-value :ip-address host)
+                  t)))))
+
+(defun %origin-port? (text)
+  "True when TEXT, what follows the host of an origin, is empty or a colon and
+a port from 1 to 65535 other than 443. A browser leaves the port of https out
+of Origin, so an origin that spells it could never equal one a browser sends."
+  (or (string= text "")
+      (and (char= #\: (char text 0))
+           (let ((port (konbini.lib.config:parse-config-value '(:integer 1 65535)
+                                                              (subseq text 1))))
+             (and port (/= port 443))))))
+
+(defun public-origin? (text)
+  "True when TEXT is one https origin in the lowercase form a browser sends in
+Origin (ADR 0014): \"https://\", a DNS name, an IPv4 address or an IPv6 address
+in brackets, and an optional port; no path, not even a slash, no query,
+fragment or user information. A host name is one a browser would not rewrite
+as an IPv4 address. An IPv6 literal must be written in its shortest lowercase
+form; only the lowercase is checked."
+  (check-type text string)
+  (and (> (length text) 8)
+       (string= "https://" text :end2 8)
+       (notany #'upper-case-p text)
+       (let ((authority (subseq text 8)))
+         (if (char= #\[ (char authority 0))
+             (let ((close (position #\] authority)))
+               (and close
+                    (let ((address (subseq authority 1 close)))
+                      (and (find #\: address)
+                           (konbini.lib.config:parse-config-value :ip-address address)
+                           t))
+                    (%origin-port? (subseq authority (1+ close)))))
+             (let ((colon (or (position #\: authority) (length authority))))
+               (and (plusp colon)
+                    (%origin-host? (subseq authority 0 colon))
+                    (%origin-port? (subseq authority colon))))))))
+
+(defun cursor-key-text? (text)
+  "True when TEXT is 64 lowercase hexadecimal digits: the 32 octets of a cursor
+key."
+  (and (= 64 (length text))
+       (every (lambda (character) (find character "0123456789abcdef")) text)))
+
+(defun cursor-key-octets (text)
+  "The 32 octets of TEXT, which satisfies CURSOR-KEY-TEXT?."
+  (let ((octets (make-array 32 :element-type '(unsigned-byte 8))))
+    (dotimes (index 32 octets)
+      (setf (aref octets index)
+            (parse-integer text :start (* 2 index) :end (+ 2 (* 2 index)) :radix 16)))))
+
 (defun application-declarations (services)
   "The declarations the application owns, for a profile that compiles in
 SERVICES, a list of CONFIGURED-SERVICEs. Every one has owner
@@ -47,6 +121,8 @@ readiness budget, which bounds one answer of GET /health/ready, ADR 0007):
 | application.listener.address | IP address | 0.0.0.0 |
 | application.listener.port | integer 1 to 65535 | 5000 |
 | application.log.level | debug, info, warn or error | info |
+| application.public-origin | PUBLIC-ORIGIN? | required |
+| application.cursor-key-ref | secret reference to CURSOR-KEY-TEXT? | unset |
 | application.proxy.trusted-addresses | PARSE-TRUSTED-ADDRESSES's text | none |
 | application.transport.allow-insecure | boolean | false |
 | application.listener.max-threads | integer 4 to 512 | 64 |
@@ -92,6 +168,15 @@ whose default is the service's DEFAULT-ENABLED? flag."
     (make-declaration "application.listener.address" :owner "application"
                                                      :type :ip-address :default "0.0.0.0"
                                                      :applicable? (constantly t))
+    (make-declaration "application.public-origin"
+                      :owner "application" :type :string
+                      :validator #'public-origin?
+                      :applicable? (constantly t))
+    ;; Unset: each start makes its own key, and a cursor dies with it.
+    (make-declaration "application.cursor-key-ref"
+                      :owner "application" :type :secret-reference
+                      :optional? t :secret-validator #'cursor-key-text?
+                      :applicable? (constantly t))
     ;; "none" is the empty list: a string value is never empty.
     (make-declaration "application.proxy.trusted-addresses"
                       :owner "application" :type :string :default "none"
