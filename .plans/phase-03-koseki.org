@@ -1,0 +1,1172 @@
+#+title: Phase 03: Koseki Vertical Slice
+#+author: Kiyomi Computation Systems LLC
+#+date: 2026-12-28
+#+startup: overview
+
+* Status
+
+Approved by the owner on 2026-12-28. The approval also accepts the Koseki
+state model, whose own text makes that a condition of building (decision
+2).
+
+Decisions 1 to 8 under "Open decisions" were needed before work starts. The
+owner decided all eight on 2026-12-28, each as recommended (MD-LIF-83 to
+MD-LIF-88). Every other decision is put to the owner when the package that
+names it starts.
+
+* Purpose
+
+Phase 3 establishes the identity boundary that every tenant-aware service
+needs (=konbini-rearchitecture-approach.org=, "Phase 3: Koseki vertical
+slice"). It builds the first real service, under =services/koseki/=:
+
+- accounts, passwords, password setup tokens, sessions and API tokens, with
+  disablement, revocation and audit records (ADR 0012, ADR 0014);
+- the real stage 1 of the request path: session and bearer authentication,
+  CSRF, the authentication budget, and an immutable request context handed
+  to other services (ADR 0004, ADR 0018);
+- account deletion: the deletion operation, its worker, finalization,
+  lease recovery and reconciliation at start (ADR 0012, ADR 0007);
+- =konbini.lib.idempotency=, =konbini.lib.leases= and a first version of
+  =konbini.lib.deletion= (ADR 0018), with the conformance runs ADR 0018
+  assigns to Koseki;
+- =create-admin=, which also provisions the subject that later imports
+  name.
+
+The approach plan's exit sentence is "authentication and tenant context
+work through the complete process and are consumable without importing the
+Koseki implementation into other services". This plan works to that
+sentence, with two limits said here and decided under decision 7:
+
+- no real deletion participant exists before Phase 4, so the deletion
+  worker and reconciliation are accepted against a fixture participant with
+  a real database, and each real participant repeats the end-to-end test in
+  its own phase;
+- no import runs in Phase 3. The phase provisions the subject an import
+  will name; the check that a target subject is active is built with the
+  first import, in Phase 4.
+
+Citations:
+
+- The Phase 2 plan's conventions hold: "ADR 0003 AC 9", "ADR 0003 EV 16",
+  and the bullet counts of ADR 0008 and ADR 0014.
+- "ADR 0012 AC 14" is the fourteenth checkbox under that record's
+  "Acceptance criteria" (51 in all). "ADR 0004 AC 3" is the third of its
+  nine. "ADR 0018 AC 9" is that record's own numbered list.
+- "KAC-03", "DEL-07" and the like are transition IDs of
+  =.plans/characterization/koseki-account-state-model.org= ("the model").
+  It has 67 live transitions in ten tables; SES-08 is retired.
+- "the verification plan" is =.plans/state-machine-verification.org=; "the
+  coverage manifest" is =.plans/verification/state-machine-coverage.tsv=.
+- "P2" is =.plans/phase-02-front-door.org=. "CD-nn" is a row of its
+  "Carried debt".
+
+A number cited here was counted on 2026-12-28. Before a box is reworded or
+ticked on a number, the bullet's first words are checked against the
+record.
+
+* What already exists, verified
+
+Read on =main= at =db3fedb=, by five read-only planners and spot-checked by
+the foreman. Nothing was run for this plan.
+
+What a real service can use as it is: the provider and profile values
+(=make-service-spec=, =make-capability-spec=, =make-profile=), the handler
+factory, the five lifecycle operations and the handle ledger, the
+supervisor, the pool, transactions and the migration runner, configuration
+declarations and secret references, the event sink, the cursor codec, the
+route manifest and the request-stage function, composition of OpenAPI
+fragments, and the contract suite. Every provider so far is a fixture.
+
+What does not fit a real service, each with the package that changes it:
+
+| Gap | Where it shows | Package |
+|-----+----------------+---------|
+| The first system under =services/= fails =make lint=: the assignment gives Koseki four conformance runs and the lint reports each one that is absent | =libraries/test-support/src/conformance-lint.lisp=; ADR 0002, "exactly the runs" | WP2 |
+| The authenticator is an argument of =make-application=, fixed before any service is constructed; its default denies all | =apps/konbini/src/runtime.lisp= | WP9 |
+| Nothing evaluates a manifest's =:policy=; no caller of =allows?= outside the identity library's tests | =libraries/http/src/manifest.lisp=, =libraries/identity/src/policy.lisp= | WP6 |
+| A handler cannot learn which session is calling: the context has four members and services are not given the cookie | ADR 0004; =apps/konbini/src/dispatch.lisp= | WP9 |
+| The client address is discarded after the transport stage; services still receive =x-csrf-token= | =apps/konbini/src/dispatch.lisp= | WP6 |
+| The body is read after the =428=; stage 1 rules that read a body member cannot run; stage 5 has no slot for the authentication budget | =libraries/http/src/stages.lisp= | WP7 |
+| The composer adds =401= and =429= only to authenticated operations and refuses a fragment that writes them, so sign-in cannot be documented | =libraries/openapi/src/compose.lisp=; P2 decision 20 | WP7 |
+| =make check-openapi= requires both security alternatives on every authenticated operation, so a session-only operation fails | =libraries/openapi/src/contract.lisp=; P2 decision 26 | WP6 |
+| A capability has one provider, which must be a service; ADR 0003 gives the administration namespace to the application | =apps/konbini/src/profile.lisp= | WP10 |
+| The operator commands are a closed list and each names a service first | =apps/konbini/src/command.lisp=, =operator.lisp= | WP11 |
+| A service is constructed with no wall clock, random source or event function | =apps/konbini/src/profile.lisp= | WP3 |
+| A declared =Idempotency-Key= fails composition; a declared key with no gate would be passed over in silence | =libraries/http/src/table.lisp=, =stages.lisp= | WP14 |
+| The specification has no deletion keys, the coordinator locks enabled owners only, and startup is one step with no place for reconciliation | =apps/konbini/src/profile.lisp=, =activation.lisp=, =coordinator.lisp= | WP33, WP38 |
+| =libargon2= comes from three sources, two of them unpinned packages (Ubuntu's in CI, Debian's in the image's toolchain stage; Guix's is fixed by the channel commit), and is absent from the final image | =manifest.scm=, =Dockerfile=, =.github/workflows/ci.yml= | WP5, WP40 |
+
+Walked and found sufficient, by reading: the lifecycle protocol, the
+ledger, the pool, transactions, migrations, the supervisor for a
+maintenance worker, =make-event=, the cursor codec, and one =Set-Cookie=
+header through the handler's answer. The last is shown on a real listener
+by WP23's first test before anything builds on it.
+
+* Phase boundary
+
+** In scope
+
+- The work packages below, in seven stages: 0 and A to F.
+- =services/koseki/=: the primary system, =/http= and =/tests=.
+- New libraries, each with =/tests=: =konbini.lib.idempotency= and
+  =konbini.lib.leases= (each also =/conformance=), and
+  =konbini.lib.deletion=.
+- Changes to =konbini.lib.http=, =konbini.lib.openapi=, =konbini.lib.sqlite=
+  and =konbini.app= that the first real service needs.
+- =fake-koseki= replaced by Koseki in =full=; =fake-akaibu= made the
+  fixture deletion participant (decision 4).
+- The rows the Phase 2 plan's "Out of scope" and "Moved, with the phase"
+  give to Phase 3.
+
+** Out of scope
+
+The owner's non-goals for this phase, proposed:
+
+| Item | Phase | Source |
+|------+-------+--------|
+| Real participants; =konbini.lib.fetch=; =TagValue= and the tags library | 4 to 6 | approach plan; P2 "Out of scope" |
+| The import runner, its rehearsal, ADR 0014 AC 46, ADR 0004 AC 8, the legacy half of ADR 0004 AC 7, ADR 0012 AC 41 and the import half of AC 40; FL-KOS-ID-01 | 4 | decision 7 |
+| The =deletion-participant= and =request-stage-fence= conformance groups, the probe after stage 2, and the fix of the deletion interface against Akaibu | 4 | ADR 0018, "Order of work"; decision 17 |
+| ADR 0007 AC 25, which names a Shimbun work item; the parts of AC 26 and 27 that need several leased items or a pool with slots, since Koseki's deletion worker holds one lease at a time; ADR 0009 AC 7, whose lease key has a work bound | 4, 6 | the Phase 1 plan sent these whole to Phase 3: "Record gaps" |
+| A way for the conformance assignment to say a service runs none of a suite's groups: Koseki has a row for each library it uses | first service that needs it | P2 "Out of scope" |
+| The attempt-charging mode of leases run by a service (the library's own tests and a fixture adapter cover it here) | 4 | ADR 0018 |
+| The preflight quick check; a backup copied in bounded steps | 4 | P2 "Moved, with the phase" |
+| A body limit one operation declares; a request body that is not JSON | 4, 5 | P2 "Out of scope" |
+| Remote adapters, and a remote provider's place in the profile | 4 | P2 "Out of scope" |
+| The cost of a route lookup; composition time | 4 | P2 "Out of scope" |
+| ADR 0002 AC 8 as worded: after this phase one provider of four is real | 4 to 6 | P2 decision 22 |
+| CORS and the =:transport= route kind. Phase 3 registers no =OPTIONS= route, writes the =Origin= check against a set that today has one member, returns the CSRF token in a body, and keeps bearer requests free of =Origin= and CSRF rules | its own package before the first client | owner, 2026-12-24 |
+| =/metrics=; the release gate against fakes in =full=; the executable started with no network; the release of =full= | 7 | P2 "Out of scope"; P2 decision 22 |
+| A =/standalone= system for Koseki | not planned | new-service checklist: optional |
+
+Spike code is never copied into the product.
+
+* The slice and why it reduces the most risk
+
+Every later service is tenant-aware. Until a real subject exists, the rate
+limit, the cache header for authenticated answers, ownership checks,
+idempotency records and the deletion fence are all tested with a fixture
+subject. Koseki is also the first consumer of three shared libraries, and
+ADR 0018 fixes the idempotency interface against it.
+
+The order inside the phase follows where the existing code is weakest:
+
+1. Stage 0 and stage A change the platform first, with fixtures. The
+   request-stage interface is provisional until Phase 4, and four packages
+   change it. If they followed the Koseki slices, those slices would be
+   rewritten.
+2. Stage B builds the libraries before their first consumer needs them.
+3. Stages C and D build Koseki in slices of transition IDs, each ending at
+   a route or a command. Koseki enters =full= at WP27, when it can
+   authenticate; until then =full= keeps a working =accounts= provider.
+4. Stage E builds deletion last. It needs everything before it, and its
+   race and failpoint tests are the phase's largest cost.
+
+* Dependencies
+
+- The agreed libraries of AGENTS.md. No new Lisp dependency is proposed.
+  CFFI, Ironclad and =libargon2= are agreed (ADR 0015).
+- =libargon2= at one pinned version in the container, CI and the image
+  (ADR 0015; decision 12).
+- The Koseki state model accepted (decision 2).
+
+* Carried debt
+
+| ID | Item | Package |
+|----+------+---------|
+| CD-36, CD-37 | FL-APP-05: the backup file synced before the change it protects; the old write-ahead log checkpointed under the lock before a restore; two surviving mutants of =restore= | WP1 |
+| CD-25 | A failed worker's safe reason reaches no log line | WP3 |
+| CD-27 | Three unbounded waits in the coordinator. The row does not name them: WP3 names them first | WP3 |
+| CD-43 | A huge file as a secret. The FIFO half is already refused in =apps/konbini/src/environment.lisp= | WP4 |
+| FL-BND-02 | The second look at the limit on load-side-effect bullet 1, owed with the first real service | WP19 |
+| MD-LIF-24 | A malformed =Idempotency-Key=; =If-Match= in the effective request | WP13, WP14 |
+| MD-LIF-15 to MD-LIF-19, MD-LIF-22, MD-KOS-11 to MD-KOS-19 | Open observations of the ledger that Phase 3 reaches. Each is answered in the package that reaches it: MD-LIF-18 by decision 31; MD-LIF-16 and MD-LIF-17 (what an operator does after a restore) in WP38's operator notes; the others by decision 25 | WP16, WP23 to WP25, WP29, WP32, WP34 to WP38 |
+| FL-KOS-LIFE-01, FL-KOS-SECRET-01, FL-KOS-DEL-01 | Planned failing tests of the ledger; each is the watched failure of its package | WP30, WP28, WP36 |
+
+Read when their code is next touched, from P2 "Accepted, no action": CD-20,
+CD-26, CD-29, CD-30, CD-33, CD-39, CD-40, CD-41.
+
+* Work packages
+
+** Rules for every package
+
+The Phase 1 and Phase 2 plans' "Rules for every package" hold. In addition:
+
+- A package that builds transitions names their IDs, and moves their rows
+  of the coverage manifest out of =planned= only as the verification plan
+  allows: the positive test, and every other evidence cell filled or marked
+  not applicable with a reason.
+- A criterion that several packages build is cited at each of them and is
+  ticked at the last one its exit box names. A transition with an arm in a
+  later package (PST-04, PST-05, SES-05) keeps its row of the manifest open
+  until that package. A package's review row says which of its criteria
+  stay open.
+- The reference model and the generator of histories are built in WP19a.
+  Every package that adds transitions adds its commands to both, and its
+  histories replay; from WP32 on they include the maintenance run, and
+  from WP35 on the purge, the drain, a stall and a restart (the
+  verification plan, "Acceptance gates").
+- From WP22 on, a package that handles a secret passes the secret-canary
+  search before its review (the verification plan, "Secret-canary evidence
+  (Koseki)").
+- A race is shown with barriers or failpoints, never by timing. A test of a
+  cross-database step uses real database files; an in-memory fake does not
+  count (the model's handoff rules).
+- A test that needs a password hash uses as few as it can. The Argon2
+  parameters are fixed by ADR 0004, so a test cannot lower them.
+- A test that searches for a leaked secret must not print the secret.
+- A package that changes =libraries/http=, =libraries/openapi= or the
+  application's dispatch reruns every suite that loads it, or the whole
+  =make check=, before its review.
+- When a package starts, the plan's review record is searched for "For
+  WP<n>" and every hit goes into the brief.
+- The files several packages edit are edited by one package at a time:
+  =apps/konbini/src/coordinator.lisp=, =profile.lisp=, =dispatch.lisp=,
+  =command.lisp=, =operator.lisp=; =libraries/http/src/stages.lisp=,
+  =manifest.lisp=, =table.lisp=; the coverage manifest.
+- A stage ends with a read-only review of the interfaces it leaves, and its
+  findings go to the owner before the next stage starts.
+
+** Stage 0: groundwork
+
+No Koseki code. Each package stands alone.
+
+*** WP1. Backup and restore hardening
+
+- *Starts with:* a restore that fails between the removal of the old
+  write-ahead log and the rename, after which the live file must still hold
+  the log's last commit.
+- *Builds:* a sync of the backup copy before the caller changes anything; a
+  checkpoint of the live log under the lock before the file is replaced;
+  tests that kill the two surviving mutants of =restore=.
+- *Contract:* FL-APP-05; P2 decision 5; CD-36, CD-37.
+- *Watched failure:* the checkpoint removed. A second: the sync moved after
+  the change.
+
+*** WP2. The lint judges a service that is built in steps
+
+- *Starts with:* a fixture service with one assigned run missing and
+  declared pending passes; the same service with the run undeclared fails.
+- *Builds:* decision 3's form; the test
+  =lint-the-real-repository-has-no-service-to-judge= turned round; the
+  probe's 120 s limit measured on a cold cache with a service-sized
+  closure. If the measure is over about 60 s, the closure is compiled in
+  an earlier step of =make lint=; the shared limit is not raised.
+- *Contract:* ADR 0002, "exactly the runs"; ADR 0018 AC 7; P2 "Out of
+  scope", the conformance lint row.
+- *Watched failure:* a run that exists and is still listed pending is
+  accepted. A second: a pending entry for a run the assignment does not
+  name is accepted.
+- *Decision at start:* 3.
+
+*** WP3. What a service is constructed with
+
+- *Starts with:* a fixture service's event appears as one JSON line that
+  names the service.
+- *Builds:* the wall clock, the random source and an event function handed
+  to a service's constructor; a failed worker's safe reason in a log line;
+  the three waits of CD-27 named and bounded.
+- *Contract:* ADR 0007 on workers and deadlines; CD-25, CD-27; ADR 0009 on
+  what may be logged.
+- *Watched failure:* a secret handle passed as an event field is printed.
+
+*** WP4. Secrets and the application's new keys
+
+- *Starts with:* a secret file one octet over its limit is refused and is
+  not read whole.
+- *Builds:* a bound on what a secret reference reads, by declaration; the
+  cursor key as a secret reference; =application.public-origin=; a secret's
+  redaction shown on a built executable; the process tests and
+  =docker-smoke= given the values they now need.
+- *Contract:* ADR 0009; ADR 0014, the application's declarations; P2
+  decision 15; CD-43.
+- *Watched failure:* the bound checked after the read. A second: the
+  coordinator still makes a random key when one is configured, so a cursor
+  issued by one start is refused by the next.
+- *Decisions at start:* 9, 10, 11. Decision 10 needs an amendment of ADR
+  0009 for a key no record names.
+
+*** WP5. One pinned =libargon2=
+
+- *Starts with:* a doctor test in which another version of the library is
+  refused. Whether the library can report its release is not known; if it
+  cannot, the doctor compares a digest of the file. The first test settles
+  it.
+- *Builds:* decision 12: one version in the Guix container, CI and the
+  image's toolchain stage, checked by the doctor.
+- *Contract:* ADR 0015, "Supported architectures" and its rule that CI
+  installs only pinned things.
+- *Watched failure:* the pin changed in one place only.
+- *Decision at start:* 12.
+
+** Stage A: the request path learns of identity
+
+Fixtures only. The manifest and stage interface is provisional until Phase
+4 (P2), so changing it is expected; this stage makes the changes before
+Koseki builds on them. It ends with an interface review and an owner
+checkpoint.
+
+*** WP6. Manifest facts and the rules of stage 1 that read the head
+
+- *Starts with:* an API-token principal on a session-only fixture operation
+  gets =403=, and the composed document lists the session scheme alone for
+  it.
+- *Builds:* a principal fact in a manifest's =:request= (any principal, or
+  session only); =:policy= evaluated through =konbini.lib.identity='s
+  =allows?=; the publication rule that a session-only operation offers the
+  session alternative alone and every other authenticated operation both;
+  =x-csrf-token= withheld from services; the client address handed on by
+  the transport stage; examples of parameters and headers judged.
+- *Contract:* ADR 0018, stage 1; ADR 0014 AC 14 (the mechanism); ADR 0008
+  AC 10, the security requirement; P2 decision 26; P2 "Out of scope", the
+  rows on the manifest fact, the client address and =x-csrf-token=.
+- *Watched failure:* the composer accepts both schemes on a session-only
+  operation. A second: a policy that refuses is not consulted and the
+  handler runs.
+- *Decision at start:* 32.
+
+*** WP7. The body in stage 1, the budget slot, and what an anonymous operation documents
+
+- *Starts with:* a token principal's =PUT= whose body names a refused
+  member, sent without =If-Match=, must be =403= and not =428=.
+- *Builds:* a stage 1 rule declared over named body members and the subject
+  named in the path, with the body read once and kept; an optional
+  admission function in an operation's stage set, with a declared position
+  (right after the parse, or after validation); the composer's =401= and
+  =429= for an unauthenticated operation that declares a budget; the cases
+  the =request-stage-order= group still lacks for these.
+- *Contract:* ADR 0018, stage 1's body rules and its rule for unauthenticated mutating
+  operations; ADR 0003, "Request limits"; MD-LIF-72; the verification
+  plan's stage-order cases; P2 decision 20.
+- *Watched failure:* the body rule moved to stage 5, so the answer becomes
+  =428=. A second: a refused budget is charged for a body that cannot be
+  parsed.
+- *Decision at start:* 13, which amends P2 decision 20.
+
+*** WP8. Shared answers for a resource with a revision
+
+- *Starts with:* =If-Match: *= and a weak tag both fail to match.
+- *Builds:* a strong =If-Match= comparison in =konbini.lib.http= with the
+  =412=, written from its own tests and then used by =fake-akaibu= in place
+  of its private copy; a shared refusal of unknown members of a request
+  body; a =204= that carries headers; a capability's own problem codes
+  carried from its fragment to the catalog.
+- *Contract:* ADR 0003, "Optimistic concurrency", EV 32 and 33 (the
+  mechanism), "Problem Details"; P2 decision 36; P2 "Out of scope", the
+  rows on =If-Match= and unknown members.
+- *Watched failure:* =W/"x"= matches ="x"=.
+
+*** WP9. The authenticator from a service
+
+- *Starts with:* a fixture service's authenticator, which reads its own
+  database, answers a request to another service's operation.
+- *Builds:* a slot on the service specification for the service that
+  authenticates; the wiring after that service starts; decision 6's private
+  value, handed only to operations of the authenticating service; a failure
+  in authentication logged against the authenticating service, not the
+  route's owner. The deny-all authenticator stays where a profile has no
+  such service.
+- *Contract:* ADR 0004's decision on the request context; ADR 0001 on ports; ADR 0018,
+  stage 1; P2 decision 15.
+- *Watched failure:* another service's handler receives the private value.
+- *Decision at start:* 6.
+
+*** WP10. The administration capability
+
+- *Starts with:* two fixture services each contribute a group of
+  operations below =/api/v1/admin=, and each appears once in the document.
+- *Builds:* decision 5's form: an application-owned =admin= capability that
+  collects a group from each service's administrative manifest and
+  fragment; mount rule 9 for it; its place in =scripts/profiles.lisp=.
+- *Contract:* ADR 0003, "Administration namespace", AC 2 for its mount; ADR
+  0008 on component and operation prefixes; MD-LIF-60.
+- *Watched failure:* one service's group may use the other's path segment.
+  A second: an administrative operation is also accepted in the service's
+  ordinary manifest.
+- *Decision at start:* 5.
+
+*** WP11. Operator commands from a service
+
+- *Starts with:* a fixture service's command, with two valued options and
+  no service argument, is parsed, listed by the help and run.
+- *Builds:* a slot on the specification for commands; the parser and the
+  help made from the profile; the lock and exit rules the existing commands
+  follow (0, 1 with one =command_failed= event, 2 for usage).
+- *Contract:* ADR 0014, "First administrator" (the syntax); ADR 0005 AC 7;
+  ADR 0002 on what a profile holds.
+- *Watched failure:* a command of a service that is not in the profile is
+  accepted.
+
+*Stage A ends* with a read-only review of the changed interfaces: each is
+walked through one real Koseki use (sign-in, =GET /sessions/current=, a
+token's =PATCH= that names =admin=, =create-admin=) before any Koseki code
+depends on it.
+
+** Stage B: the shared libraries
+
+WP12 comes before WP13 and WP18, and WP13 before WP18, whose library calls
+the idempotency library's delete of one subject's records. WP16 and WP17
+are free of the others. Each suite gets a
+finding for "no operation, no item, no table to test", so that it cannot
+pass while checking nothing.
+
+*** WP12. Migration fragments
+
+- *Starts with:* a registry that joins versions 1 and 2 of a fragment in
+  one migration is reported.
+- *Builds:* a fragment value (name, ordered versions, static statements)
+  and a pure function that judges a registry against a fragment and answers
+  typed findings.
+- *Contract:* ADR 0005, "Library migration fragments", AC 4 and 9; ADR 0018
+  AC 9; the verification plan's four fixtures.
+- *Watched failure:* the check looks only at whether every statement is
+  present somewhere. Then the other three: a version missing, out of order,
+  a registry that starts at version 2.
+- *Decision at start:* 16.
+
+*** WP13. =konbini.lib.idempotency=
+
+- *Starts with:* a record stored exactly 24 hours ago is ignored, and one a
+  moment younger replays.
+- *Builds:* the key's form, the digest of the effective request, fragment
+  version 1, the gate's lookup, a lookup and a store for use inside the
+  caller's write transaction, a bounded cleanup that says how many rows it
+  removed, a delete of one subject's records. The store refuses, with a
+  typed condition, a call outside a write transaction.
+- *Contract:* ADR 0003, "Idempotency and retries"; ADR 0018 on the library; IDM-01
+  and IDM-02 as its consumer will use it; ADR 0014 AC 40.
+- *Watched failure:* the comparison is "older than 24 hours". A second: the
+  store does not replace an expired record with the same key. A third: a
+  store outside a write transaction is accepted.
+- *Decisions at start:* 14 and 26.
+- *Ends with:* a read-only review of the interface and of fragment version
+  1 against the Akaibu, Tenki and Shimbun records, because ADR 0018 fixes
+  this interface in Phase 3 and a published fragment version is never
+  edited.
+
+*** WP14. The stages meet the key
+
+- *Starts with:* an operation that declares a key and has no gate is
+  refused when the table is composed.
+- *Builds:* composition accepts a declared key; a declared key with no
+  gate, and a gate with no declared key, are refused; decision 14's answer
+  to a malformed key.
+- *Contract:* ADR 0003, "Idempotency and retries" (an operation that takes no key
+  ignores the header); MD-LIF-62; MD-LIF-24.
+- *Watched failure:* the refusal removed, so the request runs as if it had
+  no key.
+
+*** WP15. The =idempotency-gate= suite, and the rest of =request-stage-order=
+
+- *Starts with:* an adapter whose operation skips the re-check inside the
+  transaction must fail the concurrent case.
+- *Builds:* =konbini.lib.idempotency/conformance= with a conforming fixture
+  adapter and broken ones; the adapter states the expected replay of each
+  keyed operation, because three Koseki operations answer a retry with
+  =409 credential_secret_not_replayable= and not with the first answer; the
+  probe after stage 6, made in the suite by wrapping the gate, with no hook
+  in product code; the remaining stage-order cases (5 before 6; 6 before 8;
+  6 and 10).
+- *Contract:* ADR 0018, the group's adapter contract; ADR 0003 EV 34 and
+  35; the verification plan's stage-order table.
+- *Watched failure:* the suite's second request runs before the gate
+  instead of after it, so the broken adapter passes.
+- *Decision at start:* 15.
+
+*** WP16. =konbini.lib.leases=
+
+- *Starts with:* a failure under a stored count that is already above a
+  lowered limit must be terminal.
+- *Builds:* the two values, the six functions (=claim=, =complete=,
+  =checkpoint=, =fail=, =recover=, =release=), the predicates and the
+  mode-mismatch condition, with properties over both charging modes.
+- *Contract:* ADR 0018 on the library; ADR 0007, "Leased work"; the
+  lease-decisions spike's result as evidence (nine deliberate defects, each
+  a watched failure here).
+- *Watched failure:* the guard is "equal". Then a recovery at the free
+  limit that is still free.
+- *Decisions at start:* 18 and 31.
+
+*** WP17. The leases suite
+
+- *Starts with:* an adapter that keeps =process-recoveries= on a row that
+  is replaced must fail.
+- *Builds:* =konbini.lib.leases/conformance= with both groups, and two
+  fixture adapters with a real table, one for each charging mode.
+- *Contract:* ADR 0018, the two lease groups.
+- *Watched failure:* the suite compares the state and not the count. Then
+  an adapter whose limit test is "equal".
+
+*** WP18. =konbini.lib.deletion=, first version
+
+- *Starts with:* a second purge under another operation ID answers
+  =already-purged= and leaves the first receipt unchanged.
+- *Builds:* the receipt fragment, =subject-fenced?=, the purge wrapper that
+  runs the service's delete function and writes the receipt in one
+  transaction, both listings, and a fixture consumer in the library's own
+  tests. A driver of purges has its own bound on steps.
+- *Contract:* ADR 0018 on the library; ADR 0012, "Participants", AC 32.
+- *Watched failure:* the second purge overwrites the receipt. A second: the
+  receipt is written outside the delete's transaction, shown with a failure
+  between the two.
+- *Decision at start:* 17.
+
+** Stage C: Koseki, identity
+
+*** WP19. Koseki's skeleton and first database
+
+- *Starts with:* a fresh Koseki database is refused by preflight and
+  accepted after =migrate=.
+- *Builds:* =services/koseki/= with the primary system, =/http= and
+  =/tests=; the registry with its first migration and the idempotency
+  fragment in a migration of its own; the pool; preflight, start, health,
+  drain and stop; =services/= in the =Dockerfile= and the CI path filters;
+  the second look at FL-BND-02. Koseki is not yet in a profile.
+- *Contract:* ADR 0002 on a service's systems and on loading; ADR 0005 AC 1
+  and 6 for Koseki; ADR 0007 on the lifecycle operations; the new-service
+  checklist.
+- *Watched failure:* a file opened while the primary system loads.
+- *Decision at start:* 21.
+
+*** WP19a. Koseki's test harness
+
+- *Starts with:* the invariant verifier is given a database with two
+  deletion operations for one subject and must report it.
+- *Builds:* the harness fakes the model lists (clock, UUIDv7, entropy,
+  HMAC, Argon2, key resolver, audit sink, budget, participant ports,
+  process generation, barriers, failpoints); the reference model, written
+  apart from production code, and the generator of histories; the
+  invariant verifier's first checks and its command; the canary values and
+  the search for them in answers, logs, conditions and database files, in
+  every encoding the verification plan names.
+- *Contract:* the verification plan on the reference model, the invariant
+  verifier, "Secret-canary evidence (Koseki)" and "Acceptance gates"; the
+  model's handoff rules.
+- *Watched failure:* the uniqueness check left out of the verifier. A
+  second: the canary search skips one encoding, shown with a planted
+  Base64url value.
+- *Decision at start:* 30.
+
+*** WP20. The password core and the budgets
+
+- *Starts with:* a published Argon2id test vector verifies, and one changed
+  octet is a mismatch.
+- *Builds:* the CFFI binding of =argon2id_hash_encoded= and
+  =argon2id_verify=, inside Koseki, with interrupts held off around the
+  call and the foreign library opened when Koseki starts, not when its
+  system loads (=make check-boundaries= shows it); the policy (NFC, length, blocklist); PHC handling and the
+  obsolete-profile test; the bounded hash slots; the two budgets as pure
+  code (reserve, settle, window, bound on tracked keys, IPv6 prefixes).
+- *Contract:* ADR 0004, the password rules, AC 6; ADR 0015, "Password
+  hashing and message authentication"; ADR 0014 AC 20 to 22, 27 and 29 to
+  34 as units; the hash half of ADR 0007 AC 46.
+- *Watched failure:* an allocation failure reported as a mismatch. A
+  second: the budget's count checked outside the lock that reserves.
+- *Decision at start:* 19, the blocklist's form.
+
+*** WP21. Credential formats, verifier keys and configuration
+
+- *Starts with:* a setup token's verifier must differ from an API token's
+  for the same secret and key.
+- *Builds:* the encoding and parsing of the three credentials; HMAC
+  verifiers that name their key generation; the CSRF token's derivation;
+  the cookie's writer; Koseki's configuration declarations and the
+  cross-key rule on the two session lifetimes.
+- *Contract:* ADR 0004, "Credentials and authentication", AC 4; ADR 0012,
+  "Verifier-key generations"; ADR 0014 AC 10; ADR 0009 AC 9 for Koseki's
+  keys.
+- *Watched failure:* the domain-separation label dropped.
+- *Decisions at start:* 8 and 19.
+
+*** WP22. The first account: =create-admin=
+
+- *Transitions:* KAC-01, PWD-01, AUD-01.
+- *Starts with:* =create-admin= for a login name already held answers
+  =login-name-conflict= and writes nothing.
+- *Builds:* the command through WP11's slot; the account, the password and
+  one audit event in one transaction; the =no_active_admin= check at start;
+  the first watched failure of the canary search, with the password
+  planted in a log line.
+- *Contract:* ADR 0014, "First administrator", AC 2, 3, 18, 19 and 44; ADR
+  0012 AC 42; ADR 0005 AC 7 for this command.
+- *Watched failure:* the audit event appended in a second transaction,
+  shown with a failpoint between the two. A second: the lock taken after
+  the insert.
+- *Decision at start:* 20, the login name's rules.
+
+*** WP23. Session authentication and a protected test service
+
+- *Transitions:* SES-02, SES-06, SES-10.
+- *Shown first by a test:* a handler's =Set-Cookie= for
+  =__Host-konbini_session= arrives on a real listener as one line,
+  unchanged.
+- *Starts with:* in a profile built by the tests, a protected operation of
+  a fixture service answers =401= with no credential and =200= with a
+  session seeded through the store, and sees exactly that subject.
+- *Builds:* Koseki's authenticator through WP9's slot, for sessions: the
+  lookup by public identifier, the verifier's comparison in constant time,
+  both lifetimes, the last-used touch, CSRF and =Origin= for unsafe
+  requests, the request-only authorization of stage 1.
+- *Contract:* ADR 0004 AC 1, 3, 5 and 9; ADR 0014 AC 7, 8, 9 and 38; ADR
+  0012 AC 3 and 13; MD-LIF-22; the approach plan's "small protected test
+  service".
+- *Watched failure:* the boundary comparison of the idle lifetime off by
+  one. A second: the CSRF check skipped when the header is absent. A third:
+  a failed touch still issues a context.
+- *Decisions at start:* 22 and 23.
+
+*** WP24. Sign-in
+
+- *Transitions:* PWD-02, PWD-03, PWD-05, SES-01.
+- *Starts with:* an unknown login name, a wrong password and a disabled
+  account give the same =401= body, apart from the request identifier.
+- *Builds:* =POST /sessions=; the budgets and hash slots wired through
+  WP7's slot; the dummy verification for an unknown name; the rehash of an
+  obsolete profile.
+- *Contract:* ADR 0014 AC 6, 20 to 22, 26, 27, 31, 33, 37 and 48; ADR 0004
+  AC 6; ADR 0012 AC 4, 5 and 11; MD-KOS-19.
+- *Watched failure:* no dummy verification for an unknown name, so the hash
+  counter shows zero. A second: check and reserve in two steps.
+- *Decisions at start:* 23 and 27. Decision 22 was taken at WP23.
+
+*** WP25. Session operations and the owner's password
+
+- *Transitions:* SES-03, SES-04, SES-05, PWD-07.
+- *Starts with:* a chain of rotations is refused once the absolute lifetime
+  has passed since sign-in.
+- *Builds:* the session list, the current session, rotation and =DELETE=;
+  the cookie cleared on sign-out; =PUT /me/password=.
+- *Contract:* ADR 0014 AC 43, 48, 49 and 50; ADR 0004 AC 2; ADR 0012 AC 7,
+  8 and 12.
+- *Watched failure:* rotation sets the issue time from the clock.
+- *Decisions at start:* 25 (a session gone at the final transaction) and
+  27.
+
+*** WP26. Reading and replacing accounts
+
+- *Transitions:* KAC-02, KAC-03, KAC-04.
+- *Starts with:* removing =admin= from the only administrator with a
+  password is =last_admin=, while another administrator has none.
+- *Builds:* =GET /me= and =PATCH /me=; Koseki's group in the administration
+  capability with the list, the read and the =PATCH= of a subject; the
+  last-administrator guard, read in the write transaction, with its ledger
+  entry; the revision compared in the transaction.
+- *Contract:* ADR 0014 AC 17, 52 and 55 for a replacement; ADR 0012 AC 6
+  and 14;
+  ADR 0003 EV 32, 33 and the first half of EV 37, AC 7, 8, 11 and 12 as far
+  as accounts reach.
+- *Watched failure:* the count includes administrators without a password.
+  A second: two concurrent patches with one ETag both succeed.
+
+*** WP27. Koseki in =full=
+
+- *Starts with:* the contract suite signs in and calls =GET /me= with the
+  cookie it was given.
+- *Builds:* =fake-koseki= replaced by Koseki in the profile and deleted;
+  the names in the process tests and the standalone test; the contract
+  suite's credentials (decision 24); the arranged =503= cases redesigned,
+  since an authenticated request now fails in stage 1 when Koseki's
+  database is held; one operation of a remaining fake declared
+  authenticated, so that the built executable has a protected operation
+  outside Koseki; Koseki's run of =request-stage-order=.
+- *Contract:* ADR 0002 AC 8 for one provider; ADR 0001 EV 7 and 11 on
+  Koseki's constructor; ADR 0008 AC 10; ADR 0003 EV 41.
+- *Watched failure:* the suite still uses the test authenticator. For the
+  run: two real stages swapped.
+- *Decision at start:* 24.
+
+*Stage C ends* with an interface review and an owner checkpoint: the
+approach plan's exit sentence is first met here, in process (WP23) and, by
+the fake operation WP27 makes authenticated, on the built executable.
+
+** Stage D: Koseki, credentials and administration
+
+*** WP28. Administrator-created accounts and setup tokens
+
+- *Transitions:* PST-01, PST-02, PST-03, PST-04, PST-06, PWD-04.
+- *Starts with:* a repeated issue with one =Idempotency-Key= is =409
+  credential_secret_not_replayable= with safe metadata and no secret.
+- *Builds:* =POST /subjects= (KAC-01 over HTTP, the first keyed operation);
+  the issue of a setup token; redemption, with the per-client budget;
+  Koseki's run of =idempotency-gate=.
+- *Contract:* ADR 0014 AC 1, 4, 5, 28 and 47; ADR 0012 AC 9 and 10; ADR
+  0003 EV 12, 34 and 35; FL-KOS-SECRET-01.
+- *Watched failure:* the raw token stored in the idempotency record
+  (FL-KOS-SECRET-01). A second: a policy failure consumes the token.
+- *Decision at start:* 27, the =Location= of a setup token.
+
+*** WP29. API tokens
+
+- *Transitions:* TOK-01, TOK-02, TOK-03, TOK-04, TOK-06, TOK-08.
+- *Starts with:* two creations at one below the limit give one =201= and
+  one =409=.
+- *Builds:* the five operations; bearer authentication in Koseki's
+  authenticator, with a token's permissions as its grant intersected with
+  the subject's present ones.
+- *Contract:* ADR 0014 AC 5, 11 to 16, 35 and 47; ADR 0004 AC 2 and 3 and
+  the token half of AC 5; ADR 0012 AC 5, 7, 8 and 10; MD-KOS-11.
+- *Watched failure:* the count read outside the insert transaction. A
+  second: permissions taken from the grant alone.
+
+*** WP30. Disable and re-enable
+
+- *Transitions:* KAC-05, KAC-06, TOK-05.
+- *Starts with:* after a disable and a re-enable, the old session, API
+  token and setup token are all still refused.
+- *Builds:* =PUT /subjects/{subject_id}/state=; the administration lists
+  and revocations of a subject's sessions and tokens.
+- *Contract:* ADR 0012 AC 1, 2 and 14; ADR 0014 AC 4 and 14 to 17, 42 and
+  55 for these operations; FL-KOS-LIFE-01.
+- *Watched failure:* FL-KOS-LIFE-01: re-enable revives a bearer.
+
+*** WP31. Verifier-key generations
+
+- *Transitions:* KEY-01, KEY-02, KEY-03, KEY-04.
+- *Starts with:* dropping the previous token key while one setup token
+  depends on it fails preflight, before the listener binds.
+- *Builds:* the dependency counts over sessions, API tokens and setup
+  tokens; the four boots; what decision 21 stores and audits at start.
+- *Contract:* ADR 0012, "Verifier-key generations", AC 51; ADR 0004 on
+  rotation.
+- *Watched failure:* setup tokens left out of the count.
+
+*** WP32. The maintenance worker and the audit list
+
+- *Transitions:* AUD-02, SES-07, TOK-07, TOK-10, PST-05, IDM-01.
+- *Starts with:* a session that expired unseen is revoked by a run, and its
+  row is removed only one retention period after that.
+- *Builds:* the worker, readiness-noncritical, with its schedule, order and
+  heartbeats; =GET /audit-events=.
+- *Contract:* ADR 0014 AC 39, 53 and 54; ADR 0007 on workers, AC 5 and 47
+  with this worker; ADR 0012 AC 3; MD-LIF-19.
+- *Watched failure:* the retention floor counted from the issue time.
+- *Decisions at start:* 28, and 25 for a write that waits out the busy
+  timeout.
+
+** Stage E: deletion
+
+Between WP35 and WP37 an expired lease is recovered by nothing. The three
+are reviewed as one and their review records say so.
+
+*** WP33. Participants in the application
+
+- *Starts with:* a specification with a participant identifier and no
+  purge is refused when the profile is built.
+- *Builds:* the four deletion keys of the service specification and their
+  three refusals; =fake-akaibu= as participant =archives=, with a subject
+  column, a child table, the receipt and idempotency fragments, and its
+  operations authenticated; the locks of disabled participants, and the
+  path key required while disabled; the deletion-only opening; the claim
+  gate, opened at =:running= and closed at APP-09; a stall threshold that
+  names a configuration key.
+- *Contract:* ADR 0002, the participant bullets of "Profile and activation
+  checks" as far as the descriptor, the locks and the opening reach (the
+  reconciliation, port and =not-in-build= bullets are WP35, WP36 and WP38),
+  and the second sentence of AC 11; ADR 0005 AC 6 for a participant, the
+  second sentence of AC 8, and AC 18 to 21 as far as locks reach; ADR 0007
+  AC 37 to 42 as far as the opening reaches; ADR 0009 AC 6 and 8; ADR 0012
+  AC 31 and 43 to 45 with the fixture participant.
+- *Watched failure:* the check asks for the purge only. A second: only
+  enabled owners are locked.
+- May be two pull requests: the descriptor and the fixture, then locks and
+  the gate.
+
+*** WP34. Deletion admission
+
+- *Transitions:* KAC-07, KAC-09, KAC-10, DEL-01.
+- *Starts with:* one transaction makes the account deletion-pending,
+  revokes every bearer and creates one operation.
+- *Builds:* =POST /me/deletion=, the administration's deletion request,
+  and the list and read of deletion operations.
+- *Contract:* ADR 0012 AC 2, 11, 12 and 14 to 16; ADR 0014 AC 4, 14, 16,
+  17, 21, 48, 49, 51 and 55 for deletion; ADR 0003 EV 13 for the =202=.
+- *Watched failure:* setup tokens not revoked. A second: a second request
+  creates a second operation.
+- *Decisions at start:* 25 (a refused own deletion's budget) and 27.
+
+*** WP35. The deletion worker
+
+- *Transitions:* DEL-02, DEL-03, DEL-04, DEL-05, DEL-06, DEL-10.
+- *Starts with:* a stored failure count above a lowered limit blocks on
+  the next failure.
+- *Builds:* the worker and the application's port to participants; claim,
+  acknowledgement, retry, blocking and resumption; the bounded enumeration
+  of the deletion-work machine the verification plan asks for.
+- *Contract:* ADR 0012 AC 17 to 21 and 46 to 48, of which AC 18 to 20 and
+  47 are completed by WP36 to WP38; ADR 0014 AC 16, 41 and 45, the last
+  completed by WP36; ADR 0007 AC 17 to 23 as far as claims reach, the rest
+  with WP37; ADR 0007 AC 5 and 47 with this worker; ADR 0001 EV 12;
+  MD-KOS-13, MD-KOS-18.
+- *Watched failure:* the limit compared with "equal". A second: a bare
+  success with no receipt is accepted.
+
+*** WP36. Finalization
+
+- *Transitions:* DEL-08, KAC-08, PWD-06, SES-09, TOK-09, IDM-02.
+- *Starts with:* an operation with one unacknowledged participant of the
+  running build does not finalize.
+- *Builds:* the finalizing transaction; the tombstone; the release of the
+  login name.
+- *Contract:* ADR 0012 AC 17 to 19, 49 and 50; ADR 0014 AC 24, 45 and 52;
+  the =not-in-build= bullet of ADR 0002; FL-KOS-DEL-01;
+  MD-KOS-12, MD-KOS-17.
+- *Watched failure:* FL-KOS-DEL-01. A second: a participant the build
+  gained after the snapshot is ignored.
+- *Decisions at start:* 25 and 26.
+
+*** WP37. Lease recovery and drain
+
+- *Transitions:* DEL-07, DEL-09.
+- *Starts with:* an expiry in the same process generation is charged; one
+  from an earlier generation is free.
+- *Builds:* recovery in the deletion worker and in the maintenance worker,
+  the second runner; the drain's release; the process-kill cases of the
+  verification plan; Koseki's two lease runs.
+- *Contract:* ADR 0012 AC 20 to 28 and 47; ADR 0014 AC 24 and 25; ADR 0007
+  AC 17 to 23, AC 26 and 27 as far as one leased item reaches, AC 28 and 31
+  to 33, the lease half of 16, the second sentence of 36 with WP32's
+  worker; APP-09's
+  Koseki effect in the coverage manifest; MD-KOS-14 to MD-KOS-16.
+- *Watched failure:* every expiry treated as free. A second: a stall
+  cancellation releases the lease.
+
+*** WP38. Reconciliation
+
+- *Transitions:* REC-01, REC-02, REC-03, REC-04, REC-05, KAC-11, KAC-12.
+- *Starts with:* with two participants, a tombstone written in step 1 is
+  purged from the other participant in the same pass.
+- *Builds:* the five-operation port; the startup step after Koseki starts
+  and before any other service; =deletion_reconciliation_failed=;
+  =purge-unknown-subjects=; the =no_active_admin= check moved to after
+  reconciliation; the notice =restore= prints, with the Koseki instruction,
+  and the operator notes for the order of a restore and a purge
+  (MD-LIF-16, MD-LIF-17). The generated-history tests of the coordinator are extended
+  before the coordinator is changed.
+- *Contract:* ADR 0012 AC 18, 29, 30, 33 to 39 and the command half of 40;
+  ADR 0014 AC 23; ADR 0007 AC 37 to 41, the startup order and APP-03's
+  Koseki effect; ADR 0005 AC 18 to 21; the reconciliation and port bullets
+  of ADR 0002; MD-LIF-15.
+- *Watched failure:* tombstones listed once, before step 1.
+- May be two pull requests: the startup pass, then the command.
+
+** Stage F: close
+
+*** WP39. The document and the leaks
+
+- *Starts with:* a planted raw session value in one log line is found.
+- *Builds:* the fragment held to exactly ADR 0014's operations; the last
+  sweep of the canary search over every answer, log, condition and
+  database, the participant's included; the review of plural names and
+  stable identifiers, and of any schema pattern over request text or closed
+  schema built with =allOf=; the provider-name scan over a real service's
+  surface.
+- *Contract:* ADR 0014 AC 1, 56 and 60; ADR 0004 AC 7; ADR 0012 AC 9; ADR
+  0003 AC 6 by review, EV 41.
+- *Watched failure:* the scan skips the =401= answers.
+
+*** WP40. Process evidence and the image
+
+- *Starts with:* a signed-in client of the built executable reaches
+  =429=.
+- *Builds:* on the built =full= executable: =create-admin=, a sign-in and a
+  protected call; each adjacent pair of real stages; a =429= and a =406=;
+  decision 29's image of =full=, with =libargon2= in its final stage and in
+  the smoke test's expected files.
+- *Contract:* the three repeats of P2 "Out of scope" (the process test of
+  the request stages, ADR 0015 AC 13, ADR 0007 AC 43); the second half of
+  ADR 0003 EV 36; ADR 0014 AC 36 and 57 to 59 with real operations; ADR
+  0015 on the image.
+- *Watched failure:* the rate limit runs before authentication. A second:
+  the random source read at build time, so two starts give one session
+  secret.
+- *Decision at start:* 29.
+
+*** WP41. Close
+
+The exit review; every Koseki row of the coverage manifest complete or
+carrying the owner's exception; the pending list of WP2 empty; the
+operator's notes for =create-admin=, =purge-unknown-subjects= and a restore
+in the README; AGENTS.md and the README name Phase 4.
+
+* The first failing contract
+
+WP23's first test, in a profile the tests build: a protected operation of a
+fixture service answers =401= to a request with no credential and =200= to
+one that carries a session, and its handler sees that session's subject and
+nothing of the credential. Today no built or test profile can produce a
+subject except through the fixture authenticator. One test crosses Koseki's
+store, the authenticator's slot, stage 1 and the request context.
+
+* Exit criteria
+
+A box is ticked when a test that was watched failing holds it. A criterion
+Phase 3 cannot meet without a real participant or an import is in "Out of
+scope", not here.
+
+** Accounts and credentials (ADR 0014, ADR 0004, ADR 0012)
+
+- [ ] ADR 0014 AC 1 to 35, 37 to 45 and 47 to 56, and AC 60. AC 36 and 57
+  to 59 were met in Phase 2 and are repeated with real operations (WP20 to
+  WP39).
+- [ ] ADR 0004 AC 1 to 6 and 9, and AC 7 for everything but legacy
+  ciphertext and imported tokens (WP20 to WP29, WP39).
+- [ ] ADR 0012 AC 1 to 14, 50 and 51 (WP23 to WP31, WP36).
+- [ ] Each of the 67 live transitions has its row of the coverage manifest
+  complete, or carries an exception the owner gave (all of stages C to E).
+
+** Deletion (ADR 0012, ADR 0007, ADR 0002, ADR 0005)
+
+- [ ] ADR 0012 AC 15 to 39, 42 and 46 to 49, and the command half of AC 40,
+  with the fixture participant (AC 42 in WP22); AC 43 to 45 with the fixture participant's
+  fence, marked provisional until Phase 4 (WP33 to WP38).
+- [ ] ADR 0007 AC 17 to 23, 28 and 31 to 33, AC 26 and 27 as far as one
+  leased item reaches, the lease half of 16, the second sentence of 36,
+  and AC 37 to 42 with a participant enabled, disabled and with no file;
+  AC 5 and 47 with Koseki's two workers (WP32, WP33, WP35, WP37, WP38).
+- [ ] The participant bullets of ADR 0002's "Profile and activation
+  checks", and the second sentence of AC 11 (WP33, WP35, WP36, WP38).
+- [ ] ADR 0005 AC 4 and 9; AC 6 for Koseki and for a participant; AC 7 for
+  =create-admin= and =purge-unknown-subjects=; the second sentence of AC 8;
+  AC 18 to 21 (WP12, WP19, WP22, WP33, WP38).
+- [ ] ADR 0001 EV 12 (WP35).
+- [ ] APP-03's and APP-09's Koseki effects leave =planned= (WP37, WP38).
+
+** The request path (ADR 0003, ADR 0008, ADR 0018)
+
+- [ ] The process test of the request stages with Koseki's real stage 1
+  before stage 3; ADR 0015 AC 13, both halves; ADR 0007 AC 43 with real
+  authentication (WP40).
+- [ ] ADR 0003 AC 2 for the administration mount (WP10, WP26).
+- [ ] ADR 0003 EV 12 and 32 to 37 in full, the fence form of EV 36 being
+  Phase 4; AC 7, 8, 11 and 12 as far as accounts reach; a first instance
+  of EV 13; AC 6 by review, and EV 41 with a real service (WP8, WP15,
+  WP26, WP28, WP34, WP39, WP40).
+- [ ] ADR 0008 AC 10's security requirement, with an operation that refuses
+  tokens (WP6, WP27).
+- [ ] A =429= and a =406= on the built executable (WP40).
+- [ ] Stage 1 rules that read the body, and the budget's slot (WP7).
+
+** Libraries and conformance (ADR 0018, ADR 0002)
+
+- [ ] =konbini.lib.idempotency= with its interface reviewed against the
+  other three services' records; =konbini.lib.leases= with both charging
+  modes; =konbini.lib.deletion= in its first version (WP13, WP16, WP18).
+- [ ] ADR 0018 AC 9 (WP12).
+- [ ] =make lint= judges Koseki; its runs are exactly ADR 0018's four, each
+  watched failing once, and nothing is pending (WP2, WP27, WP28, WP37).
+- [ ] Koseki's systems load independently and without side effects, within
+  a limit restated after the second look at FL-BND-02 (WP19).
+
+** Profiles, configuration and runtime (ADR 0002, ADR 0009, ADR 0015)
+
+- [ ] =full= binds =accounts= to Koseki; =fake-koseki= is gone; the other
+  three providers are still fakes; ADR 0001 EV 7 and 11 on Koseki's
+  constructor (WP27).
+- [ ] ADR 0009 AC 6 and 8, and AC 9 for Koseki's keys (WP21, WP33).
+- [ ] The cursor key is a secret reference; CD-43 is closed (WP4).
+- [ ] One =libargon2= version in the container, CI and the image; the hash
+  half of ADR 0007 AC 46 (WP5, WP20, WP40).
+
+** Carried debt
+
+- [ ] FL-APP-05's hardening, both mutants dead (WP1).
+- [ ] CD-25 and CD-27 closed (WP3).
+
+** The exit sentence
+
+- [ ] A service that is not Koseki receives an immutable request context
+  for an authenticated request, in process (WP23) and on the built
+  executable (WP27, WP40), and its closure holds no Koseki system.
+
+* Open decisions
+
+Each has a recommendation. A decision that names a record's wording is a
+defect of the record: it gets a row in the failure ledger, and the record's
+text changes only on the owner's word (AGENTS.md).
+
+** Needed before work starts
+
+1. *The shape of the phase.* Decided as recommended, 2026-12-28. Recommended: one phase in the seven stages
+   above, 42 packages, with an interface review and an owner checkpoint
+   after stages A, C and E. The other choice is to split it in two phases
+   at the end of stage C, with deletion as a phase of its own.
+2. *The state model.* Decided as recommended, 2026-12-28. Its status is "Draft implementation-handoff
+   contract", and it says implementation may not begin until it is accepted
+   with the Phase 3 plan. Recommended: approving this plan accepts the
+   model as it stands, with its open observations of the ledger answered
+   package by package (decision 25).
+3. *A service built in steps, and the lint.* Decided as recommended, 2026-12-28. ADR 0002 says a service's runs
+   are exactly the assigned ones, and the checked-in assignment has the
+   same rows as ADR 0018's table. Nothing is said of a service that is not
+   finished, so the first Koseki file would fail =make lint= until nearly
+   the last package. Recommended: a checked-in list of pending runs beside
+   the assignment, each entry naming the package that removes it; an entry
+   whose run exists is a finding, and the exit needs the list empty. The
+   other choices: one long branch (no small pull requests); judging only
+   the libraries a service already depends on (a service that never adopts
+   a library then passes); removing rows for now (breaks the match with ADR
+   0018). A ledger row records that the record has no state for a service
+   being built; if the owner reads "exactly" as forbidding a pending list,
+   ADR 0002 needs an amendment first, and its draft comes with WP2.
+4. *The deletion participant of Phase 3.* Decided as recommended, 2026-12-28. The approach plan asks for "a
+   small protected test service" and for a real participant to call in
+   tests; no record says which system. Recommended: =fake-akaibu= becomes
+   authenticated, holds subject rows and is participant =archives=. It is
+   optional, owns a database and is in =full=, so the disabled and
+   absent-file cases run on an executable, and the real Akaibu replaces it
+   in Phase 4. Its contract tests change, and its path key becomes required
+   while disabled. This replaces, for =fake-akaibu=, P2 decision 15's rule
+   that fake operations are unauthenticated, and it makes that fake larger
+   than the owner's "keep the fakes small" of WP21b: it gains a subject
+   column, a child table and two fragments. The other choice is a new
+   fixture service, which leaves the fakes as they are.
+5. *Who owns the administration capability.* Decided as recommended, 2026-12-28. ADR 0003 gives the namespace
+   to the application and lets a service contribute an adapter; the code
+   allows one provider, which must be a service. Recommended: an
+   application-owned =admin= capability that collects a group from each
+   service. The other choice, Koseki owning =admin= for now, is certain
+   rework in Phase 4, when the archives add operations under the same
+   mount. ADR 0008 has exactly one fragment for each provider, and ADR 0014
+   AC 60 speaks of one Accounts fragment: WP10 shows, before it builds,
+   how Koseki's administrative operations sit in the document without
+   breaking either, or drafts the amendment.
+6. *How Koseki's own handlers learn the current session.* Decided as recommended, 2026-12-28. The context has
+   four members (ADR 0004); =GET /sessions/current= returns a CSRF token
+   derived from the session value, and rotation replaces "the current"
+   session (ADR 0014). Recommended: a private value beside the context,
+   handed only to operations of the service that authenticated. The other
+   choices: a fifth member of the context, which every service would see
+   and which amends ADR 0004; or giving Koseki the cookie, which spreads
+   the raw credential.
+7. *The exit, and what Phase 3 owes the importers.* Decided as recommended, 2026-12-28. Recommended: the
+   wording under "Purpose". The deletion worker and reconciliation are
+   accepted against the fixture participant, though ADR 0012's "Evidence
+   and follow-up" ties acceptance of the worker to each data-owning
+   capability's purge; and Phase 3 provisions the import's target subject
+   through =create-admin= and builds neither an import nor the check of
+   its target. Two ledger rows record the
+   limits.
+8. *The configuration of the preceding verifier key.* Decided as recommended, 2026-12-28. ADR 0004 declares one
+   reference for each key; ADR 0012 and the model need the current
+   generation, the preceding one and a label for each. No record names keys
+   for the last two. Recommended: for each of =session= and =token=, a
+   generation label for the current key, an optional reference to the
+   preceding key, and its label, six keys in all, by amendment of ADR 0004
+   and ADR 0009. The other choice, one reference to a small file of labeled
+   keys, does not fit ADR 0009's one-value declarations. Needed at WP21; it
+   is here because it amends two records.
+
+** Can wait until a named package
+
+| # | Package | Decision | Recommended |
+|---+---------+----------+-------------|
+| 9 | WP4 | Whether =application.public-origin= is required in a profile with no service that authenticates. ADR 0014 says "required" with no condition | Required everywhere, as written; every test environment gains one line. The other choice needs the owner's reading of "required". *Decided by the owner on 2026-12-28:* as recommended |
+| 10 | WP4 | The cursor key's name, and whether it is required. No record names it; today a key is made at each start (P2 decision 15) | =application.cursor-key-ref=, optional, with today's random key as the default: leaving it out only makes clients restart a list after a restart. Needs an amendment of ADR 0009. *Decided by the owner on 2026-12-28:* as recommended |
+| 11 | WP4 | The size limit of a secret file. The password blocklist is declared as a secret reference and is a list | A limit for each declaration: small for keys, larger and documented for the blocklist. The limits proposed: 4 KiB for a key, 16 MiB for the blocklist. *Decided by the owner on 2026-12-28:* as recommended |
+| 12 | WP5 | How =libargon2= is pinned. Today: Guix's package, fixed by the channel commit, and Ubuntu's and Debian's, unpinned; nothing holds the three to one version, against ADR 0015 | Built from checksummed source, as SQLite is. It is the only choice that gives one version in three places; it adds CI minutes, measured before it is chosen. The Guix container keeps Guix's package and the doctor compares the versions. *Decided by the owner on 2026-12-28:* as recommended |
+| 13 | WP7 | The =401= and =429= of sign-in and redemption. P2 decision 20 has the composer add them to authenticated operations only and refuse a fragment that writes them | A declared budget on an unauthenticated operation calls for both. This amends decision 20 |
+| 14 | WP13, WP14 | A malformed =Idempotency-Key= (rare: a client with a faulty key generator), and whether =If-Match= is part of the effective request (cannot arise in Phase 3: no keyed Koseki operation takes =If-Match=) | =422= in stage 5, as an issue located in the header; and the validator's value is included where the operation declares one. The library is handed the request's octets and does not depend on =konbini.lib.openapi= |
+| 15 | WP15 | Two suites read the route manifest (ADR 0018), and a =/conformance= system may not depend on =konbini.lib.http=, where its type lives (ADR 0002) | The adapter gives the manifest as the plain list the service writes, taken from the service's own manifest function. No amendment |
+| 16 | WP12 | Where the fragment value and its check live | =konbini.lib.sqlite=: one check, called by each suite |
+| 17 | WP18 | When the =deletion-participant= and =request-stage-fence= groups are written. No Phase 3 service runs either | Phase 4, with Akaibu. A suite written against a fixture alone would be fitted to a toy |
+| 18 | WP16 | A proposal (=.plans/proposals/shimbun-simplification.org=) asks whether Shimbun keeps a non-renewing checkpoint before the leases library is built | Build ADR 0018's six functions as they stand; the proposal is not a binding record |
+| 19 | WP4 (a key's encoding), WP20, WP21 | The wire form of the three credentials, the CSRF token's derivation, the encoding of a verifier key, the blocklist's form. Sessions and tokens outlive a release, so a form is costly to change | A type prefix, the public UUIDv7 and the secret in unpadded base64url; CSRF as HMAC-SHA-256 keyed by the session secret over a fixed label; a key as exactly 64 lowercase hexadecimal digits; the blocklist as UTF-8 lines compared after NFC and case folding. Shown to the owner as examples before WP21 |
+| 20 | WP22, WP25 (lists), WP32 (filters) | Login-name normalization and limits, display-name and label limits, the sort order of the seven lists, the names of the time-range filters | Login names: NFC, case folded, 1 to 64 code points, no whitespace or control characters. Lists by =-created_at= with the identifier as tie-breaker |
+| 21 | WP19 | Two points of the schema: where a tombstone lives, and whether the accepted key generations are stored. ADR 0012 audits a key-generation change; the model's KEY rules name no audit event; preflight may not write | A tombstone table of its own, so finalization removes the account row; the accepted labels stored, and they and the audit event written at Koseki's start, not at preflight |
+| 22 | WP23 | Which failed authentications are audited. ADR 0012 says "selected by policy" and no policy exists | No audit row for a failed authentication, only a log event: a row for each failure lets an unauthenticated caller grow the database |
+| 23 | WP23, WP24 | Request cases no record settles: the order of the checks inside stage 1, and whether a request that fails CSRF still updates the session's last use; a foreign =Origin= on sign-in; an unsafe session request with no =Origin=; a cookie and a bearer together | Credential, then =Origin= and CSRF, then principal kind and policy, then the body rule, with no touch on a refusal; refuse sign-in when =Origin= is present and not allowed, accept it when absent; refuse the unsafe request; =Authorization= wins and a bad bearer never falls back to the cookie |
+| 24 | WP27 | Authentication in =full=, and the contract suite's credentials | Koseki's authenticator is the only one in a built profile, and =spine= keeps deny-all. One operation of a remaining fake is declared authenticated, which P2 decision 15 had ruled out while no subject existed. The suite runs =create-admin= on its own database, signs in once for each role and mints tokens through the API |
+| 25 | WP25, WP32, WP34 to WP38 | Outcomes the model leaves open, each rare and each put when its package starts, with how rare it is and what must happen for it: a session or account gone at the final transaction of a rotation; the budget of an own deletion refused by =last_admin=; a worker's write that waits out the busy timeout; a receipt for another subject; whether tombstones are read again after reconciliation's first step; whether a resumption is audited | In that order: =authentication-failed=, as the model already says for a token's issue; both units refunded, since no guess failed; the step did not happen, nothing is charged and the worker tries again; a retryable failure, as for a success with no receipt; read again; one audit event |
+| 26 | WP13, before the fragment is fixed | An administrator's stored =POST /subjects= response can keep a deleted person's login and display name after finalization. Rare: the account must be created with a key and its deletion finalized before that record is purged, which is 24 hours plus at most one maintenance interval | Koseki keeps, in a table of its own, which of its keyed records name which subject, and finalization deletes those records through a library function that deletes one record by its scope and key. The library's table gains no column and the library still does not look inside a response; the model's IDM-02 says only the subject's own records are deleted, so this needs the owner's word and a ledger row. The other choice is to accept the limit and state it, against ADR 0012 AC 49's "removes Koseki PII" |
+| 27 | WP24, the first =201= | Four places where ADR 0014's operations and ADR 0003's rules do not fit: =If-Match= on four =DELETE= operations and =PUT /me/password=; the =Location= of a session and of a setup token; a =202= whose requester cannot read the operation; =not-in-build= and =deletion-pending= against snake_case enum values | No =If-Match= on those five; =Location= for a session at =/sessions/current= and none for a setup token; the identifier in the =202= body; snake_case on the wire. Two of these go against ADR 0003 as written ("Validators" requires =If-Match= on =PUT=, =PATCH= and =DELETE=; "Successful statuses" gives a =201= a =Location=), so they need an amendment of ADR 0003 or of ADR 0014, drafted for the owner before WP24 |
+| 28 | WP32 | The maintenance worker's wait and batch size, which no record gives | Fixed in code, not keys: a wait of at most 30 s and a batch of 500 rows, as starting values |
+| 29 | WP40 | Whether an image of =full= is built and smoked. P2 decision 23 kept it out because it about doubles the image job; =libargon2= in the final image has no other test | An unreleased image of =full= beside =spine='s, with the added CI minutes measured first |
+| 30 | WP19 | Verification choices the verification plan leaves to this phase: the longer seeded suite, the audit command's name, three lint checks not built | The command's name at WP19; each lint check with the first package whose tests need it |
+| 31 | WP16 | The instant a lease expires (MD-LIF-18). The model's DEL-07 says "at or before =now=" | Expired at its expiry second, everywhere, after the Akaibu and Shimbun models are checked for another word |
+| 32 | WP6 | ADR 0008 says business operations declare the session-or-bearer alternatives; ADR 0014 has operations that refuse an API token (P2 decision 26 left the fact to Phase 3) | A session-only operation documents the session alternative alone. A ledger row; ADR 0008's sentence changes only on the owner's word |
+
+* Record gaps found while planning
+
+Each gets its ledger row when its decision is taken or its package starts.
+None changes a record's text here.
+
+- The approach plan says the deletion operation "uses one of its two
+  groups" of the leases library, and that the leases interface is fixed
+  against Akaibu; ADR 0018 assigns Koseki both groups and says the library
+  "has no first full consumer". ADR 0018 wins: Phase 3 builds both.
+- ADR 0002's "exactly the runs" has no state for a service being built
+  (decision 3).
+- ADR 0018 has two suites read the route manifest; ADR 0002 forbids those
+  suites =konbini.lib.http= (decision 15).
+- ADR 0018's idempotency adapter has no place for a replay that differs
+  from the first answer, which three Koseki operations require (WP15).
+- ADR 0004 declares one verifier key of each kind; ADR 0012 requires two
+  generations and a label (decision 8).
+- ADR 0004 fixes four context members; ADR 0014 has operations that need
+  the session (decision 6).
+- ADR 0003's rules against ADR 0014's operations, four places (decision
+  27).
+- ADR 0015 on one pinned version of every native library, against three
+  sources of =libargon2= that nothing holds to one version (decision 12).
+- The Phase 1 plan sent ADR 0007 AC 25 to 27 and ADR 0009 AC 7 whole to
+  Phase 3; AC 25 names Shimbun, AC 26 and 27 need several leased items, and
+  AC 7's example is Akaibu's key ("Out of scope").
+- ADR 0008's session-or-bearer sentence against ADR 0014's session-only
+  operations (decision 32).
+- ADR 0012 AC 49 against the model's IDM-02, for an administrator's stored
+  response (decision 26).
+- ADR 0015's memory rule covers the default of two concurrent hashes; at
+  the allowed maximum of 16 the hashes alone need 1 GiB.
+- The model puts a password policy rejection before admission; ADR 0014's
+  settlement table has no such row.
+- P2's row for CD-43 names a FIFO, which the code already refuses.
+- P2 "Out of scope" says decision 4 gives Phase 3 three repeats; decision 4
+  names two. All three are done.
+
+* Risks
+
+- *The size of the phase.* Forty-two packages, about twice Phase 2. A
+  stage that overruns is cut at its checkpoint; decision 1 offers a split.
+- *The stage interface changes under working code.* WP6, WP7, WP9 and WP14
+  change what four fakes and the contract suite use. They come first and
+  one at a time.
+- *Koseki becomes every request's bottleneck.* Its pool serves each
+  authenticated request, and the last-used touch puts a write in stage 1. A
+  busy Koseki database gives a =503= on another service's read.
+- *Race and failpoint tests.* The model's race table has 83 rows and the
+  verification plan schedules 27 Koseki races. A race shown by timing
+  passes by luck.
+- *Deletion looks finished before it is.* WP35 and WP36 pass their tests
+  while an expired lease is still stuck.
+- *A stand-in participant proves less than it seems.* One table does not
+  show a real purge across many. The exit boxes say "with the fixture
+  participant".
+- *Native code in the process.* In the platform-facts spike, ending a
+  thread inside a hash ended the process on arm64. A hash in progress is
+  waited for within the grace time, never interrupted.
+- *Hashing time in tests.* Each hash uses 64 MiB and four threads, and the
+  hash slots default to two.
+- *Formats frozen by use.* Decision 19.
+- *The swap.* WP27 touches about a dozen files and redesigns the arranged
+  =503= cases. The renaming is done mechanically first.
+- *The idempotency table is hard to change.* A published fragment version
+  is never edited. WP13 ends with a review against all four services.
+- *A suite that passes while checking nothing.* Each group reports an empty
+  subject, and each run has its own watched failure.
+- *CI cost.* A pinned library build and a second image both add minutes; a
+  whole run was about 50 runner-minutes at the end of Phase 2. Each is
+  measured before it is chosen.
+- *A browser client on another site.* With =SameSite=Lax=, a browser does
+  not send the session cookie on a cross-site request, so such a client
+  could use only API tokens; a client on a sibling subdomain is same-site.
+  This is from knowledge of browsers, not from a record or a run. It
+  matters for the first client and is put to the owner with the CORS
+  package.
+
+* Review record
+
+| Date | Who | What was reviewed | Result | Open after it |
+|------+-----+-------------------+--------+---------------|
+| 2026-12-28 | Five read-only planners, then the foreman | The records that give Phase 3 its work (ADR 0002 to 0005, 0007 to 0009, 0012, 0014, 0015, 0018, the Koseki state model, the verification plan, the coverage manifest, the ledger), the code as it is, and what Phases 1 and 2 hand on. Their reports are in the ignored directory =.guix-env/tmp/phase3-inputs/= of the owner's checkout and do not survive a fresh clone | This plan. Seventeen of the planners' load-bearing citations were checked against the records and the code, and held. Nothing was run. ADR 0001, 0006, 0010, 0011, 0013, 0016 and 0017 were read only in part or not at all | A read-only review |
+| 2026-12-28 | A read-only review of the draft | Every numbered citation and quoted heading; the 67 transitions, the 120 acceptance criteria of ADR 0004, 0012 and 0014, and the Phase 2 rows that name Phase 3, each for a home; the order of the packages; the table of what exists, against the code; the decisions, against the records and Phase 2's decisions | Twelve blocking findings and about thirty smaller ones, all corrected: the exit sentence claimed on an executable with no protected operation outside Koseki; ADR 0007 AC 25 to 27 and ADR 0009 AC 7, which Koseki alone cannot meet; criteria cited at a package that only begins them (the rule that a criterion is ticked at its last package is new); two decisions placed after the package that first needs them, each against a record without saying so; an order among three libraries; the secret canary and the generated histories, which the verification plan requires from the first package that handles a secret; five headings that do not exist; =libargon2='s sources miscounted. The transitions, the criteria and the four runs were each found once | Decisions 9 to 32, each at its package. Not checked by the review: the race rows of the verification plan against the packages; the supervisor, pool and migration runner; ADR 0006, 0010, 0011, 0013, 0016 and 0017 |

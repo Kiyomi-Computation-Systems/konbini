@@ -20,14 +20,12 @@ Docker container.
   status is "Proposed" is not binding yet: do not implement it until it
   is accepted.
 
-**Status: between Phase 2 and Phase 3.** Phase 2, the capability-mounted
-front door, closed on 2026-12-28 (`.plans/phase-02-front-door.org`, "Review
-record"): public mounts, the request path, the wire conventions, OpenAPI,
-and a `full` profile of fake providers. Phase 3 is the Koseki vertical
-slice (`.plans/konbini-rearchitecture-approach.org`, "Phase 3"). It has no
-plan yet: write `.plans/phase-03-*.org` and have the owner approve it
-before any Phase 3 code. The Phase 2 plan's "Out of scope" and "Moved, with
-the phase" tables say what Phase 3 inherits.
+**Status: Phase 3, the Koseki vertical slice.** The plan is
+`.plans/phase-03-koseki.org`, approved on 2026-12-28: the first real
+service, under `services/koseki/`, with the real stage 1 of the request
+path, the idempotency, leases and deletion libraries, and account deletion.
+Phase 2, the capability-mounted front door, closed on 2026-12-28
+(`.plans/phase-02-front-door.org`, "Review record").
 
 - Build in the order of the plan's work packages. Each package starts with
   a failing test and names the deliberate defect that must make it fail.
@@ -46,8 +44,9 @@ The repository also holds the build toolchain and the spikes:
   test-first rule and from nothing else. Never copy spike code into the
   product, and never make anything outside `spikes/` depend on it.
 - No service, library or application code is written until its phase
-  begins. Until a Phase 3 plan is approved that means none: `services/`
-  stays absent. `CHANGELOG.md` is created with the first release.
+  begins. In Phase 3 that means Koseki and the libraries its plan names;
+  `services/koseki/` appears with the plan's WP19. `CHANGELOG.md` is
+  created with the first release.
 - The state models, the verification plan and the accepted decision
   records are frozen against review-and-fix rounds. Record a defect in
   `.plans/characterization/failure-ledger.org`; change the text only when
