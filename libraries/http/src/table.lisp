@@ -249,7 +249,8 @@ so its candidates are compared with those of the structures after it."
 
 (defun %head-ids (candidates administration)
   "The identifiers of the HEAD operations with no GET operation of the same
-composed template, kind, policy, authentication, principal and validator."
+composed template, kind, policy, authentication, principal, rules for a token and
+validator."
   (declare (ignore administration))
   (let* ((routes (mapcar #'%candidate-%route candidates))
          (gets (make-hash-table :test 'equal)))
@@ -269,6 +270,8 @@ composed template, kind, policy, authentication, principal and validator."
                                        (%policy-data (%route-%operation get)))
                                 (eq (operation-principal (%route-%operation route))
                                     (operation-principal (%route-%operation get)))
+                                (equal (operation-token-rules (%route-%operation route))
+                                       (operation-token-rules (%route-%operation get)))
                                 (eq (operation-authentication (%route-%operation route))
                                     (operation-authentication (%route-%operation get)))
                                 (eq (operation-validator (%route-%operation route))

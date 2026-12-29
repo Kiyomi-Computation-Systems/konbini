@@ -6,7 +6,7 @@
 ;;;; The library holds the shape of a Problem, the check of a catalog and the
 ;;;; five outcome names. The catalog itself is the application's: it is plain
 ;;;; data, read once before the listener starts (decision 11 of the Phase 2
-;;;; plan).
+;;;; plan), and extended with the problems its services own.
 ;;;;
 ;;;; One rule holds for everything made here: a PROBLEM that exists can be
 ;;;; written. WRITE-JSON never refuses (problem-json p). So every text is
@@ -54,6 +54,13 @@ ascending order of status, and for one status in the order the codes are
 listed above. A code the application answers with itself is not here: the
 application checks its own before the listener starts.")
 
+(alexandria:define-constant +problem-members+
+    '("type" "title" "status" "detail" "instance" "code" "request_id" "errors")
+  :test #'equal
+  :documentation "The members ADR 0003 gives every Problem (\"Problem Details\"),
+in the order PROBLEM-JSON writes them. Every other one is an extension member (RFC
+9457, section 3.2), which only a code that a service owns may have.")
+
 (alexandria:define-constant +issue-locations+ '(:body :path :query :header)
   :test #'equal
   :documentation "Where a validation issue can be, in the order issues are
@@ -69,22 +76,25 @@ its table.")
 ;;; The catalog
 
 (defstruct (catalog-entry (:constructor %make-catalog-entry
-                              (%type %code %status %title %detail))
+                              (%type %code %status %title %detail %owner %members))
                           (:copier nil)
                           (:predicate catalog-entry?)
                           (:conc-name %entry-))
-  "One documented problem type. Immutable. Made only by READ-PROBLEM-CATALOG."
+  "One documented problem type. Immutable. Made only by READ-PROBLEM-CATALOG and
+EXTEND-PROBLEM-CATALOG."
   (%type "" :type string :read-only t)
   (%code "" :type string :read-only t)
   (%status 500 :type integer :read-only t)
   (%title "" :type string :read-only t)
-  (%detail "" :type string :read-only t))
+  (%detail "" :type string :read-only t)
+  (%owner nil :type (or null string) :read-only t)
+  (%members '() :type list :read-only t))
 
 (defstruct (problem-catalog (:constructor %make-problem-catalog (%entries %by-code))
                             (:copier nil)
                             (:predicate problem-catalog?))
   "A checked catalog of problem types. Immutable. Made only by
-READ-PROBLEM-CATALOG."
+READ-PROBLEM-CATALOG and EXTEND-PROBLEM-CATALOG."
   (%entries '() :type list :read-only t)
   (%by-code nil :read-only t))
 
@@ -124,31 +134,58 @@ gives none: a fresh string."
   (check-type entry catalog-entry)
   (copy-seq (%entry-%detail entry)))
 
+(defun entry-owner (entry)
+  "The name of the service that owns ENTRY, a CATALOG-ENTRY, a fresh string; or NIL for a
+shared problem, which is the application's (ADR 0003, \"Error catalog
+ownership\")."
+  (check-type entry catalog-entry)
+  (and (%entry-%owner entry) (copy-seq (%entry-%owner entry))))
+
+(defun entry-members (entry)
+  "The names of the extension members that every Problem of ENTRY, a
+CATALOG-ENTRY, has beside +PROBLEM-MEMBERS+: a fresh list, empty for a shared
+problem."
+  (check-type entry catalog-entry)
+  (mapcar #'copy-seq (%entry-%members entry)))
+
 (alexandria:define-constant +entry-keys+ '(:type :code :status :title :detail)
   :test #'equal
-  :documentation "The five keys of a catalog entry.")
+  :documentation "The five keys every catalog entry has. That of an owned problem may
+have :MEMBERS besides.")
 
 (defun %clean-text? (value)
   "True when VALUE is a non-empty string that WRITE-JSON accepts: no NUL and
 no surrogate code point."
   (and (stringp value) (plusp (length value)) (json-value? value)))
 
-(defun %entry-pairs (entry)
-  "The alist (KEY . VALUE) of ENTRY when it is a proper list of ten items
-that gives each of +ENTRY-KEYS+ once; NIL otherwise. Never signals."
+(defun %member-names? (value)
+  "True when VALUE is a proper list of distinct snake_case names, none of them of
++PROBLEM-MEMBERS+."
+  (and (%proper-list? value)
+       (every #'snake-case-name? value)
+       (notany (lambda (name) (member name +problem-members+ :test #'string=)) value)
+       (= (length value) (length (remove-duplicates value :test #'string=)))))
+
+(defun %entry-pairs (entry owner)
+  "The alist (KEY . VALUE) of ENTRY when it is a proper list that gives each of
++ENTRY-KEYS+ once, and at most once :MEMBERS when there is an OWNER, and nothing
+else; NIL otherwise. Never signals."
   (and (%proper-list? entry)
        (labels ((walk (rest pairs)
-                  (cond ((null rest) (and (= (length pairs) 5) pairs))
+                  (cond ((null rest)
+                         (and (every (lambda (key) (assoc key pairs)) +entry-keys+) pairs))
                         ((null (cdr rest)) nil)
-                        ((not (member (car rest) +entry-keys+)) nil)
+                        ((not (or (member (car rest) +entry-keys+)
+                                  (and owner (eq (car rest) :members))))
+                         nil)
                         ((assoc (car rest) pairs) nil)
                         (t (walk (cddr rest) (acons (car rest) (cadr rest) pairs))))))
          (walk entry '()))))
 
-(defun %check-catalog-entry (entry position)
-  "The CATALOG-ENTRY of ENTRY, plain data, at POSITION; signals
+(defun %check-catalog-entry (entry position owner)
+  "The CATALOG-ENTRY of ENTRY, plain data, at POSITION, of OWNER; signals
 CATALOG-INVALID for its first fault."
-  (let ((pairs (%entry-pairs entry)))
+  (let ((pairs (%entry-pairs entry owner)))
     (flet ((fail (reason &optional code)
              (error 'catalog-invalid :reason reason :position position :code code)))
       (unless pairs
@@ -157,7 +194,8 @@ CATALOG-INVALID for its first fault."
             (code (cdr (assoc :code pairs)))
             (status (cdr (assoc :status pairs)))
             (title (cdr (assoc :title pairs)))
-            (detail (cdr (assoc :detail pairs))))
+            (detail (cdr (assoc :detail pairs)))
+            (members (cdr (assoc :members pairs))))
         (unless (snake-case-name? code)
           (fail :bad-code))
         (unless (stringp type)
@@ -171,16 +209,21 @@ CATALOG-INVALID for its first fault."
           (fail :bad-title code))
         (unless (%clean-text? detail)
           (fail :bad-detail code))
+        (unless (%member-names? members)
+          (fail :bad-members code))
         (%make-catalog-entry (copy-seq type) (copy-seq code) status
-                             (copy-seq title) (copy-seq detail))))))
+                             (copy-seq title) (copy-seq detail)
+                             (and owner (copy-seq owner))
+                             (mapcar #'copy-seq members))))))
 
-(defun %check-catalog-entries (entries)
-  "A fresh list of the CATALOG-ENTRYs of ENTRIES, a proper list, in order."
+(defun %check-catalog-entries (entries owner)
+  "A fresh list of the CATALOG-ENTRYs of ENTRIES, a proper list, in order, each
+of OWNER."
   (labels ((walk (rest position checked)
              (if (endp rest)
                  (nreverse checked)
                  (walk (cdr rest) (1+ position)
-                       (cons (%check-catalog-entry (car rest) position) checked)))))
+                       (cons (%check-catalog-entry (car rest) position owner) checked)))))
     (walk entries 0 '())))
 
 (defun read-problem-catalog (entries)
@@ -224,7 +267,7 @@ The condition's code is the entry's code from :BAD-TYPE onwards and for the
 three faults across entries, and NIL before."
   (unless (%proper-list? entries)
     (error 'catalog-invalid :reason :not-a-list :position nil :code nil))
-  (let* ((checked (%check-catalog-entries entries))
+  (let* ((checked (%check-catalog-entries entries nil))
          (by-code (make-hash-table :test 'equal))
          (positions (make-hash-table :test 'equal)))
     (labels ((index (rest position)
@@ -264,6 +307,33 @@ when the catalog has none."
   (check-type catalog problem-catalog)
   (check-type code string)
   (values (gethash code (problem-catalog-%by-code catalog))))
+
+(defun extend-problem-catalog (catalog owner entries)
+  "A fresh PROBLEM-CATALOG: the entries of CATALOG, then those of ENTRIES, plain
+data as READ-PROBLEM-CATALOG takes it, whose owner is OWNER, a service's name.
+An entry here may have a sixth key, :MEMBERS, the names of the extension members
+that each Problem of its code has: a proper list of distinct snake_case names, none
+of +PROBLEM-MEMBERS+; without it there are none. CATALOG is not changed. Signals
+CATALOG-INVALID for the first fault of an entry, with the reasons of
+READ-PROBLEM-CATALOG and after them :BAD-MEMBERS, and then :DUPLICATE-CODE for a code
+that CATALOG or an earlier entry has, whoever owns it. A position is that in
+ENTRIES."
+  (check-type catalog problem-catalog)
+  (check-type owner (and string (not (string 0))))
+  (unless (%proper-list? entries)
+    (error 'catalog-invalid :reason :not-a-list :position nil :code nil))
+  (let ((added (%check-catalog-entries entries owner))
+        (by-code (alexandria:copy-hash-table (problem-catalog-%by-code catalog))))
+    (labels ((index (rest position)
+               (unless (endp rest)
+                 (let ((code (%entry-%code (car rest))))
+                   (when (nth-value 1 (gethash code by-code))
+                     (error 'catalog-invalid :reason :duplicate-code
+                                             :position position :code code))
+                   (setf (gethash code by-code) (car rest)))
+                 (index (cdr rest) (1+ position)))))
+      (index added 0))
+    (%make-problem-catalog (append (problem-catalog-%entries catalog) added) by-code)))
 
 ;;; Validation issues
 
@@ -388,7 +458,7 @@ when it has none."
 ;;; The Problem
 
 (defstruct (problem (:constructor %make-problem
-                        (%entry %detail %request-id %issues))
+                        (%entry %detail %request-id %issues %members))
                     (:copier nil)
                     (:predicate problem?))
   "One Problem: an occurrence of a catalogued problem type in one request.
@@ -396,10 +466,11 @@ Immutable. Made only by MAKE-PROBLEM and the functions built on it."
   (%entry nil :read-only t)
   (%detail "" :type string :read-only t)
   (%request-id "" :type string :read-only t)
-  (%issues '() :type list :read-only t))
+  (%issues '() :type list :read-only t)
+  (%members '() :type list :read-only t))
 
 (defmethod print-object ((problem problem) stream)
-  "Print the code, never the detail, the request identifier or an issue."
+  "Print the code, never the detail, the request identifier, an issue or a member."
   (print-unreadable-object (problem stream)
     (format stream "PROBLEM ~A" (%entry-%code (problem-%entry problem)))))
 
@@ -435,7 +506,46 @@ or parameter, an issue with neither first; then by code; then by detail."
   "True when LEFT comes strictly before RIGHT in the order of issues."
   (minusp (%compare-issues left right)))
 
-(defun make-problem (catalog code request-id &key detail issues)
+;;; Extension members, an alist of a name and a JSON value
+
+(defun %checked-members (members)
+  "MEMBERS, the extension members of one Problem, with a fresh spine and fresh names;
+or PROBLEM-INVALID, whose report shows nothing of them:
+
+  :bad-members        MEMBERS is no proper list of conses (NAME . VALUE) whose NAME
+                      is a lowercase snake_case name
+  :standard-member    a NAME is one of +PROBLEM-MEMBERS+
+  :duplicate-member   two are equal
+  :bad-member-value   a VALUE is one that WRITE-JSON refuses, by itself or inside
+                      the Problem"
+  (flet ((fail (reason)
+           (error 'problem-invalid :reason reason)))
+    (unless (and (%proper-list? members)
+                 (every (lambda (member) (and (consp member) (snake-case-name? (car member))))
+                        members))
+      (fail :bad-members))
+    (let ((names (mapcar #'car members)))
+      (when (some (lambda (name) (member name +problem-members+ :test #'string=)) names)
+        (fail :standard-member))
+      (unless (%member-names? names)
+        (fail :duplicate-member))
+      (unless (and (every (lambda (member) (json-value? (cdr member))) members)
+                   (json-value? (json-object-from-alist members)))
+        (fail :bad-member-value))
+      (mapcar (lambda (member) (cons (copy-seq (car member)) (cdr member))) members))))
+
+(defun %member-fault (entry members)
+  "What is wrong with MEMBERS, checked extension members, for a Problem of ENTRY:
+:UNDECLARED-MEMBER when one is not of ENTRY-MEMBERS, else :MISSING-MEMBER when one of
+those is not there, else NIL."
+  (let ((declared (%entry-%members entry)))
+    (cond ((notevery (lambda (member) (member (car member) declared :test #'string=)) members)
+           :undeclared-member)
+          ((notevery (lambda (name) (assoc name members :test #'string=)) declared)
+           :missing-member)
+          (t nil))))
+
+(defun make-problem (catalog code request-id &key detail issues members)
   "The PROBLEM of the type CODE names in CATALOG, for the request REQUEST-ID.
 
   - CODE is a string, a code of CATALOG. The type, the title and the status
@@ -448,6 +558,8 @@ or parameter, an issue with neither first; then by code; then by detail."
     +ISSUE-LOCATIONS+; then by pointer or parameter, an issue with neither
     first and the others in ascending code-point order (STRING<); then by
     code, then by detail, both ascending. The order given changes nothing.
+  - MEMBERS is the extension members as MAKE-REFUSAL takes them: those that the
+    entry of CODE declares (ENTRY-MEMBERS), each and no other.
 
 Signals a TYPE-ERROR (by CHECK-TYPE) when CATALOG is no PROBLEM-CATALOG,
 CODE or REQUEST-ID no string, DETAIL neither a string nor NIL, or ISSUES no
@@ -457,6 +569,10 @@ these reasons that holds:
   :unknown-code      CATALOG has no entry of CODE
   :bad-request-id    REQUEST-ID is no canonical UUIDv7
   :bad-detail        DETAIL is empty, or holds a NUL or a surrogate
+  :bad-members, :standard-member, :duplicate-member, :bad-member-value
+                     MEMBERS is not what MAKE-REFUSAL takes
+  :undeclared-member, :missing-member
+                     MEMBERS has one CODE does not declare, or lacks one it does
 
 DETAIL is a sentence the caller wrote. It is never a condition's printed
 form and never text of the request (ADR 0003, \"Information disclosure\").
@@ -476,10 +592,15 @@ not end."
       (error 'problem-invalid :reason :bad-request-id))
     (when (and detail (not (%clean-text? detail)))
       (error 'problem-invalid :reason :bad-detail))
-    (%make-problem entry
-                   (copy-seq (or detail (%entry-%detail entry)))
-                   (copy-seq request-id)
-                   (stable-sort (copy-list issues) #'%issue-before?))))
+    (let* ((members (%checked-members members))
+           (fault (%member-fault entry members)))
+      (when fault
+        (error 'problem-invalid :reason fault))
+      (%make-problem entry
+                     (copy-seq (or detail (%entry-%detail entry)))
+                     (copy-seq request-id)
+                     (stable-sort (copy-list issues) #'%issue-before?)
+                     members))))
 
 (defun problem-type (problem)
   "The type URN of PROBLEM: a fresh string."
@@ -542,7 +663,8 @@ always present):
 and then errors, only when PROBLEM has at least one validation issue: an
 array of objects in the Problem's order, each with these members in this
 order: location (body, path, query or header), then pointer or parameter
-when the issue has one, then code, then detail."
+when the issue has one, then code, then detail. The extension members come last, in
+the order they were given."
   (check-type problem problem)
   (let ((issues (problem-%issues problem)))
     (json-object-from-alist
@@ -556,7 +678,8 @@ when the issue has one, then code, then detail."
             (cons "request_id" (problem-request-id problem)))
       (and issues
            (list (cons "errors" (json-array-from-list
-                                 (mapcar #'%issue-json issues)))))))))
+                                 (mapcar #'%issue-json issues)))))
+      (problem-%members problem)))))
 
 (defun unexpected-condition-problem (catalog condition request-id)
   "The generic 500: the PROBLEM of internal_error in CATALOG for REQUEST-ID,

@@ -88,13 +88,15 @@ then each capability in profile order."
 
 ;;; Composition
 
-(defun %composed-document (base entries mounts table version
+(defun %composed-document (base entries mounts table version catalog
                            &key (checkpoint (constantly nil)))
-  "The composed document of BASE, the octets of a base document, and the
+  "Two values: the composed document of BASE, the octets of a base document, and the
 fragments of ENTRIES, (CAPABILITY-SPEC . SERVICE-SPEC), under MOUNTS and the
 route TABLE composed from them, with VERSION as info.version: check the base and
 each fragment (CHECKPOINT is called before each), compose them, and compare the
-routes, the application's own included, with the document. Signals
+routes, the application's own included, with the document; and the problem
+catalog CATALOG, the shared one, with the problems those services declare
+(COMPOSE-PROBLEMS). Signals
 PROFILE-DOCUMENTS-INVALID, COMPOSITION-FAILED, COMPARISON-FAILED or
 CANONICAL-UNWRITABLE, as each step does. The start and COMPOSE-PROFILE-DOCUMENT
 both compose here."
@@ -106,7 +108,11 @@ both compose here."
          (document (compose checked-base fragments mounts table :version version)))
     (compare-routes (append (table-triples table) (%operational-triples))
                     (document-triples document))
-    document))
+    (values document
+            (compose-problems catalog
+                              (mapcar (lambda (entry fragment)
+                                        (cons (service-spec-name (cdr entry)) fragment))
+                                      entries fragments)))))
 
 (defun %id-list? (value)
   "True when VALUE is a proper list of keywords."
@@ -164,7 +170,8 @@ CANONICAL-UNWRITABLE."
                                      (funcall (capability-spec-manifest (car entry))))))
                             entries))
          (table (compose-route-table mount-map manifests)))
-    (%composed-document base entries mount-map table version)))
+    (values (%composed-document base entries mount-map table version
+                                (read-application-catalog (application-problems))))))
 
 (defun %legal-enablement? (profile ids)
   (handler-case (progn (make-activation-plan profile (%enablement-settings profile ids)) t)

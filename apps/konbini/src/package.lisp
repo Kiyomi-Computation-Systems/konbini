@@ -17,13 +17,14 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
   (:import-from #:konbini.lib.http
                 #:find-route #:route-table-routes #:route-capability #:route-operation
                 #:operation-handler-factory #:operation-id #:operation-stages?
+                #:operation-stages-fit?
                 #:operation-allows?
                 #:make-operation-stages #:make-cursor-key
                 #:make-application-stages #:make-request-head #:run-request-stages
                 #:make-refusal #:refusal-code #:refusal-allow #:refusal-retry-after
-                #:refusal-problem #:refusal? #:operation-kind #:operation-authentication
+                #:refusal-problem #:refusal-member-fault #:refusal? #:operation-kind #:operation-authentication
                 #:+problem-type-prefix+ #:+problem-media-type+ #:read-problem-catalog
-                #:find-catalog-entry #:entry-status #:catalog-invalid #:make-problem
+                #:find-catalog-entry #:entry-status #:entry-owner #:catalog-invalid #:make-problem
                 #:problem #:problem-status
                 #:problem-json #:unexpected-condition-problem
                 #:validate-mounts #:mount-of #:mount-map-entries #:read-route-manifest
@@ -32,7 +33,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
                 #:if-none-match?)
   (:import-from #:konbini.lib.openapi
                 #:embedded-document #:check-base #:check-fragment #:fragment-capability
-                #:compose #:canonical-json #:canonical-digest #:make-route-triple
+                #:compose #:compose-problems #:canonical-json #:canonical-digest #:make-route-triple
                 #:table-triples #:document-triples #:compare-routes
                 #:document-invalid #:document-invalid-reason #:document-invalid-pointer
                 #:composition-failed #:composition-failed-reason

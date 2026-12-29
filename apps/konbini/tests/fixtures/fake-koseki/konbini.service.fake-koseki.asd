@@ -7,7 +7,8 @@ full profile (Phase 2 plan, WP21), never released."
   :serial t
   :components ((:file "package")
                (:file "conditions")
-               (:file "service"))
+               (:file "service")
+               (:file "budget"))
   :in-order-to ((test-op (test-op "konbini.service.fake-koseki/tests"))))
 
 (defsystem "konbini.service.fake-koseki/http"
@@ -26,7 +27,7 @@ full profile (Phase 2 plan, WP21), never released."
   :description "The tests of konbini.service.fake-koseki."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.fake-koseki" "konbini.service.fake-koseki/http" "konbini.lib.config" "konbini.lib.http"
-               "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.openapi"
+               "konbini.lib.identity/fixture" "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.openapi"
                "konbini.lib.sqlite" "konbini.lib.test-support" "parachute")
   :pathname "tests/"
   :serial t

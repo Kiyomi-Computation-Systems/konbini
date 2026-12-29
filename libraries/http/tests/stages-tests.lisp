@@ -48,7 +48,8 @@ is made with the internal constructor of the operation."
                          (operation-contract read) (operation-handler-factory read)
                          (operation-authentication read) (operation-validator read)
                          (operation-body read) :accepted (operation-query read)
-                         (operation-principal read))
+                         (operation-principal read) (operation-token-rules read)
+                         (operation-budget read))
                         read)))
     (konbini.lib.http::%make-route method (concatenate 'string "/api/v1/archives" template)
                                    :archives operation)))
@@ -109,7 +110,8 @@ functions of :ADMISSION, :TRANSPORT, :AUTHENTICATION, :FENCE-ENTRY,
 :BODY a body that is not JSON, or for an operation with no body a VALIDATE
 that refuses. OVERRIDES is an alist (NAME . FUNCTION): the recorded function
 NAME (:ADMIT :TRANSPORT :AUTHENTICATE :RATE-LIMIT :FENCE-ENTRY :VALIDATE
-:GATE :HANDLER) then answers what FUNCTION returns for its arguments. RAW is
+:GATE :HANDLER, and :BUDGET-ADMISSION and :BUDGET-RELEASE, which are given for an
+operation that declares a budget; the admission passes :TICKET) then answers what FUNCTION returns for its arguments. RAW is
 a list of keyword arguments that go first to RUN-REQUEST-STAGES. REQUEST-VALUE
 is the object given as the request. Answers a
 STAGES-RESULT: its outcome is :TYPE-ERROR or :VIOLATED (with the stage as
@@ -123,7 +125,8 @@ its value) when RUN-REQUEST-STAGES signals those."
                                 :if-match (if (member :validator refuse-at) nil "\"v1\""))))
          (answer (if (and (member :routing refuse-at) (eq answer :found)) :not-found answer))
          (route (stages-route :method method :kind kind :request request))
-         (body? (not (eq :none (operation-body (route-operation route))))))
+         (body? (not (eq :none (operation-body (route-operation route)))))
+         (budget? (not (eq :none (operation-budget (route-operation route))))))
     (labels ((refuse? (stage) (and (member stage refuse-at) t))
              (stage-function (name pass-value refuse?)
                (lambda (&rest arguments)
@@ -141,6 +144,9 @@ its value) when RUN-REQUEST-STAGES signals those."
                               :rate-limit (stage-function :rate-limit nil (refuse? :rate-limit)))
                              application))
             (operation (make-operation-stages
+                        :budget-admission (and budget?
+                                               (stage-function :budget-admission :ticket nil))
+                        :budget-release (and budget? (stage-function :budget-release nil nil))
                         :fence-entry (and fence?
                                           (stage-function :fence-entry nil (refuse? :fence-entry)))
                         :validate (and validate?
@@ -398,6 +404,19 @@ a cell whose first item counts the calls."
       (dolist (bad '(:x "f" 5))
         (is eq :type-error
             (stages-signal (lambda () (make-operation-stages key bad :handler function))))))
+    ;; the two functions of a budget come together
+    (true (operation-stages? (make-operation-stages :budget-admission function
+                                                    :budget-release function
+                                                    :handler function)))
+    (dolist (bad (list nil :x "f" 5))
+      (is eq :type-error
+          (stages-signal (lambda ()
+                           (make-operation-stages :budget-admission function :budget-release bad
+                                                  :handler function))))
+      (is eq :type-error
+          (stages-signal (lambda ()
+                           (make-operation-stages :budget-admission bad :budget-release function
+                                                  :handler function)))))
     (false (operation-stages? nil))))
 
 ;;; The body
@@ -1431,3 +1450,67 @@ DECLARED, for a request whose query has NAMES, in order."
       (let ((result (apply #'stages-run :request-value query keys)))
         (is string= "validation_error" (stages-code result) "~S" (getf keys :request))
         (false (stages-called? result :handler))))))
+
+;;; The extension members of a refusal (Phase 3, WP8)
+
+(define-test stages-a-refusal-holds-its-extension-members-as-data
+  (let* ((name (copy-seq "artifact_id")) (members (list (cons name "x") (cons "tags" (vector 1 2))))
+         (refusal (make-refusal "artifact_made" :members members)))
+    (is equal '() (refusal-members (make-refusal "conflict")))
+    (is equalp '(("artifact_id" . "x") ("tags" . #(1 2))) (refusal-members refusal))
+    (fill name #\X)
+    (setf (cdr (first members)) 5 (cdr (first (refusal-members refusal))) 6)
+    (is equalp '(("artifact_id" . "x") ("tags" . #(1 2))) (refusal-members refusal))
+    (false (search "artifact_id" (prin1-to-string refusal)))))
+
+(define-test stages-an-extension-member-is-no-standard-member
+  (flet ((reason (members)
+           (stages-signal (lambda () (make-refusal "artifact_made" :members members) :made))))
+    (dolist (name '("type" "title" "status" "detail" "instance" "code" "request_id" "errors"))
+      (is equal '(:problem-invalid :standard-member) (reason (list (cons "a" 1) (cons name 1)))
+          name))
+    (dolist (members (list 5 '(1) '(("a" . 1) . 2) '((:a . 1)) '(("Aa" . 1)) '(("a-b" . 1))
+                           '((nil . 1))))
+      (is equal '(:problem-invalid :bad-members) (reason members) "~S" members))
+    (is equal '(:problem-invalid :duplicate-member) (reason '(("a" . 1) ("a" . 2))))
+    ;; what WRITE-JSON would refuse, one level inside the Problem too
+    (dolist (value (list nil t :x '(1) 1/2 (string (code-char 0))
+                         (reduce (lambda (inner index) (declare (ignore index)) (vector inner))
+                                 (make-list konbini.lib.json:+json-max-depth+)
+                                 :initial-value 1 :from-end nil)))
+      (is equal '(:problem-invalid :bad-member-value) (reason (list (cons "a" value)))))
+    (is equal '(:value :made) (reason '(("a" . :false) ("b_2" . 0))))))
+
+(define-test stages-a-refusal-keeps-its-members-through-the-stages
+  ;; RUN-REQUEST-STAGES stamps a copy
+  (is equal '(("artifact_id" . "x"))
+      (multiple-value-bind (outcome refusal)
+          (run-request-stages
+           (make-application-stages
+            :admit (lambda ()
+                     (values :refuse (make-refusal "artifact_made"
+                                                   :members '(("artifact_id" . "x")))))
+            :transport (lambda () (values :pass nil))
+            :authenticate (lambda (&rest arguments) (declare (ignore arguments)) (values :pass nil))
+            :rate-limit (lambda (&rest arguments) (declare (ignore arguments)) (values :pass nil)))
+           (make-request-head) :not-found)
+        (is eq :refused outcome)
+        (is eq :admission (refusal-stage refusal))
+        (refusal-members refusal))))
+
+(define-test stages-a-refusal-of-other-members-than-declared-has-a-fault
+  (let ((catalog (problems-owned '("a" "b"))))
+    (flet ((fault (code &rest names)
+             (refusal-member-fault
+              (find-catalog-entry catalog code)
+              (make-refusal code :members (mapcar (lambda (name) (cons name 1)) names)))))
+      (is eq nil (fault "artifact_made" "b" "a"))
+      (is eq nil (fault "conflict"))
+      (is eq :undeclared-member (fault "conflict" "a"))
+      (is eq :undeclared-member (fault "artifact_made" "a" "b" "c"))
+      (is eq :undeclared-member (fault "artifact_made" "a" "c"))
+      (is eq :missing-member (fault "artifact_made" "a"))))
+  (let ((problem (refusal-problem (problems-owned '("a"))
+                                  (make-refusal "artifact_made" :members '(("a" . "v")))
+                                  *problems-id*)))
+    (is equal "v" (konbini.lib.json:json-object-get (problem-json problem) "a"))))

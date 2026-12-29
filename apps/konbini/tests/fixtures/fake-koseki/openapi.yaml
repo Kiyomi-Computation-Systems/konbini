@@ -50,8 +50,118 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/accounts.Audit"}
               example: {entry_count: 0}
+  /subjects/{subject_id}/state:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    put:
+      operationId: "accounts.replaceState"
+      summary: "Replace the state of a subject"
+      description: "An API token may not name the state active, nor its own subject: 403."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - name: "If-Match"
+          in: "header"
+          required: true
+          description: "The entity tag of the subject as last read."
+          schema: {type: "string"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.State"}
+            example: {state: "disabled"}
+      responses:
+        "200":
+          description: "The state as it now is."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.State"}
+              example: {state: "disabled"}
+  /sessions:
+    post:
+      operationId: "accounts.createSession"
+      summary: "Sign in"
+      description: "Attempts that fail are counted: after some of them the answer is 429 until Retry-After has passed."
+      tags: ["accounts"]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.SignIn"}
+            example: {login_name: "ada", password: "open sesame"}
+      responses:
+        "200":
+          description: "The session."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Session"}
+              example: {authenticated: true}
+  /subjects/{subject_id}/administrator:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    delete:
+      operationId: "accounts.removeAdministrator"
+      summary: "End a subject's role of administrator"
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "204":
+          description: "The subject is no administrator."
+          headers:
+            ETag:
+              required: true
+              description: "The entity tag of the subject as it now is."
+              schema: {type: "string"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "409":
+          description: "last_admin: the subject is the last administrator."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Problem"}
+                  - {$ref: "#/components/schemas/accounts.LastAdminMembers"}
+              examples:
+                last_admin: {$ref: "#/components/examples/accounts.LastAdmin"}
 components:
+  examples:
+    accounts.LastAdmin:
+      summary: "The service's own problem: this declares it."
+      value: {type: "urn:kcs:konbini:problem:last-admin", title: "Last administrator", status: 409, detail: "One active administrator must remain.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "last_admin", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", administrator_id: "0190f5a1-7c3e-7b21-9d44-0000000000ad"}
   schemas:
+    accounts.LastAdminMembers:
+      type: "object"
+      properties:
+        administrator_id: {$ref: "#/components/schemas/Uuid"}
+      required: ["administrator_id"]
+    accounts.State:
+      type: "object"
+      properties:
+        state: {type: "string", enum: ["active", "disabled"]}
+      required: ["state"]
+      additionalProperties: false
+    accounts.SignIn:
+      type: "object"
+      properties:
+        login_name: {type: "string"}
+        password: {type: "string"}
+      required: ["login_name", "password"]
+      additionalProperties: false
     accounts.Status:
       type: "object"
       properties:

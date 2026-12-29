@@ -1078,7 +1078,7 @@ text changes only on the owner's word (AGENTS.md).
 | 10 | WP4 | The cursor key's name, and whether it is required. No record names it; today a key is made at each start (P2 decision 15) | =application.cursor-key-ref=, optional, with today's random key as the default: leaving it out only makes clients restart a list after a restart. Needs an amendment of ADR 0009. *Decided by the owner on 2026-12-28:* as recommended |
 | 11 | WP4 | The size limit of a secret file. The password blocklist is declared as a secret reference and is a list | A limit for each declaration: small for keys, larger and documented for the blocklist. The limits proposed: 4 KiB for a key, 16 MiB for the blocklist. *Decided by the owner on 2026-12-28:* as recommended |
 | 12 | WP5 | How =libargon2= is pinned. Today: Guix's package, fixed by the channel commit, and Ubuntu's and Debian's, unpinned; nothing holds the three to one version, against ADR 0015 | Built from checksummed source, as SQLite is. It is the only choice that gives one version in three places; it adds CI minutes, measured before it is chosen. The Guix container keeps Guix's package and the doctor compares the versions. *Decided by the owner on 2026-12-28:* as recommended |
-| 13 | WP7 | The =401= and =429= of sign-in and redemption. P2 decision 20 has the composer add them to authenticated operations only and refuse a fragment that writes them | A declared budget on an unauthenticated operation calls for both. This amends decision 20 |
+| 13 | WP7 | The =401= and =429= of sign-in and redemption. P2 decision 20 has the composer add them to authenticated operations only and refuse a fragment that writes them | A declared budget on an unauthenticated operation calls for both. This amends decision 20. *Decided by the owner on 2026-12-29:* as recommended; a fragment still may not write either status itself. *Also decided for WP7:* the rules of stage 1 over the body and the path are declared in the manifest as clauses (the path's subject is the caller's own; a member is present, contains a value, equals a value), not as a function of the service; and the address the transport stage decides is passed to an operation's admission function and to no handler (MD-LIF-98) |
 | 14 | WP13, WP14 | A malformed =Idempotency-Key= (rare: a client with a faulty key generator), and whether =If-Match= is part of the effective request (cannot arise in Phase 3: no keyed Koseki operation takes =If-Match=) | =422= in stage 5, as an issue located in the header; and the validator's value is included where the operation declares one. The library is handed the request's octets and does not depend on =konbini.lib.openapi= |
 | 15 | WP15 | Two suites read the route manifest (ADR 0018), and a =/conformance= system may not depend on =konbini.lib.http=, where its type lives (ADR 0002) | The adapter gives the manifest as the plain list the service writes, taken from the service's own manifest function. No amendment |
 | 16 | WP12 | Where the fragment value and its check live | =konbini.lib.sqlite=: one check, called by each suite |
@@ -1088,7 +1088,7 @@ text changes only on the owner's word (AGENTS.md).
 | 20 | WP22, WP25 (lists), WP32 (filters) | Login-name normalization and limits, display-name and label limits, the sort order of the seven lists, the names of the time-range filters | Login names: NFC, case folded, 1 to 64 code points, no whitespace or control characters. Lists by =-created_at= with the identifier as tie-breaker |
 | 21 | WP19 | Two points of the schema: where a tombstone lives, and whether the accepted key generations are stored. ADR 0012 audits a key-generation change; the model's KEY rules name no audit event; preflight may not write | A tombstone table of its own, so finalization removes the account row; the accepted labels stored, and they and the audit event written at Koseki's start, not at preflight |
 | 22 | WP23 | Which failed authentications are audited. ADR 0012 says "selected by policy" and no policy exists | No audit row for a failed authentication, only a log event: a row for each failure lets an unauthenticated caller grow the database |
-| 23 | WP23, WP24 | Request cases no record settles: the order of the checks inside stage 1, and whether a request that fails CSRF still updates the session's last use; a foreign =Origin= on sign-in; an unsafe session request with no =Origin=; a cookie and a bearer together | Credential, then =Origin= and CSRF, then principal kind and policy, then the body rule, with no touch on a refusal; refuse sign-in when =Origin= is present and not allowed, accept it when absent; refuse the unsafe request; =Authorization= wins and a bad bearer never falls back to the cookie |
+| 23 | WP23, WP24 | Request cases no record settles: the order of the checks inside stage 1, and whether a request that fails CSRF still updates the session's last use; a foreign =Origin= on sign-in; an unsafe session request with no =Origin=; a cookie and a bearer together | Credential, then =Origin= and CSRF, then principal kind and policy, then the body rule, with no touch on a refusal; refuse sign-in when =Origin= is present and not allowed, accept it when absent; refuse the unsafe request; =Authorization= wins and a bad bearer never falls back to the cookie. *Decided by the owner on 2026-12-29, for WP9's interface only:* the authenticator checks the credential and the CSRF token, and the application checks =Origin= for a session principal on an unsafe method, after the authenticator and before the principal and policy checks; a request gets =503= when the authenticating service cannot answer (MD-LIF-100). The other cases wait for WP23 |
 | 24 | WP27 | Authentication in =full=, and the contract suite's credentials | Koseki's authenticator is the only one in a built profile, and =spine= keeps deny-all. One operation of a remaining fake is declared authenticated, which P2 decision 15 had ruled out while no subject existed. The suite runs =create-admin= on its own database, signs in once for each role and mints tokens through the API |
 | 25 | WP25, WP32, WP34 to WP38 | Outcomes the model leaves open, each rare and each put when its package starts, with how rare it is and what must happen for it: a session or account gone at the final transaction of a rotation; the budget of an own deletion refused by =last_admin=; a worker's write that waits out the busy timeout; a receipt for another subject; whether tombstones are read again after reconciliation's first step; whether a resumption is audited | In that order: =authentication-failed=, as the model already says for a token's issue; both units refunded, since no guess failed; the step did not happen, nothing is charged and the worker tries again; a retryable failure, as for a success with no receipt; read again; one audit event |
 | 26 | WP13, before the fragment is fixed | An administrator's stored =POST /subjects= response can keep a deleted person's login and display name after finalization. Rare: the account must be created with a key and its deletion finalized before that record is purged, which is 24 hours plus at most one maintenance interval | Koseki keeps, in a table of its own, which of its keyed records name which subject, and finalization deletes those records through a library function that deletes one record by its scope and key. The library's table gains no column and the library still does not look inside a response; the model's IDM-02 says only the subject's own records are deleted, so this needs the owner's word and a ledger row. The other choice is to accept the limit and state it, against ADR 0012 AC 49's "removes Koseki PII" |
@@ -1250,6 +1250,71 @@ None changes a record's text here.
 - *Not judged:* an example inside a Schema Object (=examples=, =example=,
   =default=), and a parameter whose =content= has an example and no schema.
 
+** From WP7
+
+- *The manifest as it now is:* =:token-refused-when= is a list of rules, each
+  a set of clauses (own subject by a path parameter; a member present,
+  containing a value, equal to a value); a request from any principal but a
+  session is refused =403= when every clause of one rule holds. =:budget= is
+  =:none=, =:after-parse= or, for an authenticated operation only,
+  =:after-validation=. The admission function gets the context, the
+  request, the parsed body and the client address, and passes a ticket to
+  the handler; the library calls the release function once when the handler
+  is never reached.
+- *WP26, WP28 and every package with a ruled route:* the rules are exact
+  only if the service's validation is strict. A token that sends
+  ="permissions": "admin"= as a string, =[["admin"]]=, a member =Permissions=,
+  or its own subject identifier with a leading space or without hyphens
+  passes stage 1. Validation must answer =422= for each (an array of exact
+  names; unknown members refused; the path identifier canonical and never
+  normalised).
+- *WP13, WP14 (decision 26):* the gate receives the context, the request and
+  the validated value; the body's octets are gone by then. A replay or a
+  refusal at the gate releases a ticket. The budget comes before the gate,
+  so a spent budget answers =429= to a retry that could have replayed; no
+  record has an operation with both.
+- *WP20, WP24:* do not copy the fixture's budget
+  (=fake-koseki/src/budget.lisp=): it refunds by key and not by unit, drops
+  attempts in progress when its window rolls over, and does not normalise
+  the login name. One admission can reserve both of ADR 0014's units; the
+  ticket must carry the separate outcomes (keep; refund; refund and clear
+  the pair), and the handler refunds on its own error, since the library
+  does not.
+- *WP25:* =PUT /me/password= fits as session-only with =:after-validation=.
+  Its key needs the login name and the context has the identifier only, so
+  the admission reads the database; it may answer only =429= or =400=, so a
+  vanished account passes a ticket and the handler refuses.
+- *WP9:* the stage runner keeps one value from the authenticator, and it
+  must stay a request context of =konbini.lib.identity=, or the rules signal
+  a type error.
+- *Headers (MD-LIF-99):* a handler does not receive =forwarded=,
+  =x-forwarded-*= or =x-real-ip=. Any other header a proxy adds reaches it.
+
+** From WP8
+
+- *WP26:* call =if-match?= inside the transaction, on the row just read, and
+  answer the shared outcome =revision-precondition-failed=. ADR 0014's order
+  is =404=, =412=, then =409 last_admin=. A tombstone passes NIL and gets
+  =412=.
+- *WP26, WP28 to WP30:* wrap each body's validator in =make-body-validator=.
+  It refuses unknown members; the validator must still refuse a known
+  member of the wrong form (="permissions": "admin"=, =[["admin"]]=) and a
+  null where an object is described. Nothing in the manifest makes a
+  service use it.
+- *Problem codes (MD-LIF-101):* a code belongs to the service that answers
+  it. A service declares it once, as an example Problem, and any operation
+  of that service may show it. An extension member of a Problem is declared
+  the same way and only an own code carries one.
+- *WP10:* the administration capability must hand the composer the
+  contributing service of each group, so that a service's code may be shown
+  by its group under =/admin=.
+- *WP13, WP14:* a replayed =204= with headers passes the same check as a
+  fresh one, if the record brings its header names back as the keywords a
+  handler gives.
+- *Phase 4:* an operation cannot document a =422= code of its own (ADR
+  0013's three), since the composer owns =422= and a declared code that no
+  response shows is refused.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1259,3 +1324,5 @@ None changes a record's text here.
 | 2026-12-29 | Three builders, a read-only review, the foreman | WP1, WP2 and WP3 as built | The review ran 35 planted defects, of which 16 passed every test; it found no lost commit and no wrong verdict of the lint. Six findings were blocking: four tests that could not fail for a main claim, ADR 0002's wording, and CD-27. Corrected, each new test watched failing; the foreman planted six defects of its own across the two rounds, all caught. =make check= passed from cleared caches after each round. | FL-APP-19; MD-LIF-90 (a start step that never returns) and MD-LIF-91, each at its package. Not run: arm64, the image |
 | 2026-12-29 | Two builders, a read-only review, the foreman | WP4 and WP5 as built | The first whole check failed: the worker probe lacked the origin that is now required; corrected by the foreman. The review found no wrong behaviour and no leak of a secret. It planted 32 defects, of which 15 passed every test, three of them on a main claim (half the cursor key unused; an =env:= secret counted in characters; the tarball's checksum step deleted). Corrected, each new test watched failing. | The image build and arm64 are shown by CI alone. MD-LIF-94 and MD-LIF-95 |
 | 2026-12-29 | One builder, a read-only review, the foreman | WP6 as built | The review reached no handler without the check, by nineteen kinds of request, and found no broken record and nothing that fails open. Of its fourteen planted defects four passed every test, three of them on stage 1 (the check skipped for =HEAD=; the policy after the limiter; a refused request counted). Corrected, each new test watched failing. | What WP7, WP9, WP10 and WP23 must add is under "From WP6". Not shown on the built executable, whose authenticator refuses everyone until WP9: the =403= and the =200= |
+| 2026-12-29 | One builder, a read-only review, the foreman | WP7 as built | The review reached no handler with a refused request, by some thirty kinds of body and path; found the body read once on every path and no ticket lost or released twice. Of its 21 planted defects three passed every test. Blocking: headers that can carry the client's address still reached a handler; the owner narrowed the rule (MD-LIF-99). Corrected: an anonymous budget after validation is refused; =make check-openapi= requires =Retry-After= on a =429=. | What later packages must do is under "From WP7". Not shown on the built executable: the =403= of a rule, since its authenticator refuses everyone until WP9 |
+| 2026-12-29 | One builder, a read-only review, the foreman | WP8 as built | The review confirmed the comparison, the refusal of unknown members and the =204= by some sixty kinds of header, body and response, and 17 of its 18 planted defects failed a test. Blocking, both on problem codes: a fragment could show another capability's code and its real answer was then a =500=; and one code could not be answered under two capabilities, which ADR 0014 needs. The owner decided that a code belongs to its service, and that a Problem may carry declared extension members (MD-LIF-101). Also corrected: a =304= with a body left unframed; one long member name defeated the limit of sixteen issues; a status mismatch, an unused code and a misspelt prefix passed composition. | What later packages must do is under "From WP8". ADR 0003, "Error catalog ownership", said "a capability may define" a code: amended with the owner's approval on 2026-12-29 |

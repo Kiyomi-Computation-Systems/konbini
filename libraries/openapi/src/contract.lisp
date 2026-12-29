@@ -17,7 +17,8 @@ string when there is none) and DETAIL a short string or NIL.
 
 A DETAIL holds no text of a body and no value of a header, but for the ledger's
 :UNDOCUMENTED-PAIR, :UNOBSERVED-PAIR and :UNUSED-EXEMPTION, whose detail is a
-status and a content type as observed or written down. Otherwise it is one of:
+status and a content type as observed or written down, and its two for problem
+codes, whose detail is a status and a code the document declares. Otherwise it is one of:
 nothing; a JSON Pointer into the document's schemas; a name the document or the
 rule gives (a header, a security scheme, a member of a Problem); a status; an
 operation identifier; or a word for a body that cannot be read."
@@ -678,9 +679,20 @@ judged."
                  "not-text")))
           (t nil))))
 
-(defun %problem-answer-detail (body status headers)
+(defun %extension-fault (document problem)
+  "The name of the first extension member of PROBLEM, a JSON object, that the
+declaration of its code in DOCUMENT does not show, or else of the first it shows that
+PROBLEM lacks; or NIL. A code that no service declares has none."
+  (let* ((declaration (gethash (values (%get problem "code")) (%declared-codes document)))
+         (declared (and declaration (%extension-names declaration)))
+         (names (%extension-names problem)))
+    (flet ((first-not-in (names others)
+             (find-if-not (lambda (name) (member name others :test #'string=)) names)))
+      (or (first-not-in names declared) (first-not-in declared names)))))
+
+(defun %problem-answer-detail (document body status headers)
   "The name of the first member of the Problem in BODY, octets, that does not
-agree with the answer of STATUS and HEADERS, or NIL. A body that is no JSON
+agree with the answer of STATUS and HEADERS or with DOCUMENT, or NIL. A body that is no JSON
 object is the schema's to judge."
   (multiple-value-bind (value read?) (%read-json body)
     (when (and read? (json-object? value))
@@ -691,7 +703,8 @@ object is the schema's to judge."
                   ((not (equal request-id (values (%get value "request_id")))) "request_id")
                   ((not (and (stringp instance) (uiop:string-suffix-p instance request-id)))
                    "instance")
-                  (t nil)))))))
+                  (t nil))
+            (%extension-fault document value))))))
 
 (defun %body-answer-findings (document response pointer content-type body head?
                               status headers)
@@ -721,7 +734,7 @@ object is the schema's to judge."
                                             (%invalid-body-detail document (%pointer at "schema")
                                                                   content-type body))
                                        (and (string= content-type +problem-media-type+)
-                                            (%problem-answer-detail body status headers)))))
+                                            (%problem-answer-detail document body status headers)))))
                       (if detail
                           (found :invalid-body at detail)
                           '()))
@@ -847,7 +860,9 @@ made before a route is found names no operation).
   read. Also, for a body of application/problem+json that the schema does not
   refuse and that is an object, when its status member is not STATUS, its type
   is not the problem URN of its code, or, where HEADERS have an x-request-id,
-  its request_id is not that value or its instance does not end with it.
+  its request_id is not that value or its instance does not end with it, or
+  when it has an extension member that the declaration of its code does not show
+  (problem-codes.lisp), or lacks one that it shows; a shared code has none.
   Detail: the member's name.
 - :BODY-ON-HEAD: HEAD? is true and BODY is not NIL and not empty.
 - :MISSING-HEADER: a header the response object declares with required true
@@ -1053,14 +1068,70 @@ The parameters are those of the path and of the operation.
 
 ;;; The ledger
 
+(defun %declared-problem? (value)
+  "True when VALUE, the value of an Example Object of components, declares a
+problem of a service (problem-codes.lisp): an object whose type is a problem
+URN."
+  (let ((type (and (json-object? value) (values (%get value "type")))))
+    (and (stringp type) (alexandria:starts-with-subseq +problem-type-prefix+ type))))
+
+(defun %declared-codes (document)
+  "A table with the Problem, as declared, of each problem code the capabilities of
+DOCUMENT declare."
+  (let ((table (make-hash-table :test 'equal)))
+    (dolist (entry (%entries-of document "components" "examples") table)
+      (let ((value (and (json-object? (cdr entry)) (values (%get (cdr entry) "value")))))
+        (when (%declared-problem? value)
+          (setf (gethash (%get value "code") table) value))))))
+
+(defun %documented-codes (document operation declared)
+  "The (STATUS CODE) of each Problem example of OPERATION's responses, in its
+order, whose code is in the table DECLARED."
+  (alexandria:mappend
+   (lambda (member)
+     (let* ((response (and (%status-key? (car member))
+                           (values (%deref document (cdr member) "" "responses"))))
+            (media (cdr (assoc +problem-media-type+ (%entries-of response "content")
+                               :test #'string=))))
+       (mapcan (lambda (example)
+                 (let ((code (and (json-object? (cdr example))
+                                  (values (%get (cdr example) "code")))))
+                   (if (and code (gethash code declared))
+                       (list (list (parse-integer (car member)) code))
+                       '())))
+               (and media (values (%examples-of document media ""))))))
+   (%entries-of operation "responses")))
+
+(defun %ledger-code-findings (document operation pointer declared observed exempted)
+  "The findings of one operation for the codes in the table DECLARED. OBSERVED is
+its table of (STATUS CODE) and EXEMPTED that of its exempted pairs, or NIL."
+  (let ((documented (%documented-codes document operation declared)))
+    (flet ((found (reason pair)
+             (%make-finding reason pointer (format nil "~D ~A" (first pair) (second pair))))
+           (in? (pair table)
+             (and table (gethash pair table))))
+      (append
+       (mapcan (lambda (pair)
+                 (if (or (not (gethash (second pair) declared))
+                         (member pair documented :test #'equal))
+                     '()
+                     (list (found :undocumented-problem-code pair))))
+               (sort (and observed (alexandria:hash-table-keys observed)) #'%pair<))
+       (mapcan (lambda (pair)
+                 (if (or (in? pair observed)
+                         (in? (list (first pair) +problem-media-type+) exempted))
+                     '()
+                     (list (found :unobserved-problem-code pair))))
+               documented)))))
+
 (defun %observation? (value)
   (and (%proper-list-of? value (constantly t))
-       (= 3 (length value))
-       (trivia:ematch value
-         ((list id status content-type)
-          (and (stringp id)
-               (typep status '(integer 100 599))
-               (typep content-type '(or null string)))))))
+       (<= 3 (length value) 4)
+       (destructuring-bind (id status content-type &optional code) value
+         (and (stringp id)
+              (typep status '(integer 100 599))
+              (typep content-type '(or null string))
+              (typep code '(or null string))))))
 
 (defun %exemption? (value)
   (and (%proper-list-of? value (constantly t))
@@ -1100,14 +1171,15 @@ first, then STRING<."
            ((null other-type) nil)
            (t (and (string< type other-type) t))))))
 
-(defun %pairs-by-operation (entries)
+(defun %pairs-by-operation (entries &optional (second-of #'third))
   "A table from each operationId of ENTRIES, observations or exemptions, to a
-table of its pairs (STATUS CONTENT-TYPE)."
+table of its pairs (STATUS X), X being what SECOND-OF answers for an entry: its
+content type, unless given."
   (let ((table (make-hash-table :test 'equal)))
     (dolist (entry entries table)
       (let ((pairs (or (gethash (first entry) table)
                        (setf (gethash (first entry) table) (make-hash-table :test 'equal)))))
-        (setf (gethash (list (second entry) (third entry)) pairs) t)))))
+        (setf (gethash (list (second entry) (funcall second-of entry)) pairs) t)))))
 
 (defun %ledger-operation-findings (document operation pointer observed exempted)
   "The findings of one operation. OBSERVED and EXEMPTED are its tables of
@@ -1142,9 +1214,9 @@ pairs, or NIL."
   "The faults of a ledger against DOCUMENT (ADR 0008: \"the test ledger
 records every observed response status/media-type pair per operationId\";
 decision 27: it fails both ways); NIL when there is none. OBSERVATIONS is a
-list of (OPERATION-ID STATUS CONTENT-TYPE), one for each response a test
+list of (OPERATION-ID STATUS CONTENT-TYPE [CODE]), one for each response a test
 received from an operation, in any order and with repeats; CONTENT-TYPE is
-NIL for a response with no body. EXEMPTIONS is a list of (OPERATION-ID STATUS
+NIL for a response with no body, and CODE is the code of a Problem, or NIL. EXEMPTIONS is a list of (OPERATION-ID STATUS
 CONTENT-TYPE REASON), REASON a string that is not empty: documented pairs that
 no test can honestly produce. Anything else is a TYPE-ERROR.
 
@@ -1159,6 +1231,12 @@ content, or the status with NIL when it has no content.
 - :UNOBSERVED-PAIR: a documented pair was neither observed nor exempted.
   Pointer and detail likewise.
 - :UNUSED-EXEMPTION: an exempted pair was observed, or is not documented.
+- :UNDOCUMENTED-PROBLEM-CODE: an observed CODE is one that a service declares
+  (problem-codes.lisp) and no example of the operation's response of that status
+  shows. Pointer: the operation; detail: the status and the code.
+- :UNOBSERVED-PROBLEM-CODE: a declared code that a response shows was not
+  observed with its status, and the status with the Problem media type is not
+  exempted. Pointer and detail likewise. A shared code is not asked for.
 
 The findings are in the order of the document's paths and operations, the
 unknown operations first."
@@ -1166,6 +1244,8 @@ unknown operations first."
   (check-type observations (satisfies %observation-list?))
   (check-type exemptions (satisfies %exemption-list?))
   (let ((observed (%pairs-by-operation observations))
+        (codes (%pairs-by-operation (remove nil observations :key #'fourth) #'fourth))
+        (declared (%declared-codes document))
         (exempted (%pairs-by-operation exemptions))
         (unknown (make-hash-table :test 'equal)))
     (dolist (entry (append observations exemptions))
@@ -1175,9 +1255,13 @@ unknown operations first."
                     (declare (ignore path method))
                     (let ((id (%operation-id-of operation)))
                       (remhash id unknown)
-                      (%ledger-operation-findings document operation pointer
-                                                  (gethash id observed)
-                                                  (gethash id exempted))))
+                      (append
+                       (%ledger-operation-findings document operation pointer
+                                                   (gethash id observed)
+                                                   (gethash id exempted))
+                       (%ledger-code-findings document operation pointer declared
+                                              (gethash id codes)
+                                              (gethash id exempted)))))
                   document)))
       (append (mapcar (lambda (id) (%make-finding :unknown-operation "" id))
                       (sort (alexandria:hash-table-keys unknown) #'string<))

@@ -198,12 +198,13 @@ and single hyphens, begins with a letter and does not end in a hyphen."
                   the issue time and the expiry of a cursor.
   A factory answers an OPERATION-STAGES
   (KONBINI.LIB.HTTP:MAKE-OPERATION-STAGES) whose handler is called as
-  (funcall HANDLER CONTEXT REQUEST INPUT) and answers a response as plain
+  (funcall HANDLER CONTEXT REQUEST INPUT), with the ticket of its budget besides
+  when the operation declares one, and answers a response as plain
   data, (STATUS HEADERS BODY) with a status from 200 to 399, or a refusal
   (KONBINI.LIB.HTTP:MAKE-REFUSAL or OUTCOME-REFUSAL), which the application
   answers as a Problem. A factory that signals an ERROR, or
-  answers no operation stages, fails the start with \"routes_invalid\" against
-  the service. The capabilities of a disabled service are not mounted, and
+  answers no operation stages, or some whose budget is not what the manifest
+  declares, fails the start with \"routes_invalid\" against the service. The capabilities of a disabled service are not mounted, and
   their factories are never called.
 - DATABASE?: the service owns a database and so declares the database keys.
 - MIGRATION-REGISTRY: a function of no arguments that returns the

@@ -35,10 +35,12 @@ before a handler runs or by the fixtures' own keys.")
 
 (alexandria:define-constant +ct-json+ "{\"message\":\"hello\"}" :test #'string=)
 
-(defun ct-request-of (method &key (authorize? t))
-  "The headers and body of a good request of METHOD, as two values."
+(defun ct-request-of (method &optional id)
+  "The headers and body of a good request of METHOD, as two values: the same for
+every operation ID of it."
+  (declare (ignore id))
   (if (eq method :post)
-      (values (if authorize? (ct-post-headers (ct-authorization)) (ct-post-headers)) +ct-json+)
+      (values (ct-post-headers (ct-authorization)) +ct-json+)
       (values '() nil)))
 
 (defun ct-call-with-application (path pairs function)

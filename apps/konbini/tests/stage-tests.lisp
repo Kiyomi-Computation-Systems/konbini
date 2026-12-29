@@ -507,13 +507,14 @@ authenticates, with a clock that stands still, so that no rate window ends."
           (is equal 200 (first (change taken "{}" tag))))))
     (stop-application! application)))
 
-(define-test stages-the-client-address-decided-by-transport-reaches-the-authenticator-alone
+(define-test stages-the-client-address-decided-by-transport-reaches-the-authenticator
   (flet ((seen (application &rest arguments)
            (setf *st-seen* '() *bd-requests* '())
            (is = 200 (first (apply #'st-get application :path "/api/v1/st/session" arguments)))
            (is = 1 (length *st-seen*))
            (is = 1 (length *bd-requests*))
            (is eq nil (getf (first *bd-requests*) :client-address))
+           (is eq nil (getf (first *bd-requests*) :peer-address))
            (getf (first *st-seen*) :client-address)))
     (let ((session (st-credential :session))
           (forwarded '("x-forwarded-for" . "198.51.100.7, 203.0.113.9")))
@@ -531,6 +532,235 @@ authenticates, with a clock that stands still, so that no rate window ends."
         (is equal "192.0.2.4"
             (seen application :peer "192.0.2.4" :headers (list session forwarded)))
         (stop-application! application)))))
+
+(defparameter +st-other-subject+ "00000000-0000-7000-8000-0000000000aa")
+
+;;; Stage 1: the rules over the body and the path (ADR 0018, "Request-only
+;;; authorization"; ADR 0014, "Operations that require a session"; Phase 3
+;;; plan, WP7)
+
+(defun st-ruled-operations ()
+  "One operation with ADR 0014's rules for the state of a subject: a token may
+not name active, nor name its own subject."
+  (list (st-operation "state" :put "/subjects/{subject_id}/state"
+                      :kind :non-json :authentication :required :validator :required
+                      :body :json :validate #'st-remember :handler (bd-text "state")
+                      :facts '(:token-refused-when
+                               (((:member-equals "state" "active"))
+                                ((:own-subject "subject_id")))))))
+
+(defun st-started-application (operations &rest pairs)
+  "A started application of ST-PROFILE of OPERATIONS that
+ST-WATCHING-AUTHENTICATE authenticates, with a clock that stands still."
+  (let* ((profile (st-profile operations))
+         (application (make-application
+                       profile (st-assemble-profile-configuration
+                                profile
+                                :reader (lambda ()
+                                          (mapcar (lambda (pair)
+                                                    (cons (konbini.lib.config:environment-name
+                                                           (car pair))
+                                                          (cdr pair)))
+                                                  (st-allowing-insecure pairs))))
+                       :listen-function (dp-null-listen-function)
+                       :clock (constantly 5000)
+                       :authenticator #'st-watching-authenticate)))
+    (is eq :running (start-application! application))
+    (setf *st-seen* '() *st-bodies* '() *bd-requests* '())
+    application))
+
+(defun st-sent (application method path body &key headers (type "application/json")
+                                               (peer "127.0.0.1"))
+  "Send BODY, a string, to PATH below /api/v1/st: two values, the response and
+how often the body was read, the end of it not counted."
+  (let ((chunks (list (st-octets body)))
+        (reads 0))
+    (values (handle-request! application method (concatenate 'string "/api/v1/st" path)
+                             :headers (list* (cons "content-type" type) headers)
+                             :peer-address peer
+                             :read-chunk (lambda () (when chunks (incf reads)) (pop chunks)))
+            reads)))
+
+(define-test stages-a-token-whose-body-names-a-refused-member-is-403-and-not-428
+  ;; The starting test of Phase 3, WP7.
+  (let ((application (st-started-application #'st-ruled-operations))
+        (path (format nil "/subjects/~A/state" +st-other-subject+)))
+    (is equal '(403 "forbidden")
+        (dp-summary (st-sent application :put path "{\"state\":\"active\"}"
+                             :headers (list (st-credential :api-token)))))
+    (is = 0 (length *bd-requests*))
+    (stop-application! application)))
+
+(defun st-put-state (application kind subject body &rest keys)
+  "PUT the state of SUBJECT as BODY with a credential of KIND: the status or the
+list of the status and the code, and how often the body was read. KEYS are
+ST-SENT's, its headers added to the credential."
+  (multiple-value-bind (response reads)
+      (apply #'st-sent application :put (format nil "/subjects/~A/state" subject) body
+             :headers (cons (st-credential kind) (getf keys :headers))
+             (alexandria:remove-from-plist keys :headers))
+    (list (if (= 200 (first response)) 200 (dp-summary response)) reads)))
+
+(define-test stages-the-rules-for-a-token-come-before-428-422-and-the-limit
+  (let ((application (st-started-application
+                      #'st-ruled-operations
+                      '("application.rate-limit.requests-per-minute" . "60")
+                      '("application.request.max-body-bytes" . "1024")))
+        (tag '(("if-match" . "\"t\"")))
+        (active "{\"state\":\"active\"}")
+        (disabled "{\"state\":\"disabled\"}"))
+    (flet ((answer (expected &rest arguments)
+             (is equal expected (apply #'st-put-state application arguments)
+                 "~S" arguments)))
+      ;; more than the subject's window holds: a refused request is not counted
+      (dotimes (index 70)
+        (answer '((403 "forbidden") 1) :api-token +st-other-subject+ active))
+      (answer '((403 "forbidden") 1) :api-token +st-other-subject+ active :headers tag)
+      (answer '((403 "forbidden") 0) :api-token +fixture-subject-id+ disabled)
+      (answer '((400 "malformed_request") 1) :api-token +st-other-subject+ "{")
+      ;; framing first, with nothing read
+      (answer '((415 "unsupported_media_type") 0)
+              :api-token +st-other-subject+ active :type "text/plain")
+      (answer '((413 "payload_too_large") 0)
+              :api-token +st-other-subject+ active :headers '(("content-length" . "1025")))
+      (is = 0 (length *st-bodies*))
+      (is = 0 (length *bd-requests*))
+      ;; what no rule refuses goes on, the body read once
+      (answer '((428 "precondition_required") 1) :api-token +st-other-subject+ disabled)
+      (answer '(200 1) :api-token +st-other-subject+ disabled :headers tag)
+      ;; a session is asked nothing, and its body is not read early
+      (answer '((428 "precondition_required") 0) :session +fixture-subject-id+ active)
+      (answer '(200 1) :session +fixture-subject-id+ active :headers tag)
+      (is = 2 (length *bd-requests*)))
+    (stop-application! application)))
+
+;;; The service's budget and the client address (ADR 0018, "Unauthenticated
+;;; mutating operations"; ADR 0014; MD-LIF-98)
+
+(defvar *st-admissions* '()
+  "The arguments of the budget admissions of ST-BUDGETED-OPERATIONS, newest
+first.")
+
+(defvar *st-handled* '()
+  "The arguments of its handlers, newest first.")
+
+(defun st-budgeted-operations ()
+  "A sign-in whose budget admits every body but one that names \"spent\", and a
+change of a signed-in subject whose budget comes after its validation."
+  (flet ((operation (id place &rest keys)
+           (apply #'st-operation id :post (concatenate 'string "/" id)
+                  :kind :non-json :body :json :facts (list :budget place)
+                  :stages
+                  (list :budget-admission
+                        (lambda (&rest arguments)
+                          (push arguments *st-admissions*)
+                          (if (nth-value 1 (konbini.lib.json:json-object-get
+                                            (third arguments) "spent"))
+                              (values :refuse (konbini.lib.http:make-refusal
+                                               "rate_limited" :retry-after 41))
+                              (values :pass :the-ticket)))
+                        :budget-release #'identity
+                        :handler (lambda (&rest arguments)
+                                   (push arguments *st-handled*)
+                                   (list 200 '() "")))
+                  keys)))
+    (list (operation "enter" :after-parse)
+          (operation "change" :after-validation :authentication :required))))
+
+(define-test stages-a-spent-budget-is-429-with-retry-after-in-the-answer
+  (let ((application (st-started-application #'st-budgeted-operations)))
+    (setf *st-admissions* '() *st-handled* '())
+    (let ((response (st-sent application :post "/enter" "{\"spent\":1}")))
+      (is equal '(429 "rate_limited") (dp-summary response))
+      (is equal "41" (dp-header response :retry-after))
+      (is equal "no-store" (dp-header response :cache-control)))
+    (is = 1 (length *st-admissions*))
+    ;; a body that cannot be parsed is 400 and is not counted
+    (is equal '(400 "malformed_request") (dp-summary (st-sent application :post "/enter" "{")))
+    (is = 1 (length *st-admissions*))
+    (is = 0 (length *st-handled*))
+    (stop-application! application)))
+
+(define-test stages-a-budget-that-cannot-be-released-is-a-fault-of-its-service
+  ;; ADR 0015, "Failing safely": an error of a request is mapped to a Problem by
+  ;; the HTTP shell; ADR 0003: 500 is an unexpected server failure. The 422 that
+  ;; would hide the lost unit is not answered.
+  (bd-with (port world application
+            :profile (st-profile
+                      (lambda ()
+                        (list (st-operation
+                               "enter" :post "/enter" :kind :non-json :body :json
+                               :facts '(:budget :after-parse)
+                               :stages
+                               (list :budget-admission (constantly :pass)
+                                     :budget-release (lambda (ticket)
+                                                       (declare (ignore ticket))
+                                                       (error 'fk-error))
+                                     :validate (lambda (&rest arguments)
+                                                 (declare (ignore arguments))
+                                                 (values :refuse
+                                                         (konbini.lib.http:outcome-refusal
+                                                          :validation-failed)))
+                                     :handler (constantly (list 200 '() ""))))))))
+    (is equal '(500 "internal_error") (dp-summary (st-sent application :post "/enter" "{}")))
+    (let ((events (bd-events world "request_failed")))
+      (is = 1 (length events))
+      (is equal "st" (bd-field (first events) "service"))
+      (true (search "FK-ERROR" (string-upcase (princ-to-string
+                                               (bd-field (first events) "condition"))))))))
+
+(defun st-holds? (value text)
+  "True when VALUE, a tree of conses, holds a string that holds TEXT."
+  (typecase value
+    (cons (or (st-holds? (car value) text) (st-holds? (cdr value) text)))
+    (string (search text value))
+    (t nil)))
+
+(define-test stages-the-address-reaches-the-budget-and-never-the-handler
+  (flet ((seen (application path &rest arguments)
+           (setf *st-admissions* '() *st-handled* '())
+           (is = 200 (first (apply #'st-sent application :post path "{}" arguments)))
+           (is = 1 (length *st-admissions*))
+           (is = 1 (length *st-handled*))
+           (destructuring-bind (context request input ticket) (first *st-handled*)
+             (declare (ignore context input))
+             (is eq :the-ticket ticket)
+             ;; the request value is the admission's own, and holds no address
+             (is eq request (second (first *st-admissions*)))
+             (dolist (address '("192.0.2.4" "203.0.113.9" "198.51.100.7" "127.0.0.1"))
+               (false (st-holds? request address) "the handler was given ~A" address)))
+           (fourth (first *st-admissions*))))
+    (dolist (case (list (list "/enter" '()) (list "/change" (list (st-credential :session)))))
+      (destructuring-bind (path credential) case
+        (let ((forwarded (list* '("x-forwarded-for" . "198.51.100.7, 203.0.113.9")
+                                '("x-real-ip" . "203.0.113.9")
+                                credential)))
+          ;; no trusted proxy: the peer, whatever it says of another
+          (let ((application (st-started-application #'st-budgeted-operations)))
+            (is equal "192.0.2.4" (seen application path :peer "192.0.2.4" :headers forwarded))
+            (stop-application! application))
+          ;; behind one: what the proxy saw
+          (let ((application (st-started-application
+                              #'st-budgeted-operations
+                              '("application.proxy.trusted-addresses" . "127.0.0.1"))))
+            (is equal "203.0.113.9"
+                (seen application path :headers (cons '("x-forwarded-proto" . "https")
+                                                      forwarded)))
+            (is equal "192.0.2.4" (seen application path :peer "192.0.2.4" :headers forwarded))
+            (stop-application! application)))))))
+
+(define-test stages-a-header-of-an-address-that-the-application-does-not-read-reaches-the-handler
+  ;; by the owner's decision: withheld are the headers the application reads for
+  ;; its answer and X-Real-IP, and no list of what else a proxy might add
+  (let ((application (st-started-application #'st-budgeted-operations)))
+    (setf *st-handled* '())
+    (is = 200 (first (st-sent application :post "/enter" "{}"
+                              :headers '(("x-real-ip" . "198.51.100.7")
+                                         ("cf-connecting-ip" . "198.51.100.8")))))
+    (let ((headers (getf (second (first *st-handled*)) :headers)))
+      (is equal "198.51.100.8" (cdr (assoc "cf-connecting-ip" headers :test #'string=)))
+      (is eq nil (assoc "x-real-ip" headers :test #'string=)))
+    (stop-application! application)))
 
 ;;; The plan's watched failure: the credential is looked at after framing
 
@@ -602,8 +832,6 @@ requests a minute and the monotonic clock CLOCK, a list of one integer."
                        :authenticator #'st-authenticate)))
     (is eq :running (start-application! application))
     application))
-
-(defparameter +st-other-subject+ "00000000-0000-7000-8000-0000000000aa")
 
 (defun st-as (application subject)
   "One request by SUBJECT to the authenticated operation."

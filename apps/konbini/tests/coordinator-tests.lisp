@@ -2382,6 +2382,15 @@ start with routes_invalid against its service."
                                  (declare (ignore service context))
                                  answer)))))
 
+(define-test coordinator-stages-that-differ-from-the-manifest-about-a-budget-fail-the-start
+  ;; the manifest declares none, so the document promises no 429 for it
+  (flet ((pass (&rest arguments) (declare (ignore arguments)) (values :pass nil)))
+    (fk-check-routes-invalid (lambda (service context)
+                               (declare (ignore service context))
+                               (konbini.lib.http:make-operation-stages
+                                :budget-admission #'pass :budget-release #'pass
+                                :handler #'pass)))))
+
 (define-test coordinator-route-factories-run-after-the-health-reports-in-construction-order
   "ADR 0007, startup step 6: each factory is called once, in construction
 order, with its service's value and a context holding the URL builder."
@@ -2722,8 +2731,7 @@ FIND-ROUTE answered."
       (is eq :running (start-application! application))
       (is = 200 (first (handle-request! application :get "/api/v1/beta/items/42/parts/p-7?q=1")))
       (let ((request (first seen)))
-        (is equal '(:method :path :path-parameters :query :headers :request-id :peer-address
-                    :cancelled?)
+        (is equal '(:method :path :path-parameters :query :headers :request-id :cancelled?)
             (serapeum:plist-keys request))
         (is eq :get (getf request :method))
         (is equal "/api/v1/beta/items/42/parts/p-7" (getf request :path))

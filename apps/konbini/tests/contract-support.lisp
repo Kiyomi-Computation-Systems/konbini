@@ -7,13 +7,21 @@
 
 (defstruct (ct-recorder (:copier nil))
   "DOCUMENT, the composed document the responses are held to, and OBSERVATIONS,
-the ledger: (OPERATION-ID STATUS CONTENT-TYPE), newest first. LEAKS holds what
+the ledger: (OPERATION-ID STATUS CONTENT-TYPE CODE), CODE that of a Problem or NIL,
+newest first. LEAKS holds what
 the name scan found in the answers, (OPERATION-ID STATUS PLACE NAME), and
 SCANNED counts the answers it read."
   (document nil :read-only t)
   (observations '())
   (leaks '())
   (scanned 0))
+
+(defun ct-problem-code (content-type body)
+  "The code of the Problem in BODY, octets or NIL, of CONTENT-TYPE; NIL when it is
+none."
+  (and body
+       (equal content-type "application/problem+json")
+       (bd-member (sb-ext:octets-to-string body :external-format :utf-8) "code")))
 
 (defun ct-record! (recorder operation-id status headers body &key head?)
   "Hold the response STATUS, HEADERS (an alist of (lowercase-name . value)) and
@@ -30,7 +38,8 @@ RESPONSE-FINDINGS."
             (push (list* operation-id status leak) (ct-recorder-leaks recorder)))
           (ns-answer-leaks headers body))
     (when (and operation-id (not head?))
-      (push (list operation-id status content-type) (ct-recorder-observations recorder)))
+      (push (list operation-id status content-type (ct-problem-code content-type body))
+            (ct-recorder-observations recorder)))
     (konbini.lib.openapi:response-findings (ct-recorder-document recorder) operation-id
                                            status content-type headers body :head? head?)))
 
@@ -262,11 +271,11 @@ held answer: STATUS of OPERATION. The octets of its body."
 
 (defun ct-gate-refusals! (recorder port operations request-of)
   "The 503 of every one of OPERATIONS, (METHOD TARGET OPERATION-ID), from a full
-admission gate. REQUEST-OF is a function of a method that answers the headers
-and body of a good request of it."
+admission gate. REQUEST-OF is a function of a method and an operation identifier
+that answers the headers and body of a good request of it."
   (mapc (lambda (entry)
           (destructuring-bind (method target id) entry
-            (multiple-value-bind (headers body) (funcall request-of method)
+            (multiple-value-bind (headers body) (funcall request-of method id)
               (multiple-value-bind (status operation findings response-headers octets)
                   (ct-send! recorder port method target :headers headers :body body)
                 (is eql 503 status "~A" target)
@@ -290,6 +299,6 @@ and body of a good request of it."
   "The 403 of every one of OPERATIONS over plain HTTP."
   (mapc (lambda (entry)
           (destructuring-bind (method target id) entry
-            (multiple-value-bind (headers body) (funcall request-of method)
+            (multiple-value-bind (headers body) (funcall request-of method id)
               (ct-check! recorder port method target 403 id :headers headers :body body))))
         operations))

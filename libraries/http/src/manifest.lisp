@@ -18,7 +18,7 @@ administration, or non-JSON operation\").")
 (defstruct (operation (:constructor %make-operation
                           (%method %template %id %kind %policy %contract %handler-factory
                            %authentication %validator %body %idempotency-key %query
-                           %principal))
+                           %principal %token-rules %budget))
                       (:copier nil)
                       (:predicate operation?)
                       (:conc-name %operation-))
@@ -36,7 +36,9 @@ READ-ROUTE-MANIFEST."
   (%body :none :read-only t)
   (%idempotency-key :none :read-only t)
   (%query '() :type list :read-only t)
-  (%principal :any :read-only t))
+  (%principal :any :read-only t)
+  (%token-rules '() :type list :read-only t)
+  (%budget :none :read-only t))
 
 (defstruct (route-manifest (:constructor %make-route-manifest (%operations))
                            (:copier nil)
@@ -85,11 +87,17 @@ then :DUPLICATE-KEY for a key of either given twice."
       (:principal :any :session)
       (:validator :none :required)
       (:body :none :json :merge-patch)
-      (:idempotency-key :none :accepted))
+      (:idempotency-key :none :accepted)
+      (:budget :none :after-parse :after-validation))
   :test #'equal
   :documentation "The keys of an operation's :REQUEST declaration that take
 one of a set of values, each with those values; the first is the default. The
-declaration has one key more, :QUERY (see %QUERY-DECLARATION?).")
+declaration has two keys more, +REQUEST-LIST-KEYS+.")
+
+(alexandria:define-constant +request-list-keys+ '(:query :token-refused-when)
+  :test #'equal
+  :documentation "The keys of an operation's :REQUEST declaration that take a
+list: see %QUERY-DECLARATION? and %TOKEN-RULES?.")
 
 (defun %query-declaration? (value)
   "True when VALUE is a proper list of distinct strings, each a snake_case name
@@ -103,11 +111,60 @@ parameter names and values\")."
                     (setf (gethash name seen) t)))
                 value))))
 
-(defun %request-declaration (value method position)
-  "Six values, the authentication, the validator, the body, the idempotency
-key, the query names and the principal of the :REQUEST declaration VALUE of the
-operation of METHOD at POSITION. Signals MANIFEST-INVALID
-:BAD-REQUEST-DECLARATION at POSITION for any fault of VALUE."
+(defun %clause-text? (value)
+  "True when VALUE is a string that is not empty."
+  (and (stringp value) (plusp (length value))))
+
+(defun %member-clause? (clause)
+  "True when CLAUSE, one of a rule of :TOKEN-REFUSED-WHEN, looks at the body."
+  (not (eq :own-subject (first clause))))
+
+(defun %token-clause? (value parameters)
+  "True when VALUE is a clause of a rule of :TOKEN-REFUSED-WHEN as
+READ-ROUTE-MANIFEST describes it, for a template whose parameters are named
+PARAMETERS."
+  (and (%proper-list? value)
+       (case (first value)
+         (:own-subject (and (= 2 (length value))
+                            (stringp (second value))
+                            (member (second value) parameters :test #'string=)
+                            t))
+         (:member-present (and (= 2 (length value)) (%clause-text? (second value))))
+         ((:member-contains :member-equals)
+          (and (= 3 (length value)) (every #'%clause-text? (rest value))))
+         (t nil))))
+
+(defun %token-rules? (value parameters body)
+  "True when VALUE is a proper list of rules, each a proper list of one or more
+%TOKEN-CLAUSE?, for a template of PARAMETERS and an operation of BODY: with no
+body no clause looks at one. A caller has one subject, so a rule names it once
+at most."
+  (and (%proper-list? value)
+       (every (lambda (rule)
+                (and (consp rule)
+                     (%proper-list? rule)
+                     (every (lambda (clause)
+                              (and (%token-clause? clause parameters)
+                                   (not (and (eq body :none) (%member-clause? clause)))))
+                            rule)
+                     (>= 1 (count :own-subject rule :key #'first))))
+              value)))
+
+(defun %copy-token-rules (rules)
+  "A copy of RULES that shares no list and no string with it."
+  (labels ((copy (value)
+             (typecase value
+               (cons (mapcar #'copy value))
+               (string (copy-seq value))
+               (t value))))
+    (copy rules)))
+
+(defun %request-declaration (value method template position)
+  "Eight values, the authentication, the validator, the body, the idempotency
+key, the query names, the principal, the rules for a token and the budget of the
+:REQUEST declaration VALUE of the operation of METHOD and TEMPLATE at POSITION.
+Signals MANIFEST-INVALID :BAD-REQUEST-DECLARATION at POSITION for any fault of
+VALUE."
   (flet ((refuse ()
            (error 'manifest-invalid :reason :bad-request-declaration :position position)))
     (unless (%proper-list? value)
@@ -115,7 +172,7 @@ operation of METHOD at POSITION. Signals MANIFEST-INVALID
     (let ((pairs (labels ((walk (rest pairs)
                             (cond ((null rest) (nreverse pairs))
                                   ((null (cdr rest)) (refuse))
-                                  ((or (eq (car rest) :query)
+                                  ((or (member (car rest) +request-list-keys+ :test #'eq)
                                        (assoc (car rest) +request-keys+ :test #'eq))
                                    (when (assoc (car rest) pairs :test #'eq)
                                      (refuse))
@@ -133,20 +190,30 @@ operation of METHOD at POSITION. Signals MANIFEST-INVALID
               (body (value-of :body))
               (key (value-of :idempotency-key))
               (principal (value-of :principal))
-              (query (cdr (assoc :query pairs :test #'eq))))
-          (unless (%query-declaration? query)
+              (budget (value-of :budget))
+              (query (cdr (assoc :query pairs :test #'eq)))
+              (rules (cdr (assoc :token-refused-when pairs :test #'eq))))
+          (unless (and (%query-declaration? query)
+                       (%token-rules? rules (template-parameter-names template) body))
             (refuse))
           ;; the body fits the method (a PATCH has the merge-patch body, declared or
           ;; not: ADR 0003, "Merge Patch"); an unauthenticated operation takes no
-          ;; idempotency key (ADR 0003) and has no principal
+          ;; idempotency key (ADR 0003) and has no principal; a rule for a token
+          ;; stands only where a token can come; a budget is checked against a
+          ;; parsed body, and without authentication before any other validation (ADR
+          ;; 0018, "Unauthenticated mutating operations")
           (when (or (and (member method '(:get :head)) (not (eq body :none)))
                     (and (eq method :patch) (not (eq body :merge-patch)))
                     (and (eq body :merge-patch) (not (eq method :patch)))
                     (and (eq authentication :none)
-                         (or (eq key :accepted) (eq principal :session))))
+                         (or (eq key :accepted) (eq principal :session)
+                             (eq budget :after-validation)))
+                    (and rules
+                         (or (eq authentication :none) (eq principal :session)))
+                    (and (eq body :none) (not (eq budget :none))))
             (refuse))
           (values authentication validator body key (mapcar #'copy-seq query)
-                  principal))))))
+                  principal (%copy-token-rules rules) budget))))))
 
 (defun %ascii-lower? (char)
   (char<= #\a char #\z))
@@ -235,17 +302,18 @@ POSITION is its index."
                   (let ((factory (value :handler-factory)))
                     (unless (functionp factory)
                       (%refuse-operation! :bad-handler-factory position))
-                    (multiple-value-bind (authentication validator body key query principal)
+                    (multiple-value-bind (authentication validator body key query principal
+                                          rules budget)
                         (%request-declaration (if (assoc :request pairs :test #'eq)
                                                   (value :request)
                                                   '())
-                                              method position)
+                                              method template position)
                       (unless (%policy-fits? policy authentication principal)
                         (%refuse-operation! :bad-policy position))
                       (%make-operation method template (copy-seq id) kind policy
                                        (copy-seq contract) factory
                                        authentication validator body key query
-                                       principal))))))))))))
+                                       principal rules budget))))))))))))
 
 (defun read-route-manifest (data)
   "The ROUTE-MANIFEST that DATA describes. DATA is plain data that a provider
@@ -308,6 +376,15 @@ in any order, and one optional eighth, :REQUEST:
                                        default. RUN-REQUEST-STAGES refuses any
                                        other name; limit and cursor are
                                        declared like any other.
+                      :TOKEN-REFUSED-WHEN  a proper list of rules: the requests
+                                       that are refused for an API-token
+                                       principal, and not for a session (ADR
+                                       0014, \"Operations that require a
+                                       session\"). None by default. See below.
+                      :BUDGET          :NONE, :AFTER-PARSE or
+                                       :AFTER-VALIDATION: whether the service
+                                       holds a request to a budget of its own,
+                                       and where (MAKE-OPERATION-STAGES).
                     A :GET or :HEAD operation has body :NONE. A :PATCH
                     operation has body :MERGE-PATCH (ADR 0003, \"Merge
                     Patch\"), so it must say so: it is refused when
@@ -316,7 +393,31 @@ in any order, and one optional eighth, :REQUEST:
                     with :AUTHENTICATION :NONE does not give
                     :IDEMPOTENCY-KEY :ACCEPTED (ADR 0003: an
                     unauthenticated operation takes no idempotency key) nor
-                    :PRINCIPAL :SESSION.
+                    :PRINCIPAL :SESSION, nor :BUDGET :AFTER-VALIDATION (ADR
+                    0018: its budget is checked before any other validation). A
+                    :BUDGET other than :NONE needs a body.
+
+A rule of :TOKEN-REFUSED-WHEN is a proper list of one or more clauses, and
+refuses a request for which every one of them holds; a request that any rule
+refuses is refused. The clauses, and there are no others:
+
+  (:own-subject PARAMETER)      the path parameter PARAMETER, one of the
+                                template's, is the caller's own subject.
+  (:member-present NAME)        the body has the top-level member NAME, whatever
+                                its value, null included.
+  (:member-contains NAME VALUE) that member is an array that holds the string
+                                VALUE.
+  (:member-equals NAME VALUE)   that member is the string VALUE.
+
+NAME and VALUE are strings that are not empty. A clause that names a member
+needs a body. A rule has one :OWN-SUBJECT clause at most. Rules stand on no operation with :AUTHENTICATION :NONE or
+:PRINCIPAL :SESSION, where they could never refuse. RUN-REQUEST-STAGES
+evaluates them, in stage 1. For example, ADR 0014's row for the PATCH of a
+subject:
+
+  (((:member-contains \"permissions\" \"admin\"))
+   ((:own-subject \"subject_id\") (:member-present \"login_name\"))
+   ((:own-subject \"subject_id\") (:member-present \"permissions\")))
 
 Signals a MANIFEST-INVALID with one of these reasons. POSITION is NIL for a
 fault of the top-level list (DATA, its keys, the value of :OPERATIONS) and
@@ -339,12 +440,15 @@ the zero-based index of the operation for a fault inside an operation:
                         :REQUEST declaration is :BAD-POLICY too, looked for
                         after it.
   :BAD-REQUEST-DECLARATION  the value of :REQUEST is not a proper list of an
-                        even number of items; has a key outside the six
+                        even number of items; has a key outside the eight
                         above, or one twice; has a value outside its set, or
-                        a :QUERY that is not as described; a
-                        body that does not fit the method (above); or an
-                        idempotency key or a session principal on an
-                        unauthenticated operation.
+                        a :QUERY or a :TOKEN-REFUSED-WHEN that is not as
+                        described; a
+                        body that does not fit the method (above); an
+                        idempotency key, a session principal or a rule for a
+                        token on an unauthenticated operation, or a budget
+                        after its validation; such a rule on a session-only
+                        one; or a budget with no body.
 
 A template that PARSE-ROUTE-TEMPLATE refuses signals a TEMPLATE-INVALID
 with its reason and with TEMPLATE-INVALID-POSITION the zero-based index of
@@ -442,6 +546,20 @@ authentication included."
       (and allowed?
            (or (eq :any (%operation-%principal operation))
                (eq :session (context-principal-kind context)))))))
+
+(defun operation-token-rules (operation)
+  "The rules of :TOKEN-REFUSED-WHEN of OPERATION, as a fresh copy of the data
+READ-ROUTE-MANIFEST describes; the empty list when it declares none. Signals a
+TYPE-ERROR for anything but an OPERATION."
+  (check-type operation operation)
+  (%copy-token-rules (%operation-%token-rules operation)))
+
+(defun operation-budget (operation)
+  "Where OPERATION holds a request to its service's budget: :NONE (the default),
+:AFTER-PARSE or :AFTER-VALIDATION. Signals a TYPE-ERROR for anything but an
+OPERATION."
+  (check-type operation operation)
+  (%operation-%budget operation))
 
 (defun operation-validator (operation)
   "Whether OPERATION needs an If-Match validator: :NONE (the default) or

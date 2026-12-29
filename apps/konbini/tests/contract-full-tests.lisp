@@ -4,8 +4,8 @@
 ;;;; end the same ledger as the spine's. The test authenticator answers for the
 ;;;; subject that the executable's, which denies all, cannot.
 ;;;;
-;;;; Arranged observations, which no client can cause at will: eleven 500s (the three
-;;;; operational operations and eight of the fakes'), made by the listener's
+;;;; Arranged observations, which no client can cause at will: fourteen 500s (the three
+;;;; operational operations and eleven of the fakes'), made by the listener's
 ;;;; status (+CT-SERVER-STATUS-HEADER+); and, by taking the one connection of
 ;;;; fake-koseki's pool and then closing the pool, the readiness 503 and the 503
 ;;;; and 500 of accounts.getStatus, which its handler really signals
@@ -24,6 +24,26 @@ the full profile no test can honestly produce (decision 27). None.")
 
 (alexandria:define-constant +ct-full-item+ "{\"title\":\"a\",\"note\":\"n\"}" :test #'string=)
 
+(alexandria:define-constant +ct-full-state+
+    "/api/v1/accounts/subjects/0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d/state"
+  :test #'string=
+  :documentation "The state of a subject that is not the fixture's.")
+
+(alexandria:define-constant +ct-full-administrator+
+    "/api/v1/accounts/subjects/0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d/administrator"
+  :test #'string=
+  :documentation "The role of administrator of a subject that is not the last one.")
+
+(defun ctf-bodies (operation-id)
+  "Two values for an operation with a body: a good one, and one that only stage 5
+refuses, as the document does."
+  (cond ((string= operation-id "accounts.replaceState")
+         (values "{\"state\":\"disabled\"}" "{\"state\":\"asleep\"}"))
+        ((string= operation-id "accounts.createSession")
+         (values "{\"login_name\":\"ada\",\"password\":\"open sesame\"}"
+                 "{\"login_name\":\"ada\"}"))
+        (t (values +ct-full-item+ "{\"title\":\"\"}"))))
+
 (defun ctf-operations ()
   "(METHOD TARGET OPERATION-ID) of each operation of the four fakes, each with a
 query of its own when it needs one."
@@ -31,6 +51,9 @@ query of its own when it needs one."
     (list (list :get "/api/v1/accounts/status" "accounts.getStatus")
           (list :get "/api/v1/accounts/session" "accounts.getSession")
           (list :get "/api/v1/accounts/audit" "accounts.getAudit")
+          (list :put +ct-full-state+ "accounts.replaceState")
+          (list :post "/api/v1/accounts/sessions" "accounts.createSession")
+          (list :delete +ct-full-administrator+ "accounts.removeAdministrator")
           (list :get "/api/v1/archives/items" "archives.listItems")
           (list :post "/api/v1/archives/items" "archives.createItem")
           (list :get item "archives.getItem")
@@ -44,14 +67,15 @@ query of its own when it needs one."
   :documentation "A well-formed entity tag of no item, for requests refused
 before the item is read.")
 
-(defun ctf-request-of (method)
-  "The headers and body of a good request of METHOD, as two values: the
+(defun ctf-request-of (method operation-id)
+  "The headers and body of a good request of METHOD and OPERATION-ID, as two values: the
 credential that every operation takes, an administrator's session, and for a body its media type and, for a
 replacement, an If-Match that names no item's tag."
   (case method
-    (:post (values (ct-post-headers (ct-session :admin? t)) +ct-full-item+))
+    (:post (values (ct-post-headers (ct-session :admin? t))
+                   (values (ctf-bodies operation-id))))
     (:put (values (ct-post-headers (ct-session :admin? t) (cons "If-Match" +ct-full-tag+))
-                  +ct-full-item+))
+                  (values (ctf-bodies operation-id))))
     (t (values (list (ct-session :admin? t)) nil))))
 
 (defun ctf-with-query (target query)
@@ -63,7 +87,7 @@ replacement, an If-Match that names no item's tag."
 transport's and the gate's."
   (mapc (lambda (entry)
           (destructuring-bind (method target id) entry
-            (multiple-value-bind (headers body) (ctf-request-of method)
+            (multiple-value-bind (headers body) (ctf-request-of method id)
               (ct-check! recorder port method (ctf-with-query target "a=%zz") 400 id
                          :headers headers :body body)
               (ct-check! recorder port method (ctf-with-query target "colour=red") 422 id
@@ -75,7 +99,7 @@ transport's and the gate's."
               ;; getStatus's own 500 is made by CTF-NOT-READY!, by a closed pool
               (unless (string= id "accounts.getStatus")
                 ;; arranged: no client can cause it at will, for each of the
-                ;; other eight operations of the fakes
+                ;; other eleven operations of the fakes
                 (ct-check! recorder port method target 500 id
                            :headers (append headers
                                             (list (cons +ct-server-status-header+ "1")))
@@ -88,12 +112,13 @@ transport's and the gate's."
                          :headers (list (cons "Content-Type" "text/plain") (cons "If-Match" +ct-full-tag+))
                          :body "hello")
               (ct-check! recorder port method target 400 id
-                         :headers (ct-post-headers (cons "If-Match" +ct-full-tag+)) :body "{")
-              ;; an empty title: the handler refuses it, and the document's
-              ;; schema does too (the judgement of a 422)
+                         :headers (ct-post-headers (ct-session) (cons "If-Match" +ct-full-tag+))
+                         :body "{")
+              ;; an empty title, for one: the service refuses it, and the
+              ;; document's schema does too (the judgement of a 422)
               (ct-check! recorder port method target 422 id
-                         :headers (ct-post-headers (cons "If-Match" +ct-full-tag+))
-                         :body "{\"title\":\"\"}"))))
+                         :headers (ct-post-headers (ct-session) (cons "If-Match" +ct-full-tag+))
+                         :body (nth-value 1 (ctf-bodies id))))))
         (ctf-operations))
   (ct-check! recorder port :get "/api/v1/accounts/session" 401 "accounts.getSession")
   (ct-check! recorder port :get "/api/v1/accounts/audit" 401 "accounts.getAudit")
@@ -184,6 +209,62 @@ bound, a member it does not name and the member it requires."
     (create 422 "{\"title\":\"u\",\"extra\":1}")
     (create 422 "{\"note\":\"n\"}")))
 
+(defun ctf-state! (recorder port)
+  "The state of a subject: what a token may not ask is 403, with or without an
+If-Match, and what it may is served."
+  (flet ((put-state (status credential body &key (target +ct-full-state+) tag?)
+           (ct-check! recorder port :put target status "accounts.replaceState"
+                      :headers (apply #'ct-post-headers
+                                      (append credential
+                                              (and tag? (list (cons "If-Match" +ct-full-tag+)))))
+                      :body body)))
+    (let ((token (list (ct-authorization)))
+          (session (list (ct-session)))
+          (own (format nil "/api/v1/accounts/subjects/~A/state" +fixture-subject-id+))
+          (active "{\"state\":\"active\"}")
+          (disabled "{\"state\":\"disabled\"}"))
+      (put-state 401 '() active :tag? t)
+      (put-state 403 token active)
+      (put-state 403 token active :tag? t)
+      (put-state 403 token disabled :target own :tag? t)
+      (put-state 400 token "{")
+      (put-state 428 token disabled)
+      (put-state 200 token disabled :tag? t)
+      (put-state 428 session active :target own)
+      (put-state 200 session active :target own :tag? t))))
+
+(defun ctf-administrator! (recorder port)
+  "The end of a role: a 204 that carries an entity tag, held to the document, and
+the 409 of the service's own problem."
+  (flet ((end (status target &rest headers)
+           (ct-check! recorder port :delete target status "accounts.removeAdministrator"
+                      :headers headers)))
+    (end 401 +ct-full-administrator+)
+    (true (cdr (assoc "etag" (end 204 +ct-full-administrator+ (ct-session)) :test #'string=)))
+    (end 409 (format nil "/api/v1/accounts/subjects/~A/administrator"
+                     konbini.service.fake-koseki.http:*sole-administrator-id*)
+         (ct-session))))
+
+(defun ctf-sign-in! (recorder port)
+  "The sign-in of an anonymous client: its 200 and 401, and the 429 of its spent
+budget, which comes before the validation and says how long to wait."
+  (flet ((sign-in (status body)
+           (ct-check! recorder port :post "/api/v1/accounts/sessions" status
+                      "accounts.createSession" :headers (ct-post-headers) :body body)))
+    (let ((good (ctf-bodies "accounts.createSession"))
+          (wrong "{\"login_name\":\"ada\",\"password\":\"no\"}"))
+      ;; none of these is counted
+      (dotimes (index 4)
+        (sign-in 200 good)
+        (sign-in 400 "{")
+        (sign-in 400 "{\"password\":\"no\"}")
+        (sign-in 422 "{\"login_name\":\"ada\"}"))
+      (dotimes (index 3)
+        (sign-in 401 wrong))
+      (dolist (body (list good wrong "{\"login_name\":\"ada\"}"))
+        (let ((wait (cdr (assoc "retry-after" (sign-in 429 body) :test #'string=))))
+          (true (<= 1 (parse-integer (or wait "0")) 60) "Retry-After is ~S" wait))))))
+
 (defun ctf-successes! (recorder port)
   "The success of each operation of the other three fakes."
   (ct-check! recorder port :get "/api/v1/accounts/status" 200 "accounts.getStatus")
@@ -224,13 +305,13 @@ is filled by a creation whose body is yet to come."
      :rest body
      :status 201)))
 
-(defun ctf-rate-limit! (recorder port target operation-id)
+(defun ctf-rate-limit! (recorder port target operation-id &optional (method :get))
   "The 429 of the authenticated operation OPERATION-ID at TARGET: its subject's
 window filled."
   (let ((limited (serapeum:nlet next ((sent 0))
                    (multiple-value-bind (status id findings)
-                       (ct-send! recorder port :get target
-                                 :headers (list (ct-session :admin? t)))
+                       (multiple-value-bind (headers body) (ctf-request-of method operation-id)
+                         (ct-send! recorder port method target :headers headers :body body))
                      (cond ((eql status 429)
                             (is equal operation-id id)
                             (is equal '() (ct-findings-text findings))
@@ -372,11 +453,17 @@ ARCHIVES-NAME is NIL."
           (ct-operational! recorder port)
           (ctf-before-handler! recorder port)
           (ctf-successes! recorder port)
+          (ctf-state! recorder port)
+          (ctf-administrator! recorder port)
+          (ctf-sign-in! recorder port)
           (ctf-archives! recorder port)
           (ctf-routing! recorder port)
           (ctf-gate! recorder application port)
           (ctf-rate-limit! recorder port "/api/v1/accounts/session" "accounts.getSession")
           (ctf-rate-limit! recorder port "/api/v1/accounts/audit" "accounts.getAudit")
+          (ctf-rate-limit! recorder port +ct-full-state+ "accounts.replaceState" :put)
+          (ctf-rate-limit! recorder port +ct-full-administrator+ "accounts.removeAdministrator"
+                           :delete)
           (ctf-degraded! recorder application port)))
        (ctf-call-with-application
         (ctf-directory directory "pool")

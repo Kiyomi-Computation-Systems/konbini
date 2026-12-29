@@ -205,6 +205,42 @@ name, with no extra header) and BODY."
   (is eq nil (handler-response (list 200 '() '(1)) :normal))
   (is eq nil (handler-response "no" :non-json)))
 
+;;; A 204 has headers and no content (Phase 3, WP8)
+
+(define-test http-response-of-a-204-takes-headers-and-neither-a-body-nor-a-media-type
+  (dolist (kind '(:normal :non-json))
+    (dolist (headers '(() (:etag "\"v2\"") (:etag "\"v2\"" :x-a "b")))
+      (true (response? (list 204 headers nil) kind) "~S ~S" kind headers)
+      (is equal (list 204 headers nil) (handler-response (list 204 headers nil) kind)))
+    ;; an empty text is a body too
+    (dolist (body (list "" "x" (ht-octets) (ht-octets 1)))
+      (false (response? (list 204 '() body) :non-json) "~S" body))
+    (dolist (body (list "x" :null :true 0 (vector) (konbini.lib.json:json-object)))
+      (false (response? (list 204 '() body) :normal) "~S" body)
+      (is eq nil (handler-response (list 204 '() body) :normal) "~S" body))
+    (false (response? (list 204 '(:content-type "application/json") nil) kind))
+    (false (response? (list 204 '(:etag "\"v2\"" :content-type "text/plain") nil) kind)))
+  ;; not a rule of the others
+  (true (response? (list 200 '(:content-type "text/plain") nil))))
+
+(define-test http-response-of-a-304-takes-neither-a-body-nor-a-media-type
+  (true (response? (list 304 '(:etag "\"v2\"") nil)))
+  (dolist (body (list "" "x" (ht-octets) (ht-octets 1)))
+    (false (response? (list 304 '() body)) "~S" body))
+  (false (response? (list 304 '() :null) :normal))
+  (false (response? (list 304 '(:content-type "text/plain") nil))))
+
+(define-test http-response-of-a-205-has-no-content
+  ;; RFC 9110, 15.3.6; a content of length 0 is what it allows
+  (dolist (body (list nil "" (ht-octets)))
+    (true (response? (list 205 '() body)) "~S" body))
+  (dolist (body (list "x" (ht-octets 1)))
+    (false (response? (list 205 '() body)) "~S" body))
+  (true (response? (list 205 '() nil) :normal))
+  ;; an empty text is written as JSON with its quotes
+  (dolist (body (list "" "x" 0 (vector)))
+    (false (response? (list 205 '() body) :normal) "~S" body)))
+
 ;;; problem-response
 
 (define-test http-problem-response-is-the-problem-with-its-headers

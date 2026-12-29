@@ -25,9 +25,12 @@ NAME: none."
    (checkout-timeout-ms :initarg :checkout-timeout-ms :reader %checkout-timeout-ms)
    (readiness-timeout-ms :initarg :readiness-timeout-ms :reader %readiness-timeout-ms)
    (pool :initform nil :accessor %pool)
-   (probe :initform nil :accessor %probe))
+   (probe :initform nil :accessor %probe)
+   (attempts :initform (make-hash-table :test 'equal) :reader %attempts)
+   (attempts-mutex :initform (sb-thread:make-mutex :name "sign-in attempts")
+                   :reader %attempts-mutex))
   (:documentation "A service value. The pool and the readiness probe are set
-while it is started and NIL otherwise."))
+while it is started and NIL otherwise. ATTEMPTS is the budget of budget.lisp."))
 
 (defun %slice-value (slice name suffix)
   "The value of the key NAME.SUFFIX in SLICE, a list of (KEY . VALUE) pairs."

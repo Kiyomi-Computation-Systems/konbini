@@ -403,8 +403,7 @@ return their threads."
     (is eq :running (start-application! application))
     (is = 200 (first (handle-request! application :get "/api/v1/held/ok?a=1")))
     (let ((request (first seen)))
-      (is equal '(:method :path :path-parameters :query :headers :request-id :peer-address
-                    :cancelled?)
+      (is equal '(:method :path :path-parameters :query :headers :request-id :cancelled?)
           (plist-keys request))
       (is equal '() (getf request :path-parameters))
       (is eq :get (getf request :method))

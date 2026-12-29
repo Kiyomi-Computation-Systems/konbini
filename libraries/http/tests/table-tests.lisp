@@ -1544,6 +1544,15 @@ the operation's :REQUEST."
     (true (route-table? (second (outcome '(:principal :session) '(:principal :session)))))
     (is equal '(:invalid :head-inconsistent ("archives.h"))
         (outcome '(:principal :session) '()))
+    ;; and in the rules for a token
+    (let ((rules '(:token-refused-when (((:own-subject "a_id"))))))
+      (flet ((ruled (get-request head-request)
+               (table-request-invalid
+                `((:archives (:get "/a/{a_id}" "archives.g" ,get-request)
+                             (:head "/a/{a_id}" "archives.h" ,head-request))))))
+        (true (route-table? (second (ruled rules rules))))
+        (is equal '(:invalid :head-inconsistent ("archives.h")) (ruled rules '()))
+        (is equal '(:invalid :head-inconsistent ("archives.h")) (ruled '() rules))))
     ;; and in the validator
     (is equal '(:invalid :head-inconsistent ("archives.h"))
         (outcome '() '(:validator :required)))

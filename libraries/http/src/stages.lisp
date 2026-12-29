@@ -15,13 +15,16 @@
 ;;;;      :routing          404 or 405, from FIND-ROUTE's answer
 ;;;;   B  :framing          413, 415 and 406, from the headers alone
 ;;;;   1  :authentication   the application's authentication and request-only
-;;;;                        authorization
+;;;;                        authorization, then the operation's rules for an
+;;;;                        API token, which may read the body early
 ;;;;   2  :fence-entry      the service's deletion fence, entry check
 ;;;;   3  :rate-limit       the application's rate limit
 ;;;;   4  :validator        428, from the headers alone
 ;;;;   5  :body             the body read under the limit, parsed, the declared
 ;;;;                        query names and the patch object checked, and the
-;;;;                        service's validation
+;;;;                        service's validation; the service's budget, when
+;;;;                        the operation declares one, right after the parse or
+;;;;                        after the validation
 ;;;;   6  :idempotency      the service's idempotency gate
 ;;;;      then the service's handler
 ;;;;
@@ -107,7 +110,7 @@ report of a TYPE-ERROR prints the offending argument: never show or log it."
 ;;; A refusal
 
 (defstruct (refusal (:constructor %make-refusal
-                        (%code %issues %retry-after %allow %stage))
+                        (%code %issues %retry-after %allow %members %stage))
                     (:copier nil)
                     (:predicate refusal?))
   "Why a request was refused, by a stage or by a handler. Immutable. Made by
@@ -117,10 +120,11 @@ makes itself. A handler's refusal is the RESULT of :HANDLED, with no stage."
   (%issues '() :type list :read-only t)
   (%retry-after nil :read-only t)
   (%allow '() :type list :read-only t)
+  (%members '() :type list :read-only t)
   (%stage nil :read-only t))
 
 (defmethod print-object ((refusal refusal) stream)
-  "Print the code and the stage, never an issue."
+  "Print the code and the stage, never an issue or a member."
   (print-unreadable-object (refusal stream)
     (format stream "REFUSAL ~A~@[ at ~(~A~)~]" (refusal-%code refusal)
             (refusal-%stage refusal))))
@@ -137,7 +141,7 @@ makes itself. A handler's refusal is the RESULT of :HANDLED, with no stage."
        (consp value)
        (= (length value) (length (remove-duplicates value :test #'eq)))))
 
-(defun make-refusal (code &key issues retry-after allow)
+(defun make-refusal (code &key issues retry-after allow members)
   "A REFUSAL with no stage. CODE is the problem code, a string that is a
 lowercase snake_case name; whether a catalog has it is REFUSAL-PROBLEM's
 question. ISSUES is a proper list of VALIDATION-ISSUEs. RETRY-AFTER is NIL or
@@ -145,10 +149,20 @@ a non-negative integer of seconds, for the Retry-After of a 429 or a 503.
 ALLOW is a proper list of methods of +ROUTE-METHODS+, for the Allow of a
 405. CODE and the lists are copied.
 
+MEMBERS is the extension members of the Problem (RFC 9457, section 3.2), for a code
+that the service owns and whose declaration shows them: a proper list of conses
+\(NAME . VALUE), NAME a lowercase snake_case name and VALUE a JSON value. They are
+kept as data, so that a refusal can be stored and answered again. A VALUE is not
+copied: do not change it afterwards. Whether the code declares them is
+REFUSAL-MEMBER-FAULT's question.
+
 Signals a TYPE-ERROR when CODE is no string, ISSUES no proper list of
 VALIDATION-ISSUEs, RETRY-AFTER neither NIL nor a non-negative integer, or
-ALLOW no proper list of methods; and PROBLEM-INVALID :BAD-REFUSAL-CODE when
-CODE is a string and no lowercase snake_case name. The report of a TYPE-ERROR
+ALLOW no proper list of methods; and PROBLEM-INVALID, :BAD-REFUSAL-CODE when
+CODE is a string and no lowercase snake_case name, and for MEMBERS the first that
+holds of :BAD-MEMBERS, no such list; :STANDARD-MEMBER, a NAME of +PROBLEM-MEMBERS+,
+which no refusal may set; :DUPLICATE-MEMBER; and :BAD-MEMBER-VALUE, a VALUE that
+WRITE-JSON refuses. The report of a TYPE-ERROR
 prints the offending argument: never show or log it."
   (check-type code string)
   (check-type issues (satisfies %issue-list?))
@@ -156,7 +170,8 @@ prints the offending argument: never show or log it."
   (check-type allow (satisfies %allow-list?))
   (unless (snake-case-name? code)
     (error 'problem-invalid :reason :bad-refusal-code))
-  (%make-refusal (copy-seq code) (copy-list issues) retry-after (copy-list allow) nil))
+  (%make-refusal (copy-seq code) (copy-list issues) retry-after (copy-list allow)
+                 (%checked-members members) nil))
 
 (defun outcome-refusal (outcome &key issues)
   "The REFUSAL, with no stage, of OUTCOME, one of +SHARED-OUTCOMES+, with the
@@ -190,6 +205,21 @@ list when none was given."
   (check-type refusal refusal)
   (copy-list (refusal-%allow refusal)))
 
+(defun refusal-members (refusal)
+  "The extension members of REFUSAL, a fresh alist of names and JSON values in the
+order given; the empty list when it has none."
+  (check-type refusal refusal)
+  (mapcar (lambda (member) (cons (copy-seq (car member)) (cdr member)))
+          (refusal-%members refusal)))
+
+(defun refusal-member-fault (entry refusal)
+  "What is wrong with the extension members of REFUSAL for ENTRY, the CATALOG-ENTRY
+of its code: :UNDECLARED-MEMBER when it has one that ENTRY-MEMBERS lacks, else
+:MISSING-MEMBER when it lacks one of those, else NIL. A shared entry declares none."
+  (check-type entry catalog-entry)
+  (check-type refusal refusal)
+  (%member-fault entry (refusal-%members refusal)))
+
 (defun refusal-stage (refusal)
   "The stage that refused, of REFUSAL: one of +REQUEST-STAGES+, or NIL for a
 refusal that RUN-REQUEST-STAGES has not returned."
@@ -198,14 +228,16 @@ refusal that RUN-REQUEST-STAGES has not returned."
 
 (defun refusal-problem (catalog refusal request-id)
   "The PROBLEM of REFUSAL in CATALOG for the request REQUEST-ID, by
-MAKE-PROBLEM with the refusal's code and issues and the catalog's detail.
+MAKE-PROBLEM with the refusal's code, issues and members and the catalog's detail.
 Signals as MAKE-PROBLEM does, so PROBLEM-INVALID :UNKNOWN-CODE for a code
-the catalog lacks, and a TYPE-ERROR when REFUSAL is no REFUSAL. The
+the catalog lacks and the faults of REFUSAL-MEMBER-FAULT, and a TYPE-ERROR when
+REFUSAL is no REFUSAL. The
 Retry-After and the Allow of the refusal are not in the Problem: the
 application sends them as headers."
   (check-type refusal refusal)
   (make-problem catalog (refusal-%code refusal) request-id
-                :issues (refusal-%issues refusal)))
+                :issues (refusal-%issues refusal)
+                :members (refusal-%members refusal)))
 
 ;;; The functions of the application and of the service
 
@@ -230,17 +262,20 @@ the stage protocol: (values :pass VALUE) to let the request go on, or
                 nothing more.
   TRANSPORT     the first half of stage B (ADR 0014). Called with no
                 argument. Its VALUE is what it learned of the connection that
-                stage 1 needs, such as the client address: any value, NIL
-                included, which the library hands to AUTHENTICATE and looks
-                at nowhere.
+                stage 1 and a budget need, such as the client address: any
+                value, NIL included, which the library hands to AUTHENTICATE
+                and to an operation's BUDGET-ADMISSION, to no other function,
+                and looks at nowhere.
   AUTHENTICATE  stage 1. Called with the ROUTE, the REQUEST-HEAD and the VALUE
                 of TRANSPORT. It makes the decisions that need only the principal and the
-                request's head, in its own order. A rule that needs members
-                of the body (ADR 0018, ADR 0014) is not served yet: it comes
-                with Koseki in Phase 3. Its VALUE is the request context,
-                which the later stages and the handler are given; it is not
-                NIL. Holding the context to the operation is part of it: the
-                library offers OPERATION-ALLOWS? and does not call it.
+                request's head, in its own order. Its VALUE is the request
+                context, which the later stages and the handler are given; it
+                is not NIL, and for an operation that declares
+                :TOKEN-REFUSED-WHEN it is a KONBINI.LIB.IDENTITY request
+                context. Holding the context to the operation is part of it:
+                the library offers OPERATION-ALLOWS? and does not call it. The
+                rules of :TOKEN-REFUSED-WHEN are not: the library evaluates
+                them after this function has passed.
   RATE-LIMIT    stage 3. Called with the request context. Its VALUE is not
                 used.
 
@@ -252,19 +287,24 @@ Signals a TYPE-ERROR when one is missing or is no function."
   (%make-application-stages admit transport authenticate rate-limit))
 
 (defstruct (operation-stages (:constructor %make-operation-stages
-                                 (%fence-entry %validate %idempotency-gate %handler))
+                                 (%fence-entry %validate %idempotency-gate %handler
+                                  %budget-admission %budget-release))
                              (:copier nil)
                              (:predicate operation-stages?))
   "A service's stage functions for one operation. Immutable."
   (%fence-entry nil :read-only t)
   (%validate nil :read-only t)
   (%idempotency-gate nil :read-only t)
-  (%handler nil :read-only t))
+  (%handler nil :read-only t)
+  (%budget-admission nil :read-only t)
+  (%budget-release nil :read-only t))
 
-(defun make-operation-stages (&key fence-entry validate idempotency-gate handler)
+(defun make-operation-stages (&key fence-entry validate idempotency-gate handler
+                                budget-admission budget-release)
   "The OPERATION-STAGES of one operation. HANDLER is required; the others
-are a function or NIL, for a stage the operation does not have. The three
-stage functions answer by the stage protocol of MAKE-APPLICATION-STAGES.
+are a function or NIL, for a stage the operation does not have. All but
+BUDGET-RELEASE and HANDLER answer by the stage protocol of
+MAKE-APPLICATION-STAGES.
 
   FENCE-ENTRY       stage 2. Called with the request context and the
                     request. Its VALUE is not used. A service with no
@@ -282,7 +322,41 @@ stage functions answer by the stage protocol of MAKE-APPLICATION-STAGES.
   HANDLER           the service operation. Called with the request context,
                     the request and the input. It answers anything: its
                     first value is the result. It is called last and at
-                    most once.
+                    most once. With a budget it is given a fourth argument,
+                    the ticket (below).
+  BUDGET-ADMISSION  the service's own budget (ADR 0014, \"Authentication
+                    budget\"; ADR 0018, \"Unauthenticated mutating
+                    operations\"), for an operation whose manifest declares
+                    :BUDGET, and for no other. Called with the request
+                    context, the request, the parsed body and the client
+                    address, the VALUE of the application's TRANSPORT: at
+                    :AFTER-PARSE right after the body is parsed and before
+                    any other check of the request, at :AFTER-VALIDATION after
+                    VALIDATE. It is the one function of an operation that is
+                    given that address. Its VALUE is the ticket: any value, NIL
+                    included, which the library looks at nowhere and hands to
+                    the handler. The address is withheld from every handler, so
+                    a ticket never holds it where the handler can read it nor reveals it
+                    another way: an opaque number or function does not, and the
+                    budget's key as a list does. Its refusal
+                    is one of two: rate_limited with a RETRY-AFTER, or
+                    malformed_request for a body that lacks what the budget is
+                    keyed by, for which it counts nothing. A body that cannot
+                    be parsed never reaches it. When it refuses, or signals, it
+                    has reserved nothing: there is no ticket then, and
+                    BUDGET-RELEASE is not called.
+  BUDGET-RELEASE    given with BUDGET-ADMISSION and never alone. Called with
+                    the ticket, once, when the request ends after its
+                    admission without the handler being called: a later check
+                    refused it, the gate replayed or refused, or a condition
+                    unwound it. What the admission reserved is given back
+                    here. Once the handler is called the ticket is the
+                    handler's to settle, however it ends, on an error of its own
+                    too, and this function is not called. Its answer is not
+                    used. A condition it signals is not handled here and takes
+                    the place of the refusal: a unit that cannot be given back
+                    is a fault of the service. An admission that reserves
+                    nothing gives a function that does nothing.
 
 The REQUEST is the one object that RUN-REQUEST-STAGES was given as its
 :REQUEST, the application's own value for this request, passed on as it is.
@@ -292,13 +366,27 @@ parameters, the idempotency key.
 
 For an operation that declares no authentication the request context given
 to VALIDATE, IDEMPOTENCY-GATE and HANDLER is NIL, and FENCE-ENTRY is not
-called. Signals a TYPE-ERROR when HANDLER is missing, or one given is no
-function."
+called. Signals a TYPE-ERROR when HANDLER is missing, one given is no
+function, or one of the two of the budget is given without the other."
   (check-type fence-entry (or null function))
   (check-type validate (or null function))
   (check-type idempotency-gate (or null function))
   (check-type handler function)
-  (%make-operation-stages fence-entry validate idempotency-gate handler))
+  (check-type budget-admission (or null function))
+  (if budget-admission
+      (check-type budget-release function)
+      (check-type budget-release null))
+  (%make-operation-stages fence-entry validate idempotency-gate handler
+                          budget-admission budget-release))
+
+(defun operation-stages-fit? (operation stages)
+  "T when STAGES, an OPERATION-STAGES, has the functions of a budget exactly when
+OPERATION declares one, else NIL: RUN-REQUEST-STAGES takes no others. Signals a
+TYPE-ERROR for any other argument."
+  (check-type operation operation)
+  (check-type stages operation-stages)
+  (eq (eq :none (operation-budget operation))
+      (null (operation-stages-%budget-admission stages))))
 
 ;;; The body
 
@@ -476,7 +564,8 @@ RUN-REQUEST-STAGES."
 (defun %stamp-refusal (refusal stage)
   "A fresh REFUSAL like REFUSAL, with STAGE; REFUSAL is not changed."
   (%make-refusal (copy-seq (refusal-%code refusal)) (copy-list (refusal-%issues refusal))
-                 (refusal-%retry-after refusal) (copy-list (refusal-%allow refusal)) stage))
+                 (refusal-%retry-after refusal) (copy-list (refusal-%allow refusal))
+                 (refusal-%members refusal) stage))
 
 ;;; The request's own parts of stage 5
 
@@ -485,13 +574,16 @@ RUN-REQUEST-STAGES."
 request of many names is not answered with a Problem of their size. No record
 sets the number.")
 
-(defun %request-query (request)
-  "The :QUERY of REQUEST, the application's value for a request: its (NAME .
-VALUE) strings when REQUEST is a property list; else none, since any other
-object holds no query."
+(defun %request-member (request key)
+  "The value of KEY in REQUEST, the application's value for a request, when it is
+a property list; else NIL, since any other object holds none."
   (and (%proper-list? request)
        (evenp (length request))
-       (getf request :query)))
+       (getf request key)))
+
+(defun %request-query (request)
+  "The :QUERY of REQUEST: its (NAME . VALUE) strings, or none."
+  (%request-member request :query))
 
 (defun %query-issues (request operation)
   "The issues of UNKNOWN-PARAMETER-ISSUES for the query of REQUEST and the names
@@ -508,6 +600,73 @@ object (ADR 0003, \"Merge Patch\": the patch is an object)."
       (list (make-validation-issue :body "not_an_object" "The patch must be a JSON object."))
       '()))
 
+;;; The rules of :TOKEN-REFUSED-WHEN, in stage 1
+
+(defun %path-parameter (request name)
+  "The value of the path parameter NAME in REQUEST, the application's value for a
+request, or NIL when its :PATH-PARAMETERS are no alist that gives NAME a
+string."
+  (let ((parameters (%request-member request :path-parameters)))
+    (and (%proper-list? parameters)
+         (every #'consp parameters)
+         (let ((value (cdr (assoc name parameters :test #'equal))))
+           (and (stringp value) value)))))
+
+(defun %subject-parameters-given? (operation request)
+  "True when REQUEST holds each path parameter that a rule of OPERATION compares
+with the caller's subject."
+  (every (lambda (rule)
+           (every (lambda (clause)
+                    (or (%member-clause? clause)
+                        (%path-parameter request (second clause))))
+                  rule))
+         (%operation-%token-rules operation)))
+
+(defun %member-clause-holds? (clause body)
+  "True when CLAUSE, one that names a member, holds of BODY, a transport value. A
+value that is no object has no member."
+  (and (json-object? body)
+       (destructuring-bind (kind name &optional value) clause
+         (multiple-value-bind (member present?) (json-object-get body name)
+           (flet ((value? (item) (and (stringp item) (string= item value))))
+             (ecase kind
+               (:member-present present?)
+               (:member-contains (and (json-array? member) (some #'value? member)))
+               (:member-equals (value? member))))))))
+
+(defun %token-verdict (rules subject request read-body)
+  "Two values: whether a rule of RULES refuses REQUEST for SUBJECT, a subject
+identifier; and a list of the parsed body when it was read, else the empty list.
+READ-BODY, a function of no argument that answers the parsed body, is called at
+most once, and only when the path clauses alone do not decide: not when a rule
+of path clauses alone holds, nor when no rule is left whose path clauses hold.
+The subject is compared without regard to the case of the ASCII letters: an
+identifier is lowercase, and one spelled otherwise is still the caller's."
+  (flet ((own? (clause)
+           (%ascii-equal? subject (%path-parameter request (second clause)))))
+    (let ((open (mapcar (lambda (rule) (remove-if-not #'%member-clause? rule))
+                        (remove-if-not (lambda (rule)
+                                         (every #'own? (remove-if #'%member-clause? rule)))
+                                       rules))))
+      (cond ((endp open) (values nil '()))
+            ((some #'endp open) (values t '()))
+            (t (let ((body (funcall read-body)))
+                 (values (some (lambda (clauses)
+                                 (every (lambda (clause) (%member-clause-holds? clause body))
+                                        clauses))
+                               open)
+                         (list body))))))))
+
+;;; The service's budget
+
+(defun %budget-refusal? (refusal)
+  "True when REFUSAL is one a budget may answer: rate_limited that says how long
+to wait (ADR 0003, \"Client and server errors\"; ADR 0014), or malformed_request."
+  (or (string= "malformed_request" (refusal-%code refusal))
+      (and (string= "rate_limited" (refusal-%code refusal))
+           (refusal-%retry-after refusal)
+           t)))
+
 ;;; The stages
 
 (defun run-request-stages (application-stages head answer
@@ -521,18 +680,23 @@ end by calling the service operation. Answers one of:
   (values :replayed RESPONSE)  the idempotency gate answered a stored response
   (values :refused REFUSAL)    a stage refused; REFUSAL-STAGE names it
 
-After a refusal or a replay no later stage function is called, and the body
-is read only in stage :BODY: a request refused earlier has had none of its
-body read.
+After a refusal or a replay no later stage function is called, but the
+BUDGET-RELEASE of an operation whose budget had admitted the request. The body
+is read at most once, and only in stage :BODY, so that a request refused earlier
+has had none of its body read, with one exception: stage :AUTHENTICATION reads it
+when a rule of the operation's :TOKEN-REFUSED-WHEN needs it.
 
 APPLICATION-STAGES is an APPLICATION-STAGES and HEAD a REQUEST-HEAD. ANSWER
 is the first value of FIND-ROUTE. For :FOUND, ROUTE is the ROUTE, REQUEST the
 application's own value for this request (it holds the path parameters, the
-query and the headers; any object, NIL included. The library reads one thing
-of it, the :QUERY of a property list, (NAME . VALUE) strings, and never prints
-it) and OPERATION-STAGES the OPERATION-STAGES of
-its operation. REQUEST is handed as it is to the functions of the service
-that take it: FENCE-ENTRY, VALIDATE, IDEMPOTENCY-GATE and HANDLER. For
+query and the headers; any object, NIL included. The library reads two things
+of it, the :QUERY and the :PATH-PARAMETERS of a property list, (NAME . VALUE)
+strings, and never prints it; for an operation with an :OWN-SUBJECT clause it
+must hold the parameter the clause names) and OPERATION-STAGES the
+OPERATION-STAGES of its operation, which must fit it (OPERATION-STAGES-FIT?).
+REQUEST is handed as it is to the functions of the service
+that take it: FENCE-ENTRY, VALIDATE, BUDGET-ADMISSION, IDEMPOTENCY-GATE and
+HANDLER. For
 :METHOD-NOT-ALLOWED, ALLOW is the list of methods: a non-empty proper list of
 distinct members of +ROUTE-METHODS+; the refusal holds a copy. MAX-BODY-BYTES
 is the body limit of the request, a non-negative integer, required for
@@ -589,7 +753,15 @@ The stages, each skipped when the operation does not have it:
                      \"*/*;q=0, application/json\" is. An operation of kind
                      :NON-JSON is not judged here.
   :authentication  AUTHENTICATE, given what TRANSPORT passed, for an
-                   operation that declares authentication :REQUIRED.
+                   operation that declares authentication :REQUIRED. Then,
+                   for an operation that declares :TOKEN-REFUSED-WHEN and a
+                   principal of any kind but :SESSION, its rules (ADR 0018,
+                   \"Request-only authorization\"): forbidden when one refuses
+                   the request. The rules that need the path alone are looked
+                   at first. Only when one is left that names a member of the
+                   body is the body read and parsed here, as stage :BODY
+                   describes: payload_too_large or malformed_request then, of
+                   this stage. No other fault of the body is looked for.
   :fence-entry     FENCE-ENTRY, when the operation has one and is
                    authenticated.
   :rate-limit      RATE-LIMIT, for an authenticated operation.
@@ -597,16 +769,20 @@ The stages, each skipped when the operation does not have it:
                    validator :REQUIRED and If-Match is absent, empty or all
                    white space. Its value is not looked at: comparing it is
                    the operation's, in its transaction.
-  :body            for an operation that declares a body: READ-BODY-WITHIN
+  :body            for an operation that declares a body, unless stage
+                   :AUTHENTICATION has read it, whose value is then used:
+                   READ-BODY-WITHIN
                    under MAX-BODY-BYTES, payload_too_large when it passes
                    the limit; then PARSE-JSON, malformed_request when it
-                   refuses the octets. Then, for every operation,
+                   refuses the octets. Then BUDGET-ADMISSION, for a budget
+                   :AFTER-PARSE. Then, for every operation,
                    validation_error with an issue for each query name the
                    operation does not declare (OPERATION-QUERY,
                    UNKNOWN-PARAMETER-ISSUES), for the first 16 such names at
                    most, and, for a :MERGE-PATCH body
                    that is no object, an issue of the body. Then VALIDATE,
                    with a body of NIL for an operation that declares none.
+                   Then BUDGET-ADMISSION, for a budget :AFTER-VALIDATION.
   :idempotency     IDEMPOTENCY-GATE, when the operation declares an
                    idempotency key and has one.
 
@@ -618,9 +794,10 @@ Signals a TYPE-ERROR for an argument that is not as described, before any
 stage function is called (the report of a TYPE-ERROR prints the offending
 argument: never show or log it); and STAGE-PROTOCOL-VIOLATED, naming the stage, when
 a stage function answers neither (values :pass VALUE) nor
-\(values :refuse REFUSAL) (nor, for the gate, (values :replay RESPONSE)), or
-when AUTHENTICATE passes a context of NIL. A condition a stage function or
-the handler signals is not handled here."
+\(values :refuse REFUSAL) (nor, for the gate, (values :replay RESPONSE)),
+when AUTHENTICATE passes a context of NIL, or when BUDGET-ADMISSION refuses with
+another refusal than MAKE-OPERATION-STAGES names. A condition a stage function
+or the handler signals is not handled here."
   (check-type application-stages application-stages)
   (check-type head request-head)
   (check-type answer (member :found :not-found :method-not-allowed))
@@ -631,7 +808,12 @@ the handler signals is not handled here."
     (check-type read-chunk (or null function))
     (when (and (not (eq :none (operation-body (route-operation route))))
                (null read-chunk))
-      (error 'type-error :datum read-chunk :expected-type 'function)))
+      (error 'type-error :datum read-chunk :expected-type 'function))
+    (unless (operation-stages-fit? (route-operation route) operation-stages)
+      (error 'type-error :datum operation-stages :expected-type 'operation-stages))
+    ;; the report of a TYPE-ERROR prints its datum: not the request
+    (unless (%subject-parameters-given? (route-operation route) request)
+      (error 'type-error :datum nil :expected-type 'list)))
   (when (eq answer :method-not-allowed)
     (check-type allow (satisfies %allow-set?)))
   (block run
@@ -651,7 +833,7 @@ the handler signals is not handled here."
                    (t (violated))))))
            (refuse (stage code &key allow issues)
              (return-from run
-               (values :refused (%make-refusal code issues nil allow stage)))))
+               (values :refused (%make-refusal code issues nil allow '() stage)))))
       (run-stage :admission (application-stages-%admit application-stages))
       (let ((connection (run-stage :transport
                                    (application-stages-%transport application-stages))))
@@ -673,43 +855,93 @@ the handler signals is not handled here."
           (when (and (member (operation-kind operation) '(:normal :administration))
                      (not (%accept-admits? (%head-%accept head))))
             (refuse :framing "not_acceptable"))
-          (let ((context (and authenticated?
-                              (let ((context (run-stage :authentication
-                                                        (application-stages-%authenticate
-                                                         application-stages)
-                                                        route head connection)))
-                                (or context
-                                    (error 'stage-protocol-violated :stage :authentication))))))
-            (when (and authenticated? (operation-stages-%fence-entry operation-stages))
-              (run-stage :fence-entry (operation-stages-%fence-entry operation-stages)
-                         context request))
-            (when authenticated?
-              (run-stage :rate-limit (application-stages-%rate-limit application-stages) context))
-            (when (and (eq :required (operation-validator operation))
-                       (%blank? (%head-%if-match head)))
-              (refuse :validator "precondition_required"))
-            (let* ((parsed (and body?
-                                (multiple-value-bind (octets status)
-                                    (read-body-within read-chunk max-body-bytes)
-                                  (when (eq status :too-large)
-                                    (refuse :body "payload_too_large"))
-                                  (multiple-value-bind (value parsed?)
-                                      (handler-case (values (parse-json octets) t)
-                                        (json-malformed () (values nil nil)))
-                                    (unless parsed?
-                                      (refuse :body "malformed_request"))
-                                    value))))
-                   (issues (append (%query-issues request operation)
-                                   (%patch-issues body parsed)))
-                   (input (cond (issues (refuse :body "validation_error" :issues issues))
-                                ((operation-stages-%validate operation-stages)
-                                 (run-stage :body (operation-stages-%validate operation-stages)
-                                            context request parsed))
-                                (t parsed))))
-              (when (and (eq :accepted (operation-idempotency-key operation))
-                         (operation-stages-%idempotency-gate operation-stages))
-                (run-stage :idempotency (operation-stages-%idempotency-gate operation-stages)
-                           context request input))
-              (values :handled
-                      (funcall (operation-stages-%handler operation-stages)
-                               context request input)))))))))
+          (labels
+              ((read-body! (stage)
+                 ;; the parsed body; a refusal is of STAGE
+                 (multiple-value-bind (octets status)
+                     (read-body-within read-chunk max-body-bytes)
+                   (when (eq status :too-large)
+                     (refuse stage "payload_too_large"))
+                   (multiple-value-bind (value parsed?)
+                       (handler-case (values (parse-json octets) t)
+                         (json-malformed () (values nil nil)))
+                     (unless parsed?
+                       (refuse stage "malformed_request"))
+                     value)))
+               (judge-token! (context)
+                 ;; a list of the parsed body when a rule had it read
+                 (let ((rules (%operation-%token-rules operation)))
+                   (if (or (endp rules) (eq :session (context-principal-kind context)))
+                       '()
+                       (multiple-value-bind (refused? read)
+                           (%token-verdict rules (context-subject-id context) request
+                                           (lambda () (read-body! :authentication)))
+                         (when refused?
+                           (refuse :authentication "forbidden"))
+                         read))))
+               (validated (context parsed)
+                 ;; the input of the operation
+                 (let ((issues (append (%query-issues request operation)
+                                       (%patch-issues body parsed))))
+                   (when issues
+                     (refuse :body "validation_error" :issues issues))
+                   (if (operation-stages-%validate operation-stages)
+                       (run-stage :body (operation-stages-%validate operation-stages)
+                                  context request parsed)
+                       parsed)))
+               (admission (context parsed)
+                 (multiple-value-bind (kind value)
+                     (funcall (operation-stages-%budget-admission operation-stages)
+                              context request parsed connection)
+                   (when (and (eq kind :refuse) (refusal? value) (not (%budget-refusal? value)))
+                     (error 'stage-protocol-violated :stage :body))
+                   (values kind value)))
+               (call-admitted (context parsed function)
+                 ;; FUNCTION is given the ticket and a function to call when the
+                 ;; ticket becomes the handler's
+                 (let ((ticket (run-stage :body #'admission context parsed))
+                       (handed? nil))
+                   (unwind-protect
+                        (funcall function ticket (lambda () (setf handed? t)))
+                     (unless handed?
+                       (funcall (operation-stages-%budget-release operation-stages) ticket)))))
+               (finish (context input hand-over! &rest ticket)
+                 (when (and (eq :accepted (operation-idempotency-key operation))
+                            (operation-stages-%idempotency-gate operation-stages))
+                   (run-stage :idempotency (operation-stages-%idempotency-gate operation-stages)
+                              context request input))
+                 (funcall hand-over!)
+                 (values :handled
+                         (apply (operation-stages-%handler operation-stages)
+                                context request input ticket))))
+            (let* ((context (and authenticated?
+                                 (or (run-stage :authentication
+                                                (application-stages-%authenticate
+                                                 application-stages)
+                                                route head connection)
+                                     (error 'stage-protocol-violated :stage :authentication))))
+                   (early (and authenticated? (judge-token! context))))
+              (when (and authenticated? (operation-stages-%fence-entry operation-stages))
+                (run-stage :fence-entry (operation-stages-%fence-entry operation-stages)
+                           context request))
+              (when authenticated?
+                (run-stage :rate-limit (application-stages-%rate-limit application-stages)
+                           context))
+              (when (and (eq :required (operation-validator operation))
+                         (%blank? (%head-%if-match head)))
+                (refuse :validator "precondition_required"))
+              (let ((parsed (cond (early (first early))
+                                  (body? (read-body! :body))
+                                  (t nil))))
+                (ecase (operation-budget operation)
+                  (:none (finish context (validated context parsed) (constantly nil)))
+                  (:after-parse
+                   (call-admitted context parsed
+                                  (lambda (ticket hand-over!)
+                                    (finish context (validated context parsed) hand-over!
+                                            ticket))))
+                  (:after-validation
+                   (let ((input (validated context parsed)))
+                     (call-admitted context parsed
+                                    (lambda (ticket hand-over!)
+                                      (finish context input hand-over! ticket))))))))))))))

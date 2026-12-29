@@ -14,6 +14,7 @@ request context itself, and gets one from the adapter.")
                 #:route-manifest #:manifest-operations #:operation-id #:operation-method
                 #:operation-authentication #:operation-validator #:operation-body
                 #:operation-template #:operation-idempotency-key #:template-parameter-names
+                #:operation-token-rules #:operation-budget
                 #:+request-stages+ #:route-answer-problem-code
                 #:make-request-head #:head-content-type #:head-accept #:head-if-match
                 #:make-application-stages #:make-refusal #:refusal? #:refusal-stage

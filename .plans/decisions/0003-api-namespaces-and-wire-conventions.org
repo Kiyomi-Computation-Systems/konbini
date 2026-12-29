@@ -1062,8 +1062,12 @@ another subject's data.
 ** Error catalog ownership
 
 The application HTTP layer owns the common problem catalog and condition-to-HTTP
-mapping. A capability may define a public domain problem code in its OpenAPI
-fragment. The code is still reviewed as part of the composed public contract.
+mapping. A service may define a public domain problem code, declared once in
+an OpenAPI fragment it provides. Any operation of that service may answer it,
+under whichever capability the operation is mounted; a second service may not
+define the same code. A Problem of such a code may carry the extension members
+its declaration names. (Amended on 2026-12-29; MD-LIF-101.) The code is still
+reviewed as part of the composed public contract.
 
 Service operations return structured values or signal typed domain/application
 conditions. They do not build JSON, choose a public mount, or pass a serialized

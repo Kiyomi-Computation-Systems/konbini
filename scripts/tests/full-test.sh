@@ -135,6 +135,7 @@ check "the served document's strong ETag is its digest" [ \
   "$(sed -n 's/^[Ee][Tt][Aa][Gg]: //p' "$dir/reply")" = \
   "\"sha256:$(sha256sum <"$dir/served.json" | cut -d' ' -f1)\"" ]
 for path in /api/v1/accounts/status /api/v1/accounts/session /api/v1/accounts/audit \
+  /api/v1/accounts/sessions '/api/v1/accounts/subjects/{subject_id}/state' \
   /api/v1/archives/items \
   '/api/v1/archives/items/{item_id}' /api/v1/reader/feeds /api/v1/weather/current; do
   check "the document has $path" document_has "$path"

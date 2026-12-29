@@ -612,22 +612,29 @@ fragments' (\"Every fragment-owned component key has the exact prefix\")."
             (%fault 'base-invalid :capability-prefix
                     (%pointer "/components" (car section) (car entry)))))))))
 
+(defun %check-retry-after (components name)
+  "Refuses COMPONENTS unless its response NAME has a Retry-After header."
+  (let* ((response (%get (%get components "responses") name))
+         (headers (and (json-object? response) (%get response "headers"))))
+    (unless (and (json-object? headers) (%member? headers "Retry-After"))
+      (%fault 'base-invalid :missing-component
+              (%pointer "/components/responses" name "headers" "Retry-After")))))
+
 (defun %check-base-components (components)
   (%check-object 'base-invalid components "/components")
   (%check-supplied components "schemas" *base-schemas*)
   (%check-supplied components "responses" *base-responses*)
-  (let* ((response (%get (%get components "responses") "ServiceUnavailableResponse"))
-         (headers (and (json-object? response) (%get response "headers"))))
-    ;; "the ADR 0003 503 service_unavailable Problem with a Retry-After header"
-    (unless (and (json-object? headers) (%member? headers "Retry-After"))
+  ;; "the ADR 0003 503 service_unavailable Problem with a Retry-After header"
+  (%check-retry-after components "ServiceUnavailableResponse")
+  (let ((content (%get (%get (%get components "responses") "ServiceUnavailableResponse")
+                       "content")))
+    (unless (and (json-object? content) (%member? content "application/problem+json"))
       (%fault 'base-invalid :missing-component
-              "/components/responses/ServiceUnavailableResponse/headers/Retry-After"))
-    (let ((content (%get response "content")))
-      (unless (and (json-object? content) (%member? content "application/problem+json"))
-        (%fault 'base-invalid :missing-component
-                (%pointer "/components/responses/ServiceUnavailableResponse/content"
-                          "application/problem+json")))))
+              (%pointer "/components/responses/ServiceUnavailableResponse/content"
+                        "application/problem+json"))))
   (%check-supplied components "responses" (append (%added-components) *routing-responses*))
+  ;; ADR 0003, "Client and server errors": Retry-After accompanies a 429
+  (%check-retry-after components "RateLimitedResponse")
   (let ((schemes (%get components "securitySchemes")))
     (unless (and (json-object? schemes) (json-object-members schemes))
       (%fault 'base-invalid :missing-component "/components/securitySchemes"))
@@ -655,7 +662,8 @@ paths (:BAD-OPERATION-ID); it has
 tags as CHECK-FRAGMENT has them; and it supplies the shared schemas, the
 response components ProblemResponse and ServiceUnavailableResponse, the 503's
 Retry-After header and Problem content, every response component of
-+ADDED-RESPONSES+, NotFoundResponse and MethodNotAllowedResponse, and at least
++ADDED-RESPONSES+, the 429's Retry-After header, NotFoundResponse and
+MethodNotAllowedResponse, and at least
 one security scheme (:MISSING-COMPONENT), of which one at most is a session's,
 an apiKey in a cookie (:SECOND-SESSION-SCHEME); and
 no component of it has a capability's prefix (:CAPABILITY-PREFIX)."

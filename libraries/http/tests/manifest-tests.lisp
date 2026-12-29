@@ -440,6 +440,116 @@ or :HUNG when it takes longer than five seconds."
                      (:authentication :none :principal :session)))
     (is equal '(:bad-request-declaration 0) (manifest-op-refusal :request request) "~S" request)))
 
+(defun manifest-ruled (rules &rest request)
+  "The :REQUEST declaration of RULES for a token, with REQUEST besides."
+  (append request (list :token-refused-when rules)))
+
+(define-test the-rules-of-adr-0014-for-a-token-are-read-as-written
+  (is equal '() (operation-token-rules (manifest-request-operation)))
+  (is equal '() (operation-token-rules (manifest-request-operation
+                                        :request (manifest-ruled '()))))
+  ;; each row of "Operations that require a session" that is not "Always"
+  (dolist (row '((:post "/subjects" :json (((:member-contains "permissions" "admin"))))
+                 (:patch "/subjects/{subject_id}" :merge-patch
+                  (((:member-contains "permissions" "admin"))
+                   ((:own-subject "subject_id") (:member-present "login_name"))
+                   ((:own-subject "subject_id") (:member-present "permissions"))))
+                 (:put "/subjects/{subject_id}/state" :json
+                  (((:member-equals "state" "active")) ((:own-subject "subject_id"))))
+                 (:delete "/subjects/{subject_id}/sessions/{session_id}" :none
+                  (((:own-subject "subject_id"))))))
+    (destructuring-bind (method template body rules) row
+      (let* ((given (copy-tree rules))
+             (operation (manifest-request-operation
+                         :method method :template template
+                         :request (manifest-ruled given :body body))))
+        (is equal rules (operation-token-rules operation) "~A ~A" method template)
+        ;; the manifest keeps its own copy, and answers a fresh one
+        (setf (first (first (first given))) :changed)
+        (setf (first (first (first (operation-token-rules operation)))) :changed)
+        (is equal rules (operation-token-rules operation) "~A ~A" method template)))))
+
+(define-test a-rule-for-a-token-shares-no-string-with-the-data
+  (let* ((name (copy-seq "state"))
+         (value (copy-seq "active"))
+         (parameter (copy-seq "x"))
+         (operation (manifest-request-operation
+                     :method :put :template "/a/{x}"
+                     :request (list :body :json
+                                    :token-refused-when
+                                    (list (list (list :member-equals name value))
+                                          (list (list :own-subject parameter)))))))
+    (flet ((unchanged ()
+             (is equal '(((:member-equals "state" "active")) ((:own-subject "x")))
+                 (operation-token-rules operation))))
+      (setf (char name 0) #\z (char value 0) #\z (char parameter 0) #\z)
+      (unchanged)
+      ;; nor what a reader answered with the manifest
+      (setf (char (third (first (first (operation-token-rules operation)))) 0) #\z)
+      (unchanged))))
+
+(define-test a-rule-for-a-token-names-the-callers-subject-once
+  ;; a caller has one subject: no row of ADR 0014 compares two parameters with it
+  (dolist (rule '(((:own-subject "x") (:own-subject "y"))
+                  ((:own-subject "x") (:member-present "a") (:own-subject "x"))))
+    (is equal '(:bad-request-declaration 0)
+        (manifest-op-refusal :method :put :template "/a/{x}/{y}"
+                             :request (manifest-ruled (list rule) :body :json))
+        "~S" rule))
+  ;; two rules may each name it
+  (true (manifest-request-operation
+         :method :put :template "/a/{x}/{y}"
+         :request (manifest-ruled '(((:own-subject "x")) ((:own-subject "y")))))))
+
+(define-test a-rule-for-a-token-that-cannot-be-evaluated-is-refused
+  (flet ((refused (request &optional (template "/a/{x}"))
+           (is equal '(:bad-request-declaration 0)
+               (manifest-op-refusal :method :put :template template :request request)
+               "~S" request)))
+    (dolist (rules (list :own "x" '(()) '((:own-subject "x")) '((("own-subject" "x")))
+                         '(((:own-subject))) '(((:own-subject "y"))) '(((:own-subject "x" "z")))
+                         '(((:own-subject x))) '(((:member-present))) '(((:member-present "")))
+                         '(((:member-present "a" "b"))) '(((:member-equals "a")))
+                         '(((:member-equals "a" ""))) '(((:member-equals "a" 1)))
+                         '(((:member-contains "a" "b" "c"))) '(((:member-absent "a")))
+                         '(((:member-present "a") . :tail)) '(((:member-present "a")) . :tail)
+                         (manifest-circular '(((:member-present "a"))))))
+      ;; the property list prints a circular list for ever: name it only
+      (is equal '(:bad-request-declaration 0)
+          (manifest-op-refusal :method :put :template "/a/{x}"
+                               :request (manifest-ruled rules :body :json))))
+    ;; a clause that names a member needs a body
+    (refused (manifest-ruled '(((:member-present "a")))))
+    (refused (manifest-ruled '(((:own-subject "x")) ((:own-subject "x") (:member-present "a")))))
+    ;; and a rule a principal it can refuse
+    (refused (manifest-ruled '(((:own-subject "x"))) :authentication :none))
+    (refused (manifest-ruled '(((:own-subject "x"))) :principal :session))
+    (refused (append (manifest-ruled '(((:own-subject "x"))))
+                     (manifest-ruled '(((:own-subject "x"))))))
+    (refused (manifest-ruled '(((:own-subject "x")))) "/a"))
+  (true (manifest-request-operation :method :put :template "/a/{x}"
+                                    :request (manifest-ruled '(((:own-subject "x")))))))
+
+(define-test a-budget-has-one-of-two-places-and-needs-a-body
+  (is eq :none (operation-budget (manifest-request-operation)))
+  (flet ((request (authentication budget)
+           (list :authentication authentication :body :json :budget budget)))
+    (dolist (row '((:none :none) (:none :after-parse)
+                   (:required :none) (:required :after-parse) (:required :after-validation)))
+      (is eq (second row)
+          (operation-budget (manifest-request-operation :method :post
+                                                        :request (apply #'request row)))
+          "~S" row))
+    ;; ADR 0018, "Unauthenticated mutating operations": before any other validation
+    (is equal '(:bad-request-declaration 0)
+        (manifest-op-refusal :method :post :request (request :none :after-validation))))
+  (dolist (request '((:budget :after-parse) (:budget :after-validation)
+                     (:body :json :budget t) (:body :json :budget nil)
+                     (:body :json :budget "after-parse") (:body :json :budget :before-parse)
+                     (:body :json :budget :after-parse :budget :after-parse)))
+    (is equal '(:bad-request-declaration 0)
+        (manifest-op-refusal :method :post :request request) "~S" request)))
+
 (define-test a-policy-that-refuses-every-token-needs-the-principal-fact
   ;; else the document offers a token that is never taken (ADR 0008)
   (dolist (policy '((:session-principal)
@@ -674,6 +784,7 @@ reason it gives.")
                           #'operation-kind #'operation-policy #'operation-contract
                           #'operation-handler-factory #'operation-authentication
                           #'operation-principal
+                          #'operation-token-rules #'operation-budget
                           #'operation-validator #'operation-body
                           #'operation-idempotency-key))
       (dolist (value (list nil 5 "text" :a manifest (manifest-op) '(1)))

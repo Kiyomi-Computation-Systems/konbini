@@ -177,6 +177,12 @@ of exactly three elements.
   (KONBINI.LIB.JSON), which the application writes and labels
   application/json.
 
+A 204 and a 304 have no content (RFC 9110, 15.3.5 and 15.4.5; ADR 0003) and are sent
+without framing for one, so their BODY is NIL, not an empty text either, and their
+HEADERS name no :CONTENT-TYPE; any other header, as an ETag, is sent. A 205 has no
+content either (RFC 9110, 15.3.6) and is framed: its BODY is NIL or, for the kind
+:NON-JSON, of length 0.
+
 A handler answers a Problem by answering a refusal
 (KONBINI.LIB.HTTP:MAKE-REFUSAL or OUTCOME-REFUSAL) in place of this list
 (MD-LIF-66): a refusal is not a response of this kind."
@@ -185,6 +191,11 @@ A handler answers a Problem by answering a refusal
        (destructuring-bind (status headers body) object
          (and (typep status '(integer 200 399))
               (%header-plist? headers)
+              (case status
+                ((204 304) (and (null body) (null (getf headers :content-type))))
+                (205 (or (null body)
+                         (and (eq kind :non-json) (typep body 'vector) (zerop (length body)))))
+                (t t))
               (or (null body)
                   (if (eq kind :non-json)
                       (or (and (stringp body) (%scalar-text? body)) (%octets? body))

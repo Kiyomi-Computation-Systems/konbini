@@ -6,8 +6,9 @@
 ;;;; request value with every header (see %MAKE-REQUEST), which holds the
 ;;;; credential, and with :CLIENT-ADDRESS, the client address that the transport
 ;;;; stage decided, a string, or NIL when there is none. That value goes to the
-;;;; authenticator alone: a service's functions are given :PEER-ADDRESS, which
-;;;; is the client's own when no trusted proxy is configured. It answers
+;;;; authenticator and to the budget admission of an operation that declares a
+;;;; budget; the application withholds it from a service's other functions
+;;;; (see %MAKE-REQUEST). It answers
 ;;;; by the stage protocol: (values :pass CONTEXT), CONTEXT a
 ;;;; KONBINI.LIB.IDENTITY:REQUEST-CONTEXT for the request's own identifier, or
 ;;;; (values :refuse REFUSAL). It says who the caller is, not what the caller

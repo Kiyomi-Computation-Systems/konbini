@@ -212,6 +212,12 @@ server {
 }
 #+end_src
 
+The proxy should set =X-Forwarded-For= and add no other header that carries the
+client's address. Konbini decides the client address from =X-Forwarded-For= and
+withholds that address, =Forwarded=, =X-Forwarded-*= and =X-Real-IP= from its
+services' handlers. Any other header that a proxy adds, such as
+=CF-Connecting-IP=, reaches them.
+
 Use =/health/ready= for a readiness probe and =/health= for liveness.
 
 ** Memory limit

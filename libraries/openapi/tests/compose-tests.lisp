@@ -95,8 +95,9 @@ whose operation has that identifier."
           (format nil "  /openapi.json: ~A" (compose-base-operation "operational.openapi"))
           "components:")
     (let ((named (list (format nil "  schemas: {Problem: {type: object}, Uuid: {type: string}, RequestId: {type: string}, HealthLive: {type: object}, HealthReady: {type: object}, HealthNotReady: {type: object}~A}" schemas)
-                       (format nil "  responses: {ProblemResponse: {description: problem}, NotFoundResponse: {description: none}, MethodNotAllowedResponse: {description: none}, ServiceUnavailableResponse: {description: unavailable, headers: {Retry-After: {schema: {type: integer}}}, content: {application/problem+json: {schema: {$ref: \"#/components/schemas/Problem\"}}}}, ~{~A: {description: added}~^, ~}~A}"
-                  *compose-response-names* responses)))
+                       (format nil "  responses: {ProblemResponse: {description: problem}, NotFoundResponse: {description: none}, MethodNotAllowedResponse: {description: none}, ServiceUnavailableResponse: {description: unavailable, headers: {Retry-After: {schema: {type: integer}}}, content: {application/problem+json: {schema: {$ref: \"#/components/schemas/Problem\"}}}}, RateLimitedResponse: {description: added, headers: {Retry-After: {schema: {type: integer}}}}, ~{~A: {description: added}~^, ~}~A}"
+                  (remove "RateLimitedResponse" *compose-response-names* :test #'string=)
+                  responses)))
           (secured (format nil "  securitySchemes: {session: {type: apiKey, name: sid, in: cookie}, bearer: {type: http, scheme: bearer}~A}" schemes)))
       (if schemes-first
           (cons secured named)
@@ -287,18 +288,18 @@ whose operation has that identifier."
 
 (defparameter *compose-added*
   '(("400" "MalformedRequestResponse" :always)
-    ("401" "UnauthorizedResponse" :authenticated)
+    ("401" "UnauthorizedResponse" :authenticated-or-budgeted)
     ("403" "ForbiddenResponse" :always)
     ("406" "NotAcceptableResponse" :json-kind)
     ("413" "PayloadTooLargeResponse" :always)
     ("415" "UnsupportedMediaTypeResponse" :body)
     ("422" "ValidationErrorResponse" :always)
     ("428" "PreconditionRequiredResponse" :validator)
-    ("429" "RateLimitedResponse" :authenticated)
+    ("429" "RateLimitedResponse" :authenticated-or-budgeted)
     ("500" "InternalErrorResponse" :always)
     ("503" "ServiceUnavailableResponse" :always))
-  "The table of the owner's decision 20, written out, so that no test reads it
-from the code it judges.")
+  "The table of the owner's decision 20, as decision 13 of Phase 3 amends it,
+written out, so that no test reads it from the code it judges.")
 
 (define-test the-added-responses-are-those-of-the-table
   (is equal *compose-added* +added-responses+))
@@ -389,6 +390,9 @@ paths:
         (statuses '()))
     (is equal '("200" "400" "403" "406" "413" "415" "422" "500" "503")
         (statuses '(:authentication :none :body :json) :security "[]"))
+    ;; an anonymous operation with a budget answers a 401 and a 429
+    (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "429" "500" "503")
+        (statuses '(:authentication :none :body :json :budget :after-parse) :security "[]"))
     (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "428" "429" "500" "503")
         (statuses '(:validator :required :body :merge-patch) :method :patch))
     (is equal '("200" "400" "401" "403" "413" "422" "428" "429" "500" "503")
@@ -598,6 +602,20 @@ paths:
       (is equal (list :composer-owned-status "archives"
                       (format nil "/paths/~~1b/get/responses/~A" status) status)
           (compose-outcome (list part)) "~A" status)))
+  ;; nor when the operation's budget calls for it
+  (dolist (status '("401" "429"))
+    (is equal (list :composer-owned-status "archives"
+                    (format nil "/paths/~~1b/post/responses/~A" status) status)
+        (compose-outcome
+         (list (compose-one
+                :paths (format nil "{/b: {post: ~A}}"
+                               (compose-op "archives.a" :security "[]"
+                                                        :responses (format nil "{\"200\": {description: ok}, \"~A\": {description: x}}" status)
+                                                        :extra (compose-body "application/json")))
+                :operations '((:post "/b" "archives.a"
+                               :request (:authentication :none :body :json
+                                         :budget :after-parse))))))
+        "~A" status))
   ;; 409 and 412 are the fragment's own
   (is eq :composed
       (compose-outcome (list (compose-one :paths (format nil "{/b: {get: ~A}}" (compose-op "archives.a" :responses "{\"409\": {description: c}, \"412\": {description: p}}"))))))

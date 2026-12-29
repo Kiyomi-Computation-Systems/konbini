@@ -364,8 +364,13 @@
     "PreconditionRequiredResponse" "RateLimitedResponse" "InternalErrorResponse")
   "The response components of +ADDED-RESPONSES+ but the 503's.")
 
-(defun other-responses-source (&optional (names *other-added-responses*))
-  (format nil "~{~A: {}~^, ~}" names))
+(defun other-responses-source (&optional (names *other-added-responses*)
+                                 (limited "{headers: {Retry-After: {}}}"))
+  "The components NAMES, each empty but the 429's, which is LIMITED."
+  (format nil "~{~A: ~A~^, ~}"
+          (alexandria:mappend (lambda (name)
+                                (list name (if (string= name "RateLimitedResponse") limited "{}")))
+                              names)))
 
 (defparameter *routing-sources* "NotFoundResponse: {}, MethodNotAllowedResponse: {}")
 
@@ -708,6 +713,16 @@
                 "/components/responses/ServiceUnavailableResponse/content/application~1problem+json")
         (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ServiceUnavailableResponse: {headers: {Retry-After: {}}~A}" content)))
         "~A" content)))
+
+(define-test the-rate-limited-response-says-how-long-to-wait
+  ;; ADR 0003: Retry-After accompanies a 429; ADR 0014, "Authentication budget"
+  (dolist (limited '("{}" "{headers: {}}" "{headers: {X-Request-ID: {}}}" "{headers: 1}" "1"))
+    (is equal '(:missing-component "/components/responses/RateLimitedResponse/headers/Retry-After")
+        (base-outcome (base-source :responses (format nil "ProblemResponse: {}, ~A, ~A, ~A"
+                                                      *unavailable-source* *routing-sources*
+                                                      (other-responses-source
+                                                       *other-added-responses* limited))))
+        "~A" limited)))
 
 (define-test a-component-of-the-base-has-no-capability-prefix
   (is equal '(:capability-prefix "/components/schemas/archives.X")

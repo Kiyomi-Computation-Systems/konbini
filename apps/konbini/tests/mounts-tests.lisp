@@ -391,7 +391,8 @@ of (TEMPLATE . FUNCTION OF REQUEST), started."
                                                            (list 200 '() "never")))))))
     (is equal '(500 "internal_error")
         (dp-summary (handle-request! application :get "/api/v1/beta/odd")))
-    (is equal '(("service" "beta"))
+    (is equal '(("service" "beta" "problem_code" "no_such_status"
+             "problem_fault" "undeclared"))
         (mapcar (lambda (fields) (bd-without fields "request_id"))
                 (bd-events world "request_failed")))
     (is = 0 (application-in-flight application))

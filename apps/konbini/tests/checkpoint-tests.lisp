@@ -107,6 +107,14 @@ with HEADERS and a JSON object."
     (cp-operation "s500" "/status/500" (list 500 '() "secret") :kind :non-json)
     (cp-required "private" "/private" (list 200 '() "mine"))
     (cp-required "gone" "/gone" (list 204 '() nil))
+    (cp-required "goneTagged" "/gone/tagged"
+                 (konbini.lib.http:no-content-response :entity-tag "\"v2\""
+                                                       :headers (list :x-kept "yes")))
+    (cp-required "goneBody" "/gone/body" (list 204 '() "secret"))
+    (cp-required "goneTyped" "/gone/typed" (list 204 (list :content-type "text/plain") nil))
+    (cp-required "sameBody" "/same/body" (list 304 '() "secret"))
+    (cp-operation "goneJson" "/gone/json" (list 204 '() (konbini.lib.json:json-object "a" "secret"))
+                  :authentication :required)
     (cp-required "same" "/same" (list 304 '() nil))
     (cp-required "own" "/own" (list 200 (list :cache-control "private, max-age=60") "mine"))
     (cp-required "deny" "/deny" (cp-refusal "not_found"))
@@ -388,3 +396,32 @@ which an operation of kind :ADMINISTRATION belongs to."
     (is equal '() (cp-names :authenticate))
     (dolist (stage '(:validate :handler))
       (is equal (list +cp-kept+) (cp-names stage) "~S" stage))))
+
+;;; A 204 with headers (Phase 3, WP8)
+
+(defun cp-private-get (port path)
+  (bd-send port (bd-lines (format nil "GET /api/v1/st~A HTTP/1.1" path) "Host: h"
+                          (format nil "Authorization: ~A" (st-bearer +fixture-subject-id+)))))
+
+(define-test checkpoint-a-204-carries-its-headers-and-no-content
+  (cp-with (port world application)
+    (multiple-value-bind (status headers body) (cp-private-get port "/gone/tagged")
+      (is eql 204 status)
+      (is equal "\"v2\"" (bd-header headers "etag"))
+      (is equal "yes" (bd-header headers "x-kept"))
+      (is equal "private, no-store" (bd-header headers "cache-control"))
+      (true (bd-header headers "x-request-id"))
+      (dolist (name '("content-type" "content-length" "transfer-encoding"))
+        (is eq nil (bd-header headers name) name))
+      (is equal "" (or body "")))
+    (is = 0 (length (bd-events world "request_failed")))))
+
+(define-test checkpoint-a-204-or-304-with-a-body-or-a-media-type-is-the-handlers-fault
+  (cp-with (port world application)
+    (dolist (path '("/gone/body" "/gone/typed" "/gone/json" "/same/body"))
+      (multiple-value-bind (status headers body) (cp-private-get port path)
+        (is eql 500 status path)
+        (is equal "application/problem+json" (bd-header headers "content-type") path)
+        (is equal "internal_error" (bd-member (or body "{}") "code") path)
+        (false (search "secret" (or body "")) path)))
+    (is = 4 (length (bd-events world "request_failed")))))
