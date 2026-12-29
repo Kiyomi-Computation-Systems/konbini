@@ -4,8 +4,8 @@
 ;;;; and "Successful statuses"; RFC 9110). Pure. An answer here is a handler's
 ;;;; answer, (STATUS HEADERS BODY).
 ;;;;
-;;;; If-Match is not compared here: that is done against the stored revision,
-;;;; inside the operation's transaction.
+;;;; IF-MATCH? compares a value with a tag and knows no resource: the operation
+;;;; calls it with the stored revision's tag, inside its transaction.
 
 (defun %tag-part? (value)
   (or (%text? value) (integerp value)))
@@ -66,6 +66,60 @@ requires for this header, so W/TAG matches. Several lines are one list."
            (or (string= "*" (string-trim '(#\Space #\Tab) value))
                (and (member tag (%listed-tags value) :test #'string=) t))))))
 
+(defun %opaque-tag-end (value start)
+  "The index after the closing quote of the opaque tag that begins at START in
+VALUE, or NIL when none does: a quote, characters of RFC 9110's etagc (8.8.3:
+no space, no control character), and a quote."
+  (and (< start (length value))
+       (char= #\" (char value start))
+       (let ((close (position-if-not (lambda (char)
+                                       (let ((code (char-code char)))
+                                         (and (< 32 code) (/= code 34) (/= code 127))))
+                                     value :start (1+ start))))
+         (and close
+              (char= #\" (char value close))
+              (1+ close)))))
+
+(defun if-match? (request-headers tag)
+  "T when the If-Match of REQUEST-HEADERS, (NAME . VALUE) strings with lowercase
+names, lists TAG, the entity tag of the resource as it is stored now; else NIL.
+An operation calls it inside its transaction and answers NIL with the outcome
+:REVISION-PRECONDITION-FAILED (ADR 0003, \"Validators\"). TAG is NIL for a
+resource with no stored revision, which nothing matches.
+
+Only a strong tag the service gave for the resource matches, octet for octet:
+
+- * matches nothing, alone or in a list (decision 36 of the Phase 2 plan; RFC
+  9110 has it match whatever is there, which protects no update);
+- a weak tag, W/ before its quotes, matches nothing, and a weak TAG is never
+  matched: the comparison is the strong one (RFC 9110, 13.1.1);
+- a value that is no list of entity tags matches nothing, whatever tag stands
+  beside the fault. ADR 0003 names no other answer for it.
+
+Several lines are one list, and an empty element is passed over. Linear in the
+value. That the header is there at all is stage :VALIDATOR's to check (428)."
+  (check-type request-headers list)
+  (check-type tag (or null string))
+  (let* ((value (format nil "~{~A~^,~}" (%query-values request-headers "if-match")))
+         (end (length value)))
+    ;; AFTER-TAG?: a comma has to come before the next tag
+    (labels ((next (index after-tag? found?)
+               (cond ((= index end) found?)
+                     ((%white-space? (char value index)) (next (1+ index) after-tag? found?))
+                     ((char= #\, (char value index)) (next (1+ index) nil found?))
+                     (after-tag? nil)
+                     (t (let* ((weak? (and (<= (+ index 2) end)
+                                           (string= "W/" value :start2 index
+                                                               :end2 (+ index 2))))
+                               (start (if weak? (+ index 2) index))
+                               (close (%opaque-tag-end value start)))
+                          (and close
+                               (next close t
+                                     (or found?
+                                         (and (not weak?)
+                                              (equal tag (subseq value start close)))))))))))
+      (next 0 nil nil))))
+
 (defun retrieval-response (request-headers tag headers body)
   "The answer of a GET of a representation whose entity tag is TAG: 304 with
 no body when REQUEST-HEADERS' If-None-Match matches (IF-NONE-MATCH?), else 200
@@ -117,6 +171,11 @@ hold PATH."
                 headers)
         body))
 
-(defun no-content-response ()
-  "The answer of a success with no representation: 204, no header, no body."
-  (list 204 '() nil))
+(defun no-content-response (&key entity-tag headers)
+  "The answer of a success with no representation: 204, the ETag ENTITY-TAG when
+given, as after a change of state whose new revision the client will name next,
+and HEADERS; no body. HEADERS name no media type: a 204 has no content, and the
+application refuses one that says it has."
+  (check-type entity-tag (or null string))
+  (check-type headers list)
+  (list 204 (append (and entity-tag (list :etag entity-tag)) headers) nil))

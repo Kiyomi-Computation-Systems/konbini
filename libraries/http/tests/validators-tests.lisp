@@ -71,6 +71,14 @@
 (define-test validators-no-content-is-204-with-nothing
   (is equal '(204 () nil) (no-content-response)))
 
+(define-test validators-no-content-response-takes-headers
+  (is equal '(204 (:etag "\"v2\"") nil) (no-content-response :entity-tag "\"v2\""))
+  (is equal '(204 (:etag "\"v2\"" :x-a "b") nil)
+      (no-content-response :entity-tag "\"v2\"" :headers '(:x-a "b")))
+  (is equal '(204 (:x-a "b") nil) (no-content-response :headers '(:x-a "b")))
+  (fail (no-content-response :entity-tag 2) type-error)
+  (fail (no-content-response :headers "x") type-error))
+
 (define-test validators-the-first-of-several-if-none-match-lines-counts
   (true (validators-matches? "\"abc\"" "\"x\"")))
 
@@ -94,3 +102,65 @@
                   (type-error (condition) (princ-to-string condition)))))
     (true (stringp report))
     (false (search "private-token" (if (stringp report) report "")))))
+
+;;; If-Match (ADR 0003, "Validators"; RFC 9110, 13.1.1; the owner's decision 36
+;;; of Phase 2)
+
+(defun validators-if-match? (value &optional (tag "\"abc\""))
+  (if-match? (list (cons "if-match" value)) tag))
+
+(define-test validators-if-match-takes-neither-a-star-nor-a-weak-tag
+  ;; The starting test of Phase 3, WP8.
+  (false (validators-if-match? "*"))
+  (false (validators-if-match? "W/\"abc\""))
+  (is eq t (validators-if-match? "\"abc\"")))
+
+(define-test validators-if-match-reads-a-list-of-tags
+  (dolist (value '("\"x\", \"abc\"" "\"abc\",\"x\"" "\"x\" ,\"abc\" , \"y\"" " \"abc\" "
+                   ;; empty elements, which RFC 9110 (5.6.1) has a reader accept
+                   ",\"abc\"" "\"x\",, \"abc\"," 
+                   ;; a weak tag in the list spoils nothing
+                   "W/\"abc\", \"abc\"" "\"abc\", W/\"x\""
+                   ;; a comma and a star inside quotes are part of a tag
+                   "\"a,*,b\", \"abc\"" "\"\", \"abc\""))
+    (is eq t (validators-if-match? value) "If-Match ~S" value))
+  (is eq t (validators-if-match? (format nil "\"x\",~C\"abc\"~:*~C" #\Tab)))
+  (is eq t (validators-if-match? "\"a,b\"" "\"a,b\""))
+  (is eq t (validators-if-match? "\"é!#~\"" "\"é!#~\""))
+  (dolist (value '("\"x\"" "\"x\", \"y\"" "\"x,\"" "\"x,abc,y\"" "\"\""))
+    (false (validators-if-match? value) "If-Match ~S" value)))
+
+(define-test validators-a-star-in-a-list-spoils-if-match
+  (dolist (value '("*, \"abc\"" "\"abc\", *" "\"abc\",*,\"x\"" "\"abc\"*" " * " "*,*"))
+    (false (validators-if-match? value) "If-Match ~S" value)))
+
+(define-test validators-if-match-compares-octet-for-octet
+  (dolist (value '("\"ABC\"" "\"Abc\"" "\" abc\"" "\"abc \"" "\"abcd\"" "\"ab\"" "abc"))
+    (false (validators-if-match? value) "If-Match ~S" value)))
+
+(define-test validators-a-malformed-if-match-matches-nothing
+  (dolist (value '("" " " "," "\"" "\"abc" "abc\"" "\"abc\", \"x" "\"x, \"abc\"" "\"abc\" x"
+                   "x, \"abc\"" "\"abc\"\"abc\"" "\"abc\" \"x\"" "\"a b\", \"abc\""
+                   "\"abc\", \"a b\"" "w/\"x\", \"abc\"" "W/, \"abc\"" "W/ \"x\", \"abc\""
+                   "W\"x\", \"abc\"" "\"abc\", W/" "\"abc\"; \"x\""))
+    (false (validators-if-match? value) "If-Match ~S" value))
+  (dolist (code '(0 9 10 31 127))
+    (false (validators-if-match? (format nil "\"a~Cb\", \"abc\"" (code-char code)))
+           "a tag with the character ~D" code)))
+
+(define-test validators-a-current-tag-that-is-weak-or-absent-is-never-matched
+  (dolist (value '("W/\"abc\"" "\"abc\"" "*" "W/\"abc\", \"abc\""))
+    (false (validators-if-match? value "W/\"abc\"") "If-Match ~S" value)
+    (false (validators-if-match? value nil) "If-Match ~S, no current tag" value))
+  (false (validators-if-match? "" "")))
+
+(define-test validators-several-if-match-lines-are-one-list
+  (flet ((match? (&rest values)
+           (if-match? (mapcar (lambda (value) (cons "if-match" value)) values) "\"abc\"")))
+    (false (match?))
+    (true (match? "\"x\"" "\"abc\""))
+    (true (match? "\"abc\"" "\"x\""))
+    (false (match? "\"abc\"" "*")))
+  (false (if-match? '(("if-none-match" . "\"abc\"")) "\"abc\""))
+  (fail (if-match? "x" "\"abc\"") type-error)
+  (fail (if-match? '() 1) type-error))

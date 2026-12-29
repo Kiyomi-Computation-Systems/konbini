@@ -109,6 +109,7 @@ and fake-tenki (optional, default-enabled)."
                (:file "stage-tests")
                (:file "collection-tests")
                (:file "checkpoint-tests")
+               (:file "problem-code-tests")
                (:file "target-tests")
                (:file "environment-tests")
                (:file "serve-tests")

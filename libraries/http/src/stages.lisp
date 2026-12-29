@@ -110,7 +110,7 @@ report of a TYPE-ERROR prints the offending argument: never show or log it."
 ;;; A refusal
 
 (defstruct (refusal (:constructor %make-refusal
-                        (%code %issues %retry-after %allow %stage))
+                        (%code %issues %retry-after %allow %members %stage))
                     (:copier nil)
                     (:predicate refusal?))
   "Why a request was refused, by a stage or by a handler. Immutable. Made by
@@ -120,10 +120,11 @@ makes itself. A handler's refusal is the RESULT of :HANDLED, with no stage."
   (%issues '() :type list :read-only t)
   (%retry-after nil :read-only t)
   (%allow '() :type list :read-only t)
+  (%members '() :type list :read-only t)
   (%stage nil :read-only t))
 
 (defmethod print-object ((refusal refusal) stream)
-  "Print the code and the stage, never an issue."
+  "Print the code and the stage, never an issue or a member."
   (print-unreadable-object (refusal stream)
     (format stream "REFUSAL ~A~@[ at ~(~A~)~]" (refusal-%code refusal)
             (refusal-%stage refusal))))
@@ -140,7 +141,7 @@ makes itself. A handler's refusal is the RESULT of :HANDLED, with no stage."
        (consp value)
        (= (length value) (length (remove-duplicates value :test #'eq)))))
 
-(defun make-refusal (code &key issues retry-after allow)
+(defun make-refusal (code &key issues retry-after allow members)
   "A REFUSAL with no stage. CODE is the problem code, a string that is a
 lowercase snake_case name; whether a catalog has it is REFUSAL-PROBLEM's
 question. ISSUES is a proper list of VALIDATION-ISSUEs. RETRY-AFTER is NIL or
@@ -148,10 +149,20 @@ a non-negative integer of seconds, for the Retry-After of a 429 or a 503.
 ALLOW is a proper list of methods of +ROUTE-METHODS+, for the Allow of a
 405. CODE and the lists are copied.
 
+MEMBERS is the extension members of the Problem (RFC 9457, section 3.2), for a code
+that the service owns and whose declaration shows them: a proper list of conses
+\(NAME . VALUE), NAME a lowercase snake_case name and VALUE a JSON value. They are
+kept as data, so that a refusal can be stored and answered again. A VALUE is not
+copied: do not change it afterwards. Whether the code declares them is
+REFUSAL-MEMBER-FAULT's question.
+
 Signals a TYPE-ERROR when CODE is no string, ISSUES no proper list of
 VALIDATION-ISSUEs, RETRY-AFTER neither NIL nor a non-negative integer, or
-ALLOW no proper list of methods; and PROBLEM-INVALID :BAD-REFUSAL-CODE when
-CODE is a string and no lowercase snake_case name. The report of a TYPE-ERROR
+ALLOW no proper list of methods; and PROBLEM-INVALID, :BAD-REFUSAL-CODE when
+CODE is a string and no lowercase snake_case name, and for MEMBERS the first that
+holds of :BAD-MEMBERS, no such list; :STANDARD-MEMBER, a NAME of +PROBLEM-MEMBERS+,
+which no refusal may set; :DUPLICATE-MEMBER; and :BAD-MEMBER-VALUE, a VALUE that
+WRITE-JSON refuses. The report of a TYPE-ERROR
 prints the offending argument: never show or log it."
   (check-type code string)
   (check-type issues (satisfies %issue-list?))
@@ -159,7 +170,8 @@ prints the offending argument: never show or log it."
   (check-type allow (satisfies %allow-list?))
   (unless (snake-case-name? code)
     (error 'problem-invalid :reason :bad-refusal-code))
-  (%make-refusal (copy-seq code) (copy-list issues) retry-after (copy-list allow) nil))
+  (%make-refusal (copy-seq code) (copy-list issues) retry-after (copy-list allow)
+                 (%checked-members members) nil))
 
 (defun outcome-refusal (outcome &key issues)
   "The REFUSAL, with no stage, of OUTCOME, one of +SHARED-OUTCOMES+, with the
@@ -193,6 +205,21 @@ list when none was given."
   (check-type refusal refusal)
   (copy-list (refusal-%allow refusal)))
 
+(defun refusal-members (refusal)
+  "The extension members of REFUSAL, a fresh alist of names and JSON values in the
+order given; the empty list when it has none."
+  (check-type refusal refusal)
+  (mapcar (lambda (member) (cons (copy-seq (car member)) (cdr member)))
+          (refusal-%members refusal)))
+
+(defun refusal-member-fault (entry refusal)
+  "What is wrong with the extension members of REFUSAL for ENTRY, the CATALOG-ENTRY
+of its code: :UNDECLARED-MEMBER when it has one that ENTRY-MEMBERS lacks, else
+:MISSING-MEMBER when it lacks one of those, else NIL. A shared entry declares none."
+  (check-type entry catalog-entry)
+  (check-type refusal refusal)
+  (%member-fault entry (refusal-%members refusal)))
+
 (defun refusal-stage (refusal)
   "The stage that refused, of REFUSAL: one of +REQUEST-STAGES+, or NIL for a
 refusal that RUN-REQUEST-STAGES has not returned."
@@ -201,14 +228,16 @@ refusal that RUN-REQUEST-STAGES has not returned."
 
 (defun refusal-problem (catalog refusal request-id)
   "The PROBLEM of REFUSAL in CATALOG for the request REQUEST-ID, by
-MAKE-PROBLEM with the refusal's code and issues and the catalog's detail.
+MAKE-PROBLEM with the refusal's code, issues and members and the catalog's detail.
 Signals as MAKE-PROBLEM does, so PROBLEM-INVALID :UNKNOWN-CODE for a code
-the catalog lacks, and a TYPE-ERROR when REFUSAL is no REFUSAL. The
+the catalog lacks and the faults of REFUSAL-MEMBER-FAULT, and a TYPE-ERROR when
+REFUSAL is no REFUSAL. The
 Retry-After and the Allow of the refusal are not in the Problem: the
 application sends them as headers."
   (check-type refusal refusal)
   (make-problem catalog (refusal-%code refusal) request-id
-                :issues (refusal-%issues refusal)))
+                :issues (refusal-%issues refusal)
+                :members (refusal-%members refusal)))
 
 ;;; The functions of the application and of the service
 
@@ -535,7 +564,8 @@ RUN-REQUEST-STAGES."
 (defun %stamp-refusal (refusal stage)
   "A fresh REFUSAL like REFUSAL, with STAGE; REFUSAL is not changed."
   (%make-refusal (copy-seq (refusal-%code refusal)) (copy-list (refusal-%issues refusal))
-                 (refusal-%retry-after refusal) (copy-list (refusal-%allow refusal)) stage))
+                 (refusal-%retry-after refusal) (copy-list (refusal-%allow refusal))
+                 (refusal-%members refusal) stage))
 
 ;;; The request's own parts of stage 5
 
@@ -803,7 +833,7 @@ or the handler signals is not handled here."
                    (t (violated))))))
            (refuse (stage code &key allow issues)
              (return-from run
-               (values :refused (%make-refusal code issues nil allow stage)))))
+               (values :refused (%make-refusal code issues nil allow '() stage)))))
       (run-stage :admission (application-stages-%admit application-stages))
       (let ((connection (run-stage :transport
                                    (application-stages-%transport application-stages))))

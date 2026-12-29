@@ -4,12 +4,13 @@ capability archives, one small resource, items. All its operations are public.
 Loading this system registers nothing: the application reads the manifest.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.http
-                #:make-operation-stages #:make-refusal #:make-validation-issue
+                #:make-operation-stages #:make-refusal #:outcome-refusal
+                #:make-validation-issue #:make-body-validator #:if-match?
                 #:make-cursor-scope #:encode-cursor #:read-page-request
                 #:page-request-limit #:page-request-after #:collection-envelope
                 #:make-entity-tag #:retrieval-response #:created-response)
   (:import-from #:konbini.lib.json
-                #:json-object-from-alist #:json-object? #:json-object-members
+                #:json-object-from-alist #:json-object-get
                 #:format-wire-timestamp)
   (:import-from #:konbini.service.fake-akaibu
                 #:item-id #:item-title #:item-note #:item-revision #:item-created-at

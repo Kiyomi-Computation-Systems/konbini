@@ -1450,3 +1450,67 @@ DECLARED, for a request whose query has NAMES, in order."
       (let ((result (apply #'stages-run :request-value query keys)))
         (is string= "validation_error" (stages-code result) "~S" (getf keys :request))
         (false (stages-called? result :handler))))))
+
+;;; The extension members of a refusal (Phase 3, WP8)
+
+(define-test stages-a-refusal-holds-its-extension-members-as-data
+  (let* ((name (copy-seq "artifact_id")) (members (list (cons name "x") (cons "tags" (vector 1 2))))
+         (refusal (make-refusal "artifact_made" :members members)))
+    (is equal '() (refusal-members (make-refusal "conflict")))
+    (is equalp '(("artifact_id" . "x") ("tags" . #(1 2))) (refusal-members refusal))
+    (fill name #\X)
+    (setf (cdr (first members)) 5 (cdr (first (refusal-members refusal))) 6)
+    (is equalp '(("artifact_id" . "x") ("tags" . #(1 2))) (refusal-members refusal))
+    (false (search "artifact_id" (prin1-to-string refusal)))))
+
+(define-test stages-an-extension-member-is-no-standard-member
+  (flet ((reason (members)
+           (stages-signal (lambda () (make-refusal "artifact_made" :members members) :made))))
+    (dolist (name '("type" "title" "status" "detail" "instance" "code" "request_id" "errors"))
+      (is equal '(:problem-invalid :standard-member) (reason (list (cons "a" 1) (cons name 1)))
+          name))
+    (dolist (members (list 5 '(1) '(("a" . 1) . 2) '((:a . 1)) '(("Aa" . 1)) '(("a-b" . 1))
+                           '((nil . 1))))
+      (is equal '(:problem-invalid :bad-members) (reason members) "~S" members))
+    (is equal '(:problem-invalid :duplicate-member) (reason '(("a" . 1) ("a" . 2))))
+    ;; what WRITE-JSON would refuse, one level inside the Problem too
+    (dolist (value (list nil t :x '(1) 1/2 (string (code-char 0))
+                         (reduce (lambda (inner index) (declare (ignore index)) (vector inner))
+                                 (make-list konbini.lib.json:+json-max-depth+)
+                                 :initial-value 1 :from-end nil)))
+      (is equal '(:problem-invalid :bad-member-value) (reason (list (cons "a" value)))))
+    (is equal '(:value :made) (reason '(("a" . :false) ("b_2" . 0))))))
+
+(define-test stages-a-refusal-keeps-its-members-through-the-stages
+  ;; RUN-REQUEST-STAGES stamps a copy
+  (is equal '(("artifact_id" . "x"))
+      (multiple-value-bind (outcome refusal)
+          (run-request-stages
+           (make-application-stages
+            :admit (lambda ()
+                     (values :refuse (make-refusal "artifact_made"
+                                                   :members '(("artifact_id" . "x")))))
+            :transport (lambda () (values :pass nil))
+            :authenticate (lambda (&rest arguments) (declare (ignore arguments)) (values :pass nil))
+            :rate-limit (lambda (&rest arguments) (declare (ignore arguments)) (values :pass nil)))
+           (make-request-head) :not-found)
+        (is eq :refused outcome)
+        (is eq :admission (refusal-stage refusal))
+        (refusal-members refusal))))
+
+(define-test stages-a-refusal-of-other-members-than-declared-has-a-fault
+  (let ((catalog (problems-owned '("a" "b"))))
+    (flet ((fault (code &rest names)
+             (refusal-member-fault
+              (find-catalog-entry catalog code)
+              (make-refusal code :members (mapcar (lambda (name) (cons name 1)) names)))))
+      (is eq nil (fault "artifact_made" "b" "a"))
+      (is eq nil (fault "conflict"))
+      (is eq :undeclared-member (fault "conflict" "a"))
+      (is eq :undeclared-member (fault "artifact_made" "a" "b" "c"))
+      (is eq :undeclared-member (fault "artifact_made" "a" "c"))
+      (is eq :missing-member (fault "artifact_made" "a"))))
+  (let ((problem (refusal-problem (problems-owned '("a"))
+                                  (make-refusal "artifact_made" :members '(("a" . "v")))
+                                  *problems-id*)))
+    (is equal "v" (konbini.lib.json:json-object-get (problem-json problem) "a"))))

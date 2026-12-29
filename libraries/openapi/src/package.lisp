@@ -9,10 +9,14 @@ document; what needs several of them, or the schema, is composition.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.json
                 #:json-object? #:json-object-get #:json-object-members
+                #:json-object-from-alist
                 #:json-array? #:json-value?)
   (:import-from #:konbini.lib.http
                 #:parse-route-template #:template-invalid #:template-invalid-reason
-                #:+problem-type-prefix+ #:+problem-media-type+
+                #:+problem-type-prefix+ #:+problem-media-type+ #:+problem-members+
+                #:problem-catalog #:extend-problem-catalog #:find-catalog-entry #:entry-owner
+                #:entry-status #:entry-members
+                #:catalog-invalid #:catalog-invalid-reason
                 #:mount-map #:mount-map-entries
                 #:route-table #:route-table-routes #:route-method #:route-path-template
                 #:route-operation
@@ -87,6 +91,7 @@ document; what needs several of them, or the schema, is composition.")
    #:composition-failed-capability
    #:composition-failed-pointer
    #:composition-failed-detail
+   #:compose-problems
    #:finding #:finding? #:finding-reason #:finding-pointer #:finding-detail
    #:publication-findings #:find-operation #:request-findings #:response-findings
    #:ledger-findings

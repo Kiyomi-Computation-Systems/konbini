@@ -127,8 +127,9 @@ In order:
       the event \"request_failed\".
     - :REFUSED: the Problem of the refusal's code and issues, with its Allow
       and Retry-After as headers, and WWW-Authenticate with a 401. A body that
-      cannot be read is malformed_request. A code the catalog lacks gives the
-      Problem internal_error and the event.
+      cannot be read is malformed_request. A code the catalog lacks, or
+      one that another service owns, gives the Problem internal_error and the
+      event.
     - A handler or a stage function that signals an ERROR gives the generic
       500 Problem and the event, except a DATABASE-BUSY or a
       DATABASE-POOL-EXHAUSTED, which gives the Problem service_unavailable without
@@ -200,10 +201,10 @@ before that the application's own."
          (make-problem (%catalog-of application) code request-id)
          keys))
 
-(defun %failed-request! (application owner request-id &optional condition)
+(defun %failed-request! (application owner request-id &optional condition fields)
   "Report the event \"request_failed\" for OWNER, a service's name or
 \"application\", and answer the generic 500 Problem, which says nothing of
-CONDITION; the event holds its type.
+CONDITION; the event holds its type, and FIELDS, more names and values of the event.
 
 A CONDITION that is a DATABASE-BUSY or a DATABASE-POOL-EXHAUSTED is not a
 failure of the request but a passing state of the database: a statement waited
@@ -216,7 +217,7 @@ which. A closed pool is a failure. This is the one place for every service."
                                   konbini.lib.sqlite:database-pool-exhausted))))
     (apply #'%emit! application (if busy? :warn :error) (if busy? "request_busy" "request_failed")
            "service" owner "request_id" request-id
-           (and condition (list "condition" (%condition-type condition))))
+           (append (and condition (list "condition" (%condition-type condition))) fields))
     (cond (busy? (%problem-answer application request-id "service_unavailable"))
           (condition (problem-response (unexpected-condition-problem
                                         (%catalog-of application) condition request-id)))
@@ -354,14 +355,29 @@ never looked up, and no service is touched."
                        :if-match (header-value headers "if-match"))))
 
 (defun %refusal-response (application owner request-id refusal)
-  "The response of REFUSAL, a stage's or a handler's: its Problem with its Allow
-and Retry-After, or the generic 500 reported against OWNER when the catalog lacks
-its code."
-  (if (find-catalog-entry (%catalog-of application) (refusal-code refusal))
-      (problem-response (refusal-problem (%catalog-of application) refusal request-id)
-                        :allow (refusal-allow refusal)
-                        :retry-after (refusal-retry-after refusal))
-      (%failed-request! application owner request-id)))
+  "The response of REFUSAL, a stage's or a handler's of OWNER, the name of the service
+that provides the operation or \"application\": its Problem with its Allow and
+Retry-After, or the generic 500 reported against OWNER when the catalog lacks its
+code or the code is another service's (ADR 0003, \"Error catalog ownership\"), or its
+extension members are not those the code declares (REFUSAL-MEMBER-FAULT). The event
+then holds the code as problem_code, and as problem_fault which it was,
+\"undeclared\", \"foreign\", \"undeclared_member\" or \"missing_member\"; the Problem's
+texts and members are not in it."
+  (let* ((catalog (%catalog-of application))
+         (entry (find-catalog-entry catalog (refusal-code refusal)))
+         (code-owner (and entry (entry-owner entry)))
+         (fault (cond ((null entry) "undeclared")
+                      ((and code-owner (string/= code-owner owner)) "foreign")
+                      (t (ecase (refusal-member-fault entry refusal)
+                           (:undeclared-member "undeclared_member")
+                           (:missing-member "missing_member")
+                           ((nil) nil))))))
+    (if fault
+        (%failed-request! application owner request-id nil
+                          (list "problem_code" (refusal-code refusal) "problem_fault" fault))
+        (problem-response (refusal-problem catalog refusal request-id)
+                          :allow (refusal-allow refusal)
+                          :retry-after (refusal-retry-after refusal)))))
 
 (defun request-body-limit-bytes (application)
   "The most octets of a request body that the stages read: the one body limit of
@@ -546,18 +562,18 @@ service, answered and reported by %FAILED-REQUEST!."
         (%failed-request! application owner request-id)
         (%refusal-response application owner request-id refusal))))
 
-(defun %handled-response (application owner request-id method operation value)
-  "The response of VALUE, what the handler of OPERATION answered for OWNER to a
+(defun %handled-response (application owner request-id method route value)
+  "The response of VALUE, what the handler of ROUTE's operation answered for OWNER to a
 request of METHOD: its Problem when it is a refusal; else the response
 HANDLER-RESPONSE makes of it, private to the subject for an authenticated
 operation and with no body for :HEAD, or the generic 500 when it makes none."
   (if (refusal? value)
       (%handler-refusal-response application owner request-id value)
-      (let ((response (handler-response value (operation-kind operation))))
+      (let ((response (handler-response value (operation-kind (route-operation route)))))
         (if (null response)
             (%failed-request! application owner request-id)
             (destructuring-bind (status headers body)
-                (if (eq :required (operation-authentication operation))
+                (if (eq :required (operation-authentication (route-operation route)))
                     (%private response)
                     response)
               (list status headers (if (eq method :head) "" body)))))))
@@ -585,7 +601,7 @@ lock."
                  (response
                    (ecase outcome
                      ((:handled :replayed)
-                      (%handled-response application owner request-id method operation value))
+                      (%handled-response application owner request-id method route value))
                      (:refused
                       (%refusal-response application owner request-id value))
                      (:failed

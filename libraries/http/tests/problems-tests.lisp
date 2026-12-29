@@ -989,3 +989,106 @@ answers, but the value is reduced to :ISSUE."
     (is string= "#<CATALOG-ENTRY conflict>"
         (prin1-to-string (find-catalog-entry (problems-catalog) "conflict")))
     (is string= "#<PROBLEM-CATALOG of 19>" (prin1-to-string (problems-catalog)))))
+
+;;; A capability's own problems (Phase 3, WP8; ADR 0003, "Error catalog
+;;; ownership")
+
+(defun problems-extended (owner &rest entries)
+  (extend-problem-catalog (problems-catalog) owner entries))
+
+(define-test problems-an-owned-problem-is-in-the-extended-catalog-with-its-owner
+  (let* ((shared (problems-catalog))
+         (own (problems-entry "last_admin" 409 "Last administrator" "One must remain."))
+         (catalog (extend-problem-catalog shared "accounts" (list own)))
+         (entry (find-catalog-entry catalog "last_admin")))
+    (true entry)
+    (when entry
+      (is equal "accounts" (entry-owner entry))
+      (is equal '("urn:kcs:konbini:problem:last-admin" "last_admin" 409 "Last administrator"
+                  "One must remain.")
+          (list (entry-type entry) (entry-code entry) (entry-status entry) (entry-title entry)
+                (entry-detail entry)))
+      (is = 409 (problem-status (make-problem catalog "last_admin"
+                                              "01890a5d-ac96-774b-bcce-b302099a8057"))))
+    ;; what was shared stays so, and the catalog given is as it was
+    (is eq nil (entry-owner (find-catalog-entry catalog "conflict")))
+    (is equal (append (mapcar #'entry-code (catalog-entries shared)) '("last_admin"))
+        (mapcar #'entry-code (catalog-entries catalog)))
+    (is eq nil (find-catalog-entry shared "last_admin"))))
+
+(define-test problems-an-owned-problem-takes-no-code-that-is-taken
+  (flet ((fault (thunk)
+           (handler-case (progn (funcall thunk) :accepted)
+             (catalog-invalid (condition)
+               (list (catalog-invalid-reason condition) (catalog-invalid-position condition)
+                     (catalog-invalid-code condition))))))
+    (let ((own (problems-entry "last_admin" 409 "T" "D")))
+      (is equal '(:duplicate-code 1 "conflict")
+          (fault (lambda ()
+                   (problems-extended "accounts" own (problems-entry "conflict" 409 "T" "D")))))
+      (is equal '(:duplicate-code 1 "last_admin")
+          (fault (lambda () (problems-extended "accounts" own own))))
+      (is equal '(:duplicate-code 0 "last_admin")
+          (fault (lambda ()
+                   (extend-problem-catalog (problems-extended "accounts" own) "archives"
+                                           (list own)))))
+      (is equal '(:bad-status 0 "last_admin")
+          (fault (lambda ()
+                   (problems-extended "accounts" (problems-entry "last_admin" 200 "T" "D")))))
+      (is equal '(:not-a-list nil nil)
+          (fault (lambda () (extend-problem-catalog (problems-catalog) "accounts" 7))))))
+  (fail (extend-problem-catalog (problems-catalog) nil '()) type-error)
+  (fail (extend-problem-catalog (problems-catalog) "" '()) type-error)
+  (fail (extend-problem-catalog 1 "accounts" '()) type-error))
+
+;;; Extension members of an owned problem (Phase 3, WP8; RFC 9457, section 3.2)
+
+(defun problems-owned (members)
+  "A catalog whose code artifact_made, of accounts, declares MEMBERS."
+  (problems-extended "accounts" (list* :members members
+                                       (problems-entry "artifact_made" 409 "Made" "It is made."))))
+
+(define-test problems-an-owned-problem-declares-its-extension-members
+  (let ((catalog (problems-owned (list "artifact_id" "created_at"))))
+    (is equal '("artifact_id" "created_at")
+        (entry-members (find-catalog-entry catalog "artifact_made")))
+    (is equal '() (entry-members (find-catalog-entry catalog "conflict"))))
+  (is equal '() (entry-members (find-catalog-entry
+                                (problems-extended "accounts" (problems-entry "a" 409 "T" "D"))
+                                "a")))
+  (flet ((fault (thunk)
+           (handler-case (progn (funcall thunk) :accepted)
+             (catalog-invalid (condition)
+               (list (catalog-invalid-reason condition) (catalog-invalid-code condition))))))
+    (dolist (members (list "a" '("a" . "b") '("a" "a") '("Bad") '("a-b") '(:a) '("errors")
+                           '("a" "status")))
+      (is equal '(:bad-members "artifact_made") (fault (lambda () (problems-owned members)))
+          "~S" members))
+    ;; a shared problem declares none
+    (is equal '(:entry-malformed nil)
+        (fault (lambda ()
+                 (read-problem-catalog
+                  (cons (append (first (problems-entries)) (list :members '("a")))
+                        (rest (problems-entries)))))))))
+
+(defun problems-members-fault (code members)
+  "The reason MAKE-PROBLEM refuses MEMBERS for CODE, or the written members of the Problem."
+  (handler-case (json-object-names
+                 (problem-json (make-problem (problems-owned '("artifact_id" "created_at")) code
+                                             *problems-id* :members members)))
+    (problem-invalid (condition) (problem-invalid-reason condition))))
+
+(defun json-object-names (object)
+  (mapcar #'car (konbini.lib.json:json-object-members object)))
+
+(define-test problems-a-problem-carries-the-members-its-code-declares-and-no-other
+  (is equal '("type" "title" "status" "detail" "instance" "code" "request_id"
+              "created_at" "artifact_id")
+      (problems-members-fault "artifact_made" '(("created_at" . :null) ("artifact_id" . "x"))))
+  (is eq :missing-member (problems-members-fault "artifact_made" '(("artifact_id" . "x"))))
+  (is eq :missing-member (problems-members-fault "artifact_made" '()))
+  (is eq :undeclared-member
+      (problems-members-fault "artifact_made"
+                              '(("artifact_id" . "x") ("created_at" . 1) ("more" . 2))))
+  (is eq :undeclared-member (problems-members-fault "conflict" '(("artifact_id" . "x"))))
+  (is eq :standard-member (problems-members-fault "artifact_made" '(("status" . 200)))))

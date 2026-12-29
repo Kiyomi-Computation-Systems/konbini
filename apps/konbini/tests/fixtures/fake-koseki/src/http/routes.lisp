@@ -33,12 +33,10 @@ fixed."
 ;;; The two operations with a body (Phase 3 plan, WP7)
 
 (defun %text-members (body names)
-  "The values of the members NAMES of BODY, a transport value, in that order, when
-it is an object of those members alone, each a string; else NIL."
-  (and (json-object? body)
-       (= (length names) (length (json-object-members body)))
-       (let ((values (mapcar (lambda (name) (values (json-object-get body name))) names)))
-         (and (every #'stringp values) values))))
+  "The values of the members NAMES of BODY, a JSON object, in that order, when each is
+there and a string; else NIL."
+  (let ((values (mapcar (lambda (name) (values (json-object-get body name))) names)))
+    (and (every #'stringp values) values)))
 
 (defun %invalid-body (detail)
   (values :refuse (make-refusal "validation_error"
@@ -51,15 +49,36 @@ request before it comes here. A fake keeps no subject: any If-Match will do, and
 the answer is the state sent."
   (declare (ignore service context))
   (make-operation-stages
-   :validate (lambda (context request body)
-               (declare (ignore context request))
-               (let ((state (first (%text-members body '("state")))))
-                 (if (member state '("active" "disabled") :test #'equal)
-                     (values :pass state)
-                     (%invalid-body "The state is active or disabled."))))
+   :validate (make-body-validator
+              '("state")
+              (lambda (context request body)
+                (declare (ignore context request))
+                (let ((state (first (%text-members body '("state")))))
+                  (if (member state '("active" "disabled") :test #'equal)
+                      (values :pass state)
+                      (%invalid-body "The state is active or disabled.")))))
    :handler (lambda (context request state)
               (declare (ignore context request))
               (list 200 '() (json-object-from-alist (list (cons "state" state)))))))
+
+(defparameter *sole-administrator-id* "0190f5a1-7c3e-7b21-9d44-0000000000ad"
+  "The one subject that is the last administrator.")
+
+(defun %administrator-stages (service context)
+  "The end of a subject's role of administrator (Phase 3 plan, WP8): a 204 with
+the entity tag of the subject as it now is, or, for the last administrator, the
+service's own problem last_admin, which the fragment declares with its extension
+member administrator_id. A fake keeps no
+subject: the tag is made of its identifier."
+  (declare (ignore service context))
+  (make-operation-stages
+   :handler (lambda (context request input)
+              (declare (ignore context input))
+              (let ((id (cdr (assoc "subject_id" (getf request :path-parameters)
+                                    :test #'string=))))
+                (if (string= id *sole-administrator-id*)
+                    (make-refusal "last_admin" :members (list (cons "administrator_id" id)))
+                    (no-content-response :entity-tag (make-entity-tag "subject" id 2)))))))
 
 (defparameter *the-password* "open sesame"
   "The one password of every login name.")
@@ -82,12 +101,14 @@ the unit back, so that the handler never holds the address."
                    (values :refuse (make-refusal "rate_limited" :retry-after wait))
                    (values :pass (lambda () (refund-attempt! service key))))))))
      :budget-release #'funcall
-     :validate (lambda (context request body)
-                 (declare (ignore context request))
-                 (let ((members (%text-members body '("login_name" "password"))))
-                   (if members
-                       (values :pass (second members))
-                       (%invalid-body "A login name and a password are required."))))
+     :validate (make-body-validator
+                '("login_name" "password")
+                (lambda (context request body)
+                  (declare (ignore context request))
+                  (let ((members (%text-members body '("login_name" "password"))))
+                    (if members
+                        (values :pass (second members))
+                        (%invalid-body "A login name and a password are required.")))))
      :handler (lambda (context request password refund)
                 (declare (ignore context request))
                 (cond ((string= password *the-password*)
@@ -109,7 +130,7 @@ the unit back, so that the handler never holds the address."
 
 (defun fake-koseki-manifest ()
   "The route manifest of the capability accounts, as plain data for the
-application to read (a fresh list on each call): five JSON operations.
+application to read (a fresh list on each call): six JSON operations.
 
 - GET /status (\"accounts.getStatus\"), public: the number of accounts.
 - GET /session (\"accounts.getSession\"): the session, for a session principal
@@ -119,6 +140,8 @@ application to read (a fresh list on each call): five JSON operations.
 - PUT /subjects/{subject_id}/state (\"accounts.replaceState\"): needs If-Match; an
   API token may not name active, nor its own subject (ADR 0014).
 - POST /sessions (\"accounts.createSession\"), public: the sign-in, with a budget.
+- DELETE /subjects/{subject_id}/administrator (\"accounts.removeAdministrator\"):
+  a 204 with an entity tag, or the service's own 409 last_admin.
 
 The handler factory of each is called with the service and the context of the
 application, and answers the operation's stages."
@@ -135,4 +158,7 @@ application, and answers the operation's stages."
                           :token-refused-when '(((:member-equals "state" "active"))
                                                 ((:own-subject "subject_id"))))
               (%operation :post "createSession" "/sessions" #'%sign-in-stages :public
-                          :authentication :none :body :json :budget :after-parse))))
+                          :authentication :none :body :json :budget :after-parse)
+              (%operation :delete "removeAdministrator" "/subjects/{subject_id}/administrator"
+                          #'%administrator-stages '(:authentication)
+                          :authentication :required))))

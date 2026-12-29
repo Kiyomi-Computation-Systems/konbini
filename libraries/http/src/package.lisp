@@ -22,7 +22,8 @@ package to do it.")
   (:import-from #:konbini.lib.json
                 #:snake-case-name? #:json-value? #:json-object-from-alist
                 #:json-array-from-list #:parse-json #:json-malformed
-                #:json-object #:json-object? #:json-object-get #:json-array? #:write-json)
+                #:json-object #:json-object? #:json-object-get #:json-object-members
+                #:json-array? #:write-json)
   (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
   (:export
    ;; conditions
@@ -62,11 +63,12 @@ package to do it.")
    #:find-route
    ;; problems
    #:+problem-type-prefix+ #:+request-instance-prefix+ #:+problem-media-type+
-   #:+required-problems+
+   #:+required-problems+ #:+problem-members+
    #:problem-catalog #:problem-catalog? #:read-problem-catalog
+   #:extend-problem-catalog #:entry-owner
    #:catalog-entries #:find-catalog-entry
    #:catalog-entry #:catalog-entry? #:entry-type #:entry-code #:entry-status
-   #:entry-title #:entry-detail
+   #:entry-title #:entry-detail #:entry-members
    #:+issue-locations+
    #:validation-issue #:validation-issue? #:make-validation-issue
    #:issue-location #:issue-code #:issue-detail #:issue-pointer
@@ -86,12 +88,14 @@ package to do it.")
    #:head-content-length #:head-content-type #:head-accept #:head-if-match
    #:refusal #:refusal? #:make-refusal #:outcome-refusal
    #:refusal-code #:refusal-issues #:refusal-retry-after #:refusal-allow
-   #:refusal-stage #:refusal-problem
+   #:refusal-members #:refusal-member-fault #:refusal-stage #:refusal-problem
    #:application-stages #:application-stages? #:make-application-stages
    #:operation-stages #:operation-stages? #:make-operation-stages
    #:operation-stages-fit?
    #:read-body-within
    #:run-request-stages
+   ;; unknown members
+   #:unknown-member-issues #:make-body-validator
    ;; cursors
    #:+cursor-lifetime-ms+ #:+cursor-clock-skew-ms+ #:+cursor-maximum-length+ #:cursor-unencodable
    #:cursor-key #:cursor-key? #:make-cursor-key
@@ -102,5 +106,5 @@ package to do it.")
    #:page-request #:page-request? #:page-request-limit #:page-request-after
    #:read-page-request #:unknown-parameter-issues #:collection-envelope
    ;; validators and creation
-   #:make-entity-tag #:if-none-match? #:retrieval-response #:created-response
+   #:make-entity-tag #:if-none-match? #:if-match? #:retrieval-response #:created-response
    #:no-content-response))

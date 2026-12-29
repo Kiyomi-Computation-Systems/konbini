@@ -469,7 +469,8 @@ constructed or listens (ADR 0008, \"Composition and boot contract\"): check the
 base and the fragment of each capability of the enabled services, compose them
 with the mounts and the route table, compare the route table and the
 application's own routes with the composed document, and keep its canonical
-octets and digest on APPLICATION. Nothing is read or composed again. A refusal
+octets and digest on APPLICATION, and in place of the shared problem catalog the
+one with the services' own problems. Nothing is read or composed again. A refusal
 ends the startup as \"openapi_invalid\", against the service of the capability at
 fault, else \"application\"; the report names the fault and a pointer or an
 operation, and no mount's text."
@@ -478,16 +479,19 @@ operation, and no mount's text."
          (table (composition-table composition))
          (mounts (composition-mounts composition)))
     (handler-case
-        (let ((document (%composed-document
-                         (application-runtime-base application) entries mounts table
-                         (application-runtime-build-version application)
-                         :checkpoint (lambda () (%checkpoint! application tag)))))
+        (multiple-value-bind (document catalog)
+            (%composed-document
+             (application-runtime-base application) entries mounts table
+             (application-runtime-build-version application)
+             (application-runtime-catalog application)
+             :checkpoint (lambda () (%checkpoint! application tag)))
           (let ((publication (%make-publication
                               (sb-ext:string-to-octets (canonical-json document)
                                                        :external-format :utf-8)
                               (format nil "\"~A\"" (canonical-digest document)))))
             (sb-thread:with-mutex ((application-runtime-record-mutex application))
-              (setf (application-runtime-publication application) publication))))
+              (setf (application-runtime-publication application) publication
+                    (application-runtime-catalog application) catalog))))
       (profile-documents-invalid (condition)
         (%refuse-start! application tag "openapi_invalid"
                         (or (profile-documents-invalid-service condition) "application")
@@ -495,9 +499,13 @@ operation, and no mount's text."
       (composition-failed (condition)
         (%refuse-start! application tag "openapi_invalid"
                         (%capability-owner (composition-failed-capability condition) entries)
-                        (format nil "~(~A~) at ~S" (composition-failed-reason condition)
+                        (format nil "~(~A~) at ~S~@[: ~A~]" (composition-failed-reason condition)
                                 (%masked-pointer (composition-failed-pointer condition)
-                                                 mounts))))
+                                                 mounts)
+                                ;; a code and two names of services: no mount
+                                (and (eq :duplicate-problem-code
+                                         (composition-failed-reason condition))
+                                     (composition-failed-detail condition)))))
       (comparison-failed (condition)
         (%refuse-comparison-start! application tag condition entries))
       (canonical-unwritable ()

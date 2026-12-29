@@ -4,8 +4,8 @@
 ;;;; end the same ledger as the spine's. The test authenticator answers for the
 ;;;; subject that the executable's, which denies all, cannot.
 ;;;;
-;;;; Arranged observations, which no client can cause at will: thirteen 500s (the three
-;;;; operational operations and ten of the fakes'), made by the listener's
+;;;; Arranged observations, which no client can cause at will: fourteen 500s (the three
+;;;; operational operations and eleven of the fakes'), made by the listener's
 ;;;; status (+CT-SERVER-STATUS-HEADER+); and, by taking the one connection of
 ;;;; fake-koseki's pool and then closing the pool, the readiness 503 and the 503
 ;;;; and 500 of accounts.getStatus, which its handler really signals
@@ -29,6 +29,11 @@ the full profile no test can honestly produce (decision 27). None.")
   :test #'string=
   :documentation "The state of a subject that is not the fixture's.")
 
+(alexandria:define-constant +ct-full-administrator+
+    "/api/v1/accounts/subjects/0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d/administrator"
+  :test #'string=
+  :documentation "The role of administrator of a subject that is not the last one.")
+
 (defun ctf-bodies (operation-id)
   "Two values for an operation with a body: a good one, and one that only stage 5
 refuses, as the document does."
@@ -48,6 +53,7 @@ query of its own when it needs one."
           (list :get "/api/v1/accounts/audit" "accounts.getAudit")
           (list :put +ct-full-state+ "accounts.replaceState")
           (list :post "/api/v1/accounts/sessions" "accounts.createSession")
+          (list :delete +ct-full-administrator+ "accounts.removeAdministrator")
           (list :get "/api/v1/archives/items" "archives.listItems")
           (list :post "/api/v1/archives/items" "archives.createItem")
           (list :get item "archives.getItem")
@@ -93,7 +99,7 @@ transport's and the gate's."
               ;; getStatus's own 500 is made by CTF-NOT-READY!, by a closed pool
               (unless (string= id "accounts.getStatus")
                 ;; arranged: no client can cause it at will, for each of the
-                ;; other ten operations of the fakes
+                ;; other eleven operations of the fakes
                 (ct-check! recorder port method target 500 id
                            :headers (append headers
                                             (list (cons +ct-server-status-header+ "1")))
@@ -226,6 +232,18 @@ If-Match, and what it may is served."
       (put-state 200 token disabled :tag? t)
       (put-state 428 session active :target own)
       (put-state 200 session active :target own :tag? t))))
+
+(defun ctf-administrator! (recorder port)
+  "The end of a role: a 204 that carries an entity tag, held to the document, and
+the 409 of the service's own problem."
+  (flet ((end (status target &rest headers)
+           (ct-check! recorder port :delete target status "accounts.removeAdministrator"
+                      :headers headers)))
+    (end 401 +ct-full-administrator+)
+    (true (cdr (assoc "etag" (end 204 +ct-full-administrator+ (ct-session)) :test #'string=)))
+    (end 409 (format nil "/api/v1/accounts/subjects/~A/administrator"
+                     konbini.service.fake-koseki.http:*sole-administrator-id*)
+         (ct-session))))
 
 (defun ctf-sign-in! (recorder port)
   "The sign-in of an anonymous client: its 200 and 401, and the 429 of its spent
@@ -436,6 +454,7 @@ ARCHIVES-NAME is NIL."
           (ctf-before-handler! recorder port)
           (ctf-successes! recorder port)
           (ctf-state! recorder port)
+          (ctf-administrator! recorder port)
           (ctf-sign-in! recorder port)
           (ctf-archives! recorder port)
           (ctf-routing! recorder port)
@@ -443,6 +462,8 @@ ARCHIVES-NAME is NIL."
           (ctf-rate-limit! recorder port "/api/v1/accounts/session" "accounts.getSession")
           (ctf-rate-limit! recorder port "/api/v1/accounts/audit" "accounts.getAudit")
           (ctf-rate-limit! recorder port +ct-full-state+ "accounts.replaceState" :put)
+          (ctf-rate-limit! recorder port +ct-full-administrator+ "accounts.removeAdministrator"
+                           :delete)
           (ctf-degraded! recorder application port)))
        (ctf-call-with-application
         (ctf-directory directory "pool")

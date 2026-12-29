@@ -84,7 +84,8 @@ never changed."
   (clock nil :read-only t)
   (random-octets nil :read-only t)
   ;; Unix milliseconds, for request identifiers; the problem catalog as plain
-  ;; data, and the PROBLEM-CATALOG read of it at startup step 2.
+  ;; data, and the PROBLEM-CATALOG read of it at startup step 2, to which the
+  ;; composition of the document adds the services' own problems.
   (wall-clock nil :read-only t)
   (problems nil :read-only t)
   (catalog nil)
@@ -235,7 +236,7 @@ is read, opened, locked or constructed, and no random octet is drawn.
   | :INFO \"shutdown_started\" \"cause\" C | C is \"stop_request\" (APP-09) or \"worker_terminal\" (STOP-APPLICATION! continuing after APP-10) |
   | :WARN \"worker_failure\" \"service\" S \"worker\" W \"critical\" B | REPORT-WORKER-EVENT!, after its mutex was released |
   | :ERROR \"worker_terminal\" and the same fields | likewise |
-  | :ERROR \"request_failed\" \"service\" S \"request_id\" I | a request could not be answered: 500 |
+  | :ERROR \"request_failed\" \"service\" S \"request_id\" I | a request could not be answered: 500; \"problem_code\" and \"problem_fault\" besides when a refusal's code is \"undeclared\" or \"foreign\", or its extension members are not the code's: \"undeclared_member\" or \"missing_member\" |
   | :WARN \"request_busy\" and the same fields, with \"condition\" C | a database stayed busy, or no connection came free in time: 503 |
   | :WARN \"readiness_degraded\" \"service\" S \"reasons\" R | /health/ready found S degraded, and before it was not, or for other reasons |
   | :INFO \"readiness_recovered\" \"service\" S | /health/ready found S, reported degraded, no longer so |

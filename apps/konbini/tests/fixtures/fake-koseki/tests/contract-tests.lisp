@@ -25,4 +25,6 @@
       (sort (documented-statuses "accounts.replaceState") #'string<))
   ;; anonymous, with a budget: the composer adds the 401 and the 429
   (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "429" "500" "503")
-      (sort (documented-statuses "accounts.createSession") #'string<)))
+      (sort (documented-statuses "accounts.createSession") #'string<))
+  (is equal '("204" "400" "401" "403" "406" "409" "413" "422" "429" "500" "503")
+      (sort (documented-statuses "accounts.removeAdministrator") #'string<)))

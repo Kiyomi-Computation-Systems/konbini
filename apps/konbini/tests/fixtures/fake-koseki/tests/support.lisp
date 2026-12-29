@@ -172,7 +172,11 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
                      (true (member (princ-to-string (status-of code)) (documented-statuses id)
                                    :test #'string=)
                            "~A documents no status for ~A" id code)
-                     (values :refused code (konbini.lib.http:refusal-issues result))))
+                     (values-list
+                      (list* :refused code (konbini.lib.http:refusal-issues result)
+                             ;; a fourth value only when it has extension members
+                             (let ((members (konbini.lib.http:refusal-members result)))
+                               (and members (list members)))))))
                   (t (answered method full result)))))))))
 
 (defun status-of (code)
@@ -181,7 +185,9 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
                      ("precondition_failed" . 412) ("precondition_required" . 428)
                      ("validation_error" . 422) ("invalid_cursor" . 422)
                      ("unauthorized" . 401) ("malformed_request" . 400)
-                     ("forbidden" . 403) ("rate_limited" . 429))
+                     ("forbidden" . 403) ("rate_limited" . 429)
+                     ;; the service's own
+                     ("last_admin" . 409))
               :test #'string=)))
 
 (defun answered (method path response)
