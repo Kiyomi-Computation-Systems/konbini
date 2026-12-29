@@ -9,7 +9,7 @@ store) to the application."
         :template template
         :operation-id (concatenate 'string "spine-store." id)
         :kind :non-json
-        :policy :spine-open
+        :policy :public
         :contract (concatenate 'string "spine-store/" id)
         :request (list :authentication :none)
         :handler-factory (lambda (store context)
@@ -38,8 +38,7 @@ the fault cannot race the start."
 (defun spine-store-manifest ()
   "The route manifest of the store fixture, as plain data for the application
 to read (a fresh list on each call): two unauthenticated GET operations of the
-non-JSON kind, with the opaque policy :SPINE-OPEN and a contract reference
-each.
+non-JSON kind, with the policy :PUBLIC and a contract reference each.
 
 - /hold-connection (\"spine-store.holdConnection\"): holds a connection of
   the request pool until released; see %HOLD-CONNECTION.

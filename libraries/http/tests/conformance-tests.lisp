@@ -10,7 +10,8 @@
 
 (defun conformance-operation-data (method template id request)
   (list :method method :template template :operation-id id :kind :normal
-        :policy :session :contract "contracts/thing" :handler-factory (lambda () nil)
+        :policy (if (eq :none (getf request :authentication)) :public '(:authentication))
+        :contract "contracts/thing" :handler-factory (lambda () nil)
         :request request))
 
 (defparameter *conformance-operations-data*
@@ -209,8 +210,8 @@ which each stage that is given as :PASS passes and the others are the suite's."
     (make-application-stages
      :admit (if admit? (lambda () (values :pass nil)) admit)
      :transport (if transport? (lambda () (values :pass nil)) transport)
-     :authenticate (if authenticate? (lambda (route head)
-                                       (declare (ignore route head))
+     :authenticate (if authenticate? (lambda (route head connection)
+                                       (declare (ignore route head connection))
                                        (values :pass :the-subject-context))
                        authenticate)
      :rate-limit (if rate-limit? (lambda (context)
@@ -355,9 +356,9 @@ that also lacks its validator is taken to the body stage with one."
                       "stages 5 and 6"
                       "belong to this group by ADR 0018 and have no case yet"
                       "cannot be composed until Phase 3"
-                      "request-only authorization is not tested"
+                      "request-only authorization has no case"
                       "there is no refused-principal defect"
-                      "replaces, and its own refuses with unauthorized"
+                      "refuses only with unauthorized and never calls OPERATION-ALLOWS?"
                       "a status is never compared, only a problem code"
                       "judged through the adapter's :result-code, which the suite must trust"
                       "stored-state authorization inside stage 9 has no case"
@@ -791,8 +792,8 @@ answers 428, for a request whose defects WHEN-DEFECTS says yes to."
                              (declare (ignore authenticate))
                              (make-application-stages
                               :admit admit :transport transport
-                              :authenticate (lambda (route head)
-                                              (declare (ignore route head))
+                              :authenticate (lambda (route head connection)
+                                              (declare (ignore route head connection))
                                               (values :pass :another-context))
                               :rate-limit rate-limit)))))))
     (true (member "valid" (mapcar #'car failures) :test #'string=))))

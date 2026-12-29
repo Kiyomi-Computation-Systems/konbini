@@ -84,7 +84,7 @@ longitude, both required."
                     :template "/current"
                     :operation-id "weather.getCurrent"
                     :kind :normal
-                    :policy :fake-open
+                    :policy :public
                     :contract "weather/getCurrent"
                     :request (list :authentication :none :query (list "latitude" "longitude"))
                     :handler-factory #'%current-stages))))

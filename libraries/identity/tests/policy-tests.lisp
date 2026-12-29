@@ -285,6 +285,54 @@
     (is eq t (allows? policy (ptests-context :session t nil)))
     (is eq nil (allows? policy (ptests-context :api-token t nil)))))
 
+;;; FORM-POLICY
+
+(define-test form-policy-is-the-inverse-of-policy-form
+  (dolist (policy (append (ptests-simple-policies)
+                          (list (any-of (requires-subject *ptests-owner*)
+                                        (requires-permission :admin))
+                                (all-of (any-of (requires-session-principal))
+                                        (requires-authentication)))))
+    (let* ((form (policy-form policy))
+           (read (form-policy form)))
+      (true (policy? read) "~S" policy)
+      (when (policy? read)
+        (is equal form (policy-form read))
+        (dolist (row *ptests-table*)
+          (let ((context (ptests-context (first row) (second row) (third row))))
+            (is eq (allows? policy context) (allows? read context) "~S ~S" policy row)))))))
+
+(define-test form-policy-is-nil-for-what-is-no-form
+  (let ((circular (list :all-of '(:authentication)))
+        (inside (list :any-of nil)))
+    (setf (cddr circular) circular
+          (second inside) inside)
+    (dolist (form (list nil t :authentication "a" 5 '(:session) '(:authentication :x)
+                        '(:session-principal t) '(:permission) '(:permission :root)
+                        '(:permission :admin :admin) '(:subject) '(:subject "me") '(:subject 5)
+                        '(:all-of) '(:any-of) '(:all-of (:authentication) nil)
+                        '(:any-of (:authentication) (:session)) '(:all-of :authentication)
+                        '(:authentication . t) '(:all-of (:authentication) . t)
+                        '((:authentication)) (requires-authentication) circular inside))
+      (is eq nil (let ((*print-circle* t)) (form-policy form))))))
+
+(define-test form-policy-reads-eight-levels-and-no-more
+  (flet ((nested (levels)
+           (let ((form '(:authentication)))
+             (dotimes (index (1- levels) form)
+               (setf form (list :all-of form))))))
+    (true (policy? (form-policy (nested 8))))
+    (is eq nil (form-policy (nested 9)))))
+
+(define-test form-policy-copies-the-form
+  (let* ((owner (copy-seq *ptests-owner*))
+         (form (list :any-of (list :subject owner)))
+         (policy (form-policy form)))
+    (setf (char owner 0) #\f
+          (second form) '(:authentication))
+    (is equal (list :any-of (list :subject *ptests-owner*)) (policy-form policy))
+    (is eq nil (allows? policy (ptests-context :session t nil)))))
+
 ;;; Printing
 
 (define-test a-policy-prints-its-form-without-a-subject-identifier

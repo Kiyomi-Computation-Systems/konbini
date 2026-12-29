@@ -146,7 +146,7 @@ the application's; both are one call."
          (mounts (konbini.lib.http:validate-mounts '((:x . "/api/v1/x") (:y . "/api/v1/y"))))
          (operation (lambda (id)
                       (list :method :get :template "/t" :operation-id id :kind :non-json
-                            :policy :p :contract "c" :handler-factory #'identity)))
+                            :policy '(:authentication) :contract "c" :handler-factory #'identity)))
          (manifest (lambda (&rest ids)
                      (konbini.lib.http:read-route-manifest
                       (list :operations (mapcar operation ids))))))

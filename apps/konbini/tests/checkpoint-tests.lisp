@@ -36,7 +36,9 @@ functions of /seen were given. Set, not bound: they run on any thread.")
 functions are given."
   (list :method :get :template template
         :operation-id (concatenate 'string "st." id)
-        :kind :non-json :policy :bd-policy :contract "bd.contract"
+        :kind :non-json
+        :policy (if (eq :none authentication) :public '(:authentication))
+        :contract "bd.contract"
         :request (list :authentication authentication)
         :handler-factory
         (lambda (service context)
@@ -357,7 +359,7 @@ which an operation of kind :ADMINISTRATION belongs to."
 ;;; 5. The headers a service is not given
 
 (alexandria:define-constant +cp-headers+
-    '(("cookie" . "s=1") ("forwarded" . "for=203.0.113.9") ("x-forwarded-for" . "203.0.113.9")
+    '(("cookie" . "s=1") ("x-csrf-token" . "t") ("forwarded" . "for=203.0.113.9") ("x-forwarded-for" . "203.0.113.9")
       ("x-forwarded-proto" . "https") ("x-forwarded-host" . "h.example")
       ("x-forwarded-" . "bare") ("x-forwarded" . "kept") ("x-forwardedfor" . "kept")
       ("proxy-authorization" . "p") ("set-cookie" . "kept") ("x-kept" . "yes"))

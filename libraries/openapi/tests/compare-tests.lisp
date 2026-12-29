@@ -35,7 +35,7 @@ for the rows ROUTES and OPERATIONS."
                                     (destructuring-bind (method template id) operation
                                       (list :method method :template template
                                             :operation-id id :kind :normal
-                                            :policy :subject :contract "c"
+                                            :policy '(:authentication) :contract "c"
                                             :handler-factory (constantly nil))))
                                   (cdr entry))))))
            operations)))

@@ -1097,7 +1097,7 @@ text changes only on the owner's word (AGENTS.md).
 | 29 | WP40 | Whether an image of =full= is built and smoked. P2 decision 23 kept it out because it about doubles the image job; =libargon2= in the final image has no other test | An unreleased image of =full= beside =spine='s, with the added CI minutes measured first |
 | 30 | WP19 | Verification choices the verification plan leaves to this phase: the longer seeded suite, the audit command's name, three lint checks not built | The command's name at WP19; each lint check with the first package whose tests need it |
 | 31 | WP16 | The instant a lease expires (MD-LIF-18). The model's DEL-07 says "at or before =now=" | Expired at its expiry second, everywhere, after the Akaibu and Shimbun models are checked for another word |
-| 32 | WP6 | ADR 0008 says business operations declare the session-or-bearer alternatives; ADR 0014 has operations that refuse an API token (P2 decision 26 left the fact to Phase 3) | A session-only operation documents the session alternative alone. A ledger row; ADR 0008's sentence changes only on the owner's word |
+| 32 | WP6 | ADR 0008 says business operations declare the session-or-bearer alternatives; ADR 0014 has operations that refuse an API token (P2 decision 26 left the fact to Phase 3) | A session-only operation documents the session alternative alone. A ledger row; ADR 0008's sentence changes only on the owner's word. *Decided by the owner on 2026-12-29:* as recommended, and ADR 0008 is amended: an operation that always refuses an API token lists the session alone; one that refuses a token only for some requests lists both and documents the =403= |
 
 * Record gaps found while planning
 
@@ -1196,7 +1196,7 @@ None changes a record's text here.
   by the command and the service gets both.
 - *WP23:* =:random-octets= gives 1 to 4096 octets and can signal
   =random-source-unavailable=.
-- *WP6:* =application.public-origin= is held to the one spelling a browser
+- *WP23:* =application.public-origin= is held to the one spelling a browser
   sends in =Origin=, so the comparison can be of strings: =https=, a
   lowercase host, no path, no port 443, no name with a numeric last label.
   An IPv6 literal is not checked for its shortest form (MD-LIF-94).
@@ -1217,6 +1217,39 @@ None changes a record's text here.
   connection reads or writes the database; the database is unchanged and
   the safety copy stays (README).
 
+** From WP6
+
+- *The manifest as it now is:* =:request= takes =:principal=, =:any= or
+  =:session=; =:policy= is =:public= exactly for an unauthenticated
+  operation and otherwise a policy form of =konbini.lib.identity=, such as
+  =(:permission :admin)=. A keyword nothing evaluates is refused when the
+  manifest is read. Stage 1 answers =403= after the authenticator and before
+  the fence, the limiter, =428= and the body; a refused request takes no
+  rate slot.
+- *WP7:* the policy sees the request context only. ADR 0014's rows that
+  depend on body members or on the subject in the path are WP7's rule; the
+  review's suggestion is a declared =:request= fact with clauses (own
+  subject by path parameter; member present, contains, equals), evaluated
+  for a token principal after the authenticator, reading the body only
+  when a clause needs it and keeping it for stage 5.
+- *WP7:* the client address goes to the authenticator alone, and an
+  operation with no authentication skips the authenticator. Sign-in's
+  budgets are keyed by client address, and so is the count of a wrong
+  current password in =PUT /me/password= and =POST /me/deletion=: WP7's
+  admission function must be given the address, and the note that no
+  service receives it changes then.
+- *WP9:* the private session value has no channel yet: the authentication
+  stage keeps one value, and a service's request value is built before
+  authentication. It needs a second value from the authenticator, passed on
+  only when the route's service is the authenticator's.
+- *WP10:* an =:administration= operation may today declare
+  =(:authentication)= alone. ADR 0014 has every administration operation
+  require =admin=: WP10 adds that check to the manifest.
+- *WP23:* the composer accepts a fragment that declares an =X-CSRF-Token= or
+  an =Authorization= parameter; WP23 says how CSRF is documented.
+- *Not judged:* an example inside a Schema Object (=examples=, =example=,
+  =default=), and a parameter whose =content= has an example and no schema.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1225,3 +1258,4 @@ None changes a record's text here.
 | 2026-12-28 | A read-only review of the draft | Every numbered citation and quoted heading; the 67 transitions, the 120 acceptance criteria of ADR 0004, 0012 and 0014, and the Phase 2 rows that name Phase 3, each for a home; the order of the packages; the table of what exists, against the code; the decisions, against the records and Phase 2's decisions | Twelve blocking findings and about thirty smaller ones, all corrected: the exit sentence claimed on an executable with no protected operation outside Koseki; ADR 0007 AC 25 to 27 and ADR 0009 AC 7, which Koseki alone cannot meet; criteria cited at a package that only begins them (the rule that a criterion is ticked at its last package is new); two decisions placed after the package that first needs them, each against a record without saying so; an order among three libraries; the secret canary and the generated histories, which the verification plan requires from the first package that handles a secret; five headings that do not exist; =libargon2='s sources miscounted. The transitions, the criteria and the four runs were each found once | Decisions 9 to 32, each at its package. Not checked by the review: the race rows of the verification plan against the packages; the supervisor, pool and migration runner; ADR 0006, 0010, 0011, 0013, 0016 and 0017 |
 | 2026-12-29 | Three builders, a read-only review, the foreman | WP1, WP2 and WP3 as built | The review ran 35 planted defects, of which 16 passed every test; it found no lost commit and no wrong verdict of the lint. Six findings were blocking: four tests that could not fail for a main claim, ADR 0002's wording, and CD-27. Corrected, each new test watched failing; the foreman planted six defects of its own across the two rounds, all caught. =make check= passed from cleared caches after each round. | FL-APP-19; MD-LIF-90 (a start step that never returns) and MD-LIF-91, each at its package. Not run: arm64, the image |
 | 2026-12-29 | Two builders, a read-only review, the foreman | WP4 and WP5 as built | The first whole check failed: the worker probe lacked the origin that is now required; corrected by the foreman. The review found no wrong behaviour and no leak of a secret. It planted 32 defects, of which 15 passed every test, three of them on a main claim (half the cursor key unused; an =env:= secret counted in characters; the tarball's checksum step deleted). Corrected, each new test watched failing. | The image build and arm64 are shown by CI alone. MD-LIF-94 and MD-LIF-95 |
+| 2026-12-29 | One builder, a read-only review, the foreman | WP6 as built | The review reached no handler without the check, by nineteen kinds of request, and found no broken record and nothing that fails open. Of its fourteen planted defects four passed every test, three of them on stage 1 (the check skipped for =HEAD=; the policy after the limiter; a refused request counted). Corrected, each new test watched failing. | What WP7, WP9, WP10 and WP23 must add is under "From WP6". Not shown on the built executable, whose authenticator refuses everyone until WP9: the =403= and the =200= |

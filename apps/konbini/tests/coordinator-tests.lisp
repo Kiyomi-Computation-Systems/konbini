@@ -229,7 +229,7 @@ operation context of the call, or NIL."
 whose handler factory is FACTORY."
   (list :operations
         (list (list :method :get :template "/x" :operation-id (format nil "~A.x" name)
-                    :kind :non-json :policy :fake-policy :contract "fake.x"
+                    :kind :non-json :policy :public :contract "fake.x"
                     :request '(:authentication :none)
                     :handler-factory factory))))
 
@@ -2529,17 +2529,20 @@ of the keys of an operation."
 
 (defun fk-operation (name template &rest overrides)
   "The data of one valid GET operation of the fake NAME at TEMPLATE, with the keys
-OVERRIDES replaced; its factory is that of NAME."
+OVERRIDES replaced; its factory is that of NAME. When OVERRIDES asks for
+authentication and gives no policy, the policy is the plainest one."
   (let ((plist (list :method :get :template template
                      :operation-id (format nil "~A.op~A" name
                                            (remove-if-not #'alphanumericp template))
-                     :kind :non-json :policy :fake-policy :contract "fake.x"
+                     :kind :non-json :policy :public :contract "fake.x"
                      :request '(:authentication :none)
                      :handler-factory (lambda (service context)
                                         (declare (ignore service context))
                                         (fk-stages (lambda (request)
                                                      (declare (ignore request))
                                                      (list 200 '() name)))))))
+    (when (eq :required (getf (getf overrides :request) :authentication))
+      (setf (getf plist :policy) '(:authentication)))
     (alexandria:doplist (key value overrides plist)
       (setf (getf plist key) value))))
 

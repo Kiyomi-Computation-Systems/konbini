@@ -30,6 +30,10 @@ Amended on 2026-12-19: every operation under =/api= documents the =503=
 Problem that the ADR 0007 in-flight admission limit returns, through one
 base-owned response component.
 
+Amended on 2026-12-29, for the Phase 3 plan (owner decision 32; MD-LIF-96): an
+operation that always refuses an API-token principal declares the session
+alternative alone ("Business operations explicitly declare...").
+
 * Decision
 
 Konbini publishes one truthful, deployment-specific OpenAPI 3.1.2 document for
@@ -170,7 +174,9 @@ operation declares the applicable request media types, response status and media
 type pairs, authentication requirement, parameters, examples, and safe problem
 responses. Business operations explicitly declare the Koseki session-or-bearer
 security alternatives; health and OpenAPI discovery explicitly declare anonymous
-access.
+access. An operation that refuses an API-token principal whatever the request
+declares the session alternative alone. An operation that refuses one only for
+some requests declares both and documents the =403=.
 
 ** Composition and boot contract
 

@@ -227,7 +227,7 @@ a weak tag does not, and a value that is no list of tags matches nothing."
         :template template
         :operation-id (concatenate 'string "archives." id)
         :kind :normal
-        :policy :fake-open
+        :policy :public
         :contract (concatenate 'string "archives/" id)
         :request (list* :authentication :none request)
         :handler-factory factory))

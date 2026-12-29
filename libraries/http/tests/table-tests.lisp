@@ -17,7 +17,8 @@
 
 (defun table-op-plist (spec)
   "The operation property list of SPEC: (METHOD TEMPLATE ID [KIND [POLICY]])."
-  (destructuring-bind (method template id &optional (kind :normal) (policy :session)) spec
+  (destructuring-bind (method template id &optional (kind :normal) (policy '(:authentication)))
+      spec
     (append (list :method method :template (copy-seq template)
                   :operation-id (copy-seq id) :kind kind :policy policy
                   :contract (copy-seq "contracts/c") :handler-factory *table-the-factory*)
@@ -55,7 +56,7 @@
      (:head "/sessions/{session_id}" "auth.headSession")
      (:post "/sessions" "auth.createSession"))
     (:admin
-     (:get "/users" "admin.listUsers" :administration :admin-session))))
+     (:get "/users" "admin.listUsers" :administration (:permission :admin)))))
 
 (defun table-fixture ()
   (compose-route-table (table-mounts) (table-manifests *table-fixture-specs*)))
@@ -207,7 +208,8 @@ parameters it was given in *TABLE-BARE-SEEN* and answers the empty string."
     (is equal "/api/v1/archives/bookmarks/{bookmark_id}" (route-path-template route))
     (is eq :archives (route-capability route))
     (true (operation? (route-operation route)))
-    (is equal :session (operation-policy (route-operation route)))
+    (is equal '(:authentication)
+        (konbini.lib.identity:policy-form (operation-policy (route-operation route))))
     (is eq :administration
         (operation-kind (route-operation
                          (first (route-table-routes table)))))
@@ -479,8 +481,8 @@ parameters it was given in *TABLE-BARE-SEEN* and answers the empty string."
   (is equal '(:invalid :head-inconsistent ("archives.h"))
       (table-invalid '((:archives (:get "/a" "archives.g" :non-json) (:head "/a" "archives.h")))))
   (is equal '(:invalid :head-inconsistent ("archives.h"))
-      (table-invalid '((:archives (:get "/a" "archives.g" :normal :session)
-                       (:head "/a" "archives.h" :normal :other)))))
+      (table-invalid '((:archives (:get "/a" "archives.g" :normal (:authentication))
+                       (:head "/a" "archives.h" :normal (:permission :admin))))))
   ;; every HEAD at fault, sorted; the GET is never reported
   (is equal '(:invalid :head-inconsistent ("archives.h1" "archives.h2"))
       (table-invalid '((:archives (:head "/b" "archives.h2") (:head "/a" "archives.h1")
@@ -489,8 +491,8 @@ parameters it was given in *TABLE-BARE-SEEN* and answers the empty string."
   (true (route-table?
          (compose-route-table
           (table-mounts)
-          (table-manifests '((:archives (:get "/a" "archives.g" :non-json :p)
-                              (:head "/a" "archives.h" :non-json :p))))))))
+          (table-manifests '((:archives (:get "/a" "archives.g" :non-json (:permission :admin))
+                              (:head "/a" "archives.h" :non-json (:permission :admin)))))))))
 
 (define-test table-refuses-administration-outside-the-administration-capability
   (is equal '(:invalid :administration-outside-admin ("archives.a"))
@@ -1423,7 +1425,8 @@ or the capability keyword and spec as (CAPABILITY . SPEC)."
             (funcall draw '("p" "q" "r" "s" "t" "u" "v" "w"))
             (funcall draw '(nil nil nil nil nil nil nil nil nil t))
             (funcall draw '(:normal :normal :normal :normal :non-json :administration))
-            (funcall draw '(:session :session :session :other))))))
+            (funcall draw '((:authentication) (:authentication) (:authentication)
+                            (:permission :admin)))))))
 
 (defun table-vocabulary-manifests (choices)
   "From CHOICES, a list of vocabulary ops in the order to compose them: the
@@ -1493,7 +1496,12 @@ the operation's :REQUEST."
   (read-route-manifest
    (list :operations
          (mapcar (lambda (spec)
-                   (append (table-op-plist (subseq spec 0 3)) (list :request (fourth spec))))
+                   (append (table-op-plist
+                            (append (subseq spec 0 3)
+                                    (if (eq :none (getf (fourth spec) :authentication))
+                                        '(:normal :public)
+                                        '())))
+                           (list :request (fourth spec))))
                  specs))))
 
 (defun table-request-invalid (cap-specs &rest keys)
@@ -1532,6 +1540,10 @@ the operation's :REQUEST."
         (outcome '() '(:authentication :none)))
     (is equal '(:invalid :head-inconsistent ("archives.h"))
         (outcome '(:authentication :none) '()))
+    ;; and in the principal
+    (true (route-table? (second (outcome '(:principal :session) '(:principal :session)))))
+    (is equal '(:invalid :head-inconsistent ("archives.h"))
+        (outcome '(:principal :session) '()))
     ;; and in the validator
     (is equal '(:invalid :head-inconsistent ("archives.h"))
         (outcome '() '(:validator :required)))
@@ -1545,8 +1557,9 @@ the operation's :REQUEST."
   (let ((manifest (read-route-manifest
                    (list :operations
                          (list (append (table-op-plist '(:post "/a" "admin.a" :administration
-                                                         :admin-session))
-                                       (list :request '(:idempotency-key :accepted))))))))
+                                                         (:session-principal)))
+                                       (list :request '(:principal :session
+                                                       :idempotency-key :accepted))))))))
     (is equal '(:invalid :idempotency-key-unavailable ("admin.a"))
         (table-compose-outcome (table-mounts) (list (cons :admin manifest))))))
 

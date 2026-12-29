@@ -417,6 +417,66 @@
       (is equal `((:missing-alternative ,at "zed")) (found "[{session: []}, {bearer: []}]"))
       (is equal '((:missing-alternative "/paths/~1p/get" "bearer")) (found nil)))))
 
+(define-test the-session-scheme-may-be-the-one-alternative
+  ;; the document cannot say why: COMPOSE holds it to the manifest
+  (flet ((found (security)
+           (contract-published
+            :paths (format nil "{/p: {get: {operationId: a.p, security: ~A, responses: {\"200\": {description: d}}}}}" security)
+            :components "{securitySchemes: {bearer: {type: http, scheme: bearer}, key: {type: apiKey, in: header, name: k}, session: {type: apiKey, in: cookie, name: sid}}}")))
+    (let ((at "/paths/~1p/get/security"))
+      (is equal '() (found "[{session: []}]"))
+      (is equal `((:missing-alternative ,at "key")) (found "[{bearer: []}]"))
+      (is equal `((:missing-alternative ,at "bearer")) (found "[{key: []}]"))
+      (is equal `((:missing-alternative ,at "key")) (found "[{session: []}, {bearer: []}]"))
+      (is equal `((:missing-alternative ,at "key")) (found "[{session: [], bearer: []}]"))
+      (is equal `((:missing-alternative ,at "bearer")) (found "[{}]")))))
+
+(define-test neither-of-two-cookie-schemes-is-the-session
+  ;; CHECK-BASE refuses such a base; a document read from elsewhere is judged so
+  (is equal '((:missing-alternative "/paths/~1p/get/security" "other"))
+      (contract-published
+       :paths "{/p: {get: {operationId: a.p, security: [{session: []}], responses: {\"200\": {description: d}}}}}"
+       :components "{securitySchemes: {session: {type: apiKey, in: cookie, name: sid}, other: {type: apiKey, in: cookie, name: o}}}")))
+
+(define-test an-example-of-a-parameter-or-a-header-holds-to-its-schema
+  (let ((get "/paths/~1p/get"))
+    (flet ((parameter (rest)
+             (contract-published
+              :paths (contract-get (format nil "parameters: [{name: n, in: query, ~A}]" rest)
+                                   "responses: {\"200\": {description: d}}")))
+           (header (rest)
+             (contract-published
+              :paths (contract-get
+                      (format nil "responses: {\"200\": {description: d, headers: {X-N: {~A}}}}"
+                              rest))))
+           (wrong (at schema) (list (list :invalid-example at schema))))
+      (dolist (case (list (cons #'parameter "/parameters/0")
+                          (cons #'header "/responses/200/headers/X-N")))
+        (destructuring-bind (found . place) case
+          (let ((at (concatenate 'string get place)))
+            (flet ((under (&rest parts) (format nil "~A~{~A~}" at parts)))
+              ;; none is asked for, and one that holds passes
+              (is equal '() (funcall found "schema: {type: integer}"))
+              (is equal '() (funcall found "schema: {type: integer}, example: 5"))
+              (is equal '() (funcall found "schema: {type: integer}, examples: {a: {value: 5}}"))
+              (is equal (wrong (under "/example") (under "/schema/type"))
+                  (funcall found "schema: {type: integer}, example: five"))
+              (is equal (wrong (under "/examples/b") (under "/schema/type"))
+                  (funcall found "schema: {type: integer}, examples: {a: {value: 5}, b: {value: five}}"))
+              (is equal (wrong (under "/examples/a") nil)
+                  (funcall found "schema: {type: integer}, examples: {a: {externalValue: \"http://e/x\"}}"))
+              ;; by a media type of its content
+              (is equal (wrong (under "/content/a~1b/example") (under "/content/a~1b/schema/type"))
+                  (funcall found "content: {a/b: {schema: {type: integer}, example: five}}"))
+              (is equal '() (funcall found "content: {a/b: {schema: {type: integer}, example: 5}}"))))))))
+  ;; and in the components
+  (is equal '((:invalid-example "/components/parameters/P/example"
+               "/components/parameters/P/schema/type")
+              (:invalid-example "/components/headers/H/example"
+               "/components/headers/H/schema/type"))
+      (contract-published
+       :components "{parameters: {P: {name: n, in: query, schema: {type: integer}, example: five}}, headers: {H: {schema: {type: integer}, example: five}}}")))
+
 (define-test an-operation-has-a-response-of-its-own
   (flet ((found (responses &optional exempt)
            (contract-published
@@ -524,7 +584,7 @@
       ;; a Header Object, wherever it stands
       (is equal '() (found :components (format nil "{headers: {H: {schema: ~A}}}" token)))
       (is equal '() (found :components (format nil "{headers: {H: {schema: ~A}}}" deep)))
-      (is equal '() (found :components (format nil "{headers: {H: {content: {a/b: {schema: ~A, example: x}}}}}" token)))
+      (is equal '() (found :components (format nil "{headers: {H: {content: {a/b: {schema: ~A, example: no-store}}}}}" token)))
       (is equal '() (found :paths (operation (response (format nil "headers: {H: {schema: ~A}}" tokens)))))
       (is equal '() (found :paths (operation (response (format nil "content: {a/b: {schema: {}, example: {}, encoding: {p: {headers: {H: {schema: ~A}}}}}}" token)))))
       ;; a parameter in the header

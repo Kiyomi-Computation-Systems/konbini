@@ -27,7 +27,7 @@ GET /feeds (\"reader.listFeeds\"), which takes no parameter."
                     :template "/feeds"
                     :operation-id "reader.listFeeds"
                     :kind :normal
-                    :policy :fake-open
+                    :policy :public
                     :contract "reader/listFeeds"
                     :request (list :authentication :none)
                     :handler-factory #'%feeds-stages))))

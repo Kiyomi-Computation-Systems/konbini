@@ -35,7 +35,10 @@ is made with the internal constructor of the operation."
                         (list :operations
                               (list (list :method method :template template
                                           :operation-id "archives.thing" :kind kind
-                                          :policy :session :contract "contracts/thing"
+                                          :policy (if (eq :none (getf request :authentication))
+                                                      :public
+                                                      '(:authentication))
+                                          :contract "contracts/thing"
                                           :handler-factory (lambda () nil)
                                           :request declared)))))))
          (operation (if unauthenticated-key?
@@ -44,7 +47,8 @@ is made with the internal constructor of the operation."
                          (operation-id read) (operation-kind read) (operation-policy read)
                          (operation-contract read) (operation-handler-factory read)
                          (operation-authentication read) (operation-validator read)
-                         (operation-body read) :accepted (operation-query read))
+                         (operation-body read) :accepted (operation-query read)
+                         (operation-principal read))
                         read)))
     (konbini.lib.http::%make-route method (concatenate 'string "/api/v1/archives" template)
                                    :archives operation)))
@@ -991,8 +995,11 @@ protocol's words, but none a stage may give.")
 
 (define-test stages-authentication-is-called-with-the-route-and-the-head
   (let* ((head (stages-head))
-         (result (stages-run :head head)))
-    (destructuring-bind (route given) (stages-args result :authentication)
+         (result (stages-run
+                  :head head
+                  :overrides (list (cons :transport (lambda () (values :pass :transported)))))))
+    (destructuring-bind (route given connection) (stages-args result :authentication)
+      (is eq :transported connection)
       (true (route? route))
       (is string= "archives.thing" (operation-id (route-operation route)))
       (is eq head given))

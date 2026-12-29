@@ -17,14 +17,18 @@ bound: the handlers run on the listener's request threads.")
   "What the handler of /tick calls.")
 
 (defun bd-operation (id method template &key (kind :normal) (authentication :none) body query
-                                          validate handler (capability "bd"))
-  "The data of one operation of BD."
+                                          policy principal validator validate handler (capability "bd"))
+  "The data of one operation of BD. Its policy is POLICY, or the plainest one
+that AUTHENTICATION allows."
   (list :method method :template template
         :operation-id (concatenate 'string capability "." id)
-        :kind kind :policy :bd-policy :contract "bd.contract"
+        :kind kind :policy (or policy (if (eq :none authentication) :public '(:authentication)))
+        :contract "bd.contract"
         :request (append (list :authentication authentication)
                          (and body (list :body body))
-                         (and query (list :query query)))
+                         (and query (list :query query))
+                         (and principal (list :principal principal))
+                         (and validator (list :validator validator)))
         :handler-factory
         (lambda (service context)
           (declare (ignore service context))

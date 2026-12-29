@@ -177,8 +177,13 @@ can cause at will.")
 (defun ct-post-headers (&rest extra)
   (append (list (cons "Content-Type" "application/json")) extra))
 
-(defun ct-authorization ()
-  (cons "Authorization" (st-bearer +fixture-subject-id+)))
+(defun ct-authorization (&key admin?)
+  "The header of an API token of the fixture subject."
+  (cons "Authorization" (st-bearer +fixture-subject-id+ :admin? admin?)))
+
+(defun ct-session (&key admin?)
+  "The header of a session of the fixture subject."
+  (cons "Cookie" (st-cookie +fixture-subject-id+ :admin? admin?)))
 
 (defun ct-call-with-served-application (profile make-configuration function
                                         &key release on-event)

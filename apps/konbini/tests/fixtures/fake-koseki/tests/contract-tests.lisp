@@ -18,4 +18,6 @@
   (is equal '("200" "400" "403" "406" "413" "422" "500" "503")
       (sort (documented-statuses "accounts.getStatus") #'string<))
   (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "500" "503")
-      (sort (documented-statuses "accounts.getSession") #'string<)))
+      (sort (documented-statuses "accounts.getSession") #'string<))
+  (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "500" "503")
+      (sort (documented-statuses "accounts.getAudit") #'string<)))

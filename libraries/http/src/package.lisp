@@ -17,6 +17,8 @@ The manifest's data form is provisional until Phase 4 (decision 8 of the
 Phase 2 plan): a provider writes plain data and needs no symbol of this
 package to do it.")
   (:use #:common-lisp)
+  (:import-from #:konbini.lib.identity
+                #:allows? #:context-principal-kind #:form-policy #:policy? #:policy-form)
   (:import-from #:konbini.lib.json
                 #:snake-case-name? #:json-value? #:json-object-from-alist
                 #:json-array-from-list #:parse-json #:json-malformed
@@ -50,7 +52,8 @@ package to do it.")
    #:operation-id #:operation-kind #:operation-policy #:operation-contract
    #:operation-handler-factory
    #:operation-authentication #:operation-validator #:operation-body
-   #:operation-idempotency-key #:operation-query
+   #:operation-idempotency-key #:operation-query #:operation-principal
+   #:operation-allows?
    ;; table
    #:route-table #:route-table? #:compose-route-table #:route-table-routes
    #:route #:route? #:route-method #:route-path-template #:route-capability

@@ -25,7 +25,7 @@ paths:
       operationId: "accounts.getSession"
       summary: "Read the session of the signed-in subject"
       tags: ["accounts"]
-      security: [{sessionCookie: []}, {bearerToken: []}]
+      security: [{sessionCookie: []}]
       responses:
         "200":
           description: "The session."
@@ -35,6 +35,21 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/accounts.Session"}
               example: {authenticated: true}
+  /audit:
+    get:
+      operationId: "accounts.getAudit"
+      summary: "Count the entries of the audit, for an administrator"
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "200":
+          description: "The number of entries."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Audit"}
+              example: {entry_count: 0}
 components:
   schemas:
     accounts.Status:
@@ -42,6 +57,11 @@ components:
       properties:
         account_count: {type: "integer", minimum: 0}
       required: ["account_count"]
+    accounts.Audit:
+      type: "object"
+      properties:
+        entry_count: {type: "integer", minimum: 0}
+      required: ["entry_count"]
     accounts.Session:
       type: "object"
       properties:

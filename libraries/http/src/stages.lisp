@@ -229,14 +229,18 @@ the stage protocol: (values :pass VALUE) to let the request go on, or
                 request ends, however it ends; this function is told
                 nothing more.
   TRANSPORT     the first half of stage B (ADR 0014). Called with no
-                argument. Its VALUE is not used.
-  AUTHENTICATE  stage 1. Called with the ROUTE and the REQUEST-HEAD. It
-                makes the decisions that need only the principal and the
+                argument. Its VALUE is what it learned of the connection that
+                stage 1 needs, such as the client address: any value, NIL
+                included, which the library hands to AUTHENTICATE and looks
+                at nowhere.
+  AUTHENTICATE  stage 1. Called with the ROUTE, the REQUEST-HEAD and the VALUE
+                of TRANSPORT. It makes the decisions that need only the principal and the
                 request's head, in its own order. A rule that needs members
                 of the body (ADR 0018, ADR 0014) is not served yet: it comes
                 with Koseki in Phase 3. Its VALUE is the request context,
                 which the later stages and the handler are given; it is not
-                NIL.
+                NIL. Holding the context to the operation is part of it: the
+                library offers OPERATION-ALLOWS? and does not call it.
   RATE-LIMIT    stage 3. Called with the request context. Its VALUE is not
                 used.
 
@@ -584,8 +588,8 @@ The stages, each skipped when the operation does not have it:
                      So \"application/json;q=0, */*\" is not acceptable and
                      \"*/*;q=0, application/json\" is. An operation of kind
                      :NON-JSON is not judged here.
-  :authentication  AUTHENTICATE, for an operation that declares
-                   authentication :REQUIRED.
+  :authentication  AUTHENTICATE, given what TRANSPORT passed, for an
+                   operation that declares authentication :REQUIRED.
   :fence-entry     FENCE-ENTRY, when the operation has one and is
                    authenticated.
   :rate-limit      RATE-LIMIT, for an authenticated operation.
@@ -649,61 +653,63 @@ the handler signals is not handled here."
              (return-from run
                (values :refused (%make-refusal code issues nil allow stage)))))
       (run-stage :admission (application-stages-%admit application-stages))
-      (run-stage :transport (application-stages-%transport application-stages))
-      (ecase answer
-        (:found nil)
-        (:not-found (refuse :routing (route-answer-problem-code answer)))
-        (:method-not-allowed
-         (refuse :routing (route-answer-problem-code answer) :allow (copy-list allow))))
-      (let* ((operation (route-operation route))
-             (body (operation-body operation))
-             (body? (not (eq :none body)))
-             (authenticated? (eq :required (operation-authentication operation))))
-        ;; framing: from the head alone
-        (let ((length (%head-%content-length head)))
-          (when (and length (> length max-body-bytes))
-            (refuse :framing "payload_too_large")))
-        (when (and body? (not (%media-type? (%head-%content-type head) body)))
-          (refuse :framing "unsupported_media_type"))
-        (when (and (member (operation-kind operation) '(:normal :administration))
-                   (not (%accept-admits? (%head-%accept head))))
-          (refuse :framing "not_acceptable"))
-        (let ((context (and authenticated?
-                            (let ((context (run-stage :authentication
-                                                      (application-stages-%authenticate application-stages)
-                                                      route head)))
-                              (or context
-                                  (error 'stage-protocol-violated :stage :authentication))))))
-          (when (and authenticated? (operation-stages-%fence-entry operation-stages))
-            (run-stage :fence-entry (operation-stages-%fence-entry operation-stages)
-                       context request))
-          (when authenticated?
-            (run-stage :rate-limit (application-stages-%rate-limit application-stages) context))
-          (when (and (eq :required (operation-validator operation))
-                     (%blank? (%head-%if-match head)))
-            (refuse :validator "precondition_required"))
-          (let* ((parsed (and body?
-                              (multiple-value-bind (octets status)
-                                  (read-body-within read-chunk max-body-bytes)
-                                (when (eq status :too-large)
-                                  (refuse :body "payload_too_large"))
-                                (multiple-value-bind (value parsed?)
-                                    (handler-case (values (parse-json octets) t)
-                                      (json-malformed () (values nil nil)))
-                                  (unless parsed?
-                                    (refuse :body "malformed_request"))
-                                  value))))
-                 (issues (append (%query-issues request operation)
-                                 (%patch-issues body parsed)))
-                 (input (cond (issues (refuse :body "validation_error" :issues issues))
-                              ((operation-stages-%validate operation-stages)
-                               (run-stage :body (operation-stages-%validate operation-stages)
-                                          context request parsed))
-                              (t parsed))))
-            (when (and (eq :accepted (operation-idempotency-key operation))
-                       (operation-stages-%idempotency-gate operation-stages))
-              (run-stage :idempotency (operation-stages-%idempotency-gate operation-stages)
-                         context request input))
-            (values :handled
-                    (funcall (operation-stages-%handler operation-stages)
-                             context request input))))))))
+      (let ((connection (run-stage :transport
+                                   (application-stages-%transport application-stages))))
+        (ecase answer
+          (:found nil)
+          (:not-found (refuse :routing (route-answer-problem-code answer)))
+          (:method-not-allowed
+           (refuse :routing (route-answer-problem-code answer) :allow (copy-list allow))))
+        (let* ((operation (route-operation route))
+               (body (operation-body operation))
+               (body? (not (eq :none body)))
+               (authenticated? (eq :required (operation-authentication operation))))
+          ;; framing: from the head alone
+          (let ((length (%head-%content-length head)))
+            (when (and length (> length max-body-bytes))
+              (refuse :framing "payload_too_large")))
+          (when (and body? (not (%media-type? (%head-%content-type head) body)))
+            (refuse :framing "unsupported_media_type"))
+          (when (and (member (operation-kind operation) '(:normal :administration))
+                     (not (%accept-admits? (%head-%accept head))))
+            (refuse :framing "not_acceptable"))
+          (let ((context (and authenticated?
+                              (let ((context (run-stage :authentication
+                                                        (application-stages-%authenticate
+                                                         application-stages)
+                                                        route head connection)))
+                                (or context
+                                    (error 'stage-protocol-violated :stage :authentication))))))
+            (when (and authenticated? (operation-stages-%fence-entry operation-stages))
+              (run-stage :fence-entry (operation-stages-%fence-entry operation-stages)
+                         context request))
+            (when authenticated?
+              (run-stage :rate-limit (application-stages-%rate-limit application-stages) context))
+            (when (and (eq :required (operation-validator operation))
+                       (%blank? (%head-%if-match head)))
+              (refuse :validator "precondition_required"))
+            (let* ((parsed (and body?
+                                (multiple-value-bind (octets status)
+                                    (read-body-within read-chunk max-body-bytes)
+                                  (when (eq status :too-large)
+                                    (refuse :body "payload_too_large"))
+                                  (multiple-value-bind (value parsed?)
+                                      (handler-case (values (parse-json octets) t)
+                                        (json-malformed () (values nil nil)))
+                                    (unless parsed?
+                                      (refuse :body "malformed_request"))
+                                    value))))
+                   (issues (append (%query-issues request operation)
+                                   (%patch-issues body parsed)))
+                   (input (cond (issues (refuse :body "validation_error" :issues issues))
+                                ((operation-stages-%validate operation-stages)
+                                 (run-stage :body (operation-stages-%validate operation-stages)
+                                            context request parsed))
+                                (t parsed))))
+              (when (and (eq :accepted (operation-idempotency-key operation))
+                         (operation-stages-%idempotency-gate operation-stages))
+                (run-stage :idempotency (operation-stages-%idempotency-gate operation-stages)
+                           context request input))
+              (values :handled
+                      (funcall (operation-stages-%handler operation-stages)
+                               context request input)))))))))

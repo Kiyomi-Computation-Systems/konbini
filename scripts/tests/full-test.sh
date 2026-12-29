@@ -119,6 +119,7 @@ check "ready within 30 seconds" wait_code /health/ready 200 30
 status_of /api/v1/archives/items 200
 status_of /api/v1/accounts/status 200
 status_of /api/v1/accounts/session 401
+status_of /api/v1/accounts/audit 401
 status_of /api/v1/reader/feeds 200
 status_of '/api/v1/weather/current?latitude=35.6&longitude=139.7' 200
 # The mounts are the capabilities' names, never a provider's identifier.
@@ -133,7 +134,8 @@ check "the served document is the one make openapi PROFILE=full writes" \
 check "the served document's strong ETag is its digest" [ \
   "$(sed -n 's/^[Ee][Tt][Aa][Gg]: //p' "$dir/reply")" = \
   "\"sha256:$(sha256sum <"$dir/served.json" | cut -d' ' -f1)\"" ]
-for path in /api/v1/accounts/status /api/v1/accounts/session /api/v1/archives/items \
+for path in /api/v1/accounts/status /api/v1/accounts/session /api/v1/accounts/audit \
+  /api/v1/archives/items \
   '/api/v1/archives/items/{item_id}' /api/v1/reader/feeds /api/v1/weather/current; do
   check "the document has $path" document_has "$path"
 done

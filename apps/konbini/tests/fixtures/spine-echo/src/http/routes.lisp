@@ -88,7 +88,7 @@ to the application."
         :template template
         :operation-id (concatenate 'string "spine-echo." id)
         :kind :non-json
-        :policy :spine-open
+        :policy :public
         :contract (concatenate 'string "spine-echo/" id)
         :request (list :authentication :none)
         :handler-factory (lambda (echo context)
@@ -114,7 +114,7 @@ and declares AUTHENTICATION, as %OPERATION describes the rest."
         :template template
         :operation-id (concatenate 'string "spine-echo." id)
         :kind :non-json
-        :policy :spine-open
+        :policy (if (eq :none authentication) :public '(:authentication))
         :contract (concatenate 'string "spine-echo/" id)
         :request (list :authentication authentication :body :json)
         :handler-factory (lambda (echo context)
@@ -124,8 +124,9 @@ and declares AUTHENTICATION, as %OPERATION describes the rest."
 (defun spine-echo-manifest ()
   "The route manifest of the echo fixture, as plain data for the application to
 read (a fresh list on each call): seven unauthenticated GET operations and two
-POST operations with a JSON body, all of the non-JSON kind, with the opaque
-policy :SPINE-OPEN and a contract reference each.
+POST operations with a JSON body, all of the non-JSON kind, with a
+contract reference each and the policy :PUBLIC, or (:AUTHENTICATION) for the one
+that needs a credential.
 
 - /ping (\"spine-echo.ping\"): 200, text/plain, \"pong\", at once.
 - /hold (\"spine-echo.hold\"): the request is held in the echo (see %HOLD).
