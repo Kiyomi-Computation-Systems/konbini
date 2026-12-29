@@ -124,6 +124,20 @@ wrote nothing, so they carry nothing. A -wal with content stays."
     (%remove-file-quietly! (concatenate 'string destination-path "-shm")))
   (values))
 
+(defun sync-path! (path)
+  "fsync(2) of the file or directory at PATH, an absolute native namestring
+(anything else is a TYPE-ERROR). True when it was synced, NIL when it could
+not be opened or synced. A directory is synced to make a new name in it
+durable."
+  (check-type path (and string (satisfies %absolute-path-string?)))
+  (multiple-value-bind (descriptor) (sb-unix:unix-open path sb-unix:o_rdonly 0)
+    (and descriptor
+         (unwind-protect
+              (zerop (sb-alien:alien-funcall
+                      (sb-alien:extern-alien "fsync" (function sb-alien:int sb-alien:int))
+                      descriptor))
+           (%close-descriptor descriptor)))))
+
 (defun %copy-and-verify (source destination-path registry require-sound?)
   "Copy and verify the copy: its report, or NIL and the cause, the type name
 of the DATABASE-ERROR or :VERIFICATION. Without REQUIRE-SOUND? a copy that
@@ -144,10 +158,19 @@ verified."
     (database-error (condition)
       (values nil (type-of condition)))))
 
+(defun %sync-backup! (destination-path)
+  "Sync the copy at DESTINATION-PATH and then the directory that names it.
+BACKUP-FAILED with the cause :STORAGE when either cannot be synced."
+  (unless (and (sync-path! destination-path)
+               (sync-path! (%directory-of destination-path)))
+    (error 'backup-failed :path destination-path :cause :storage)))
+
 (defun backup-database! (source-path destination-path registry &key (require-sound? t))
   "Copy the database at SOURCE-PATH to a new file at DESTINATION-PATH with
 SQLite's online backup API, then verify the copy, and return the copy's
-VERIFICATION-REPORT. It takes no database lock and may run beside a
+VERIFICATION-REPORT. The copy and its directory are synced to disk before
+this returns, so a caller may then change what the copy protects. It takes
+no database lock and may run beside a
 process that is writing the source: work committed in the WAL is in the
 copy.
 
@@ -167,7 +190,8 @@ source file or directory that cannot be written is DATABASE-UNAVAILABLE
 the copy fails, or the copy's report is not VERIFICATION-SOUND? against
 REGISTRY (a history with pending migrations is sound: `migrate` backs up
 before it applies them), remove the destination file and its -wal, -shm and -journal
-companions, all of which this call made and nothing else, and signal BACKUP-FAILED with the cause. The lock file of
+companions, all of which this call made and nothing else, and signal BACKUP-FAILED with the cause;
+a copy that cannot be synced is removed the same way, with the cause :STORAGE. The lock file of
 the source is not copied.
 
 With REQUIRE-SOUND? false a copy that was made whole is kept whatever its
@@ -191,8 +215,9 @@ the backup command, not here."
                                     (%copy-and-verify source destination-path registry
                                                       require-sound?))
                (close-connection! source))
-           (cond (report (setf done? t)
-                         (%remove-empty-companions! destination-path)
+           (cond (report (%remove-empty-companions! destination-path)
+                         (%sync-backup! destination-path)
+                         (setf done? t)
                          (if (eq report :unreadable) nil report))
                  (t (error 'backup-failed :path destination-path :cause cause))))
       (when (and created? (not done?))

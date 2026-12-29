@@ -8,7 +8,8 @@
 # which aims the conformance lint, and only it, at a scratch tree; the other
 # lints read the repository. The conforming tree must exit 0, so that a crash
 # cannot pass for a finding; the same tree with one assigned run that its
-# /tests system does not create must exit 1 and print the finding. The unit
+# /tests system does not create must exit 1 and print the finding, and must
+# exit 0 once the list of pending runs names that run. The unit
 # tests in konbini.lib.test-support cover what each rule judges.
 set -u
 
@@ -59,6 +60,7 @@ LISP
 LISP
   printf 'service\tgroup\tadapter\nakaibu\trequest-stage-order\tservice\n' \
     >"$1/.plans/verification/conformance-groups.tsv"
+  printf 'service\tgroup\tadapter\tpackage\n' >"$1/.plans/verification/conformance-pending.tsv"
 }
 
 # lint TREE: run the lint command with the conformance lint aimed at TREE.
@@ -97,6 +99,19 @@ if grep -aq '^services/akaibu: conformance-run/missing: .*idempotency-gate/servi
 else
   fail=1
   echo "FAIL the lint did not print the missing run's finding:" >&2
+  grep -av '^;' "$tmp/out" >&2
+fi
+
+printf 'akaibu\tidempotency-gate\tsecond\n' >>"$tmp/dirty/.plans/verification/conformance-groups.tsv"
+printf 'akaibu\tidempotency-gate\tservice\tWP27\nakaibu\tidempotency-gate\tsecond\tWP27\n' \
+  >>"$tmp/dirty/.plans/verification/conformance-pending.tsv"
+lint "$tmp/dirty"
+check $? 0 "make lint passes the same service once its missing runs are listed pending"
+if grep -aq '^conformance lint: no finding in 1 service, 2 runs pending$' "$tmp/out"; then
+  echo "ok   the lint says how many runs are pending"
+else
+  fail=1
+  echo "FAIL the lint did not say two runs are pending:" >&2
   grep -av '^;' "$tmp/out" >&2
 fi
 

@@ -9,8 +9,11 @@
 ;;;   0018's assignment and the verification plan, under the repository;
 ;;; - the conformance lint (ADR 0002, "Conformance checks"), on the services
 ;;;   under services/ of the repository: each must run the groups the
-;;;   assignment gives it. It starts a fresh process for each service. With
-;;;   no service it says so and passes, as it does until Phase 3.
+;;;   assignment gives it, except the runs that
+;;;   .plans/verification/conformance-pending.tsv lists as pending. That list
+;;;   is judged too, and its absence is a finding. It starts a fresh process
+;;;   for each service. With no service and nothing pending it says so and
+;;;   passes, as it does until Phase 3.
 ;;;
 ;;; One argument after --end-toplevel-options, a directory, points the model
 ;;; lint at the files under that directory instead, at the same paths:

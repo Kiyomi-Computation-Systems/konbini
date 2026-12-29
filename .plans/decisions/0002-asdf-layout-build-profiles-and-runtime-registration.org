@@ -59,6 +59,11 @@ test-artifact profile of two fixture services that is never released; and
 the first source-independent smoke executable is that profile's, with the
 =full= smoke executable following in Phase 2.
 
+Amended on 2026-12-29, for the Phase 3 plan (decision 3; MD-LIF-83 and
+MD-LIF-89): a service that is being built may have assigned runs it does not
+create yet, when the checked-in list of pending runs names each of them
+("Conformance checks").
+
 This record governs the system-naming rules, source-registry seal, profile model,
 and runtime enablement rules below. It refines the provisional layout in
 =.plans/konbini-rearchitecture-approach.org= and implements the dependency
@@ -1033,6 +1038,14 @@ following:
   it: each assigned group once for each adapter the table names, and no
   other group or adapter. A service that creates fewer or more fails
   =make lint=.
+- The one exception is a service that is being built. An assigned run that
+  the service does not create yet is not counted as missing while the
+  checked-in list of pending runs
+  (=.plans/verification/conformance-pending.tsv=) names its service, group
+  and adapter and the work package that removes the entry. The list excuses
+  nothing else: an entry whose run exists, an entry the assignment does not
+  name, and an entry for a service with no system each fail =make lint=.
+  The list is empty at the exit of every phase.
 - The checked-in assignment that lint reads has the same rows as ADR 0018's
   table.
 - A negative rehearsal proves the lint fails: a fixture service that leaves

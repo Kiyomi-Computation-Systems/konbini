@@ -37,6 +37,7 @@ plant() {
      "$1/.plans/decisions/0007-service-lifecycle-worker-supervision-and-health.org" L
   cp "$fixtures/tree-coverage.tsv" "$1/.plans/verification/state-machine-coverage.tsv"
   cp "$fixtures/tree-groups.tsv" "$1/.plans/verification/conformance-groups.tsv"
+  printf 'service\tgroup\tadapter\tpackage\n' >"$1/.plans/verification/conformance-pending.tsv"
   cp "$fixtures/plan.org" "$1/.plans/state-machine-verification.org"
 }
 

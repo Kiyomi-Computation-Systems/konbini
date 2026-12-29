@@ -158,7 +158,8 @@ it, a symbol."))
 (define-condition backup-failed (database-error)
   ((cause :initarg :cause :reader backup-failed-cause
           :documentation "The type name of the DATABASE-ERROR that stopped
-the copy, or :VERIFICATION when the copy did not verify."))
+the copy, :VERIFICATION when the copy did not verify, or :STORAGE when it
+could not be synced."))
   (:report (lambda (condition stream)
              (format stream "The backup to ~A failed and was removed (~(~A~))."
                      (database-error-path condition)
@@ -168,7 +169,7 @@ the copy, or :VERIFICATION when the copy did not verify."))
 (define-condition restore-failed (database-error)
   ((cause :initarg :cause :reader restore-failed-cause
           :documentation "The type name of the DATABASE-ERROR that stopped
-the copy of the source, :VERIFICATION when the copy did not verify, :SOURCE
+the copy of the source or the checkpoint of the database, :VERIFICATION when the copy did not verify, :SOURCE
 when the source is a file of the database itself, or :STORAGE when a file
 could not be synced, removed or renamed."))
   (:report (lambda (condition stream)

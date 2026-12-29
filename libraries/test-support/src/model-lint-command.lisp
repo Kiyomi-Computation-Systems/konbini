@@ -25,6 +25,12 @@ cons of its model and its path from the repository root.")
   :documentation "The path of the checked-in copy of ADR 0018's table \"Which
 service runs which group\" from the repository root.")
 
+(alexandria:define-constant +conformance-pending-path+
+    ".plans/verification/conformance-pending.tsv"
+  :test #'string=
+  :documentation "The path from the repository root of the list of the assigned
+conformance runs that a service being built does not create yet.")
+
 (alexandria:define-constant +verification-plan-path+
     ".plans/state-machine-verification.org"
   :test #'string=
@@ -79,6 +85,77 @@ Whether a group is one that a shared rule maps to is not judged here: ADR
                                           (length (rest line)))))))
                         (rest lines))))
           (values (remove-if-not #'conformance-assignment? checked)
+                  (remove-if-not #'lint-finding? checked))))))
+
+(defstruct (conformance-pending (:copier nil) (:predicate conformance-pending?))
+  "A line of the list of pending runs, on LINE: SERVICE does not yet run GROUP
+for ADAPTER, and WORK-PACKAGE, the plan's name such as \"WP27\", will add the run
+and remove the line."
+  (line 1 :read-only t :type (integer 1))
+  (service "" :read-only t :type string)
+  (group "" :read-only t :type string)
+  (adapter "" :read-only t :type string)
+  (work-package "" :read-only t :type string))
+
+(defun %work-package-name? (text)
+  "True when TEXT names a work package: \"WP\", one or more digits, then at most
+one lowercase letter, such as \"WP19\" or \"WP19a\"."
+  (flet ((digit? (character) (char<= #\0 character #\9)))
+    (and (uiop:string-prefix-p "WP" text)
+         (let* ((rest (subseq text 2))
+                (end (or (position-if-not #'digit? rest) (length rest))))
+           (and (plusp end)
+                (or (= end (length rest))
+                    (and (= (1+ end) (length rest))
+                         (char<= #\a (char rest end) #\z))))))))
+
+(defun read-conformance-pending (name text)
+  "The CONFORMANCE-PENDINGs of NAME, the list of pending runs, whose text is
+TEXT, and the findings on its form, as two values. The list is tab-separated:
+a header line service, group, adapter, package, then one line for each pending
+run. A line with a finding gives no entry.
+
+- conformance-pending/header: the first line is not the header;
+- conformance-pending/shape: a line does not have four fields, or has an empty
+  one, or its package is not \"WP\", digits and at most one lowercase letter;
+- conformance-pending/duplicate: a line names the service, group and adapter of
+  an earlier one, whatever its package.
+
+Whether an entry names an assigned run of a service is
+CONFORMANCE-LINT-FINDINGS' to judge."
+  (check-type name string)
+  (check-type text string)
+  (let ((lines (%tab-separated-lines text))
+        (seen (make-hash-table :test 'equal)))
+    (if (not (equal '("service" "group" "adapter" "package") (rest (first lines))))
+        (values '()
+                (list (%manifest-finding name "conformance-pending/header" (car (first lines)) nil
+                                         (concatenate 'string "the header is not service, group, "
+                                                      "adapter and package, separated by tabs"))))
+        (let ((checked
+                (mapcar (lambda (line)
+                          (flet ((finding (rule control &rest arguments)
+                                   (apply #'%manifest-finding name rule (car line) nil control arguments)))
+                            (ematch line
+                              ((list number service group adapter work-package)
+                               (let ((key (list service group adapter)))
+                                 (cond ((some (lambda (field) (string= "" field)) (rest line))
+                                        (finding "conformance-pending/shape" "a field is empty"))
+                                       ((not (%work-package-name? work-package))
+                                        (finding "conformance-pending/shape"
+                                                 "\"~A\" is not a work package such as WP19a"
+                                                 work-package))
+                                       ((gethash key seen)
+                                        (finding "conformance-pending/duplicate"
+                                                 "line ~D already lists this run" (gethash key seen)))
+                                       (t (setf (gethash key seen) number)
+                                          (make-conformance-pending
+                                           :line number :service service :group group
+                                           :adapter adapter :work-package work-package)))))
+                              (_ (finding "conformance-pending/shape" "the line has ~D field~:P, not 4"
+                                          (length (rest line)))))))
+                        (rest lines))))
+          (values (remove-if-not #'conformance-pending? checked)
                   (remove-if-not #'lint-finding? checked))))))
 
 (defun %model-lint-paths ()

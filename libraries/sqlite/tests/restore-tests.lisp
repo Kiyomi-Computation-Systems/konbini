@@ -280,3 +280,169 @@ BACKUP an items database of BACKUP-ROWS rows in DIRECTORY/backups/."
                                     (prog1 (query-value waiter "SELECT count(*) FROM items")
                                       (close-connection! waiter))))
                            "the use of the connection afterwards")))))))
+
+;;; The old log is checkpointed before it is removed (FL-APP-05)
+
+(defun rs-crashed-database (directory)
+  "An items database in DIRECTORY/live/ as a killed writer left it: three
+rows in the main file and two more, last-0 and last-1, in its -wal alone,
+with no connection open on it."
+  (let* ((source (filled-items-database (sub-directory directory "writer") :rows 3))
+         (path (database-path-in (sub-directory directory "live") "app.db")))
+    (with-connection (holder source :worker)
+      (insert-rows! holder 2 "last")
+      (copy-main-file! source path)
+      (copy-main-file! (concatenate 'string source "-wal")
+                       (concatenate 'string path "-wal")))
+    path))
+
+(defun rs-rows-of-the-main-file (path directory)
+  "The labels the file PATH holds by itself, read from a copy without its
+companions in DIRECTORY/probe/."
+  (let ((copy (database-path-in (sub-directory directory "probe") "app.db")))
+    (copy-main-file! path copy)
+    (item-labels copy)))
+
+(defun rs-companions (path)
+  "The suffixes of the -wal, -shm and -journal there are beside PATH."
+  (remove-if-not (lambda (suffix) (inode-of (concatenate 'string path suffix)))
+                 '("-wal" "-shm" "-journal")))
+
+(defmacro rs-with-rename ((function) &body body)
+  "BODY with FUNCTION, of the real rename and its two names, called in place
+of the rename of the temporary file over the database."
+  `(with-encapsulation ('sb-unix:unix-rename 'rs-rename ,function)
+     ,@body))
+
+(define-test a-failure-between-the-removal-of-the-old-log-and-the-rename-loses-no-commit
+  (with-temporary-directory (directory)
+    (let* ((database (rs-crashed-database directory))
+           (backup (filled-items-database (sub-directory directory "backups") :rows 1
+                                                                              :name "taken.db"))
+           (companions-at-rename :no-rename)
+           (condition nil))
+      (is = 3 (length (rs-rows-of-the-main-file database directory))
+          "the last commits are in the log alone")
+      (rs-with-rename ((lambda (real from to)
+                         (declare (ignore real from))
+                         (setf companions-at-rename (rs-companions to))
+                         (values nil 5)))
+        (setf condition (condition-of
+                         (lambda ()
+                           (replace-database! (acquire-database-lock! database) backup
+                                              (items-registry))))))
+      (is eq :storage (restore-failed-cause condition))
+      (is equal '() companions-at-rename "the old log is gone before the rename")
+      (let ((labels (item-labels database)))
+        (is = 5 (length labels))
+        (true (member "last-1" labels :test #'equal))))))
+
+(define-test the-companions-are-removed-before-the-rename-and-not-after-it
+  (with-restore-fixture (database backup directory) ()
+    (let ((seen :no-rename))
+      (dolist (suffix '("-wal" "-shm" "-journal"))
+        (write-octets! (concatenate 'string database suffix) (string-octets "stale")))
+      (rs-with-rename ((lambda (real from to)
+                         (setf seen (rs-companions to))
+                         (funcall real from to)))
+        (replace-database! (acquire-database-lock! database) backup (items-registry)))
+      (is equal '() seen))))
+
+(define-test the-report-is-of-the-database-as-it-stands-after-the-rename
+  (with-restore-fixture (database backup directory) ()
+    (let ((report nil))
+      (rs-with-rename ((lambda (real from to)
+                         (multiple-value-prog1 (funcall real from to)
+                           (raw-run! to "UPDATE schema_migrations SET checksum = 'abc'"))))
+        (setf report (replace-database! (acquire-database-lock! database) backup
+                                        (items-registry))))
+      (false (verification-sound? report))
+      (is eq :checksum (verification-report-history report)))))
+
+(define-test a-log-that-cannot-be-checkpointed-whole-stops-the-replacement
+  ;; A reader holds an older snapshot than the log's last commit. The wait
+  ;; is the busy timeout.
+  (with-restore-fixture (database backup directory) ()
+    (with-connection (writer database :worker)
+      (with-connection (reader database :worker)
+        (let ((condition nil))
+          (with-read-transaction (reader)
+            (query-value reader "SELECT count(*) FROM items")
+            (insert-rows! writer 2 "last")
+            (setf condition (condition-of
+                             (lambda ()
+                               (replace-database! (acquire-database-lock! database) backup
+                                                  (items-registry))))))
+          (true (typep condition 'restore-failed))
+          (is eq 'database-busy (and condition (restore-failed-cause condition)))
+          (true (plusp (length (read-octets (concatenate 'string database "-wal")))))
+          (is = 9 (query-value writer "SELECT count(*) FROM items")))))
+    (is = 9 (length (item-labels database)))
+    (is equal '() (remove-if-not (lambda (name) (search "restore" name))
+                                 (directory-names (concatenate 'string directory "live/"))))))
+
+(define-test a-database-that-is-no-database-has-no-log-to-keep-and-is-replaced
+  (with-restore-fixture (database backup directory) ()
+    (write-octets! database (string-octets "this is not a database, not at all, no"))
+    (true (verification-ok? (replace-database! (acquire-database-lock! database) backup
+                                               (items-registry))))
+    (is = 3 (length (item-labels database)))))
+
+(defmacro rs-with-checkpoint-failing ((code) &body body)
+  "BODY with the checkpoint's query failing as a statement does, with the
+result CODE. Every other query of the library runs."
+  `(with-encapsulation ('konbini.lib.sqlite::%query-internal 'rs-checkpoint
+                        (lambda (real connection sql)
+                          (if (search "wal_checkpoint" sql)
+                              (error 'database-statement-failed
+                                     :path (connection-path connection) :code ,code)
+                              (funcall real connection sql))))
+     ,@body))
+
+(define-test a-checkpoint-that-fails-for-want-of-storage-leaves-the-database-and-its-log
+  (dolist (code '(:full :ioerr))
+    (with-temporary-directory (directory)
+      (let* ((database (rs-crashed-database directory))
+             (log-file (concatenate 'string database "-wal"))
+             (backup (filled-items-database (sub-directory directory "backups") :rows 1
+                                                                                :name "taken.db"))
+             (main (read-octets database))
+             (log-octets (read-octets log-file))
+             (condition nil))
+        (rs-with-checkpoint-failing (code)
+          (setf condition (condition-of
+                           (lambda ()
+                             (replace-database! (acquire-database-lock! database) backup
+                                                (items-registry))))))
+        (true (typep condition 'restore-failed) "~A" code)
+        (is eq 'database-statement-failed
+            (and (typep condition 'restore-failed) (restore-failed-cause condition))
+            "~A" code)
+        (true (equalp main (read-octets database)) "~A: the database is untouched" code)
+        (true (equalp log-octets (read-octets log-file)) "~A: the log is untouched" code)
+        (is = 5 (length (item-labels database)) "~A" code)))))
+
+(define-test a-database-whose-checkpoint-finds-it-corrupt-is-replaced
+  (with-restore-fixture (database backup directory) ()
+    (rs-with-checkpoint-failing (:corrupt)
+      (true (verification-ok? (replace-database! (acquire-database-lock! database) backup
+                                                 (items-registry)))))
+    (is = 3 (length (item-labels database)))))
+
+(define-test a-database-that-is-not-in-wal-mode-is-replaced
+  (with-restore-fixture (database backup directory) ()
+    (raw-run! database "PRAGMA journal_mode=DELETE")
+    (is equal '(("delete")) (raw-rows database "PRAGMA journal_mode"))
+    (true (verification-ok? (replace-database! (acquire-database-lock! database) backup
+                                               (items-registry))))
+    (is = 3 (length (item-labels database)))))
+
+(define-test a-replacement-syncs-the-temporary-file-and-then-the-directory
+  (with-restore-fixture (database backup directory) ()
+    (let ((live (concatenate 'string directory "live")))
+      (is equal (list (concatenate 'string database ".restore-tmp") live)
+          (bk-call-with-syncs
+           (constantly :real)
+           (lambda ()
+             (replace-database! (acquire-database-lock! database) backup
+                                (items-registry))))))))

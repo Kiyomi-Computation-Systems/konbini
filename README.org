@@ -83,6 +83,11 @@ went through, 1 when it did not, and 2 for a command line it cannot read.
   the present database is kept even when that database does not verify (it
   is damaged, or a newer build wrote it); the result says so in
   =previous_backup_verified=.
+- =restore= fails with =restore_failed=, detail =database_busy=, while any
+  other connection reads or writes the database, even a =backup= or
+  =verify-db= beside it. The database is unchanged. The copy at =--backup=
+  stays, so to retry, name another =--backup= path or first move the copy and
+  its manifest.
 - =restore= never migrates. Its result says =migrate_needed= when the build
   knows migrations the restored database lacks. Run =migrate= then, unless
   you are rolling back to an older build.
@@ -91,8 +96,11 @@ went through, 1 when it did not, and 2 for a command line it cannot read.
 - SIGTERM or SIGINT stops a command. A backup that was not finished is
   removed, and the exit status is 143 or 130. A signal waits for the SQLite
   call in progress, which for a large database can take seconds. Once
-  =restore= has begun to replace the database it finishes and reports before
-  it exits; the status is still 143 or 130.
+  =restore= has begun to replace the database, a signal waits for it, and a
+  replacement that goes through is reported before the exit. One that fails
+  while the signal waits, after the 5 s wait for a busy database for one,
+  logs only =command_interrupted=: run =verify-db= to see the database. The
+  status is 143 or 130 in both cases.
 
 SBCL's runtime takes five options anywhere on the command line:
 =--dynamic-space-size=, =--control-stack-size=, =--tls-limit=,

@@ -352,6 +352,146 @@
     (true (search "request-stage-order" text))
     (true (search "service" text))))
 
+;;; The list of pending runs (Phase 3 plan, WP2 and decision 3)
+
+(defun lint-pending-line (service group adapter &optional (work-package "WP27"))
+  "A line of the list of pending runs."
+  (format nil "~A~C~A~C~A~C~A" service #\Tab group #\Tab adapter #\Tab work-package))
+
+(defun lint-pending-text (&rest lines)
+  "The text of a list of pending runs: its header and LINES."
+  (format nil "service~Cgroup~Cadapter~Cpackage~%~{~A~%~}" #\Tab #\Tab #\Tab lines))
+
+(defparameter *lint-pending-path* ".plans/verification/conformance-pending.tsv")
+
+(defun lint-pending-summary (rows services &rest lines)
+  "The summary of the findings on SERVICES, given the assignment ROWS and the
+list of pending runs of LINES."
+  (lint-summary
+   (conformance-lint-findings rows services :pending (apply #'lint-pending-text lines))))
+
+(define-test lint-a-pending-run-that-is-missing-is-no-finding
+  (let ((rows (list (lint-row "akaibu" "request-stage-order" "service"))))
+    (is equal '()
+        (lint-pending-summary rows (list (lint-service "akaibu"))
+                              (lint-pending-line "akaibu" "request-stage-order" "service")))
+    (is equal '(("services/akaibu" "conformance-run/missing" "request-stage-order/service"))
+        (lint-pending-summary rows (list (lint-service "akaibu"))))))
+
+(define-test lint-a-pending-entry-covers-only-its-own-service-group-and-adapter
+  (let ((rows (list (lint-row "akaibu" "a" "x") (lint-row "akaibu" "a" "y")
+                    (lint-row "akaibu" "b" "x") (lint-row "koseki" "a" "x"))))
+    (is equal '(("services/akaibu" "conformance-run/missing" "a/y")
+                ("services/akaibu" "conformance-run/missing" "b/x")
+                ("services/koseki" "conformance-run/missing" "a/x"))
+        (lint-pending-summary rows (list (lint-service "akaibu") (lint-service "koseki"))
+                              (lint-pending-line "akaibu" "a" "x")))))
+
+(define-test lint-a-pending-entry-whose-run-exists-is-stale
+  (is equal (list (list *lint-pending-path* "conformance-pending/stale"
+                        "akaibu/request-stage-order/service"))
+      (lint-pending-summary
+       (list (lint-row "akaibu" "request-stage-order" "service"))
+       (list (lint-service "akaibu" :depended (list (lint-http-suite))
+                                    :runs (list (lint-akaibu-run "request-stage-order"
+                                                                 "service"))))
+       (lint-pending-line "akaibu" "request-stage-order" "service"))))
+
+(define-test lint-a-run-under-one-adapter-does-not-make-anothers-entry-stale
+  (is equal '()
+      (lint-pending-summary
+       (list (lint-row "akaibu" "a" "x") (lint-row "akaibu" "a" "y"))
+       (list (lint-service "akaibu" :depended (list (lint-suite "suite" '("a" "holds")))
+                                    :runs (list (lint-akaibu-run "a" "x"))))
+       (lint-pending-line "akaibu" "a" "y"))))
+
+(define-test lint-the-package-of-a-pending-run-names-a-work-package
+  (flet ((rules (work-package)
+           (mapcar #'second
+                   (lint-pending-summary
+                    (list (lint-row "akaibu" "a" "x")) (list (lint-service "akaibu"))
+                    (lint-pending-line "akaibu" "a" "x" work-package)))))
+    (dolist (good '("WP1" "WP19" "WP19a" "WP27z"))
+      (is equal '() (rules good)))
+    (dolist (bad '(" " "WP" "27" "wp27" "Wp27" "WPa" "WP27A" "WP27ab" "WP 27" "WP27 " " WP27"
+                   "WP2a7"))
+      (is equal '("conformance-run/missing" "conformance-pending/shape") (rules bad)))))
+
+(define-test lint-a-pending-entry-the-assignment-does-not-name-is-unassigned
+  (is equal (list (list *lint-pending-path* "conformance-pending/unassigned" "akaibu/a/other")
+                  (list *lint-pending-path* "conformance-pending/unassigned" "akaibu/other/x")
+                  (list *lint-pending-path* "conformance-pending/unassigned" "tenki/a/x"))
+      (lint-pending-summary
+       (list (lint-row "akaibu" "a" "x") (lint-row "koseki" "a" "x"))
+       (list (lint-service "akaibu") (lint-service "koseki") (lint-service "tenki"))
+       (lint-pending-line "tenki" "a" "x")
+       (lint-pending-line "akaibu" "other" "x")
+       (lint-pending-line "akaibu" "a" "other")
+       (lint-pending-line "akaibu" "a" "x")
+       (lint-pending-line "koseki" "a" "x"))))
+
+(define-test lint-a-pending-entry-for-a-service-that-has-no-system-is-a-finding
+  (is equal (list (list *lint-pending-path* "conformance-pending/no-service" "koseki/a/x"))
+      (lint-pending-summary (list (lint-row "koseki" "a" "x")) '()
+                            (lint-pending-line "koseki" "a" "x"))))
+
+(define-test lint-a-pending-entry-silences-no-other-rule
+  ;; a run the assignment does not give, listed as pending too
+  (is equal (list '("services/akaibu" "conformance-run/unassigned" "request-stage-order/service")
+                  (list *lint-pending-path* "conformance-pending/stale"
+                        "akaibu/request-stage-order/service")
+                  (list *lint-pending-path* "conformance-pending/unassigned"
+                        "akaibu/request-stage-order/service"))
+      (lint-pending-summary
+       '()
+       (list (lint-service "akaibu" :depended (list (lint-http-suite))
+                                    :runs (list (lint-akaibu-run "request-stage-order" "service"))))
+       (lint-pending-line "akaibu" "request-stage-order" "service")))
+  ;; a run of a homemade group under the pending name
+  (is equal '(("services/akaibu" "conformance-run/not-the-suites-group"
+               "request-stage-order/service")
+              ("services/akaibu" "conformance-run/suite-not-run" "konbini.lib.http/conformance"))
+      (lint-pending-summary
+       (list (lint-row "akaibu" "request-stage-order" "service"))
+       (list (lint-service "akaibu" :depended (list (lint-http-suite))
+                                    :runs (list (lint-akaibu-run "request-stage-order" "service"
+                                                                 :cases '("my own case")))))
+       (lint-pending-line "akaibu" "request-stage-order" "service")))
+  ;; a genuine run in another package: still wrong, and no run that makes the entry stale
+  (is equal '(("services/akaibu" "conformance-run/wrong-package" "request-stage-order/service"))
+      (lint-pending-summary
+       (list (lint-row "akaibu" "request-stage-order" "service"))
+       (list (lint-service "akaibu" :depended (list (lint-http-suite))
+                                    :runs (list (lint-akaibu-run "request-stage-order" "service"
+                                                                 :package "ELSEWHERE"))))
+       (lint-pending-line "akaibu" "request-stage-order" "service"))))
+
+(define-test lint-the-form-of-the-list-of-pending-runs
+  (flet ((run (text)
+           (mapcar (lambda (finding)
+                     (list (lint-finding-rule finding) (lint-finding-line finding)))
+                   (conformance-lint-findings
+                    (list (lint-row "akaibu" "a" "x"))
+                    (list (lint-service "akaibu"))
+                    :pending text)))
+         (line (&rest fields)
+           (format nil (concatenate 'string "~{~A~^" (string #\Tab) "~}") fields)))
+    (let ((missing '("conformance-run/missing" nil))
+          (entry (lint-pending-line "akaibu" "a" "x")))
+      (is equal (list missing '("conformance-pending/absent" nil)) (run nil))
+      (is equal (list missing '("conformance-pending/header" 1))
+          (run (format nil "service~Cgroup~Cadapter~%~A~%" #\Tab #\Tab entry)))
+      (is equal (list missing '("conformance-pending/header" nil)) (run ""))
+      (is equal (list missing '("conformance-pending/shape" 2))
+          (run (lint-pending-text (line "akaibu" "a" "x"))))
+      (is equal (list missing '("conformance-pending/shape" 2))
+          (run (lint-pending-text (line "akaibu" "a" "x" "WP27" "more"))))
+      (is equal (list missing '("conformance-pending/shape" 2))
+          (run (lint-pending-text (line "akaibu" "a" "x" ""))))
+      ;; the same run twice, though for another package: the first line counts
+      (is equal '(("conformance-pending/duplicate" 3))
+          (run (lint-pending-text entry (lint-pending-line "akaibu" "a" "x" "WP30")))))))
+
 ;;; The shell, on temporary fixture trees
 ;;;
 ;;; Each tree is written into a temporary directory as boundary-probe-tests.lisp
@@ -477,19 +617,23 @@ with a suite of the group other-group. DIRECTORY holds the definition file."
                     (lint-tests-text service runs))))))
 
 (defun lint-tree (&rest options &key rows (groups-text nil groups-text?) other-library
-                                  broken-suite? extra-files &allow-other-keys)
+                                  broken-suite? extra-files pending &allow-other-keys)
   "The files of a fixture tree: the library, the service akaibu as
 LINT-SERVICE-FILES reads OPTIONS, EXTRA-FILES, and the assignment, made of ROWS,
 the lines after its header, or GROUPS-TEXT, its whole text, or none when that is
-:ABSENT."
+:ABSENT. PENDING is the lines of the list of pending runs after its header, or
+:ABSENT for no such file."
   (append (lint-suite-files "probe-lib" '("request-stage-order" "idempotency-gate")
                             :broken? broken-suite?)
           (and other-library (lint-suite-files "probe-other" '("other-group")))
           (apply #'lint-service-files "akaibu"
                  :other-library other-library
                  (alexandria:remove-from-plist options :rows :groups-text :other-library
-                                                       :broken-suite? :extra-files))
+                                                       :broken-suite? :extra-files
+                                                       :pending))
           extra-files
+          (and (not (eq pending :absent))
+               (list (cons *lint-pending-path* (apply #'lint-pending-text pending))))
           (cond ((not groups-text?)
                  (list (cons ".plans/verification/conformance-groups.tsv"
                              (format nil "service~Cgroup~Cadapter~%~{~A~%~}" #\Tab #\Tab rows))))
@@ -756,6 +900,61 @@ SERVICE it prints, in order, as two values."
     (declare (ignore out))
     (is = 1 status)
     (true (search "conformance-groups.tsv is absent" err))))
+
+(define-test lint-tree-a-missing-run-declared-pending-passes-and-undeclared-fails
+  ;; The starting test of WP2.
+  (multiple-value-bind (status out err)
+      (lint-run-tree (lint-tree :rows *lint-both-rows* :runs (list *lint-rso*)
+                                :pending (list (lint-pending-line "akaibu" "idempotency-gate"
+                                                                  "service"))))
+    (is = 0 status)
+    (is string= "" err)
+    (is string= (format nil "conformance lint: no finding in 1 service, 1 run pending~%") out))
+  (multiple-value-bind (status rules)
+      (lint-tree-rules (lint-tree :rows *lint-both-rows* :runs (list *lint-rso*)))
+    (is = 1 status)
+    (is equal '("conformance-run/missing") rules)))
+
+(define-test lint-tree-the-count-is-of-pending-runs-and-not-of-services
+  (multiple-value-bind (status out err)
+      (lint-run-tree
+       (lint-tree :rows (append *lint-both-rows*
+                                (list (lint-row-line "akaibu" "idempotency-gate" "second")))
+                  :runs (list *lint-rso*)
+                  :pending (list (lint-pending-line "akaibu" "idempotency-gate" "service")
+                                 (lint-pending-line "akaibu" "idempotency-gate" "second"))))
+    (is = 0 status)
+    (is string= "" err)
+    (is string= (format nil "conformance lint: no finding in 1 service, 2 runs pending~%") out)))
+
+(define-test lint-tree-a-run-that-exists-and-is-still-listed-pending-is-rejected
+  (multiple-value-bind (status out err)
+      (lint-run-tree (lint-tree :rows (list (first *lint-both-rows*)) :runs (list *lint-rso*)
+                                :pending (list (lint-pending-line "akaibu" "request-stage-order"
+                                                                  "service"))))
+    (declare (ignore out))
+    (is = 1 status)
+    (true (search (format nil "~A:2: conformance-pending/stale:" *lint-pending-path*) err))))
+
+(define-test lint-tree-an-absent-list-of-pending-runs-fails-the-command
+  (dolist (files (list (lint-tree :rows (list (first *lint-both-rows*)) :runs (list *lint-rso*)
+                                  :pending :absent)
+                       ;; with no service to judge
+                       (list (cons "README" "no service"))))
+    (multiple-value-bind (status out err) (lint-run-tree files)
+      (declare (ignore out))
+      (is = 1 status)
+      (true (search "conformance-pending/absent" err)))))
+
+(define-test lint-tree-a-pending-entry-with-no-service-to-judge-fails-the-command
+  (multiple-value-bind (status out err)
+      (lint-run-tree
+       (list (cons *lint-pending-path*
+                   (lint-pending-text (lint-pending-line "koseki" "request-stage-order"
+                                                         "service")))))
+    (is = 1 status)
+    (is string= "" out)
+    (true (search "conformance-pending/no-service" err))))
 
 (define-test lint-the-real-repository-has-no-service-to-judge
   ;; Phase 2: services/ is empty.

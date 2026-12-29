@@ -62,6 +62,6 @@ an object or a condition of the cl-sqlite binding.")
    #:verification-report-history #:verification-report-integrity
    #:verification-report-foreign-key-tables
    ;; backup
-   #:backup-database!
+   #:backup-database! #:sync-path!
    ;; restore
    #:file-sha-256 #:replace-database!))

@@ -16,6 +16,17 @@
 worker's initial report is a failure: its generation ended before it
 reported (SVC-06)."))
 
+;;; The reason of the event being delivered. It is a dynamic binding and not a
+;;; fourth argument of ON-EVENT, so that a function of three arguments, and a
+;;; service that hands the application's report function straight to its
+;;; supervisor, need not change.
+
+(defvar *worker-event-reason* nil
+  "While a supervisor calls its ON-EVENT, on the calling thread: why, as one of
+the keywords a WORKER-OBSERVATION's REASON holds, :ERROR, :EXITED, :STALLED,
+:RESTART-BUDGET-EXHAUSTED or :STALL-OUTLASTED-CANCEL-WAIT. Each is safe to
+log; nothing of a worker's condition is kept. NIL at every other time.")
+
 (defstruct (worker-declaration (:constructor %make-worker-declaration) (:copier nil))
   "What a service declares for one worker: NAME, a string safe to print;
 CRITICAL?, whether it is readiness-critical; STALL-THRESHOLD-MS; and
@@ -207,6 +218,7 @@ names. It starts nothing.
   terminal condition is one :WORKER-FAILURE, at the stall, then one
   :WORKER-TERMINAL. It must not call back into this supervisor's
   START-SUPERVISOR! or STOP-SUPERVISOR!. An ERROR it signals propagates.
+  *WORKER-EVENT-REASON* is bound to the event's reason during the call.
 - AUTONOMOUS?: when true, START-SUPERVISOR! also starts a thread that calls
   SUPERVISOR-TICK! every SUPERVISOR-TICK-MS of the declared thresholds, in
   real time. When false nothing ticks unless the caller does: tests.
@@ -384,13 +396,14 @@ reported once. Return no value. Before START-SUPERVISOR! it does nothing."
                            (supervisor-slots supervisor)))
                 '()))))
     (dolist (event events)
-      (apply (supervisor-on-event supervisor) event)))
+      (let ((*worker-event-reason* (first event)))
+        (apply (supervisor-on-event supervisor) (rest event)))))
   (values))
 
 (defun %tick-slot! (supervisor slot now)
   "Take one SUPERVISION-STEP for the worker in SLOT at NOW and carry it out.
-Return the events it gives rise to, in order. The caller holds the
-supervisor's lock."
+Return the events it gives rise to, in order, each (REASON EVENT NAME
+CRITICAL?). The caller holds the supervisor's lock."
   (let* ((declaration (%slot-declaration slot))
          (name (worker-declaration-name declaration))
          (critical? (worker-declaration-critical? declaration))
@@ -404,7 +417,6 @@ supervisor's lock."
         '()
         (let* ((snapshot (%generation-snapshot generation))
                (cancel-requested-ms (%generation-cancel-requested-ms generation))
-               (failure-event (list :worker-failure name critical?))
                (answer (supervision-step
                         (list :phase phase
                               :thread-alive? alive?
@@ -428,7 +440,7 @@ supervisor's lock."
             (:request-cancel
              (%request-cancel! (%generation-cell generation))
              (setf (%generation-cancel-requested-ms generation) now)
-             (list failure-event))
+             (list (list :stalled :worker-failure name critical?)))
             (:start-generation
              (setf (%slot-restart-times slot) (cons now (%slot-restart-times slot)))
              (%start-generation! supervisor slot)
@@ -440,13 +452,17 @@ supervisor's lock."
                                            :stalled
                                            (%failure-reason (fifth snapshot))))
              ;; A stall was reported when it was found.
-             (if cancel-requested-ms '() (list failure-event)))
+             (if cancel-requested-ms
+                 '()
+                 (list (list (%slot-reason slot) :worker-failure name critical?))))
             (:terminal
              (setf (%slot-phase slot) :terminal
                    (%slot-reason slot) (second answer))
-             (if cancel-requested-ms
-                 (list (list :worker-terminal name critical?))
-                 (list failure-event (list :worker-terminal name critical?))))
+             (let ((terminal (list (second answer) :worker-terminal name critical?)))
+               (if cancel-requested-ms
+                   (list terminal)
+                   (list (list (%failure-reason (fifth snapshot)) :worker-failure name critical?)
+                         terminal))))
             (:stop
              (setf (%slot-phase slot) :stopped)
              '()))))))

@@ -1524,7 +1524,7 @@ the condition arises in STOP-APPLICATION!."
   "How often the application row ROW was applied."
   (count row (application-rows application) :test #'string=))
 
-(define-test coordinator-constructors-receive-the-seven-arguments
+(define-test coordinator-constructors-receive-these-arguments
   (let* ((world (make-fk-world))
          (profile (fk-chain-profile world '()))
          (clock (lambda () (fk-world-now world)))
@@ -1535,7 +1535,7 @@ the condition arises in STOP-APPLICATION!."
       (is = 3 (length calls))
       (mapc (lambda (call name)
               (is equal '(:name :configuration :process-generation :clock :worker-settings
-                          :jitter :report-worker-event)
+                          :jitter :report-worker-event :wall-clock :random-octets :log-event)
                   (mapcar #'car (alexandria:plist-alist call)))
               (is string= name (getf call :name))
               (is eq clock (getf call :clock))
@@ -3516,3 +3516,287 @@ configuration that does not fit the profile, and signals nothing."
         (final-report-failures (application-final-report application)))
     (is equal '() (fk-world-constructions world))
     (is equal '("APP-05" "APP-07" "APP-14") (application-rows application))))
+
+;;; What a service is constructed with (Phase 3, WP3), and the worker's safe
+;;; reason and the lock waits (CD-25, CD-27)
+
+(defclass sc-service ()
+  ((log-event :initarg :log-event :reader sc-service-log-event)
+   (act :initarg :act :reader sc-service-act)
+   (report :initarg :report :reader sc-service-report)
+   (supervisor :initform nil :accessor sc-service-supervisor)))
+
+(defmethod preflight-service! ((service sc-service) context)
+  (declare (ignore context))
+  (values))
+
+(defmethod start-service! ((service sc-service) context ledger)
+  (declare (ignore ledger))
+  (funcall (sc-service-act service) service context)
+  (values))
+
+(defmethod service-health ((service sc-service) &optional context)
+  (declare (ignore context))
+  (make-health :ready? t))
+
+(defmethod drain-service! ((service sc-service))
+  (values))
+
+(defmethod stop-service! ((service sc-service) context)
+  (let ((supervisor (sc-service-supervisor service)))
+    (when supervisor
+      (konbini.lib.lifecycle:stop-supervisor! supervisor context)))
+  (values))
+
+(defun sc-profile (act &optional (keep (constantly nil)))
+  "A profile of one service, \"kept\", whose start calls ACT with the service and
+the context. KEEP is called with the keyword arguments of its constructor."
+  (make-profile
+   :id :sc
+   :services
+   (list (make-service-spec
+          :id :kept
+          :constructor (lambda (&rest arguments &key log-event report-worker-event
+                                                &allow-other-keys)
+                         (funcall keep arguments)
+                         (make-instance 'sc-service :act act :log-event log-event
+                                                    :report report-worker-event))))))
+
+(defun sc-serve-lines (act)
+  "The lines `serve` logs for (SC-PROFILE ACT), which must end the run by a
+signal it notes itself. ACT is called with the service and the box."
+  (let* ((box (make-signal-box))
+         (output (make-string-output-stream))
+         (profile (sc-profile (lambda (service context)
+                                (declare (ignore context))
+                                (funcall act service)
+                                (note-signal! box)))))
+    (serve! profile :environment (lambda () '()) :output output :signal-box box
+                    :install-signal-handlers? nil :listen-function (fk-null-listen-function)
+                    :heap-bytes (* 1024 1024 1024))
+    (uiop:split-string (string-right-trim '(#\Newline) (get-output-stream-string output))
+                       :separator '(#\Newline))))
+
+(defun sc-lines-with (lines text)
+  (remove-if-not (lambda (line) (search text line)) lines))
+
+(define-test coordinator-a-services-event-is-one-line-that-names-the-service
+  (let* ((canary "sc-canary-7f3a")
+         (handle (konbini.lib.config:make-secret-handle canary))
+         (lines (sc-serve-lines
+                 (lambda (service)
+                   (funcall (sc-service-log-event service)
+                            (konbini.lib.logging:make-event
+                             0 :warn "kept_noted"
+                             (list (cons "count" 3) (cons "key" handle)
+                                   (cons "service" "koseki"))))
+                   (funcall (sc-service-log-event service)
+                            (konbini.lib.logging:make-event 0 :debug "kept_hidden")))))
+         (found (sc-lines-with lines "\"event\":\"kept_noted\"")))
+    (is = 1 (length found))
+    (true (search "\"service\":\"kept\"" (first found)))
+    (true (search "\"level\":\"warn\"" (first found)))
+    (true (search "\"count\":3" (first found)))
+    (false (search "koseki" (first found)))
+    ;; the sink's level holds for a service's events too
+    (is = 0 (length (sc-lines-with lines "kept_hidden")))
+    (is = 0 (length (sc-lines-with lines canary)))))
+
+(define-test coordinator-constructors-receive-the-wall-clock-and-the-random-source
+  (let* ((wall-clock (lambda () 1234))
+         (random-octets (lambda (count)
+                          (make-array count :element-type '(unsigned-byte 8)
+                                            :initial-element 9)))
+         (arguments nil)
+         (profile (sc-profile (lambda (service context) (declare (ignore service context)))
+                              (lambda (given) (setf arguments given))))
+         (application (make-application
+                       profile (assemble-profile-configuration profile :reader (lambda () '()))
+                       :wall-clock wall-clock :random-octets random-octets
+                       :listen-function (fk-null-listen-function))))
+    (is eq :running (start-application! application))
+    (is eq wall-clock (getf arguments :wall-clock))
+    (is eq random-octets (getf arguments :random-octets))
+    (true (functionp (getf arguments :log-event)))
+    (stop-application! application)))
+
+(define-condition sc-worker-fault (error) ()
+  (:report "sc-free-text-canary of the worker"))
+
+(defun sc-fail-a-worker! (service context)
+  "Start one noncritical worker of SERVICE that fails, wait for its thread to
+end and tick once, so the failure is reported on this thread."
+  (let ((supervisor
+          (konbini.lib.lifecycle:make-supervisor
+           (list (konbini.lib.lifecycle:make-worker-declaration
+                  :name "scan" :critical? nil :stall-threshold-ms 60000
+                  :function (lambda (worker)
+                              (declare (ignore worker))
+                              (error 'sc-worker-fault))))
+           :clock #'monotonic-ms :restart-max 3 :restart-window-seconds 600
+           :cancel-wait-ms 1000 :jitter (constantly 0) :autonomous? nil
+           :on-event (sc-service-report service))))
+    (setf (sc-service-supervisor service) supervisor)
+    (konbini.lib.lifecycle:start-supervisor! supervisor context)
+    (fk-wait-until
+     (lambda ()
+       (notany #'konbini.lib.lifecycle:worker-observation-thread-alive?
+               (konbini.lib.lifecycle:supervisor-observations supervisor))))
+    (konbini.lib.lifecycle:supervisor-tick! supervisor)))
+
+(define-test coordinator-a-failed-workers-safe-reason-is-logged
+  (let* ((box (make-signal-box))
+         (output (make-string-output-stream))
+         (profile (sc-profile (lambda (service context)
+                                (sc-fail-a-worker! service context)
+                                (note-signal! box)))))
+    (serve! profile :environment (lambda () '()) :output output :signal-box box
+                    :install-signal-handlers? nil :listen-function (fk-null-listen-function)
+                    :heap-bytes (* 1024 1024 1024))
+    (let* ((text (get-output-stream-string output))
+           (found (sc-lines-with (uiop:split-string text :separator '(#\Newline))
+                                 "\"event\":\"worker_failure\"")))
+      (is = 1 (length found))
+      (true (search "\"service\":\"kept\"" (first found)))
+      (true (search "\"worker\":\"scan\"" (first found)))
+      (true (search "\"reason\":\"error\"" (first found)))
+      (false (search "sc-free-text-canary" text)))))
+
+;;; The waits for the lifecycle mutex. Each waiting round reads the application's
+;;; clock, so a test counts the reads of the thread named "sc stopper" to know
+;;; that it looked at the bound and went on waiting.
+
+(defun sc-counting-clock ()
+  "Three values: a clock, the cons whose car it answers, and a cons whose car
+counts the reads made by a thread named \"sc stopper\"."
+  (let ((now (list 0))
+        (reads (list 0)))
+    (values (lambda ()
+              (when (equal (sb-thread:thread-name sb-thread:*current-thread*) "sc stopper")
+                (sb-ext:atomic-incf (car reads)))
+              (car now))
+            now
+            reads)))
+
+(defun sc-still-waiting? (thread reads)
+  "True when THREAD has read the clock three more times and is alive; false as
+soon as it has ended."
+  (let ((wanted (+ 3 (car reads))))
+    (fk-wait-until (lambda ()
+                     (sb-thread:barrier (:read))
+                     (or (>= (car reads) wanted) (not (sb-thread:thread-alive-p thread)))))
+    (and (>= (car reads) wanted) (sb-thread:thread-alive-p thread))))
+
+(defun sc-stopper (application)
+  (sb-thread:make-thread (lambda () (stop-application! application)) :name "sc stopper"))
+
+(defun sc-setup (clock operation gate)
+  "The world and the application of the chain whose beta blocks in OPERATION on
+GATE. The startup deadline is 60000 on the clock and the grace period 20000."
+  (multiple-value-bind (world profile application)
+      (fk-setup :scripts (fk-one-service-scripts "beta" operation (list :block gate))
+                :clock clock
+                :pairs '(("application.startup.deadline-ms" . "60000")
+                         ("application.shutdown.grace-ms" . "20000")
+                         ("application.shutdown.request-drain-ms" . "1000")))
+    (declare (ignore profile))
+    (values world application)))
+
+(defun sc-blocked-start (clock)
+  "An application whose start is blocked inside beta's start step, the gate
+that releases it and the thread that starts it, as three values."
+  (let ((gate (sb-thread:make-semaphore)))
+    (multiple-value-bind (world application) (sc-setup clock :start gate)
+      (let ((starter (sb-thread:make-thread (lambda () (start-application! application))
+                                            :name "sc starter")))
+        (sb-thread:wait-on-semaphore (fk-world-entered world) :timeout 10)
+        (values application gate starter)))))
+
+(define-test coordinator-a-stop-behind-a-start-that-does-not-return-gives-up-at-the-bound
+  (multiple-value-bind (clock now reads) (sc-counting-clock)
+    (multiple-value-bind (application gate starter) (sc-blocked-start clock)
+      (let ((stopper (sc-stopper application)))
+        (setf (car now) 79999)
+        (true (sc-still-waiting? stopper reads))
+        (setf (car now) 80000)
+        (is eq :starting (sb-thread:join-thread stopper :timeout 5 :default :waiting))
+        ;; The request it recorded still aborts the start when the step
+        ;; returns: an abort, though the startup deadline has passed too.
+        (sb-thread:signal-semaphore gate)
+        (fk-join starter)
+        (fk-join stopper)
+        (is eq :stopped (application-state application))
+        (true (member "APP-08" (application-rows application) :test #'string=))
+        (false (member "APP-06" (application-rows application) :test #'string=))
+        (is equal '("beta") (final-report-aborts (application-final-report application)))))))
+
+(define-test coordinator-a-second-stop-behind-a-stop-that-does-not-return-gives-up-at-the-shutdown-deadline
+  (multiple-value-bind (clock now reads) (sc-counting-clock)
+    (let ((gate (sb-thread:make-semaphore)))
+      (multiple-value-bind (world application) (sc-setup clock :stop gate)
+        (start-application! application)
+        (let ((first (sb-thread:make-thread (lambda () (stop-application! application))
+                                            :name "sc first stopper")))
+          (true (sb-thread:wait-on-semaphore (fk-world-entered world) :timeout 10))
+          (let ((second (sc-stopper application)))
+            (setf (car now) 19999)
+            (true (sc-still-waiting? second reads))
+            (setf (car now) 20000)
+            (is eq :stopping (sb-thread:join-thread second :timeout 5 :default :waiting))
+            (sb-thread:signal-semaphore gate)
+            (fk-join first)
+            (fk-join second)))))))
+
+(define-test coordinator-a-stop-on-a-running-application-waits-while-no-shutdown-deadline-is-set
+  (multiple-value-bind (clock now reads) (sc-counting-clock)
+    (multiple-value-bind (world application) (sc-setup clock :stop (sb-thread:make-semaphore))
+      (declare (ignore world))
+      (start-application! application)
+      ;; long after the startup deadline and its grace period
+      (setf (car now) 1000000)
+      (let ((mutex (konbini.app::application-runtime-mutex application))
+            (stopper nil))
+        (sb-thread:grab-mutex mutex)
+        (unwind-protect
+             (progn
+               (setf stopper (sc-stopper application))
+               (true (sc-still-waiting? stopper reads))
+               (setf (konbini.app::application-runtime-shutdown-deadline-ms application) 1000000)
+               (is eq :running (sb-thread:join-thread stopper :timeout 5 :default :waiting)))
+          (sb-thread:release-mutex mutex))
+        (fk-join stopper)))))
+
+(define-test coordinator-a-second-start-behind-a-start-that-does-not-return-is-refused
+  (multiple-value-bind (clock now) (sc-counting-clock)
+    (multiple-value-bind (application gate starter) (sc-blocked-start clock)
+      (let ((second (sb-thread:make-thread
+                     (lambda ()
+                       (handler-case (start-application! application)
+                         (invalid-lifecycle-transition () :refused)))
+                     :name "sc second starter")))
+        (setf (car now) 80000)
+        (is eq :refused (sb-thread:join-thread second :timeout 5 :default :waiting))
+        (sb-thread:signal-semaphore gate)
+        (fk-join starter)
+        (fk-join second)
+        (stop-application! application)))))
+
+(define-test coordinator-each-worker-reason-has-its-text-on-both-lines
+  (let* ((world (make-fk-world))
+         (profile (fk-chain-profile world '()))
+         (application (fk-application world profile nil nil nil nil
+                                      (fk-recording-on-event world))))
+    (start-application! application)
+    (mapc (lambda (reason text)
+            (setf (fk-world-event-list world) '())
+            (report-worker-event! application "alpha" :worker-failure "w" nil reason)
+            (report-worker-event! application "alpha" :worker-terminal "w" nil reason)
+            (is equal
+                (list (list :warn "worker_failure" "service" "alpha" "worker" "w"
+                            "critical" :false "reason" text)
+                      (list :error "worker_terminal" "service" "alpha" "worker" "w"
+                            "critical" :false "reason" text))
+                (fk-reported world)))
+          '(:error :exited :stalled :restart-budget-exhausted :stall-outlasted-cancel-wait)
+          '("error" "exited" "stalled" "restart_budget_exhausted" "stall_outlasted_cancel_wait"))
+    (stop-application! application)))

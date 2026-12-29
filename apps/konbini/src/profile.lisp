@@ -144,7 +144,8 @@ and single hyphens, begins with a letter and does not end in a hyphen."
 - CONSTRUCTOR: a function called as
   (funcall constructor :name NAME :configuration SLICE :process-generation G
                        :clock CLOCK :worker-settings SETTINGS :jitter JITTER
-                       :report-worker-event REPORT)
+                       :report-worker-event REPORT :wall-clock WALL-CLOCK
+                       :random-octets RANDOM-OCTETS :log-event LOG-EVENT)
   where
   - NAME is the service's name, SLICE its CONFIG-SLICE and G the process
     generation;
@@ -163,6 +164,21 @@ and single hyphens, begins with a letter and does not end in a hyphen."
     cancel wait); WORKER-NAME is a string and CRITICAL? is true when the
     worker is readiness-critical. It calls REPORT-WORKER-EVENT! for this
     application and service, and returns no value.
+    The reason a supervisor knows is carried into the log only when REPORT is
+    called on the supervisor's thread, inside its ON-EVENT (passing REPORT as
+    ON-EVENT does that). A report made later or from another thread carries
+    none;
+  - WALL-CLOCK is the application's wall clock, a function of no arguments
+    returning Unix milliseconds, the one handler factories are given;
+  - RANDOM-OCTETS is the application's function from a count, 1 to 4096, to
+    that many octets from the system's random source. It can signal
+    KONBINI.LIB.RANDOM:RANDOM-SOURCE-UNAVAILABLE;
+  - LOG-EVENT is a function of one argument, a KONBINI.LIB.LOGGING event made
+    with MAKE-EVENT, that writes it to the application's log with this
+    service's name as the field \"service\", replacing any the event has. The
+    line carries the log's time, not the event's. It returns no value. The
+    service must never put revealed secret text in an event: only a secret
+    handle is refused.
   It returns the service value, on which the methods of the lifecycle
   protocol are defined, and has no side effect (ADR 0007, MAKE-SERVICE). It
   must accept other keyword arguments (&allow-other-keys): later work
