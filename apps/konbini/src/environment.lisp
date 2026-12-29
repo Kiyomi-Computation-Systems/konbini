@@ -59,26 +59,66 @@ symbolic links."
     (declare (ignore device inode))
     (and ok? (= #o100000 (logand #o170000 mode)))))
 
-(defun %read-secret-file (path)
-  "The content of the file at PATH, an absolute native namestring, as UTF-8
-with one trailing line feed removed, or NIL when it cannot be read or is not
-a regular file: a FIFO would block the reader until something wrote to it,
-before any deadline. PATH is not a wild pathname: it goes through
-PARSE-NATIVE-NAMESTRING."
-  (let ((text (handler-case
-                  (and (%regular-file? path)
-                       (with-open-file (stream (sb-ext:parse-native-namestring path)
-                                               :external-format :utf-8)
-                         (let* ((buffer (make-string (file-length stream)))
-                                (end (read-sequence buffer stream)))
-                           (subseq buffer 0 end))))
-                (error () nil))))
-    (cond ((null text) nil)
-          ((and (plusp (length text)) (char= #\Newline (char text (1- (length text)))))
-           (subseq text 0 (1- (length text))))
-          (t text))))
+(defconstant +secret-chunk-octets+ 4096)
 
-(defun make-secret-resolver (&optional (source #'sb-ext:posix-environ))
+(defun %open-secret-file (path function)
+  "FUNCTION of a binary input stream of the file at PATH, an absolute native
+namestring, and what it answers; or NIL when the file is not a regular one: a
+FIFO would block the reader until something wrote to it, before any deadline.
+PATH is not a wild pathname: it goes through PARSE-NATIVE-NAMESTRING."
+  (and (%regular-file? path)
+       (with-open-file (stream (sb-ext:parse-native-namestring path)
+                               :element-type '(unsigned-byte 8))
+         (funcall function stream))))
+
+(defun %read-octets (stream count)
+  "Up to COUNT octets of STREAM, as a fresh octet vector: fewer only at its
+end. No more than COUNT octets are taken from STREAM, whatever it holds."
+  (nlet next ((chunks '()) (total 0))
+    (let* ((chunk (make-array (min +secret-chunk-octets+ (- count total))
+                              :element-type '(unsigned-byte 8)))
+           (end (if (zerop (length chunk)) 0 (read-sequence chunk stream))))
+      (if (zerop end)
+          (let ((octets (make-array total :element-type '(unsigned-byte 8))))
+            (reduce (lambda (from chunk)
+                      (let ((start (- from (length chunk))))
+                        (replace octets chunk :start1 start)
+                        start))
+                    chunks :initial-value total)
+            octets)
+          (next (cons (if (= end (length chunk)) chunk (subseq chunk 0 end)) chunks)
+                (+ total end))))))
+
+(defun %read-secret-file (path limit open-file)
+  "The content of the file at PATH as UTF-8 with one trailing line feed
+removed, or NIL when it cannot be read. OPEN-FILE is as %OPEN-SECRET-FILE. The
+read stops once LIMIT octets and one more are taken from the stream; a file
+over LIMIT, its trailing newline counted, signals SECRET-OVER-LIMIT."
+  (let ((octets (handler-case
+                    (funcall open-file path
+                             (lambda (stream) (%read-octets stream (1+ limit))))
+                  (error () nil))))
+    (when (and octets (> (length octets) limit))
+      (error 'konbini.lib.config:secret-over-limit :limit limit))
+    (let ((text (and octets
+                     (handler-case (sb-ext:octets-to-string octets :external-format :utf-8)
+                       (error () nil)))))
+      (cond ((null text) nil)
+            ((and (plusp (length text)) (char= #\Newline (char text (1- (length text)))))
+             (subseq text 0 (1- (length text))))
+            (t text)))))
+
+(defun %within-limit (secret limit)
+  "SECRET, a string or NIL, or SECRET-OVER-LIMIT when its UTF-8 form has more
+than LIMIT octets."
+  (when (and secret
+             (or (> (length secret) limit)
+                 (> (length (sb-ext:string-to-octets secret :external-format :utf-8)) limit)))
+    (error 'konbini.lib.config:secret-over-limit :limit limit))
+  secret)
+
+(defun make-secret-resolver (&optional (source #'sb-ext:posix-environ)
+                             &key (open-file #'%open-secret-file))
   "A resolver for ASSEMBLE-CONFIGURATION: a function of one argument, a
 KONBINI.LIB.CONFIG secret reference, that returns the secret as a string, or
 NIL when it cannot be read.
@@ -94,14 +134,26 @@ NIL when it cannot be read.
   backslash in it are ordinary characters. NIL when the file does not exist,
   is a directory, cannot be read, or is not valid UTF-8.
 
+A secret of more octets than the reference's MAX-OCTETS, for a file: with its
+trailing newline, signals KONBINI.LIB.CONFIG:SECRET-OVER-LIMIT. The read of a
+file stops once one octet past the limit is taken from its stream, and no more
+than that is kept: the read is bounded whatever the file's size (the stream
+may read ahead by a buffer). OPEN-FILE replaces the opening
+of a file, for tests: a function of a path and of a function of a binary
+input stream.
+
 It handles ERROR only, and only around the read of the file. It never logs,
 prints or keeps the secret. SOURCE is called when a reference is resolved,
 never when the resolver is made."
   (check-type source function)
+  (check-type open-file function)
   (lambda (reference)
     (ecase (konbini.lib.config:secret-reference-scheme reference)
       (:env (let ((pair (assoc (konbini.lib.config:secret-reference-payload reference)
                                (environment-pairs (funcall source))
                                :test #'string=)))
-              (and pair (cdr pair))))
-      (:file (%read-secret-file (konbini.lib.config:secret-reference-payload reference))))))
+              (%within-limit (and pair (cdr pair))
+                             (konbini.lib.config:secret-reference-max-octets reference))))
+      (:file (%read-secret-file (konbini.lib.config:secret-reference-payload reference)
+                                (konbini.lib.config:secret-reference-max-octets reference)
+                                open-file)))))

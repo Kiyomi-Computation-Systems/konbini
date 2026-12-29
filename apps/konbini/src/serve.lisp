@@ -152,10 +152,12 @@ number, then the class and the names of each. No value is logged."
   (konbini.lib.logging:log-event! sink :error "configuration_invalid"
                                   "problems" (length problems))
   (dolist (problem problems)
-    (konbini.lib.logging:log-event!
-     sink :error "configuration_problem"
-     "class" (string-downcase (symbol-name (konbini.lib.config:config-problem-class problem)))
-     "names" (%joined (konbini.lib.config:config-problem-names problem))))
+    (apply #'konbini.lib.logging:log-event!
+           sink :error "configuration_problem"
+           "class" (string-downcase (symbol-name (konbini.lib.config:config-problem-class problem)))
+           "names" (%joined (konbini.lib.config:config-problem-names problem))
+           (let ((limit (konbini.lib.config:config-problem-limit problem)))
+             (if limit (list "limit" limit) '()))))
   (values))
 
 (defun %log-final-report! (sink application status signal-box failure-box writer)
@@ -270,7 +272,8 @@ In order:
    \"configuration_invalid\" with the field \"problems\", the number of
    problems, then one event \"configuration_problem\" for each, with the
    fields \"class\" (the problem's class, lowercase) and \"names\" (its names
-   joined by a comma); it constructs nothing and returns 1. No value of any
+   joined by a comma), and \"limit\", the limit in octets, for a secret over
+   it; it constructs nothing and returns 1. No value of any
    variable is logged, valid or not.
 3. The heap check (ADR 0015, \"Heap size\"): when application.runtime.heap-mb
    is not the size of HEAP-BYTES in MiB, it logs, at :ERROR, the event

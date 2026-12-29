@@ -302,7 +302,7 @@ ARCHIVES-NAME is NIL."
                              (list (cons (concatenate 'string archives-name ".database.path")
                                          akaibu)))
                         (st-allowing-insecure pairs)))))
-         (assemble-profile-configuration (funcall make-profile)
+         (st-assemble-profile-configuration (funcall make-profile)
                                          :reader (lambda () variables))))
      function :on-event on-event)))
 

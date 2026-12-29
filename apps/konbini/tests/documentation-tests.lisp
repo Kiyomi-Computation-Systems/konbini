@@ -221,3 +221,13 @@ line, or NIL."
   (let ((text (doc-readme-text)))
     (dolist (declaration (application-declarations '()))
       (true (search (konbini.lib.config:declaration-environment-name declaration) text)))))
+
+(define-test documentation-an-unset-optional-key-and-the-cursor-key-say-what-happens
+  (is equal "unset"
+      (fourth (doc-row (konbini.lib.config:make-declaration
+                        "a.key" :owner "a" :type :string :optional? t
+                        :applicable? (constantly t)))))
+  (is equal "a random key at each start"
+      (fourth (find "application.cursor-key-ref"
+                    (variable-rows (application-declarations '()))
+                    :key #'second :test #'string=))))

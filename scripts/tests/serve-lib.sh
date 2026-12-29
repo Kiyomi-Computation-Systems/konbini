@@ -13,6 +13,8 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 sealed=${SEALED:-scripts/sbcl-sealed.sh}
 exe=${1:?usage: SCRIPT EXECUTABLE}
 case $exe in /*) ;; *) exe=$root/$exe ;; esac
+# Every configuration names its public origin (ADR 0014).
+export KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example
 client=apps/konbini/tests/process/http-request.lisp
 # An earlier build's history, for the upgrade case of operator-test.sh.
 migrate=apps/konbini/tests/process/migrate-spine.lisp

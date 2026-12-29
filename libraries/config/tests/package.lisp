@@ -6,4 +6,4 @@ reader and resolver is a function the test supplies.")
   (:import-from #:konbini.lib.test-support
                 #:check-property #:gen-choice #:gen-integer #:gen-list #:gen-tuple
                 #:gen-text)
-  (:import-from #:parachute #:define-test #:is #:true #:false #:fail))
+  (:import-from #:parachute #:define-test #:is #:true #:false #:fail #:of-type))

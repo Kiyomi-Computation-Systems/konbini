@@ -52,6 +52,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:configured-service-database?
    #:service-enabled-key
    #:application-declarations
+   #:cursor-key-octets
    #:database-declarations
    #:application-rules
    #:database-rules

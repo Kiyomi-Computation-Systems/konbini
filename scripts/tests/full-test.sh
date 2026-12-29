@@ -43,6 +43,7 @@ in_empty() {
   shift
   # unquoted on purpose: no value here holds a space
   exec env -i "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
+    KONBINI_APPLICATION_PUBLIC_ORIGIN="$KONBINI_APPLICATION_PUBLIC_ORIGIN" \
     KONBINI_FAKE_KOSEKI_DATABASE_PATH="$koseki" KONBINI_FAKE_AKAIBU_DATABASE_PATH="$akaibu" \
     $variables "$exe" "$@"
 }
@@ -315,6 +316,53 @@ for service in fake-koseki fake-akaibu; do
 done
 run migrate-unknown migrate fake-shimbun
 check "a service without a database has no operator command" [ "$status" = 1 ]
+
+### A cursor key given by reference (WP4): a cursor outlives the process, and
+### the secret is in nothing the executable writes.
+canary=c0ffee5ec4e7c0ffee5ec4e7c0ffee5ec4e7c0ffee5ec4e7c0ffee5ec4e7c0ff
+keyed="FULL_CURSOR_CANARY=$canary
+  KONBINI_APPLICATION_CURSOR_KEY_REF=env:FULL_CURSOR_CANARY"
+# post TITLE: create an item of the archives.
+post() {
+  body="{\"title\":\"$1\"}"
+  printf 'POST /api/v1/archives/items HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s' \
+    "${#body}" "$body" >"$dir/post"
+  get "@$dir/post"
+  check "cursor key: item $1 is created (was $code)" [ "$code" = 201 ]
+}
+canary_nowhere() { no grep -q -F "$canary" "$dir/$1.out" "$dir/$1.err"; }
+full_case
+migrate_both
+# unquoted on purpose: two variables, and neither holds a space
+serve a $keyed
+check "cursor key: ready" wait_code /health/ready 200 30
+post one
+post two
+get '/api/v1/archives/items?limit=1'
+cursor=$(sed -n 's/.*"next_cursor":"\([^"]*\)".*/\1/p' "$dir/reply")
+check "cursor key: the list issues a cursor" [ -n "$cursor" ]
+stop a
+serve b $keyed
+check "cursor key: ready again" wait_code /health/ready 200 30
+get "/api/v1/archives/items?limit=1&cursor=$cursor"
+check "cursor key: the next start takes the cursor (was $code)" [ "$code" = 200 ]
+stop b
+check "cursor key: the first start writes no secret" canary_nowhere a
+check "cursor key: the second start writes no secret" canary_nowhere b
+(in_empty $keyed -- effective-config) </dev/null >"$dir/c.out" 2>"$dir/c.err"
+check "cursor key: effective-config reports the key as redacted" \
+  grep -q '"key":"application.cursor-key-ref",.*"value":"<redacted>"' "$dir/c.out"
+check "cursor key: effective-config writes no secret" canary_nowhere c
+# A secret of the wrong length refuses the start and is not written either.
+serve d FULL_CURSOR_CANARY="${canary}0" \
+  KONBINI_APPLICATION_CURSOR_KEY_REF=env:FULL_CURSOR_CANARY
+wait_exit "$pid" 30
+show d
+check "cursor key: a secret one digit too long ends the start with status 1" [ "$status" = 1 ]
+check "cursor key: it is named" \
+  grep -q '"class":"invalid-secret","names":"application.cursor-key-ref"' "$dir/d.out"
+check "cursor key: it is not written" canary_nowhere d
+check "cursor key: only events" only_json "$dir/d.out"
 
 printf 'full-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -32,7 +32,8 @@ THROUGH migrations has it."
   (concatenate 'string directory "live/app.db"))
 
 (defun op-entries (directory)
-  (list (format nil "KONBINI_SPINE_STORE_DATABASE_PATH=~A" (op-database directory))))
+  (st-entries
+   (list (format nil "KONBINI_SPINE_STORE_DATABASE_PATH=~A" (op-database directory)))))
 
 (defun op-run (action directory &key (through 2) (profile (op-profile :through through))
                                   (entries (op-entries directory))
@@ -154,6 +155,21 @@ build of THROUGH migrations, and check it went through."
           (true (op-field? (sv-line-with lines "migration_completed") "applied" "\"\"")))
         (is equal history (op-history path))
         (is equal '("notes" "schema_migrations" "tags") (op-tables path))))))
+
+(define-test operator-migrate-needs-the-public-origin
+  ;; ADR 0014: required in every profile, so an operator command needs it too.
+  (with-op-directory (directory)
+    (let ((without (list (format nil "KONBINI_SPINE_STORE_DATABASE_PATH=~A"
+                                 (op-database directory)))))
+      (multiple-value-bind (status lines)
+          (op-run '(:migrate :service "spine-store" :backup nil) directory :entries without)
+        (is = 1 status)
+        (let ((line (sv-line-with lines "configuration_problem")))
+          (true (search "\"class\":\"missing-required\"" line))
+          (true (search "\"names\":\"application.public-origin\"" line))))
+      (false (probe-file (op-database directory)))
+      (is = 0 (op-run '(:migrate :service "spine-store" :backup nil) directory
+                      :entries (st-entries without))))))
 
 (define-test operator-migrate-with-something-pending-on-a-history-needs-a-backup
   ;; ADR 0005 AC 16, first half.

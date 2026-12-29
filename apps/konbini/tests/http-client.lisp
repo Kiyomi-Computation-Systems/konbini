@@ -200,6 +200,29 @@ HC-PARSE-RESPONSE."
   (hc-parse-response (hc-exchange port (hc-request-text :get path)
                                   :timeout timeout)))
 
+(defun st-with-origin (pairs)
+  "PAIRS, (NAME . VALUE) of environment variables, with the public origin that
+every configuration needs unless PAIRS gives one."
+  (if (assoc "KONBINI_APPLICATION_PUBLIC_ORIGIN" pairs :test #'string=)
+      pairs
+      (cons '("KONBINI_APPLICATION_PUBLIC_ORIGIN" . "https://konbini.example") pairs)))
+
+(defun st-entries (entries)
+  "ENTRIES, \"NAME=VALUE\" strings of an environment, with the public origin
+unless ENTRIES gives one."
+  (if (some (lambda (entry)
+              (alexandria:starts-with-subseq "KONBINI_APPLICATION_PUBLIC_ORIGIN=" entry))
+            entries)
+      entries
+      (cons "KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example" entries)))
+
+(defun st-assemble-profile-configuration (profile &key reader resolver)
+  "ASSEMBLE-PROFILE-CONFIGURATION with ST-WITH-ORIGIN around what READER
+gives: for the tests that are about something else."
+  (assemble-profile-configuration profile
+                                  :reader (lambda () (st-with-origin (funcall reader)))
+                                  :resolver resolver))
+
 (defun st-allowing-insecure (pairs)
   "PAIRS, (KEY . TEXT) of configuration, with plain HTTP allowed unless PAIRS
 says otherwise: the tests that are about something else send no forwarded

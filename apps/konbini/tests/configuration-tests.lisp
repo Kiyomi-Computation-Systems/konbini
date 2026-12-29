@@ -12,10 +12,13 @@
 
 (defun reader-of (&rest pairs)
   "A reader that returns PAIRS, (NAME . VALUE), and an unrelated variable."
-  (lambda () (append pairs '(("PATH" . "/bin")))))
+  (lambda () (append (st-with-origin pairs) '(("PATH" . "/bin")))))
 
 (defparameter +store-path+ '("KONBINI_SPINE_STORE_DATABASE_PATH" . "/data/store.db")
   "The one required variable of the services (STORE) and (ECHO).")
+
+(defparameter +origin+ '("KONBINI_APPLICATION_PUBLIC_ORIGIN" . "https://konbini.example")
+  "The one required variable of the application.")
 
 (defun problems-of (services &rest arguments)
   "The problems of the INVALID-CONFIGURATION that assembling SERVICES
@@ -71,13 +74,15 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
 ;;; The declared keys
 
 (defparameter +application-keys+
-  '("application.health.readiness-budget-ms"
+  '("application.cursor-key-ref"
+    "application.health.readiness-budget-ms"
     "application.listener.address"
     "application.listener.io-timeout-seconds"
     "application.listener.max-threads"
     "application.listener.port"
     "application.log.level"
     "application.proxy.trusted-addresses"
+    "application.public-origin"
     "application.rate-limit.requests-per-minute"
     "application.request.max-body-bytes"
     "application.request.max-in-flight"
@@ -129,6 +134,7 @@ signals, each as (CLASS . NAMES), or :ASSEMBLED when it returns."
                 ("application.listener.port" . 5000)
                 ("application.log.level" . "info")
                 ("application.proxy.trusted-addresses" . "none")
+                ("application.public-origin" . "https://konbini.example")
                 ("application.rate-limit.requests-per-minute" . 600)
                 ("application.request.max-body-bytes" . 1048576)
                 ("application.request.max-in-flight" . 56)
@@ -510,7 +516,7 @@ WINDOW and the cancel wait CANCEL-WAIT-MS, and ARGUMENTS for the assembly."
 (define-test the-application-slice-holds-only-application-keys
   (let ((slice (config-slice (config-of (list (echo) (store)) :reader (with-store))
                              "application")))
-    (is equal 21 (length slice))
+    (is equal 22 (length slice))
     (true (every (lambda (pair) (eql 0 (search "application." (car pair)))) slice))))
 
 (define-test an-unknown-owner-has-an-empty-slice
@@ -576,3 +582,92 @@ WINDOW and the cancel wait CANCEL-WAIT-MS, and ARGUMENTS for the assembly."
         (problems-of (list akaibu)
                      :reader (reader-of '("KONBINI_AKAIBU_DATABASE_PATH" . "/data/a.db")
                                         +store-path+)))))
+
+;;; The public origin and the cursor key (WP4). Helpers ORG- and CK-.
+
+(defun org-problems (&rest pairs)
+  "The problems of (ECHO) and (STORE) with the variables PAIRS and the store's
+path, and no origin unless PAIRS gives one."
+  (problems-of (list (echo) (store))
+               :reader (lambda () (cons +store-path+ pairs))))
+
+(defun org-problems-of (origin)
+  (org-problems (cons "KONBINI_APPLICATION_PUBLIC_ORIGIN" origin)))
+
+(define-test public-origin-is-required-in-every-profile
+  (is equal '((:missing-required "application.public-origin")) (org-problems))
+  (is equal '((:missing-required "application.public-origin"))
+      (problems-of '() :reader (constantly '()))))
+
+(define-test public-origin-takes-one-https-origin
+  (dolist (origin '("https://konbini.example" "https://konbini.example:8443"
+                    "https://localhost" "https://10.0.0.5:4430" "https://[::1]:8443"
+                    "https://a-b.c1.example" "https://1.a.example" "https://a.x0"))
+    (is eq :assembled (org-problems-of origin) "~A" origin)))
+
+(define-test public-origin-refuses-what-is-not-one-https-origin
+  (dolist (origin '("http://konbini.example" "http://localhost" "konbini.example" "https://"
+                    "https://konbini.example/" "https://konbini.example/app"
+                    "https://konbini.example?a=1" "https://konbini.example#a"
+                    "https://user@konbini.example" "https://user:pw@konbini.example"
+                    "https://konbini.example:" "https://konbini.example:0"
+                    "https://konbini.example:65536" "https://konbini.example:080"
+                    "https://konbini.example:443" "https://10.0.0.5:443" "https://[::1]:443"
+                    "https://konbini.example:8a" "https://Konbini.example" "HTTPS://konbini.example"
+                    "https://konbini.example " "https://a b" "https://-a.example" "https://a-.example"
+                    "https://a..example" "https://.example" "https://example." "https://[::1"
+                    "https://[nope]" "https://::1" "https://256.0.0.1"
+                    "https://a.example,https://b.example" "https://[ABCD::1]"
+                    "https://foo.1" "https://a.example.123" "https://0x7f" "https://a.0x1f"
+                    "https://0x7f.0.0.1"))
+    (is equal '((:malformed "application.public-origin")) (org-problems-of origin) "~A" origin)))
+
+(defun org-name (&rest label-lengths)
+  "An origin whose host has a label of each of LABEL-LENGTHS."
+  (format nil "https://~{~A~^.~}"
+          (mapcar (lambda (length) (make-string length :initial-element #\a)) label-lengths)))
+
+(define-test public-origin-holds-a-label-to-63-octets
+  (is eq :assembled (org-problems-of (org-name 63 3)))
+  (is equal '((:malformed "application.public-origin")) (org-problems-of (org-name 64 3))))
+
+(define-test public-origin-holds-a-host-name-to-253-octets
+  ;; 63 + 63 + 63 + 61 and three dots are 253
+  (is eq :assembled (org-problems-of (org-name 63 63 63 61)))
+  (is equal '((:malformed "application.public-origin"))
+      (org-problems-of (org-name 63 63 63 62))))
+
+(define-test cursor-key-decodes-all-32-octets
+  (is equalp (coerce (append (alexandria:iota 31) (list 255)) '(vector (unsigned-byte 8)))
+      (cursor-key-octets
+       "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1eff")))
+
+(defun ck-assemble (secret)
+  "The problems of (STORE) with the cursor key reference env:K and the secret
+SECRET, or the value of the key when there is none."
+  (problems-of (list (store))
+               :reader (reader-of +store-path+ +origin+
+                                  '("KONBINI_APPLICATION_CURSOR_KEY_REF" . "env:K"))
+               :resolver (constantly secret)))
+
+(define-test cursor-key-reference-is-optional
+  (let ((config (config-of (list (store)) :reader (reader-of +store-path+ +origin+))))
+    (is eq nil (config-value config "application.cursor-key-ref"))))
+
+(define-test cursor-key-takes-64-lowercase-hexadecimal-digits-and-nothing-else
+  (let ((good (make-string 64 :initial-element #\a)))
+    (is eq :assembled (ck-assemble good))
+    (dolist (secret (list (subseq good 1) (concatenate 'string good "a")
+                          (string-upcase good) (concatenate 'string (subseq good 1) "g")
+                          "short"))
+      (is equal '((:invalid-secret "application.cursor-key-ref")) (ck-assemble secret)))))
+
+(define-test cursor-key-reference-is-a-secret-in-the-report
+  (let* ((good (make-string 64 :initial-element #\a))
+         (config (config-of (list (store))
+                            :reader (reader-of +store-path+ +origin+
+                                               '("KONBINI_APPLICATION_CURSOR_KEY_REF" . "env:K"))
+                            :resolver (constantly good)))
+         (row (find "application.cursor-key-ref" (effective-config-report config)
+                    :key #'konbini.lib.config:report-row-key :test #'string=)))
+    (is string= "<redacted>" (konbini.lib.config:report-row-value row))))

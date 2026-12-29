@@ -8,7 +8,8 @@
 whether it applies (APPLICABLE?), its ORIGIN, and its VALUE as text.
 
 ORIGIN is :ENVIRONMENT when the value came from a variable, :DEFAULT when it
-is the declaration's default, and :NONE for an inapplicable key.
+is the declaration's default, and :NONE for an inapplicable key or an unset
+optional one.
 
 VALUE is the normalized public value as text: an integer in decimal, true
 or false, a string or pathname as it is. It is +REDACTED+ for a key whose
@@ -19,7 +20,8 @@ whitespace or the end) that holds an @, as in scheme://user@host,
 scheme://user:password@host or a list of URLs; or password= or pwd= in any
 letter case. A near miss stays visible: an @ after the authority
 (https://host/a@b), no // (user@host, mailto:a@b), or the word password
-without an equals sign. It is the empty string for an inapplicable key. It
+without an equals sign. It is the empty string for an inapplicable key and for
+an unset optional one. It
 never holds a secret, a secret reference or a reference payload."
   (key "" :read-only t :type string)
   (owner "" :read-only t :type string)
@@ -69,7 +71,8 @@ credential in."
                      :owner (declaration-owner declaration)
                      :applicable? (config-entry-applicable? entry)
                      :origin (config-entry-origin entry)
-                     :value (if (config-entry-applicable? entry)
+                     :value (if (and (config-entry-applicable? entry)
+                                  (config-entry-value entry))
                                 (value-text declaration (config-entry-value entry))
                                 ""))))
 

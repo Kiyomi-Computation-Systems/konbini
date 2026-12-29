@@ -14,7 +14,7 @@
 (defun assembly-problems (profile &rest arguments)
   "Each problem of the INVALID-CONFIGURATION that assembling PROFILE with
 ARGUMENTS signals, as (CLASS . NAMES), or :ASSEMBLED."
-  (handler-case (progn (apply #'assemble-profile-configuration profile arguments) :assembled)
+  (handler-case (progn (apply #'st-assemble-profile-configuration profile arguments) :assembled)
     (invalid-configuration (condition)
       (mapcar (lambda (problem)
                 (cons (config-problem-class problem) (config-problem-names problem)))
@@ -97,7 +97,7 @@ signals, or :VALID."
   (fail (make-profile :id :x :services (cons (spec :a) :b)) type-error)
   (fail (profile-service nil :a) type-error)
   (fail (profile-configured-services nil) type-error)
-  (fail (assemble-profile-configuration nil) type-error))
+  (fail (st-assemble-profile-configuration nil) type-error))
 
 ;;; The profile
 
@@ -219,7 +219,7 @@ string, for each capability of the profile."
                    :services (list (spec :spine-echo
                                          :capabilities (list (capability :spine-echo
                                                                          "/api/v1/echo"))))))
-         (config (assemble-profile-configuration profile :reader (lambda () (quote ()))))
+         (config (st-assemble-profile-configuration profile :reader (lambda () (quote ()))))
          (key "application.capability.spine-echo.mount"))
     (is string= "application.capability.spine-echo.mount" (capability-mount-key "spine-echo"))
     (is string= "/api/v1/echo" (config-value config key))
@@ -230,7 +230,7 @@ string, for each capability of the profile."
           (konbini.lib.config:declaration-environment-name declaration))
       (is equal :string (konbini.lib.config:declaration-type declaration)))
     (is string= "/api/v1/set"
-        (config-value (assemble-profile-configuration
+        (config-value (st-assemble-profile-configuration
                        profile
                        :reader (lambda ()
                                  (list (cons "KONBINI_APPLICATION_CAPABILITY_SPINE_ECHO_MOUNT"
@@ -285,7 +285,7 @@ string, for each capability of the profile."
                    :id :p
                    :services (list (spec :spine-store :required? t :database? t)
                                    (spec :spine-echo :declarations (list own)))))
-         (config (assemble-profile-configuration
+         (config (st-assemble-profile-configuration
                   profile
                   :reader (reader-of +store-path+ '("KONBINI_SPINE_ECHO_VOLUME" . "7")))))
     (is = 7 (config-value config "spine-echo.volume"))

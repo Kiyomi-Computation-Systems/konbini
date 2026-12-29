@@ -414,7 +414,8 @@ above; none of them is 10.0.0.1."
          (status (serve! (dp-profile)
                          :environment
                          (lambda ()
-                           (list "KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES=secret-host-9c1"))
+                           (st-entries
+                            (list "KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES=secret-host-9c1")))
                          :output output
                          :install-signal-handlers? nil
                          :heap-bytes +sv-heap-bytes+

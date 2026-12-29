@@ -295,7 +295,7 @@ default, and an optional echo without one."
 
 (defun lock-configuration (&rest pairs)
   "The configuration of (LOCK-PROFILE) with the variables PAIRS set."
-  (assemble-profile-configuration
+  (st-assemble-profile-configuration
    (lock-profile) :reader (lambda () (append +lock-variables+ pairs))))
 
 (defun lock-plan (&rest pairs)

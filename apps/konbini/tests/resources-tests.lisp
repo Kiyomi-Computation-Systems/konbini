@@ -67,7 +67,7 @@ of two connections."
                               (cons (konbini.lib.config:environment-name (car pair))
                                     (cdr pair)))
                             (st-allowing-insecure pairs))))
-    (assemble-profile-configuration profile :reader (lambda () variables))))
+    (st-assemble-profile-configuration profile :reader (lambda () variables))))
 
 (defun rs-construct (profile name directory &key (clock (constantly 0))
                                              (configuration
@@ -269,7 +269,7 @@ databases of OWNERS, and no other file is opened or made."
                                         pairs))))
             (application (make-application
                           profile
-                          (assemble-profile-configuration profile
+                          (st-assemble-profile-configuration profile
                                                           :reader (lambda () variables))
                           :listen-function (lambda (handler settings context)
                                              (declare (ignore handler settings context))

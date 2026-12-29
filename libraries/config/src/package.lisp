@@ -47,6 +47,11 @@ application shell supplies the reader and the resolver.")
    #:config-problem-names
    #:invalid-configuration
    #:invalid-configuration-problems
+   #:secret-over-limit
+   #:secret-over-limit-limit
+   #:config-problem-limit
+   #:secret-reference-max-octets
+   #:declaration-max-octets
    #:invalid-declaration
    #:invalid-declaration-key
    #:invalid-declaration-reason

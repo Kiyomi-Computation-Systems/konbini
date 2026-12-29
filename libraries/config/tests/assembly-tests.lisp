@@ -1119,3 +1119,100 @@ the list (:LEAK WHERE) when one is."
       (false (contains? "KEY" (string-upcase (remove #\# (remove #\< (remove #\> form)))))
              form))
     (is string= "#<EFFECTIVE-CONFIG>" (prin1-to-string config))))
+
+;;; The size limit of a secret reference (WP4). Helpers LIM-.
+
+(defun lim-declaration (key &rest options)
+  (apply #'make-declaration key :owner "lim" :type :secret-reference
+                                :applicable? (constantly t)
+                                options))
+
+(defun lim-seen (declarations)
+  "The limits the resolver is asked to read within, in order of key."
+  (let ((seen '()))
+    (assemble-configuration
+     declarations
+     :reader (lambda ()
+               (mapcar (lambda (declaration)
+                         (cons (declaration-environment-name declaration) "env:X"))
+                       declarations))
+     :resolver (lambda (reference)
+                 (push (secret-reference-max-octets reference) seen)
+                 "s"))
+    (nreverse seen)))
+
+(define-test a-secret-declaration-carries-a-limit-of-4096-unless-it-states-another
+  (is = 4096 (declaration-max-octets (lim-declaration "lim.a")))
+  (is = 16777216 (declaration-max-octets (lim-declaration "lim.b" :max-octets 16777216)))
+  (is equal '(4096 16777216)
+      (lim-seen (list (lim-declaration "lim.a")
+                      (lim-declaration "lim.b" :max-octets 16777216)))))
+
+(define-test a-limit-is-refused-off-a-secret-reference-and-below-one
+  (fail (make-declaration "lim.c" :owner "lim" :type :string :max-octets 10
+                                  :applicable? (constantly t))
+      invalid-declaration)
+  (fail (lim-declaration "lim.d" :max-octets 0) invalid-declaration))
+
+(define-test a-secret-over-its-limit-names-the-key-and-the-limit-and-no-content
+  (handler-case
+      (progn (assemble-configuration
+              (list (lim-declaration "lim.a"))
+              :reader (constantly '(("KONBINI_LIM_A" . "env:X")))
+              :resolver (lambda (reference)
+                          (error 'secret-over-limit
+                                 :limit (secret-reference-max-octets reference))))
+             (true nil "assembled"))
+    (invalid-configuration (condition)
+      (let ((problem (first (invalid-configuration-problems condition))))
+        (is eq :secret-too-large (config-problem-class problem))
+        (is equal '("lim.a") (config-problem-names problem))
+        (is eql 4096 (config-problem-limit problem))
+        (true (search "lim.a (limit 4096 octets)" (princ-to-string condition)))))))
+
+(define-test a-secret-its-declaration-does-not-accept-is-invalid
+  (flet ((problems (secret)
+           (handler-case
+               (progn (assemble-configuration
+                       (list (lim-declaration "lim.a" :secret-validator
+                                              (lambda (text) (string= text "good"))))
+                       :reader (constantly '(("KONBINI_LIM_A" . "env:X")))
+                       :resolver (constantly secret))
+                      :assembled)
+             (invalid-configuration (condition)
+               (mapcar (lambda (problem)
+                         (cons (config-problem-class problem) (config-problem-names problem)))
+                       (invalid-configuration-problems condition))))))
+    (is eq :assembled (problems "good"))
+    (is equal '((:invalid-secret "lim.a")) (problems "bad"))))
+
+(define-test an-optional-key-that-is-not-set-has-no-value-and-is-not-resolved
+  (let ((config (assemble-configuration
+                 (list (lim-declaration "lim.a" :optional? t))
+                 :reader (constantly '())
+                 :resolver (lambda (reference)
+                             (declare (ignore reference))
+                             (error "resolved")))))
+    (true (config-applicable? config "lim.a"))
+    (is eq nil (config-value config "lim.a"))
+    (is equal '(("lim.a" :none ""))
+        (mapcar (lambda (row)
+                  (list (report-row-key row) (report-row-origin row) (report-row-value row)))
+                (effective-config-report config)))
+    (is eq :optional (declaration-default-kind (lim-declaration "lim.a" :optional? t)))
+    (false (declaration-required? (lim-declaration "lim.a" :optional? t)))))
+
+(define-test an-optional-key-takes-no-default
+  (fail (make-declaration "lim.e" :owner "lim" :type :string :default "x" :optional? t
+                                  :applicable? (constantly t))
+      invalid-declaration)
+  (fail (make-declaration "lim.f" :owner "lim" :type :string :optional? t
+                                  :default-function (constantly "x")
+                                  :applicable? (constantly t))
+      invalid-declaration))
+
+(define-test a-secret-validator-is-refused-off-a-secret-reference
+  (fail (make-declaration "lim.g" :owner "lim" :type :string
+                                  :secret-validator (constantly t)
+                                  :applicable? (constantly t))
+      invalid-declaration))

@@ -638,6 +638,17 @@ admitted before :RUNNING and none is refused after it."
     (when interruption
       (throw tag interruption))))
 
+(defun %startup-cursor-key (application tag configuration)
+  "The CURSOR-KEY of a start of APPLICATION: of the secret that CONFIGURATION
+holds for application.cursor-key-ref, which assembly has judged, or of 32
+random octets."
+  (let ((handle (konbini.lib.config:config-value configuration "application.cursor-key-ref")))
+    (if handle
+        (make-cursor-key (cursor-key-octets (konbini.lib.config:reveal-secret handle)))
+        (handler-case (make-cursor-key
+                       (funcall (application-runtime-random-octets application) 32))
+          (error () (%fail! application tag "application" "random_source_unavailable"))))))
+
 (defun %startup-steps! (application tag began-ms)
   "Steps 1 to 6 of the startup. A failure, an abort or a deadline leaves
 through a throw to TAG. The startup deadline is BEGAN-MS, or the clock now,
@@ -659,13 +670,11 @@ plus application.startup.deadline-ms."
     (setf (application-runtime-generation application)
           (handler-case (make-process-generation (application-runtime-random-octets application))
             (error () (%fail! application tag "application" "random_source_unavailable"))))
-    ;; The key that signs this start's cursors (ADR 0003, "Cursor properties";
-    ;; Phase 2, decision 15). Phase 3 replaces it with a secret reference, so
-    ;; that a cursor outlives its process. It is never reported.
+    ;; The key that signs this start's cursors (ADR 0003, "Cursor properties").
+    ;; From application.cursor-key-ref, so that a cursor outlives its process;
+    ;; unset, a fresh key each start. It is never reported.
     (setf (application-runtime-cursor-key application)
-          (handler-case (make-cursor-key
-                         (funcall (application-runtime-random-octets application) 32))
-            (error () (%fail! application tag "application" "random_source_unavailable"))))
+          (%startup-cursor-key application tag configuration))
     ;; Step 2
     (%checkpoint! application tag)
     (%read-catalog! application tag)

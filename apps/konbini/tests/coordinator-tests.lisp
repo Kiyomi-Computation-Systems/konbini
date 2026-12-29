@@ -390,7 +390,7 @@ application does not handle, so a call under the mutex fails the test."
 environment pairs, CLOCK and JITTER replace the fake clock and the default
 jitter, LISTEN-FUNCTION the listen function, which otherwise binds nothing,
 and ON-EVENT the event function."
-  (let* ((configuration (assemble-profile-configuration
+  (let* ((configuration (st-assemble-profile-configuration
                          profile
                          :reader (lambda ()
                                    (append (fk-database-pairs profile)
@@ -469,7 +469,7 @@ and ON-EVENT the event function."
 (define-test coordinator-make-application-checks-its-types
   (multiple-value-bind (world profile application) (fk-setup)
     (declare (ignore application))
-    (let ((configuration (assemble-profile-configuration
+    (let ((configuration (st-assemble-profile-configuration
                           profile :reader (lambda () (fk-database-pairs profile)))))
       (fail (make-application "profile" configuration) type-error)
       (fail (make-application profile "configuration") type-error)
@@ -591,7 +591,7 @@ and ON-EVENT the event function."
       (is string= "01010101010101010101010101010101" generation)
       ;; the generation and the cursor key
       (is = 2 (fk-world-generation-counter world))
-      (let ((configuration (assemble-profile-configuration
+      (let ((configuration (st-assemble-profile-configuration
                             profile :reader (lambda () (fk-database-pairs profile)))))
         (mapc (lambda (construction)
                 (is string= generation (third construction))
@@ -1374,7 +1374,7 @@ the condition arises in STOP-APPLICATION!."
   (let* ((world (make-fk-world))
          (profile (fk-chain-profile world '()))
          (other (fk-chain-profile world '() :names '("delta")))
-         (configuration (assemble-profile-configuration
+         (configuration (st-assemble-profile-configuration
                          other :reader (lambda () (fk-database-pairs other))))
          (application (make-application profile configuration
                                         :clock (fk-clock world)
@@ -1565,7 +1565,7 @@ the condition arises in STOP-APPLICATION!."
 (define-test coordinator-the-default-clock-reaches-the-constructors
   (let* ((world (make-fk-world))
          (profile (fk-chain-profile world '()))
-         (configuration (assemble-profile-configuration
+         (configuration (st-assemble-profile-configuration
                          profile :reader (lambda () (fk-database-pairs profile))))
          (application (make-application profile configuration
                                         :random-octets (fk-random world)
@@ -1584,7 +1584,7 @@ of four passes its constructors, and the counts the source was asked for."
   (let* ((counts '())
          (world (make-fk-world))
          (profile (fk-chain-profile world '() :names '("alpha")))
-         (configuration (assemble-profile-configuration
+         (configuration (st-assemble-profile-configuration
                          profile :reader (lambda () (fk-database-pairs profile))))
          (application (make-application
                        profile configuration :clock (fk-clock world)
@@ -2617,7 +2617,7 @@ never called and its mount is not validated."
 its owned configuration."
   (multiple-value-bind (world profile) (fk-setup)
     (declare (ignore world))
-    (fail (assemble-profile-configuration
+    (fail (st-assemble-profile-configuration
            profile
            :reader (lambda ()
                      (list (cons "KONBINI_ALPHA_DATABASE_PATH" "/data/a.db")
@@ -3504,7 +3504,7 @@ configuration that does not fit the profile, and signals nothing."
   (let* ((world (make-fk-world))
          (with (fk-chain-profile world nil :providers (fk-all-providers world)))
          (without (fk-chain-profile world nil))
-         (configuration (assemble-profile-configuration
+         (configuration (st-assemble-profile-configuration
                          without :reader (lambda () (fk-database-pairs without))))
          (application (make-application with configuration
                                         :clock (fk-clock world)
@@ -3571,7 +3571,7 @@ signal it notes itself. ACT is called with the service and the box."
                                 (declare (ignore context))
                                 (funcall act service)
                                 (note-signal! box)))))
-    (serve! profile :environment (lambda () '()) :output output :signal-box box
+    (serve! profile :environment (lambda () (st-entries '())) :output output :signal-box box
                     :install-signal-handlers? nil :listen-function (fk-null-listen-function)
                     :heap-bytes (* 1024 1024 1024))
     (uiop:split-string (string-right-trim '(#\Newline) (get-output-stream-string output))
@@ -3611,7 +3611,7 @@ signal it notes itself. ACT is called with the service and the box."
          (profile (sc-profile (lambda (service context) (declare (ignore service context)))
                               (lambda (given) (setf arguments given))))
          (application (make-application
-                       profile (assemble-profile-configuration profile :reader (lambda () '()))
+                       profile (st-assemble-profile-configuration profile :reader (lambda () '()))
                        :wall-clock wall-clock :random-octets random-octets
                        :listen-function (fk-null-listen-function))))
     (is eq :running (start-application! application))
@@ -3650,7 +3650,7 @@ end and tick once, so the failure is reported on this thread."
          (profile (sc-profile (lambda (service context)
                                 (sc-fail-a-worker! service context)
                                 (note-signal! box)))))
-    (serve! profile :environment (lambda () '()) :output output :signal-box box
+    (serve! profile :environment (lambda () (st-entries '())) :output output :signal-box box
                     :install-signal-handlers? nil :listen-function (fk-null-listen-function)
                     :heap-bytes (* 1024 1024 1024))
     (let* ((text (get-output-stream-string output))

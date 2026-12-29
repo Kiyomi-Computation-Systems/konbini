@@ -180,12 +180,26 @@ TYPE is one of:
                                       (values (copy-seq text) t)
                                       (values nil nil)))))
 
+(alexandria:define-constant +default-secret-max-octets+ 4096
+  :documentation "The greatest number of octets a secret may have when its
+declaration states no other (CD-43).")
+
 (defstruct (secret-reference (:copier nil) (:constructor %make-secret-reference))
   "A parsed secret reference (ADR 0009): its SCHEME, :ENV or :FILE, and its
-PAYLOAD, the variable name or the absolute path. A reference is not a
-secret, but it is never printed: the print form shows the scheme only."
+PAYLOAD, the variable name or the absolute path; and MAX-OCTETS, the greatest
+number of octets a resolver may read for it. ASSEMBLE-CONFIGURATION gives the
+resolver a reference that carries the limit of the declaration. A reference
+is not a secret, but it is never printed: the print form shows the scheme
+only."
   (scheme nil :read-only t :type (member :env :file))
-  (payload "" :read-only t :type string))
+  (payload "" :read-only t :type string)
+  (max-octets +default-secret-max-octets+ :read-only t :type (integer 1)))
+
+(defun limited-reference (reference max-octets)
+  "A SECRET-REFERENCE like REFERENCE with the limit MAX-OCTETS."
+  (%make-secret-reference :scheme (secret-reference-scheme reference)
+                          :payload (secret-reference-payload reference)
+                          :max-octets max-octets))
 
 (defun parse-secret-reference (text)
   "The SECRET-REFERENCE that TEXT spells, or NIL when TEXT is not one. The

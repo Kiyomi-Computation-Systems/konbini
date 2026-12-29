@@ -60,7 +60,7 @@ refuses 3..3
 # checks fail on the made-up versions given here, and that is not the point.
 pinned=$(sed -n 's/^SQLITE_VERSION *:= *//p' "$root/Makefile")
 pin_reports() {
-  out=$(SBCL_VERSION=none ASDF_VERSION=none SQLITE_VERSION=$1 OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'sqlite')
+  out=$(SBCL_VERSION=none ASDF_VERSION=none SQLITE_VERSION=$1 ARGON2_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'sqlite')
   case $out in
     *"$2"*) pass=$((pass + 1)); printf 'ok   pin %s: %s\n' "$1" "$2" ;;
     *) fail=$((fail + 1)); printf 'FAIL pin %s should report "%s", got: %s\n' "$1" "$2" "$out" >&2 ;;
@@ -78,7 +78,7 @@ trap 'rm -rf "$stubs"' EXIT
 trap 'exit 130' INT TERM
 sbcl_reports() {
   stub=$stubs/$1; shift
-  out=$(SBCL=$stub SBCL_VERSION=$sbcl_pinned ASDF_VERSION=none SQLITE_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'sbcl-version')
+  out=$(SBCL=$stub SBCL_VERSION=$sbcl_pinned ASDF_VERSION=none SQLITE_VERSION=none ARGON2_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'sbcl-version')
   for want in "$@"; do
     case $out in
       *"$want"*) pass=$((pass + 1)); printf 'ok   sbcl stub %s: %s\n' "${stub##*/}" "$want" ;;
@@ -102,7 +102,7 @@ sbcl_reports failing "doctor: FAILED sbcl-version: found 'no sbcl', pinned 'SBCL
 # varies. Only the asdf-version line is looked at.
 asdf_pinned=$(sed -n 's/^ASDF_VERSION *:= *//p' "$root/Makefile")
 asdf_reports() {
-  out=$(SBCL_VERSION=none ASDF_VERSION=$1 SQLITE_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'asdf-version')
+  out=$(SBCL_VERSION=none ASDF_VERSION=$1 SQLITE_VERSION=none ARGON2_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'asdf-version')
   case $out in
     *"$2"*) pass=$((pass + 1)); printf 'ok   asdf pin %s: %s\n' "$1" "$2" ;;
     *) fail=$((fail + 1)); printf 'FAIL asdf pin %s should report "%s", got: %s\n' "$1" "$2" "$out" >&2 ;;
@@ -115,7 +115,7 @@ asdf_reports "${asdf_pinned}0" "doctor: FAILED asdf-version: SBCL's ASDF is '$as
 # libyaml (check 6): the sealed SBCL, and the same behind a stub that cannot
 # load it. Only the libyaml line is looked at.
 libyaml_reports() {
-  out=$(SBCL=$1 SBCL_VERSION=none ASDF_VERSION=none SQLITE_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'libyaml')
+  out=$(SBCL=$1 SBCL_VERSION=none ASDF_VERSION=none SQLITE_VERSION=none ARGON2_VERSION=none OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'libyaml')
   case $out in
     *"$2"*) pass=$((pass + 1)); printf 'ok   libyaml: %s\n' "$2" ;;
     *) fail=$((fail + 1)); printf 'FAIL libyaml should report "%s", got: %s\n' "$2" "$out" >&2 ;;
@@ -126,6 +126,71 @@ printf '#!/bin/sh\ncase ${DOCTOR_LIBRARY:-} in libyaml*) exit 1 ;; esac\nexec "%
 chmod +x "$stubs/no-libyaml"
 libyaml_reports "$real_sbcl" "doctor: ok libyaml (libyaml-0.so.2)"
 libyaml_reports "$stubs/no-libyaml" "doctor: FAILED libyaml: SBCL cannot load libyaml-0.so.2 or libyaml.so"
+
+# The libargon2 pin (check 5, decision 12). The library exports no release
+# string, so the doctor judges the file SBCL loaded: the version in a Guix
+# store item's name, or the stamp ci/install-argon2.sh wrote beside what it
+# built. The rule needs no SBCL.
+argon2_pinned=$(sed -n 's/^ARGON2_VERSION *:= *//p' "$root/Makefile")
+argon2_judges() { # STATUS NAME PATH [VERSION [CHECKSUMS]]
+  want=$1; said=$2; shift 2
+  out=$(sh "$root/scripts/doctor.sh" argon2-library-ok "$1" "${2:-$argon2_pinned}" ${3:+"$3"} 2>&1)
+  got=$?
+  if [ "$got" = "$want" ]; then
+    pass=$((pass + 1)); printf 'ok   argon2 %s\n' "$said"
+  else
+    fail=$((fail + 1)); printf 'FAIL argon2 %s: status %s, wanted %s: %s\n' "$said" "$got" "$want" "$out" >&2
+  fi
+}
+hash32=nzzz9llxzjsw6ldik6j02lmjqp2i50k5
+argon2_judges 0 'accepts the Guix package of the pin' \
+  "/gnu/store/$hash32-argon2-$argon2_pinned/lib/libargon2.so.1"
+argon2_judges 1 'refuses the Guix package of another version' \
+  "/gnu/store/$hash32-argon2-20171227/lib/libargon2.so.1"
+argon2_judges 1 'refuses a version that only begins with the pin' \
+  "/gnu/store/$hash32-argon2-${argon2_pinned}1/lib/libargon2.so.1"
+argon2_judges 1 'refuses another store item that ends in the pin' \
+  "/gnu/store/$hash32-argon2-static-$argon2_pinned/lib/libargon2.so.1"
+argon2_judges 1 'refuses the same names outside the store' \
+  "$stubs/gnu/store/$hash32-argon2-$argon2_pinned/lib/libargon2.so.1"
+argon2_judges 1 'refuses the distribution library, which has no stamp' \
+  /usr/lib/x86_64-linux-gnu/libargon2.so.1
+argon2_judges 1 'refuses no path' ''
+
+# A prefix as ci/install-argon2.sh leaves it, its library a stand-in file.
+source_sha=$(sed -n "s/  phc-winner-argon2-$argon2_pinned\\.tar\\.gz\$//p" "$root/ci/checksums.sha256")
+prefix=$stubs/argon2
+built=$prefix/lib/libargon2.so.1
+mkdir -p "$prefix/lib"
+printf 'a library\n' >"$built"
+library_sha=$(sha256sum <"$built" | cut -d' ' -f1)
+stamp() { # VERSION SOURCE LIBRARY
+  printf 'version=%s\nsource-sha256=%s\nlibrary-sha256=%s\n' "$1" "$2" "$3" >"$prefix/VERSION"
+}
+stamp "$argon2_pinned" "$source_sha" "$library_sha"
+argon2_judges 0 'accepts a build of the pin' "$built"
+argon2_judges 1 'refuses that build when the pin alone moves' "$built" 20990101
+printf '%064d  phc-winner-argon2-%s.tar.gz\n' 0 "$argon2_pinned" >"$stubs/other-sums"
+argon2_judges 1 'refuses that build when the checksum line alone changes' \
+  "$built" "$argon2_pinned" "$stubs/other-sums"
+: >"$stubs/no-sums"
+argon2_judges 1 'refuses a pin with no checksum line' "$built" "$argon2_pinned" "$stubs/no-sums"
+stamp 20171227 "$source_sha" "$library_sha"
+argon2_judges 1 'refuses a stamp of another version' "$built"
+stamp "$argon2_pinned" "$source_sha" "$library_sha"
+printf 'another library\n' >"$built"
+argon2_judges 1 'refuses a library that is not the one stamped' "$built"
+
+# The full run: only the argon2 line is looked at.
+argon2_reports() {
+  out=$(SBCL_VERSION=none ASDF_VERSION=none SQLITE_VERSION=none ARGON2_VERSION=$1 OCICL_TAG=none sh "$root/scripts/doctor.sh" 2>&1 | grep 'argon2')
+  case $out in
+    *"$2"*) pass=$((pass + 1)); printf 'ok   argon2 pin %s: %s\n' "$1" "$2" ;;
+    *) fail=$((fail + 1)); printf 'FAIL argon2 pin %s should report "%s", got: %s\n' "$1" "$2" "$out" >&2 ;;
+  esac
+}
+argon2_reports "$argon2_pinned" "doctor: ok argon2 (libargon2.so.1, $argon2_pinned"
+argon2_reports 20990101 "doctor: FAILED argon2: "
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

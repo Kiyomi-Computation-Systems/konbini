@@ -974,7 +974,7 @@ scope", not here.
   three providers are still fakes; ADR 0001 EV 7 and 11 on Koseki's
   constructor (WP27).
 - [ ] ADR 0009 AC 6 and 8, and AC 9 for Koseki's keys (WP21, WP33).
-- [ ] The cursor key is a secret reference; CD-43 is closed (WP4).
+- [X] The cursor key is a secret reference; CD-43 is closed (WP4).
 - [ ] One =libargon2= version in the container, CI and the image; the hash
   half of ADR 0007 AC 46 (WP5, WP20, WP40).
 
@@ -1074,7 +1074,7 @@ text changes only on the owner's word (AGENTS.md).
 
 | # | Package | Decision | Recommended |
 |---+---------+----------+-------------|
-| 9 | WP4 | Whether =application.public-origin= is required in a profile with no service that authenticates. ADR 0014 says "required" with no condition | Required everywhere, as written; every test environment gains one line. The other choice needs the owner's reading of "required". *Decided by the owner on 2026-12-28:* as recommended |
+| 9 | WP4 | Whether =application.public-origin= is required in a profile with no service that authenticates. ADR 0014 says "required" with no condition | Required everywhere, as written; every test environment gains one line. The other choice needs the owner's reading of "required". *Decided by the owner on 2026-12-28:* as recommended. *Also decided, 2026-12-29:* an explicit port 443 is refused, so that an origin has one spelling |
 | 10 | WP4 | The cursor key's name, and whether it is required. No record names it; today a key is made at each start (P2 decision 15) | =application.cursor-key-ref=, optional, with today's random key as the default: leaving it out only makes clients restart a list after a restart. Needs an amendment of ADR 0009. *Decided by the owner on 2026-12-28:* as recommended |
 | 11 | WP4 | The size limit of a secret file. The password blocklist is declared as a secret reference and is a list | A limit for each declaration: small for keys, larger and documented for the blocklist. The limits proposed: 4 KiB for a key, 16 MiB for the blocklist. *Decided by the owner on 2026-12-28:* as recommended |
 | 12 | WP5 | How =libargon2= is pinned. Today: Guix's package, fixed by the channel commit, and Ubuntu's and Debian's, unpinned; nothing holds the three to one version, against ADR 0015 | Built from checksummed source, as SQLite is. It is the only choice that gives one version in three places; it adds CI minutes, measured before it is chosen. The Guix container keeps Guix's package and the doctor compares the versions. *Decided by the owner on 2026-12-28:* as recommended |
@@ -1084,7 +1084,7 @@ text changes only on the owner's word (AGENTS.md).
 | 16 | WP12 | Where the fragment value and its check live | =konbini.lib.sqlite=: one check, called by each suite |
 | 17 | WP18 | When the =deletion-participant= and =request-stage-fence= groups are written. No Phase 3 service runs either | Phase 4, with Akaibu. A suite written against a fixture alone would be fitted to a toy |
 | 18 | WP16 | A proposal (=.plans/proposals/shimbun-simplification.org=) asks whether Shimbun keeps a non-renewing checkpoint before the leases library is built | Build ADR 0018's six functions as they stand; the proposal is not a binding record |
-| 19 | WP4 (a key's encoding), WP20, WP21 | The wire form of the three credentials, the CSRF token's derivation, the encoding of a verifier key, the blocklist's form. Sessions and tokens outlive a release, so a form is costly to change | A type prefix, the public UUIDv7 and the secret in unpadded base64url; CSRF as HMAC-SHA-256 keyed by the session secret over a fixed label; a key as exactly 64 lowercase hexadecimal digits; the blocklist as UTF-8 lines compared after NFC and case folding. Shown to the owner as examples before WP21 |
+| 19 | WP4 (a key's encoding), WP20, WP21 | The wire form of the three credentials, the CSRF token's derivation, the encoding of a verifier key, the blocklist's form. Sessions and tokens outlive a release, so a form is costly to change | A type prefix, the public UUIDv7 and the secret in unpadded base64url; CSRF as HMAC-SHA-256 keyed by the session secret over a fixed label; a key as exactly 64 lowercase hexadecimal digits; the blocklist as UTF-8 lines compared after NFC and case folding. Shown to the owner as examples before WP21. *Decided by the owner on 2026-12-29, for a key's encoding only:* exactly 64 lowercase hexadecimal digits; the rest waits for WP20 and WP21 |
 | 20 | WP22, WP25 (lists), WP32 (filters) | Login-name normalization and limits, display-name and label limits, the sort order of the seven lists, the names of the time-range filters | Login names: NFC, case folded, 1 to 64 code points, no whitespace or control characters. Lists by =-created_at= with the identifier as tie-breaker |
 | 21 | WP19 | Two points of the schema: where a tombstone lives, and whether the accepted key generations are stored. ADR 0012 audits a key-generation change; the model's KEY rules name no audit event; preflight may not write | A tombstone table of its own, so finalization removes the account row; the accepted labels stored, and they and the audit event written at Koseki's start, not at preflight |
 | 22 | WP23 | Which failed authentications are audited. ADR 0012 says "selected by policy" and no policy exists | No audit row for a failed authentication, only a log event: a row for each failure lets an unauthenticated caller grow the database |
@@ -1196,6 +1196,23 @@ None changes a record's text here.
   by the command and the service gets both.
 - *WP23:* =:random-octets= gives 1 to 4096 octets and can signal
   =random-source-unavailable=.
+- *WP6:* =application.public-origin= is held to the one spelling a browser
+  sends in =Origin=, so the comparison can be of strings: =https=, a
+  lowercase host, no path, no port 443, no name with a numeric last label.
+  An IPv6 literal is not checked for its shortest form (MD-LIF-94).
+- *WP20, WP21:* the check for a key of 64 lowercase hexadecimal digits is
+  inside =konbini.app=, which a service may not depend on: WP21 moves it
+  to a library before Koseki's six keys use it. Cross-key rules run before
+  secrets are resolved and see references only, so "the six keys differ"
+  cannot be such a rule. Resolving a 16 MiB secret allocated 224 MiB
+  (measured by the review), and each reveal copies it: decide the
+  blocklist's form with that in view. A secret that begins with a blank
+  line, or ends with a blank line or a CRLF, is refused.
+- *WP40:* =libargon2= is absent from the final image; the toolchain stage
+  holds it under =/opt/argon2=.
+- *Operators:* every operator command now needs =application.public-origin=,
+  and a cursor key that is set but wrong refuses =backup= and =restore= too,
+  since a command checks the whole configuration (MD-LIF-94).
 - *Operators:* =restore= can now refuse with =database_busy= while another
   connection reads or writes the database; the database is unchanged and
   the safety copy stays (README).
@@ -1207,3 +1224,4 @@ None changes a record's text here.
 | 2026-12-28 | Five read-only planners, then the foreman | The records that give Phase 3 its work (ADR 0002 to 0005, 0007 to 0009, 0012, 0014, 0015, 0018, the Koseki state model, the verification plan, the coverage manifest, the ledger), the code as it is, and what Phases 1 and 2 hand on. Their reports are in the ignored directory =.guix-env/tmp/phase3-inputs/= of the owner's checkout and do not survive a fresh clone | This plan. Seventeen of the planners' load-bearing citations were checked against the records and the code, and held. Nothing was run. ADR 0001, 0006, 0010, 0011, 0013, 0016 and 0017 were read only in part or not at all | A read-only review |
 | 2026-12-28 | A read-only review of the draft | Every numbered citation and quoted heading; the 67 transitions, the 120 acceptance criteria of ADR 0004, 0012 and 0014, and the Phase 2 rows that name Phase 3, each for a home; the order of the packages; the table of what exists, against the code; the decisions, against the records and Phase 2's decisions | Twelve blocking findings and about thirty smaller ones, all corrected: the exit sentence claimed on an executable with no protected operation outside Koseki; ADR 0007 AC 25 to 27 and ADR 0009 AC 7, which Koseki alone cannot meet; criteria cited at a package that only begins them (the rule that a criterion is ticked at its last package is new); two decisions placed after the package that first needs them, each against a record without saying so; an order among three libraries; the secret canary and the generated histories, which the verification plan requires from the first package that handles a secret; five headings that do not exist; =libargon2='s sources miscounted. The transitions, the criteria and the four runs were each found once | Decisions 9 to 32, each at its package. Not checked by the review: the race rows of the verification plan against the packages; the supervisor, pool and migration runner; ADR 0006, 0010, 0011, 0013, 0016 and 0017 |
 | 2026-12-29 | Three builders, a read-only review, the foreman | WP1, WP2 and WP3 as built | The review ran 35 planted defects, of which 16 passed every test; it found no lost commit and no wrong verdict of the lint. Six findings were blocking: four tests that could not fail for a main claim, ADR 0002's wording, and CD-27. Corrected, each new test watched failing; the foreman planted six defects of its own across the two rounds, all caught. =make check= passed from cleared caches after each round. | FL-APP-19; MD-LIF-90 (a start step that never returns) and MD-LIF-91, each at its package. Not run: arm64, the image |
+| 2026-12-29 | Two builders, a read-only review, the foreman | WP4 and WP5 as built | The first whole check failed: the worker probe lacked the origin that is now required; corrected by the foreman. The review found no wrong behaviour and no leak of a secret. It planted 32 defects, of which 15 passed every test, three of them on a main claim (half the cursor key unused; an =env:= secret counted in characters; the tarball's checksum step deleted). Corrected, each new test watched failing. | The image build and arm64 are shown by CI alone. MD-LIF-94 and MD-LIF-95 |

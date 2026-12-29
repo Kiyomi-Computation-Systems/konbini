@@ -46,7 +46,8 @@ and a disabled service \"attic\" with one key, which therefore does not apply."
                 (format nil "KONBINI_VAULT_TEST_TOKEN=env:~A" *ec-payload*)
                 (format nil "KONBINI_VAULT_TEST_NOTE=~A" *ec-sensitive*)
                 (format nil "KONBINI_VAULT_TEST_URL=~A" *ec-url*)
-                "KONBINI_SPINE_STORE_DATABASE_PATH=/nonexistent/ec/app.db")
+                "KONBINI_SPINE_STORE_DATABASE_PATH=/nonexistent/ec/app.db"
+                "KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example")
           more))
 
 (defun ec-run (entries &key (profile (ec-profile)))
@@ -70,7 +71,7 @@ value."
   "Shown first: what KONBINI.LIB.CONFIG:EFFECTIVE-CONFIG-REPORT puts in a row."
   (let* ((entries (ec-entries))
          (configuration
-           (assemble-profile-configuration
+           (st-assemble-profile-configuration
             (ec-profile)
             :reader (make-environment-reader (lambda () entries))
             :resolver (make-secret-resolver (lambda () entries))))
@@ -97,7 +98,7 @@ value."
            (keys (mapcar #'first rows))
            (declared (mapcar #'konbini.lib.config:report-row-key
                              (konbini.lib.config:effective-config-report
-                              (assemble-profile-configuration
+                              (st-assemble-profile-configuration
                                (ec-profile)
                                :reader (make-environment-reader (lambda () (ec-entries)))
                                :resolver (make-secret-resolver (lambda () (ec-entries))))))))

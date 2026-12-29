@@ -20,4 +20,4 @@
   (:import-from #:konbini.lib.sqlite #:database-lock-held)
   (:import-from #:konbini.lib.test-support
                 #:check-property #:gen-choice #:gen-integer #:gen-tuple)
-  (:import-from #:parachute #:define-test #:is #:true #:false #:fail))
+  (:import-from #:parachute #:define-test #:is #:true #:false #:fail #:of-type))
