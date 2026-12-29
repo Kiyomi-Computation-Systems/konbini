@@ -156,15 +156,42 @@ Schema Object of its own."
         (%subschemas schema pointer)))
       '()))
 
+(defun %parameter-or-header? (pointer)
+  "True when POINTER, one that %SCAN visits, names a Parameter or a Header
+Object."
+  (or (%entry-of-map? pointer "headers") (%entry-of-map? pointer "parameters")))
+
+(defun %holder-example-findings (document schema-pointer)
+  "The :INVALID-EXAMPLE findings of the examples beside the Schema Object at
+SCHEMA-POINTER when a Parameter or Header Object holds it, itself or by a media
+type of its content; none for the schema of anything else, whose examples
+%MEDIA-FINDINGS judges."
+  (let ((holder (%parent-pointer schema-pointer)))
+    (if (or (%parameter-or-header? holder)
+            (and (%entry-of-map? holder "content")
+                 (%parameter-or-header? (%parent-pointer (%parent-pointer holder)))))
+        (multiple-value-bind (examples unreadable)
+            (%examples-of document (values (%resolve document holder)) holder)
+          (append
+           (mapcar (lambda (at) (%make-finding :invalid-example at nil)) unreadable)
+           (alexandria:mappend
+            (lambda (example)
+              (%example-findings document schema-pointer (cdr example) (car example)))
+            examples)))
+        '())))
+
 (defun %event-findings (document events)
-  "The naming findings of the Schema Objects among EVENTS, as
-%SCAN conses them: last first."
+  "The findings of the Schema Objects among EVENTS, as %SCAN conses them, last
+first: their names, and the examples of the parameters and headers that hold
+them."
   (alexandria:mappend
    (lambda (event)
      (trivia:ematch event
        ((list :schema pointer)
-        (%property-findings (values (%resolve document pointer)) pointer
-                            :values-judged? (not (%header-schema? document pointer))))
+        (append
+         (%property-findings (values (%resolve document pointer)) pointer
+                             :values-judged? (not (%header-schema? document pointer)))
+         (%holder-example-findings document pointer)))
        (_ '())))
    (reverse events)))
 
@@ -309,11 +336,26 @@ POINTER. A reference has no content: its component is judged where it stands."
          (%item-body-findings document (cdr member) (%pointer pointer (car member))))
        (%entries-of callback))))
 
-(defun %missing-scheme (operation schemes)
+(defun %session-alone? (document security)
+  "True when SECURITY, that of an operation of DOCUMENT, is the session
+alternative and no other."
+  (and (json-array? security)
+       (= 1 (length security))
+       (let ((members (%entries-of (aref security 0))))
+         (and members
+              (endp (rest members))
+              (equal (car (first members))
+                     (%session-scheme-name
+                      (%entries-of document "components" "securitySchemes")))))))
+
+(defun %missing-scheme (document operation schemes)
   "The first of SCHEMES, sorted names, that no requirement of OPERATION's
-security names; NIL when there is none or the security is the empty array."
+security names; NIL when there is none, or the security is the empty array or
+the session alternative alone."
   (multiple-value-bind (security present?) (json-object-get operation "security")
-    (if (and present? (json-array? security) (zerop (length security)))
+    (if (and present?
+             (or (%session-alone? document security)
+                 (and (json-array? security) (zerop (length security)))))
         nil
         (let ((named (make-hash-table :test 'equal)))
           (when (json-array? security)
@@ -332,7 +374,7 @@ security names; NIL when there is none or the security is the empty array."
   "The findings of the operation itself. EXEMPT is a table from each exempted
 identifier to whether an operation has been seen with it."
   (let ((id (%operation-id-of operation))
-        (lacking (%missing-scheme operation schemes)))
+        (lacking (%missing-scheme document operation schemes)))
     (let ((exempt? (nth-value 1 (gethash id exempt))))
       (when exempt?
         (setf (gethash id exempt) t))
@@ -415,11 +457,17 @@ is a TYPE-ERROR.
   with the member's name as detail: an example of an application/problem+json
   media type under a response of an operation keyed by a status whose status
   member is not that status, or whose type is not the problem URN of its code
-  (pointer: the example, in the component when the response is one).
+  (pointer: the example, in the component when the response is one). An
+  example of a Parameter Object or a Header Object, or of a media type under
+  the content of one, is held to its schema beside it in the same way, wherever
+  the object stands; none is required, and without a schema it is not judged.
 - :MISSING-ALTERNATIVE (decision 26): an operation whose security is not the
   empty array does not name, over its requirements, every security scheme of
   components/securitySchemes. Pointer: the operation's security; detail: the
-  first scheme, in STRING< order, that it lacks.
+  first scheme, in STRING< order, that it lacks. The session's alone, the
+  one scheme whose type is apiKey and whose in is cookie, is not this fault: a
+  document does not say which operations refuse an API token, and COMPOSE
+  holds each to its manifest (:SECURITY-MISMATCH).
 - :NO-OWN-RESPONSE (decision 28): an operation has no response whose status
   is not one of +ADDED-RESPONSES+, and its identifier is not in
   OWN-RESPONSE-EXEMPT. Pointer: the operation's responses. An identifier of

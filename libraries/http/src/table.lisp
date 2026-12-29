@@ -242,9 +242,14 @@ so its candidates are compared with those of the structures after it."
                                  :initial-value found))))))
     (walk (%structure-buckets candidates) '())))
 
+(defun %policy-data (operation)
+  "The policy of OPERATION as data that EQUAL compares."
+  (let ((policy (operation-policy operation)))
+    (if (policy? policy) (policy-form policy) policy)))
+
 (defun %head-ids (candidates administration)
   "The identifiers of the HEAD operations with no GET operation of the same
-composed template, kind, policy, authentication and validator."
+composed template, kind, policy, authentication, principal and validator."
   (declare (ignore administration))
   (let* ((routes (mapcar #'%candidate-%route candidates))
          (gets (make-hash-table :test 'equal)))
@@ -260,8 +265,10 @@ composed template, kind, policy, authentication and validator."
                       (not (and get
                                 (eq (operation-kind (%route-%operation route))
                                     (operation-kind (%route-%operation get)))
-                                (eq (operation-policy (%route-%operation route))
-                                    (operation-policy (%route-%operation get)))
+                                (equal (%policy-data (%route-%operation route))
+                                       (%policy-data (%route-%operation get)))
+                                (eq (operation-principal (%route-%operation route))
+                                    (operation-principal (%route-%operation get)))
                                 (eq (operation-authentication (%route-%operation route))
                                     (operation-authentication (%route-%operation get)))
                                 (eq (operation-validator (%route-%operation route))
@@ -505,8 +512,8 @@ operation that has that fault, each once, in ascending order:
   :HEAD-INCONSISTENT      an operation of method :HEAD for which there is
                           no operation of method :GET with the same
                           composed path template (STRING=), or whose kind,
-                          policy, :AUTHENTICATION or :VALIDATOR declaration
-                          differs from that GET operation's. The HEAD
+                          policy, :AUTHENTICATION, :PRINCIPAL or :VALIDATOR
+                          declaration differs from that GET operation's. The HEAD
                           operation is the one reported.
   :ADMINISTRATION-OUTSIDE-ADMIN  an operation of kind :ADMINISTRATION in the
                           manifest of a capability other than

@@ -74,6 +74,19 @@ check --base "$tmp/base.json"
 expect 1 '^check-openapi: profile spine, enabled [^:]*: not-snake-case at "/' \
   "a publication fault is a line with profile, enablement, reason and pointer"
 
+# an example that breaks its schema, of a parameter and of a header
+plant_example() { # NAME SED-SCRIPT POINTER
+  sed "$2" "$base" >"$tmp/base.json"
+  cmp -s "$base" "$tmp/base.json" && fail "the example of $1 was not planted"
+  check --base "$tmp/base.json"
+  expect 1 "^check-openapi: profile spine, enabled [^:]*: invalid-example at \"$3\"" \
+    "the example of $1 is held to its schema"
+}
+plant_example "a parameter" 's/"in":"query","name":"limit"/"example":"many",&/' \
+  /components/parameters/PageLimit/example
+plant_example "a header" 's/"RetryAfter":{/&"example":"soon",/' \
+  /components/headers/RetryAfter/example
+
 # a stale document, and beside it a leftover file that holds what is compiled in
 stale='^check-openapi: profile spine: the OpenAPI document compiled in for the application '
 mkdir -p "$tmp/tree/build" && cp -r build/openapi "$tmp/tree/build/openapi"

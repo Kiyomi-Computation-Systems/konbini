@@ -334,6 +334,204 @@ text that follows the head. The three values of HC-PARSE-RESPONSE."
     (is = 401 (first (st-private-post application)))
     (stop-application! application)))
 
+;;; Stage 1: the operation's principal and policy (ADR 0014, "Operations that
+;;; require a session"; ADR 0018; Phase 3 plan, WP6)
+
+(defvar *st-seen* '()
+  "The request values the authenticator of ST-WATCHING-AUTHENTICATE was given,
+newest first.")
+
+(defun st-watching-authenticate (route head request)
+  "ST-AUTHENTICATE, which keeps the request value it is given."
+  (push request *st-seen*)
+  (st-authenticate route head request))
+
+(defun st-guarded-operations ()
+  "Operations that refuse some principals: one takes a session only, one an
+administrator, one a session or an administrator, and the last needs a session
+that is an administrator, an If-Match and a body. ST-GUARDED-PROFILE adds one
+of the kind :ADMINISTRATION."
+  (flet ((guarded (id method &rest keys)
+           (apply #'st-operation id method (concatenate 'string "/" id)
+                  :kind :non-json :authentication :required
+                  :handler (bd-text id) keys)))
+    (list (guarded "session" :get :principal :session)
+          (guarded "admin" :get :policy '(:permission :admin))
+          (guarded "either" :get
+                   :policy '(:any-of (:session-principal) (:permission :admin)))
+          (guarded "change" :put :principal :session :policy '(:permission :admin)
+                                 :validator :required :body :json
+                                 :validate #'st-remember))))
+
+(defun st-guarded-profile ()
+  "ST-PROFILE of ST-GUARDED-OPERATIONS, with the administration capability of one
+operation, which takes an administrator."
+  (make-profile
+   :id :st
+   :services
+   (list (make-service-spec
+          :id :st :required? t :default-enabled? t
+          :constructor (lambda (&rest arguments &key &allow-other-keys)
+                         (apply #'dp-make-service arguments))
+          :capabilities
+          (list (make-test-capability
+                 :id :st :default-mount "/api/v1/st"
+                 :manifest (lambda () (list :operations (st-guarded-operations))))
+                (make-test-capability
+                 :id :admin :default-mount "/api/v1/admin"
+                 :manifest (lambda ()
+                             (list :operations
+                                   (list (bd-operation
+                                          "guarded" :get "/guarded" :capability "admin"
+                                          :kind :administration :authentication :required
+                                          :policy '(:permission :admin)
+                                          :handler (bd-answer
+                                                    (list 200 '()
+                                                          (konbini.lib.json:json-object)))))))))))))
+
+(defun st-guarded-application (&rest pairs)
+  "A started application of ST-GUARDED-PROFILE that ST-WATCHING-AUTHENTICATE
+authenticates, with a clock that stands still, so that no rate window ends."
+  (let* ((profile (st-guarded-profile))
+         (application (make-application
+                       profile (st-assemble-profile-configuration
+                                profile
+                                :reader (lambda ()
+                                          (mapcar (lambda (pair)
+                                                    (cons (konbini.lib.config:environment-name
+                                                           (car pair))
+                                                          (cdr pair)))
+                                                  (st-allowing-insecure pairs))))
+                       :listen-function (dp-null-listen-function)
+                       :clock (constantly 5000)
+                       :authenticator #'st-watching-authenticate)))
+    (is eq :running (start-application! application))
+    (setf *st-seen* '() *st-bodies* '() *bd-requests* '())
+    application))
+
+(defun st-credential (kind &optional admin?)
+  "The header of a principal of KIND, an administrator when ADMIN?."
+  (ecase kind
+    (:session (cons "cookie" (st-cookie +fixture-subject-id+ :admin? admin?)))
+    (:api-token (cons "authorization" (st-bearer +fixture-subject-id+ :admin? admin?)))))
+
+(define-test stages-a-principal-the-operation-does-not-take-is-403-and-no-handler-runs
+  (let ((application (st-guarded-application)))
+    ;; for a session, a session that is an administrator, a token, a token that is
+    ;; a HEAD is held to what its GET is
+    (dolist (row '((:get "/st/session" 200 200 403 403) (:get "/st/admin" 403 200 403 200)
+                   (:get "/st/either" 200 200 403 200) (:get "/admin/guarded" 403 200 403 200)
+                   (:head "/st/session" 200 200 403 403) (:head "/st/admin" 403 200 403 200)))
+      (mapc (lambda (credential status)
+              (setf *bd-requests* '())
+              (let ((response (st-get application
+                                      :method (first row)
+                                      :path (concatenate 'string "/api/v1" (second row))
+                                      :headers (list (apply #'st-credential credential)))))
+                (is = status (first response) "~A ~A ~S" (first row) (second row) credential)
+                (is = (if (= status 200) 1 0) (length *bd-requests*)
+                    "~A ~A ~S: the handler's calls" (first row) (second row) credential)
+                (when (= status 403)
+                  (is equal '(403 "forbidden") (dp-summary response))
+                  (is eq nil (dp-header response :www-authenticate)))))
+            '((:session) (:session t) (:api-token) (:api-token t))
+            (cddr row)))
+    ;; no credential at all is still 401
+    (is = 401 (first (st-get application :path "/api/v1/st/session")))
+    (is = 0 (application-in-flight application))
+    (stop-application! application)))
+
+(defun st-guarded-status (application path credential)
+  "The status and the code of a GET of PATH, below /api/v1/st, with CREDENTIAL."
+  (dp-summary (st-get application :path (concatenate 'string "/api/v1/st" path)
+                                  :headers (list credential))))
+
+(define-test stages-a-refused-principal-over-the-limit-is-403-and-not-429
+  "ADR 0018, stage 3 after stage 1; ADR 0003, \"Request limits\"."
+  (let ((application (st-guarded-application
+                      '("application.rate-limit.requests-per-minute" . "60")))
+        (session (st-credential :session)))
+    (dotimes (index 60)
+      (is = 200 (first (st-guarded-status application "/session" session))))
+    ;; the subject's window is full
+    (is equal '(429 "rate_limited") (st-guarded-status application "/session" session))
+    (is equal '(403 "forbidden") (st-guarded-status application "/admin" session))
+    (is equal '(403 "forbidden")
+        (st-guarded-status application "/session" (st-credential :api-token)))
+    (stop-application! application)))
+
+(define-test stages-a-refused-principal-is-not-counted-against-the-limit
+  "ADR 0018: a request that stage 1 refuses is not counted."
+  (let ((application (st-guarded-application
+                      '("application.rate-limit.requests-per-minute" . "60"))))
+    (dotimes (index 70)
+      (is equal '(403 "forbidden")
+          (st-guarded-status application "/session" (st-credential :api-token))))
+    ;; the same subject has its whole window left
+    (dotimes (index 60)
+      (is = 200 (first (st-guarded-status application "/session" (st-credential :session)))))
+    (is equal '(429 "rate_limited")
+        (st-guarded-status application "/session" (st-credential :session)))
+    (stop-application! application)))
+
+(define-test stages-a-principal-is-refused-before-428-422-and-the-body
+  "ADR 0014, \"Where the check runs\"."
+  (let ((application (st-guarded-application))
+        (reads 0))
+    (labels ((change-at (target credential body &rest headers)
+               (let ((chunks (list (st-octets body))))
+                 (dp-summary
+                  (handle-request! application :put target
+                                   :headers (list* credential
+                                                   '("content-type" . "application/json") headers)
+                                   :peer-address "127.0.0.1"
+                                   :read-chunk (lambda () (incf reads) (pop chunks))))))
+             (change (&rest arguments)
+               (apply #'change-at "/api/v1/st/change" arguments)))
+      (let ((tag '("if-match" . "\"t\"")))
+        ;; a token, and a session without the permission
+        (dolist (credential (list (st-credential :api-token t) (st-credential :session)))
+          (is equal '(403 "forbidden") (change credential "{}") "no If-Match")
+          (is equal '(403 "forbidden") (change credential "{" tag) "a body that is not JSON")
+          (is equal '(403 "forbidden")
+              (change-at "/api/v1/st/change?colour=red" credential "{}" tag)
+              "an unknown query name"))
+        (is = 0 reads "no body was read")
+        (is = 0 (length *st-bodies*))
+        ;; the same requests of a principal it takes reach those refusals
+        (let ((taken (st-credential :session t)))
+          (is equal '(428 "precondition_required") (change taken "{}"))
+          (is equal '(400 "malformed_request") (change taken "{" tag))
+          (is equal '(422 "validation_error")
+              (change-at "/api/v1/st/change?colour=red" taken "{}" tag))
+          (is equal 200 (first (change taken "{}" tag))))))
+    (stop-application! application)))
+
+(define-test stages-the-client-address-decided-by-transport-reaches-the-authenticator-alone
+  (flet ((seen (application &rest arguments)
+           (setf *st-seen* '() *bd-requests* '())
+           (is = 200 (first (apply #'st-get application :path "/api/v1/st/session" arguments)))
+           (is = 1 (length *st-seen*))
+           (is = 1 (length *bd-requests*))
+           (is eq nil (getf (first *bd-requests*) :client-address))
+           (getf (first *st-seen*) :client-address)))
+    (let ((session (st-credential :session))
+          (forwarded '("x-forwarded-for" . "198.51.100.7, 203.0.113.9")))
+      ;; no trusted proxy: the peer, whatever it says of another
+      (let ((application (st-guarded-application)))
+        (is equal "192.0.2.4"
+            (seen application :peer "192.0.2.4" :headers (list session forwarded)))
+        (stop-application! application))
+      ;; behind one: what the proxy saw
+      (let ((application (st-guarded-application
+                          '("application.proxy.trusted-addresses" . "127.0.0.1"))))
+        (is equal "203.0.113.9"
+            (seen application :peer "127.0.0.1"
+                              :headers (list session forwarded '("x-forwarded-proto" . "https"))))
+        (is equal "192.0.2.4"
+            (seen application :peer "192.0.2.4" :headers (list session forwarded)))
+        (stop-application! application)))))
+
 ;;; The plan's watched failure: the credential is looked at after framing
 
 (define-test stages-a-wrong-media-type-with-no-credential-is-415-not-401

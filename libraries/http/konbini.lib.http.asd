@@ -11,8 +11,8 @@ and 204 (ADR 0003). It opens no socket and keeps no state; it reads a request bo
 only through the function its caller gives, under a limit. Paths are matched
 by Ningle, which is never given a request's body."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "ironclad" "ningle" "lack-component" "konbini.lib.json"
-               "konbini.lib.uuidv7")
+  :depends-on ("alexandria" "ironclad" "ningle" "lack-component" "konbini.lib.identity"
+               "konbini.lib.json" "konbini.lib.uuidv7")
   :pathname "src/"
   :serial t
   :components ((:file "package")
@@ -46,7 +46,7 @@ nothing; a service's /tests system runs the group."
   :depends-on ("konbini.lib.http" "konbini.lib.http/conformance"
                "konbini.lib.test-support" "parachute"
                "alexandria" "ningle" "lack-component" "myway"
-               "konbini.lib.json")
+               "konbini.lib.identity" "konbini.lib.identity/fixture" "konbini.lib.json")
   :pathname "tests/"
   :serial t
   :components ((:file "package")

@@ -16,7 +16,7 @@ document; what needs several of them, or the schema, is composition.")
                 #:mount-map #:mount-map-entries
                 #:route-table #:route-table-routes #:route-method #:route-path-template
                 #:route-operation
-                #:operation-id #:operation-kind #:operation-authentication
+                #:operation-id #:operation-kind #:operation-authentication #:operation-principal
                 #:operation-validator #:operation-body)
   (:import-from #:konbini.lib.json
                 #:json-equal? #:parse-json #:format-wire-timestamp #:parse-wire-timestamp

@@ -17,7 +17,8 @@ administration, or non-JSON operation\").")
 
 (defstruct (operation (:constructor %make-operation
                           (%method %template %id %kind %policy %contract %handler-factory
-                           %authentication %validator %body %idempotency-key %query))
+                           %authentication %validator %body %idempotency-key %query
+                           %principal))
                       (:copier nil)
                       (:predicate operation?)
                       (:conc-name %operation-))
@@ -34,7 +35,8 @@ READ-ROUTE-MANIFEST."
   (%validator :none :read-only t)
   (%body :none :read-only t)
   (%idempotency-key :none :read-only t)
-  (%query '() :type list :read-only t))
+  (%query '() :type list :read-only t)
+  (%principal :any :read-only t))
 
 (defstruct (route-manifest (:constructor %make-route-manifest (%operations))
                            (:copier nil)
@@ -80,6 +82,7 @@ then :DUPLICATE-KEY for a key of either given twice."
 
 (alexandria:define-constant +request-keys+
     '((:authentication :required :none)
+      (:principal :any :session)
       (:validator :none :required)
       (:body :none :json :merge-patch)
       (:idempotency-key :none :accepted))
@@ -101,10 +104,10 @@ parameter names and values\")."
                 value))))
 
 (defun %request-declaration (value method position)
-  "Five values, the authentication, the validator, the body, the
-idempotency key and the query names of the :REQUEST declaration VALUE of the
-operation of METHOD at POSITION. Signals MANIFEST-INVALID :BAD-REQUEST-DECLARATION at POSITION
-for any fault of VALUE."
+  "Six values, the authentication, the validator, the body, the idempotency
+key, the query names and the principal of the :REQUEST declaration VALUE of the
+operation of METHOD at POSITION. Signals MANIFEST-INVALID
+:BAD-REQUEST-DECLARATION at POSITION for any fault of VALUE."
   (flet ((refuse ()
            (error 'manifest-invalid :reason :bad-request-declaration :position position)))
     (unless (%proper-list? value)
@@ -129,18 +132,21 @@ for any fault of VALUE."
               (validator (value-of :validator))
               (body (value-of :body))
               (key (value-of :idempotency-key))
+              (principal (value-of :principal))
               (query (cdr (assoc :query pairs :test #'eq))))
           (unless (%query-declaration? query)
             (refuse))
           ;; the body fits the method (a PATCH has the merge-patch body, declared or
           ;; not: ADR 0003, "Merge Patch"); an unauthenticated operation takes no
-          ;; idempotency key (ADR 0003)
+          ;; idempotency key (ADR 0003) and has no principal
           (when (or (and (member method '(:get :head)) (not (eq body :none)))
                     (and (eq method :patch) (not (eq body :merge-patch)))
                     (and (eq body :merge-patch) (not (eq method :patch)))
-                    (and (eq authentication :none) (eq key :accepted)))
+                    (and (eq authentication :none)
+                         (or (eq key :accepted) (eq principal :session))))
             (refuse))
-          (values authentication validator body key (mapcar #'copy-seq query)))))))
+          (values authentication validator body key (mapcar #'copy-seq query)
+                  principal))))))
 
 (defun %ascii-lower? (char)
   (char<= #\a char #\z))
@@ -162,6 +168,33 @@ dot, and a lower-camel name (a to z, then ASCII letters and digits)."
               (every (lambda (char)
                        (or (%ascii-lower? char) (char<= #\A char #\Z) (%ascii-digit? char)))
                      (subseq value (1+ dot)))))))
+
+(defun %read-policy (value)
+  "The policy that VALUE, the value of :POLICY, says: :PUBLIC, the POLICY of a
+form of KONBINI.LIB.IDENTITY:POLICY-FORM, or NIL for anything else."
+  (if (eq value :public)
+      :public
+      (form-policy value)))
+
+(defun %session-form? (form)
+  "True when FORM, a policy form, refuses every API-token principal because it
+requires a session principal."
+  (case (first form)
+    (:session-principal t)
+    (:all-of (some #'%session-form? (rest form)))
+    (:any-of (every #'%session-form? (rest form)))
+    (t nil)))
+
+(defun %policy-fits? (policy authentication principal)
+  "True when POLICY, of %READ-POLICY, is one for an operation that declares
+AUTHENTICATION and PRINCIPAL: :PUBLIC exactly when there is no authentication,
+and no policy that requires a session where the operation takes any principal,
+since the document would then offer a token that is never taken."
+  (if (eq authentication :none)
+      (eq policy :public)
+      (and (policy? policy)
+           (or (eq principal :session)
+               (not (%session-form? (policy-form policy)))))))
 
 (defun %refuse-operation! (reason position)
   (error 'manifest-invalid :reason reason :position position))
@@ -193,8 +226,8 @@ POSITION is its index."
             (let ((kind (value :kind)))
               (unless (member kind +route-kinds+ :test #'eq)
                 (%refuse-operation! :bad-kind position))
-              (let ((policy (value :policy)))
-                (unless (and (keywordp policy) policy)
+              (let ((policy (%read-policy (value :policy))))
+                (unless policy
                   (%refuse-operation! :bad-policy position))
                 (let ((contract (value :contract)))
                   (unless (and (stringp contract) (plusp (length contract)))
@@ -202,14 +235,17 @@ POSITION is its index."
                   (let ((factory (value :handler-factory)))
                     (unless (functionp factory)
                       (%refuse-operation! :bad-handler-factory position))
-                    (multiple-value-bind (authentication validator body key query)
+                    (multiple-value-bind (authentication validator body key query principal)
                         (%request-declaration (if (assoc :request pairs :test #'eq)
                                                   (value :request)
                                                   '())
                                               method position)
+                      (unless (%policy-fits? policy authentication principal)
+                        (%refuse-operation! :bad-policy position))
                       (%make-operation method template (copy-seq id) kind policy
                                        (copy-seq contract) factory
-                                       authentication validator body key query))))))))))))
+                                       authentication validator body key query
+                                       principal))))))))))))
 
 (defun read-route-manifest (data)
   "The ROUTE-MANIFEST that DATA describes. DATA is plain data that a provider
@@ -234,9 +270,19 @@ in any order, and one optional eighth, :REQUEST:
                     \"archives.list_bookmarks\", \"Archives.list\",
                     \"archives.list.all\", \"-.a\" and \"a-.b\" are not.
   :KIND             one of +ROUTE-KINDS+.
-  :POLICY           the identifier of the operation's authentication and
-                    permission policy: a keyword other than NIL. What the
-                    identifier means is the application's.
+  :POLICY           who may call the operation, as plain data: :PUBLIC for
+                    an operation with :AUTHENTICATION :NONE and for no other;
+                    else a form that KONBINI.LIB.IDENTITY:FORM-POLICY reads:
+                      (:authentication)      any principal
+                      (:permission :admin)   one that holds the permission
+                      (:session-principal)   a session, not an API token
+                      (:subject ID)          that subject
+                      (:all-of FORM ...)  (:any-of FORM ...)
+                    A request whose context the policy does not allow is
+                    refused in stage 1 (OPERATION-ALLOWS?). A form that
+                    refuses every API token, by a :SESSION-PRINCIPAL that is
+                    the form, a part of an :ALL-OF or in every part of an
+                    :ANY-OF, needs :PRINCIPAL :SESSION beside it.
   :CONTRACT         the reference to the operation's request and response
                     contract: a string that is not empty.
   :HANDLER-FACTORY  a function. It is kept and never called here: the
@@ -247,6 +293,11 @@ in any order, and one optional eighth, :REQUEST:
                     at most once and each optional, with the first value of
                     each as its default. Absent is the same as empty.
                       :AUTHENTICATION  :REQUIRED or :NONE
+                      :PRINCIPAL       :ANY or :SESSION: :SESSION is for an
+                                       operation that refuses an API-token
+                                       principal whatever the request (ADR
+                                       0014, \"Operations that require a
+                                       session\")
                       :VALIDATOR       :NONE or :REQUIRED: whether the
                                        request needs an If-Match
                       :BODY            :NONE, :JSON or :MERGE-PATCH
@@ -264,7 +315,8 @@ in any order, and one optional eighth, :REQUEST:
                     body. :MERGE-PATCH is for :PATCH only. An operation
                     with :AUTHENTICATION :NONE does not give
                     :IDEMPOTENCY-KEY :ACCEPTED (ADR 0003: an
-                    unauthenticated operation takes no idempotency key).
+                    unauthenticated operation takes no idempotency key) nor
+                    :PRINCIPAL :SESSION.
 
 Signals a MANIFEST-INVALID with one of these reasons. POSITION is NIL for a
 fault of the top-level list (DATA, its keys, the value of :OPERATIONS) and
@@ -282,13 +334,17 @@ the zero-based index of the operation for a fault inside an operation:
                         provider-defined OPTIONS handler).
   :BAD-METHOD           any other method outside +ROUTE-METHODS+.
   :BAD-OPERATION-ID  :BAD-KIND  :BAD-POLICY  :BAD-CONTRACT
-  :BAD-HANDLER-FACTORY  the value under that key is not as described.
+  :BAD-HANDLER-FACTORY  the value under that key is not as described. A
+                        :POLICY that is well formed and does not fit the
+                        :REQUEST declaration is :BAD-POLICY too, looked for
+                        after it.
   :BAD-REQUEST-DECLARATION  the value of :REQUEST is not a proper list of an
-                        even number of items; has a key outside the five
+                        even number of items; has a key outside the six
                         above, or one twice; has a value outside its set, or
                         a :QUERY that is not as described; a
                         body that does not fit the method (above); or an
-                        idempotency key on an unauthenticated operation.
+                        idempotency key or a session principal on an
+                        unauthenticated operation.
 
 A template that PARSE-ROUTE-TEMPLATE refuses signals a TEMPLATE-INVALID
 with its reason and with TEMPLATE-INVALID-POSITION the zero-based index of
@@ -344,7 +400,8 @@ after it signal a TYPE-ERROR for anything but an OPERATION."
   (%operation-%kind operation))
 
 (defun operation-policy (operation)
-  "The policy identifier of OPERATION, a keyword."
+  "The policy of OPERATION: a KONBINI.LIB.IDENTITY policy, or :PUBLIC for an
+operation that declares no authentication."
   (check-type operation operation)
   (%operation-%policy operation))
 
@@ -363,6 +420,28 @@ after it signal a TYPE-ERROR for anything but an OPERATION."
 Signals a TYPE-ERROR for anything but an OPERATION."
   (check-type operation operation)
   (%operation-%authentication operation))
+
+(defun operation-principal (operation)
+  "The kind of principal OPERATION takes: :ANY (the default), or :SESSION for one
+that refuses every API-token principal. Signals a TYPE-ERROR for anything but an
+OPERATION."
+  (check-type operation operation)
+  (%operation-%principal operation))
+
+(defun operation-allows? (operation context)
+  "T when OPERATION, one that declares authentication, takes a request of
+CONTEXT, a KONBINI.LIB.IDENTITY request context: its principal kind is one
+OPERATION-PRINCIPAL takes, and OPERATION-POLICY allows it; else NIL. This is
+the request-only authorization of stage 1 that needs the principal alone (ADR
+0018). Signals a TYPE-ERROR for any other argument, an operation without
+authentication included."
+  (check-type operation operation)
+  (let ((policy (%operation-%policy operation)))
+    (check-type policy (satisfies policy?))
+    (let ((allowed? (allows? policy context)))
+      (and allowed?
+           (or (eq :any (%operation-%principal operation))
+               (eq :session (context-principal-kind context)))))))
 
 (defun operation-validator (operation)
   "Whether OPERATION needs an If-Match validator: :NONE (the default) or

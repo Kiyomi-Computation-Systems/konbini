@@ -12,12 +12,30 @@
 
 (defparameter *manifest-the-factory* (manifest-factory))
 
+(defun manifest-unauthenticated? (request)
+  "True when REQUEST, any value, is a :REQUEST declaration of no authentication."
+  (and (alexandria:proper-list-p request)
+       (evenp (length request))
+       (eq :none (getf request :authentication))))
+
+(defun manifest-policy-data (operation)
+  "The policy of OPERATION as data."
+  (let ((policy (operation-policy operation)))
+    (if (konbini.lib.identity:policy? policy)
+        (konbini.lib.identity:policy-form policy)
+        policy)))
+
 (defun manifest-op (&rest overrides)
   "A valid operation property list, with the pairs of OVERRIDES put over the
-defaults (a key of OVERRIDES replaces the default's value, in place)."
+defaults (a key of OVERRIDES replaces the default's value, in place). An operation
+whose :REQUEST declares no authentication is :PUBLIC unless OVERRIDES says
+otherwise."
   (let ((defaults (list :method :get :template "/bookmarks"
                         :operation-id (copy-seq "archives.listBookmarks")
-                        :kind :normal :policy :session
+                        :kind :normal
+                        :policy (if (manifest-unauthenticated? (getf overrides :request))
+                                    :public
+                                    '(:authentication))
                         :contract (copy-seq "contracts/list-bookmarks")
                         :handler-factory *manifest-the-factory*)))
     (do ((rest overrides (cddr rest)))
@@ -87,7 +105,7 @@ or :HUNG when it takes longer than five seconds."
          (manifest (manifest-ok-manifest
                     (manifest-data (manifest-op :method :patch :kind :administration
                                                 :request '(:body :merge-patch)
-                                                :policy :admin-token
+                                                :policy '(:permission :admin)
                                                 :operation-id "reader.markArticleRead"
                                                 :contract "c"
                                                 :handler-factory factory))))
@@ -97,7 +115,7 @@ or :HUNG when it takes longer than five seconds."
     (true (operation? operation))
     (is eq :patch (operation-method operation))
     (is eq :administration (operation-kind operation))
-    (is eq :admin-token (operation-policy operation))
+    (is equal '(:permission :admin) (manifest-policy-data operation))
     (is string= "reader.markArticleRead" (operation-id operation))
     (is string= "c" (operation-contract operation))
     (is eq factory (operation-handler-factory operation))
@@ -123,7 +141,7 @@ or :HUNG when it takes longer than five seconds."
     (is eq :get (operation-method operation))
     (is string= "archives.listBookmarks" (operation-id operation))
     (is eq :normal (operation-kind operation))
-    (is eq :session (operation-policy operation))
+    (is equal '(:authentication) (manifest-policy-data operation))
     (is string= "contracts/list-bookmarks" (operation-contract operation))
     (is eq *manifest-the-factory* (operation-handler-factory operation))))
 
@@ -391,13 +409,73 @@ or :HUNG when it takes longer than five seconds."
   (dolist (kind (list nil "normal" 'normal :other :normals :|normal| 5 '(:normal) t))
     (is equal '(:bad-kind 0) (manifest-op-refusal :kind kind))))
 
-(define-test a-policy-must-be-a-keyword-other-than-nil
-  (dolist (policy (list nil "session" 'session 5 '(:session) t #\a :session-list))
-    (if (keywordp policy)
-        (is eq policy (operation-policy
-                       (first (manifest-operations
-                               (manifest-ok-manifest (manifest-data (manifest-op :policy policy)))))))
-        (is equal '(:bad-policy 0) (manifest-op-refusal :policy policy)))))
+(define-test a-policy-must-be-a-form-that-can-be-evaluated
+  ;; A keyword that nothing evaluates would leave the operation open.
+  (dolist (policy (list nil "session" 'session 5 '(:session) t #\a :session-list :admin
+                        :authentication '(:permission) '(:permission :root) '(:all-of)
+                        '(:authentication . :x) '(:any-of (:authentication) :public)
+                        (manifest-circular '(:authentication)) (vector :authentication)))
+    (is equal '(:bad-policy 0) (manifest-op-refusal :policy policy)))
+  (dolist (policy '((:authentication) (:permission :admin)
+                    (:any-of (:session-principal) (:permission :admin))
+                    (:all-of (:authentication) (:permission :admin))))
+    (let ((operation (manifest-request-operation :policy policy)))
+      (true (konbini.lib.identity:policy? (operation-policy operation)))
+      (is equal policy (manifest-policy-data operation)))))
+
+(define-test public-is-the-policy-of-an-unauthenticated-operation-and-of-no-other
+  (is eq :public (operation-policy (manifest-request-operation
+                                    :policy :public :request '(:authentication :none))))
+  (is equal '(:bad-policy 0) (manifest-op-refusal :policy :public))
+  (is equal '(:bad-policy 0)
+      (manifest-op-refusal :policy '(:authentication) :request '(:authentication :none))))
+
+(define-test the-principal-of-an-operation-is-any-or-a-session
+  (is eq :any (operation-principal (manifest-request-operation)))
+  (is eq :any (operation-principal (manifest-request-operation :request '(:principal :any))))
+  (is eq :session (operation-principal
+                   (manifest-request-operation :request '(:principal :session))))
+  (dolist (request '((:principal :api-token) (:principal nil) (:principal "session")
+                     (:principal :session :principal :session)
+                     (:authentication :none :principal :session)))
+    (is equal '(:bad-request-declaration 0) (manifest-op-refusal :request request) "~S" request)))
+
+(define-test a-policy-that-refuses-every-token-needs-the-principal-fact
+  ;; else the document offers a token that is never taken (ADR 0008)
+  (dolist (policy '((:session-principal)
+                    (:all-of (:authentication) (:session-principal))
+                    (:any-of (:session-principal) (:all-of (:session-principal)
+                                                   (:permission :admin)))))
+    (is equal '(:bad-policy 0) (manifest-op-refusal :policy policy) "~S" policy)
+    (is eq :session (operation-principal
+                     (manifest-request-operation :policy policy
+                                                 :request '(:principal :session)))
+        "~S" policy))
+  (true (manifest-request-operation
+         :policy '(:any-of (:session-principal) (:permission :admin)))))
+
+(define-test an-operation-allows-a-context-by-its-principal-and-its-policy
+  (flet ((allowed (policy principal)
+           ;; for a session, a session that holds admin, a token, a token that does
+           (let ((operation (manifest-request-operation
+                             :policy policy :request (list :principal principal))))
+             (mapcar (lambda (parts)
+                       (operation-allows?
+                        operation
+                        (konbini.lib.identity.fixture:fixture-request-context
+                         :principal-kind (first parts) :permissions (rest parts))))
+                     '((:session) (:session :admin) (:api-token) (:api-token :admin))))))
+    (is equal '(t t t t) (allowed '(:authentication) :any))
+    (is equal '(t t nil nil) (allowed '(:authentication) :session))
+    (is equal '(nil t nil t) (allowed '(:permission :admin) :any))
+    (is equal '(nil t nil nil) (allowed '(:permission :admin) :session))
+    (is equal '(t t nil t)
+        (allowed '(:any-of (:session-principal) (:permission :admin)) :any)))
+  (let ((public (manifest-request-operation :request '(:authentication :none)))
+        (context (konbini.lib.identity.fixture:fixture-request-context)))
+    (fail (operation-allows? public context) 'type-error)
+    (fail (operation-allows? (manifest-request-operation) nil) 'type-error)
+    (fail (operation-allows? nil context) 'type-error)))
 
 (define-test a-contract-must-be-a-string-that-is-not-empty
   (dolist (contract (list "" nil :a 5 'sym '("a") #\a (make-string 0)
@@ -533,7 +611,7 @@ reason it gives.")
           (first data) :junk)
     (is eq :normal (operation-kind operation))
     (is eq :get (operation-method operation))
-    (is eq :session (operation-policy operation))
+    (is equal '(:authentication) (manifest-policy-data operation))
     (is = 1 (length (manifest-operations manifest)))))
 
 (define-test the-readers-return-fresh-strings-each-time
@@ -595,6 +673,7 @@ reason it gives.")
     (dolist (reader (list #'operation-method #'operation-template #'operation-id
                           #'operation-kind #'operation-policy #'operation-contract
                           #'operation-handler-factory #'operation-authentication
+                          #'operation-principal
                           #'operation-validator #'operation-body
                           #'operation-idempotency-key))
       (dolist (value (list nil 5 "text" :a manifest (manifest-op) '(1)))
@@ -643,7 +722,8 @@ id, kind, policy, contract, key-order rotation, reverse?."
                           (gen-choice *manifest-templates*)
                           (manifest-gen-id)
                           (gen-choice +route-kinds+)
-                          (gen-choice '(:session :admin-token :public :none-needed))
+                          (gen-choice '((:authentication) (:permission :admin)
+                                        (:any-of (:session-principal) (:permission :admin))))
                           (lambda (source) (concatenate 'string "c" (funcall (gen-text 6) source)))
                           (gen-integer 0 6)
                           (gen-choice '(t nil)))))
@@ -688,7 +768,7 @@ with its pairs rotated and perhaps reversed, with fresh strings."
                                (and (eq method (operation-method operation))
                                     (string= id (operation-id operation))
                                     (eq kind (operation-kind operation))
-                                    (eq policy (operation-policy operation))
+                                    (equal policy (manifest-policy-data operation))
                                     (string= contract (operation-contract operation))
                                     (eq factory (operation-handler-factory operation)))))
                            field-sets factories operations))))

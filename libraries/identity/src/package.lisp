@@ -25,7 +25,7 @@ A policy is a value that ALLOWS? judges against a context. Access is denied
 unless a policy allows it: there is no policy that is made of nothing, and
 ALL-OF and ANY-OF need at least one policy.")
   (:use #:common-lisp)
-  (:import-from #:alexandria #:define-constant)
+  (:import-from #:alexandria #:define-constant #:proper-list-p)
   (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
   (:export
    ;; context
@@ -43,6 +43,7 @@ ALL-OF and ANY-OF need at least one policy.")
    ;; policy
    #:policy?
    #:policy-form
+   #:form-policy
    #:allows?
    #:requires-authentication
    #:requires-permission

@@ -457,6 +457,21 @@ SCHEMES names, with no scopes, and no scheme twice."
                          (_ nil))))
                 security))))
 
+(defun %alternatives-of (security)
+  "The names of the schemes of SECURITY, one that is %SECURED?, in its order."
+  (map 'list (lambda (requirement) (car (first (json-object-members requirement)))) security))
+
+(defun %security-fits? (security schemes principal)
+  "True when SECURITY offers what an operation for PRINCIPAL takes, and no more:
+for :SESSION, the session scheme of SCHEMES alone; for :ANY, every scheme, each
+an alternative of its own."
+  (and (%secured? security schemes)
+       (let ((offered (%alternatives-of security)))
+         (ecase principal
+           (:session (and (endp (rest offered))
+                          (equal (first offered) (%session-scheme-name (json-object-members schemes)))))
+           (:any (= (length offered) (length (json-object-members schemes))))))))
+
 (defun %check-security (fragments mounts routes schemes)
   (%map-operations
    (lambda (capability path method operation)
@@ -467,7 +482,7 @@ SCHEMES names, with no scopes, and no scheme twice."
          (unless present?
            (%compose-fault :security-mismatch capability pointer))
          (unless (ecase (operation-authentication route)
-                   (:required (%secured? security schemes))
+                   (:required (%security-fits? security schemes (operation-principal route)))
                    (:none (and (json-array? security) (zerop (length security)))))
            (%compose-fault :security-mismatch capability (%pointer pointer "security"))))))
    fragments))
@@ -1118,11 +1133,14 @@ through CHECK-FRAGMENT and CHECK-BASE as they stand and are kept as guards.
                             is a non-empty array of objects, each with exactly
                             one member, whose name is a key of the base's
                             securitySchemes and whose value is the empty
-                            array, no scheme named twice. With :NONE: a
+                            array, no scheme named twice. Which schemes, the
+                            operation's principal says (ADR 0008, \"Route
+                            manifest and coverage gate\"): with :ANY every
+                            scheme of the base; with :SESSION the session's
+                            alone, the base's one scheme whose type is apiKey
+                            and whose in is cookie. With :NONE: a
                             security member that is the empty array. A missing
-                            security member is this fault either way. Which
-                            alternatives an operation must offer is the
-                            contract suite's.
+                            security member is this fault either way.
 
 The next four compare a fragment's operation with its route's. Its parameters
 are those of its path item and its own, which override them by name and in; a

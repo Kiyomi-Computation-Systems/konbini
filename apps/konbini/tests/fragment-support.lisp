@@ -24,8 +24,10 @@
 (defun %manifest-security (operation)
   (%json-list
    (if (eq :required (konbini.lib.http:operation-authentication operation))
-       (list (%json "sessionCookie" (%json-list '()))
-             (%json "bearerToken" (%json-list '())))
+       (cons (%json "sessionCookie" (%json-list '()))
+             (if (eq :session (konbini.lib.http:operation-principal operation))
+                 '()
+                 (list (%json "bearerToken" (%json-list '())))))
        '())))
 
 (defun %manifest-parameters (operation template)

@@ -68,6 +68,39 @@ not flattened. POLICY that is no policy is a TYPE-ERROR (by CHECK-TYPE)."
   (check-type policy policy)
   (%copy-form (%policy-%form policy)))
 
+(defconstant +form-depth-limit+ 8
+  "The deepest nesting of forms that FORM-POLICY reads: it bounds the work on a
+form that holds itself.")
+
+(defun %read-form (form depth)
+  "The policy of FORM, whose forms nest at most DEPTH deep, or NIL."
+  (if (or (zerop depth) (null form) (not (proper-list-p form)))
+      nil
+      (let ((arguments (rest form)))
+        (flet ((of-one (valid? maker)
+                 (and arguments
+                      (endp (rest arguments))
+                      (funcall valid? (first arguments))
+                      (funcall maker (first arguments))))
+               (of-parts (head)
+                 (let ((parts (mapcar (lambda (part) (%read-form part (1- depth))) arguments)))
+                   (and parts (every #'identity parts) (%combination head parts)))))
+          (case (first form)
+            (:authentication (and (endp arguments) (requires-authentication)))
+            (:session-principal (and (endp arguments) (requires-session-principal)))
+            (:permission (of-one #'permission? #'requires-permission))
+            (:subject (of-one #'uuidv7? #'requires-subject))
+            ((:all-of :any-of) (of-parts (first form)))
+            (t nil))))))
+
+(defun form-policy (form)
+  "The policy that FORM describes, the inverse of POLICY-FORM, or NIL when FORM
+is no such form: so a policy can be written as plain data, with no symbol of
+this package. NIL is also the answer for forms that nest more than
++FORM-DEPTH-LIMIT+ deep. FORM may be any value, a circular list included; it is
+copied, and no condition is signalled."
+  (%read-form form +form-depth-limit+))
+
 (defun allows? (policy context)
   "T when POLICY allows CONTEXT, otherwise NIL; never any other value.
 POLICY that is no policy, or CONTEXT that is no request context, is a

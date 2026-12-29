@@ -100,7 +100,7 @@ not bound: the handlers run on any thread.")
 (defun col-operation (id method template factory &key (kind :normal) query)
   (list :method method :template template
         :operation-id (concatenate 'string "col." id)
-        :kind kind :policy :col-policy :contract "col.contract"
+        :kind kind :policy '(:authentication) :contract "col.contract"
         :request (list :authentication :required :query query)
         :handler-factory (lambda (service context)
                            (declare (ignore service))

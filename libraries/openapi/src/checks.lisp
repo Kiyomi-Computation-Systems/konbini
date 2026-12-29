@@ -583,6 +583,24 @@ empty security array."
       (unless (and (json-object? entries) (%member? entries name))
         (%fault 'base-invalid :missing-component (%pointer "/components" section name))))))
 
+(defun %session-scheme-names (schemes)
+  "The names of the session schemes of SCHEMES, an alist from a name to a
+Security Scheme Object, in its order: those whose type is apiKey and whose in is cookie, since
+a session is the one credential a browser keeps in a cookie (ADR 0004)."
+  (mapcar #'car
+          (remove-if-not (lambda (member)
+                           (let ((scheme (cdr member)))
+                             (and (json-object? scheme)
+                                  (equal "apiKey" (values (%get scheme "type")))
+                                  (equal "cookie" (values (%get scheme "in"))))))
+                         schemes)))
+
+(defun %session-scheme-name (schemes)
+  "The name of the one session scheme of SCHEMES, or NIL when it has none or
+more than one, of which neither is known to be the session's."
+  (let ((names (%session-scheme-names schemes)))
+    (and (endp (rest names)) (first names))))
+
 (defun %check-no-capability-prefix (components)
   "Refuses a component whose key has a capability's prefix: those are the
 fragments' (\"Every fragment-owned component key has the exact prefix\")."
@@ -612,7 +630,11 @@ fragments' (\"Every fragment-owned component key has the exact prefix\")."
   (%check-supplied components "responses" (append (%added-components) *routing-responses*))
   (let ((schemes (%get components "securitySchemes")))
     (unless (and (json-object? schemes) (json-object-members schemes))
-      (%fault 'base-invalid :missing-component "/components/securitySchemes")))
+      (%fault 'base-invalid :missing-component "/components/securitySchemes"))
+    (let ((second (second (%session-scheme-names (json-object-members schemes)))))
+      (when second
+        (%fault 'base-invalid :second-session-scheme
+                (%pointer "/components/securitySchemes" second)))))
   (%check-no-capability-prefix components))
 
 (defun check-base (value)
@@ -634,7 +656,8 @@ tags as CHECK-FRAGMENT has them; and it supplies the shared schemas, the
 response components ProblemResponse and ServiceUnavailableResponse, the 503's
 Retry-After header and Problem content, every response component of
 +ADDED-RESPONSES+, NotFoundResponse and MethodNotAllowedResponse, and at least
-one security scheme (:MISSING-COMPONENT); and
+one security scheme (:MISSING-COMPONENT), of which one at most is a session's,
+an apiKey in a cookie (:SECOND-SESSION-SCHEME); and
 no component of it has a capability's prefix (:CAPABILITY-PREFIX)."
   (check-type value (satisfies json-object?))
   (%check-only 'base-invalid value "" *base-members*)

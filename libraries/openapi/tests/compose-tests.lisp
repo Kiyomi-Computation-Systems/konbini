@@ -2,6 +2,10 @@
 
 ;;;; Composition (ADR 0008, "Composition and boot contract"; AC 3 to 7).
 
+(defun compose-policy (request)
+  "The plainest policy that the :REQUEST declaration REQUEST allows."
+  (if (eq :none (getf request :authentication)) :public '(:authentication)))
+
 (defun compose-table (bindings operations)
   "A mount map of BINDINGS and the route table of OPERATIONS, an alist from a
 capability to a list of (METHOD TEMPLATE OPERATION-ID . REQUEST): two values."
@@ -18,7 +22,8 @@ capability to a list of (METHOD TEMPLATE OPERATION-ID . REQUEST): two values."
                                                   operation
                                                 (list* :method method :template template
                                                        :operation-id id :kind :normal
-                                                       :policy :subject :contract "c"
+                                                       :policy (compose-policy request)
+                                                       :contract "c"
                                                        :handler-factory (constantly nil)
                                                        (and request (list :request request)))))
                                             (cdr entry))))))
@@ -43,7 +48,7 @@ capability to a list of (METHOD TEMPLATE OPERATION-ID . REQUEST): two values."
                       "    get:"
                       (format nil "      operationId: ~A" id)
                       "      tags: [Library]"
-                      "      security: [{session: []}]"
+                      "      security: [{session: []}, {bearer: []}]"
                       "      responses:"
                       "        \"200\": {description: ok}"))))))
       (let ((condition
@@ -101,7 +106,7 @@ whose operation has that identifier."
 (defun compose-base (&rest arguments)
   (check-base (read-source (apply #'compose-base-source arguments))))
 
-(defun compose-op (id &key (tag "Archives") (security "[{session: []}]")
+(defun compose-op (id &key (tag "Archives") (security "[{session: []}, {bearer: []}]")
                            (responses "{\"200\": {description: ok}}") extra)
   "The flow source of an operation."
   (format nil "{operationId: ~A, tags: [~A]~@[, security: ~A~]~@[, responses: ~A~]~@[, ~A~]}"
@@ -137,7 +142,8 @@ whose operation has that identifier."
          (mapcar (lambda (operation)
                    (destructuring-bind (method template id &key (kind :normal) request) operation
                      (list* :method method :template template :operation-id id :kind kind
-                            :policy :subject :contract "c" :handler-factory (constantly nil)
+                            :policy (compose-policy request) :contract "c"
+                            :handler-factory (constantly nil)
                             (and request (list :request request)))))
                  operations))))
 
@@ -313,7 +319,7 @@ paths:
   /health: {get: {operationId: operational.health, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
   /health/ready: {get: {operationId: operational.ready, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
   /openapi.json: {get: {operationId: operational.openapi, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
-  /api/v1/archives/b: {get: {operationId: archives.a, tags: [Archives], security: [{session: []}], responses: {\"200\": {description: ok}, \"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"401\": {$ref: \"#/components/responses/UnauthorizedResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"429\": {$ref: \"#/components/responses/RateLimitedResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}, summary: s}, summary: item}
+  /api/v1/archives/b: {get: {operationId: archives.a, tags: [Archives], security: [{session: []}, {bearer: []}], responses: {\"200\": {description: ok}, \"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"401\": {$ref: \"#/components/responses/UnauthorizedResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"429\": {$ref: \"#/components/responses/RateLimitedResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}, summary: s}, summary: item}
   /api/v1/weather/c: {get: {operationId: weather.a, tags: [Weather], security: [], responses: {\"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}}}
 ")
 
@@ -364,7 +370,7 @@ paths:
     (is equal '("title" "version") (compose-names document "info"))))
 
 (define-test each-fact-of-an-operation-calls-for-its-responses
-  (flet ((statuses (request &key (kind :normal) (method :post) (security "[{session: []}]"))
+  (flet ((statuses (request &key (kind :normal) (method :post) (security "[{session: []}, {bearer: []}]"))
            (let* ((name (string-downcase (symbol-name method)))
                   (body (case (getf request :body)
                           (:json (compose-body "application/json"))
@@ -602,28 +608,53 @@ paths:
 
 ;;; Security
 
-(defun compose-security-outcome (security authentication)
+(defun compose-security-outcome (security authentication &key (principal :any) (schemes ""))
+  "The outcome of an operation with SECURITY whose manifest declares
+AUTHENTICATION and PRINCIPAL, on a base with SCHEMES besides."
   (compose-outcome
    (list (compose-one :paths (format nil "{/b: {get: ~A}}" (compose-op "archives.a" :security security))
                       :operations (list (list :get "/b" "archives.a"
-                                              :request (list :authentication authentication)))))))
+                                              :request (list :authentication authentication
+                                                             :principal principal)))))
+   :base (compose-base :schemes schemes)))
 
 (define-test security-says-what-the-route-declares
   (let ((missing '(:security-mismatch "archives" "/paths/~1b/get" nil))
         (wrong '(:security-mismatch "archives" "/paths/~1b/get/security" nil)))
     (is equal missing (compose-security-outcome nil :required))
     (is equal missing (compose-security-outcome nil :none))
-    (is eq :composed (compose-security-outcome "[{session: []}]" :required))
     (is eq :composed (compose-security-outcome "[{session: []}, {bearer: []}]" :required))
-    (is eq :composed (compose-security-outcome "[{bearer: []}]" :required))
+    (is eq :composed (compose-security-outcome "[{bearer: []}, {session: []}]" :required))
     (is eq :composed (compose-security-outcome "[]" :none))
-    (dolist (security '("[]" "[{}]" "[{session: []}, {}]" "[{other: []}]" "[{session: [], other: []}]"
+    (dolist (security '("[{session: []}]" "[{bearer: []}]"
+                        "[]" "[{}]" "[{session: []}, {}]" "[{other: []}]" "[{session: [], other: []}]"
                         "[{session: []}, {other: []}]" "{session: []}"
                         "[{session: [], bearer: []}]" "[{bearer: [root]}]" "[{bearer: []}, {bearer: []}]"
                         "[{bearer: null}]" "[{bearer: {}}]" "session" "[session]" "[[session]]" "null"))
       (is equal wrong (compose-security-outcome security :required) "~A" security))
     (dolist (security '("[{session: []}]" "[{}]" "{}" "null"))
       (is equal wrong (compose-security-outcome security :none) "~A" security))))
+
+(define-test a-session-only-operation-offers-the-session-alone
+  "ADR 0008: an operation that refuses an API-token principal whatever the
+request declares the session alternative alone, and no other operation does."
+  (let ((wrong '(:security-mismatch "archives" "/paths/~1b/get/security" nil))
+        (key ", key: {type: apiKey, name: k, in: header}"))
+    (flet ((outcome (security &rest more)
+             (apply #'compose-security-outcome security :required :principal :session more)))
+      (is eq :composed (outcome "[{session: []}]"))
+      (dolist (security '("[{session: []}, {bearer: []}]" "[{bearer: []}, {session: []}]"
+                          "[{bearer: []}]" "[]" "[{}]" "[{session: []}, {session: []}]"
+                          "[{session: [], bearer: []}]" "[{session: [root]}]" "null"))
+        (is equal wrong (outcome security) "~A" security))
+      (is equal '(:security-mismatch "archives" "/paths/~1b/get" nil) (outcome nil))
+      ;; an API key that no cookie holds is no session
+      (is equal wrong (outcome "[{key: []}]" :schemes key)))
+    ;; any other authenticated operation offers every scheme there is
+    (is equal wrong
+        (compose-security-outcome "[{session: []}, {bearer: []}]" :required :schemes key))
+    (is eq :composed (compose-security-outcome "[{session: []}, {bearer: []}, {key: []}]"
+                                               :required :schemes key))))
 
 ;;; References
 
@@ -1314,12 +1345,14 @@ EXTRA more members of the operation and REQUEST the manifest's."
 
 (define-test the-scopes-of-a-flow-are-data
   (is eq :composed
-      (compose-outcome (list (compose-one))
+      (compose-outcome (list (compose-one
+                              :paths (format nil "{/b: {get: ~A}}"
+                                             (compose-op "archives.a" :security "[{session: []}, {bearer: []}, {flow: []}]"))))
                        :base (compose-base :schemes ", flow: {type: oauth2, flows: {implicit: {authorizationUrl: \"https://x\", scopes: {schema: d}}}}"))))
 
 (define-test a-security-requirement-is-data
   (is eq :composed
-      (compose-outcome (list (compose-one :paths (format nil "{/b: {get: ~A}}" (compose-op "archives.a" :security "[{schema: []}]"))))
+      (compose-outcome (list (compose-one :paths (format nil "{/b: {get: ~A}}" (compose-op "archives.a" :security "[{session: []}, {bearer: []}, {schema: []}]"))))
                        :base (compose-base :schemes ", schema: {type: http, scheme: bearer}"))))
 
 (define-test the-parameters-of-an-inline-link-are-data

@@ -4,10 +4,15 @@
 ;;;;
 ;;;; An authenticator is a function of the ROUTE, the REQUEST-HEAD and the
 ;;;; request value with every header (see %MAKE-REQUEST), which holds the
-;;;; credential; a service's functions are not given that one. It answers
+;;;; credential, and with :CLIENT-ADDRESS, the client address that the transport
+;;;; stage decided, a string, or NIL when there is none. That value goes to the
+;;;; authenticator alone: a service's functions are given :PEER-ADDRESS, which
+;;;; is the client's own when no trusted proxy is configured. It answers
 ;;;; by the stage protocol: (values :pass CONTEXT), CONTEXT a
 ;;;; KONBINI.LIB.IDENTITY:REQUEST-CONTEXT for the request's own identifier, or
-;;;; (values :refuse REFUSAL).
+;;;; (values :refuse REFUSAL). It says who the caller is, not what the caller
+;;;; may do: the application holds the context to the operation's principal and
+;;;; policy after it (see %AUTHENTICATION-STAGE).
 
 (in-package #:konbini.app)
 

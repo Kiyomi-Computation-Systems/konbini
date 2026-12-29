@@ -483,6 +483,16 @@
   (is equal '(:missing-component "/components/securitySchemes")
       (base-outcome (base-source :security ""))))
 
+(define-test the-base-declares-one-session-scheme-at-most
+  ;; ADR 0004: there is one session cookie, so a second cookie scheme would
+  ;; leave open which of them a session-only operation offers.
+  (let ((session "session: {type: apiKey, in: cookie, name: s}"))
+    (flet ((outcome (more) (base-outcome (base-source :security (concatenate 'string session more)))))
+      (is eq :accepted (outcome ""))
+      (is eq :accepted (outcome ", bearer: {type: http, scheme: bearer}, key: {type: apiKey, in: header, name: k}"))
+      (is equal '(:second-session-scheme "/components/securitySchemes/other")
+          (outcome ", other: {type: apiKey, in: cookie, name: o}")))))
+
 (define-test the-base-describes-the-answers-of-routing
   ;; owner decision 20: they are in the base and are added to no operation
   (dolist (name '("NotFoundResponse" "MethodNotAllowedResponse"))

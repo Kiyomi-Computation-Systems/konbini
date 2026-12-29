@@ -106,8 +106,9 @@ In order:
     handler factory at startup step 6), the request value of %MAKE-REQUEST, a
     head of the declared length, Content-Type, Accept and If-Match, the limit
     application.request.max-body-bytes and READ-CHUNK. The application's
-    stages are transport (%TRANSPORT-STAGE, ADR 0014), authentication (the
-    application's authenticator; an operation that declares authentication
+    stages are transport (%TRANSPORT-STAGE, ADR 0014), authentication
+    (%AUTHENTICATION-STAGE: the application's authenticator, then the
+    operation's principal and policy; an operation that declares authentication
     :NONE never reaches it) and the rate limit (%RATE-LIMIT-STAGE, ADR 0003).
     The handler is called as (HANDLER CONTEXT REQUEST INPUT). What the stages
     answer:
@@ -368,10 +369,12 @@ limits\")."
                                    "application.request.max-body-bytes"))
 
 (defun %credential-header? (header)
-  "True when HEADER, a (NAME . VALUE) of a request, carries a credential or
-what a proxy says of the client, which no service is given."
+  "True when HEADER, a (NAME . VALUE) of a request, carries a credential, the
+CSRF token that goes with a session, or what a proxy says of the client, which
+no service is given."
   (let ((name (car header)))
-    (or (member name '("authorization" "proxy-authorization" "cookie" "forwarded") :test #'string=)
+    (or (member name '("authorization" "proxy-authorization" "cookie" "x-csrf-token" "forwarded")
+                :test #'string=)
         (alexandria:starts-with-subseq "x-forwarded-" name))))
 
 (defun %make-request (application arrived path-parameters)
@@ -393,11 +396,13 @@ with GETF and ASSOC and that needs no symbol of the application:
 - :HEADERS: (NAME . VALUE) strings, the name in lowercase, as the server gave
   them: it joins with a comma the lines of most names it knows, and leaves the
   lines of another name apart. A service's functions are not given
-  authorization, proxy-authorization, cookie, forwarded or any name that
-  begins x-forwarded-.
+  authorization, proxy-authorization, cookie, x-csrf-token, forwarded or any
+  name that begins x-forwarded-.
 - :REQUEST-ID: the request identifier.
 - :PEER-ADDRESS: the address of the connection's other end, never a forwarded
-  one.
+  one. It is the client's own when no trusted proxy is configured. The client
+  address that the transport stage decided is given to the authenticator alone
+  (%AUTHENTICATION-STAGE).
 - :CANCELLED?: a function of no arguments, true once the application has asked
   request work to stop (after APP-11; see STOP-APPLICATION!)."
   (destructuring-bind (&key method path query headers request-id peer-address
@@ -426,10 +431,12 @@ any case, with white space around it. The one coding the application reads."
 (defun %transport-stage (application request)
   "The transport stage (ADR 0014) for REQUEST, the request value with every
 header (see %MAKE-REQUEST): the refusal
-of TRANSPORT-DECISION, or a pass. The client address and the scheme are not
-kept: no later stage of today reads them."
+of TRANSPORT-DECISION, or a pass whose value is the client address it found, a
+string in canonical form, or NIL when there is none. The request stages hand
+that value to %AUTHENTICATION-STAGE. The scheme is not kept: no later stage of
+today reads it."
   (let ((headers (getf request :headers)))
-    (multiple-value-bind (decision code)
+    (multiple-value-bind (decision answer)
         (transport-decision (application-runtime-trusted-addresses application)
                             (application-runtime-allow-insecure? application)
                             (getf request :peer-address)
@@ -437,8 +444,23 @@ kept: no later stage of today reads them."
                             (header-value headers "x-forwarded-proto")
                             (getf request :path))
       (ecase decision
-        (:pass (values :pass nil))
-        (:refuse (values :refuse (make-refusal code)))))))
+        (:pass (values :pass answer))
+        (:refuse (values :refuse (make-refusal answer)))))))
+
+(defun %authentication-stage (application request route head client-address)
+  "Stage 1 (ADR 0018) for REQUEST, the request value with every header, at
+ROUTE: the application's authenticator, which is given REQUEST with
+:CLIENT-ADDRESS, the CLIENT-ADDRESS of %TRANSPORT-STAGE, besides; and, for the
+context it passes, the kind of principal and the policy the operation of ROUTE
+declares. A context they do not allow is refused \"forbidden\" (ADR 0014,
+\"Where the check runs\": before the validator, the body and every lookup)."
+  (multiple-value-bind (outcome value)
+      (funcall (application-runtime-authenticator application)
+               route head (list* :client-address client-address request))
+    (if (and (eq outcome :pass)
+             (not (operation-allows? (route-operation route) value)))
+        (values :refuse (make-refusal "forbidden"))
+        (values outcome value))))
 
 (defun %rate-limit-stage (application context)
   "The rate limit stage for CONTEXT, the request context authentication gave:
@@ -455,8 +477,8 @@ seconds left of the subject's window."
   "The application's four stage functions for REQUEST, as closures (ADR 0018):
 REQUEST being the request value with every header (see %MAKE-REQUEST):
 admission passes when ADMITTED? and else refuses \"service_unavailable\" with
-Retry-After 1, transport is %TRANSPORT-STAGE, authentication is the
-application's authenticator, and the rate limit is %RATE-LIMIT-STAGE. The
+Retry-After 1, transport is %TRANSPORT-STAGE, authentication is
+%AUTHENTICATION-STAGE, and the rate limit is %RATE-LIMIT-STAGE. The
 closures hold APPLICATION and REQUEST."
   (make-application-stages
    :admit (lambda ()
@@ -464,9 +486,8 @@ closures hold APPLICATION and REQUEST."
                 (values :pass nil)
                 (values :refuse (make-refusal "service_unavailable" :retry-after 1))))
    :transport (lambda () (%transport-stage application request))
-   :authenticate (lambda (route head)
-                   (funcall (application-runtime-authenticator application)
-                            route head request))
+   :authenticate (lambda (route head client-address)
+                   (%authentication-stage application request route head client-address))
    :rate-limit (lambda (context) (%rate-limit-stage application context))))
 
 (defun %run-stages! (application table stages arrived length)

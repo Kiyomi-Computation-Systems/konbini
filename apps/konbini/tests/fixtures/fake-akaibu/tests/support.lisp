@@ -140,8 +140,8 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
              (application (konbini.lib.http:make-application-stages
                            :admit (lambda () (values :pass nil))
                            :transport (lambda () (values :pass nil))
-                           :authenticate (lambda (route head)
-                                           (declare (ignore route head))
+                           :authenticate (lambda (route head connection)
+                                           (declare (ignore route head connection))
                                            (values :pass t))
                            :rate-limit (lambda (context)
                                          (declare (ignore context))

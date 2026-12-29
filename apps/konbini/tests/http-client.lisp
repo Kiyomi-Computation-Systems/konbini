@@ -249,18 +249,42 @@ that list every event of a start are about something else."
   "The request contexts the fixture authenticator made, newest first. Set, not
 bound: it runs on the listener's request threads.")
 
-(defun st-bearer (subject-id)
-  "The Authorization value the fixture authenticator takes for SUBJECT-ID."
-  (concatenate 'string "Bearer " subject-id))
+(defun st-bearer (subject-id &key admin?)
+  "The Authorization value the fixture authenticator takes for SUBJECT-ID: an
+API token, with the permission :ADMIN when ADMIN?."
+  (concatenate 'string "Bearer " (if admin? "admin:" "") subject-id))
+
+(defun st-cookie (subject-id &key admin?)
+  "The Cookie value the fixture authenticator takes for a session of SUBJECT-ID,
+with the permission :ADMIN when ADMIN?."
+  (concatenate 'string "__Host-konbini_session=" (if admin? "admin:" "") subject-id))
+
+(defun %st-credential (headers)
+  "Two values: the kind of principal the credential in HEADERS is of, and its
+text; or NIL. An Authorization comes before a Cookie."
+  (flet ((after (name prefix)
+           (let ((value (cdr (assoc name headers :test #'string=))))
+             (and value
+                  (alexandria:starts-with-subseq prefix value)
+                  (subseq value (length prefix))))))
+    (let ((token (after "authorization" "Bearer ")))
+      (if token
+          (values :api-token token)
+          (let ((session (after "cookie" "__Host-konbini_session=")))
+            (and session (values :session session)))))))
 
 (defun st-authenticate (route head request)
-  "An authenticator for tests: the request's Authorization is \"Bearer \" and
-the subject identifier. The context carries the request's own identifier."
+  "An authenticator for tests: it takes the values of ST-BEARER and ST-COOKIE.
+The context carries the request's own identifier."
   (declare (ignore route head))
-  (let ((authorization (cdr (assoc "authorization" (getf request :headers) :test (function string=)))))
-    (if (and authorization (alexandria:starts-with-subseq "Bearer " authorization))
-        (let ((context (fixture-request-context :subject-id (subseq authorization 7)
-                                                :request-id (getf request :request-id))))
+  (multiple-value-bind (kind text) (%st-credential (getf request :headers))
+    (if kind
+        (let* ((admin? (alexandria:starts-with-subseq "admin:" text))
+               (context (fixture-request-context
+                         :subject-id (if admin? (subseq text (length "admin:")) text)
+                         :principal-kind kind
+                         :permissions (if admin? '(:admin) '())
+                         :request-id (getf request :request-id))))
           (sb-ext:atomic-push context (symbol-value '*st-contexts*))
           (values :pass context))
         (values :refuse (konbini.lib.http:make-refusal "unauthorized")))))

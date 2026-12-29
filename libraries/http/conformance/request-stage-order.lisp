@@ -215,8 +215,8 @@ is in REFUSING. The authentication passes the adapter's context."
     (make-application-stages
      :admit (lambda () (answer :admission))
      :transport (lambda () (answer :transport))
-     :authenticate (lambda (route head)
-                     (declare (ignore route head))
+     :authenticate (lambda (route head connection)
+                     (declare (ignore route head connection))
                      (if (member :authentication refusing :test #'eq)
                          (answer :authentication)
                          (values :pass (funcall (request-stage-adapter-%make-context adapter)))))
@@ -466,9 +466,13 @@ table):
 - the pairs with no case, because no request fails both stages: stages 1 and 2
   for a request by API token to an operation with no request-only
   authorization, and stages 7 and 10 for a fenced create with no lookup;
-- request-only authorization is not tested: there is no refused-principal
-  defect, because stage 1 is the application's function, which the suite
-  replaces, and its own refuses with unauthorized;
+- request-only authorization has no case: the library decides whether a
+  principal may call an operation (KONBINI.LIB.HTTP:OPERATION-ALLOWS?, held by
+  that library's tests), but stage 1, which calls it, is the application's
+  function. The suite replaces that function with one that refuses only with
+  unauthorized and never calls OPERATION-ALLOWS?, so there is no
+  refused-principal defect here. That a refused principal is forbidden before
+  the later stages is held by the application's own tests;
 - a status is never compared, only a problem code, and the refusals inside
   the transaction are judged through the adapter's :result-code, which the
   suite must trust;

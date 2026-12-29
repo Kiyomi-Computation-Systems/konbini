@@ -150,7 +150,7 @@ handler counts its call."
 whose handler factory is FACTORY."
   (list :method :get :template path
         :operation-id (format nil "held.op~A" (remove-if-not #'alphanumericp path))
-        :kind :non-json :policy :dp-policy :contract "dp.contract"
+        :kind :non-json :policy :public :contract "dp.contract"
         :request (list :authentication :none
                        :query (and (string= path "/ok") (list "a")))
         :handler-factory factory))
