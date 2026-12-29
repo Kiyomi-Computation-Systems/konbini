@@ -97,6 +97,10 @@ exit too."
             (sb-unix:unix-unlink path))))
       written?)))
 
+(defun %parent-directory (path)
+  "The directory part of the absolute native namestring PATH."
+  (subseq path 0 (max 1 (position #\/ path :from-end t))))
+
 (defun %remove-empty-companions! (path)
   "Remove the -wal and -shm that reading the database at PATH left beside
 it, when the -wal holds nothing."
@@ -222,8 +226,12 @@ are removed."
                                     (konbini.lib.sqlite:verification-sound? report)))))
              (unless (%write-new-file! manifest-path (manifest-text manifest))
                (%refuse "backup_failed" "detail" "manifest"))
-             (setf manifest-written? t
-                   done? t)
+             (setf manifest-written? t)
+             ;; restore refuses a backup whose manifest is gone, so the
+             ;; manifest's name has to be on disk too
+             (unless (konbini.lib.sqlite:sync-path! (%parent-directory manifest-path))
+               (%refuse "backup_failed" "detail" "manifest"))
+             (setf done? t)
              manifest))
       (unless done?
         (when manifest-written?
@@ -324,8 +332,10 @@ damage, is what a restore is for (owner decision, 2026-12-23). The event and
 the copy's manifest say whether it verified.
 
 From the replacement to its event, interrupts are deferred: a signal that
-arrives once step 5 began is acted on when the event is written, so the
-event always says what became of the database."
+arrives once the replacement began waits for it, and a replacement that goes
+through is reported before the signal is acted on. One that fails while a
+signal waits, after the busy timeout for one, logs only
+\"command_interrupted\", which does not say what became of the database."
   (%read-manifest context source)
   (let ((source-report (%verify-source context source))
         (path (operator-context-path context)))

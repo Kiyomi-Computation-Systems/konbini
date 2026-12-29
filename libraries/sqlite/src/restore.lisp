@@ -40,16 +40,6 @@ regular file or cannot be read."
   :documentation "What REPLACE-DATABASE! adds to a database path for its
 temporary file.")
 
-(defun %sync-path! (path)
-  "fsync(2) of the file or directory at PATH. True when it was synced."
-  (multiple-value-bind (descriptor) (sb-unix:unix-open path sb-unix:o_rdonly 0)
-    (and descriptor
-         (unwind-protect
-              (zerop (sb-alien:alien-funcall
-                      (sb-alien:extern-alien "fsync" (function sb-alien:int sb-alien:int))
-                      descriptor))
-           (%close-descriptor descriptor)))))
-
 (defun %copy-source! (source-path temporary registry)
   "Copy the database at SOURCE-PATH to the new file TEMPORARY with the online
 backup API and verify the copy. Its report when it is VERIFICATION-SOUND?;
@@ -73,7 +63,37 @@ the file is then alone and synced."
   (%remove-empty-companions! temporary)
   (and (notany (lambda (suffix) (%exists-at? (concatenate 'string temporary suffix)))
                +destination-companions+)
-       (%sync-path! temporary)))
+       (sync-path! temporary)))
+
+(defun %checkpoint-live-log! (path)
+  "Move every commit in the -wal of the database at PATH into the main file
+and empty the log (PRAGMA wal_checkpoint(TRUNCATE)). The caller holds the
+database lock. NIL when the log was checkpointed or PATH holds nothing.
+NIL too, without a checkpoint, for what is there when it is not a database
+SQLite can read, is not in WAL mode (an empty file is one) or is found
+corrupt: a direct caller of REPLACE-DATABASE! may replace such a file, and
+whatever copy it took is then the only record of the log. Otherwise the type
+name of the DATABASE-ERROR that stopped the checkpoint."
+  (handler-case
+      (when (%exists-at? path)
+        ;; A :VERIFIER does not checkpoint when it closes: the pragma is the
+        ;; only checkpoint here, and it says when it was not whole.
+        (let ((connection (%open-reader! path :verifier)))
+          (unwind-protect
+               (ematch (%query-internal connection "PRAGMA wal_checkpoint(TRUNCATE)")
+                 ((list (list 0 _ _)) nil)
+                 ((list (list _ _ _)) 'database-busy))
+            (close-connection! connection))))
+    (database-unavailable (condition)
+      (if (eq (database-unavailable-reason condition) :not-a-database)
+          nil
+          (type-of condition)))
+    (database-setting-rejected () nil)
+    (database-statement-failed (condition)
+      (if (eq (database-statement-failed-code condition) :corrupt)
+          nil
+          (type-of condition)))
+    (database-error (condition) (type-of condition))))
 
 (defun replace-database! (lock source-path registry)
   "Replace the database that LOCK names with a copy of the database at
@@ -94,12 +114,17 @@ In order:
    with mode 0600) and verify the copy against REGISTRY. A copy that is not
    VERIFICATION-SOUND? stops here.
 3. Sync the temporary file.
-4. Remove the database's -wal, -shm and -journal. They go before the rename
+4. Checkpoint the database's WAL into its main file, so that no commit is
+   in the log alone when step 5 removes it. A checkpoint that cannot be
+   whole, a reader of an older snapshot for one, stops here. For a direct
+   caller of this function, a file that is not a database SQLite can read,
+   is not in WAL mode or is found corrupt is replaced without one.
+5. Remove the database's -wal, -shm and -journal. They go before the rename
    and not after it: SQLite would read a WAL that outlived its database as
    the new database's.
-5. Rename the temporary file over the database path and sync the
+6. Rename the temporary file over the database path and sync the
    directory. The lock file is not touched.
-6. Verify the database and return the report. The caller judges it.
+7. Verify the database and return the report. The caller judges it.
 
 A SOURCE-PATH that begins with the database's path names the database or a
 file beside it that is the database's own (its WAL, its temporary file):
@@ -107,10 +132,11 @@ RESTORE-FAILED with the cause :SOURCE, and nothing is touched.
 
 Signal RESTORE-FAILED with the database's path. With the cause
 :VERIFICATION, or the type name of the DATABASE-ERROR that stopped the copy
-(an absent source is DATABASE-UNAVAILABLE), nothing of the database was
-changed and the temporary file is removed. With the cause :STORAGE a file
-could not be created, synced, removed or renamed: when that was step 4 or 5
-the database may have lost its WAL and is the old or the new one."
+(an absent source is DATABASE-UNAVAILABLE), or that stopped the checkpoint
+(DATABASE-BUSY), the database holds what it held and the temporary file is
+removed. With the cause :STORAGE a file could not be created, synced,
+removed or renamed: when that was step 5 or 6 the database is the old one,
+its WAL checkpointed, or the new one."
   (check-type lock database-lock)
   (check-type source-path (and string (satisfies %absolute-path-string?)))
   (check-type registry registry)
@@ -126,6 +152,8 @@ the database may have lost its WAL and is the old or the new one."
            (multiple-value-bind (report cause) (%copy-source! source-path temporary registry)
              (unless report (fail cause))
              (unless (%settle-temporary! temporary) (fail :storage))
+             (let ((stopped (%checkpoint-live-log! path)))
+               (when stopped (fail stopped)))
              (dolist (suffix +destination-companions+)
                (%remove-file-quietly! (concatenate 'string path suffix)))
              (when (some (lambda (suffix) (%exists-at? (concatenate 'string path suffix)))
@@ -133,7 +161,7 @@ the database may have lost its WAL and is the old or the new one."
                (fail :storage))
              (unless (sb-unix:unix-rename temporary path) (fail :storage))
              (setf renamed? t)
-             (unless (%sync-path! (%directory-of path)) (fail :storage))
+             (unless (sync-path! (%directory-of path)) (fail :storage))
              (verify-database path registry))
         (unless renamed?
           (%remove-destination! temporary))))))

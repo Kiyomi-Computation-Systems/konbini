@@ -248,11 +248,14 @@ No Koseki code. Each package stands alone.
 
 - *Starts with:* a fixture service with one assigned run missing and
   declared pending passes; the same service with the run undeclared fails.
-- *Builds:* decision 3's form; the test
-  =lint-the-real-repository-has-no-service-to-judge= turned round; the
-  probe's 120 s limit measured on a cold cache with a service-sized
-  closure. If the measure is over about 60 s, the closure is compiled in
-  an earlier step of =make lint=; the shared limit is not raised.
+- *Builds:* decision 3's form; the probe's 120 s limit measured on a cold
+  cache with a service-sized closure. Measured on 2026-12-28: 71, 67 and
+  68 s, on a fixture with almost no code of its own and with the
+  test-support system compiled in the same run. The step that compiles the
+  closure earlier in =make lint=, and the turning round of
+  =lint-the-real-repository-has-no-service-to-judge=, both need a real
+  service and are WP19's (owner, 2026-12-29; MD-LIF-92). The shared limit
+  is not raised.
 - *Contract:* ADR 0002, "exactly the runs"; ADR 0018 AC 7; P2 "Out of
   scope", the conformance lint row.
 - *Watched failure:* a run that exists and is still listed pending is
@@ -266,7 +269,8 @@ No Koseki code. Each package stands alone.
   names the service.
 - *Builds:* the wall clock, the random source and an event function handed
   to a service's constructor; a failed worker's safe reason in a log line;
-  the three waits of CD-27 named and bounded.
+  the three waits of CD-27 named, and the two that can have a bound
+  given one (MD-LIF-90).
 - *Contract:* ADR 0007 on workers and deadlines; CD-25, CD-27; ADR 0009 on
   what may be logged.
 - *Watched failure:* a secret handle passed as an event field is printed.
@@ -522,7 +526,13 @@ pass while checking nothing.
   =/tests=; the registry with its first migration and the idempotency
   fragment in a migration of its own; the pool; preflight, start, health,
   drain and stop; =services/= in the =Dockerfile= and the CI path filters;
-  the second look at FL-BND-02. Koseki is not yet in a profile.
+  the second look at FL-BND-02; Koseki's four entries in the list of
+  pending runs, in the same change as the skeleton; the test
+  =lint-the-real-repository-has-no-service-to-judge= turned round; the
+  lint's probe measured on Koseki's real closure and, if it is over about
+  60 s cold, the closure compiled in an earlier step of =make lint=
+  (MD-LIF-92); the question of a watchdog for a start step that never
+  returns put to the owner (MD-LIF-90). Koseki is not yet in a profile.
 - *Contract:* ADR 0002 on a service's systems and on loading; ADR 0005 AC 1
   and 6 for Koseki; ADR 0007 on the lifecycle operations; the new-service
   checklist.
@@ -970,8 +980,10 @@ scope", not here.
 
 ** Carried debt
 
-- [ ] FL-APP-05's hardening, both mutants dead (WP1).
-- [ ] CD-25 and CD-27 closed (WP3).
+- [X] FL-APP-05's hardening, both mutants dead (WP1).
+- [X] CD-25 and CD-27 closed (WP3). CD-27 is closed as the owner decided on
+  2026-12-29: two waits bounded, the third without a bound by design; what
+  it leaves is MD-LIF-90.
 
 ** The exit sentence
 
@@ -1008,7 +1020,8 @@ text changes only on the owner's word (AGENTS.md).
    a library then passes); removing rows for now (breaks the match with ADR
    0018). A ledger row records that the record has no state for a service
    being built; if the owner reads "exactly" as forbidding a pending list,
-   ADR 0002 needs an amendment first, and its draft comes with WP2.
+   ADR 0002 needs an amendment first, and its draft comes with WP2. The
+   wording did forbid it: ADR 0002 was amended on 2026-12-29 (MD-LIF-89).
 4. *The deletion participant of Phase 3.* Decided as recommended, 2026-12-28. The approach plan asks for "a
    small protected test service" and for a real participant to call in
    tests; no record says which system. Recommended: =fake-akaibu= becomes
@@ -1164,9 +1177,33 @@ None changes a record's text here.
   matters for the first client and is put to the owner with the CORS
   package.
 
+* Notes from the build
+
+** From WP1 to WP3 (stage 0)
+
+- *WP19:* the four pending entries and the skeleton land in one change, or
+  =conformance-pending/no-service= fails the lint. A pending entry does not
+  silence =suite-not-run=: Koseki's =/tests= must not depend on a
+  =/conformance= system before it runs one of its groups.
+- *WP9, WP23:* =:log-event= takes an event of =make-event=, which demands a
+  time that the sink then replaces with its own. A service adds a request
+  identifier itself. The application's own event codes are refused there
+  from WP9 (MD-LIF-91).
+- *WP11, WP22:* an operator command constructs no service, so
+  =create-admin= receives none of =:wall-clock=, =:random-octets= and
+  =:log-event=, and =run-operator-command!= has a clock in universal-time
+  seconds where a service has Unix milliseconds. WP11 says how code shared
+  by the command and the service gets both.
+- *WP23:* =:random-octets= gives 1 to 4096 octets and can signal
+  =random-source-unavailable=.
+- *Operators:* =restore= can now refuse with =database_busy= while another
+  connection reads or writes the database; the database is unchanged and
+  the safety copy stays (README).
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
 |------+-----+-------------------+--------+---------------|
 | 2026-12-28 | Five read-only planners, then the foreman | The records that give Phase 3 its work (ADR 0002 to 0005, 0007 to 0009, 0012, 0014, 0015, 0018, the Koseki state model, the verification plan, the coverage manifest, the ledger), the code as it is, and what Phases 1 and 2 hand on. Their reports are in the ignored directory =.guix-env/tmp/phase3-inputs/= of the owner's checkout and do not survive a fresh clone | This plan. Seventeen of the planners' load-bearing citations were checked against the records and the code, and held. Nothing was run. ADR 0001, 0006, 0010, 0011, 0013, 0016 and 0017 were read only in part or not at all | A read-only review |
 | 2026-12-28 | A read-only review of the draft | Every numbered citation and quoted heading; the 67 transitions, the 120 acceptance criteria of ADR 0004, 0012 and 0014, and the Phase 2 rows that name Phase 3, each for a home; the order of the packages; the table of what exists, against the code; the decisions, against the records and Phase 2's decisions | Twelve blocking findings and about thirty smaller ones, all corrected: the exit sentence claimed on an executable with no protected operation outside Koseki; ADR 0007 AC 25 to 27 and ADR 0009 AC 7, which Koseki alone cannot meet; criteria cited at a package that only begins them (the rule that a criterion is ticked at its last package is new); two decisions placed after the package that first needs them, each against a record without saying so; an order among three libraries; the secret canary and the generated histories, which the verification plan requires from the first package that handles a secret; five headings that do not exist; =libargon2='s sources miscounted. The transitions, the criteria and the four runs were each found once | Decisions 9 to 32, each at its package. Not checked by the review: the race rows of the verification plan against the packages; the supervisor, pool and migration runner; ADR 0006, 0010, 0011, 0013, 0016 and 0017 |
+| 2026-12-29 | Three builders, a read-only review, the foreman | WP1, WP2 and WP3 as built | The review ran 35 planted defects, of which 16 passed every test; it found no lost commit and no wrong verdict of the lint. Six findings were blocking: four tests that could not fail for a main claim, ADR 0002's wording, and CD-27. Corrected, each new test watched failing; the foreman planted six defects of its own across the two rounds, all caught. =make check= passed from cleared caches after each round. | FL-APP-19; MD-LIF-90 (a start step that never returns) and MD-LIF-91, each at its package. Not run: arm64, the image |

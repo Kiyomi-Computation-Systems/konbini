@@ -175,9 +175,29 @@ service's supervisor."
 (defun %worker-reporter (application name)
   "The report function of the service NAME: a function of three arguments, an
 event, a worker name and whether the worker is critical, that calls
-REPORT-WORKER-EVENT!. It returns no value."
+REPORT-WORKER-EVENT!. Called from a supervisor's ON-EVENT, it passes on the
+supervisor's reason. It returns no value."
   (lambda (event worker-name critical?)
-    (report-worker-event! application name event worker-name critical?)))
+    (report-worker-event! application name event worker-name critical?
+                          konbini.lib.lifecycle:*worker-event-reason*)))
+
+(defun %service-logger (application name)
+  "The log function of the service NAME: a function of one argument, a
+KONBINI.LIB.LOGGING event, that reports it through the application's event
+function with the field \"service\" NAME first. A field \"service\" of the
+event's own is dropped, so that a service cannot name another. The sink stamps
+the line with its own time. It returns no value."
+  (lambda (event)
+    (check-type event konbini.lib.logging:event)
+    (apply #'%emit! application
+           (konbini.lib.logging:event-level event)
+           (konbini.lib.logging:event-code event)
+           "service" name
+           (mappend (lambda (field)
+                      (if (string= (car field) "service")
+                          '()
+                          (list (car field) (cdr field))))
+                    (konbini.lib.logging:event-fields event)))))
 
 (defun %construct-services! (application tag)
   "Startup step 3, after APP-01: construct each enabled service in start
@@ -197,7 +217,10 @@ order and enter it in the registry."
                                    :worker-settings (%worker-settings configuration)
                                    :jitter (application-runtime-jitter application)
                                    :report-worker-event
-                                   (%worker-reporter application name))
+                                   (%worker-reporter application name)
+                                   :wall-clock (application-runtime-wall-clock application)
+                                   :random-octets (application-runtime-random-octets application)
+                                   :log-event (%service-logger application name))
                         (error () (%fail! application tag name "construction_failed")))))
         ;; A constructor that returns NIL has failed, as one that signals.
         (unless service
@@ -939,7 +962,17 @@ unless ROWLESS?: then FAILURE is recorded and the shutdown request is set."
                state :worker-terminal-condition)))))
     (values)))
 
-(defun report-worker-event! (application service-name event worker-name critical?)
+(defun %worker-reason-text (reason)
+  "The text a log line holds for REASON, a supervisor's reason keyword."
+  (ecase reason
+    (:error "error")
+    (:exited "exited")
+    (:stalled "stalled")
+    (:restart-budget-exhausted "restart_budget_exhausted")
+    (:stall-outlasted-cancel-wait "stall_outlasted_cancel_wait")))
+
+(defun report-worker-event! (application service-name event worker-name critical?
+                             &optional reason)
   "Report an event of a worker of the service SERVICE-NAME to APPLICATION and
 return no value. It is safe from any thread, takes the record mutex and no
 other, runs no protocol method and no teardown, and never waits for a start or
@@ -950,6 +983,8 @@ EVENT is :WORKER-FAILURE (a worker crashed, stalled, or exhausted its restart
 budget: only the service's health observation changes) or :WORKER-TERMINAL (a
 worker exhausted its restart budget, or stayed stalled for the cancel wait).
 WORKER-NAME is a string; CRITICAL? is true for a readiness-critical worker.
+REASON is why, one of the keywords of *WORKER-EVENT-REASON* of
+konbini.lib.lifecycle, or NIL when the caller knows none.
 TYPE-ERROR for an argument of another type. WORKER-REPORT-INVALID when no
 service of that name has been constructed, or EVENT is another keyword.
 
@@ -984,13 +1019,16 @@ admitted from then on, and wakes every WAIT-FOR-STOP-REQUEST!.
 An accepted report, in any state, is then reported through the application's
 event function, after the mutex was released: :WARN \"worker_failure\" for
 :WORKER-FAILURE and :ERROR \"worker_terminal\" for :WORKER-TERMINAL, with the
-fields \"service\", \"worker\" and \"critical\" (:TRUE or :FALSE). A refused report
+fields \"service\", \"worker\", \"critical\" (:TRUE or :FALSE) and, when REASON
+is given, \"reason\", its name with underscores. A refused report
 (an error above) reports nothing."
   (check-type application application-runtime)
   (check-type service-name string)
   (check-type event keyword)
   (check-type worker-name string)
   (check-type critical? boolean)
+  (check-type reason (member nil :error :exited :stalled :restart-budget-exhausted
+                             :stall-outlasted-cancel-wait))
   (sb-thread:with-mutex ((application-runtime-record-mutex application))
     (let ((entry (find service-name (application-runtime-registry application)
                        :key #'service-runtime-name :test #'string=)))
@@ -1005,8 +1043,9 @@ fields \"service\", \"worker\" and \"critical\" (:TRUE or :FALSE). A refused rep
             (critical? (%apply-worker-terminal! application entry)))))
   ;; Reported once the mutex is released, and only for a report that was
   ;; accepted: an ERROR above leaves before this.
-  (let ((fields (list "service" service-name "worker" worker-name
-                      "critical" (if critical? :true :false))))
+  (let ((fields (list* "service" service-name "worker" worker-name
+                       "critical" (if critical? :true :false)
+                       (and reason (list "reason" (%worker-reason-text reason))))))
     (if (eq event :worker-failure)
         (apply #'%emit! application :warn "worker_failure" fields)
         (apply #'%emit! application :error "worker_terminal" fields)))
@@ -1063,6 +1102,48 @@ Safe from any thread."
           (wait)))))
   (values))
 
+(defun %lock-bound-ms (application)
+  "When a call that waits for the lifecycle mutex of APPLICATION gives up, on
+its clock, or NIL while there is no such time: the shutdown deadline once it is
+set. Before that, and only while the application has not finished starting, the
+startup deadline plus application.shutdown.grace-ms, the latest at which a start
+that observes its context has ended and cleaned up.
+
+The state and the deadlines are read together under the record mutex, not the
+lifecycle mutex. APP-04 is applied under the record mutex, in one step with a
+look at the startup deadline (%PUBLISH-RUNNING!), so a state read here as
+still starting at or after that deadline cannot become :RUNNING."
+  (sb-thread:with-mutex ((application-runtime-record-mutex application))
+    (or (application-runtime-shutdown-deadline-ms application)
+        (let ((startup-ms (application-runtime-startup-deadline-ms application)))
+          (and startup-ms
+               (member (application-runtime-state application)
+                       '(:new :constructed :preflighting :starting))
+               (+ startup-ms
+                  (konbini.lib.config:config-value
+                   (application-runtime-configuration application)
+                   "application.shutdown.grace-ms")))))))
+
+(defun %call-with-lifecycle-mutex (application function give-up)
+  "Call FUNCTION holding the lifecycle mutex of APPLICATION and return its
+value. When the mutex is still held by another thread once the clock has
+reached %LOCK-BOUND-MS, call GIVE-UP instead, without the mutex, and return its
+value. It sleeps in real time, at most 20 ms at a stretch, and reads the clock
+and then the bound again after each."
+  (nlet wait ()
+    (let* ((held? nil)
+           (value (sb-thread:with-mutex ((application-runtime-mutex application) :timeout 0.02)
+                    (setf held? t)
+                    (funcall function))))
+      (if held?
+          value
+          ;; The clock is read in every round, bound or no bound.
+          (let ((now (%now application))
+                (bound-ms (%lock-bound-ms application)))
+            (if (and bound-ms (>= now bound-ms))
+                (funcall give-up)
+                (wait)))))))
+
 (defun start-application! (application &key began-ms)
   "Run startup steps 1 to 6 of ADR 0007 for APPLICATION on the calling
 thread and return its state: :RUNNING, or :STOPPED when startup failed or
@@ -1103,8 +1184,9 @@ The steps, with the rows they apply:
 3. APP-01, then each enabled service is constructed in start order (SVC-01)
    with the keyword arguments MAKE-SERVICE-SPEC lists: its name, its
    CONFIG-SLICE, the generation, the application's clock, a fresh property
-   list of the three application.worker keys, the jitter function and its own
-   report function (REPORT-WORKER-EVENT!). It is entered in the registry when
+   list of the three application.worker keys, the jitter function, its own
+   report function (REPORT-WORKER-EVENT!), the wall clock, the random source
+   and its own log function. It is entered in the registry when
    its constructor returned.
 4. APP-02, then each service is preflighted in the same order (SVC-02; a
    pass records SVC-03). No preflight begins before every service is
@@ -1216,22 +1298,29 @@ Every row applied is appended to APPLICATION-ROWS, and each service's to
 its SERVICE-RUNTIME-ROWS, in the order applied."
   (check-type application application-runtime)
   (check-type began-ms (or null integer))
-  (sb-thread:with-mutex ((application-runtime-mutex application))
-    ;; APP-01 is the only row for :serve-starts: any other state signals
-    (konbini.lib.lifecycle:application-transition (application-runtime-state application)
-                                                  :serve-starts)
-    ;; ADR 0014: one warning for each start, before any step can fail
-    (when (konbini.lib.config:config-true? (application-runtime-configuration application)
-                                           "application.transport.allow-insecure")
-      (%emit! application :warn "insecure_transport_allowed"))
-    (let* ((tag (list :startup))
-           (outcome (catch tag (%startup-steps! application tag began-ms) :running)))
-      (if (eq outcome :running)
-          (%emit! application :info "application_running"
-                  "generation" (application-process-generation application))
-          (progn (%fail-startup! application outcome)
-                 (%cleanup! application)))))
-  (application-state application))
+  (%call-with-lifecycle-mutex
+   application
+   (lambda ()
+     ;; APP-01 is the only row for :serve-starts: any other state signals
+     (konbini.lib.lifecycle:application-transition (application-runtime-state application)
+                                                   :serve-starts)
+     ;; ADR 0014: one warning for each start, before any step can fail
+     (when (konbini.lib.config:config-true? (application-runtime-configuration application)
+                                            "application.transport.allow-insecure")
+       (%emit! application :warn "insecure_transport_allowed"))
+     (let* ((tag (list :startup))
+            (outcome (catch tag (%startup-steps! application tag began-ms) :running)))
+       (if (eq outcome :running)
+           (%emit! application :info "application_running"
+                   "generation" (application-process-generation application))
+           (progn (%fail-startup! application outcome)
+                  (%cleanup! application))))
+     (application-state application))
+   (lambda ()
+     ;; Another thread is still starting or stopping it: it cannot be started.
+     (error 'konbini.lib.lifecycle:invalid-lifecycle-transition
+            :machine :application :state (application-state application)
+            :event :serve-starts))))
 
 (defun %begin-shutdown! (application)
   "The first step of a shutdown from :RUNNING, or from :DRAINING after APP-10,
@@ -1342,7 +1431,7 @@ goes on. After :STOPPED it is APP-19 and changes nothing.
 
 Teardown runs once. A second call, a call while another thread is tearing
 down or starting, or a call on a stopped application waits for that thread
-to finish and then finds nothing to do: the request is recorded as APP-13
+to finish (no longer than the bound below) and then finds nothing to do: the request is recorded as APP-13
 or APP-16 and no drain, stop or release is repeated, and the listener's stop
 function is not called again. In :NEW, with START-APPLICATION! never called,
 it applies APP-08 and then APP-14: there is nothing to release. That also
@@ -1351,11 +1440,16 @@ INVALID-LIFECYCLE-TRANSITION.
 
 What it does not do:
 
-- While another thread is inside a start step that does not return, the call
-  waits without limit. It waits for the lifecycle mutex that
-  START-APPLICATION! holds; the shutdown deadline is set only when the
-  starting thread observes the request. REQUEST-STOP! is the call that
-  never blocks behind a step.
+- While another thread holds the lifecycle mutex, inside a start step that
+  does not return or a teardown, the call waits for it only until the shutdown
+  deadline, or, while that is not set and the application has not finished
+  starting, until the startup deadline plus application.shutdown.grace-ms. A
+  running application with no shutdown deadline is waited for. At the bound the
+  call returns the state as it is, not :STOPPED: the request stays recorded,
+  nothing is interrupted, and the thread that holds the mutex carries the
+  request out if its step ever returns. APPLICATION-EXIT-STATUS, like the final
+  report, then signals APPLICATION-NOT-STOPPED. START-APPLICATION! waits no
+  longer for the same mutex, and then signals INVALID-LIFECYCLE-TRANSITION.
 - It waits for requests in real time, in slices of at most 20 ms, reading the
   application's clock after each, so it ends when that clock reaches a
   deadline; with a clock that does not move it can wait for ever.
@@ -1366,22 +1460,26 @@ What it does not do:
   state is not repaired here."
   (check-type application application-runtime)
   (%record-stop-request! application t)
-  (sb-thread:with-mutex ((application-runtime-mutex application))
-    (case (application-runtime-state application)
-      ((:running :draining)
-       ;; :DRAINING under the lifecycle mutex is APP-10: every other
-       ;; teardown holds the mutex until :STOPPED. APP-10 set the deadline.
-       (let ((cause (%begin-shutdown! application)))
-         (%emit! application :info "shutdown_started" "cause"
-                 (ecase cause
-                   (:stop-request "stop_request")
-                   (:worker-terminal
-                    (if (application-runtime-thread-failed? application)
-                        "thread_failed"
-                        "worker_terminal")))))
-       (%drain-requests! application)
-       (%finish! application (%teardown-services! application)))
-      (:new
-       (%apply-application! application :signal-or-stop)
-       (%cleanup! application))))
+  (%call-with-lifecycle-mutex
+   application
+   (lambda ()
+     (case (application-runtime-state application)
+       ((:running :draining)
+        ;; :DRAINING under the lifecycle mutex is APP-10: every other
+        ;; teardown holds the mutex until :STOPPED. APP-10 set the deadline.
+        (let ((cause (%begin-shutdown! application)))
+          (%emit! application :info "shutdown_started" "cause"
+                  (ecase cause
+                    (:stop-request "stop_request")
+                    (:worker-terminal
+                     (if (application-runtime-thread-failed? application)
+                         "thread_failed"
+                         "worker_terminal")))))
+        (%drain-requests! application)
+        (%finish! application (%teardown-services! application)))
+       (:new
+        (%apply-application! application :signal-or-stop)
+        (%cleanup! application))))
+   ;; The request is recorded; the thread that holds the mutex carries it out.
+   (constantly nil))
   (application-state application))

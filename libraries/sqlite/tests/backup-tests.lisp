@@ -340,3 +340,60 @@ bound."
         (let ((leftover (concatenate 'string name suffix)))
           (when (sb-unix:unix-lstat leftover)
             (sb-unix:unix-unlink leftover)))))))
+
+;;; The copy is synced to disk (FL-APP-05)
+
+(defun bk-call-with-syncs (answer function)
+  "Call FUNCTION with SYNC-PATH! recording the path of each call. ANSWER, a
+function of the path, gives what a call returns, or :REAL for the real sync.
+Return the paths in order."
+  (let ((paths '()))
+    (with-encapsulation ('sync-path! 'bk-syncs
+                         (lambda (real path)
+                           (push path paths)
+                           (let ((given (funcall answer path)))
+                             (if (eq given :real) (funcall real path) given))))
+      (funcall function))
+    (nreverse paths)))
+
+(define-test a-backup-syncs-the-copy-and-its-directory-before-it-returns
+  (with-source-and-destination (source destination source-directory destination-directory)
+      (registry :rows 3)
+    (is equal (list destination (subseq destination-directory
+                                        0 (1- (length destination-directory))))
+        (bk-call-with-syncs (constantly :real)
+                            (lambda () (backup-database! source destination registry))))
+    ;; A copy kept without being sound is synced too
+    (let* ((copy (database-path-in destination-directory "unjudged.db"))
+           (other (registry-of (fixture-migration "0001-other" "CREATE TABLE other (x)"))))
+      (true (member copy
+                    (bk-call-with-syncs
+                     (constantly :real)
+                     (lambda () (backup-database! source copy other :require-sound? nil)))
+                    :test #'string=)))))
+
+(define-test a-copy-that-cannot-be-synced-is-a-backup-failure-and-is-removed
+  (dolist (refused '(:file :directory))
+    (with-source-and-destination (source destination source-directory destination-directory)
+        (registry :rows 3)
+      (let ((condition nil))
+        (bk-call-with-syncs
+         (lambda (path)
+           (if (eq (string= path destination) (eq refused :file)) nil :real))
+         (lambda ()
+           (setf condition (condition-of
+                            (lambda () (backup-database! source destination registry))))))
+        (is eq 'backup-failed (type-of condition) "~A" refused)
+        (is eq :storage (and (typep condition 'backup-failed) (backup-failed-cause condition))
+            "~A" refused)
+        (is equal '() (directory-names destination-directory) "~A" refused)))))
+
+(define-test sync-path-answers-nil-for-what-it-cannot-open
+  (with-temporary-directory (directory)
+    (let ((file (database-path-in directory "there")))
+      (write-octets! file (octet-vector 1))
+      (true (sync-path! file))
+      (true (sync-path! directory))
+      (false (sync-path! (database-path-in directory "absent")))
+      (false (sync-path! (concatenate 'string file "/below-a-file")))
+      (fail (sync-path! "relative") 'type-error))))

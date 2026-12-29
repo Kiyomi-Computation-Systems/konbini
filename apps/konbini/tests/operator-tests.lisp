@@ -537,6 +537,95 @@ rows, and the file still opens and its history still reads."
       ;; The cleanup forms ran
       (is equal '() (op-file-names (concatenate 'string directory "backups/"))))))
 
+;;; The backup is on disk before what it protects changes (FL-APP-05)
+
+(defun op-call-at-syncs (path observe function &key refuse?)
+  "Call FUNCTION with KONBINI.LIB.SQLITE:SYNC-PATH! watched. Each time PATH
+has been synced, and the sync has returned, call OBSERVE and keep its value.
+With REFUSE? a sync of PATH after which OBSERVE answered true answers that it
+failed. Return the values in order."
+  (let ((seen '()))
+    (sb-int:encapsulate
+     'konbini.lib.sqlite:sync-path! 'op-syncs
+     (lambda (real synced)
+       (let ((done? (funcall real synced)))
+         (cond ((string= synced path)
+                (push (funcall observe) seen)
+                (and done? (not (and refuse? (first seen)))))
+               (t done?)))))
+    (unwind-protect (funcall function)
+      (sb-int:unencapsulate 'konbini.lib.sqlite:sync-path! 'op-syncs))
+    (nreverse seen)))
+
+(define-test operator-migrate-changes-nothing-until-its-backup-is-synced
+  (with-op-directory (directory)
+    (op-migrate! directory :through 1)
+    (let ((backup (op-backup-path directory "pre.db")))
+      (is equal '(("notes" "schema_migrations"))
+          (op-call-at-syncs
+           backup (lambda () (op-tables (op-database directory)))
+           (lambda ()
+             (is = 0 (op-run (list :migrate :service "spine-store" :backup backup)
+                             directory))))))))
+
+(define-test operator-migrate-applies-nothing-when-its-backup-cannot-be-synced
+  (with-op-directory (directory)
+    (op-migrate! directory :through 1)
+    (let ((backup (op-backup-path directory "pre.db")))
+      (op-call-at-syncs
+       backup (constantly t)
+       (lambda ()
+         (multiple-value-bind (status lines)
+             (op-run (list :migrate :service "spine-store" :backup backup) directory)
+           (is = 1 status)
+           (true (op-failed? lines "backup_failed"))
+           (true (op-field? (sv-line-with lines "command_failed") "detail" "\"storage\""))))
+       :refuse? t)
+      (is equal '("notes" "schema_migrations") (op-tables (op-database directory)))
+      (is equal '() (op-file-names (concatenate 'string directory "backups/"))))))
+
+(define-test operator-restore-replaces-nothing-until-its-safety-copy-is-synced
+  (with-op-directory (directory)
+    (let ((backup (op-prepare-restore directory)))
+      (is equal '(("at backup" "current"))
+          (op-call-at-syncs
+           (op-backup-path directory "before.db")
+           (lambda () (op-notes (op-database directory)))
+           (lambda () (is = 0 (op-restore directory backup))))))))
+
+(define-test operator-backup-syncs-the-directory-after-the-manifest-is-there
+  (with-op-directory (directory)
+    (op-migrate! directory)
+    (let ((backup (op-backup-path directory "taken.db"))
+          (backups (concatenate 'string directory "backups")))
+      (is equal t
+          (car (last (op-call-at-syncs
+                      backups
+                      (lambda () (and (probe-file (manifest-path backup)) t))
+                      (lambda ()
+                        (is = 0 (op-run (list :backup :service "spine-store"
+                                                      :destination backup)
+                                        directory))))))))))
+
+(define-test operator-backup-leaves-nothing-when-the-manifests-name-cannot-be-synced
+  (with-op-directory (directory)
+    (op-migrate! directory)
+    (let ((backup (op-backup-path directory "taken.db"))
+          (backups (concatenate 'string directory "backups")))
+      ;; The library syncs the same directory before the manifest is there
+      (op-call-at-syncs
+       backups
+       (lambda () (and (probe-file (manifest-path backup)) t))
+       (lambda ()
+         (multiple-value-bind (status lines)
+             (op-run (list :backup :service "spine-store" :destination backup) directory)
+           (is = 1 status)
+           (true (op-failed? lines "backup_failed"))
+           (true (op-field? (sv-line-with lines "command_failed") "detail" "\"manifest\""))
+           (false (sv-line-with lines "backup_completed"))))
+       :refuse? t)
+      (is equal '() (op-file-names (concatenate 'string directory "backups/"))))))
+
 ;;; restore
 
 (defun op-prepare-restore (directory &key (through 2))

@@ -943,3 +943,57 @@
            (true (wait-until (lambda () (= 2 (worker-observation-generation
                                               (observation-of supervisor "b")))))))
       (finish! supervisor gate))))
+
+;;; The reason an event carries (Phase 3, CD-25)
+
+(defun reason-recorder-function (recorder)
+  (lambda (event name critical?)
+    (declare (ignore name critical?))
+    (record! recorder (list event *worker-event-reason*))))
+
+(define-test a-failure-and-a-terminal-condition-carry-their-reasons
+  (let* ((clock (make-test-clock))
+         (events (make-recorder))
+         (supervisor (make-test-supervisor
+                      (list (declare-worker "a" (failing-body) :critical? nil))
+                      clock events :restart-max 1
+                      :on-event (reason-recorder-function events))))
+    (unwind-protect
+         (progn
+           (start-supervisor! supervisor (real-context 10000))
+           (true (await-dead supervisor "a"))
+           (supervisor-tick! supervisor)
+           (clock-set! clock 10000)
+           (supervisor-tick! supervisor)
+           (true (wait-until (lambda () (= 2 (worker-observation-generation
+                                              (observation-of supervisor "a"))))))
+           (true (await-dead supervisor "a"))
+           (supervisor-tick! supervisor)
+           (is equal '((:worker-failure :error)
+                       (:worker-failure :error)
+                       (:worker-terminal :restart-budget-exhausted))
+               (recorded events))
+           (is eq nil *worker-event-reason*))
+      (finish! supervisor))))
+
+(define-test a-stall-and-its-outlasted-cancel-carry-their-reasons
+  (let* ((clock (make-test-clock))
+         (events (make-recorder))
+         (gate (sb-thread:make-semaphore))
+         (supervisor (make-test-supervisor
+                      (list (declare-worker "a" (deaf-body gate) :critical? nil))
+                      clock events :cancel-wait-ms 5000
+                      :on-event (reason-recorder-function events))))
+    (unwind-protect
+         (progn
+           (start-supervisor! supervisor (real-context 10000))
+           (true (wait-until (lambda () (eq :idle (worker-observation-state
+                                                   (observation-of supervisor "a"))))))
+           (clock-set! clock 2000)
+           (supervisor-tick! supervisor)
+           (clock-set! clock 8000)
+           (supervisor-tick! supervisor)
+           (is equal '((:worker-failure :stalled)
+                       (:worker-terminal :stall-outlasted-cancel-wait))
+               (recorded events)))
+      (finish! supervisor gate))))
