@@ -14,7 +14,8 @@
 
 (define-symbol-macro +request-defects+
     '(:no-validator :invalid-body :missing-target :stale-validator :handler-refuses
-      :refused-by-rule :unparsable-body :budget-spent :unkeyed-body))
+      :refused-by-rule :unparsable-body :budget-spent :unkeyed-body
+      :key-reused :repeated :unknown-query))
 
 (defconstant +max-body-bytes+ 65536
   "The body limit the suite gives every request.")
@@ -23,7 +24,9 @@
 
 (defstruct (request-stage-adapter (:constructor %make-request-stage-adapter
                                       (%manifest %run %build-request %defects %make-context
-                                       %result-code %make-token-context %budget-units))
+                                       %result-code %make-token-context %budget-units
+                                       %run-with-gate %replay-code %overtaken-code
+                                       %record-count))
                                   (:copier nil)
                                   (:predicate request-stage-adapter?))
   "What a service supplies to run REQUEST-STAGE-ORDER. Immutable."
@@ -34,17 +37,23 @@
   (%make-context nil :read-only t)
   (%result-code nil :read-only t)
   (%make-token-context nil :read-only t)
-  (%budget-units nil :read-only t))
+  (%budget-units nil :read-only t)
+  (%run-with-gate nil :read-only t)
+  (%replay-code nil :read-only t)
+  (%overtaken-code nil :read-only t)
+  (%record-count nil :read-only t))
 
 (defmethod print-object ((adapter request-stage-adapter) stream)
   (print-unreadable-object (adapter stream)
     (write-string "REQUEST-STAGE-ADAPTER" stream)))
 
 (defun make-request-stage-adapter (&key manifest run build-request defects make-context
-                                     result-code make-token-context budget-units)
-  "The adapter of a service for REQUEST-STAGE-ORDER. Every argument is
-required but the last two, which an operation with rules for a token, and one
-with a budget, need: the builders case reports one that is missing.
+                                     result-code make-token-context budget-units
+                                     run-with-gate replay-code overtaken-code record-count)
+  "The adapter of a service for REQUEST-STAGE-ORDER. The first six arguments are
+required. MAKE-TOKEN-CONTEXT is needed for an operation with rules for a token,
+BUDGET-UNITS for one with a budget, and RUN-WITH-GATE, REPLAY-CODE and RECORD-COUNT for
+one that takes an idempotency key: the builders case reports one that is missing.
 
   MANIFEST       the service's ROUTE-MANIFEST (as READ-ROUTE-MANIFEST
                  answers).
@@ -68,7 +77,18 @@ with a budget, need: the builders case reports one that is missing.
                  declares a :BUDGET, :BUDGET-SPENT is a request whose key has
                  no unit left, and the body of :UNKEYED-BODY is an object
                  without the member the budget is keyed by. The body of
-                 :UNPARSABLE-BODY is not JSON.
+                 :UNPARSABLE-BODY is not JSON. For an operation that takes an
+                 idempotency key every request carries one, which no other request
+                 has. With :KEY-REUSED its key was used, inside the window, for
+                 another request of the subject that succeeded. With :REPEATED the
+                 request itself succeeded before, so its response is stored; with
+                 :MISSING-TARGET besides, its target has gone since. An
+                 operation with no body, no validator and no query name needs no
+                 :KEY-REUSED, since two valid requests on one path cannot differ.
+                 For one with no body, :UNKNOWN-QUERY is a query name that it does
+                 not declare, which stage 5 refuses; without it nothing tries stage
+                 5 before the gate. REQUEST-STAGE-ORDER-WAIVERS lists what is left
+                 out.
   DEFECTS        a function (OPERATION-ID) answering the defects its
                  builder can make for that operation.
   MAKE-CONTEXT   a function of no argument answering a request context for
@@ -82,6 +102,19 @@ with a budget, need: the builders case reports one that is missing.
   BUDGET-UNITS   a function (OPERATION-ID) answering the units that the
                  operation's budget now holds reserved, over all keys, an
                  integer.
+  RUN-WITH-GATE  a function (WRAP OPERATION-ID APPLICATION-STAGES HEAD REQUEST
+                 READ-CHUNK MAX-BODY-BYTES): as RUN, but in the place of the
+                 operation's idempotency gate stands what WRAP, a function of the
+                 gate, answers for it. It is called twice with one REQUEST.
+  REPLAY-CODE    a function (OPERATION-ID) answering what a retry of a request
+                 that succeeded gets: NIL when the gate replays a response, or the
+                 problem code when it refuses, as for an operation whose answer held
+                 a secret.
+  OVERTAKEN-CODE  a function (OPERATION-ID) answering the problem code, or NIL for a
+                 success, that a first use gets when another with its key ran to its
+                 end after it had passed the gate. Without it, REPLAY-CODE's.
+  RECORD-COUNT   a function of no argument answering the number of idempotency
+                 records the service holds.
 
 Signals a TYPE-ERROR for an argument that is missing or of the wrong type."
   (check-type manifest route-manifest)
@@ -92,8 +125,13 @@ Signals a TYPE-ERROR for an argument that is missing or of the wrong type."
   (check-type result-code function)
   (check-type make-token-context (or null function))
   (check-type budget-units (or null function))
+  (check-type run-with-gate (or null function))
+  (check-type replay-code (or null function))
+  (check-type overtaken-code (or null function))
+  (check-type record-count (or null function))
   (%make-request-stage-adapter manifest run build-request defects make-context result-code
-                               make-token-context budget-units))
+                               make-token-context budget-units run-with-gate replay-code
+                               (or overtaken-code replay-code) record-count))
 
 ;;; The stages and what a request needs to reach them
 
@@ -361,6 +399,17 @@ nothing is a failure."
 (defun %budgeted? (operation)
   (not (eq :none (operation-budget operation))))
 
+(defun %keyed? (operation)
+  "True when OPERATION takes an idempotency key."
+  (eq :accepted (operation-idempotency-key operation)))
+
+(defun %one-request? (operation)
+  "True when OPERATION declares nothing that two valid requests on one path can differ in, of
+what the digest of an idempotency record holds: the body, the validator and the query."
+  (and (eq :none (operation-body operation))
+       (eq :none (operation-validator operation))
+       (null (operation-query operation))))
+
 (defun %keyed-by-body? (operation)
   "True when the budget of OPERATION can be keyed by the body alone: it has no
 subject to be keyed by, and its budget comes right after the parse."
@@ -387,7 +436,11 @@ names."
           (when (%budgeted? operation)
             '(:budget-spent))
           (when (%keyed-by-body? operation)
-            '(:unkeyed-body))))
+            '(:unkeyed-body))
+          (when (and (%keyed? operation) (not (%one-request? operation)))
+            '(:key-reused))
+          (when (%keyed? operation)
+            '(:repeated))))
 
 (defun %adapter-needs (adapter operation)
   "The names of the optional functions of ADAPTER that OPERATION's declaration
@@ -397,12 +450,15 @@ calls for and that it lacks."
             '(:make-token-context))
           (when (and (%budgeted? operation)
                      (null (request-stage-adapter-%budget-units adapter)))
-            '(:budget-units))))
+            '(:budget-units))
+          (when (%keyed? operation)
+            (append (unless (request-stage-adapter-%run-with-gate adapter) '(:run-with-gate))
+                    (unless (request-stage-adapter-%replay-code adapter) '(:replay-code))
+                    (unless (request-stage-adapter-%record-count adapter) '(:record-count))))))
 
 (defun %builders-case (adapter)
   "A finding for each defect that an operation's declaration calls for and its
-builder lacks, for each function that it calls for and the adapter lacks, and
-for each operation that declares an idempotency key."
+builder lacks, and for each function that it calls for and the adapter lacks."
   (check-type adapter request-stage-adapter)
   (mapcan (lambda (operation)
             (let ((have (%operation-defects adapter operation)))
@@ -417,11 +473,7 @@ for each operation that declares an idempotency key."
                          (format nil "~A: the adapter has no ~(~S~), which its declaration ~
                                       calls for"
                                  (operation-id operation) name))
-                       (%adapter-needs adapter operation))
-               (when (eq :accepted (operation-idempotency-key operation))
-                 (list (format nil "~A: it declares an idempotency key, and the idempotency ~
-                                    gate has no case in this group yet"
-                               (operation-id operation)))))))
+                       (%adapter-needs adapter operation)))))
           (%mutating-operations adapter)))
 
 (defun %valid-case (adapter)
@@ -595,6 +647,121 @@ when a fourth element is there, with the body read that many times."
               (%budget-findings adapter operation)))
           (%mutating-operations adapter)))
 
+;;; The idempotency gate
+;;;
+;;; The gate can answer in three ways, so its pairs are written out here too: stage 5
+;;; before 6, 6 before 8, and 6 with the second look of stage 10.
+
+(defun %drained (read-chunk)
+  "The chunks that READ-CHUNK, a function, has, as a list."
+  (labels ((next (chunks)
+             (let ((chunk (funcall read-chunk)))
+               (if chunk (next (cons chunk chunks)) (nreverse chunks)))))
+    (next '())))
+
+(defun %overtaken-findings (adapter operation)
+  "The findings of a first use of OPERATION that has passed the gate when the same request
+with the same key runs to its end, on the same thread. The suite comes between the two by
+wrapping the gate; the library and the service have no place for it."
+  (multiple-value-bind (request head read-chunk)
+      (funcall (request-stage-adapter-%build-request adapter) (operation-id operation) '())
+    (let* ((id (operation-id operation))
+           (chunks (and read-chunk (%drained read-chunk)))
+           (records (request-stage-adapter-%record-count adapter))
+           (before (funcall records))
+           (passes 0) (winner nil))
+      (labels ((send (wrap)
+                 (let ((chunks (copy-list chunks)))
+                   (multiple-value-bind (kind value)
+                       (funcall (request-stage-adapter-%run-with-gate adapter) wrap id
+                                (%application-stages
+                                 '() (request-stage-adapter-%make-context adapter))
+                                head request (and read-chunk (lambda () (pop chunks)))
+                                +max-body-bytes+)
+                     (%observe adapter kind value 0))))
+               (overtaking (gate)
+                 (lambda (&rest arguments)
+                   (let ((values (multiple-value-list (apply gate arguments))))
+                     (incf passes)
+                     (when (and (= 1 passes) (eq :pass (first values)))
+                       (setf winner (send #'identity)))
+                     (values-list values))))
+               (finding (control &rest arguments)
+                 (list (format nil "~A: a request that is overtaken after the gate: ~?" id
+                               control arguments))))
+        (let* ((observation (send #'overtaking))
+               (code (funcall (request-stage-adapter-%overtaken-code adapter) id))
+               (stored (- (funcall records) before)))
+          (cond ((/= 1 passes)
+                 (finding "it did not pass the gate that the suite handed back once"))
+                ((null winner)
+                 (finding "the gate did not pass a first use"))
+                ((not (%matches? winner :handled nil nil))
+                 (finding "the one that overtook it came back ~A"
+                          (%describe-observation winner)))
+                (t (append
+                    (unless (%matches? observation :handled nil code)
+                      (finding "expected ~A, came back ~A" (%describe :handled nil code)
+                               (%describe-observation observation)))
+                    (unless (= 1 stored)
+                      (finding "~D records were stored for one key" stored))))))))))
+
+(defun %gate-findings (adapter operation)
+  "The findings of the idempotency gate of OPERATION: its answers, and its place."
+  (let* ((replay-code (funcall (request-stage-adapter-%replay-code adapter)
+                               (operation-id operation)))
+         (replay (if replay-code
+                     (list :refused :idempotency replay-code)
+                     '(:replayed nil nil))))
+    (labels ((sent (label expected stages &rest defects)
+               (%expect adapter operation label expected stages :defects defects))
+             (makes? (defect)
+               (member defect (%operation-defects adapter operation) :test #'eq))
+             (invalid (label stages &rest defects)
+               (apply #'sent label (list :refused :body (%refusal-code :body)) stages defects)))
+      (append
+       (when (makes? :key-reused)
+         (sent "a reused key alone"
+               (list :refused :idempotency (outcome-problem-code :idempotency-key-reused))
+               '() :key-reused))
+       (sent "a repeat alone" replay '() :repeated)
+       (cond ((not (eq :none (operation-body operation)))
+              (invalid "body before idempotency" '(:body) :key-reused))
+             ((makes? :unknown-query)
+              (invalid "body before idempotency" '() :unknown-query :repeated)))
+       (when (makes? :missing-target)
+         (sent "idempotency before lookup" replay '(:lookup) :repeated))
+       (%overtaken-findings adapter operation)))))
+
+(defun %gate-case (adapter)
+  "The findings of each operation that takes an idempotency key and for which the builders
+case finds nothing missing."
+  (check-type adapter request-stage-adapter)
+  (mapcan (lambda (operation)
+            (when (and (%keyed? operation)
+                       (null (%adapter-needs adapter operation))
+                       (subsetp (%builder-needs operation)
+                                (%operation-defects adapter operation)))
+              (%gate-findings adapter operation)))
+          (%mutating-operations adapter)))
+
+(defun request-stage-order-waivers (adapter)
+  "What the run of ADAPTER does not try of the idempotency gate, though no finding says so: a
+list of (OPERATION-ID DEFECT ...), in the order of the manifest, for each keyed operation with
+no body whose builder makes no :KEY-REUSED or no :UNKNOWN-QUERY. A :KEY-REUSED that the
+declaration calls for is a finding, and is not listed. A service's own suite must hold this
+list to the one that is meant."
+  (check-type adapter request-stage-adapter)
+  (mapcan (lambda (operation)
+            (let ((missing (set-difference '(:key-reused :unknown-query)
+                                           (append (%operation-defects adapter operation)
+                                                   (%builder-needs operation)))))
+              (when (and missing (%keyed? operation) (eq :none (operation-body operation)))
+                (list (cons (operation-id operation)
+                            ;; in one order, since a caller compares the list
+                            (sort (copy-list missing) #'string<))))))
+          (%mutating-operations adapter)))
+
 ;;; The group
 
 (defparameter *request-stage-order-documentation*
@@ -623,6 +790,22 @@ places it, before or after the validation, after the validator and before the
 handler; and a body that cannot be parsed, one without the budget's key and one
 that is not valid leave the budget as it was.
 
+An operation that takes an idempotency key has a case for its gate. A key that was used
+for another request is refused at the gate, and a request that succeeded before gets
+there what the adapter states of a retry. A body that is not valid is refused before a
+key that was used for another request. A repeat whose operation looks for a target that
+is no longer there still gets the stored response. And a first use that has passed the
+gate when another with its key runs to its end gets what the adapter states, and leaves
+one record. An operation with no body has no body that is not valid: a query name that it does
+not declare takes that place, when its builder makes one. Where two valid requests cannot
+differ, no key is reused. What a run leaves out by this is data, not a finding, and a service's
+suite must state it beside its run:
+
+  (is equal '((\"archives.refresh\" :key-reused)) (request-stage-order-waivers adapter))
+
+What the records hold, and one effect for one key, are asserted by the group
+idempotency-gate of konbini.lib.idempotency/conformance.
+
 What this group cannot prove (ADR 0018, \"Request stages\" and the Groups
 table):
 - the order of the application's real functions for stage A, stage B,
@@ -647,12 +830,14 @@ table):
 - it tries one rule for a token, the one its builder breaks, and not each rule
   or clause of the declaration, nor that the declaration is the one ADR 0014
   asks for: the service's own tests hold those;
-- that a budget is given back after the idempotency gate refused or replayed: no
-  request here goes through the gate, and the library's own tests hold it;
+- that a budget is given back after the idempotency gate refused or replayed: the
+  library's own tests hold it;
 - how many units a budget has, what it is keyed by, when a unit is given back
   after the handler was called, and that two requests at once cannot both take
   the last one: the service's own tests hold those. What a budget holds is read
   through the adapter's :budget-units, which the suite must trust;
+- how many records there are is read through the adapter's :record-count, which the suite
+  must trust, and so is the stage at which it has the gate that it hands over;
 - a status is never compared, only a problem code, and the refusals inside
   the transaction are judged through the adapter's :result-code, which the
   suite must trust;
@@ -662,9 +847,7 @@ table):
 - the adapter's :run is the service's own entry: the application's real
   wiring is tested by the application.
 The fence stages (2 and 7) are not in this group: they belong to the group
-request-stage-fence. The idempotency gate's pairs (stages 5 and 6, and 6 and
-the stage after it) belong to this group by ADR 0018 and have no case yet: an
-operation that declares a key is a finding of the builders case."
+request-stage-fence."
   "What the group states about itself and its limits (ADR 0018).")
 
 (defun request-stage-order ()
@@ -686,6 +869,7 @@ an adapter made by MAKE-REQUEST-STAGE-ADAPTER."
             (%all-pairs))
     (list (cons "the rules for a token" #'%token-rules-case)
           (cons "the budget" #'%budget-case)
+          (cons "the idempotency gate" #'%gate-case)
           (cons "no body read before the body stage" #'%no-body-read-case)))))
 
 (defun conformance-groups ()

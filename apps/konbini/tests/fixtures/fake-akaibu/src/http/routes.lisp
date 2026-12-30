@@ -154,10 +154,15 @@ schema archives.ItemInput."
           (:idempotency-key-reused
            (values :refuse (outcome-refusal :idempotency-key-reused))))))))
 
-(defun %save-stages (service context)
+(defun save-stage-functions (service context)
+  "The stage functions of archives.saveItem, as the property list that
+MAKE-OPERATION-STAGES takes: what the factory of the operation passes to it. They are a
+value of their own because an OPERATION-STAGES cannot be read: the run of the library's
+conformance suite needs the gate, to come between it and the handler (ADR 0018,
+\"Adapter contracts\")."
   (let ((url-builder (getf context :url-builder))
         (clock (getf context :wall-clock)))
-    (make-operation-stages
+    (list
      :validate (%input-validator)
      :idempotency-gate (%save-gate service clock)
      :handler
@@ -175,6 +180,9 @@ schema archives.ItemInput."
                (:idempotency-key-reused (outcome-refusal :idempotency-key-reused))
                (:replay (%replayed-answer found))
                (:created (%created-answer url-builder found))))))))))
+
+(defun %save-stages (service context)
+  (apply #'make-operation-stages (save-stage-functions service context)))
 
 (defun %get-stages (service context)
   (declare (ignore context))

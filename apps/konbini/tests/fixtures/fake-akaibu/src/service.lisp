@@ -229,7 +229,7 @@ found: :REPLAY and the stored response, or :IDEMPOTENCY-KEY-REUSED."
     (konbini.lib.sqlite:with-write-transaction (connection)
       (multiple-value-bind (found stored)
           ;; the second look. That it is inside the write transaction is proved by the
-          ;; starting test of the library's conformance suite (WP15), not here
+          ;; run of the library's conformance suite in the tests of this service
           (if keyed
               (konbini.lib.idempotency:recheck-request connection keyed now-ms)
               (values :first-use nil))

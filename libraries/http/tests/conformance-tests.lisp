@@ -36,8 +36,7 @@
   (list (conformance-operation-data :head "/things/{thing_id}" "archives.headThing" '())
         (conformance-operation-data :post "/keyed-things" "archives.createKeyedThing"
                                     '(:body :json :idempotency-key :accepted)))
-  "A HEAD, and a POST that declares an idempotency key: manifests can hold them, a
-composed table cannot hold the second until Phase 3.")
+  "A HEAD, and a POST that declares an idempotency key, which the fixture has no gate for.")
 
 (defun conformance-manifest-with (&rest extra)
   "The manifest of the fixture with the operation data EXTRA added."
@@ -353,9 +352,10 @@ that also lacks its validator is taken to the body stage with one."
                       "fence stages (2 and 7) are not in this group"
                       "request-stage-fence"
                       "idempotency gate"
-                      "stages 5 and 6"
-                      "belong to this group by ADR 0018 and have no case yet"
-                      "an operation that declares a key is a finding of the builders case"
+                      "a key that was used for another request"
+                      "a target that is no longer there"
+                      "adapter's :record-count, which the suite must trust"
+                      "konbini.lib.idempotency/conformance"
                       "the part that needs only the principal has no case"
                       "refuses only with unauthorized and never calls OPERATION-ALLOWS?"
                       "a status is never compared, only a problem code"
@@ -392,9 +392,12 @@ that also lacks its validator is taken to the body stage with one."
     (fail (make :result-code 3) 'type-error)
     (fail (make :make-token-context :context) 'type-error)
     (fail (make :budget-units 3) 'type-error)
+    (dolist (name '(:run-with-gate :replay-code :overtaken-code :record-count))
+      (fail (make name 3) 'type-error))
     (fail (konbini.lib.http.conformance:make-request-stage-adapter) 'type-error)
     (is equal '(:no-validator :invalid-body :missing-target :stale-validator :handler-refuses
-                :refused-by-rule :unparsable-body :budget-spent :unkeyed-body)
+                :refused-by-rule :unparsable-body :budget-spent :unkeyed-body :key-reused
+                :repeated :unknown-query)
         konbini.lib.http.conformance:+request-defects+)))
 
 (define-test conformance-the-mutating-operations-are-the-cases-subject
@@ -699,16 +702,21 @@ answers 428, for a request whose defects WHEN-DEFECTS says yes to."
 
 ;;; F. An operation that declares an idempotency key
 
-(define-test conformance-an-idempotency-key-is-a-finding-of-the-builders-case
+(define-test conformance-an-idempotency-key-calls-for-what-its-cases-need
+  ;; an adapter written before the operation took a key; keyed-conformance-tests.lisp
+  ;; holds the cases themselves
   (let* ((adapter (conformance-adapter
                    :manifest (conformance-manifest-with (second *conformance-extra-data*))
                    :run (lambda (&rest arguments)
                           (declare (ignore arguments))
                           (values :handled :ok))))
-         (text (format nil "~{~A~%~}" (conformance-findings adapter "builders"))))
-    (true (search "archives.createKeyedThing" text))
-    (true (search "the idempotency gate has no case in this group yet" text))
-    (false (search "archives.createThing" text))))
+         (findings (conformance-findings adapter "builders")))
+    (is = 5 (length findings))
+    (dolist (needed '(":key-reused" ":repeated" ":run-with-gate" ":replay-code" ":record-count"))
+      (true (find-if (lambda (finding)
+                       (and (search "archives.createKeyedThing" finding) (search needed finding)))
+                     findings)
+            needed))))
 
 ;;; H. A finding never shows a value
 
