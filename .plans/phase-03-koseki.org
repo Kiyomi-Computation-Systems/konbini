@@ -1564,6 +1564,36 @@ hangs (MD-LIF-90) being a separate case.
   are reworded, or Shimbun takes one off itself.
 - The spike's result says nine deliberate defects and names eight.
 
+** From WP17
+
+- *WP34 to WP38, Koseki's leased deletion steps:* the adapter is made with
+  =make-lease-adapter=. If the claim refuses a second lease, state
+  =:one-held-lease= (ADR 0007: held is unexpired and of this process); a
+  lease of an earlier process does not hold a claim back. Koseki has both
+  checkpoints and waives neither. Its test asserts =lease-waivers= exactly.
+- Every write of a lease is one conditional write inside a write
+  transaction that also made the decision. A recovery that decides outside
+  its transaction and writes on the token alone takes back a lease that a
+  renewing checkpoint has renewed; decide inside, or condition on token and
+  expiry. The suite asks all of this.
+- Call the library's functions by name. A service that takes =#'fail= or
+  =#'release= as a function object when it is built is reported
+  =decision-not-seen= though it is right.
+- =complete= in Koseki's adapter must acknowledge the remaining
+  participants before DEL-08, so DEL-08's own token check is masked there
+  and needs a test of Koseki's own. DEL-06 is the adapter's =again=.
+- *Phase 4:* Akaibu's refresh waives both checkpoints. Shimbun's fetch
+  states =:keeps-due= and waives both checkpoints and =:retry-in-place=;
+  its retention states =:one-lease= and waives the renewing checkpoint. A
+  table the worker also serves goes in =beside=, or a missing isolation
+  rule over it is not seen.
+- The suite judges storage by the library's own decision, so a defect of
+  the library is not seen there. The two checkpoint waivers are believed.
+- *For the owner:* ADR 0007 words recovery as "a conditional write on the
+  expired token that recovery read". With a renewing checkpoint that is
+  enough only inside the write transaction, as ADR 0018 and ADR 0005 have
+  it. The sentence could say "token and expiry".
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1585,3 +1615,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, a read-only review, the foreman | WP14 as built | By runs on the real server no malformed key reached a gate or a handler, no key was printed, and a replay equalled the first answer in status, headers and octets. Two blocking findings: a keyed operation could leave =409= undocumented and still answer it, and no test held the record's subject to the caller. Seven of the review's 28 planted defects survived, each in code that was right. All corrected, with three new composition rules and the header withheld from services. | The foreman's choices are in MD-LIF-113, and ADR 0003 gained one paragraph; the owner was away and reviews them |
 | 2026-12-30 | One builder, a read-only review in two passes, the foreman | WP15 as built | The first pass found five blocking points, all in the suite: its proof of the look inside the transaction passed four kinds of broken service and waited 5 s for each operation; an operation with no body was skipped by one group and wrongly reported by the other; an adapter could switch assertions off unseen; six main assertions had no test. The proof was replaced, waivers became data that a service asserts, and each gap got a broken adapter. The second pass found nothing blocking and every earlier survivor caught. The foreman's whole check then failed: each trial's database kept a lock descriptor open and the listener met descriptor 1552. Corrected, with a test that a run leaves no descriptor open. | The foreman's choices are in MD-LIF-114, and ADR 0018 gained one paragraph; the owner was away and reviews them. Left: an effect in another transaction after the store, which each keyed operation must test itself |
 | 2026-12-30 | One builder, a read-only review, the foreman | WP16 as built | The review walked every leased transition of the Koseki, Akaibu and Shimbun models through the library with a script of its own: each is expressible, some with a stated adaptation in the service. Two blocking findings: two planted defects in =recover= survived (the next-due time counted from the old expiry), and =release= guessed the charging mode and could be silently wrong for a lease the constructor accepted. Smaller: mixed units with no refusal, a token printed by a swapped argument, generators that could stop producing a case unseen, and no rule holding the library to depend on nothing. All corrected. | The foreman's choices are in MD-LIF-115, and ADR 0018's row for =release= gained the policy; the owner was away and reviews them. Open for the owner before Shimbun: FW-07 and FW-13 against ADR 0007 and ADR 0018 |
+| 2026-12-30 | One builder, a read-only review in two passes, the foreman | WP17 as built | The first pass built adapters in the shape of each service's leased work and ran the suite on them: Shimbun's fetch and its retention could not conform though right, and a Koseki that refuses a second lease could not either. Six blocking findings, all in the suite: a worker of one lease reported; "due at once" held equal to now; a claim whose loser overwrites the winner passing; an adapter that answers from memory passing; two surviving planted defects. Corrected with checked statements, a read of a second empty database, and forced races of recovery and of holder steps. The second pass found every shape clean with its true statements and nothing blocking; its three small gaps and the recovery beside a renewing checkpoint were then added. | The foreman's choices are in MD-LIF-116, and ADR 0018 gained one paragraph; the owner was away and reviews them. For the owner: whether ADR 0007 should word recovery's condition as token and expiry |
