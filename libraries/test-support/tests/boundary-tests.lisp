@@ -858,6 +858,41 @@ lists. Each fact is a list of a system name and its dependencies."
        (first (dependency-findings (list (fact "konbini.lib.leases" "/repo/x/x.asd"
                                                :depends-on '("serapeum"))))))))
 
+;;; The libraries that own a table (ADR 0018, "The migration fragments and ADR 0001")
+
+(define-test the-libraries-that-own-a-table-depend-on-little-of-the-project
+  (flet ((found (name &rest depends-on)
+           (remove :library-depends-on-project (apply #'dependencies name depends-on)
+                   :key #'first :test-not #'eq)))
+    (dolist (library '("konbini.lib.deletion" "konbini.lib.idempotency"))
+      (let ((finding (list (list :library-depends-on-project library))))
+        (dolist (dependency '("konbini.lib.http" "konbini.lib.http/extra" "konbini.lib.logging"
+                              "konbini.lib.sqlite/extra" "konbini.app"))
+          (is equal finding (found library "konbini.lib.sqlite" dependency) "~A" dependency)
+          (is equal finding
+              (findings-of (remove :library-depends-on-project
+                                   (dependency-findings
+                                    (list (make-system-fact :name library :file #p"/repo/x/x.asd"
+                                                            :reaches (list dependency))))
+                                   :key #'boundary-finding-rule :test-not #'eq))
+              "~A" dependency)))
+      ;; what each may name, and what is not the project's
+      (is equal '() (found library "konbini.lib.sqlite" "serapeum" "ironclad/digest/sha256"))
+      (is equal '() (found (concatenate 'string library "/tests") library "konbini.lib.http"))
+      (is equal '() (found (concatenate 'string library "/conformance") library
+                           "konbini.lib.test-support"))
+      ;; a system of its own that is not for tests is held to it too
+      (is equal (list (list :library-depends-on-project (concatenate 'string library "/extra")))
+          (found (concatenate 'string library "/extra") library "konbini.lib.http")))
+    ;; the key's form is the idempotency library's alone
+    (is equal '() (found "konbini.lib.idempotency" "konbini.lib.http/idempotency-key"))
+    (is equal '((:library-depends-on-project "konbini.lib.deletion"))
+        (found "konbini.lib.deletion" "konbini.lib.http/idempotency-key"))
+    (is equal '((:library-depends-on-project "konbini.lib.deletion"))
+        (found "konbini.lib.deletion" "konbini.lib.idempotency"))
+    ;; no other library is held to it
+    (is equal '() (found "konbini.lib.openapi" "konbini.lib.http"))))
+
 ;;; The request-context constructors (ADR 0004, "Decision" and "Identity
 ;;; configuration and trust boundaries").
 
