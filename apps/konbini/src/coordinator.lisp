@@ -582,8 +582,8 @@ operation, and no mount's text."
   "The OPERATION-STAGES of ROUTE, an operation of the service ENTRY:
 its handler factory is called with the service's value and a fresh context, the
 property list that MAKE-SERVICE-SPEC documents. A factory that signals an ERROR,
-answers no OPERATION-STAGES, answers some whose budget is not what the manifest
-declares (OPERATION-STAGES-FIT?), or some that ask for the private value in a service
+answers no OPERATION-STAGES, answers some whose budget or idempotency gate is not what
+the manifest declares (OPERATION-STAGES-FAULT), or some that ask for the private value in a service
 that does not authenticate (%CHECK-PRIVATE-VALUE), ends the startup with \"routes_invalid\"
 against the service; the report names the operation and nothing of the
 condition."
@@ -604,11 +604,17 @@ condition."
                       (format nil
                               "operation ~A: the handler factory answered no operation stages"
                               (operation-id operation))))
-    (unless (operation-stages-fit? operation stages)
-      (%refuse-start! application tag "routes_invalid" name
-                      (format nil
-                              "operation ~A: its stages and its manifest differ about a budget"
-                              (operation-id operation))))
+    (let ((fault (operation-stages-fault operation stages)))
+      (when fault
+        (%refuse-start! application tag "routes_invalid" name
+                        (format nil "operation ~A: ~A" (operation-id operation)
+                                (ecase fault
+                                  (:budget-mismatch
+                                   "its stages and its manifest differ about a budget")
+                                  (:key-without-gate
+                                   "it takes an idempotency key and its stages have no gate")
+                                  (:gate-without-key
+                                   "its stages have an idempotency gate and it takes no key"))))))
     (handler-case (%check-private-value name (operation-id operation) stages
                                         (application-runtime-authenticating-service application))
       (private-value-misplaced (condition)

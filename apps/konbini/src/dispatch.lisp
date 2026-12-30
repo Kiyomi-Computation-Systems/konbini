@@ -104,7 +104,8 @@ In order:
     Admitted: FIND-ROUTE of the library in the application's route table gives
     the library its answer; with a route go its operation stages (made by the
     handler factory at startup step 6), the request value of %MAKE-REQUEST, a
-    head of the declared length, Content-Type, Accept and If-Match, the limit
+    head of the declared length, Content-Type, Accept, If-Match and
+    Idempotency-Key, each with its lines joined by a comma, the limit
     application.request.max-body-bytes and READ-CHUNK. The application's
     stages are transport (%TRANSPORT-STAGE, ADR 0014), authentication
     (%AUTHENTICATION-STAGE: the authenticator, a service's when the profile has
@@ -113,8 +114,9 @@ In order:
     :NONE never reaches it; the library then holds an API token to the
     operation's rules for one, which may read the body) and the rate limit (%RATE-LIMIT-STAGE, ADR 0003).
     The handler is called as (HANDLER CONTEXT REQUEST INPUT), with the ticket of
-    its budget besides when the operation declares one, then what its idempotency gate
-    passed when it has one, and last, when its stages
+    its budget besides when the operation declares one, then, for an operation that
+    takes an idempotency key, what its gate passed or NIL for a request with no key,
+    and last, when its stages
     ask for it, the private value of the authenticator; only the operations of the
     service that authenticates may ask. What the stages
     answer:
@@ -360,7 +362,8 @@ never looked up, and no service is touched."
     (make-request-head :content-length length
                        :content-type (header-value headers "content-type")
                        :accept (header-value headers "accept")
-                       :if-match (header-value headers "if-match"))))
+                       :if-match (header-value headers "if-match")
+                       :idempotency-key (header-value headers "idempotency-key"))))
 
 (defun %refusal-response (application owner request-id refusal)
   "The response of REFUSAL, a stage's or a handler's of OWNER, the name of the service
@@ -396,14 +399,15 @@ limits\")."
 
 (defun %withheld-header? (header)
   "True when HEADER, a (NAME . VALUE) of a request, is one no service is given: a
-credential, the CSRF token that goes with a session, a header in which a proxy
+credential, the CSRF token that goes with a session, the idempotency key, which a
+service is given by its gate's argument alone, once it is judged, a header in which a proxy
 says who the client is (forwarded and x-forwarded-*, of which the application reads
 x-forwarded-for and x-forwarded-proto), or x-real-ip. The proxy's are withheld so that a service takes the application's
 answer. That is a convention that prevents mistakes and not a boundary: another
 header that a proxy adds on its own reaches the handler, by decision."
   (let ((name (car header)))
     (or (member name '("authorization" "proxy-authorization" "cookie" "x-csrf-token" "forwarded"
-                       "x-real-ip")
+                       "x-real-ip" "idempotency-key")
                 :test #'string=)
         (alexandria:starts-with-subseq "x-forwarded-" name))))
 
@@ -428,7 +432,8 @@ with GETF and ASSOC and that needs no symbol of the application:
 - :HEADERS: (NAME . VALUE) strings, the name in lowercase, as the server gave
   them: it joins with a comma the lines of most names it knows, and leaves the
   lines of another name apart. A service's functions are not given
-  authorization, proxy-authorization, cookie, x-csrf-token, forwarded, x-real-ip
+  authorization, proxy-authorization, cookie, x-csrf-token, idempotency-key, which the
+  gate of an operation that takes one is given as an argument, forwarded, x-real-ip
   or any name that begins x-forwarded- (%WITHHELD-HEADER?).
 - :REQUEST-ID: the request identifier.
 - :CANCELLED?: a function of no arguments, true once the application has asked

@@ -5,8 +5,8 @@
 ;;;; subject; fake-koseki's own, for the two of its database, is
 ;;;; authenticator-tests.lisp's.
 ;;;;
-;;;; Arranged observations, which no client can cause at will: eighteen 500s (the three
-;;;; operational operations and fifteen of the fakes'), made by the listener's
+;;;; Arranged observations, which no client can cause at will: nineteen 500s (the three
+;;;; operational operations and sixteen of the fakes'), made by the listener's
 ;;;; status (+CT-SERVER-STATUS-HEADER+); and, by taking the one connection of
 ;;;; fake-koseki's pool and then closing the pool, the readiness 503 and the 503
 ;;;; and 500 of accounts.getStatus, which its handler really signals
@@ -71,6 +71,7 @@ query of its own when it needs one."
           (list :get item "archives.getItem")
           (list :put item "archives.replaceItem")
           (list :get "/api/v1/archives/caller" "archives.getCaller")
+          (list :post "/api/v1/archives/saved-items" "archives.saveItem")
           (list :get "/api/v1/reader/feeds" "reader.listFeeds")
           (list :get "/api/v1/weather/current?latitude=35.6&longitude=139.7"
                 "weather.getCurrent")
@@ -87,7 +88,7 @@ credential that every operation takes, an administrator's session, with its Orig
 method, and for a body its media type and, for a
 replacement, an If-Match that names no item's tag."
   (case method
-    (:post (values (ct-post-headers (ct-session :admin? t))
+    (:post (values (ct-post-headers (ct-session :admin? t) (ct-origin))
                    (values (ctf-bodies operation-id))))
     (:put (values (ct-post-headers (ct-session :admin? t) (ct-origin)
                                    (cons "If-Match" +ct-full-tag+))
@@ -116,7 +117,7 @@ transport's and the gate's."
               ;; getStatus's own 500 is made by CTF-NOT-READY!, by a closed pool
               (unless (string= id "accounts.getStatus")
                 ;; arranged: no client can cause it at will, for each of the
-                ;; other fifteen operations of the fakes
+                ;; other sixteen operations of the fakes
                 (ct-check! recorder port method target 500 id
                            :headers (append headers
                                             (list (cons +ct-server-status-header+ "1")))
@@ -217,6 +218,35 @@ or :NULL."
       (ct-check! recorder port :put first 200 "archives.replaceItem"
                  :headers (ct-post-headers (cons "If-Match" tag)) :body "{\"title\":\"uno\"}")))
   (ctf-bounds! recorder port))
+
+(defun ctf-keyed! (recorder port)
+  "The creation that takes an idempotency key: the first use, its replay, the key used
+for another request, a key that is none, and no key at all."
+  (flet ((save (status body &rest headers)
+           (ct-check! recorder port :post "/api/v1/archives/saved-items" status
+                      "archives.saveItem"
+                      :headers (apply #'ct-post-headers (ct-session) (ct-origin) headers)
+                      :body body))
+         (key (text) (cons "Idempotency-Key" text))
+         (named (headers) (mapcar (lambda (name) (cdr (assoc name headers :test #'string=)))
+                                  '("location" "etag"))))
+    (ct-check! recorder port :post "/api/v1/archives/saved-items" 401 "archives.saveItem"
+               :headers (ct-post-headers (key "k-1")) :body "{\"title\":\"kept\"}")
+    (let ((first (named (save 201 "{\"title\":\"kept\"}" (key "k-1")))))
+      (true (every #'stringp first))
+      (is equal first (named (save 201 "{\"title\":\"kept\"}" (key "k-1"))) "a replay"))
+    (save 409 "{\"title\":\"other\"}" (key "k-1"))
+    ;; the title is taken: with a new key, and with none
+    (save 409 "{\"title\":\"kept\"}" (key "k-2"))
+    (save 409 "{\"title\":\"kept\"}")
+    (save 201 "{\"title\":\"kept too\"}")
+    ;; the document refuses these keys too (the judgement of a 422), and its edge passes
+    (save 422 "{\"title\":\"never\"}" (key "k 1"))
+    (save 422 "{\"title\":\"never\"}" (key (make-string 129 :initial-element #\k)))
+    (save 201 "{\"title\":\"long\"}" (key (make-string 128 :initial-element #\k)))
+    ;; an operation that takes none ignores the header, whatever it holds
+    (ct-check! recorder port :post "/api/v1/archives/items" 201 "archives.createItem"
+               :headers (ct-post-headers (key "k 1")) :body "{\"title\":\"unkeyed\"}")))
 
 (defun ctf-bounds! (recorder port)
   "The edges of what the document says is accepted: each side of the title's
@@ -405,7 +435,7 @@ service's pool has lost a connection, which the test breaks."
     (is eq :true (oa-at (konbini.lib.json:parse-json octets) "degraded"))))
 
 (defun ctf-busy! (recorder application port path)
-  "The 503 of the two writes of fake-akaibu from a busy database, PATH, which a
+  "The 503 of the three writes of fake-akaibu from a busy database, PATH, which a
 second connection holds; not arranged: each handler's own write waits the busy
 timeout out. The test lowers that timeout (BZ-SHORTEN!)."
   (multiple-value-bind (item tag) (ctf-create! recorder port "before")
@@ -415,6 +445,11 @@ timeout out. The test lowers that timeout (BZ-SHORTEN!)."
      (lambda ()
        (ct-check! recorder port :post "/api/v1/archives/items" 503 "archives.createItem"
                   :headers (ct-post-headers) :body "{\"title\":\"a\"}")
+       ;; the gate only reads, and passes
+       (ct-check! recorder port :post "/api/v1/archives/saved-items" 503 "archives.saveItem"
+                  :headers (ct-post-headers (ct-session) (ct-origin)
+                                            (cons "Idempotency-Key" "k"))
+                  :body "{\"title\":\"a\"}")
        (ct-check! recorder port :put item 503 "archives.replaceItem"
                   :headers (ct-post-headers (cons "If-Match" tag))
                   :body "{\"title\":\"b\"}")))))
@@ -514,11 +549,14 @@ ARCHIVES-NAME is NIL."
           (ctf-administration! recorder port)
           (ctf-sign-in! recorder port)
           (ctf-archives! recorder port)
+          (ctf-keyed! recorder port)
           (ctf-routing! recorder port)
           (ctf-gate! recorder application port)
           (ctf-rate-limit! recorder port "/api/v1/accounts/session" "accounts.getSession")
           (ctf-rate-limit! recorder port "/api/v1/accounts/audit" "accounts.getAudit")
           (ctf-rate-limit! recorder port "/api/v1/archives/caller" "archives.getCaller")
+          (ctf-rate-limit! recorder port "/api/v1/archives/saved-items" "archives.saveItem"
+                           :post)
           (ctf-rate-limit! recorder port +ct-full-state+ "accounts.replaceState" :put)
           (ctf-rate-limit! recorder port +ct-full-administrator+ "accounts.removeAdministrator"
                            :delete)

@@ -11,14 +11,16 @@
 (alexandria:define-constant +au-token+ "token-of-ada" :test #'string=)
 (alexandria:define-constant +au-csrf+ "csrf-canary-5b1e" :test #'string=)
 
-(defun au-add-credential! (path kind secret &key admin? csrf-token)
-  "Put a credential of the fixture subject into fake-koseki's database at PATH."
+(defun au-add-credential! (path kind secret
+                           &key admin? csrf-token (subject-id +fixture-subject-id+))
+  "Put a credential of SUBJECT-ID, the fixture subject, into fake-koseki's database at
+PATH."
   (let ((connection (konbini.lib.sqlite:open-connection! path :worker)))
     (unwind-protect
          (konbini.lib.sqlite:execute!
           connection
           "INSERT INTO credentials (kind, secret, subject_id, admin, csrf_token) VALUES (?, ?, ?, ?, ?)"
-          kind secret +fixture-subject-id+ (if admin? 1 0) csrf-token)
+          kind secret subject-id (if admin? 1 0) csrf-token)
       (konbini.lib.sqlite:close-connection! connection))))
 
 (defun au-call-with-full (function &optional pairs)

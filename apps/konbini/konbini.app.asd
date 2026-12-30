@@ -80,7 +80,8 @@ and fake-tenki (optional, default-enabled)."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "konbini.app" "konbini.app/full" "konbini.app/spine"
                "konbini.lib.config"
-               "konbini.lib.http" "konbini.lib.identity" "konbini.lib.identity/fixture"
+               "konbini.lib.http" "konbini.lib.http/idempotency-key"
+               "konbini.lib.identity" "konbini.lib.identity/fixture"
                "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.openapi"
                "konbini.lib.openapi/source" "konbini.lib.random"
                "konbini.lib.test-support" "konbini.lib.uuidv7" "parachute"
@@ -133,6 +134,7 @@ and fake-tenki (optional, default-enabled)."
                (:file "busy-tests")
                (:file "authenticator-tests")
                (:file "administration-tests")
+               (:file "key-tests")
                (:file "readiness-tests")
                (:file "resources-tests")
                (:file "service-command-tests"))

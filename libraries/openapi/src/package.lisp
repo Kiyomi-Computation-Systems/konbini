@@ -22,7 +22,8 @@ document; what needs several of them, or the schema, is composition.")
                 #:route-operation
                 #:operation-id #:operation-kind #:operation-authentication #:operation-principal
                 #:operation-budget
-                #:operation-validator #:operation-body)
+                #:operation-validator #:operation-body
+                #:operation-idempotency-key)
   (:import-from #:konbini.lib.json
                 #:json-equal? #:parse-json #:format-wire-timestamp #:parse-wire-timestamp
                 #:wire-timestamp-malformed)

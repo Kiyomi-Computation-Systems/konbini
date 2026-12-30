@@ -346,14 +346,15 @@ without the permission :ADMIN could reach, an unauthenticated one among them."
                  (and administrative?
                       (not (and (policy? policy) (%requires-admin? (policy-form policy)))))))))
 
-(defun %idempotency-key-ids (candidates)
-  "The identifiers of the operations that declare an idempotency key
-:ACCEPTED."
-  (mapcar #'%route-id
-          (remove-if-not
-           (lambda (route)
-             (eq :accepted (operation-idempotency-key (%route-%operation route))))
-           (mapcar #'%candidate-%route candidates))))
+(defun %misplaced-key-ids (candidates)
+  "The identifiers of the operations that take an idempotency key and are no POST, or
+answer something else than JSON."
+  (%ids-that candidates
+             (lambda (operation administrative?)
+               (declare (ignore administrative?))
+               (and (eq :accepted (operation-idempotency-key operation))
+                    (or (not (eq :post (operation-method operation)))
+                        (eq :non-json (operation-kind operation)))))))
 
 (defun %check-operations (candidates)
   "Signal a COMPOSITION-INVALID with the first of the operation faults, in
@@ -375,7 +376,7 @@ the documented order, and every operation that has it."
                 (cons :administration-outside-admin #'%administration-outside-ids)
                 (cons :normal-under-administration #'%normal-under-administration-ids)
                 (cons :administration-without-admin #'%without-admin-ids)
-                (cons :idempotency-key-unavailable #'%idempotency-key-ids)))))
+                (cons :idempotency-key-misplaced #'%misplaced-key-ids)))))
 
 (defun %method-index (method)
   (position method +route-methods+))
@@ -592,10 +593,11 @@ operation that has that fault, each once, in ascending order:
                           :PUBLIC does, the policy of an operation without
                           authentication. An :ALL-OF needs one part that
                           requires it, an :ANY-OF every part.
-  :IDEMPOTENCY-KEY-UNAVAILABLE  an operation that declares
-                          :IDEMPOTENCY-KEY :ACCEPTED in its :REQUEST: the
-                          idempotency library does not exist before
-                          Phase 3.
+  :IDEMPOTENCY-KEY-MISPLACED     an operation that declares :IDEMPOTENCY-KEY
+                          :ACCEPTED and whose method is not :POST, or whose
+                          kind is :NON-JSON (ADR 0003, \"Idempotency and
+                          retries\": a key is of a POST; a record holds a
+                          JSON answer).
 
 A literal segment and a parameter at one position are not a fault:
 \"/sessions/current\" beside \"/sessions/{session_id}\" composes, as does

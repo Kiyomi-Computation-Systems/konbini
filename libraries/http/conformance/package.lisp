@@ -17,6 +17,7 @@ request context itself, and gets one from the adapter.")
                 #:operation-token-rules #:operation-budget
                 #:+request-stages+ #:route-answer-problem-code
                 #:make-request-head #:head-content-type #:head-accept #:head-if-match
+                #:head-idempotency-key
                 #:make-application-stages #:make-refusal #:refusal? #:refusal-stage
                 #:refusal-code #:outcome-problem-code)
   (:import-from #:konbini.lib.test-support #:make-conformance-group)

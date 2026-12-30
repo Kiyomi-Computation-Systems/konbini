@@ -39,6 +39,9 @@
             (konbini.lib.http:operation-query operation))
     (if (eq :required (konbini.lib.http:operation-validator operation))
         (list (%string-parameter "If-Match" "header" :true))
+        '())
+    (if (eq :accepted (konbini.lib.http:operation-idempotency-key operation))
+        (list (%json "$ref" "#/components/parameters/IdempotencyKey"))
         '()))))
 
 (defun %manifest-request-body (operation)
@@ -57,7 +60,13 @@
           (cons "security" (%manifest-security operation))
           (cons "parameters" (%manifest-parameters operation template)))
     (%manifest-request-body operation)
-    (list (cons "responses" (%json "200" (%json "description" "An answer.")))))))
+    (list (cons "responses"
+                (konbini.lib.json:json-object-from-alist
+                 (cons (cons "200" (%json "description" "An answer."))
+                       ;; the composer asks for it and does not add it
+                       (if (eq :accepted (konbini.lib.http:operation-idempotency-key operation))
+                           (list (cons "409" (%json "$ref" "#/components/responses/ProblemResponse")))
+                           '()))))))))
 
 (defun manifest-fragment-octets (capability manifest &optional (tag capability))
   "The JSON octets of the fragment of CAPABILITY, a name, that documents the

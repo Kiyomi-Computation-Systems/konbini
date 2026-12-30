@@ -522,19 +522,21 @@ an alternative of its own."
 ;;; The manifest's facts against the documented request
 
 (defstruct (%request (:constructor %request
-                         (capability pointer path operation route parameters documents))
+                         (capability pointer path operation route parameters documents shared-key))
                      (:copier nil))
   "A fragment's operation and what it is compared with: POINTER its place in
 the fragment, PATH its composed path, ROUTE the operation of its route,
 PARAMETERS its parameters and DOCUMENTS the documents whose components a
-reference of it may name, those of its capability's fragments and then the base."
+reference of it may name, those of its capability's fragments and then the base.
+SHARED-KEY is the base's parameter of an idempotency key, or NIL when it has none."
   (capability "" :read-only t)
   (pointer "" :read-only t)
   (path "" :read-only t)
   (operation nil :read-only t)
   (route nil :read-only t)
   (parameters '() :read-only t)
-  (documents '() :read-only t))
+  (documents '() :read-only t)
+  (shared-key nil :read-only t))
 
 (defun %referred (value section documents)
   "VALUE, or, when it is a reference, what it names among the components of
@@ -583,7 +585,10 @@ left to the reference rule."
    (lambda (fragment)
      (let* ((capability (%fragment-capability fragment))
             (mount (%placed-mount fragment))
-            (documents (append (%documents-of capability fragments) (list base-document))))
+            (documents (append (%documents-of capability fragments) (list base-document)))
+            (shared-key (cdr (assoc "IdempotencyKey"
+                                    (%entries-of base-document "components" "parameters")
+                                    :test #'string=))))
        (alexandria:mappend
         (lambda (path)
           (let ((composed (concatenate 'string mount (car path))))
@@ -594,7 +599,8 @@ left to the reference rule."
                                 (cdr member)
                                 (gethash (cons (car member) composed) routes)
                                 (%parameters-of (cdr path) (cdr member) documents)
-                                documents))
+                                documents
+                                shared-key))
                     (%item-operations (cdr path)))))
         (%entries-of (%fragment-document fragment) "paths"))))
    fragments))
@@ -654,12 +660,50 @@ declares: required and there, or not there at all."
                       "if-match"))
       (:none (and found "if-match")))))
 
+(defun %key-parameter (request)
+  "The Idempotency-Key header parameter of REQUEST, with its references followed, or NIL."
+  (third (find-if (lambda (parameter)
+                    (and (string= "header" (first parameter))
+                         (string= "idempotency-key" (second parameter))))
+                  (%request-parameters request))))
+
+(defun %takes-key? (request)
+  (eq :accepted (operation-idempotency-key (%request-route request))))
+
+(defun %idempotency-key-difference (request)
+  "\"idempotency-key\" when the document has the Idempotency-Key header parameter and the
+manifest declares none, or the other way round."
+  (and (not (eq (%takes-key? request) (and (%key-parameter request) t)))
+       "idempotency-key"))
+
+(defun %unshared-key (request)
+  "\"idempotency-key\" when the key parameter of an operation that takes a key is not
+the base's own, the very object that a reference to it ends at, or when that one is
+required: a client may send no key (ADR 0003)."
+  (let ((found (%key-parameter request)))
+    (and (%takes-key? request)
+         (or (not (eq found (%request-shared-key request)))
+             (eq :true (values (%get found "required"))))
+         "idempotency-key")))
+
+(defun %undocumented-conflict (request)
+  "\"409\" when an operation that takes a key documents no 409, which is what a key used
+for another request is answered with. The composer adds none: the operation says what
+its own conflicts are."
+  (and (%takes-key? request)
+       (not (assoc "409" (%entries-of (%request-operation request) "responses")
+                   :test #'string=))
+       "409"))
+
 (defun %check-facts (requests)
   "Each rule looks at every operation before the next does."
   (dolist (rule (list (cons :query-mismatch #'%query-difference)
                       (cons :path-parameter-mismatch #'%path-difference)
                       (cons :body-mismatch #'%body-difference)
-                      (cons :validator-mismatch #'%validator-difference)))
+                      (cons :validator-mismatch #'%validator-difference)
+                      (cons :idempotency-key-mismatch #'%idempotency-key-difference)
+                      (cons :idempotency-key-not-shared #'%unshared-key)
+                      (cons :idempotency-key-without-conflict #'%undocumented-conflict)))
     (destructuring-bind (reason . difference) rule
       (dolist (request requests)
         (let ((detail (funcall difference request)))
@@ -1206,6 +1250,20 @@ operation's pointer in the fragment.
                             `in: header` parameter If-Match (in any case) that
                             is required: true; or :NONE with such a parameter,
                             required or not. Detail: \"if-match\".
+  :IDEMPOTENCY-KEY-MISMATCH OPERATION-IDEMPOTENCY-KEY :ACCEPTED, which is the
+                            operation's idempotency stage, without an
+                            `in: header` parameter Idempotency-Key (in any
+                            case), or :NONE with one.
+                            Detail: \"idempotency-key\".
+  :IDEMPOTENCY-KEY-NOT-SHARED  the key parameter of an operation that takes a
+                            key is not the base's component IdempotencyKey,
+                            referred to through any number of components, but
+                            one written out; or the base's is required: true,
+                            and a client may send no key.
+                            Detail: \"idempotency-key\".
+  :IDEMPOTENCY-KEY-WITHOUT-CONFLICT  an operation that takes a key documents
+                            no 409, the answer to a key used for another
+                            request. Detail: \"409\".
   :MISSING-COMPONENT        the base lacks a response component of
                             +ADDED-RESPONSES+. Detail: its key. (CHECK-BASE
                             requires them; this holds for a BASE made

@@ -355,7 +355,7 @@ that also lacks its validator is taken to the body stage with one."
                       "idempotency gate"
                       "stages 5 and 6"
                       "belong to this group by ADR 0018 and have no case yet"
-                      "cannot be composed until Phase 3"
+                      "an operation that declares a key is a finding of the builders case"
                       "the part that needs only the principal has no case"
                       "refuses only with unauthorized and never calls OPERATION-ALLOWS?"
                       "a status is never compared, only a problem code"
@@ -707,7 +707,7 @@ answers 428, for a request whose defects WHEN-DEFECTS says yes to."
                           (values :handled :ok))))
          (text (format nil "~{~A~%~}" (conformance-findings adapter "builders"))))
     (true (search "archives.createKeyedThing" text))
-    (true (search "the idempotency gate has no case in this group until Phase 3" text))
+    (true (search "the idempotency gate has no case in this group yet" text))
     (false (search "archives.createThing" text))))
 
 ;;; H. A finding never shows a value

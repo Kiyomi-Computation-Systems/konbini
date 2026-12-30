@@ -11,7 +11,8 @@ and 204 (ADR 0003). It opens no socket and keeps no state; it reads a request bo
 only through the function its caller gives, under a limit. Paths are matched
 by Ningle, which is never given a request's body."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "ironclad" "ningle" "lack-component" "konbini.lib.identity"
+  :depends-on ("alexandria" "ironclad" "ningle" "lack-component"
+               "konbini.lib.http/idempotency-key" "konbini.lib.identity"
                "konbini.lib.json" "konbini.lib.uuidv7")
   :pathname "src/"
   :serial t
@@ -28,6 +29,14 @@ by Ningle, which is never given a request's body."
                (:file "pagination")
                (:file "validators"))
   :in-order-to ((test-op (test-op "konbini.lib.http/tests"))))
+
+(defsystem "konbini.lib.http/idempotency-key"
+  :description "The form of an idempotency key (ADR 0003, \"Idempotency and
+retries\"): one predicate, for konbini.lib.http and for
+konbini.lib.idempotency, which must not load the router for it."
+  :license "BSD-3-Clause"
+  :pathname "idempotency-key/"
+  :components ((:file "idempotency-key")))
 
 (defsystem "konbini.lib.http/conformance"
   :description "The conformance suite of konbini.lib.http (ADR 0018,
@@ -60,6 +69,7 @@ nothing; a service's /tests system runs the group."
                (:file "stages-tests")
                (:file "rules-tests")
                (:file "budget-tests")
+               (:file "key-tests")
                (:file "members-tests")
                (:file "cursor-tests")
                (:file "pagination-tests")

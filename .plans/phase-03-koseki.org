@@ -1488,6 +1488,27 @@ hangs (MD-LIF-90) being a separate case.
 - Another length of digest needs a rebuild of the table in a version 2;
   records live 24 hours, so that is cheap.
 
+** From WP14
+
+- *Every keyed operation (WP24, WP26, WP29, WP30, WP33):* name the shared
+  parameter by =$ref= (=IdempotencyKey= in =base.yaml=), document =409=, and
+  declare the =:idempotency= stage. The gate is called only when a key was
+  sent, with the key as its fifth argument; the handler always gets the gate
+  argument, =NIL= for a request with no key. The fixture's =POST
+  /saved-items= in =fake-akaibu= is the shape to copy: the gate makes the
+  record's name from the principal's subject and looks; the handler looks
+  again, writes and stores in one write transaction.
+- =make check-openapi= cannot see a missing gate function: factories run at
+  start. The start refuses it, and =make check-full= starts every
+  enablement.
+- *WP15:* the proof that the second look is inside the transaction is the
+  suite's starting test; no test holds it today.
+- The description of the shared parameter promises only what holds for
+  every operation. An operation says what its own retry answers.
+- A new facet system, =konbini.lib.http/idempotency-key=, holds the key's
+  form with no dependency, so that the idempotency library and the stages
+  share one rule.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1506,3 +1527,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, a read-only review, the foreman | The correction of FL-APP-19, before WP12 | The review ran both executables, before and after, on seventeen kinds of damaged, empty and absent files: every reported case now keeps the log octet for octet, every answer is what it was, and a sound database behaves as before on every role. Twelve of its fifteen planted defects failed a test; the three that passed were on cases the code has right, now tested. | What is left is in MD-LIF-107, one point of it for the owner: =migrate= over an orphan log |
 | 2026-12-30 | One builder, a read-only review, the foreman | WP12 as built | The review held the check to a rule written apart from it over 56,156 registries and found no difference, and no registry that breaks the record's rules without a finding. Each sentence of ADR 0005, "Library migration fragments", is enforced or cannot be judged without reading SQL. Two of its planted defects made a wrong registry pass every test (three versions joined; the service's own statement between a version's); corrected with tests. | The foreman's choices are in MD-LIF-108; the owner was away and reviews them. What later packages must do is under "From WP12" |
 | 2026-12-30 | One builder, a read-only review, the foreman | WP13 as built, and fragment version 1 against the records of all four services | The table is sound to publish: each service's keyed operations fit it, and every look and delete uses an index. ADR 0003's rule is enforced sentence by sentence or is the service's duty; a threaded race of 200 rounds gave one effect and one record each time. No blocking finding. Two of the review's 37 planted defects survived, both in code that was right; corrected with tests, with a listing of subjects, a floor under a stored response and conditions that print no value. | The foreman's choices are in MD-LIF-112, and ADR 0018 gained one paragraph; the owner was away and reviews them |
+| 2026-12-30 | One builder, a read-only review, the foreman | WP14 as built | By runs on the real server no malformed key reached a gate or a handler, no key was printed, and a replay equalled the first answer in status, headers and octets. Two blocking findings: a keyed operation could leave =409= undocumented and still answer it, and no test held the record's subject to the caller. Seven of the review's 28 planted defects survived, each in code that was right. All corrected, with three new composition rules and the header withheld from services. | The foreman's choices are in MD-LIF-113, and ADR 0003 gained one paragraph; the owner was away and reviews them |

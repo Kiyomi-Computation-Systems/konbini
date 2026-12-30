@@ -3,8 +3,8 @@
 (Phase 2 plan, WP21): an optional service that owns one SQLite database with
 one small resource, items. It is a test fixture and is never released."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.config" "konbini.lib.lifecycle" "konbini.lib.logging"
-               "konbini.lib.sqlite")
+  :depends-on ("konbini.lib.config" "konbini.lib.idempotency" "konbini.lib.lifecycle"
+               "konbini.lib.logging" "konbini.lib.sqlite")
   :pathname "src/"
   :serial t
   :components ((:file "package")
@@ -15,7 +15,8 @@ one small resource, items. It is a test fixture and is never released."
 (defsystem "konbini.service.fake-akaibu/http"
   :description "The HTTP facet of konbini.service.fake-akaibu."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.http" "konbini.lib.identity" "konbini.lib.json" "konbini.lib.openapi"
+  :depends-on ("konbini.lib.http" "konbini.lib.idempotency" "konbini.lib.identity"
+               "konbini.lib.json" "konbini.lib.openapi"
                "konbini.lib.random"
                "konbini.lib.uuidv7" "konbini.service.fake-akaibu")
   :pathname "src/http/"
@@ -31,7 +32,8 @@ one small resource, items. It is a test fixture and is never released."
   :description "The tests of konbini.service.fake-akaibu."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.fake-akaibu" "konbini.service.fake-akaibu/http"
-               "konbini.lib.config" "konbini.lib.http" "konbini.lib.identity/fixture"
+               "konbini.lib.config" "konbini.lib.http" "konbini.lib.idempotency"
+               "konbini.lib.identity/fixture"
                "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.logging"
                "konbini.lib.openapi" "konbini.lib.sqlite" "konbini.lib.test-support"
                "konbini.lib.uuidv7" "parachute")
@@ -41,6 +43,7 @@ one small resource, items. It is a test fixture and is never released."
                (:file "support")
                (:file "store-tests")
                (:file "route-tests")
+               (:file "key-tests")
                (:file "contract-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

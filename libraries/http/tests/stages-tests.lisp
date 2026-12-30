@@ -20,8 +20,7 @@
 (defun stages-route (&key (method :put) (template "/things/{thing_id}") (kind :normal)
                        (request '(:validator :required :body :json)))
   "A ROUTE of one operation with REQUEST as its :REQUEST declaration. It is made
-with the constructor of the table, not by COMPOSE-ROUTE-TABLE, which refuses
-an operation that accepts an idempotency key until Phase 3. The manifest
+with the constructor of the table, not by COMPOSE-ROUTE-TABLE. The manifest
 refuses an unauthenticated operation that accepts a key, so one that is wanted
 is made with the internal constructor of the operation."
   (let* ((unauthenticated-key? (and (eq :none (getf request :authentication))
@@ -55,11 +54,11 @@ is made with the internal constructor of the operation."
                                    :archives operation "/api/v1/archives" nil)))
 
 (defun stages-head (&key (content-length 2) (content-type "application/json") accept
-                      (if-match "\"v1\""))
-  "A REQUEST-HEAD that passes every check of an operation with a JSON body and
-a validator."
+                      (if-match "\"v1\"") (idempotency-key "key-1"))
+  "A REQUEST-HEAD that passes every check of an operation with a JSON body, a
+validator and an idempotency key."
   (make-request-head :content-length content-length :content-type content-type
-                     :accept accept :if-match if-match))
+                     :accept accept :if-match if-match :idempotency-key idempotency-key))
 
 (defstruct (stages-result (:conc-name stages-result-))
   outcome value calls reads)
@@ -113,7 +112,8 @@ NAME (:ADMIT :TRANSPORT :AUTHENTICATE :RATE-LIMIT :FENCE-ENTRY :VALIDATE
 :GATE :HANDLER, and :BUDGET-ADMISSION and :BUDGET-RELEASE, which are given for an
 operation that declares a budget; the admission passes :TICKET) then answers what FUNCTION returns for its arguments. RAW is
 a list of keyword arguments that go first to RUN-REQUEST-STAGES. PRIVATE-VALUE? is
-MAKE-OPERATION-STAGES's. REQUEST-VALUE
+MAKE-OPERATION-STAGES's. The gate is given for an operation that declares a key, unless
+GATE? is NIL, and passes :KEYED. REQUEST-VALUE
 is the object given as the request. Answers a
 STAGES-RESULT: its outcome is :TYPE-ERROR or :VIOLATED (with the stage as
 its value) when RUN-REQUEST-STAGES signals those."
@@ -127,7 +127,8 @@ its value) when RUN-REQUEST-STAGES signals those."
          (answer (if (and (member :routing refuse-at) (eq answer :found)) :not-found answer))
          (route (stages-route :method method :kind kind :request request))
          (body? (not (eq :none (operation-body (route-operation route)))))
-         (budget? (not (eq :none (operation-budget (route-operation route))))))
+         (budget? (not (eq :none (operation-budget (route-operation route)))))
+         (keyed? (eq :accepted (operation-idempotency-key (route-operation route)))))
     (labels ((refuse? (stage) (and (member stage refuse-at) t))
              (stage-function (name pass-value refuse?)
                (lambda (&rest arguments)
@@ -154,8 +155,8 @@ its value) when RUN-REQUEST-STAGES signals those."
                         :validate (and validate?
                                        (stage-function :validate :input
                                                        (and (not body?) (refuse? :body))))
-                        :idempotency-gate (and gate?
-                                               (stage-function :idempotency nil
+                        :idempotency-gate (and gate? keyed?
+                                               (stage-function :idempotency :keyed
                                                                (refuse? :idempotency)))
                         :handler (lambda (&rest arguments)
                                    (vector-push-extend (cons :handler arguments) calls)
@@ -222,10 +223,11 @@ a cell whose first item counts the calls."
 
 ;;; The request head
 
-(define-test stages-a-request-head-holds-its-four-headers
+(define-test stages-a-request-head-holds-its-five-headers
   (let ((head (make-request-head :content-length 12 :content-type "application/json"
-                                 :accept "*/*" :if-match "\"v1\"")))
+                                 :accept "*/*" :if-match "\"v1\"" :idempotency-key "k 1")))
     (true (request-head? head))
+    (is string= "k 1" (head-idempotency-key head))
     (is = 12 (head-content-length head))
     (is string= "application/json" (head-content-type head))
     (is string= "*/*" (head-accept head))
@@ -234,7 +236,10 @@ a cell whose first item counts the calls."
     (is eq nil (head-content-length head))
     (is eq nil (head-content-type head))
     (is eq nil (head-accept head))
-    (is eq nil (head-if-match head)))
+    (is eq nil (head-if-match head))
+    (is eq nil (head-idempotency-key head)))
+  ;; an empty key is there, and is no key
+  (is equal "" (head-idempotency-key (make-request-head :idempotency-key "")))
   (is = 0 (head-content-length (make-request-head :content-length 0)))
   (is = (expt 10 30) (head-content-length (make-request-head :content-length (expt 10 30)))))
 
@@ -252,7 +257,11 @@ a cell whose first item counts the calls."
     (fill (head-if-match head) #\X)
     (is string= "application/json" (head-content-type head))
     (is string= "*/*" (head-accept head))
-    (is string= "\"v1\"" (head-if-match head))))
+    (is string= "\"v1\"" (head-if-match head)))
+  (let* ((key (copy-seq "key")) (head (make-request-head :idempotency-key key)))
+    (fill key #\X)
+    (fill (head-idempotency-key head) #\X)
+    (is string= "key" (head-idempotency-key head))))
 
 (define-test stages-a-request-head-refuses-what-is-no-header
   (dolist (bad '(-1 1.5 "3" :three 2/3 1d0))
@@ -260,9 +269,10 @@ a cell whose first item counts the calls."
   (dolist (bad '(5 :json (1) #\a))
     (is eq :type-error (stages-signal (lambda () (make-request-head :content-type bad))))
     (is eq :type-error (stages-signal (lambda () (make-request-head :accept bad))))
-    (is eq :type-error (stages-signal (lambda () (make-request-head :if-match bad)))))
+    (is eq :type-error (stages-signal (lambda () (make-request-head :if-match bad))))
+    (is eq :type-error (stages-signal (lambda () (make-request-head :idempotency-key bad)))))
   (dolist (reader (list #'head-content-length #'head-content-type #'head-accept
-                        #'head-if-match))
+                        #'head-if-match #'head-idempotency-key))
     (dolist (bad (list nil 5 "x" (list :a)))
       (is eq :type-error (stages-signal (lambda () (funcall reader bad)))))))
 
@@ -694,12 +704,13 @@ EARLIER and no call of LATER's function; and that each refuses alone."
     ;; the input is what VALIDATE passed, and the gate and the handler get it, and
     ;; the same request, with the fence; the gate has the octets besides, as they
     ;; were sent, and the handler what the gate passed
-    (destructuring-bind (context given input octets) (stages-args result :idempotency)
+    (destructuring-bind (context given input octets key) (stages-args result :idempotency)
       (is eq :context context) (is eq request given) (is eq :input input)
+      (is equal "key-1" key)
       (is equalp (stages-octets "{\"a\":1}") octets))
     (destructuring-bind (context given input passed) (stages-args result :handler)
       (is eq :context context) (is eq request given) (is eq :input input)
-      (is eq nil passed))
+      (is eq :keyed passed))
     (destructuring-bind (context given) (stages-args result :fence-entry)
       (is eq :context context) (is eq request given))))
 
@@ -741,7 +752,7 @@ EARLIER and no call of LATER's function; and that each refuses alone."
       (is = 0 (length octets)))))
 
 (define-test stages-the-handler-is-given-what-the-gate-passed
-  (dolist (passed (list nil :keyed (list 1) (lambda () 1)))
+  (dolist (passed (list t :keyed (list 1) (lambda () 1)))
     (flet ((run (&rest arguments)
              (apply #'stages-run
                     :overrides (list (cons :idempotency (lambda (&rest arguments)
@@ -760,9 +771,10 @@ EARLIER and no call of LATER's function; and that each refuses alone."
                             :request '(:body :json :idempotency-key :accepted
                                        :budget :after-validation))
                        :handler))
-      ;; no gate ran: there is no such argument
-      (is equal (list :context *stages-request* :input)
-          (stages-args (run :gate? nil) :handler))
+      ;; no key was sent: the argument is there and is NIL
+      (is equal (list :context *stages-request* :input nil)
+          (stages-args (run :head (stages-head :idempotency-key nil)) :handler))
+      ;; the operation takes no key: there is no such argument
       (is equal (list :context *stages-request* :input)
           (stages-args (run :request '(:body :json)) :handler)))))
 
@@ -831,15 +843,20 @@ EARLIER and no call of LATER's function; and that each refuses alone."
   (dolist (if-match '("\"v1\"" "x" "*" " x " "W/\"v\"" "\"\""))
     (is eq :handled (stages-result-outcome (stages-run :head (stages-head :if-match if-match))))))
 
-(define-test stages-the-gate-runs-only-with-a-key-and-a-function
+(define-test stages-the-gate-runs-only-for-an-operation-that-takes-a-key-and-a-request-with-one
   (let ((result (stages-run :request '(:body :json :idempotency-key :none))))
     (is eq :handled (stages-result-outcome result))
     (false (stages-called? result :idempotency)))
   (let ((result (stages-run :request '(:body :json))))
     (false (stages-called? result :idempotency)))
-  (let ((result (stages-run :gate? nil :refuse-at '(:idempotency))))
+  (let ((result (stages-run :head (stages-head :idempotency-key nil)
+                            :refuse-at '(:idempotency))))
     (is eq :handled (stages-result-outcome result))
     (false (stages-called? result :idempotency)))
+  ;; a key and no function: the stages do not fit, and nothing is called
+  (let ((result (stages-run :gate? nil)))
+    (is eq :type-error (stages-result-outcome result))
+    (is = 0 (length (stages-result-calls result))))
   (let ((result (stages-run)))
     (true (stages-called? result :idempotency))))
 
@@ -1282,7 +1299,7 @@ nothing refused."
     (is eq :none (operation-authentication (route-operation route)))
     (is eq :handled (stages-result-outcome result))
     (is equal '(:admission :transport :validate :idempotency :handler) (stages-names result))
-    (is equalp (list nil *stages-request* :input (stages-octets "{}"))
+    (is equalp (list nil *stages-request* :input (stages-octets "{}") "key-1")
         (stages-args result :idempotency))
     ;; and the gate may still refuse or replay
     (let ((refused (stages-run :request request :refuse-at '(:idempotency))))
@@ -1583,8 +1600,8 @@ DECLARED, for a request whose query has NAMES, in order."
 
 (define-test stages-the-private-value-reaches-the-handler-that-asks-and-no-other-function
   ;; the NIL is what the gate passed
-  (dolist (row '((:none (:input nil)) (:after-parse (:input :ticket nil))
-                 (:after-validation (:input :ticket nil))))
+  (dolist (row '((:none (:input :keyed)) (:after-parse (:input :ticket :keyed))
+                 (:after-validation (:input :ticket :keyed))))
     (destructuring-bind (budget rest) row
       (let ((request (list* :budget budget *stages-full-request*)))
         (dolist (asks? '(t nil))

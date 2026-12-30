@@ -34,16 +34,21 @@
   (declare (ignore context))
   (values))
 
-(defun sw-vault-factory (operation-id headers title)
-  "The handler factory of SW-VAULT's OPERATION-ID. The list answers HEADERS and
-one item titled TITLE; every other operation answers not_found."
+(defun sw-vault-factory (operation headers title)
+  "The handler factory of SW-VAULT's OPERATION, the plain data of a manifest. The list
+answers HEADERS and one item titled TITLE; every other operation answers not_found, and
+one that takes an idempotency key has a gate that finds no record."
   (lambda (service context)
     (declare (ignore service context))
     (konbini.lib.http:make-operation-stages
+     :idempotency-gate (and (eq :accepted (getf (getf operation :request) :idempotency-key))
+                            (lambda (&rest arguments)
+                              (declare (ignore arguments))
+                              (values :pass :no-record)))
      :handler
-     (lambda (context request input)
-       (declare (ignore context request input))
-       (if (alexandria:ends-with-subseq ".listItems" operation-id)
+     (lambda (context request input &rest gate-value)
+       (declare (ignore context request input gate-value))
+       (if (alexandria:ends-with-subseq ".listItems" (getf operation :operation-id))
            (list 200 (copy-list headers)
                  (konbini.lib.http:collection-envelope
                   (list (%json "id" +ct-full-item-id+ "title" title
@@ -86,7 +91,7 @@ answers. Its administration group is fake-akaibu's, with handlers of its own."
               (mapcar (lambda (operation)
                         (let ((copy (copy-list operation)))
                           (setf (getf copy :handler-factory)
-                                (sw-vault-factory (getf operation :operation-id) '() title))
+                                (sw-vault-factory operation '() title))
                           copy))
                       (getf (konbini.service.fake-akaibu.http:fake-akaibu-administration-manifest)
                             :operations))))
@@ -100,7 +105,7 @@ answers. Its administration group is fake-akaibu's, with handlers of its own."
                                (getf copy :operation-id)
                                (renamed (getf copy :operation-id) operation-ids))
                          (setf (getf copy :handler-factory)
-                               (sw-vault-factory (getf operation :operation-id) headers title))
+                               (sw-vault-factory operation headers title))
                          copy))
                      (getf (konbini.service.fake-akaibu.http:fake-akaibu-manifest)
                            :operations))))
