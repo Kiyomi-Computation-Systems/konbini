@@ -1,7 +1,7 @@
 $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/hunchentoot.lisp
-WARNING: System definition file #P"/home/kishu/src/kcs-konbini/ocicl/cl-fad-0.7.6/cl-fad.asd" contains definition for system "cl-fad-test". Please only define "cl-fad" and secondary systems with a name starting with "cl-fad/" (e.g. "cl-fad/test") in that file.
+WARNING: System definition file #P"/home/user/src/kcs-konbini/ocicl/cl-fad-0.7.6/cl-fad.asd" contains definition for system "cl-fad-test". Please only define "cl-fad" and secondary systems with a name starting with "cl-fad/" (e.g. "cl-fad/test") in that file.
 
-; file: /home/kishu/src/kcs-konbini/spikes/platform-facts/probes/http.lisp
+; file: /home/user/src/kcs-konbini/spikes/platform-facts/probes/http.lisp
 ; in: DEFUN EXCHANGE
 ;     (PLATFORM-FACTS::IGNORE-ERRORS-ON-CLOSE PLATFORM-FACTS::SOCKET)
 ; 
@@ -80,7 +80,7 @@ VERDICT hunchentoot: the timeout bounds one wait for bytes, not the whole reques
 == Unequal read and write timeouts
    child listening: T
    a request to it (status, seconds): (:CLOSED-WITHOUT-REPLY 0.007d0)
-   child output, first 12 lines: ("WARNING: System definition file #P\"/home/kishu/src/kcs-konbini/ocicl/cl-fad-0.7.6/cl-fad.asd\" contains definition for system \"cl-fad-test\". Please only define \"cl-fad\" and secondary systems with a name starting with \"cl-fad/\" (e.g. \"cl-fad/test\") in that file."
+   child output, first 12 lines: ("WARNING: System definition file #P\"/home/user/src/kcs-konbini/ocicl/cl-fad-0.7.6/cl-fad.asd\" contains definition for system \"cl-fad-test\". Please only define \"cl-fad\" and secondary systems with a name starting with \"cl-fad/\" (e.g. \"cl-fad/test\") in that file."
                                   "child: started #<EASY-ACCEPTOR (host 127.0.0.1, port 33329)> without an error"
                                   "Unhandled HUNCHENTOOT:PARAMETER-ERROR in thread #<SB-THREAD:THREAD tid=71 \"hunchentoot-listener-127.0.0.1:33329\" RUNNING"
                                   "                                                   {12057646D3}>:"

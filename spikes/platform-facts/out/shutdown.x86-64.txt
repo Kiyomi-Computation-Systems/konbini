@@ -1,7 +1,7 @@
 $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/shutdown.lisp
-WARNING: System definition file #P"/home/kishu/src/kcs-konbini/ocicl/cl-fad-0.7.6/cl-fad.asd" contains definition for system "cl-fad-test". Please only define "cl-fad" and secondary systems with a name starting with "cl-fad/" (e.g. "cl-fad/test") in that file.
+WARNING: System definition file #P"/home/user/src/kcs-konbini/ocicl/cl-fad-0.7.6/cl-fad.asd" contains definition for system "cl-fad-test". Please only define "cl-fad" and secondary systems with a name starting with "cl-fad/" (e.g. "cl-fad/test") in that file.
 
-; file: /home/kishu/src/kcs-konbini/spikes/platform-facts/probes/http.lisp
+; file: /home/user/src/kcs-konbini/spikes/platform-facts/probes/http.lisp
 ; in: DEFUN EXCHANGE
 ;     (PLATFORM-FACTS::IGNORE-ERRORS-ON-CLOSE PLATFORM-FACTS::SOCKET)
 ; 
