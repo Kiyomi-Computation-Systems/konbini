@@ -692,11 +692,14 @@ EARLIER and no call of LATER's function; and that each refuses alone."
       (is eq request given)
       (is equalp (konbini.lib.json:parse-json (stages-octets "{\"a\":1}")) body))
     ;; the input is what VALIDATE passed, and the gate and the handler get it, and
-    ;; the same request, with the fence
-    (destructuring-bind (context given input) (stages-args result :idempotency)
-      (is eq :context context) (is eq request given) (is eq :input input))
-    (destructuring-bind (context given input) (stages-args result :handler)
-      (is eq :context context) (is eq request given) (is eq :input input))
+    ;; the same request, with the fence; the gate has the octets besides, as they
+    ;; were sent, and the handler what the gate passed
+    (destructuring-bind (context given input octets) (stages-args result :idempotency)
+      (is eq :context context) (is eq request given) (is eq :input input)
+      (is equalp (stages-octets "{\"a\":1}") octets))
+    (destructuring-bind (context given input passed) (stages-args result :handler)
+      (is eq :context context) (is eq request given) (is eq :input input)
+      (is eq nil passed))
     (destructuring-bind (context given) (stages-args result :fence-entry)
       (is eq :context context) (is eq request given))))
 
@@ -709,6 +712,59 @@ EARLIER and no call of LATER's function; and that each refuses alone."
       (is eq request (second (stages-args result :validate)))
       (is eq request (second (stages-args result :idempotency)))
       (is eq request (second (stages-args result :handler))))))
+
+;;; The octets of the body and the value of the gate (stage 6)
+
+(defun stages-octet-vector? (value)
+  "True when VALUE is a vector of octets, the empty one included."
+  (typep value '(simple-array (unsigned-byte 8) (*))))
+
+(define-test stages-the-gate-alone-is-given-the-octets-as-they-were-sent
+  ;; the white space and the order of the members are the client's
+  (let* ((sent "{ \"b\" : 1,\"a\":2 }")
+         (result (stages-run :chunks (list (stages-octets "{ \"b\" ") (stages-octets)
+                                           (stages-octets ": 1,\"a\":2 }")))))
+    (is eq :handled (stages-result-outcome result))
+    (let ((octets (fourth (stages-args result :idempotency))))
+      (true (stages-octet-vector? octets))
+      (is equalp (stages-octets sent) octets))
+    (dolist (name (remove :idempotency (stages-names result)))
+      (false (some #'stages-octet-vector? (stages-args result name)) "~A" name))))
+
+(define-test stages-the-gate-of-an-operation-without-a-body-is-given-no-octets
+  (let ((result (stages-run :request '(:idempotency-key :accepted :body :none)
+                            :chunks (list (stages-octets "never read")))))
+    (is eq :handled (stages-result-outcome result))
+    (is = 0 (stages-result-reads result))
+    (let ((octets (fourth (stages-args result :idempotency))))
+      (true (stages-octet-vector? octets))
+      (is = 0 (length octets)))))
+
+(define-test stages-the-handler-is-given-what-the-gate-passed
+  (dolist (passed (list nil :keyed (list 1) (lambda () 1)))
+    (flet ((run (&rest arguments)
+             (apply #'stages-run
+                    :overrides (list (cons :idempotency (lambda (&rest arguments)
+                                                          (declare (ignore arguments))
+                                                          (values :pass passed)))
+                                     (cons :authentication
+                                           (lambda (&rest arguments)
+                                             (declare (ignore arguments))
+                                             (values :pass :context :private))))
+                    arguments)))
+      (is equal (list :context *stages-request* :input passed)
+          (stages-args (run) :handler))
+      ;; after the ticket and before the private value
+      (is equal (list :context *stages-request* :input :ticket passed :private)
+          (stages-args (run :private-value? t
+                            :request '(:body :json :idempotency-key :accepted
+                                       :budget :after-validation))
+                       :handler))
+      ;; no gate ran: there is no such argument
+      (is equal (list :context *stages-request* :input)
+          (stages-args (run :gate? nil) :handler))
+      (is equal (list :context *stages-request* :input)
+          (stages-args (run :request '(:body :json)) :handler)))))
 
 ;;; What a stage skips
 
@@ -1226,7 +1282,8 @@ nothing refused."
     (is eq :none (operation-authentication (route-operation route)))
     (is eq :handled (stages-result-outcome result))
     (is equal '(:admission :transport :validate :idempotency :handler) (stages-names result))
-    (is equal (list nil *stages-request* :input) (stages-args result :idempotency))
+    (is equalp (list nil *stages-request* :input (stages-octets "{}"))
+        (stages-args result :idempotency))
     ;; and the gate may still refuse or replay
     (let ((refused (stages-run :request request :refuse-at '(:idempotency))))
       (is string= "refused_at_idempotency" (stages-code refused))
@@ -1525,8 +1582,9 @@ DECLARED, for a request whose query has NAMES, in order."
                                 (values :pass :context :the-private-value)))))
 
 (define-test stages-the-private-value-reaches-the-handler-that-asks-and-no-other-function
-  (dolist (row '((:none (:input)) (:after-parse (:input :ticket))
-                 (:after-validation (:input :ticket))))
+  ;; the NIL is what the gate passed
+  (dolist (row '((:none (:input nil)) (:after-parse (:input :ticket nil))
+                 (:after-validation (:input :ticket nil))))
     (destructuring-bind (budget rest) row
       (let ((request (list* :budget budget *stages-full-request*)))
         (dolist (asks? '(t nil))

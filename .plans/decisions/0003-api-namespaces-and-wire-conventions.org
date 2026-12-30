@@ -513,7 +513,7 @@ not change their safety.
 | Status | Contract |
 |--------+----------|
 | =200 OK= | Successful retrieval, replacement, patch, or synchronous action with a body |
-| =201 Created= | New durable resource; includes =Location= and its representation |
+| =201 Created= | New durable resource; includes =Location= when the created resource has a URI its creator can read, and its representation (amended on 2026-12-30; MD-LIF-111) |
 | =202 Accepted= | Work accepted but incomplete; includes an operation representation |
 | =204 No Content= | Successful deletion or operation with intentionally no representation |
 | =304 Not Modified= | Conditional retrieval matched; contains no response body |
@@ -879,6 +879,11 @@ require =If-Match= with a validator previously returned for that resource:
   as well; and
 - a matching validator lets the transaction go on to the operation's own
   guards.
+
+An operation on a resource whose representation carries no =ETag= requires
+none: a =DELETE= that revokes a credential, which is final and changes
+nothing when repeated, and a =PUT= of a write-only value such as a password.
+The owning record lists them. (Amended on 2026-12-30; MD-LIF-111.)
 
 The existence and validator comparison occur within the service's transaction
 boundary so two successful updates cannot both consume the same revision.

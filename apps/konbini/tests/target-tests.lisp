@@ -83,7 +83,13 @@ control character, or in the path a slash."
                  ("[]:80" :malformed) ("x[::1]" :malformed)))
     (is eq (second row) (konbini.app::host-form (first row)) "~S" (first row))))
 
+(define-test target-the-query-string-is-the-query-as-it-was-sent
+  (dolist (row '(("/a" nil) ("/a?" "") ("/a?x=1&y=%41+b" "x=1&y=%41+b") ("/?a?b" "a?b")
+                 ("http://h/a?b=/c" "b=/c") ("http://h?x=1" "x=1") ("http://h" nil)))
+    (is equal (second row) (konbini.app:request-query-string (first row)) "~A" (first row))))
+
 (define-test target-exported-functions-check-their-arguments
+  (fail (konbini.app:request-query-string nil) type-error)
   (fail (konbini.app:handler-response '(200 () "") "non-json") type-error)
   (fail (konbini.app:problem-response "problem") type-error)
   (fail (konbini.app:declared-length :headers) type-error)

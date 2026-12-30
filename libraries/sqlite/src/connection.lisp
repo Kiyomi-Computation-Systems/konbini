@@ -511,6 +511,19 @@ use guard like every call that reaches SQLite: CONNECTION-MISUSE
       (%misuse connection :closed))
     (%sqlite-in-transaction? connection)))
 
+(defun connection-in-write-transaction? (connection)
+  "True inside CALL-WITH-WRITE-TRANSACTION on CONNECTION, at any depth; NIL
+outside a transaction, inside a read transaction, and after SQLite has ended the
+transaction by itself. A library that writes a table of its own asks it, to refuse
+a call that would commit alone. It takes the use guard and signals as
+CONNECTION-IN-TRANSACTION? does."
+  (check-type connection connection)
+  (with-connection-guard (connection)
+    (unless (connection-handle connection)
+      (%misuse connection :closed))
+    (and (eq :write (connection-transaction-mode connection))
+         (%sqlite-in-transaction? connection))))
+
 (defun connection-busy-statement-count (connection)
   "The number of prepared statements of CONNECTION that have been stepped
 and not reset: open cursors. It is 0 between calls of this library. It takes

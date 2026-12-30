@@ -323,12 +323,14 @@ empty and missing values are distinct."
     (let ((request (first *bd-requests*)))
       ;; and not the address the application decided: that is for the
       ;; authenticator and a budget alone
-      (is equal '(:method :path :path-parameters :query :headers :request-id :cancelled?)
+      (is equal '(:method :path :path-parameters :query :query-string :headers :request-id
+                 :cancelled?)
           (serapeum:plist-keys request))
       (is eq :get (getf request :method))
       (is equal "/api/v1/bd/items/7" (getf request :path))
       (is equal '(("item_id" . "7")) (getf request :path-parameters))
       (is equal '(("q" . "1")) (getf request :query))
+      (is equal "q=1" (getf request :query-string))
       ;; the forwarded headers are the application's, not the service's
       (is equal '(("host" . "h") ("if-match" . "\"a\""))
           (getf request :headers))

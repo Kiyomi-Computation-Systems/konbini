@@ -640,6 +640,21 @@ namespace. Every operation requires the =admin= permission.
 | =POST /deletion-operations/{operation_id}/resumption= | Resume a =blocked= operation. =202=. Accepts =Idempotency-Key= |
 | =GET /audit-events= | Sanitized audit events, cursor envelope; filter by =subject_id=, =kind=, and time range |
 
+Added on 2026-12-30 (MD-LIF-111), under ADR 0003 as amended that day:
+
+- The four =DELETE= operations on a session or an API token, in both tables,
+  and =PUT /me/password= take no =If-Match=.
+- A =201= for a session, at sign-in and at rotation, has =Location= at
+  =/sessions/current= under the Accounts mount. A =201= for a setup token
+  has no =Location=: the token cannot be read again. An API token's =201=
+  has the =Location= of the token.
+- The =202= of =POST /me/deletion= carries the operation's identifier in its
+  body and no =Location=, since its requester cannot read the operation. The
+  =202= of the administration deletion and of the resumption has the
+  =Location= of the operation.
+- On the wire the values are =not_in_build= and =deletion_pending=. The
+  hyphenated forms in this record are names in prose.
+
 =POST /subjects= creates no password and no setup token. Giving a new account
 its first password is a second, explicit call to =password-setups=.
 

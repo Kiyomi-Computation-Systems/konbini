@@ -113,7 +113,8 @@ In order:
     :NONE never reaches it; the library then holds an API token to the
     operation's rules for one, which may read the body) and the rate limit (%RATE-LIMIT-STAGE, ADR 0003).
     The handler is called as (HANDLER CONTEXT REQUEST INPUT), with the ticket of
-    its budget besides when the operation declares one, and last, when its stages
+    its budget besides when the operation declares one, then what its idempotency gate
+    passed when it has one, and last, when its stages
     ask for it, the private value of the authenticator; only the operations of the
     service that authenticates may ask. What the stages
     answer:
@@ -252,6 +253,7 @@ identifier and the service's name when a route was found. See HANDLE-REQUEST!."
                 (:not-found (%problem-answer application request-id "not_found"))
                 (:api (%handle-api! application
                                     (list :method method :path path :query query
+                                          :query-string (request-query-string target)
                                           :headers headers :request-id request-id
                                           :peer-address peer-address
                                           :read-chunk read-chunk)
@@ -413,13 +415,16 @@ nowhere else. It is plain data, a fresh property list that a provider reads
 with GETF and ASSOC and that needs no symbol of the application:
 
   (:method KEYWORD :path STRING :path-parameters ALIST :query ALIST
-   :headers ALIST :request-id STRING :cancelled? FUNCTION)
+   :query-string STRING-OR-NIL :headers ALIST :request-id STRING :cancelled? FUNCTION)
 
 - :METHOD: the request's method, :HEAD included.
 - :PATH: the path, percent-decoded once.
 - :PATH-PARAMETERS: (NAME . VALUE) strings, in the template's order.
 - :QUERY: (NAME . VALUE) strings, decoded, in order of appearance; a repeated
   name is there each time.
+- :QUERY-STRING: the query as it was sent, not decoded, or NIL when the target
+  has no question mark: for the digest of a request that carries an
+  idempotency key (ADR 0003, \"Idempotency and retries\").
 - :HEADERS: (NAME . VALUE) strings, the name in lowercase, as the server gave
   them: it joins with a comma the lines of most names it knows, and leaves the
   lines of another name apart. A service's functions are not given
@@ -439,7 +444,7 @@ a :BUDGET (KONBINI.LIB.HTTP:MAKE-OPERATION-STAGES), and to no handler. The
 address of the connection's other end is that same address when no trusted proxy
 is configured, so a service is not given it either: in the second value alone it
 is :PEER-ADDRESS, never a forwarded one."
-  (destructuring-bind (&key method path query headers request-id peer-address
+  (destructuring-bind (&key method path query query-string headers request-id peer-address
                        &allow-other-keys)
       arrived
     (flet ((request-value (headers)
@@ -447,6 +452,7 @@ is :PEER-ADDRESS, never a forwarded one."
                    :path path
                    :path-parameters path-parameters
                    :query query
+                   :query-string query-string
                    :headers headers
                    :request-id request-id
                    :cancelled? (lambda ()
