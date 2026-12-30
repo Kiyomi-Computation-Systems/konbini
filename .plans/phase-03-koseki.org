@@ -1435,6 +1435,28 @@ handler or an authenticator that never returns it would state the rule that
 every wait inside one has its own limit, with no watchdog, the start that
 hangs (MD-LIF-90) being a separate case.
 
+** From WP12
+
+- *WP13, WP18:* a library that owns a table publishes it with
+  =make-migration-fragment=, a name and its versions, each a list of
+  statements, from one function of the library. A service applies a version
+  with an ordinary =make-migration= whose statements are
+  =(migration-fragment-statements fragment version)= and whose digest is
+  written out, and its suite asserts that =(migration-fragment-findings
+  registry fragment)= is empty, taking the fragment from the library's own
+  function.
+- A consuming migration holds one version and nothing else; the service's
+  own migrations may stand between versions. A column of the service's own
+  on that table goes in a later migration, and the check does not see it.
+- A publisher writes plain =CREATE TABLE=, never =IF NOT EXISTS=: a
+  retyped copy beside the right one is then refused by =migrate=, where the
+  check takes it for the service's own migration.
+- The same text may not stand twice in one fragment; vary it. Two
+  fragments that publish one identical statement, in versions that
+  otherwise differ, cannot both be consumed by one registry.
+- ADR 0018 has leases without storage, so the second publisher is the
+  deletion library's receipts (WP18), not WP16.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1451,3 +1473,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, a read-only review, the foreman | WP11 as built | The review found no secret and no option's value in any output of the commands, the lock taken before any file is opened, and no socket made; the help of =spine= is what it was. Of its 23 planted defects two passed every test. Blocking: no test showed that a command opens its own database alone; and a command declared as reading could write without the lock. Corrected: the reading command's function runs in a read transaction; a refusal's reason may not be one of the application's. | The foreman's choices are in MD-LIF-106; the owner was away and reviews them. What later packages must do is under "From WP11" |
 | 2026-12-30 | A read-only review, the foreman | The interfaces of stage A (WP6 to WP11), walked through six real uses of Koseki | The interfaces carry each use. Three points do not fit as the plan words them: the octets for the digest of a request (WP13), the touch of last use before the application's checks (WP23), and =Origin= on sign-in (WP24). None blocks stage B's first packages. | The owner was away; the three points and the two questions of the checkpoint are under "From the review that ends stage A", for the owner |
 | 2026-12-30 | One builder, a read-only review, the foreman | The correction of FL-APP-19, before WP12 | The review ran both executables, before and after, on seventeen kinds of damaged, empty and absent files: every reported case now keeps the log octet for octet, every answer is what it was, and a sound database behaves as before on every role. Twelve of its fifteen planted defects failed a test; the three that passed were on cases the code has right, now tested. | What is left is in MD-LIF-107, one point of it for the owner: =migrate= over an orphan log |
+| 2026-12-30 | One builder, a read-only review, the foreman | WP12 as built | The review held the check to a rule written apart from it over 56,156 registries and found no difference, and no registry that breaks the record's rules without a finding. Each sentence of ADR 0005, "Library migration fragments", is enforced or cannot be judged without reading SQL. Two of its planted defects made a wrong registry pass every test (three versions joined; the service's own statement between a version's); corrected with tests. | The foreman's choices are in MD-LIF-108; the owner was away and reviews them. What later packages must do is under "From WP12" |
