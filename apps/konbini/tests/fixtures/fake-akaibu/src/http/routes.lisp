@@ -95,6 +95,15 @@ schema archives.ItemInput."
                      (encode-cursor key (%list-scope) (list (item-id (car (last shown))))
                                     :now (funcall clock))))))))))
 
+(defun %new-item-id (now)
+  (konbini.lib.uuidv7:make-uuidv7
+   now (konbini.lib.random:random-octets konbini.lib.uuidv7:+uuidv7-random-octet-count+)))
+
+(defun %created-answer (url-builder item)
+  "The answer of the creation of ITEM."
+  (created-response url-builder (concatenate 'string "/items/" (item-id item))
+                    (%representation item) :entity-tag (%entity-tag item)))
+
 (defun %create-stages (service context)
   (let ((url-builder (getf context :url-builder))
         (clock (getf context :wall-clock)))
@@ -104,17 +113,68 @@ schema archives.ItemInput."
      (lambda (context request input)
        (declare (ignore context request))
        (destructuring-bind (title note) input
-         (let* ((now (funcall clock))
-                (id (konbini.lib.uuidv7:make-uuidv7
-                     now (konbini.lib.random:random-octets
-                          konbini.lib.uuidv7:+uuidv7-random-octet-count+))))
+         (let ((now (funcall clock)))
            (multiple-value-bind (outcome item)
-               (create-item! service id title note (format-wire-timestamp now))
+               (create-item! service (%new-item-id now) title note (format-wire-timestamp now))
              (ecase outcome
                (:title-taken (make-refusal "conflict"))
-               (:created (created-response url-builder (concatenate 'string "/items/" id)
-                                           (%representation item)
-                                           :entity-tag (%entity-tag item)))))))))))
+               (:created (%created-answer url-builder item))))))))))
+
+;;; The creation that takes an idempotency key (Phase 3 plan, WP14)
+
+(defun %stored-answer (answer)
+  "The STORED-RESPONSE of ANSWER, a handler's answer with a JSON body."
+  (destructuring-bind (status headers body) answer
+    (make-stored-response status headers :media-type "application/json"
+                          :body (coerce (sb-ext:string-to-octets (write-json body)
+                                                                 :external-format :utf-8)
+                                        '(simple-array (unsigned-byte 8) (*))))))
+
+(defun %replayed-answer (stored)
+  "The answer that %STORED-ANSWER stored."
+  (list (stored-response-status stored)
+        (stored-response-headers stored)
+        (parse-json (stored-response-body stored))))
+
+(defun %save-gate (service clock)
+  "Stage 6 of archives.saveItem: name the request's record and look for it."
+  (lambda (context request input octets key)
+    (declare (ignore input))
+    (let ((keyed (make-keyed-request
+                  (make-record-name :subject (context-subject-id context)
+                                    :method (getf request :method)
+                                    :path (getf request :path)
+                                    :operation "archives.saveItem"
+                                    :key key)
+                  :body octets :query (getf request :query-string))))
+      (multiple-value-bind (found stored) (look-up-save service keyed (funcall clock))
+        (ecase found
+          (:first-use (values :pass keyed))
+          (:replay (values :replay (%replayed-answer stored)))
+          (:idempotency-key-reused
+           (values :refuse (outcome-refusal :idempotency-key-reused))))))))
+
+(defun %save-stages (service context)
+  (let ((url-builder (getf context :url-builder))
+        (clock (getf context :wall-clock)))
+    (make-operation-stages
+     :validate (%input-validator)
+     :idempotency-gate (%save-gate service clock)
+     :handler
+     ;; KEYED is what the gate passed, or NIL for a request with no key
+     (lambda (context request input keyed)
+       (declare (ignore context request))
+       (destructuring-bind (title note) input
+         (let ((now (funcall clock)))
+           (multiple-value-bind (outcome found)
+               (save-item! service keyed now
+                           (lambda (item) (%stored-answer (%created-answer url-builder item)))
+                           (%new-item-id now) title note (format-wire-timestamp now))
+             (ecase outcome
+               (:title-taken (make-refusal "conflict"))
+               (:idempotency-key-reused (outcome-refusal :idempotency-key-reused))
+               (:replay (%replayed-answer found))
+               (:created (%created-answer url-builder found))))))))))
 
 (defun %get-stages (service context)
   (declare (ignore context))
@@ -189,7 +249,7 @@ made (Phase 3 plan, WP9)."
 (defun fake-akaibu-manifest ()
   "The route manifest of the capability archives, as plain data for the
 application to read (a fresh list on each call): four public JSON operations and
-an authenticated one.
+two authenticated ones.
 
 - GET /items (\"archives.listItems\"): a cursor-paginated list.
 - POST /items (\"archives.createItem\"): 201, or 409 when the title is taken.
@@ -198,6 +258,9 @@ an authenticated one.
   409 or 412.
 - GET /caller (\"archives.getCaller\"), authenticated: the subject and the kind of
   principal of the caller.
+- POST /saved-items (\"archives.saveItem\"), authenticated: creates an item as
+  POST /items does, and takes an idempotency key: 201, or 409 when the title is
+  taken or the key was used for another request.
 
 The handler factory of each is called with the service and the context of the
 application, and answers the operation's stages."
@@ -209,7 +272,10 @@ application, and answers the operation's stages."
               (%operation :put "/items/{item_id}" "replaceItem" #'%replace-stages
                           :body :json :validator :required)
               (%operation :get "/caller" "getCaller" #'%caller-stages
-                          :authentication :required))))
+                          :authentication :required)
+              (%operation :post "/saved-items" "saveItem" #'%save-stages
+                          :authentication :required :body :json
+                          :idempotency-key :accepted))))
 
 (defun fake-akaibu-administration-manifest ()
   "The administrative manifest of archives, as FAKE-AKAIBU-MANIFEST answers its

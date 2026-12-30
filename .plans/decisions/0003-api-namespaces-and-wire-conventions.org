@@ -978,6 +978,16 @@ same in every service:
 The shared HTTP library may validate keys and define the contract but does
 not own cross-service idempotency state.
 
+An operation takes a key when its OpenAPI operation names the shared
+=Idempotency-Key= header parameter, by reference and never written out, and
+its stages have a gate; one without the other is refused when the routes are
+composed. Only a JSON =POST= may take one, and it documents =409=. A
+malformed key on such an operation is =422= with an issue located in the
+header, and the request does not run. A key sent on several header lines is
+one key, the lines joined by a comma. The key reaches a service only through
+its gate: the header is withheld from the request a service sees. (Added on
+2026-12-30; MD-LIF-109, MD-LIF-113.)
+
 A client that omits the key accepts the documented risk of an ambiguous retry for
 a non-idempotent =POST=. Authorization failures are not stored as successful
 idempotency results.

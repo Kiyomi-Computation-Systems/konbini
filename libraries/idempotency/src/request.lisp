@@ -38,10 +38,9 @@ character in it."
 
 (defun idempotency-key? (object)
   "True when OBJECT is an idempotency key: a string of 1 to 128 visible ASCII
-characters, #\\! (0x21) to #\\~ (0x7E). It never signals."
-  (and (stringp object)
-       (<= 1 (length object) 128)
-       (every (lambda (character) (char<= #\! character #\~)) object)))
+characters, #\\! (0x21) to #\\~ (0x7E). It never signals. The rule is
+KONBINI.LIB.HTTP.IDEMPOTENCY-KEY's, by which the request stages judge the header."
+  (konbini.lib.http.idempotency-key:idempotency-key? object))
 
 ;;; The name of a record
 

@@ -128,6 +128,33 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/archives.Caller"}
               example: {subject_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", principal_kind: "session"}
+  /saved-items:
+    post:
+      operationId: "archives.saveItem"
+      summary: "Save an item"
+      description: "Creates an item. A retry with the same idempotency key is answered as the first request was."
+      tags: ["archives"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/archives.ItemInput"}
+            example: {title: "First item", note: "Read later."}
+      responses:
+        "201":
+          description: "The item created, or the first answer of a repeated request."
+          headers:
+            Location: {$ref: "#/components/headers/archives.Location"}
+            ETag: {$ref: "#/components/headers/archives.ETag"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/archives.Item"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", title: "First item", note: "Read later.", created_at: "2026-09-13T14:25:31.482Z"}
+        "409": {$ref: "#/components/responses/ProblemResponse"}
 components:
   schemas:
     archives.Caller:

@@ -249,7 +249,8 @@ is in REFUSING. The authentication passes the context MAKE-CONTEXT makes."
   (make-request-head :content-length (1+ +max-body-bytes+)
                      :content-type (head-content-type head)
                      :accept (head-accept head)
-                     :if-match (head-if-match head)))
+                     :if-match (head-if-match head)
+                     :idempotency-key (head-idempotency-key head)))
 
 (defun %observe (adapter kind value reads)
   "The OBSERVATION of an answer of the adapter's :RUN: KIND and VALUE are its
@@ -419,7 +420,7 @@ for each operation that declares an idempotency key."
                        (%adapter-needs adapter operation))
                (when (eq :accepted (operation-idempotency-key operation))
                  (list (format nil "~A: it declares an idempotency key, and the idempotency ~
-                                    gate has no case in this group until Phase 3"
+                                    gate has no case in this group yet"
                                (operation-id operation)))))))
           (%mutating-operations adapter)))
 
@@ -662,9 +663,8 @@ table):
   wiring is tested by the application.
 The fence stages (2 and 7) are not in this group: they belong to the group
 request-stage-fence. The idempotency gate's pairs (stages 5 and 6, and 6 and
-the stage after it) belong to this group by ADR 0018 and have no case yet,
-because an operation that declares the key cannot be composed until Phase 3;
-an operation that declares one is a finding of the builders case."
+the stage after it) belong to this group by ADR 0018 and have no case yet: an
+operation that declares a key is a finding of the builders case."
   "What the group states about itself and its limits (ADR 0018).")
 
 (defun request-stage-order ()

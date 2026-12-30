@@ -1642,7 +1642,7 @@ or (:INVALID REASON OPERATIONS)."
                      (length (remove-duplicates operations :test #'string=))))))))
    :cases 300)))
 
-;;; The idempotency key is not available before Phase 3 (WP8)
+;;; The idempotency key
 
 (defun table-request-manifest (specs)
   "A manifest of SPECS, each (METHOD TEMPLATE ID REQUEST), REQUEST the plist of
@@ -1665,18 +1665,19 @@ the operation's :REQUEST."
                  cap-specs)
          keys))
 
-(define-test table-refuses-an-operation-that-accepts-an-idempotency-key
-  (is equal '(:invalid :idempotency-key-unavailable ("archives.a" "auth.c"))
-      (table-request-invalid
-       '((:auth (:post "/c" "auth.c" (:idempotency-key :accepted))
-          (:post "/d" "auth.d" (:idempotency-key :none)))
-         (:archives (:post "/a" "archives.a" (:idempotency-key :accepted))
-          (:post "/b" "archives.b" (:body :json))))))
-  ;; none accepts one: it composes
-  (true (route-table?
-         (second (table-request-invalid
-                  '((:archives (:post "/a" "archives.a" (:idempotency-key :none :body :json))
-                     (:get "/b" "archives.b" ()))))))))
+(define-test table-composes-an-operation-that-accepts-an-idempotency-key
+  (let ((table (second (table-request-invalid
+                        '((:auth (:post "/c" "auth.c" (:idempotency-key :accepted)))
+                          (:archives (:post "/a" "archives.a"
+                                      (:idempotency-key :accepted :body :json))
+                           (:post "/b" "archives.b" (:body :json))))))))
+    (true (route-table? table))
+    (is equal '(("archives.a" :accepted) ("archives.b" :none) ("auth.c" :accepted))
+        (sort (mapcar (lambda (route)
+                        (list (operation-id (route-operation route))
+                              (operation-idempotency-key (route-operation route))))
+                      (route-table-routes table))
+              #'string< :key #'first))))
 
 ;;; A HEAD declares what its GET declares
 
@@ -1716,7 +1717,31 @@ the operation's :REQUEST."
         (outcome '(:authentication :none :validator :required)
                  '(:authentication :required :validator :required)))))
 
-(define-test table-an-administration-operation-that-accepts-an-idempotency-key-is-refused
+(define-test table-refuses-a-key-anywhere-but-on-a-post-that-answers-json
+  (flet ((outcome (method kind id)
+           "Of METHOD and KIND beside a good keyed POST."
+           (table-compose-outcome
+            (table-mounts)
+            (list (cons :archives
+                        (read-route-manifest
+                         (list :operations
+                               (mapcar (lambda (spec)
+                                         (list* :request
+                                                (append (if (eq :patch (first spec))
+                                                            '(:body :merge-patch)
+                                                            '())
+                                                        '(:idempotency-key :accepted))
+                                                (alexandria:remove-from-plist
+                                                 (table-op-plist spec) :request)))
+                                       (list (list :post "/z" "archives.z")
+                                             (list method "/a" id kind))))))))))
+    (is eq :ok (first (outcome :post :normal "archives.a")))
+    (dolist (row '((:put :normal) (:patch :normal) (:delete :normal) (:get :normal)
+                   (:post :non-json)))
+      (is equal '(:invalid :idempotency-key-misplaced ("archives.a"))
+          (outcome (first row) (second row) "archives.a") "~S" row))))
+
+(define-test table-composes-an-administration-operation-that-accepts-an-idempotency-key
   (let ((manifest (read-route-manifest
                    (list :operations
                          (list (append (table-op-plist '(:post "/a" "admin.a" :administration
@@ -1724,14 +1749,5 @@ the operation's :REQUEST."
                                                                   (:permission :admin))))
                                        (list :request '(:principal :session
                                                        :idempotency-key :accepted))))))))
-    (is equal '(:invalid :idempotency-key-unavailable ("admin.a"))
-        (table-compose-outcome (table-mounts) (list (cons :admin manifest))))))
-
-(define-test table-reports-the-idempotency-key-last
-  (is equal '(:invalid :normal-under-administration ("admin.a"))
-      (table-request-invalid
-       '((:admin (:post "/a" "admin.a" (:idempotency-key :accepted)))
-         (:archives (:post "/b" "archives.b" (:idempotency-key :accepted))))))
-  (is equal '(:invalid :operation-outside-capability ("reader.a"))
-      (table-request-invalid
-       '((:archives (:post "/a" "reader.a" (:idempotency-key :accepted)))))))
+    (true (route-table?
+           (second (table-compose-outcome (table-mounts) (list (cons :admin manifest))))))))

@@ -133,9 +133,9 @@ admission answers what the function ADMISSION does."
         ;; the parsed body at either place, not the input
         (is equalp (konbini.lib.json:parse-json (stages-octets "{\"a\":1}")) body)
         (is equal "192.0.2.4" address))
-      ;; and what the gate passed, NIL
-      (is equal (list :context request :input :ticket nil) (stages-args result :handler))
-      (is equalp (list :context request :input (stages-octets "{\"a\":1}"))
+      ;; and what the gate passed
+      (is equal (list :context request :input :ticket :keyed) (stages-args result :handler))
+      (is equalp (list :context request :input (stages-octets "{\"a\":1}") "key-1")
           (stages-args result :idempotency))
       (dolist (name '(:fence-entry :rate-limit :validate :idempotency :handler))
         (false (member "192.0.2.4" (stages-args result name) :test #'equal) "~A" name)))))

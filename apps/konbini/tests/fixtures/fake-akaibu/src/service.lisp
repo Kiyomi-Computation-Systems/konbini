@@ -5,13 +5,20 @@
 
 (defun fake-akaibu-registry ()
   "The migration registry of the service, a fresh value on each call:
-0001-items, which creates the table items."
+0001-items, which creates the table items, and 0002-idempotency-records, version 1
+of the fragment of konbini.lib.idempotency (ADR 0005, \"Library migration
+fragments\"). Each digest is written out, so that a changed statement is seen."
   (konbini.lib.sqlite:make-registry
    "fake-akaibu"
    (list (konbini.lib.sqlite:make-migration
           "0001-items"
           '("CREATE TABLE items (id TEXT PRIMARY KEY, title TEXT NOT NULL UNIQUE, note TEXT, revision INTEGER NOT NULL, created_at TEXT NOT NULL)")
-          "128d8a056dfc8b0a180a9cc5ac8c6c34daac239381110c9a7f3f745ec9185466"))))
+          "128d8a056dfc8b0a180a9cc5ac8c6c34daac239381110c9a7f3f745ec9185466")
+         (konbini.lib.sqlite:make-migration
+          "0002-idempotency-records"
+          (konbini.lib.sqlite:migration-fragment-statements
+           (konbini.lib.idempotency:idempotency-fragment) 1)
+          "9d17d1e44146d11e25372640f48f7898325d787a188a3bc19b42e807c3caaac2"))))
 
 (defun fake-akaibu-declarations (name)
   "The key declarations the service owns besides the database keys, owned by
@@ -172,6 +179,17 @@ identifier AFTER, or from the first when AFTER is NIL."
   (konbini.lib.sqlite:with-pooled-connection (connection (%started-pool service))
     (%select connection id)))
 
+(defun %insert-item! (connection id title note created-at)
+  "CREATE-ITEM! in the write transaction that CONNECTION is in."
+  (if (%title-held-by-another? connection title id)
+      (values :title-taken nil)
+      (progn
+        (konbini.lib.sqlite:execute!
+         connection
+         "INSERT INTO items (id, title, note, revision, created_at) VALUES (?, ?, ?, 1, ?)"
+         id title note created-at)
+        (values :created (%make-item id title note 1 created-at)))))
+
 (defun create-item! (service id title note created-at)
   "Create the item ID. Answer :CREATED and the item, or :TITLE-TAKEN when an
 item holds TITLE."
@@ -182,14 +200,49 @@ item holds TITLE."
   (check-type created-at string)
   (konbini.lib.sqlite:with-pooled-connection (connection (%started-pool service))
     (konbini.lib.sqlite:with-write-transaction (connection)
-      (if (%title-held-by-another? connection title id)
-          (values :title-taken nil)
-          (progn
-            (konbini.lib.sqlite:execute!
-             connection
-             "INSERT INTO items (id, title, note, revision, created_at) VALUES (?, ?, ?, 1, ?)"
-             id title note created-at)
-            (values :created (%make-item id title note 1 created-at)))))))
+      (%insert-item! connection id title note created-at))))
+
+;;; A creation that takes an idempotency key (Phase 3 plan, WP14): the shape that a
+;;; keyed operation of a real service has
+
+(defconstant +expired-records-removed+ 100
+  "The most expired idempotency records that one keyed creation removes: the service has
+no maintenance worker (ADR 0003, \"Idempotency and retries\").")
+
+(defun look-up-save (service keyed now-ms)
+  "What the records say of KEYED at NOW-MS, as LOOK-UP-REQUEST answers it: the look of the
+gate, outside a transaction."
+  (check-type service fake-akaibu)
+  (konbini.lib.sqlite:with-pooled-connection (connection (%started-pool service))
+    (konbini.lib.idempotency:look-up-request connection keyed now-ms)))
+
+(defun save-item! (service keyed now-ms respond id title note created-at)
+  "Create the item ID as CREATE-ITEM! does, once for KEYED, a KEYED-REQUEST, or with no
+record when KEYED is NIL. In one write transaction: look for the record again, create the
+item, and store the response that RESPOND, a function of the item, makes. Answer
+:CREATED and the item, :TITLE-TAKEN, for which nothing is stored, or what the second look
+found: :REPLAY and the stored response, or :IDEMPOTENCY-KEY-REUSED."
+  (check-type service fake-akaibu)
+  (check-type now-ms integer)
+  (check-type respond function)
+  (konbini.lib.sqlite:with-pooled-connection (connection (%started-pool service))
+    (konbini.lib.sqlite:with-write-transaction (connection)
+      (multiple-value-bind (found stored)
+          ;; the second look. That it is inside the write transaction is proved by the
+          ;; starting test of the library's conformance suite (WP15), not here
+          (if keyed
+              (konbini.lib.idempotency:recheck-request connection keyed now-ms)
+              (values :first-use nil))
+        (if (eq :first-use found)
+            (multiple-value-bind (outcome item)
+                (%insert-item! connection id title note created-at)
+              (when (and keyed (eq :created outcome))
+                (konbini.lib.idempotency:store-response! connection keyed now-ms
+                                                         (funcall respond item))
+                (konbini.lib.idempotency:remove-expired-records! connection now-ms
+                                                                 +expired-records-removed+))
+              (values outcome item))
+            (values found stored))))))
 
 (defun replace-item! (service id current? title note)
   "Replace the title and the note of the item ID when CURRENT?, a function of

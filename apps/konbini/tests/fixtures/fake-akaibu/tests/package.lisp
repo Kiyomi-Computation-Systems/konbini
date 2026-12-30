@@ -13,6 +13,6 @@ ADR 0005 cannot be released, so no two tests may share a path.")
   (:import-from #:konbini.service.fake-akaibu
                 #:make-fake-akaibu #:fake-akaibu-declarations #:fake-akaibu-registry
                 #:fake-akaibu-not-started #:list-items #:find-item #:create-item!
-                #:replace-item! #:item-id #:item-title #:item-note #:item-revision
+                #:replace-item! #:save-item! #:item-id #:item-title #:item-note #:item-revision
                 #:item-created-at #:count-items!)
   (:import-from #:parachute #:define-test #:is #:true #:false #:fail))

@@ -180,6 +180,12 @@ components:
       required: false
       description: "The next_cursor of the previous page."
       schema: {type: "string"}
+    IdempotencyKey:
+      name: "Idempotency-Key"
+      in: "header"
+      required: false
+      description: "A key the client makes for this request and sends again with each retry of it: 1 to 128 visible ASCII characters. For 24 hours after a request with the key succeeds, the same request with the same key does not take effect again (the operation says what such a retry answers), and a different request with the same key is 409 idempotency_key_reused. Without a key a retry may take effect twice. A header sent on several lines is one key, the lines joined by a comma."
+      schema: {type: "string", minLength: 1, maxLength: 128, pattern: "^[!-~]+$"}
   headers:
     XRequestId:
       required: true

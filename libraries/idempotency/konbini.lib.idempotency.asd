@@ -5,7 +5,8 @@ record table as a migration fragment, the look for a record, its store, the
 bounded cleanup and the two deletes. It opens no transaction, reads no clock,
 runs no migration, and knows no route and no table of a service."
   :license "BSD-3-Clause"
-  :depends-on ("ironclad/digest/sha256" "konbini.lib.sqlite" "serapeum")
+  :depends-on ("ironclad/digest/sha256" "konbini.lib.http/idempotency-key"
+               "konbini.lib.sqlite" "serapeum")
   :pathname "src/"
   :serial t
   :components ((:file "package")

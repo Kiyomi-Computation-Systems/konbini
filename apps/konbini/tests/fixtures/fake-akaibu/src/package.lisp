@@ -12,4 +12,5 @@ slot of the instance.")
    #:fake-akaibu-not-started
    #:item #:item-id #:item-title #:item-note #:item-revision #:item-created-at
    #:list-items #:item-count #:find-item #:create-item! #:replace-item!
+   #:look-up-save #:save-item!
    #:count-items!))

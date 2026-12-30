@@ -17,6 +17,7 @@ The manifest's data form is provisional until Phase 4 (decision 8 of the
 Phase 2 plan): a provider writes plain data and needs no symbol of this
 package to do it.")
   (:use #:common-lisp)
+  (:import-from #:konbini.lib.http.idempotency-key #:idempotency-key?)
   (:import-from #:konbini.lib.identity
                 #:allows? #:context-principal-kind #:context-subject-id #:form-policy #:policy? #:policy-form)
   (:import-from #:konbini.lib.json
@@ -86,12 +87,13 @@ package to do it.")
    #:stage-protocol-violated #:stage-protocol-violated-stage
    #:request-head #:request-head? #:make-request-head
    #:head-content-length #:head-content-type #:head-accept #:head-if-match
+   #:head-idempotency-key
    #:refusal #:refusal? #:make-refusal #:outcome-refusal
    #:refusal-code #:refusal-issues #:refusal-retry-after #:refusal-allow
    #:refusal-members #:refusal-member-fault #:refusal-stage #:refusal-problem
    #:application-stages #:application-stages? #:make-application-stages
    #:operation-stages #:operation-stages? #:make-operation-stages
-   #:operation-stages-fit? #:operation-stages-private-value?
+   #:operation-stages-fault #:operation-stages-fit? #:operation-stages-private-value?
    #:read-body-within
    #:run-request-stages
    ;; unknown members

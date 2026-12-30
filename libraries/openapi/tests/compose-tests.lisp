@@ -80,6 +80,10 @@ capability to a list of (METHOD TEMPLATE OPERATION-ID . REQUEST): two values."
 whose operation has that identifier."
   (format nil "{get: {operationId: ~A, tags: [Operations], security: [], responses: {\"200\": {description: ok}}~@[, callbacks: {c: {e: {post: {operationId: ~A}}}}~]}}" id callback-id))
 
+(defparameter *compose-shared-key*
+  "  parameters: {IdempotencyKey: {name: Idempotency-Key, in: header, required: false, schema: {type: string, minLength: 1, maxLength: 128}}}"
+  "The section of a base that has the shared parameter of an idempotency key.")
+
 (defun compose-base-source (&key (info "info: {title: Konbini, version: \"0.0.0-base\", description: d}")
                                  (tags "tags: [{name: Operations}]")
                                  (health (compose-base-operation "operational.health"))
@@ -383,20 +387,32 @@ paths:
                   (body (case (getf request :body)
                           (:json (compose-body "application/json"))
                           (:merge-patch (compose-body "application/merge-patch+json"))))
-                  (validator (and (eq :required (getf request :validator))
-                                  (format nil "parameters: [~A]" (compose-if-match))))
+                  (validator (cond ((eq :required (getf request :validator))
+                                    (compose-params (compose-if-match)))
+                                   ((eq :accepted (getf request :idempotency-key))
+                                    (compose-params (compose-key)))))
+                  (responses (if (eq :accepted (getf request :idempotency-key))
+                                 "{\"200\": {description: ok}, \"409\": {description: conflict}}"
+                                 "{\"200\": {description: ok}}"))
                   (part (compose-one :paths (format nil "{/b: {~A: ~A}}" name
                                                     (compose-op "archives.a" :security security
+                                                                :responses responses
                                                                 :extra (compose-members body validator)))
                                      :operations (list (list method "/b" "archives.a" :kind kind
                                                                                      :request request)))))
-             (compose-statuses (compose-run (list part)) "/api/v1/archives/b" name))))
+             (compose-statuses (compose-run (list part)
+                                            :base (compose-base
+                                                   :sections (list *compose-shared-key*)))
+                               "/api/v1/archives/b" name))))
     (is equal '("200" "400" "403" "406" "413" "422" "500" "503")
         (statuses '(:authentication :none) :security "[]"))
     (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "500" "503")
         (statuses '()))
     (is equal '("200" "400" "403" "406" "413" "415" "422" "500" "503")
         (statuses '(:authentication :none :body :json) :security "[]"))
+    ;; a malformed idempotency key is a 422, so an operation with no body has one too
+    (is equal '("200" "409" "400" "401" "403" "406" "413" "422" "429" "500" "503")
+        (statuses '(:idempotency-key :accepted)))
     ;; an anonymous operation with a budget answers a 401 and a 429
     (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "429" "500" "503")
         (statuses '(:authentication :none :body :json :budget :after-parse) :security "[]"))
@@ -1416,6 +1432,110 @@ EXTRA more members of the operation and REQUEST the manifest's."
     (is eq :composed (compose-facts :method :post
                                     :extra (compose-params (compose-param "If-Match" "cookie"))))))
 
+(defun compose-key ()
+  "The flow source of the shared Idempotency-Key parameter, as a real document has it."
+  "{$ref: \"#/components/parameters/IdempotencyKey\"}")
+
+(defun compose-inline-key (&key (name "Idempotency-Key") (in "header") (required "false")
+                                (schema "{type: string, minLength: 1, maxLength: 128}"))
+  "The flow source of a parameter written out in place of the shared one."
+  (format nil "{name: ~A, in: ~A, required: ~A, schema: ~A}" name in required schema))
+
+(defun compose-key-op (id parameters &optional (conflict? t))
+  "The flow source of a POST with PARAMETERS, sources, that documents a 409 when CONFLICT?."
+  (compose-op id :responses (format nil "{\"201\": {description: ok}~@[, ~A~]}"
+                                    (and conflict? "\"409\": {description: conflict}"))
+                 :extra (and parameters (apply #'compose-params parameters))))
+
+(defun compose-key-facts (key parameters &key (conflict? t) item components
+                                              (shared *compose-shared-key*))
+  "The outcome of one POST whose manifest declares KEY and whose document has PARAMETERS,
+over a base with the section SHARED."
+  (compose-outcome
+   (list (compose-one
+          :paths (format nil "{/b: {~@[parameters: [~A], ~]post: ~A}}" item
+                         (compose-key-op "archives.a" parameters conflict?))
+          :components components
+          :operations (list (list :post "/b" "archives.a" :request (list :idempotency-key key)))))
+   :base (compose-base :sections (and shared (list shared)))))
+
+(define-test an-operation-that-declares-a-key-and-has-no-gate-is-refused
+  ;; the document declares the key and the manifest no stage for it, and the other way
+  (let ((differs (compose-mismatch :idempotency-key-mismatch "b" "post" "idempotency-key")))
+    (is eq :composed (compose-key-facts :accepted (list (compose-key))))
+    (is eq :composed (compose-key-facts :accepted '() :item (compose-key)))
+    (is eq :composed (compose-key-facts :none '()))
+    (is equal differs (compose-key-facts :none (list (compose-key))))
+    (is equal differs (compose-key-facts :none (list (compose-inline-key :name "IDEMPOTENCY-key"))))
+    (is equal differs (compose-key-facts :accepted '()))
+    ;; another header, and the name elsewhere
+    (is equal differs (compose-key-facts :accepted
+                                         (list (compose-inline-key :name "Idempotency-Keys"))))
+    (is equal differs (compose-key-facts :accepted (list (compose-inline-key :in "cookie"))))
+    (is eq :composed (compose-key-facts :none (list (compose-inline-key :in "cookie"))))))
+
+(define-test a-key-is-declared-by-the-shared-parameter-alone
+  (let ((refused (compose-mismatch :idempotency-key-not-shared "b" "post" "idempotency-key")))
+    ;; through a component of the fragment, and through two
+    (is eq :composed
+        (compose-key-facts :accepted '("{$ref: \"#/components/parameters/archives.K\"}")
+                           :components (format nil "{parameters: {archives.K: ~A}}" (compose-key))))
+    (is eq :composed
+        (compose-key-facts :accepted '("{$ref: \"#/components/parameters/archives.J\"}")
+                           :components (format nil "{parameters: {archives.J: {$ref: \"#/components/parameters/archives.K\"}, archives.K: ~A}}" (compose-key))))
+    ;; written out: the same text, another schema, required
+    (is equal refused (compose-key-facts :accepted (list (compose-inline-key))))
+    (is equal refused (compose-key-facts :accepted
+                                         (list (compose-inline-key
+                                                :schema "{type: string, maxLength: 10}"))))
+    (is equal refused (compose-key-facts :accepted
+                                         (list (compose-inline-key :schema "{type: integer}"))))
+    (is equal refused (compose-key-facts :accepted
+                                         (list (compose-inline-key :required "true"))))
+    ;; written out in a component of the fragment
+    (is equal refused
+        (compose-key-facts :accepted '("{$ref: \"#/components/parameters/archives.K\"}")
+                           :components (format nil "{parameters: {archives.K: ~A}}"
+                                               (compose-inline-key))))
+    ;; the operation's own takes the place of the path item's shared one
+    (is equal refused (compose-key-facts :accepted (list (compose-inline-key :name "idempotency-key"))
+                                         :item (compose-key)))
+    ;; a base without the shared parameter has none to refer to
+    (is equal refused (compose-key-facts :accepted (list (compose-inline-key)) :shared nil))
+    ;; a shared parameter that is required does not let a client send no key
+    (is equal refused
+        (compose-key-facts :accepted (list (compose-key))
+                           :shared (format nil "  parameters: {IdempotencyKey: ~A}"
+                                           (compose-inline-key :required "true"))))))
+
+(define-test an-operation-that-takes-a-key-documents-a-409
+  (is equal (compose-mismatch :idempotency-key-without-conflict "b" "post" "409")
+      (compose-key-facts :accepted (list (compose-key)) :conflict? nil))
+  ;; the rule is of an operation that takes a key, and the composer adds no 409
+  (is eq :composed (compose-key-facts :none '() :conflict? nil)))
+
+(define-test a-fault-about-a-key-names-the-operation-that-has-it
+  (flet ((outcome (first second)
+           "Of two POSTs, /b and /c, each a list (PARAMETERS CONFLICT?)."
+           (compose-outcome
+            (list (compose-one
+                   :paths (format nil "{/b: {post: ~A}, /c: {post: ~A}}"
+                                  (apply #'compose-key-op "archives.a" first)
+                                  (apply #'compose-key-op "archives.c" second))
+                   :operations '((:post "/b" "archives.a" :request (:idempotency-key :accepted))
+                                 (:post "/c" "archives.c" :request (:idempotency-key :accepted)))))
+            :base (compose-base :sections (list *compose-shared-key*)))))
+    (let ((good (list (list (compose-key)) t)))
+      (is eq :composed (outcome good good))
+      (dolist (row (list (list (list '() t) :idempotency-key-mismatch "idempotency-key")
+                         (list (list (list (compose-inline-key)) t)
+                               :idempotency-key-not-shared "idempotency-key")
+                         (list (list (list (compose-key)) nil)
+                               :idempotency-key-without-conflict "409")))
+        (destructuring-bind (bad reason detail) row
+          (is equal (compose-mismatch reason "b" "post" detail) (outcome bad good))
+          (is equal (compose-mismatch reason "c" "post" detail) (outcome good bad)))))))
+
 (define-test the-facts-are-looked-at-in-their-order
   (let ((query (compose-param "q" "query"))
         (stray (compose-param "x" "path" ", required: true, schema: {}")))
@@ -1427,6 +1547,11 @@ EXTRA more members of the operation and REQUEST the manifest's."
       (is eq :body-mismatch (reason :request '(:body :json :validator :required)))
       (is eq :validator-mismatch
           (reason :request '(:validator :required)
+                  :components "{schemas: {archives.S: {$ref: \"#/components/schemas/archives.Y\"}}}"))
+      (is eq :validator-mismatch
+          (reason :request '(:validator :required :idempotency-key :accepted)))
+      (is eq :idempotency-key-mismatch
+          (reason :request '(:idempotency-key :accepted)
                   :components "{schemas: {archives.S: {$ref: \"#/components/schemas/archives.Y\"}}}"))))
   ;; a rule looks at every capability before the next one does
   (is equal '(:query-mismatch "reader" "/paths/~1r/get" "q")

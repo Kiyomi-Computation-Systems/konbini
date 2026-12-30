@@ -32,5 +32,6 @@
     (is equal '("200" "401") (own "archives.getCaller"))
     (is equal '("200" "401") (own "archives.countItems"))
     (is equal '("201" "409") (own "archives.createItem"))
+    (is equal '("201" "401" "409") (own "archives.saveItem"))
     (is equal '("200" "304" "404") (own "archives.getItem"))
     (is equal '("200" "404" "409" "412") (own "archives.replaceItem"))))

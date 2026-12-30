@@ -13,9 +13,13 @@
 (define-test the-registry-names-the-service-and-is-fresh
   (false (eq (fake-akaibu-registry) (fake-akaibu-registry)))
   (is equal "fake-akaibu" (konbini.lib.sqlite:registry-service (fake-akaibu-registry)))
-  (is equal '("0001-items")
+  (is equal '("0001-items" "0002-idempotency-records")
       (mapcar #'konbini.lib.sqlite:migration-id
               (konbini.lib.sqlite:registry-migrations (fake-akaibu-registry)))))
+
+(define-test the-registry-consumes-the-fragment-of-the-idempotency-library
+  (is equal '() (konbini.lib.sqlite:migration-fragment-findings
+                 (fake-akaibu-registry) (konbini.lib.idempotency:idempotency-fragment))))
 
 (define-test construction-has-no-side-effect
   (with-temporary-directory (directory)

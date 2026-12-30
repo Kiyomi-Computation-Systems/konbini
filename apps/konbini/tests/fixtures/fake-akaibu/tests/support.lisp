@@ -134,7 +134,7 @@ read now, so that no compiled copy of it can be stale."
 (defun request! (client method path &key query headers body)
   "Run the operation of METHOD and PATH, below the mount, through the request
 stages. BODY is a string of JSON. Answers (values STATUS HEADERS VALUE) for a
-handled request, VALUE the parsed JSON of the body or NIL, and (values :refused
+handled or replayed request, VALUE the parsed JSON of the body or NIL, and (values :refused
 CODE ISSUES) for a refusal, after checking that the document gives the answer."
   (let* ((full (concatenate 'string *mount* path))
          (header-value (lambda (name) (cdr (assoc name headers :test #'string=))))
@@ -163,11 +163,15 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
               :content-type (and body (or (funcall header-value "content-type")
                                           "application/json"))
               :accept (funcall header-value "accept")
-              :if-match (funcall header-value "if-match"))
+              :if-match (funcall header-value "if-match")
+              :idempotency-key (funcall header-value "idempotency-key"))
              answer
              :route route
              :request (list :method method :path full :path-parameters parameters
-                            :query query :headers headers)
+                            :query query
+                            ;; withheld, as the application does
+                            :headers (remove "idempotency-key" headers
+                                             :key #'car :test #'string=))
              :operation-stages stages :max-body-bytes 100000
              :read-chunk (lambda () (prog1 chunk (setf chunk nil))))
           (let ((id (konbini.lib.http:operation-id
@@ -184,7 +188,7 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
   "The status of the problem CODE in the application's catalog."
   (cdr (assoc code '(("conflict" . 409) ("not_found" . 404) ("not_acceptable" . 406)
                      ("precondition_failed" . 412) ("precondition_required" . 428)
-                     ("validation_error" . 422) ("invalid_cursor" . 422)
+                     ("idempotency_key_reused" . 409) ("validation_error" . 422) ("invalid_cursor" . 422)
                      ("unauthorized" . 401) ("malformed_request" . 400))
               :test #'string=)))
 

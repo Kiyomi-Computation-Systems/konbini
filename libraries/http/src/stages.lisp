@@ -21,10 +21,11 @@
 ;;;;   3  :rate-limit       the application's rate limit
 ;;;;   4  :validator        428, from the headers alone
 ;;;;   5  :body             the body read under the limit, parsed, the declared
-;;;;                        query names and the patch object checked, and the
-;;;;                        service's validation; the service's budget, when
-;;;;                        the operation declares one, right after the parse or
-;;;;                        after the validation
+;;;;                        query names and the patch object checked, the
+;;;;                        service's validation, and the form of the idempotency
+;;;;                        key; the service's budget, when the operation
+;;;;                        declares one, right after the parse or after the
+;;;;                        validation
 ;;;;   6  :idempotency      the service's idempotency gate
 ;;;;      then the service's handler
 ;;;;
@@ -52,7 +53,7 @@ prints the stage and nothing of the answer."))
 ;;; The head of a request
 
 (defstruct (request-head (:constructor %make-request-head
-                             (%content-length %content-type %accept %if-match))
+                             (%content-length %content-type %accept %if-match %idempotency-key))
                          (:copier nil)
                          (:predicate request-head?)
                          (:conc-name %head-))
@@ -61,28 +62,33 @@ MAKE-REQUEST-HEAD."
   (%content-length nil :read-only t)
   (%content-type nil :read-only t)
   (%accept nil :read-only t)
-  (%if-match nil :read-only t))
+  (%if-match nil :read-only t)
+  (%idempotency-key nil :read-only t))
 
 (defmethod print-object ((head request-head) stream)
   "Print the type only: every slot is text of a request."
   (print-unreadable-object (head stream)
     (write-string "REQUEST-HEAD" stream)))
 
-(defun make-request-head (&key content-length content-type accept if-match)
+(defun make-request-head (&key content-length content-type accept if-match idempotency-key)
   "A REQUEST-HEAD. CONTENT-LENGTH is the declared length of the body, a
 non-negative integer, or NIL when the request declares none; the caller has
-already refused a length that is not a number. CONTENT-TYPE, ACCEPT and
-IF-MATCH are the values of those headers, strings, or NIL for a header that
-is absent. The strings are copied. Signals a TYPE-ERROR for anything else; the
+already refused a length that is not a number. CONTENT-TYPE, ACCEPT, IF-MATCH and
+IDEMPOTENCY-KEY are the values of those headers, strings, or NIL for a header that
+is absent; an empty string is a header that is there. A header sent in several lines
+is one value, the lines joined by a comma. The strings are copied. Signals a
+TYPE-ERROR for anything else; the
 report of a TYPE-ERROR prints the offending argument: never show or log it."
   (check-type content-length (or null (integer 0)))
   (check-type content-type (or null string))
   (check-type accept (or null string))
   (check-type if-match (or null string))
+  (check-type idempotency-key (or null string))
   (%make-request-head content-length
                       (and content-type (copy-seq content-type))
                       (and accept (copy-seq accept))
-                      (and if-match (copy-seq if-match))))
+                      (and if-match (copy-seq if-match))
+                      (and idempotency-key (copy-seq idempotency-key))))
 
 (defun head-content-length (head)
   "The declared length of the body of HEAD, a REQUEST-HEAD, or NIL."
@@ -105,6 +111,13 @@ report of a TYPE-ERROR prints the offending argument: never show or log it."
   "The If-Match of HEAD, a REQUEST-HEAD: a fresh string, or NIL."
   (check-type head request-head)
   (let ((value (%head-%if-match head)))
+    (and value (copy-seq value))))
+
+(defun head-idempotency-key (head)
+  "The Idempotency-Key of HEAD, a REQUEST-HEAD: a fresh string, whatever its form,
+or NIL. Never show or log it."
+  (check-type head request-head)
+  (let ((value (%head-%idempotency-key head)))
     (and value (copy-seq value))))
 
 ;;; A refusal
@@ -322,24 +335,28 @@ MAKE-APPLICATION-STAGES.
                     operation that declares no body. Its VALUE is the
                     operation's input. With NIL the input is the parsed
                     body.
-  IDEMPOTENCY-GATE  stage 6. Called with the request context, the request,
-                    the input and the octets of the body as the client sent
-                    them, a (simple-array (unsigned-byte 8) (*)) that is empty
-                    for an operation that declares no body. They are for the
-                    digest of the request and go to no other function; do not
-                    change them, and do not pass them on. It may also answer
+  IDEMPOTENCY-GATE  stage 6, for an operation whose manifest declares
+                    :IDEMPOTENCY-KEY :ACCEPTED, and for no other. Called for a
+                    request that carries a key, and for no other, with
+                    (CONTEXT REQUEST INPUT OCTETS KEY). OCTETS is the body as
+                    the client sent it, a (simple-array (unsigned-byte 8) (*))
+                    that is empty for an operation that declares no body. It is
+                    for the digest of the request and goes to no other function;
+                    do not change it, and do not pass it on. KEY is the key, a
+                    fresh string and an IDEMPOTENCY-KEY?: the one place a
+                    service is given it, since the application withholds the
+                    header from REQUEST. Never log it. The gate may also answer
                     (values :replay RESPONSE), for a stored response. Its VALUE
-                    is any value, NIL included, which the library looks at
-                    nowhere and hands to the handler: what the operation's
-                    second look for the record, inside its transaction, needs
-                    of the request.
+                    is any value but NIL, which the library hands to the
+                    handler: what the operation's second look for the record,
+                    inside its transaction, needs of the request.
   HANDLER           the service operation. Called with the request context,
                     the request and the input. It answers anything: its
                     first value is the result. It is called last and at
                     most once. With a budget it is given one argument more,
-                    the ticket (below); when IDEMPOTENCY-GATE was called, which
-                    is for every request of an operation that declares a key
-                    and has a gate, what the gate passed; and with
+                    the ticket (below); for an operation that takes a key, what
+                    the gate passed, or NIL for a request with no key, which is
+                    done with no record (ADR 0003); and with
                     PRIVATE-VALUE? true the private value, always the last:
                     (CONTEXT REQUEST INPUT [TICKET] [GATE-VALUE] [PRIVATE]).
   PRIVATE-VALUE?    true when HANDLER takes what the authenticator passed
@@ -385,7 +402,8 @@ The REQUEST is the one object that RUN-REQUEST-STAGES was given as its
 :REQUEST, the application's own value for this request, passed on as it is.
 An operation's functions get everything of the request from it: the If-Match
 value that the operation compares in its transaction, the query, the path
-parameters, the idempotency key. Only the octets of the body are not in it.
+parameters. Only the octets of the body and the idempotency key are not in it: the
+gate is given both.
 
 For an operation that declares no authentication the request context given
 to VALIDATE, IDEMPOTENCY-GATE and HANDLER is NIL, and FENCE-ENTRY is not
@@ -408,14 +426,33 @@ the authenticator (:PRIVATE-VALUE? of MAKE-OPERATION-STAGES)."
   (check-type stages operation-stages)
   (operation-stages-%private-value? stages))
 
-(defun operation-stages-fit? (operation stages)
-  "T when STAGES, an OPERATION-STAGES, has the functions of a budget exactly when
-OPERATION declares one, else NIL: RUN-REQUEST-STAGES takes no others. Signals a
-TYPE-ERROR for any other argument."
+(defun operation-stages-fault (operation stages)
+  "How STAGES, an OPERATION-STAGES, differs from what OPERATION declares, or NIL when
+it does not. The first that holds of:
+
+  :BUDGET-MISMATCH   it has the functions of a budget and OPERATION declares none,
+                     or the other way round
+  :KEY-WITHOUT-GATE  OPERATION declares :IDEMPOTENCY-KEY :ACCEPTED and it has no
+                     IDEMPOTENCY-GATE: a key would be taken and not honoured
+  :GATE-WITHOUT-KEY  it has an IDEMPOTENCY-GATE and OPERATION declares no key: the
+                     gate would never be called
+
+Signals a TYPE-ERROR for any other argument."
   (check-type operation operation)
   (check-type stages operation-stages)
-  (eq (eq :none (operation-budget operation))
-      (null (operation-stages-%budget-admission stages))))
+  (let ((key? (eq :accepted (operation-idempotency-key operation)))
+        (gate? (and (operation-stages-%idempotency-gate stages) t)))
+    (cond ((not (eq (eq :none (operation-budget operation))
+                    (null (operation-stages-%budget-admission stages))))
+           :budget-mismatch)
+          ((and key? (not gate?)) :key-without-gate)
+          ((and gate? (not key?)) :gate-without-key)
+          (t nil))))
+
+(defun operation-stages-fit? (operation stages)
+  "T when OPERATION-STAGES-FAULT finds nothing, else NIL: RUN-REQUEST-STAGES takes no
+stages that do not fit. Signals as OPERATION-STAGES-FAULT does."
+  (null (operation-stages-fault operation stages)))
 
 ;;; The body
 
@@ -633,6 +670,39 @@ object (ADR 0003, \"Merge Patch\": the patch is an object)."
       (list (make-validation-issue :body "not_an_object" "The patch must be a JSON object."))
       '()))
 
+;;; The form of the idempotency key, in stage 5
+
+(defun %key-issues (key)
+  "The validation issues of KEY, the Idempotency-Key of a request whose operation
+takes one, or NIL for none: one issue when it is there and is no IDEMPOTENCY-KEY?.
+The issue says what a key is and nothing of KEY."
+  (if (or (null key) (idempotency-key? key))
+      '()
+      (list (make-validation-issue
+             :header "invalid_idempotency_key"
+             "An idempotency key is 1 to 128 visible ASCII characters, with no space."
+             :parameter "Idempotency-Key"))))
+
+(defun %with-more-issues (refusal issues)
+  "A fresh REFUSAL like REFUSAL, with ISSUES after its own."
+  (%make-refusal (refusal-%code refusal) (append (refusal-%issues refusal) issues)
+                 (refusal-%retry-after refusal) (refusal-%allow refusal)
+                 (refusal-%members refusal) (refusal-%stage refusal)))
+
+(defun %validate-with-key (validate key-issues context request parsed)
+  "What VALIDATE, a service's function of stage 5, answers for a request whose key has
+KEY-ISSUES: a validation_error gets them after its own issues, and a pass becomes a
+validation_error of them alone. A refusal of another code is answered as it is, and so
+is an answer outside the protocol, which the caller judges."
+  (multiple-value-bind (kind value) (funcall validate context request parsed)
+    (cond ((endp key-issues) (values kind value))
+          ((eq kind :pass)
+           (values :refuse (make-refusal "validation_error" :issues key-issues)))
+          ((and (eq kind :refuse) (refusal? value)
+                (string= "validation_error" (refusal-%code value)))
+           (values :refuse (%with-more-issues value key-issues)))
+          (t (values kind value)))))
+
 ;;; The rules of :TOKEN-REFUSED-WHEN, in stage 1
 
 (defun %path-parameter (request name)
@@ -815,11 +885,20 @@ The stages, each skipped when the operation does not have it:
                    most, and, for a :MERGE-PATCH body
                    that is no object, an issue of the body. Then VALIDATE,
                    with a body of NIL for an operation that declares none.
+                   For an operation that takes an idempotency key, a request
+                   whose Idempotency-Key is no key (it is empty, over 128
+                   characters, or has one outside 0x21 to 0x7E) is refused with
+                   validation_error: one issue of that header, after the issues
+                   above or VALIDATE's, in the same refusal. The issue does not
+                   show the value. An operation that takes no key ignores the
+                   header, whatever it holds.
                    Then BUDGET-ADMISSION, for a budget :AFTER-VALIDATION.
-  :idempotency     IDEMPOTENCY-GATE, when the operation declares an
-                   idempotency key and has one. It is given the octets of
-                   the body, whichever stage read them; for any other operation
-                   they are dropped once they are parsed.
+  :idempotency     IDEMPOTENCY-GATE, when the operation takes an idempotency
+                   key and the request carries one. It is given the octets of
+                   the body, whichever stage read them; for any other request
+                   they are dropped once they are parsed. A request without a
+                   key goes on to the handler, which is given NIL in the place
+                   of what the gate passes.
 
 A refusal a stage function made is returned as a fresh REFUSAL with its
 stage set to the stage that returned it now, whatever stage it carried; the
@@ -830,7 +909,8 @@ stage function is called (the report of a TYPE-ERROR prints the offending
 argument: never show or log it); and STAGE-PROTOCOL-VIOLATED, naming the stage, when
 a stage function answers neither (values :pass VALUE) nor
 \(values :refuse REFUSAL) (nor, for the gate, (values :replay RESPONSE)),
-when AUTHENTICATE passes a context of NIL, or when BUDGET-ADMISSION refuses with
+when AUTHENTICATE passes a context of NIL, when IDEMPOTENCY-GATE passes NIL, or
+when BUDGET-ADMISSION refuses with
 another refusal than MAKE-OPERATION-STAGES names. A condition a stage function
 or the handler signals is not handled here."
   (check-type application-stages application-stages)
@@ -882,8 +962,9 @@ or the handler signals is not handled here."
                (body (operation-body operation))
                (body? (not (eq :none body)))
                (authenticated? (eq :required (operation-authentication operation)))
-               (gate (and (eq :accepted (operation-idempotency-key operation))
-                          (operation-stages-%idempotency-gate operation-stages)))
+               (keyed? (eq :accepted (operation-idempotency-key operation)))
+               ;; NIL when there is none, and for an operation that takes none
+               (key (and keyed? (%head-%idempotency-key head)))
                ;; the body as it was sent, kept for the gate alone
                (sent (%no-octets)))
           ;; framing: from the head alone
@@ -902,7 +983,7 @@ or the handler signals is not handled here."
                      (read-body-within read-chunk max-body-bytes)
                    (when (eq status :too-large)
                      (refuse stage "payload_too_large"))
-                   (when gate
+                   (when key
                      (setf sent octets))
                    (multiple-value-bind (value parsed?)
                        (handler-case (values (parse-json octets) t)
@@ -924,13 +1005,23 @@ or the handler signals is not handled here."
                (validated (context parsed)
                  ;; the input of the operation
                  (let ((issues (append (%query-issues request operation)
-                                       (%patch-issues body parsed))))
+                                       (%patch-issues body parsed)))
+                       (key-issues (%key-issues key)))
                    (when issues
-                     (refuse :body "validation_error" :issues issues))
-                   (if (operation-stages-%validate operation-stages)
-                       (run-stage :body (operation-stages-%validate operation-stages)
-                                  context request parsed)
-                       parsed)))
+                     (refuse :body "validation_error" :issues (append issues key-issues)))
+                   (run-stage :body #'%validate-with-key
+                              (or (operation-stages-%validate operation-stages)
+                                  (lambda (context request parsed)
+                                    (declare (ignore context request))
+                                    (values :pass parsed)))
+                              key-issues context request parsed)))
+               (gate-value (context input)
+                 ;; what the gate passes, or NIL for a request with no key
+                 (and key
+                      (or (run-stage :idempotency
+                                     (operation-stages-%idempotency-gate operation-stages)
+                                     context request input sent (copy-seq key))
+                          (error 'stage-protocol-violated :stage :idempotency))))
                (admission (context parsed)
                  (multiple-value-bind (kind value)
                      (funcall (operation-stages-%budget-admission operation-stages)
@@ -948,9 +1039,7 @@ or the handler signals is not handled here."
                      (unless handed?
                        (funcall (operation-stages-%budget-release operation-stages) ticket)))))
                (finish (context private input hand-over! &rest ticket)
-                 (let ((passed (and gate
-                                    (list (run-stage :idempotency gate
-                                                     context request input sent)))))
+                 (let ((passed (and keyed? (list (gate-value context input)))))
                    (funcall hand-over!)
                    (values :handled
                            (apply (operation-stages-%handler operation-stages)
