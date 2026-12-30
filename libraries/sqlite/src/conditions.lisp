@@ -31,7 +31,7 @@ open)."))
 (define-condition database-setting-rejected (database-error)
   ((setting :initarg :setting :reader database-setting-rejected-setting
             :documentation "One of :JOURNAL-MODE, :FOREIGN-KEYS, :BUSY-TIMEOUT,
-:SYNCHRONOUS."))
+:SYNCHRONOUS, :CHECKPOINT-ON-CLOSE."))
   (:report (lambda (condition stream)
              (format stream "The database ~A did not take the setting ~(~A~)."
                      (database-error-path condition)

@@ -217,7 +217,19 @@ The file:
   verification of a read-only path fails). It is decided up front with
   access(2), before SQLite opens anything, so it does not depend on a -wal
   or -shm file left beside the database;
-- a file SQLite will not read as a database is :NOT-A-DATABASE.
+- a file SQLite will not read as a database is :NOT-A-DATABASE;
+- a file that holds no octet is DATABASE-SETTING-REJECTED :JOURNAL-MODE for
+  every role but :MIGRATION, and is decided before SQLite opens it: SQLite
+  takes a -wal beside an empty file for a stale one and deletes it at its
+  first read.
+
+An open that is refused leaves the main file and a -wal beside it as they
+were (FL-APP-19): the log can hold the only copy of the last commits. An empty
+file opened with :MIGRATION is not refused: it becomes a new database, and a
+-wal beside it is lost. The one refusal that can lose a log is of a file that
+another process empties between the check here and SQLite's first read. And an
+empty file that another process holds while it creates the database is refused
+at once, where SQLite would wait for up to the busy timeout.
 
 The settings, applied outside a transaction and then read back:
 - journal_mode: role :MIGRATION sets WAL only on a database it created or
@@ -228,12 +240,14 @@ The settings, applied outside a transaction and then read back:
   :JOURNAL-MODE, and the file's header is unchanged;
 - foreign_keys ON; busy_timeout +BUSY-TIMEOUT-MS+; synchronous FULL. A
   value read back that differs is DATABASE-SETTING-REJECTED for it;
+- whether the close checkpoints, as below. SQLite's refusal to set it is
+  DATABASE-SETTING-REJECTED :CHECKPOINT-ON-CLOSE;
 - the limit of attached databases is set to 0, so ATTACH always fails
   (ADR 0005: a transaction touches one service database only).
 - roles :VERIFIER and :BACKUP never checkpoint when they close: the last
   connection to close a WAL database would otherwise move the WAL into the
   main file. A check that must not change a database, a service's preflight
-  included, opens with :VERIFIER.
+  included, opens with :VERIFIER. No role checkpoints when its open fails.
 
 Every connection carries SQLite's authorizer from the moment its handle
 exists (see EXECUTE!); the settings above run as the library's own statements.
@@ -272,7 +286,30 @@ process left."
            (error 'database-unavailable :path path :reason :absent))
           ((or (not (zerop (%access directory 2)))
                (and exists? (not (zerop (%access path 2)))))
-           (error 'database-unavailable :path path :reason :read-only)))))
+           (error 'database-unavailable :path path :reason :read-only))
+          ;; What SQLite answers for it, without the read that would delete
+          ;; the log beside it (FL-APP-19)
+          ((and exists? (not (eq role :migration)) (%empty-file? path))
+           (error 'database-setting-rejected :path path :setting :journal-mode)))))
+
+(defconstant +s-ifmt+ #o170000 "The file type bits of st_mode on Linux.")
+(defconstant +s-ifreg+ #o100000 "A regular file.")
+
+(defun %regular-file-at? (path)
+  "True when PATH, links followed, is a regular file."
+  (multiple-value-bind (ok device inode mode) (sb-unix:unix-stat path)
+    (declare (ignore device inode))
+    (and ok (= +s-ifreg+ (logand +s-ifmt+ mode)))))
+
+(defun %file-size (path)
+  "The size of the file PATH in octets, or NIL when it is absent."
+  (multiple-value-bind (ok device inode mode links uid gid rdev size) (sb-unix:unix-stat path)
+    (declare (ignore device inode mode links uid gid rdev))
+    (and ok size)))
+
+(defun %empty-file? (path)
+  "True when PATH, links followed, is a regular file that holds no octet."
+  (and (%regular-file-at? path) (eql 0 (%file-size path))))
 
 ;;; The checkpoint on close.
 
@@ -284,27 +321,42 @@ process left."
 (defconstant +dbconfig-no-ckpt-on-close+ 1006
   "SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE.")
 
-(defun %forbid-checkpoint-on-close! (connection)
-  "Tell SQLite not to checkpoint when CONNECTION closes. Without it, the
-last connection to close a WAL database moves the WAL into the main file,
-and a verification or a backup source would change the main file's octets
-(ADR 0005: verification never checkpoints)."
+(defun %configure-no-checkpoint-on-close! (connection on?)
+  "Set SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE of CONNECTION to ON?. Return SQLite's
+result code and the value, 0 or 1, that SQLite says is in force."
   (with-sqlite-floats
     (cffi:with-foreign-object (result :int)
-      (%sqlite3-db-config-int (%db-pointer connection) +dbconfig-no-ckpt-on-close+
-                              :int 1 :pointer result)))
+      (setf (cffi:mem-ref result :int) -1)
+      (let ((code (%sqlite3-db-config-int (%db-pointer connection)
+                                          +dbconfig-no-ckpt-on-close+
+                                          :int (if on? 1 0) :pointer result)))
+        (values code (cffi:mem-ref result :int))))))
+
+(defun %forbid-checkpoint-on-close! (connection &optional (forbidden? t))
+  "Tell SQLite not to checkpoint when CONNECTION closes, or, when FORBIDDEN? is
+false, to do so again. Without it, the last connection to close a WAL database
+moves the WAL into the main file and deletes it, and a verification or a backup
+source would change the main file's octets (ADR 0005: verification never
+checkpoints). SQLite does the same to a main file it has just refused as no
+database (FL-APP-19). DATABASE-SETTING-REJECTED :CHECKPOINT-ON-CLOSE when
+SQLite does not take the setting."
+  (multiple-value-bind (code value) (%configure-no-checkpoint-on-close! connection forbidden?)
+    (%require-setting! connection :checkpoint-on-close
+                       (list code value) (list +sqlite-ok+ (if forbidden? 1 0))))
   (values))
 
 (defun %finish-open! (connection)
-  "Apply and verify the settings of CONNECTION, and for the roles that only
-read a database another process may own, :VERIFIER and :BACKUP, forbid the
-checkpoint on close; close its handle and continue the condition on failure.
-Return CONNECTION."
+  "Apply and verify the settings of CONNECTION; close its handle and continue
+the condition on failure. The checkpoint on close is forbidden before the first
+read, so that a file refused here keeps the log beside it, and allowed again
+once the settings hold, but for the roles that only read a database another
+process may own, :VERIFIER and :BACKUP. Return CONNECTION."
   (let ((finished? nil))
     (unwind-protect
-         (progn (%apply-settings! connection)
-                (when (member (connection-role connection) '(:verifier :backup))
-                  (%forbid-checkpoint-on-close! connection))
+         (progn (%forbid-checkpoint-on-close! connection)
+                (%apply-settings! connection)
+                (unless (member (connection-role connection) '(:verifier :backup))
+                  (%forbid-checkpoint-on-close! connection nil))
                 (setf finished? t)
                 connection)
       (unless finished?

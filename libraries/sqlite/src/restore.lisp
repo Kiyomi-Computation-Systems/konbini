@@ -6,12 +6,6 @@
 
 ;;; The digest of a file
 
-(defun %regular-file-at? (path)
-  "True when PATH, links followed, is a regular file."
-  (multiple-value-bind (ok device inode mode) (sb-unix:unix-stat path)
-    (declare (ignore device inode))
-    (and ok (= #o100000 (logand +s-ifmt+ mode)))))
-
 (defun file-sha-256 (path)
   "The SHA-256 of the octets of the file at PATH, an absolute native
 namestring (anything else is a TYPE-ERROR), as 64 lowercase hexadecimal

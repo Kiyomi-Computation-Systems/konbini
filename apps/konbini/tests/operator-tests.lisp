@@ -1013,3 +1013,153 @@ When it reports that it runs, ask it to stop. Its exit status and its lines."
         'type-error)
     (fail (run-operator-command! '(:verify-db :service "spine-store") (op-profile) nil)
         'type-error)))
+
+;;; A log beside the database outlives a command that is refused or only reads
+;;; (FL-APP-19)
+
+(defun op-write-octets! (path octets)
+  (alexandria:write-byte-vector-into-file
+   (coerce octets '(simple-array (unsigned-byte 8) (*))) path :if-exists :supersede))
+
+(defun op-leave-log! (path sql)
+  "Run SQL, one insert, on the migrated database at PATH and leave its files as
+a killed writer does: the row is in the -wal alone, and nothing is open."
+  (let ((log-file (concatenate 'string path "-wal"))
+        (main nil)
+        (log-octets nil))
+    (let ((connection (konbini.lib.sqlite:open-connection! path :worker)))
+      (unwind-protect
+           (progn (konbini.lib.sqlite:execute! connection sql)
+                  (setf main (op-octets path)
+                        log-octets (op-octets log-file)))
+        (konbini.lib.sqlite:close-connection! connection)))
+    (op-write-octets! path main)
+    (op-write-octets! log-file log-octets)))
+
+(defun op-damage-main! (path damage)
+  "Damage the main file PATH: :HEADER overwrites its first 100 octets, :EMPTY
+leaves none."
+  (op-write-octets! path (ecase damage
+                           (:header (fill (copy-seq (op-octets path)) 88 :end 100))
+                           (:empty #()))))
+
+(defparameter *op-damages*
+  '((:header "database_unavailable" "\"not_a_database\"")
+    (:empty "database_setting_rejected" "\"journal_mode\""))
+  "Each damage of OP-DAMAGE-MAIN! and the reason and detail a command gives.")
+
+(defun op-files (path)
+  "The octets of the main file at PATH and of its log."
+  (list (op-octets path) (op-octets (concatenate 'string path "-wal"))))
+
+(defun op-check-files-kept (path function description)
+  "Call FUNCTION and check that the main file at PATH and its log, which holds
+something, keep every octet."
+  (let ((before (op-files path)))
+    (true (plusp (length (second before))) "~A: there is a log" description)
+    (funcall function)
+    (let ((after (op-files path)))
+      (true (equalp (first before) (first after)) "~A: the main file is unchanged" description)
+      (true (equalp (second before) (second after)) "~A: the log is unchanged" description))))
+
+(defun op-leave-log-again! (database damage)
+  "Make DATABASE a fresh migrated file with one note in its log, and damage it."
+  (dolist (suffix '("" "-wal" "-shm"))
+    (uiop:delete-file-if-exists (concatenate 'string database suffix)))
+  (konbini.lib.sqlite:migrate-database!
+   (konbini.lib.sqlite:acquire-database-lock! database)
+   (konbini.service.spine-store:spine-store-registry :through 2)
+   (constantly "2026-01-01T00:00:00Z") "test")
+  (op-leave-log! database "INSERT INTO notes (body) VALUES ('only in the log')")
+  (op-damage-main! database damage))
+
+(define-test operator-a-command-refused-a-damaged-database-leaves-its-log
+  (dolist (row *op-damages*)
+    (destructuring-bind (damage reason detail) row
+      (with-op-directory (directory)
+        (op-migrate! directory)
+        (let ((database (op-database directory))
+              (source (op-backup-path directory "source.db")))
+          (is = 0 (op-run (list :backup :service "spine-store" :destination source) directory))
+          (dolist (action (list '(:verify-db :service "spine-store")
+                                (list :backup :service "spine-store"
+                                              :destination (op-backup-path directory "b.db"))
+                                '(:migrate :service "spine-store" :backup nil)
+                                (list :restore :service "spine-store" :source source
+                                               :backup (op-backup-path directory "r.db")
+                                               :confirm? t)))
+            (op-leave-log-again! database damage)
+            (op-check-files-kept
+             database
+             (lambda ()
+               (multiple-value-bind (status lines) (op-run action directory)
+                 (is = 1 status "~A ~A" damage action)
+                 (true (op-failed? lines reason) "~A ~A: ~A" damage action lines)
+                 (true (op-field? (sv-line-with lines "command_failed") "detail" detail)
+                       "~A ~A: ~A" damage action lines)))
+             (list damage (first action))))
+          (is equal '("source.db" "source.db.manifest.json")
+              (op-file-names (concatenate 'string directory "backups/"))))))))
+
+(define-test operator-a-restore-refused-once-it-read-the-database-leaves-its-log
+  ;; Each refusal between the opening of the present database and the
+  ;; checkpoint before its replacement. The library's tests hold the checkpoint
+  ;; that is refused.
+  (flet ((refused (description reason detail &key (before "r.db") lock clock)
+           (with-op-directory (directory)
+             (op-migrate! directory)
+             (let ((database (op-database directory))
+                   (source (op-backup-path directory "source.db")))
+               (is = 0 (op-run (list :backup :service "spine-store" :destination source)
+                               directory))
+               (op-leave-log! database "INSERT INTO notes (body) VALUES ('only in the log')")
+               (op-check-files-kept
+                database
+                (lambda ()
+                  (multiple-value-bind (status lines)
+                      (op-run (list :restore :service "spine-store" :source source
+                                             :backup (op-backup-path directory before)
+                                             :confirm? t)
+                              directory
+                              :lock-function
+                              (lambda (path)
+                                (when lock (funcall lock source))
+                                (konbini.lib.sqlite:acquire-database-lock! path))
+                              :clock (lambda ()
+                                       (when clock
+                                         (funcall clock (op-backup-path directory before)))
+                                       *op-time*))
+                    (is = 1 status "~A" description)
+                    (true (op-failed? lines reason) "~A: ~A" description lines)
+                    (true (op-field? (sv-line-with lines "command_failed") "detail" detail)
+                          "~A: ~A" description lines)))
+                description)
+               (is equal '("only in the log") (op-notes database) "~A" description)))))
+    (refused "a copy that cannot be made" "backup_failed" "\"database_unavailable\""
+             :before "absent/r.db")
+    (refused "a manifest that cannot be written" "backup_failed" "\"manifest\""
+             :clock (lambda (backup)
+                      (alexandria:write-string-into-file "taken" (manifest-path backup)
+                                                         :if-exists :supersede)))
+    (refused "a source gone since it was checked" "restore_failed" "\"database_unavailable\""
+             :lock #'delete-file)
+    (refused "a source changed since it was checked" "restore_failed" "\"verification\""
+             :lock (lambda (source)
+                     (let ((connection (konbini.lib.sqlite:open-connection! source :worker)))
+                       (konbini.lib.sqlite:execute!
+                        connection "UPDATE schema_migrations SET checksum = 'abc'")
+                       (konbini.lib.sqlite:close-connection! connection))))))
+
+(define-test operator-commands-that-read-leave-the-log-of-a-sound-database
+  (with-op-directory (directory)
+    (op-migrate! directory)
+    (let ((database (op-database directory)))
+      (op-leave-log! database "INSERT INTO notes (body) VALUES ('only in the log')")
+      (dolist (action (list '(:verify-db :service "spine-store")
+                            (list :backup :service "spine-store"
+                                          :destination (op-backup-path directory "b.db"))))
+        (op-check-files-kept database
+                             (lambda () (is = 0 (op-run action directory) "~A" action))
+                             (first action)))
+      (is equal '("only in the log") (op-notes database))
+      (is equal '("only in the log") (op-notes (op-backup-path directory "b.db"))))))
