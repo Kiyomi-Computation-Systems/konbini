@@ -181,10 +181,10 @@ supervisor's reason. It returns no value."
     (report-worker-event! application name event worker-name critical?
                           konbini.lib.lifecycle:*worker-event-reason*)))
 
-(defun %service-logger (application name)
+(defun %service-logger (on-event name)
   "The log function of the service NAME: a function of one argument, a
-KONBINI.LIB.LOGGING event, that reports it through the application's event
-function with the field \"service\" NAME first. A field \"service\" of the
+KONBINI.LIB.LOGGING event, that reports it through ON-EVENT, an event function as
+MAKE-APPLICATION takes it, with the field \"service\" NAME first. A field \"service\" of the
 event's own is dropped, so that a service cannot name another. The sink stamps
 the line with its own time. An event with one of the application's own codes is an
 EVENT-CODE-RESERVED (MD-LIF-91). It returns no value."
@@ -193,7 +193,7 @@ EVENT-CODE-RESERVED (MD-LIF-91). It returns no value."
     (when (application-event-code? (konbini.lib.logging:event-code event))
       (error 'event-code-reserved :service name
                                   :code (konbini.lib.logging:event-code event)))
-    (apply #'%emit! application
+    (apply on-event
            (konbini.lib.logging:event-level event)
            (konbini.lib.logging:event-code event)
            "service" name
@@ -201,7 +201,28 @@ EVENT-CODE-RESERVED (MD-LIF-91). It returns no value."
                       (if (string= (car field) "service")
                           '()
                           (list (car field) (cdr field))))
-                    (konbini.lib.logging:event-fields event)))))
+                    (konbini.lib.logging:event-fields event)))
+    (values)))
+
+(defun %construct-service (spec configuration
+                           &key generation clock jitter report-worker-event wall-clock
+                             random-octets on-event)
+  "The value the constructor of SPEC returns, called as MAKE-SERVICE-SPEC says, with
+its slice of CONFIGURATION. The one call of a constructor: `serve` makes it for each
+enabled service, and an operator command of a service for its own. An ERROR of the
+constructor is not handled, and NIL, which is no service, is returned."
+  (let ((name (service-spec-name spec)))
+    (funcall (service-spec-constructor spec)
+             :name name
+             :configuration (konbini.lib.config:config-slice configuration name)
+             :process-generation generation
+             :clock clock
+             :worker-settings (%worker-settings configuration)
+             :jitter jitter
+             :report-worker-event report-worker-event
+             :wall-clock wall-clock
+             :random-octets random-octets
+             :log-event (%service-logger on-event name))))
 
 (defun %construct-services! (application tag)
   "Startup step 3, after APP-01: construct each enabled service in start
@@ -211,20 +232,15 @@ order and enter it in the registry."
       (%checkpoint! application tag)
       (let* ((name (service-spec-name spec))
              (service (handler-case
-                          (funcall (service-spec-constructor spec)
-                                   :name name
-                                   :configuration (konbini.lib.config:config-slice
-                                                   configuration name)
-                                   :process-generation (application-runtime-generation
-                                                        application)
-                                   :clock (application-runtime-clock application)
-                                   :worker-settings (%worker-settings configuration)
-                                   :jitter (application-runtime-jitter application)
-                                   :report-worker-event
-                                   (%worker-reporter application name)
-                                   :wall-clock (application-runtime-wall-clock application)
-                                   :random-octets (application-runtime-random-octets application)
-                                   :log-event (%service-logger application name))
+                          (%construct-service
+                           spec configuration
+                           :generation (application-runtime-generation application)
+                           :clock (application-runtime-clock application)
+                           :jitter (application-runtime-jitter application)
+                           :report-worker-event (%worker-reporter application name)
+                           :wall-clock (application-runtime-wall-clock application)
+                           :random-octets (application-runtime-random-octets application)
+                           :on-event (application-runtime-on-event application))
                         (error () (%fail! application tag name "construction_failed")))))
         ;; A constructor that returns NIL has failed, as one that signals.
         (unless service

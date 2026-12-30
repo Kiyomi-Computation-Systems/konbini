@@ -104,6 +104,14 @@ check "help: lists migrate" grep -q 'migrate' "$dir/e.out" "$dir/e.err"
 check "help: lists verify-db" grep -q 'verify-db' "$dir/e.out" "$dir/e.err"
 check "help: lists backup" grep -q 'backup' "$dir/e.out" "$dir/e.err"
 check "help: lists restore" grep -q 'restore' "$dir/e.out" "$dir/e.err"
+# The commands of services (ADR 0014) are the profile's, and spine has none.
+check "help: lists no command of a service" [ "$(sed -n 's/^  \([a-z][a-z-]*\).*/\1/p' "$dir/e.out" | tr '\n' ' ')" = \
+  "serve migrate verify-db backup restore effective-config " ]
+run_usage f add-account --login-name ada --password-ref env:HOME
+check "a command of a service the build has not: exit 2" [ "$status" = 2 ]
+check "a command of a service the build has not: stdout empty" no test -s "$dir/f.out"
+check "a command of a service the build has not: unknown" \
+  grep -qx 'konbini: unknown command: add-account' "$dir/f.err"
 
 ### B and C. migrate on a fresh database, twice; verify-db.
 fresh_case

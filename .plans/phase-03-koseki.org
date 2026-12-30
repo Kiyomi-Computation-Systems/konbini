@@ -1364,6 +1364,28 @@ None changes a record's text here.
   A whole check beside another run of the suite on one machine failed in
   =check-worker-storage=.
 
+** From WP11
+
+- *WP22:* =create-admin= is one =make-operator-command= in Koseki's
+  specification, with =:writes? t= and the options =:login-name= and
+  =:password-ref=, the second =:secret? t=. The application checks the
+  whole configuration, constructs Koseki without starting it, takes the
+  lock, requires a migrated database and resolves the reference. The
+  function gets the service, a connection and the options, the password as
+  a secret handle. It answers =:done= or =:refused= with a reason word in
+  underscores, and logs the subject identifier as an event.
+- The function makes its own transaction: none surrounds it. A write that
+  commits and then cannot be reported is reported as a failure.
+- *For the owner at WP22:* a secret whose text begins or ends with
+  whitespace is refused, as ADR 0009 has it for configuration. A password
+  with a leading or trailing space could then be set through the API and
+  not through =create-admin=.
+- *Later commands* that write subject data (the imports,
+  =purge-unknown-subjects=) lock every participant's database (ADR 0005).
+  The slot has one lock, one connection and no positional argument.
+- An earlier note that an operator command constructs no service is
+  replaced: the command's own service is constructed and not started.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1377,3 +1399,4 @@ None changes a record's text here.
 | 2026-12-29 | One builder, a read-only review, the foreman | WP8 as built | The review confirmed the comparison, the refusal of unknown members and the =204= by some sixty kinds of header, body and response, and 17 of its 18 planted defects failed a test. Blocking, both on problem codes: a fragment could show another capability's code and its real answer was then a =500=; and one code could not be answered under two capabilities, which ADR 0014 needs. The owner decided that a code belongs to its service, and that a Problem may carry declared extension members (MD-LIF-101). Also corrected: a =304= with a body left unframed; one long member name defeated the limit of sixteen issues; a status mismatch, an unused code and a misspelt prefix passed composition. | What later packages must do is under "From WP8". ADR 0003, "Error catalog ownership", said "a capability may define" a code: amended with the owner's approval on 2026-12-29 |
 | 2026-12-29 | One builder, a read-only review, the foreman | WP9 as built | The review found no credential and no private value where it must not be, no =Origin= wrongly accepted and nothing that fails open, by runs on a listener and on the built executable. Of its 21 planted defects nine passed every test, seven of them on main claims (three on =Origin=, the client's address, two on the private value, the exact name of the boundary exception). Corrected with tests, each seen failing under its defect. Also changed: an authenticating service must be a required one; an operation of another service that asks for the private value refuses the start; an answer outside the protocol is a =500= against the authenticating service. | What later packages must do is under "From WP9". The built =full= executable now shows the =200=, =204=, =401= and =403= that WP6 and WP7 could not |
 | 2026-12-29 | One builder, a read-only review, the foreman | WP10 as built | The first whole check failed in =check-worker-storage=: a test older than the phase held port 5000 while the review ran the suite beside it, and the probe set no port; both corrected. The review reached no administrative operation without =admin=, crossed no segment, and found no disabled group served or shown and no route with the wrong owner. Of its 17 planted defects eight passed every test, three on main claims (=HEAD= without the permission; the rule judged for =GET= alone; a code declared in a group's fragment). Corrected with tests, each seen failing under its defect. | The amendments of ADR 0003, 0008 and 0009 and the foreman's choices are in MD-LIF-105; the owner was away and reviews them. What later packages must do is under "From WP10" |
+| 2026-12-30 | One builder, a read-only review, the foreman | WP11 as built | The review found no secret and no option's value in any output of the commands, the lock taken before any file is opened, and no socket made; the help of =spine= is what it was. Of its 23 planted defects two passed every test. Blocking: no test showed that a command opens its own database alone; and a command declared as reading could write without the lock. Corrected: the reading command's function runs in a read transaction; a refusal's reason may not be one of the application's. | The foreman's choices are in MD-LIF-106; the owner was away and reviews them. What later packages must do is under "From WP11" |

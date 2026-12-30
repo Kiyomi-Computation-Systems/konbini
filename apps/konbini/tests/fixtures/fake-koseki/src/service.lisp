@@ -29,6 +29,8 @@ NAME: none."
    (pool-size :initarg :pool-size :reader %pool-size)
    (checkout-timeout-ms :initarg :checkout-timeout-ms :reader %checkout-timeout-ms)
    (readiness-timeout-ms :initarg :readiness-timeout-ms :reader %readiness-timeout-ms)
+   (wall-clock :initarg :wall-clock :reader %wall-clock)
+   (log-event :initarg :log-event :reader %log-event)
    (pool :initform nil :accessor %pool)
    (probe :initform nil :accessor %probe)
    (attempts :initform (make-hash-table :test 'equal) :reader %attempts)
@@ -45,14 +47,19 @@ while it is started and NIL otherwise. ATTEMPTS is the budget of budget.lisp."))
       (error 'type-error :datum slice :expected-type `(cons (cons (eql ,key) t) list)))
     (cdr entry)))
 
-(defun make-fake-koseki (&key name configuration process-generation &allow-other-keys)
+(defun make-fake-koseki (&key name configuration process-generation (wall-clock (constantly 0))
+                           (log-event (constantly nil)) &allow-other-keys)
   "A service named NAME from CONFIGURATION, the slice of its keys as
-CONFIG-SLICE returns it. It has no side effect: no file, connection or thread."
+CONFIG-SLICE returns it, WALL-CLOCK and LOG-EVENT, which only its operator command
+uses. It has no side effect: no file, connection or thread."
   (check-type name string)
   (check-type configuration list)
   (check-type process-generation string)
+  (check-type wall-clock function)
+  (check-type log-event function)
   (flet ((value (suffix) (%slice-value configuration name suffix)))
     (make-instance 'fake-koseki
+                   :wall-clock wall-clock :log-event log-event
                    :path (value ".database.path")
                    :pool-size (value ".database.pool-size")
                    :checkout-timeout-ms (value ".database.checkout-timeout-ms")

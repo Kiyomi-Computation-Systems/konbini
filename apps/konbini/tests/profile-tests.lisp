@@ -197,6 +197,69 @@ signals, or :VALID."
       (fault-of (spec :a) (spec :b :required? t :depends-on '(:a))))
   (is eq :valid (fault-of (spec :a :required? t) (spec :b :required? t :depends-on '(:a)))))
 
+;;; Operator commands (ADR 0014, "First administrator"; MD-LIF-104)
+
+(defun command (id &rest arguments)
+  "An operator command of ID that does nothing."
+  (apply #'make-operator-command :id id :description "nothing"
+                                 :function (constantly :done) arguments))
+
+(defun commanded (id &rest commands)
+  "A service spec of ID with a database and COMMANDS."
+  (spec id :database? t :migration-registry (constantly nil) :commands commands))
+
+(define-test profile-fault-two-commands-of-one-name
+  ;; a command line names no service, so one name is one command
+  (is equal '(:duplicate-command :b)
+      (fault-of (commanded :a (command :x) (command :y)) (commanded :b (command :y))))
+  (is equal '(:duplicate-command :a) (fault-of (commanded :a (command :x) (command :x))))
+  (is eq :valid (fault-of (commanded :a (command :x)) (commanded :b (command :y)))))
+
+(define-test profile-fault-a-command-with-a-name-of-the-applications
+  (dolist (id '(:serve :migrate :verify-db :backup :restore :effective-config :help :version))
+    (is equal '(:reserved-command :b)
+        (fault-of (commanded :a (command :x)) (commanded :b (command :y) (command id)))
+        "~S" id)))
+
+(define-test make-service-spec-refuses-commands-without-a-database
+  (flet ((made (&rest arguments)
+           (handler-case (progn (apply #'spec :a arguments) :made)
+             (service-spec-invalid (condition)
+               (list (service-spec-invalid-reason condition)
+                     (service-spec-invalid-service condition))))))
+    (let ((commands (list (command :x))))
+      (is equal '(:commands-without-database :a) (made :commands commands))
+      (is equal '(:commands-without-database :a) (made :commands commands :database? t))
+      (is equal '(:commands-without-database :a)
+          (made :commands commands :migration-registry (constantly nil)))
+      (is eq :made (made :commands commands :database? t :migration-registry (constantly nil)))
+      (is eq :made (made :commands '()))
+      (fail (made :commands '(:x)) type-error))))
+
+(define-test make-operator-command-checks-its-types-and-holds-its-fields
+  (let* ((option (make-command-option :id :login-name :placeholder "NAME" :required? 1))
+         (secret (make-command-option :id :password-ref :secret? 1))
+         (made (command :create-admin :options (list option secret) :writes? 1)))
+    (is equal "create-admin" (operator-command-name made))
+    (is eq t (operator-command-writes? made))
+    (is eq nil (operator-command-writes? (command :x)))
+    (is equal (list option secret) (operator-command-options made))
+    (is equal '("login-name" "NAME" t nil)
+        (list (command-option-name option) (command-option-placeholder option)
+              (command-option-required? option) (command-option-secret? option)))
+    (is equal '("password-ref" "VALUE" nil t)
+        (list (command-option-name secret) (command-option-placeholder secret)
+              (command-option-required? secret) (command-option-secret? secret)))
+    (fail (command :x :options (list option option)) type-error)
+    (fail (command :x :options option) type-error))
+  (dolist (id '("x" :a_b :a- :|Ab| nil))
+    (fail (command id) type-error)
+    (fail (make-command-option :id id) type-error))
+  (fail (make-command-option :id :a :placeholder "") type-error)
+  (fail (make-operator-command :id :a :description (format nil "a~%b") :function #'list)
+      type-error)
+  (fail (make-operator-command :id :a :description "a" :function 'list) type-error))
+
 ;;; Capabilities
 
 (define-test profile-fault-duplicate-capability-is-at-the-service-of-the-second

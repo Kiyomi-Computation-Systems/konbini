@@ -1,6 +1,7 @@
 ;;;; The operator commands (ADR 0005, "Verification, backup, and recovery",
 ;;;; "Upgrade, rollback, and restore" and "Operator command lock"): migrate,
-;;;; verify-db, backup and restore. Shell code: command.lisp reads the
+;;;; verify-db, backup and restore; and the operator commands of the services
+;;;; (ADR 0014, "First administrator"). Shell code: command.lisp reads the
 ;;;; command line, konbini.lib.sqlite does the work on the files.
 
 (in-package #:konbini.app)
@@ -25,6 +26,23 @@ path does not take a signal for a failure of its own."))
              (format stream "The command is refused (~A)."
                      (operator-refusal-reason condition))))
   (:documentation "An operator command found a reason of its own not to go on."))
+
+(alexandria:define-constant +command-reasons+
+    '("answer_invalid" "backup_destination_exists" "backup_failed"
+      "backup_fingerprint_mismatch" "backup_modified" "backup_of_another_service"
+      "backup_required" "backup_verification_failed" "command_error" "construction_failed"
+      "database_busy" "database_error" "database_not_migrated" "database_setting_rejected"
+      "database_unavailable" "lock_unavailable" "manifest_invalid" "manifest_missing"
+      "migration_failed" "migration_history_mismatch" "migration_locked"
+      "migration_registry_invalid" "operator_lock_held" "path_belongs_to_database"
+      "restore_failed" "secret_too_large" "secret_unresolvable" "service_disabled"
+      "service_has_no_database" "sqlite_runtime_unsupported" "unknown_command"
+      "unknown_service")
+  :test #'equal
+  :documentation "Every reason the application itself gives in \"command_failed\", in
+alphabetical order, and \"answer_invalid\", a detail of one. A service's command may not
+answer them, so that a reason says who gave it. A test reads the sources of this system
+and holds the list to them.")
 
 (defun %refuse (reason &rest fields)
   "Signal OPERATOR-REFUSAL with REASON and FIELDS."
@@ -374,6 +392,106 @@ signal waits, after the busy timeout for one, logs only
                                       "completed_at" (%context-time context))))
                  (if sound? 0 1))))))))
 
+;;; The command of a service
+
+(defun %construct-for-command (spec configuration wall-clock sink)
+  "The service of SPEC, constructed as `serve` constructs it and not started, for one
+of its operator commands: its log goes to SINK. It has no worker, so a report of one is
+dropped. A constructor that signals an ERROR or returns NIL is refused with
+\"construction_failed\"."
+  (let ((random-octets #'konbini.lib.random:random-octets))
+    (or (handler-case
+            (%construct-service
+             spec configuration
+             :generation (make-process-generation random-octets)
+             :clock #'monotonic-ms
+             :jitter (%default-jitter random-octets)
+             :report-worker-event (constantly nil)
+             :wall-clock wall-clock
+             :random-octets random-octets
+             :on-event (lambda (level code &rest fields)
+                         (apply #'konbini.lib.logging:log-event! sink level code fields)))
+          (error () nil))
+        (%refuse "construction_failed"))))
+
+(defun %require-current! (context)
+  "Refuse, with \"database_not_migrated\", a database of CONTEXT that is absent or
+whose history is not whole: a service's command does not migrate (ADR 0014)."
+  (let ((state (%history context (operator-context-path context))))
+    (unless (eq state :current)
+      (%refuse "database_not_migrated" "detail" (%state-name state))))
+  (values))
+
+(defun %resolved-options (command options resolver)
+  "OPTIONS, the property list of an action of the OPERATOR-COMMAND COMMAND, with each
+SECRET-REFERENCE replaced by the SECRET-HANDLE of what RESOLVER gives for it. One that
+cannot be resolved is refused with \"secret_unresolvable\" or \"secret_too_large\", and
+the option's name."
+  (mappend
+   (lambda (option)
+     (let* ((id (command-option-id option))
+            (value (getf options id)))
+       (cond ((null value) '())
+             ((not (command-option-secret? option)) (list id value))
+             (t (multiple-value-bind (handle fault)
+                    (konbini.lib.config:resolve-secret-reference value resolver)
+                  (case fault
+                    ((nil) (list id handle))
+                    (:secret-too-large
+                     (%refuse "secret_too_large" "option" (command-option-name option)))
+                    (t (%refuse "secret_unresolvable"
+                                "option" (command-option-name option)))))))))
+   (operator-command-options command)))
+
+(defun %commands-own-reason? (object)
+  "True when OBJECT is a reason the function of a service's command may answer."
+  (and (konbini.lib.logging:event-code? object)
+       (not (member object +command-reasons+ :test #'string=))))
+
+(defun %call-command! (command service connection options)
+  "Call COMMAND's function and return the exit status 0 for :DONE. A refusal of its own
+is refused with its reason. An ERROR that is not a DATABASE-ERROR, and an answer
+outside the protocol of MAKE-OPERATOR-COMMAND, is refused with \"command_error\"; the
+event has the condition's type and never its report, which could hold a value."
+  (multiple-value-bind (answer reason)
+      (handler-case (apply (operator-command-function command) service connection options)
+        ((and error (not konbini.lib.sqlite:database-error)) (condition)
+          (%refuse "command_error" "condition" (symbol-name (type-of condition)))))
+    (cond ((eq :done answer) 0)
+          ((and (eq :refused answer) (%commands-own-reason? reason))
+           (%refuse reason))
+          (t (%refuse "command_error" "detail" "answer_invalid")))))
+
+(defun %service-command! (context spec configuration name options resolver wall-clock)
+  "Run the operator command NAME of the service of SPEC with OPTIONS, in the order of ADR
+0014, \"First administrator\": the service is constructed; the database lock is taken
+when the command writes; the database must be migrated; the secrets are resolved; the
+function is called with a connection, which is closed whatever becomes of it. The
+function of a command that does not write is called inside a read transaction, in which
+the library refuses every statement that writes: no lock was taken for one. Return the
+exit status."
+  (let ((command (or (find name (service-spec-commands spec)
+                           :key #'operator-command-name :test #'string=)
+                     (%refuse "unknown_command")))
+        (path (operator-context-path context)))
+    (unless (konbini.lib.config:config-true?
+             configuration (service-enabled-key (service-spec-name spec)))
+      (%refuse "service_disabled"))
+    (let ((service (%construct-for-command spec configuration wall-clock
+                                           (operator-context-sink context))))
+      (when (operator-command-writes? command)
+        (%take-lock! context))
+      (%require-current! context)
+      (let* ((options (%resolved-options command options resolver))
+             (connection (konbini.lib.sqlite:open-connection!
+                          path (if (operator-command-writes? command) :worker :verifier))))
+        (unwind-protect
+             (if (operator-command-writes? command)
+                 (%call-command! command service connection options)
+                 (konbini.lib.sqlite:with-read-transaction (connection)
+                   (%call-command! command service connection options)))
+          (konbini.lib.sqlite:close-connection! connection))))))
+
 ;;; Reasons
 
 (defun %database-reason (condition)
@@ -415,29 +533,41 @@ fields that go with it, as a list: the reason first."
   "True when OBJECT has the form of an action of COMMAND-OUTCOME for an
 operator command."
   (and (alexandria:proper-list-p object)
-       (member (first object) '(:migrate :verify-db :backup :restore))
+       (member (first object) '(:migrate :verify-db :backup :restore :service-command))
        (evenp (length (rest object)))
-       (stringp (getf (rest object) :service))))
+       (stringp (getf (rest object) :service))
+       (or (not (eq :service-command (first object)))
+           (stringp (getf (rest object) :command)))))
+
+(defun %action-command (action)
+  "The name, as the command line gives it, of the command of ACTION."
+  (ecase (first action)
+    (:migrate "migrate")
+    (:verify-db "verify-db")
+    (:backup "backup")
+    (:restore "restore")
+    (:service-command (getf (rest action) :command))))
 
 (defun %service-context (action profile configuration facts clock lock-function sink)
-  "The OPERATOR-CONTEXT of ACTION: its service must be in PROFILE and have a
-database and a registry function."
+  "The OPERATOR-CONTEXT of ACTION, and the SERVICE-SPEC of its service, which must be
+in PROFILE and have a database and a registry function."
   (let* ((service (getf (rest action) :service))
          (spec (find service (profile-services profile)
                      :key #'service-spec-name :test #'string=)))
     (cond ((null spec) (%refuse "unknown_service"))
           ((not (and (service-spec-database? spec) (service-spec-migration-registry spec)))
            (%refuse "service_has_no_database"))
-          (t (%make-operator-context
-              :service service
-              :path (konbini.lib.config:config-value
-                     configuration (format nil "~A.database.path" service))
-              :registry (funcall (service-spec-migration-registry spec))
-              :revision (build-facts-revision facts)
-              :version (build-facts-version facts)
-              :clock clock
-              :lock-function lock-function
-              :sink sink)))))
+          (t (values (%make-operator-context
+                      :service service
+                      :path (konbini.lib.config:config-value
+                             configuration (format nil "~A.database.path" service))
+                      :registry (funcall (service-spec-migration-registry spec))
+                      :revision (build-facts-revision facts)
+                      :version (build-facts-version facts)
+                      :clock clock
+                      :lock-function lock-function
+                      :sink sink)
+                     spec)))))
 
 (defun %run-action! (action context)
   "Run ACTION on CONTEXT and return the exit status. A SOURCE or a
@@ -458,6 +588,7 @@ DESTINATION that is a file of the database itself is refused first, with
                               &key (environment #'sb-ext:posix-environ)
                                 (output *standard-output*)
                                 (clock #'get-universal-time)
+                                (wall-clock #'%wall-clock-ms)
                                 (lock-function #'konbini.lib.sqlite:acquire-database-lock!)
                                 (write-failure #'%write-descriptor-2!))
   "Run the operator command ACTION, an action of COMMAND-OUTCOME, for
@@ -469,6 +600,7 @@ exit status of the process. It does not exit.
   command's result is not a log line to be filtered.
 - CLOCK: a function of no arguments returning the universal time, for the
   times a manifest and a migration's history record.
+- WALL-CLOCK: as MAKE-APPLICATION takes it, for the service of a service's command.
 - LOCK-FUNCTION: a function of a database path that takes its database lock,
   as ACQUIRE-DATABASE-LOCK! does.
 - WRITE-FAILURE: a function of one string that writes the line of an ERROR
@@ -477,13 +609,19 @@ exit status of the process. It does not exit.
 First the configuration is assembled as `serve` assembles it; an invalid one
 is logged as `serve` logs it, and the status is 1. Then the service the
 action names must be in PROFILE and have a database (MAKE-SERVICE-SPEC,
-DATABASE? and MIGRATION-REGISTRY). A disabled service has its commands.
+DATABASE? and MIGRATION-REGISTRY). The four commands of the table work on the
+database of a disabled service too.
 
 | Command | What it does | Event when it went through |
 | verify-db | VERIFY-DATABASE; takes no lock | database_verified, with the report |
 | backup | BACKUP-DATABASE! to DESTINATION, then the manifest beside it; takes no lock | backup_completed |
 | migrate | the lock; a backup to --backup first when the database has a history and something is pending; MIGRATE-DATABASE! | migration_completed |
 | restore | the manifest and the backup are checked; with --confirm: the lock, a backup of the present database to --backup when there is one, REPLACE-DATABASE! | restore_planned, or restore_completed |
+
+For :SERVICE-COMMAND, a command of a service itself (MAKE-OPERATOR-COMMAND), the
+steps of %SERVICE-COMMAND! follow. Nothing listens, no worker runs, and no database but
+the service's own is opened or locked. The status is 0 when its function answers :DONE;
+the application adds no event to those the function logged.
 
 The status is 0 when the command went through, and also for a restore
 without --confirm; 1 when `verify-db` or a restore found the database not
@@ -501,7 +639,12 @@ status:
   beside the backup), \"backup_verification_failed\", and the reason of each
   condition of KONBINI.LIB.SQLITE (\"database_unavailable\",
   \"migration_history_mismatch\", \"backup_destination_exists\" and so on),
-  some with a \"detail\". No path, SQL text or row is in any of them;
+  some with a \"detail\". No path, SQL text or row is in any of them. A
+  service's command has besides: \"service_disabled\" (MD-LIF-104),
+  \"construction_failed\", \"database_not_migrated\", \"secret_unresolvable\" and
+  \"secret_too_large\" with the \"option\", the reason its function answered, and
+  \"command_error\" for any other ERROR of the function, with the \"condition\", or for
+  an answer that is none. No value of an option is in any of them;
 - \"command_interrupted\" with \"command\" and \"signal\", status 128 plus
   the signal's number, for COMMAND-INTERRUPTED;
 - for any other ERROR, no event: the line \"process_failed\" of FAILURE-LINE
@@ -516,11 +659,13 @@ owner decisions). A storage condition is not handled here."
   (check-type environment function)
   (check-type output stream)
   (check-type clock function)
+  (check-type wall-clock function)
   (check-type lock-function function)
   (check-type write-failure function)
   (let* ((writer (konbini.lib.logging:make-stream-writer output))
          (sink (%make-sink writer :info))
-         (command (string-downcase (symbol-name (first action))))
+         (command (%action-command action))
+         (resolver (make-secret-resolver environment))
          (service (%safe-argument (getf (rest action) :service)))
          (failure nil))
     (flet ((failed (reason &rest fields)
@@ -538,14 +683,16 @@ owner decisions). A storage condition is not handled here."
                                          (failure-thread-name
                                           (sb-thread:thread-name sb-thread:*current-thread*))
                                          (failure-frames)))))))
-            (%run-action!
-             action
-             (%service-context action profile
-                               (assemble-profile-configuration
-                                profile
-                                :reader (make-environment-reader environment)
-                                :resolver (make-secret-resolver environment))
-                               facts clock lock-function sink)))
+            (let ((configuration (assemble-profile-configuration
+                                  profile :reader (make-environment-reader environment)
+                                          :resolver resolver)))
+              (multiple-value-bind (context spec)
+                  (%service-context action profile configuration facts clock lock-function sink)
+                (ematch action
+                  ((list :service-command :service _ :command name :options options)
+                   (%service-command! context spec configuration name options resolver
+                                      wall-clock))
+                  (_ (%run-action! action context))))))
         (command-interrupted (condition)
           (konbini.lib.logging:log-event!
            sink :error "command_interrupted"

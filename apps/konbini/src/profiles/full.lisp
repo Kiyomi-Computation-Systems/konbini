@@ -18,10 +18,12 @@ fake-koseki authenticates for all of them (Phase 3 plan, WP9). The three optiona
 capability's, never the provider's identifier (ADR 0003). The providers are
 fakes until Phases 3 to 6, so the profile is not released. fake-koseki and
 fake-akaibu each contribute a group to the application's administration capability
-(Phase 3 plan, WP10), at /api/v1/admin/accounts and /api/v1/admin/archives.")
+(Phase 3 plan, WP10), at /api/v1/admin/accounts and /api/v1/admin/archives. Each of
+the two has an operator command (Phase 3 plan, WP11): add-account, which writes, and
+count-items, which reads.")
   (:use #:common-lisp)
   (:import-from #:konbini.app #:make-profile #:make-service-spec #:make-capability-spec
-                #:make-administration-group)
+                #:make-administration-group #:make-operator-command #:make-command-option)
   (:export #:make-full-profile))
 
 (in-package #:konbini.app.full)
@@ -51,7 +53,17 @@ fake-akaibu each contribute a group to the application's administration capabili
                   #'konbini.service.fake-koseki.http:fake-koseki-administration-manifest
                   :fragment
                   #'konbini.service.fake-koseki.http:fake-koseki-administration-fragment)))
-          :declarations (konbini.service.fake-koseki:fake-koseki-declarations "fake-koseki"))
+          :declarations (konbini.service.fake-koseki:fake-koseki-declarations "fake-koseki")
+          :commands
+          (list (make-operator-command
+                 :id :add-account
+                 :options (list (make-command-option :id :login-name :placeholder "NAME"
+                                                     :required? t)
+                                (make-command-option :id :password-ref :placeholder "REFERENCE"
+                                                     :required? t :secret? t))
+                 :description "add an account; REFERENCE is env:NAME or file:/absolute/path"
+                 :writes? t
+                 :function #'konbini.service.fake-koseki:add-account!)))
          (make-service-spec
           :id :fake-akaibu
           :required? nil
@@ -72,7 +84,12 @@ fake-akaibu each contribute a group to the application's administration capabili
                   #'konbini.service.fake-akaibu.http:fake-akaibu-administration-manifest
                   :fragment
                   #'konbini.service.fake-akaibu.http:fake-akaibu-administration-fragment)))
-          :declarations (konbini.service.fake-akaibu:fake-akaibu-declarations "fake-akaibu"))
+          :declarations (konbini.service.fake-akaibu:fake-akaibu-declarations "fake-akaibu")
+          :commands
+          (list (make-operator-command
+                 :id :count-items
+                 :description "say how many items the archives hold"
+                 :function #'konbini.service.fake-akaibu:count-items!)))
          (make-service-spec
           :id :fake-shimbun
           :required? nil

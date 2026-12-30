@@ -2,13 +2,15 @@
   :description "A fake provider of the capability accounts: a required service that owns one SQLite database. A test fixture of the
 full profile (Phase 2 plan, WP21), never released."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.config" "konbini.lib.lifecycle" "konbini.lib.sqlite")
+  :depends-on ("konbini.lib.config" "konbini.lib.lifecycle" "konbini.lib.logging"
+               "konbini.lib.sqlite")
   :pathname "src/"
   :serial t
   :components ((:file "package")
                (:file "conditions")
                (:file "service")
-               (:file "budget"))
+               (:file "budget")
+               (:file "command"))
   :in-order-to ((test-op (test-op "konbini.service.fake-koseki/tests"))))
 
 (defsystem "konbini.service.fake-koseki/http"
@@ -30,7 +32,7 @@ full profile (Phase 2 plan, WP21), never released."
   :description "The tests of konbini.service.fake-koseki."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.fake-koseki" "konbini.service.fake-koseki/http" "konbini.lib.config" "konbini.lib.http"
-               "konbini.lib.identity/fixture" "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.openapi"
+               "konbini.lib.identity/fixture" "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.openapi"
                "konbini.lib.sqlite" "konbini.lib.test-support" "parachute")
   :pathname "tests/"
   :serial t

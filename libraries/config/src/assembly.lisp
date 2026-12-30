@@ -274,20 +274,42 @@ whitespace."
       (whitespace? (char secret 0))
       (whitespace? (char secret (1- (length secret))))))
 
+(defun %resolved-text (reference resolver)
+  "The secret RESOLVER gives for REFERENCE, a string; :UNRESOLVABLE-SECRET when
+it gives none, one UNRESOLVABLE-SECRET? refuses, or signals an error; or
+:SECRET-TOO-LARGE when it signals SECRET-OVER-LIMIT."
+  (let ((secret (handler-case (funcall resolver reference)
+                  (secret-over-limit () :secret-too-large)
+                  (error () nil))))
+    (cond ((eq :secret-too-large secret) secret)
+          ((unresolvable-secret? secret) :unresolvable-secret)
+          (t secret))))
+
+(defun resolve-secret-reference (reference resolver)
+  "The secret that REFERENCE, a SECRET-REFERENCE that no declaration holds (the
+option of an operator command), names, resolved by the rules of
+ASSEMBLE-CONFIGURATION. Two values: a SECRET-HANDLE and NIL; or NIL and the class of
+the fault, :UNRESOLVABLE-SECRET or :SECRET-TOO-LARGE. RESOLVER is as that function
+takes it, and gets REFERENCE with the limit it has."
+  (check-type reference secret-reference)
+  (check-type resolver function)
+  (let ((secret (%resolved-text reference resolver)))
+    (if (keywordp secret)
+        (values nil secret)
+        (values (make-secret-handle secret) nil))))
+
 (defun resolve-secret (declaration reference resolver)
   "Step 6 for one key. Two values: the secret, and NIL; or NIL and the
 CONFIG-PROBLEM of DECLARATION. RESOLVER gets REFERENCE with the declaration's
 limit."
   (let* ((key (declaration-key declaration))
          (limit (declaration-max-octets declaration))
-         (secret (handler-case (funcall resolver (limited-reference reference limit))
-                   (secret-over-limit () :over-limit)
-                   (error () nil)))
+         (secret (%resolved-text (limited-reference reference limit) resolver))
          (validator (declaration-secret-validator declaration)))
-    (cond ((eq :over-limit secret)
+    (cond ((eq :secret-too-large secret)
            (values nil (make-config-problem :class :secret-too-large :names (list key)
                                             :limit limit)))
-          ((unresolvable-secret? secret)
+          ((eq :unresolvable-secret secret)
            (values nil (problem :unresolvable-secret key)))
           ((and validator
                 (not (on-supplied-error nil (funcall validator (copy-seq secret)))))

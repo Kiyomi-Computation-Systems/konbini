@@ -6,7 +6,8 @@
   ((reason :initarg :reason :reader profile-invalid-reason
            :documentation "One of :DUPLICATE-SERVICE, :UNKNOWN-DEPENDENCY,
 :SELF-DEPENDENCY, :DEPENDENCY-CYCLE, :REQUIRED-NOT-DEFAULT-ENABLED,
-:REQUIRED-DEPENDS-ON-OPTIONAL, :DUPLICATE-CAPABILITY, :RESERVED-CAPABILITY.")
+:REQUIRED-DEPENDS-ON-OPTIONAL, :DUPLICATE-CAPABILITY, :RESERVED-CAPABILITY,
+:DUPLICATE-COMMAND, :RESERVED-COMMAND.")
    (service :initarg :service :initform nil :reader profile-invalid-service
             :documentation "The id of the first service in profile order that
 the reason is about."))
@@ -117,7 +118,8 @@ for the application (:AUTHENTICATOR of MAKE-SERVICE-SPEC). ADR 0004 has one."))
 (define-condition service-spec-invalid (error)
   ((reason :initarg :reason :reader service-spec-invalid-reason
            :documentation "One of :OPTIONAL-AUTHENTICATOR (the service authenticates
-and is not required).")
+and is not required) and :COMMANDS-WITHOUT-DATABASE (the service has operator
+commands and no database, or no migration registry).")
    (service :initarg :service :reader service-spec-invalid-service
             :documentation "The id of the service."))
   (:report (lambda (condition stream)

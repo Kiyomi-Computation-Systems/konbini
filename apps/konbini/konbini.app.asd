@@ -134,7 +134,8 @@ and fake-tenki (optional, default-enabled)."
                (:file "authenticator-tests")
                (:file "administration-tests")
                (:file "readiness-tests")
-               (:file "resources-tests"))
+               (:file "resources-tests")
+               (:file "service-command-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

@@ -436,5 +436,67 @@ check "cursor key: it is named" \
 check "cursor key: it is not written" canary_nowhere d
 check "cursor key: only events" only_json "$dir/d.out"
 
+### 8. The operator commands of the services (Phase 3, WP11; ADR 0014, "First
+### administrator"; ADR 0005 AC 7).
+full_case
+migrate_both
+secret=command-canary-60d3
+printf '%s\n' "$secret" >"$dir/secret"
+# failed NAME REASON: the command NAME ended with status 1 and one event.
+failed() {
+  check "$1: exit 1 (was $status)" [ "$status" = 1 ]
+  check "$1: one event" [ "$(wc -l <"$dir/$1.out")" = 1 ]
+  check "$1: command_failed, $2" \
+    grep -q "\"event\":\"command_failed\".*\"reason\":\"$2\"" "$dir/$1.out"
+  check "$1: nothing on stderr" no test -s "$dir/$1.err"
+}
+run help --help
+check "command: the help lists the one that writes" \
+  grep -qx '  add-account --login-name NAME --password-ref REFERENCE' "$dir/help.out"
+check "command: the help lists the one that reads" grep -qx '  count-items' "$dir/help.out"
+run add add-account --login-name ada --password-ref "file:$dir/secret"
+check "command: exit 0 (was $status)" [ "$status" = 0 ]
+check "command: its event names the service" \
+  grep -q '"event":"account_added","service":"fake-koseki"' "$dir/add.out"
+check "command: one line" [ "$(wc -l <"$dir/add.out")" = 1 ]
+check "command: nothing on stderr" no test -s "$dir/add.err"
+run again add-account --login-name ada --password-ref "file:$dir/secret"
+failed again login_name_conflict
+run usage add-account --login-name eve --password-ref "$secret"
+check "command, a literal secret: exit 2" [ "$status" = 2 ]
+check "command, a literal secret: nothing on stdout" no test -s "$dir/usage.out"
+check "command, a literal secret: the help on stderr" \
+  grep -q 'Usage: konbini COMMAND' "$dir/usage.err"
+(in_empty KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false -- count-items) \
+  </dev/null >"$dir/disabled.out" 2>"$dir/disabled.err"
+status=$?
+failed disabled service_disabled
+# Beside `serve`: the writer is refused by the lock. The reader is given the port
+# that `serve` holds, and would fail if it listened.
+serve a
+check "command: serve is ready" wait_code /health/ready 200 30
+get /api/v1/accounts/status
+check "command: the row is there" grep -q -F '"account_count":1' "$dir/reply"
+run held add-account --login-name eve --password-ref "file:$dir/secret"
+failed held operator_lock_held
+(in_empty KONBINI_APPLICATION_LISTENER_PORT="$port" -- count-items) \
+  </dev/null >"$dir/beside.out" 2>"$dir/beside.err"
+status=$?
+check "command, beside serve: a reader exits 0 (was $status)" [ "$status" = 0 ]
+check "command, beside serve: it counted" \
+  grep -q '"event":"items_counted","service":"fake-akaibu","item_count":0' "$dir/beside.out"
+get /api/v1/accounts/status
+check "command, beside serve: nothing was written" grep -q -F '"account_count":1' "$dir/reply"
+stop a
+check "command: no output holds the secret or the login name" \
+  no grep -qw -e "$secret" -e ada -e eve "$dir/add.out" "$dir/again.out" "$dir/usage.err" \
+  "$dir/held.out" "$dir/a.out"
+# A database that is not migrated is refused and not made.
+full_case
+run fresh add-account --login-name ada --password-ref env:HOME
+failed fresh database_not_migrated
+check "command, not migrated: no database is made" no test -e "$koseki"
+check "command: nothing of the other service's database is made" nothing_at "$akaibu"
+
 printf 'full-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
