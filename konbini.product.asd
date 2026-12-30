@@ -23,6 +23,7 @@
                                   "konbini.lib.http/tests"
                                   "konbini.lib.openapi/tests"
                                   "konbini.lib.idempotency/tests"
+                                  "konbini.lib.deletion/tests"
                                   "konbini.lib.leases/tests"
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"

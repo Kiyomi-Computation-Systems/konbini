@@ -204,6 +204,15 @@ The participant side of ADR 0012.
 - The receipt and data-subject listings in the form ADR 0002's descriptor
   expects.
 
+Added on 2026-12-30 (MD-LIF-117), as the library was built. The service
+begins the write transaction and calls the wrapper inside it (ADR 0001,
+"Transaction ownership"); the wrapper refuses a call outside one, and
+keeps the delete and the receipt together under a savepoint of its own.
+Its answer comes before the commit, so a caller acts on it only once its
+transaction has ended. The library has no time argument and does not
+depend on =konbini.lib.idempotency=: the service's delete function calls
+that library's delete, as the next paragraph says.
+
 The service supplies two functions: delete one subject's rows, and list the
 subjects that hold rows. Nothing else about deletion is written per service.
 The delete function also removes the subject's idempotency records, by

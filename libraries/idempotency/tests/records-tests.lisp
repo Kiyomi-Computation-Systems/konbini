@@ -263,7 +263,7 @@
       (is equal all (with-read-transaction (connection) (record-subjects connection)))
       (is equal all (with-write-transaction (connection) (record-subjects connection))))
     (is = 6 (record-count connection))
-    (fail (record-subjects nil) type-error)))
+    (is eq :connection (invalid-member (lambda () (record-subjects nil))))))
 
 (define-test the-delete-of-one-record-leaves-every-other
   (with-connections (connection)
@@ -286,12 +286,26 @@
 (define-test the-exported-functions-check-their-arguments
   (with-connections (connection)
     (with-write-transaction (connection)
-      (fail (look-up-request nil (keyed-of) 0) type-error)
       (fail (look-up-request connection (keyed-of) 0.5) type-error)
       (fail (recheck-request connection (keyed-of) nil) type-error)
       (fail (store-response! connection (keyed-of) nil (response-of "x")) type-error)
-      (fail (remove-expired-records! connection nil 1) type-error)
-      (fail (delete-subject-records! nil "s-1") type-error))))
+      (fail (remove-expired-records! connection nil 1) type-error))))
+
+(define-test a-value-in-the-place-of-the-connection-is-in-no-report
+  ;; as exchanged arguments put it there
+  (with-connections (connection)
+    (with-write-transaction (connection)
+      (dolist (call (list (lambda () (look-up-request "SECRETKEY" connection 0))
+                          (lambda () (recheck-request "SECRETKEY" connection 0))
+                          (lambda () (store-response! "SECRETKEY" connection 0 (response-of "x")))
+                          (lambda () (record-subjects "SECRETKEY"))
+                          (lambda () (remove-expired-records! "SECRETKEY" 0 connection))
+                          (lambda () (delete-subject-records! "SECRETKEY" connection))
+                          (lambda () (delete-record! "SECRETKEY" connection))))
+        (is eq :connection (invalid-member call))
+        (let ((report (report-of call)))
+          (true (plusp (length report)))
+          (false (search "SECRETKEY" report)))))))
 
 (define-test a-wrong-value-is-named-and-its-text-is-in-no-report
   (with-connections (connection)

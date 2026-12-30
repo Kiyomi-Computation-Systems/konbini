@@ -11,8 +11,9 @@ of the calling code and not a state of the database."))
   ((member :initarg :member :reader idempotency-value-invalid-member
            :documentation "The argument that is wrong, as a keyword: :SUBJECT,
 :METHOD, :PATH, :OPERATION, :KEY, :BODY, :QUERY, :VALIDATOR, :STATUS, :HEADERS,
-:MEDIA-TYPE, or for a value that is not of this library's type :NAME (a
-RECORD-NAME), :REQUEST (a KEYED-REQUEST) or :RESPONSE (a STORED-RESPONSE)."))
+:MEDIA-TYPE, or for a value that is not of the type :NAME (a RECORD-NAME), :REQUEST (a
+KEYED-REQUEST), :RESPONSE (a STORED-RESPONSE) or :CONNECTION (a
+KONBINI.LIB.SQLITE:CONNECTION)."))
   (:report (lambda (condition stream)
              (format stream "The ~(~A~) of an idempotency record is invalid."
                      (idempotency-value-invalid-member condition))))

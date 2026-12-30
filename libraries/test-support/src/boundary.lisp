@@ -437,6 +437,36 @@ another owner, the project's or not, in a dependency of any form."
                     :test #'string= :from-end t)))))
      (%system-names facts))))
 
+(alexandria:define-constant +libraries-of-few-dependencies+
+    '(("konbini.lib.deletion" "konbini.lib.sqlite")
+      ("konbini.lib.idempotency" "konbini.lib.sqlite" "konbini.lib.http/idempotency-key"))
+  :test #'equal
+  :documentation "The libraries that own a table, each with every system of the project
+that its systems, those for tests apart, may name beside their own. They know no route and no
+service (ADR 0018, \"The migration fragments and ADR 0001\").")
+
+(defun %few-dependencies-findings (facts)
+  "The :LIBRARY-DEPENDS-ON-PROJECT findings of FACTS: a system of one of
++LIBRARIES-OF-FEW-DEPENDENCIES+, one that is not test-only, names a system of the project that
+is not its library's own and not on the list, in a dependency of any form."
+  (let ((table (%reach-table facts)))
+    (mappend
+     (lambda (name)
+       (let* ((primary (nth-value 1 (system-family name)))
+              (entry (assoc primary +libraries-of-few-dependencies+ :test #'equal)))
+         (when (and entry (not (%test-only-system? name)))
+           (mapcar (lambda (dependency)
+                     (%boundary-finding :library-depends-on-project name
+                                        (format nil "depends on ~A" dependency)))
+                   (remove-duplicates
+                    (remove-if (lambda (dependency)
+                                 (or (not (uiop:string-prefix-p "konbini." dependency))
+                                     (equal primary (nth-value 1 (system-family dependency)))
+                                     (member dependency (rest entry) :test #'string=)))
+                               (gethash name table))
+                    :test #'string= :from-end t)))))
+     (%system-names facts))))
+
 (defun dependency-findings (facts)
   "The BOUNDARY-FINDINGs of the dependency rules that the declared
 dependencies of FACTS, a list of SYSTEM-FACTs, break. Each dependency must
@@ -448,6 +478,7 @@ rule; each is reported."
     (append
      (%server-dependency-findings facts)
      (%self-contained-findings facts)
+     (%few-dependencies-findings facts)
      (mappend
      (lambda (fact)
        (let ((name (system-fact-name fact)))

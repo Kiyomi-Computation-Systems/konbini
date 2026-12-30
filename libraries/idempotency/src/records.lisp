@@ -64,8 +64,9 @@ A replay is the service's to answer: the outcome alone says that the request is 
 repeat, and the stored response need not be what is sent. The conditions of
 KONBINI.LIB.SQLITE:QUERY-ROWS pass through, here and in every function below. An
 argument of the wrong type is IDEMPOTENCY-VALUE-INVALID where it could be a value of
-the request, and a TYPE-ERROR for the connection, the time and a limit."
-  (check-type connection connection)
+the request, for the connection too, where exchanged arguments put one, and a
+TYPE-ERROR for the time and a limit."
+  (require-type! :connection connection 'connection)
   (require-type! :request keyed 'keyed-request)
   (check-type now-ms integer)
   (%find-record connection keyed now-ms))
@@ -76,7 +77,7 @@ writes: two requests with one new key can both pass the gate, and the second fin
 the record of the first here (ADR 0003; ADR 0018, stage 10). Signals
 WRITE-TRANSACTION-REQUIRED outside a write transaction, where the answer could be
 out of date before it is used."
-  (check-type connection connection)
+  (require-type! :connection connection 'connection)
   (require-type! :request keyed 'keyed-request)
   (check-type now-ms integer)
   (require-write-transaction! connection)
@@ -95,7 +96,7 @@ that its record names.
 
 Signals WRITE-TRANSACTION-REQUIRED outside a write transaction, and
 RECORD-ALREADY-STORED when a record inside the window has the name."
-  (check-type connection connection)
+  (require-type! :connection connection 'connection)
   (require-type! :request keyed 'keyed-request)
   (check-type now-ms integer)
   (require-type! :response response 'stored-response)
@@ -123,7 +124,7 @@ RECORD-ALREADY-STORED when a record inside the window has the name."
 order of their UTF-8 octets. An expired record counts while its row exists: a
 service that takes part in deletion lists its subject until it is gone (ADR 0012).
 In a transaction of either kind or in none; nothing is written."
-  (check-type connection connection)
+  (require-type! :connection connection 'connection)
   (mapcar #'first (query-rows connection
                               "SELECT DISTINCT subject FROM idempotency_records ORDER BY subject")))
 
@@ -140,7 +141,7 @@ one calls it in the transaction of a keyed request, after STORE-RESPONSE!, which
 has by then replaced the request's own expired record. What commits is then the same
 as when that record is deleted first, then at most LIMIT others, and the new one is
 inserted last (Tenki's LOC-11)."
-  (check-type connection connection)
+  (require-type! :connection connection 'connection)
   (check-type now-ms integer)
   (check-type limit row-limit)
   (require-write-transaction! connection)
@@ -155,7 +156,7 @@ write transaction that CONNECTION is in: the part of a purge that is this
 library's (ADR 0018). Returns how many were deleted. Signals
 WRITE-TRANSACTION-REQUIRED outside a write transaction, and
 IDEMPOTENCY-VALUE-INVALID :SUBJECT when SUBJECT is no such text."
-  (check-type connection connection)
+  (require-type! :connection connection 'connection)
   (let ((subject (checked-text :subject subject)))
     (require-write-transaction! connection)
     (execute! connection "DELETE FROM idempotency_records WHERE subject = ?" subject)
@@ -167,7 +168,7 @@ transaction that CONNECTION is in. Returns true when there was one. For a servic
 that knows which of its records speaks of a person who is not their subject (Phase
 3, decision 26); a later request with that key runs as a new one. Signals
 WRITE-TRANSACTION-REQUIRED outside a write transaction."
-  (check-type connection connection)
+  (require-type! :connection connection 'connection)
   (require-type! :name name 'record-name)
   (require-write-transaction! connection)
   (apply #'execute! connection

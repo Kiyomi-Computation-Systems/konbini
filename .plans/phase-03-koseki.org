@@ -409,8 +409,10 @@ depends on it.
 
 ** Stage B: the shared libraries
 
-WP12 comes before WP13 and WP18, and WP13 before WP18, whose library calls
-the idempotency library's delete of one subject's records. WP16 and WP17
+WP12 comes before WP13 and WP18, and WP13 before WP18, whose fixture's
+delete function calls the idempotency library's delete of one subject's
+records (corrected on 2026-12-30, MD-LIF-117: the service's function
+calls it, not the deletion library, ADR 0018). WP16 and WP17
 are free of the others. Each suite gets a
 finding for "no operation, no item, no table to test", so that it cannot
 pass while checking nothing.
@@ -1594,6 +1596,42 @@ hangs (MD-LIF-90) being a separate case.
   enough only inside the write transaction, as ADR 0018 and ADR 0005 have
   it. The sentence could say "token and expiry".
 
+** From WP18
+
+- *Decision 17* is made as recommended: the =deletion-participant= and
+  =request-stage-fence= groups are written in Phase 4 with Akaibu.
+- *WP35, Koseki's participant port, and every participant in Phase 4:* a
+  purge is =(with-write-transaction … (purge-subject! connection
+  delete-function :subject … :operation …))=. It answers =:purged= or
+  =:already-purged= with the stored receipt, a pair of subject and
+  operation. The answer comes before the commit: act on it after the
+  transaction form has returned.
+- A failure is a condition, not an answer. The port turns a storage error
+  into ADR 0012's retryable failure and must decide what a fault that is no
+  storage error becomes.
+- The service's delete function also calls =delete-subject-records!=. One
+  that forgets leaves those records for ever: a later purge answers
+  =:already-purged= and does not call it again. Nothing holds this until
+  Phase 4's suite, so each participant's own test asserts it.
+- =subject-fenced?= holds only when asked inside the write transaction
+  that then writes. A check outside followed by a write inside is a race,
+  and nothing can refuse it.
+- The service's listing of subjects includes one that holds only an
+  idempotency record, through =record-subjects=.
+- The library has no driver of purges. WP35's worker is bounded by its
+  attempts, and reconciliation (WP38) makes one pass over fixed lists,
+  never "until none is pending".
+- *Phase 4's suite:* both library tables name their column =subject=; a
+  service with another column name declares them. The receipt table keeps
+  its row after a purge and is exempt from "no row of that subject".
+- *Phase 5:* Shimbun's delete function needs a clock, and ADR 0002's
+  descriptor gives an operation only a connection.
+- =make check-boundaries= now holds both table-owning libraries to
+  =konbini.lib.sqlite= (and the key predicate, for idempotency).
+- Left: =now-ms= and =limit= in the idempotency library keep =check-type=,
+  so a text passed in their place is printed. Neither is a place a subject
+  or key is likely to land.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1616,3 +1654,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, a read-only review in two passes, the foreman | WP15 as built | The first pass found five blocking points, all in the suite: its proof of the look inside the transaction passed four kinds of broken service and waited 5 s for each operation; an operation with no body was skipped by one group and wrongly reported by the other; an adapter could switch assertions off unseen; six main assertions had no test. The proof was replaced, waivers became data that a service asserts, and each gap got a broken adapter. The second pass found nothing blocking and every earlier survivor caught. The foreman's whole check then failed: each trial's database kept a lock descriptor open and the listener met descriptor 1552. Corrected, with a test that a run leaves no descriptor open. | The foreman's choices are in MD-LIF-114, and ADR 0018 gained one paragraph; the owner was away and reviews them. Left: an effect in another transaction after the store, which each keyed operation must test itself |
 | 2026-12-30 | One builder, a read-only review, the foreman | WP16 as built | The review walked every leased transition of the Koseki, Akaibu and Shimbun models through the library with a script of its own: each is expressible, some with a stated adaptation in the service. Two blocking findings: two planted defects in =recover= survived (the next-due time counted from the old expiry), and =release= guessed the charging mode and could be silently wrong for a lease the constructor accepted. Smaller: mixed units with no refusal, a token printed by a swapped argument, generators that could stop producing a case unseen, and no rule holding the library to depend on nothing. All corrected. | The foreman's choices are in MD-LIF-115, and ADR 0018's row for =release= gained the policy; the owner was away and reviews them. Open for the owner before Shimbun: FW-07 and FW-13 against ADR 0007 and ADR 0018 |
 | 2026-12-30 | One builder, a read-only review in two passes, the foreman | WP17 as built | The first pass built adapters in the shape of each service's leased work and ran the suite on them: Shimbun's fetch and its retention could not conform though right, and a Koseki that refuses a second lease could not either. Six blocking findings, all in the suite: a worker of one lease reported; "due at once" held equal to now; a claim whose loser overwrites the winner passing; an adapter that answers from memory passing; two surviving planted defects. Corrected with checked statements, a read of a second empty database, and forced races of recovery and of holder steps. The second pass found every shape clean with its true statements and nothing blocking; its three small gaps and the recovery beside a renewing checkpoint were then added. | The foreman's choices are in MD-LIF-116, and ADR 0018 gained one paragraph; the owner was away and reviews them. For the owner: whether ADR 0007 should word recovery's condition as token and expiry |
+| 2026-12-30 | One builder, one read-only review, the foreman | WP18 as built | The review held the receipt table against every record that names a receipt and found it sound, and no blocking point. It found the records open on who begins the purge's transaction. Six planted defects survived, four of them real gaps in the tests: a receipt overwritten inside the purge, a stored subject read as a pattern, a listing that folds case, a silent limit. A value in the connection's place was printed by both table-owning libraries, and the boundary check held neither. All corrected. | MD-LIF-117; ADR 0018 gained one paragraph and the plan's stage B line was corrected. The owner was away and reviews the choice of who begins the transaction |
