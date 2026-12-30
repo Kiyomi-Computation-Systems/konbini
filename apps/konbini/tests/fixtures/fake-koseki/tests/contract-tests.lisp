@@ -8,11 +8,12 @@
                                 (konbini.lib.openapi:finding-pointer finding)))
                         (konbini.lib.openapi:publication-findings (composed-document)))))
 
-(define-test the-fragment-names-no-real-service
-  (let ((text (sb-ext:octets-to-string
-               (konbini.service.fake-koseki.http:fake-koseki-fragment) :external-format :utf-8)))
-    (dolist (name '("koseki" "akaibu" "shimbun" "tenki" "fake"))
-      (false (search name text :test #'char-equal) "the fragment holds ~A" name))))
+(define-test the-fragments-name-no-real-service
+  (dolist (octets (list (konbini.service.fake-koseki.http:fake-koseki-fragment)
+                        (konbini.service.fake-koseki.http:fake-koseki-administration-fragment)))
+    (let ((text (sb-ext:octets-to-string octets :external-format :utf-8)))
+      (dolist (name '("koseki" "akaibu" "shimbun" "tenki" "fake"))
+        (false (search name text :test #'char-equal) "the fragment holds ~A" name)))))
 
 (define-test each-operation-documents-its-statuses
   (is equal '("200" "400" "403" "406" "413" "422" "500" "503")
@@ -27,4 +28,8 @@
   (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "429" "500" "503")
       (sort (documented-statuses "accounts.createSession") #'string<))
   (is equal '("204" "400" "401" "403" "406" "409" "413" "422" "429" "500" "503")
-      (sort (documented-statuses "accounts.removeAdministrator") #'string<)))
+      (sort (documented-statuses "accounts.removeAdministrator") #'string<))
+  (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "500" "503")
+      (sort (documented-statuses "accounts.getAdministratorSession") #'string<))
+  (is equal '("204" "400" "401" "403" "406" "409" "413" "422" "429" "500" "503")
+      (sort (documented-statuses "accounts.deleteSubject") #'string<)))

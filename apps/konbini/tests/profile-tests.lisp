@@ -209,6 +209,16 @@ signals, or :VALID."
   (is eq :valid (fault-of (spec :a :capabilities (list (capability :x)))
                           (spec :b :capabilities (list (capability :y))))))
 
+(define-test profile-fault-the-administration-capability-is-no-services
+  "ADR 0003, \"Administration namespace\": the application provides it."
+  (is equal '(:reserved-capability :b)
+      (fault-of (spec :a :capabilities (list (capability :x)))
+                (spec :b :capabilities (list (capability :y) (capability :admin)))))
+  ;; a capability twice comes first
+  (is equal '(:duplicate-capability :b)
+      (fault-of (spec :a :capabilities (list (capability :admin)))
+                (spec :b :capabilities (list (capability :admin))))))
+
 (define-test make-capability-spec-checks-its-types-and-holds-its-fields
   (let* ((manifest (lambda () (list :operations '())))
          (made (make-capability-spec :id :spine-echo :default-mount "/api/v1/e"
@@ -217,7 +227,20 @@ signals, or :VALID."
     (is string= "spine-echo" (capability-spec-name made))
     (is string= "/api/v1/e" (capability-spec-default-mount made))
     (is eq manifest (capability-spec-manifest made))
-    (is eq #'vector (capability-spec-fragment made)))
+    (is eq #'vector (capability-spec-fragment made))
+    (is eq nil (capability-spec-administration made)))
+  (let* ((group (make-administration-group :manifest #'list :fragment #'vector))
+         (made (make-capability-spec :id :a :default-mount "/m" :manifest #'identity
+                                     :fragment #'identity :administration group)))
+    (is eq group (capability-spec-administration made))
+    (is eq #'list (administration-group-manifest group))
+    (is eq #'vector (administration-group-fragment group)))
+  ;; both of a group's functions, or no group
+  (fail (make-administration-group :manifest #'list) type-error)
+  (fail (make-administration-group :fragment #'list) type-error)
+  (fail (make-capability-spec :id :a :default-mount "/m" :manifest #'identity :fragment #'identity
+                              :administration #'identity)
+        type-error)
   (dolist (id (list "a" nil 'a :|a b| :a_b :|a| :-a :a-))
     (fail (make-capability-spec :id id :default-mount "/m" :manifest #'identity :fragment #'identity)
           type-error))

@@ -152,6 +152,12 @@ identifier AFTER, or from the first when AFTER is NIL."
              "SELECT id, title, note, revision, created_at FROM items WHERE id > ? ORDER BY id LIMIT ?"
              (or after "") limit))))
 
+(defun item-count (service)
+  "The number of items."
+  (check-type service fake-akaibu)
+  (konbini.lib.sqlite:with-pooled-connection (connection (%started-pool service))
+    (values (konbini.lib.sqlite:query-value connection "SELECT count(*) FROM items"))))
+
 (defun find-item (service id)
   "The item ID, or NIL."
   (check-type service fake-akaibu)

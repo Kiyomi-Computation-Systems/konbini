@@ -1,7 +1,7 @@
 ;;;; The scan for provider names (ADR 0003, "Enforcement and verification": "A
 ;;;; scan fails if initial public artifacts contain akaibu, shimbun, koseki, or
 ;;;; tenki outside an explicitly authorized administration detail"; AC 14).
-;;;; There is no administration detail yet, so none is authorized. Pure code.
+;;;; No administrative operation shows such a detail, so none is authorized. Pure code.
 ;;;; Not seen: a name that is encoded (base64 in a cursor, a digest), and the
 ;;;; reason phrase of the status line, which HC-PARSE-RESPONSE drops.
 

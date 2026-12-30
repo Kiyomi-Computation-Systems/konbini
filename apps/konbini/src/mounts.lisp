@@ -26,10 +26,23 @@ service is not in SPECS, so its capabilities are not mounted (ADR 0003,
                      (service-spec-capabilities spec)))
            specs))
 
+(defun contributing-capabilities (entries)
+  "Those of ENTRIES, conses (CAPABILITY-SPEC . SERVICE-SPEC), whose capability
+contributes a group to the administration capability, in their order."
+  (check-type entries list)
+  (remove-if-not (lambda (entry) (capability-spec-administration (car entry))) entries))
+
+(defun %group-manifest-function (capability)
+  "The function that answers the administrative manifest of CAPABILITY, a
+CAPABILITY-SPEC that contributes a group."
+  (administration-group-manifest (capability-spec-administration capability)))
+
 (defun check-capability-providers (bindings specs)
   "Rule 9 of ADR 0003, \"Mount validation\": the capability of each of BINDINGS,
 conses (CAPABILITY . MOUNT), is enabled and supplied by exactly one provider.
-SPECS are the enabled SERVICE-SPECs. Signals CAPABILITY-PROVIDER-INVALID, for
+SPECS are the enabled SERVICE-SPECs. The administration capability is provided by the
+application, and is enabled when one of SPECS contributes a group. Signals
+CAPABILITY-PROVIDER-INVALID, for
 the first binding in order that breaks it: :NOT-PROVIDED when no spec of SPECS
 has the capability (it is disabled, or no service provides it) and
 :MULTIPLE-PROVIDERS when more than one capability of SPECS has its id. A
@@ -39,6 +52,8 @@ TYPE-ERROR for arguments that are no lists. Returns no value."
   (let ((counts (make-hash-table :test 'eq)))
     (dolist (entry (mounted-capabilities specs))
       (incf (gethash (capability-spec-id (car entry)) counts 0)))
+    (when (some #'%contributing? specs)
+      (incf (gethash +administration-capability+ counts 0)))
     (dolist (binding bindings)
       (let ((count (gethash (car binding) counts 0)))
         (cond ((zerop count)
@@ -51,12 +66,17 @@ TYPE-ERROR for arguments that are no lists. Returns no value."
 (defun mount-bindings (specs lookup)
   "The conses (CAPABILITY-ID . MOUNT) of every capability of SPECS, the enabled
 SERVICE-SPECs: the mount is the value of the capability's key
-(CAPABILITY-MOUNT-KEY) that LOOKUP, a function of a key, answers."
+(CAPABILITY-MOUNT-KEY) that LOOKUP, a function of a key, answers. The
+administration capability is last, when one of SPECS contributes a group to it."
   (check-type lookup function)
-  (mapcar (lambda (entry)
-            (cons (capability-spec-id (car entry))
-                  (funcall lookup (capability-mount-key (capability-spec-name (car entry))))))
-          (mounted-capabilities specs)))
+  (append (mapcar (lambda (entry)
+                    (cons (capability-spec-id (car entry))
+                          (funcall lookup
+                                   (capability-mount-key (capability-spec-name (car entry))))))
+                  (mounted-capabilities specs))
+          (and (some #'%contributing? specs)
+               (list (cons +administration-capability+
+                           (funcall lookup (administration-mount-key)))))))
 
 (defun validate-capability-mounts (specs lookup)
   "The MOUNT-MAP of the capabilities of SPECS, the enabled SERVICE-SPECs, with
@@ -111,7 +131,8 @@ KONBINI.LIB.HTTP:HTTP-SURFACE-ERROR the startup met, is recorded against: the
 service of the one capability the condition is about, and \"application\" when
 it is about none or about more than one (two mounts that collide, two manifests
 that share an identifier). SPECS are the enabled SERVICE-SPECs. MANIFESTS are
-the conses (CAPABILITY-ID . ROUTE-MANIFEST) already read: the capability of an
+the conses (CAPABILITY-ID . ROUTE-MANIFEST) already read, the administrative ones
+among them: the capability of an
 operation that a composition fault names is the one whose manifest holds it."
   (check-type condition konbini.lib.http:http-surface-error)
   (check-type specs list)

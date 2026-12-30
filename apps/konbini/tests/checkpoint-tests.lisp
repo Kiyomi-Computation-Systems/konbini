@@ -132,13 +132,13 @@ with HEADERS and a JSON object."
                                                  :handler (bd-text "changed")))))
 
 (defun cp-admin-operations ()
-  (list (bd-operation "deny" :get "/deny" :capability "admin" :kind :administration
-                      :authentication :required
+  (list (bd-operation "denyAdministrator" :get "/deny" :capability "st" :kind :administration
+                      :authentication :required :policy '(:permission :admin)
                       :handler (bd-answer (cp-refusal "not_found")))))
 
 (defun cp-profile ()
-  "The profile of CP: the capability of ST, and the administration capability,
-which an operation of kind :ADMINISTRATION belongs to."
+  "The profile of CP: the capability of ST, with an administration group, which an
+operation of kind :ADMINISTRATION belongs to."
   (make-profile
    :id :cp
    :services (list (make-service-spec
@@ -148,11 +148,9 @@ which an operation of kind :ADMINISTRATION belongs to."
                     :capabilities
                     (list (make-test-capability
                            :id :st :default-mount "/api/v1/st"
-                           :manifest (lambda () (list :operations (cp-operations))))
-                          (make-test-capability
-                           :id :admin :default-mount "/api/v1/admin"
-                           :manifest (lambda ()
-                                       (list :operations (cp-admin-operations)))))))))
+                           :manifest (lambda () (list :operations (cp-operations)))
+                           :administration (lambda ()
+                                             (list :operations (cp-admin-operations)))))))))
 
 (defun cp-authenticate (route head request)
   "The fixture authenticator, which records the headers it is given."
@@ -252,9 +250,10 @@ which an operation of kind :ADMINISTRATION belongs to."
 
 (define-test checkpoint-a-handler-refusal-of-an-administration-operation
   (cp-with (port world application)
-    (let ((response (handle-request! application :get "/api/v1/admin/deny"
+    (let ((response (handle-request! application :get "/api/v1/admin/st/deny"
                                      :headers (list (cons "authorization"
-                                                          (st-bearer +fixture-subject-id+)))
+                                                          (st-bearer +fixture-subject-id+
+                                                                     :admin? t)))
                                      :peer-address "127.0.0.1")))
       (is equal '(404 "not_found") (dp-summary response))
       (is equal "no-store" (dp-header response :cache-control)))))

@@ -157,3 +157,26 @@ answers."
   (is equal '() (declared-parameters :get "/session"))
   (false (%member-of (composed-document) "paths" (concatenate 'string *mount* "/session")
                      "get" "requestBody")))
+
+(define-test the-administrative-manifest-declares-its-operations
+  (let ((operations (getf (konbini.service.fake-koseki.http:fake-koseki-administration-manifest)
+                          :operations)))
+    (is equal '((:get "/session" "accounts.getAdministratorSession" :administration
+                 (:permission :admin) (:authentication :required :principal :session))
+                (:delete "/subjects/{subject_id}" "accounts.deleteSubject" :administration
+                 (:permission :admin) (:authentication :required)))
+        (mapcar (lambda (operation)
+                  (list (getf operation :method) (getf operation :template)
+                        (getf operation :operation-id) (getf operation :kind)
+                        (getf operation :policy) (getf operation :request)))
+                operations))))
+
+(define-test the-administrative-operations-answer-as-documented
+  (with-client (client)
+    (let ((*mount* *group-mount*)
+          (id konbini.service.fake-koseki.http:*sole-administrator-id*))
+      (is = 200 (request! client :get "/session"))
+      (is = 204 (request! client :delete "/subjects/00000000-0000-7000-8000-0000000000aa"))
+      (is equal (list :refused "last_admin" '() (list (cons "administrator_id" id)))
+          (multiple-value-list
+           (request! client :delete (concatenate 'string "/subjects/" id)))))))

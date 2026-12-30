@@ -16,10 +16,12 @@ closure\"; Phase 2 plan, WP21 and decisions 22, 23, 33 and 34).
 
 fake-koseki authenticates for all of them (Phase 3 plan, WP9). The three optional services start after fake-koseki. A public mount is the
 capability's, never the provider's identifier (ADR 0003). The providers are
-fakes until Phases 3 to 6, so the profile is not released. The administration
-mount of ADR 0003 is Phase 3.")
+fakes until Phases 3 to 6, so the profile is not released. fake-koseki and
+fake-akaibu each contribute a group to the application's administration capability
+(Phase 3 plan, WP10), at /api/v1/admin/accounts and /api/v1/admin/archives.")
   (:use #:common-lisp)
-  (:import-from #:konbini.app #:make-profile #:make-service-spec #:make-capability-spec)
+  (:import-from #:konbini.app #:make-profile #:make-service-spec #:make-capability-spec
+                #:make-administration-group)
   (:export #:make-full-profile))
 
 (in-package #:konbini.app.full)
@@ -42,7 +44,13 @@ mount of ADR 0003 is Phase 3.")
                  :id :accounts
                  :default-mount "/api/v1/accounts"
                  :manifest #'konbini.service.fake-koseki.http:fake-koseki-manifest
-                 :fragment #'konbini.service.fake-koseki.http:fake-koseki-fragment))
+                 :fragment #'konbini.service.fake-koseki.http:fake-koseki-fragment
+                 :administration
+                 (make-administration-group
+                  :manifest
+                  #'konbini.service.fake-koseki.http:fake-koseki-administration-manifest
+                  :fragment
+                  #'konbini.service.fake-koseki.http:fake-koseki-administration-fragment)))
           :declarations (konbini.service.fake-koseki:fake-koseki-declarations "fake-koseki"))
          (make-service-spec
           :id :fake-akaibu
@@ -57,7 +65,13 @@ mount of ADR 0003 is Phase 3.")
                  :id :archives
                  :default-mount "/api/v1/archives"
                  :manifest #'konbini.service.fake-akaibu.http:fake-akaibu-manifest
-                 :fragment #'konbini.service.fake-akaibu.http:fake-akaibu-fragment))
+                 :fragment #'konbini.service.fake-akaibu.http:fake-akaibu-fragment
+                 :administration
+                 (make-administration-group
+                  :manifest
+                  #'konbini.service.fake-akaibu.http:fake-akaibu-administration-manifest
+                  :fragment
+                  #'konbini.service.fake-akaibu.http:fake-akaibu-administration-fragment)))
           :declarations (konbini.service.fake-akaibu:fake-akaibu-declarations "fake-akaibu"))
          (make-service-spec
           :id :fake-shimbun

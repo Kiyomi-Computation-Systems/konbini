@@ -16,8 +16,13 @@
 (defparameter *table-the-factory* (table-factory))
 
 (defun table-op-plist (spec)
-  "The operation property list of SPEC: (METHOD TEMPLATE ID [KIND [POLICY]])."
-  (destructuring-bind (method template id &optional (kind :normal) (policy '(:authentication)))
+  "The operation property list of SPEC: (METHOD TEMPLATE ID [KIND [POLICY]]). An
+administrative operation requires the permission :ADMIN unless POLICY says other."
+  (destructuring-bind (method template id
+                       &optional (kind :normal)
+                                 (policy (if (eq kind :administration)
+                                             '(:permission :admin)
+                                             '(:authentication))))
       spec
     (append (list :method method :template (copy-seq template)
                   :operation-id (copy-seq id) :kind kind :policy policy
@@ -516,13 +521,11 @@ parameters it was given in *TABLE-BARE-SEEN* and answers the empty string."
       (table-invalid '((:admin (:get "/b" "admin.b" :normal)
                        (:get "/a" "admin.a" :normal)
                        (:get "/c" "admin.c" :administration)))))
-  ;; only a :NORMAL operation is refused: a non-JSON one composes (ADR 0003)
-  (true (route-table?
-         (compose-route-table
-          (table-mounts)
-          (table-manifests '((:admin (:get "/a" "admin.a" :non-json)
-                              (:get "/b" "admin.b" :administration)))))))
-  (is equal '(:invalid :normal-under-administration ("admin.b"))
+  ;; every other kind is refused, a non-JSON one too (MD-LIF-60)
+  (is equal '(:invalid :normal-under-administration ("admin.a"))
+      (table-invalid '((:admin (:get "/a" "admin.a" :non-json)
+                       (:get "/b" "admin.b" :administration)))))
+  (is equal '(:invalid :normal-under-administration ("admin.a" "admin.b"))
       (table-invalid '((:admin (:get "/a" "admin.a" :non-json)
                        (:get "/b" "admin.b" :normal)))))
   (is equal '(:invalid :normal-under-administration ("ops.a"))
@@ -533,6 +536,157 @@ parameters it was given in *TABLE-BARE-SEEN* and answers the empty string."
           (table-mounts)
           (table-manifests '((:admin (:get "/a" "admin.a" :normal))))
           :administration :ops))))
+
+;;; The administration groups (Phase 3 plan, WP10)
+
+(defun table-group-outcome (cap-specs group-specs &rest keys)
+  "As TABLE-INVALID, with GROUP-SPECS, a list like CAP-SPECS, as the groups."
+  (apply #'table-invalid cap-specs :groups (table-manifests group-specs) keys))
+
+(defparameter *table-ordinary-specs*
+  '((:archives (:get "/a" "archives.a")) (:auth (:get "/a" "auth.a"))))
+
+(define-test table-composes-each-group-below-the-segment-of-its-capability
+  (destructuring-bind (outcome table)
+      (table-group-outcome *table-ordinary-specs*
+                           '((:auth (:get "/users" "auth.users" :administration)
+                              (:delete "/users/{id}" "auth.deleteUser" :administration))
+                             (:archives (:get "/users" "archives.users" :administration))))
+    (is eq :ok outcome)
+    (is equal '((:get "/api/v1/admin/archives/users" "archives.users")
+                (:get "/api/v1/admin/auth/users" "auth.users")
+                (:delete "/api/v1/admin/auth/users/{id}" "auth.deleteUser")
+                (:get "/api/v1/archives/a" "archives.a")
+                (:get "/api/v1/auth/a" "auth.a"))
+        (table-routes-view table))
+    ;; the route is the contributing capability's, below its group
+    (is equal '((:archives "/api/v1/admin/archives") (:auth "/api/v1/admin/auth")
+                (:auth "/api/v1/admin/auth") (:archives "/api/v1/archives")
+                (:auth "/api/v1/auth"))
+        (mapcar (lambda (route) (list (route-capability route) (route-mount route)))
+                (route-table-routes table)))
+    (is equal '(:found (:delete "/api/v1/admin/auth/users/{id}" "auth.deleteUser")
+                (("id" . "7")))
+        (table-answer table :delete "/api/v1/admin/auth/users/7"))
+    (is equal '(:method-not-allowed (:get :head) nil)
+        (table-answer table :post "/api/v1/admin/archives/users"))
+    (dolist (path '("/api/v1/admin" "/api/v1/admin/archives" "/api/v1/admin/users"
+                    "/api/v1/admin/archives/users/7" "/api/v1/archives/users"))
+      (is equal '(:not-found nil nil) (table-answer table :get path) "~A" path))))
+
+(define-test table-a-group-cannot-stand-below-another-groups-segment
+  ;; The plan's watched failure: whatever its template says, it is below its own.
+  (destructuring-bind (outcome table)
+      (table-group-outcome *table-ordinary-specs*
+                           '((:auth (:get "/archives/users" "auth.users" :administration))
+                             (:archives (:get "/users" "archives.users" :administration))))
+    (is eq :ok outcome)
+    (is equal '("/api/v1/admin/archives/users" "/api/v1/admin/auth/archives/users")
+        (subseq (mapcar #'route-path-template (route-table-routes table)) 0 2))))
+
+(define-test table-a-group-has-the-mount-of-the-administration-capability
+  (is equal "/api/v1/admin/archives" (group-mount-of (table-mounts) :archives))
+  (is equal "/api/v1/admin/archives" (group-mount-of (table-mounts) "archives"))
+  (is equal "/api/v1/ops/archives" (group-mount-of (table-mounts) :archives :administration :ops))
+  (is eq nil (group-mount-of (table-mounts) :archives :administration :none))
+  (fail (group-mount-of (table-mounts) 'archives) 'type-error)
+  (fail (group-mount-of nil :archives) 'type-error)
+  (is equal '((:get "/api/v1/archives/a" "archives.a")
+              (:get "/api/v1/auth/a" "auth.a")
+              (:get "/api/v1/ops/archives/b" "archives.b"))
+      (table-routes-view
+       (second (table-group-outcome *table-ordinary-specs*
+                                    '((:archives (:get "/b" "archives.b" :administration)))
+                                    :administration :ops)))))
+
+(define-test table-a-group-takes-administrative-operations-only-and-the-ordinary-manifest-none
+  (is equal '(:invalid :administration-outside-admin ("archives.x"))
+      (table-group-outcome '((:archives (:get "/x" "archives.x" :administration)))
+                           '((:archives (:get "/b" "archives.b" :administration)))))
+  (dolist (kind '(:normal :non-json))
+    (is equal '(:invalid :normal-under-administration ("archives.b"))
+        (table-group-outcome *table-ordinary-specs*
+                             (list (list :archives
+                                         (list :get "/b" "archives.b" kind
+                                               '(:permission :admin))))))))
+
+(define-test table-an-administrative-operation-requires-the-permission-admin
+  (flet ((outcome (policy &optional (method :get))
+           (first (table-compose-outcome
+                   (table-mounts) (table-manifests *table-ordinary-specs*)
+                   :groups
+                   (list (cons :archives
+                               (read-route-manifest
+                                (list :operations
+                                      (list (append (table-op-plist (list method "/b" "archives.b"
+                                                                          :administration policy))
+                                                    '(:request (:authentication :required
+                                                                :principal :session))))))))))))
+    (dolist (policy '((:permission :admin)
+                      (:all-of (:session-principal) (:permission :admin))
+                      (:any-of (:permission :admin)
+                       (:all-of (:permission :admin) (:session-principal)))))
+      (is eq :ok (outcome policy) "~S" policy))
+    (dolist (policy '((:authentication) (:session-principal)
+                      (:all-of (:authentication) (:session-principal))
+                      (:any-of (:permission :admin) (:session-principal))))
+      (dolist (method '(:get :post :put :delete))
+        (is eq :invalid (outcome policy method) "~S ~S" method policy)))
+    (is eq :ok (outcome '(:permission :admin) :delete)))
+  (is equal '(:invalid :administration-without-admin ("archives.b" "archives.c"))
+      (table-group-outcome
+       *table-ordinary-specs*
+       '((:archives (:get "/c" "archives.c" :administration (:any-of (:authentication)
+                                                              (:permission :admin)))
+          (:get "/d" "archives.d" :administration)
+          (:get "/b" "archives.b" :administration (:authentication))))))
+  ;; one without authentication has the policy :PUBLIC
+  (is equal '(:invalid :administration-without-admin ("archives.b"))
+      (table-compose-outcome
+       (table-mounts) (table-manifests *table-ordinary-specs*)
+       :groups (list (cons :archives
+                           (read-route-manifest
+                            (list :operations
+                                  (list (append (table-op-plist '(:get "/b" "archives.b"
+                                                                  :administration :public))
+                                                '(:request (:authentication :none)))))))))))
+
+(define-test table-a-group-is-held-to-the-rules-of-every-operation
+  (let ((group '((:archives (:get "/b" "archives.b" :administration)))))
+    ;; the prefix is the contributing capability's
+    (is equal '(:invalid :operation-outside-capability ("admin.b" "auth.b"))
+        (table-group-outcome *table-ordinary-specs*
+                             '((:archives (:get "/b" "auth.b" :administration)
+                                (:get "/c" "admin.b" :administration)))))
+    ;; identifiers are one namespace with the ordinary ones
+    (is equal '(:invalid :duplicate-operation-id ("archives.a"))
+        (table-group-outcome *table-ordinary-specs*
+                             '((:archives (:get "/b" "archives.a" :administration)))))
+    ;; a route of the administration capability's own may not be a group's
+    (is equal '(:invalid :duplicate-route ("admin.b" "archives.b"))
+        (table-group-outcome (append '((:admin (:get "/archives/b" "admin.b" :administration)))
+                                     *table-ordinary-specs*)
+                             group))
+    (flet ((faulty (mounts manifests groups)
+             (handler-case (progn (compose-route-table mounts (table-manifests manifests)
+                                                       :groups groups)
+                                  :composed)
+               (composition-invalid (condition)
+                 (list (composition-invalid-reason condition)
+                       (composition-invalid-capabilities condition)))))
+           (groups (specs) (table-manifests specs)))
+      (is equal '(:duplicate-capability (:archives))
+          (faulty (table-mounts) *table-ordinary-specs* (groups (append group group))))
+      (is equal '(:group-without-capability (:archives))
+          (faulty (table-mounts) '((:auth (:get "/a" "auth.a"))) (groups group)))
+      (is equal '(:unmounted-capability (:admin))
+          (faulty (validate-mounts (list (cons :archives "/api/v1/archives")
+                                         (cons :auth "/api/v1/auth")))
+                  *table-ordinary-specs* (groups group)))))
+  (dolist (bad (list :not-a-list (list :archives) (list (cons :archives nil))))
+    (fail (compose-route-table (table-mounts) (table-manifests *table-ordinary-specs*)
+                               :groups bad)
+        'type-error)))
 
 (define-test table-reports-the-first-reason-in-the-documented-order
   ;; Each pair has two faults; the earlier of the documented list wins.
@@ -1566,7 +1720,8 @@ the operation's :REQUEST."
   (let ((manifest (read-route-manifest
                    (list :operations
                          (list (append (table-op-plist '(:post "/a" "admin.a" :administration
-                                                         (:session-principal)))
+                                                         (:all-of (:session-principal)
+                                                                  (:permission :admin))))
                                        (list :request '(:principal :session
                                                        :idempotency-key :accepted))))))))
     (is equal '(:invalid :idempotency-key-unavailable ("admin.a"))

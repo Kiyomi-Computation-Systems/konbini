@@ -55,7 +55,21 @@ empty directory below the temporary directory, and remove it afterwards."
 
 ;;; The document
 
-(defparameter *mount* "/api/v1/accounts")
+(defparameter *mount* "/api/v1/accounts"
+  "What the paths of REQUEST! and of the readers of the document are below; a test
+binds it to *GROUP-MOUNT* for the administrative operations.")
+
+(defparameter *group-mount* "/api/v1/admin/accounts")
+
+(defun mounts ()
+  (konbini.lib.http:validate-mounts '((:accounts . "/api/v1/accounts") (:admin . "/api/v1/admin"))))
+
+(defun table ()
+  "The route table of the service's two manifests."
+  (flet ((entry (data) (list (cons :accounts (konbini.lib.http:read-route-manifest data)))))
+    (konbini.lib.http:compose-route-table
+     (mounts) (entry (konbini.service.fake-koseki.http:fake-koseki-manifest))
+     :groups (entry (konbini.service.fake-koseki.http:fake-koseki-administration-manifest)))))
 
 (defun base-octets ()
   "The JSON of the application's base document as `make` last wrote it. It is
@@ -73,16 +87,13 @@ read now, so that no compiled copy of it can be stale."
         octets))))
 
 (defun composed-document ()
-  "The application's base composed with this service's fragment at its mount."
-  (let* ((mounts (konbini.lib.http:validate-mounts (list (cons :accounts *mount*))))
-         (manifest (konbini.lib.http:read-route-manifest
-                    (konbini.service.fake-koseki.http:fake-koseki-manifest))))
+  "The application's base composed with this service's two fragments."
+  (flet ((fragments (octets) (list (konbini.lib.openapi:check-fragment (parse-json octets)))))
     (konbini.lib.openapi:compose
      (konbini.lib.openapi:check-base (parse-json (base-octets)))
-     (list (konbini.lib.openapi:check-fragment
-            (parse-json (konbini.service.fake-koseki.http:fake-koseki-fragment))))
-     mounts
-     (konbini.lib.http:compose-route-table mounts (list (cons :accounts manifest)))
+     (fragments (konbini.service.fake-koseki.http:fake-koseki-fragment))
+     (mounts) (table)
+     :groups (fragments (konbini.service.fake-koseki.http:fake-koseki-administration-fragment))
      :version "0.0.0-test")))
 
 ;;; The requests
@@ -99,10 +110,7 @@ read now, so that no compiled copy of it can be stale."
    (list :url-builder (lambda (path) (concatenate 'string *mount* path))
          :cursor-key (konbini.lib.http:make-cursor-key key)
          :wall-clock wall-clock)
-   (konbini.lib.http:compose-route-table
-    (konbini.lib.http:validate-mounts (list (cons :accounts *mount*)))
-    (list (cons :accounts (konbini.lib.http:read-route-manifest
-                           (konbini.service.fake-koseki.http:fake-koseki-manifest)))))))
+   (table)))
 
 (defun operation-id-of (client method path)
   (multiple-value-bind (answer route) (konbini.lib.http:find-route

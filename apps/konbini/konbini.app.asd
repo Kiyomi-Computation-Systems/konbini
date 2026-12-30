@@ -132,6 +132,7 @@ and fake-tenki (optional, default-enabled)."
                 :pathname "fixtures/predecessor-routes.sexp")
                (:file "busy-tests")
                (:file "authenticator-tests")
+               (:file "administration-tests")
                (:file "readiness-tests")
                (:file "resources-tests"))
   :perform (test-op (operation component)

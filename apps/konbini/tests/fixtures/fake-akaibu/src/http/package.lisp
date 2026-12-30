@@ -16,5 +16,6 @@ Loading this system registers nothing: the application reads the manifest.")
                 #:format-wire-timestamp)
   (:import-from #:konbini.service.fake-akaibu
                 #:item-id #:item-title #:item-note #:item-revision #:item-created-at
-                #:list-items #:find-item #:create-item! #:replace-item!)
-  (:export #:fake-akaibu-manifest #:fake-akaibu-fragment))
+                #:list-items #:item-count #:find-item #:create-item! #:replace-item!)
+  (:export #:fake-akaibu-manifest #:fake-akaibu-fragment
+           #:fake-akaibu-administration-manifest #:fake-akaibu-administration-fragment))

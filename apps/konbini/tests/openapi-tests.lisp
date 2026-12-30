@@ -69,6 +69,35 @@ function FRAGMENT."
                          (check-profile-documents
                           (documents-profile "a") :base (octets-of-text "{}"))))))
 
+(define-test the-fragment-of-an-administration-group-is-checked-as-the-others-are
+  (flet ((fault (fragment default-enabled?)
+           (documents-fault
+            (lambda ()
+              (check-profile-documents
+               (make-profile
+                :id :docs
+                :services
+                (list (make-service-spec
+                       :id :a :constructor #'identity :default-enabled? default-enabled?
+                       :capabilities
+                       (list (make-capability-spec
+                              :id :a :default-mount "/api/v1/a"
+                              :manifest (lambda () (list :operations '()))
+                              :fragment (lambda () (octets-of-text (fragment-text "a")))
+                              :administration
+                              (make-administration-group
+                               :manifest (lambda () (list :operations '()))
+                               :fragment fragment)))))))))))
+    (dolist (default-enabled? '(t nil))
+      (is equal :passed
+          (fault (lambda () (octets-of-text (fragment-text "a"))) default-enabled?))
+      (is equal '(:capability-mismatch "a" "a")
+          (fault (lambda () (octets-of-text (fragment-text "b"))) default-enabled?))
+      (is equal '(:fragment-invalid "a" "a")
+          (fault (lambda () (octets-of-text "{}")) default-enabled?))
+      (is equal '(:fragment-unreadable "a" "a")
+          (fault (lambda () (error "secret")) default-enabled?)))))
+
 (define-test every-capability-is-checked-the-disabled-ones-too
   "The build checks what it compiles in, not what a deployment enables."
   (let ((profile (make-profile

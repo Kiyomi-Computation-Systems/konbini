@@ -104,8 +104,13 @@ in the composed document. =capability= is the stable lowercase public capability
 identifier from the application mount table, such as =accounts=, =archives=,
 =reader=, or =weather=. It is not =koseki=, =akaibu=, =shimbun=, =tenki=, an
 ASDF name, or a package name. The selected route provider declares exactly one
-fragment with the capability identifier it serves; the application rejects a
-missing, duplicate, or mismatched declaration.
+fragment for the capability it serves. A provider that contributes
+administrative operations declares one more, for its group below the
+administration mount: that fragment carries the same capability identifier,
+its paths are relative to the group, which is the administration mount followed
+by that identifier as one segment, and nothing in the fragment marks it, since
+the provider's declaration says which of the two it is. The application rejects
+a missing, duplicate, or mismatched declaration of either. (Amended on 2026-12-29; MD-LIF-103.)
 
 Fragment =paths= are canonical relative paths. They start with =/=, have no
 trailing slash except the impossible root path, and contain neither =/api/v1=,
@@ -193,13 +198,16 @@ its document.
 Composition runs after ADR 0009 configuration validation and ADR 0003 mount
 validation, and before ADR 0007 permits the listener to accept application work:
 
-1. Load the application base and exactly one declared fragment for each enabled
-   capability provider.
+1. Load the application base and, for each enabled capability provider, its
+   one declared fragment and the fragment of its administrative group, if it
+   contributes one.
 2. Validate the fragment profile, public naming rules, and all fragment-relative
    paths before a mount is applied.
-3. Add the enabled fragments in stable capability identifier order, reject every
+3. Add the enabled fragments in stable capability identifier order, a
+   provider's own fragment before its group's, reject every
    collision, and resolve all local references in the complete value.
-4. Prefix every fragment path with its actual validated configured mount; retain
+4. Prefix every fragment path with its actual validated configured mount, and
+   a group's with the administration mount and its capability identifier; retain
    the base paths exactly at =/health=, =/health/ready=, and =/openapi.json=.
 5. Validate the complete document against the pinned OpenAPI 3.1.2 structural
    schema and the project's stricter profile rules.

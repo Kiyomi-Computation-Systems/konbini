@@ -23,7 +23,8 @@ full profile (Phase 2 plan, WP21), never released."
                (:file "routes")
                ;; The fragment is compiled into fragment.lisp.
                (:static-file "openapi.yaml" :pathname "../../openapi.yaml")
-               (:file "fragment" :depends-on ("openapi.yaml"))))
+               (:static-file "administration.yaml" :pathname "../../administration.yaml")
+               (:file "fragment" :depends-on ("openapi.yaml" "administration.yaml"))))
 
 (defsystem "konbini.service.fake-koseki/tests"
   :description "The tests of konbini.service.fake-koseki."

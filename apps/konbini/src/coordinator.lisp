@@ -388,21 +388,22 @@ NIL. Two of them end the startup with \"authenticators_invalid\" against
             (and spec (service-spec-name spec)))))
   (values))
 
-(defun %read-manifests! (application tag entries)
+(defun %read-manifests! (application tag entries function-of &optional (label "capability"))
   "The manifests of ENTRIES, the (CAPABILITY-SPEC . SERVICE-SPEC) of the enabled
-services, as conses (CAPABILITY-ID . ROUTE-MANIFEST). A manifest function that
+services, as conses (CAPABILITY-ID . ROUTE-MANIFEST): what the function that
+FUNCTION-OF answers for the CAPABILITY-SPEC gives. A manifest function that
 signals an ERROR, or data the library refuses, ends the startup with
 \"routes_invalid\" against the capability's service; the report is the
-library's with the capability's name in front, or says that the function
+library's with LABEL and the capability's name in front, or says that the function
 signalled and nothing of the condition."
   (mapcar (lambda (entry)
             (%checkpoint! application tag)
             (let* ((capability (car entry))
                    (name (service-spec-name (cdr entry)))
-                   (prefix (format nil "capability ~A" (capability-spec-name capability))))
+                   (prefix (format nil "~A ~A" label (capability-spec-name capability))))
               (cons (capability-spec-id capability)
                     (handler-case (read-route-manifest
-                                   (funcall (capability-spec-manifest capability)))
+                                   (funcall (funcall function-of capability)))
                       (http-surface-error (condition)
                         (%refuse-start! application tag "routes_invalid" name
                                         (format nil "~A: ~A" prefix condition)))
@@ -425,10 +426,11 @@ start with \"problems_invalid\" against \"application\"."
 
 (defun %compose-routes! (application tag)
   "Startup step 2, after the locks and before any construction: validate the
-configured mount of each capability of the enabled services (all nine rules of
-ADR 0003, \"Mount validation\", VALIDATE-CAPABILITY-MOUNTS), read each manifest
-and compose the route table. The COMPOSITION is kept on APPLICATION. A refusal
-(HTTP-SURFACE-ERROR) ends the startup: a mount's as \"mounts_invalid\" (its event
+configured mount of each capability of the enabled services, and of the
+administration capability when one of them contributes a group (all nine rules of
+ADR 0003, \"Mount validation\", VALIDATE-CAPABILITY-MOUNTS), read each manifest,
+the administrative ones after the others, and compose the route table. The
+COMPOSITION is kept on APPLICATION. A refusal (HTTP-SURFACE-ERROR) ends the startup: a mount's as \"mounts_invalid\" (its event
 names the configuration key), a manifest's or the composition's as
 \"routes_invalid\" (%REFUSE-START!). A configuration with no key for a capability
 of the profile, one not assembled for this profile, ends it as
@@ -449,11 +451,16 @@ constructed."
                        (apply #'%refuse-start! application tag "mounts_invalid"
                               (refusal-owner condition specs) (princ-to-string condition)
                               (and key (list "key" key)))))))
-         (manifests (%read-manifests! application tag entries))
-         (table (handler-case (compose-route-table mounts manifests)
+         (manifests (%read-manifests! application tag entries #'capability-spec-manifest))
+         (groups (%read-manifests! application tag (contributing-capabilities entries)
+                                   #'%group-manifest-function
+                                   "the administration group of capability"))
+         (table (handler-case (compose-route-table
+                               mounts manifests
+                               :groups groups :administration +administration-capability+)
                   (http-surface-error (condition)
                     (%refuse-start! application tag "routes_invalid"
-                                     (refusal-owner condition specs manifests)
+                                     (refusal-owner condition specs (append manifests groups))
                                      (princ-to-string condition))))))
     (setf (application-runtime-composition application)
           (%make-composition :table table :mounts mounts :capabilities entries))
@@ -555,8 +562,8 @@ operation, and no mount's text."
                         "the document cannot be written")))
     (values)))
 
-(defun %make-stages! (application tag entry capability route)
-  "The OPERATION-STAGES of ROUTE, an operation of CAPABILITY of the service ENTRY:
+(defun %make-stages! (application tag entry route)
+  "The OPERATION-STAGES of ROUTE, an operation of the service ENTRY:
 its handler factory is called with the service's value and a fresh context, the
 property list that MAKE-SERVICE-SPEC documents. A factory that signals an ERROR,
 answers no OPERATION-STAGES, answers some whose budget is not what the manifest
@@ -566,9 +573,7 @@ against the service; the report names the operation and nothing of the
 condition."
   (let* ((name (service-runtime-name entry))
          (operation (route-operation route))
-         (mounts (composition-mounts (application-runtime-composition application)))
-         (context (list :url-builder (make-capability-url-builder
-                                      (mount-of mounts (capability-spec-id capability)))
+         (context (list :url-builder (make-capability-url-builder (route-mount route))
                         :cursor-key (application-runtime-cursor-key application)
                         :wall-clock (application-runtime-wall-clock application)))
          (stages (handler-case (funcall (operation-handler-factory operation)
@@ -598,8 +603,9 @@ condition."
   "Startup step 6, after the readiness report: call the handler factory of every
 operation of the composed route table once, service by service in construction
 order, capability by capability and operation by operation in the order of
-the table, and keep the table with, for each of its routes, the stages the
-factory answered and the name of the service that owns it. A factory that
+the table, those of its administration group among them, since a group's routes
+are of the capability that contributes it, and keep the table with, for each of
+its routes, the stages the factory answered and the name of the service that owns it. A factory that
 signals an ERROR, or answers no OPERATION-STAGES that fit the operation, ends the
 startup with \"routes_invalid\" against its service."
   (let* ((composition (application-runtime-composition application))
@@ -612,7 +618,7 @@ startup with \"routes_invalid\" against its service."
         (dolist (route routes)
           (when (eq (route-capability route) (capability-spec-id capability))
             (setf (gethash route stages)
-                  (cons (%make-stages! application tag entry capability route)
+                  (cons (%make-stages! application tag entry route)
                         (service-runtime-name entry)))))))
     (sb-thread:with-mutex ((application-runtime-record-mutex application))
       (setf (application-runtime-route-table application) table
@@ -1246,9 +1252,10 @@ The steps, with the rows they apply:
    mounts and the routes (ADR 0003): for the capabilities of the enabled
    services, rule 9 (CHECK-CAPABILITY-PROVIDERS) and VALIDATE-MOUNTS of the
    configured mounts (application.capability.<name>.mount), READ-ROUTE-MANIFEST
-   of each capability's manifest and COMPOSE-ROUTE-TABLE. Then the OpenAPI
+   of each capability's manifest and of each administration group's, and
+   COMPOSE-ROUTE-TABLE. Then the OpenAPI
    document (ADR 0008): the base and the fragment of each of those
-   capabilities are checked, composed and compared with the routes, and its
+   capabilities and groups are checked, composed and compared with the routes, and its
    canonical octets and digest are kept. A refusal ends the
    startup with a reason and a log line (see the table below), before any
    service is constructed. No handler factory is called here.

@@ -143,7 +143,10 @@ whose operation has that identifier."
          (mapcar (lambda (operation)
                    (destructuring-bind (method template id &key (kind :normal) request) operation
                      (list* :method method :template template :operation-id id :kind kind
-                            :policy (compose-policy request) :contract "c"
+                            :policy (if (eq :administration kind)
+                                        '(:permission :admin)
+                                        (compose-policy request))
+                            :contract "c"
                             :handler-factory (constantly nil)
                             (and request (list :request request)))))
                  operations))))
@@ -155,23 +158,27 @@ whose operation has that identifier."
                    (format nil "~A~A" prefix capability)))
            capabilities)))
 
-(defun compose-route-table-of (mounts parts)
-  (konbini.lib.http:compose-route-table
-   mounts
-   (mapcar (lambda (part)
-             (cons (intern (string-upcase (compose-part-capability part)) :keyword)
-                   (compose-manifest (compose-part-operations part))))
-           (remove-duplicates parts :key #'compose-part-capability :test #'string= :from-end t))))
+(defun compose-route-table-of (mounts parts &optional groups)
+  (flet ((manifests (parts)
+           (mapcar (lambda (part)
+                     (cons (intern (string-upcase (compose-part-capability part)) :keyword)
+                           (compose-manifest (compose-part-operations part))))
+                   (remove-duplicates parts :key #'compose-part-capability :test #'string=
+                                            :from-end t))))
+    (konbini.lib.http:compose-route-table mounts (manifests parts) :groups (manifests groups))))
 
 (defun compose-fragments (parts)
   (mapcar (lambda (part) (check-fragment (read-source (compose-part-source part)))) parts))
 
-(defun compose-run (parts &key (base (compose-base)) mounts table (version "1.2.3"))
+(defun compose-run (parts &key (base (compose-base)) mounts table (version "1.2.3") groups)
+  "GROUPS are the parts of the administration groups, mounted at /api/v1/admin."
   (let* ((mounts (or mounts (compose-mounts (remove-duplicates
-                                             (mapcar #'compose-part-capability parts)
+                                             (append (mapcar #'compose-part-capability parts)
+                                                     (and groups (list "admin")))
                                              :test #'string=))))
-         (table (or table (compose-route-table-of mounts parts))))
-    (compose base (compose-fragments parts) mounts table :version version)))
+         (table (or table (compose-route-table-of mounts parts groups))))
+    (compose base (compose-fragments parts) mounts table
+             :version version :groups (compose-fragments groups))))
 
 (defun compose-outcome (parts &rest arguments)
   "(REASON CAPABILITY POINTER DETAIL) of the refusal, (:COMPARISON REASON), or
@@ -543,6 +550,105 @@ paths:
   (is equal '(:duplicate-tag "archives" "/tags/0" "Operations")
       (compose-outcome (list (compose-one :tags "[{name: Operations}]"
                                           :paths (format nil "{/b: {get: ~A}}" (compose-op "archives.a" :tag "Operations")))))))
+
+;;; The administration groups (Phase 3 plan, WP10)
+
+(defun compose-group (&key (capability "archives") (tags "[{name: Kept}]")
+                           (paths (format nil "{/b: {get: ~A}}" (compose-op "archives.z" :tag "Kept")))
+                           components
+                           (operations '((:get "/b" "archives.z" :kind :administration))))
+  (compose-one :capability capability :tags tags :paths paths :components components
+               :operations operations))
+
+(define-test a-group-composes-below-the-administration-mount-after-its-capability
+  (flet ((composed (parts groups)
+           (let ((document (compose-run parts :groups groups)))
+             (list (mapcar #'car (konbini.lib.json:json-object-members
+                                  (compose-get document "paths")))
+                   (map 'list (lambda (tag) (compose-get tag "name"))
+                        (compose-get document "tags"))))))
+    (let ((reader-group (compose-group :capability "reader" :tags "[{name: Read}]"
+                                       :paths (format nil "{/b: {get: ~A}}"
+                                                      (compose-op "reader.z" :tag "Read"))
+                                       :operations '((:get "/b" "reader.z" :kind :administration))))
+          (expected '(("/health" "/health/ready" "/openapi.json"
+                       "/api/v1/archives/b" "/api/v1/admin/archives/b"
+                       "/api/v1/reader/r" "/api/v1/admin/reader/b")
+                      ("Operations" "Archives" "Kept" "Reader" "Read"))))
+      (is equal expected
+          (composed (list (compose-one) (compose-reader)) (list (compose-group) reader-group)))
+      ;; whatever the order of either list
+      (is equal expected
+          (composed (list (compose-reader) (compose-one)) (list reader-group (compose-group)))))))
+
+(define-test the-two-fragments-of-a-capability-share-one-namespace-and-each-others-components
+  (let ((shared "{schemas: {archives.S: {type: object}}, parameters: {archives.P: {name: x, in: path, required: true, schema: {type: string}}}}"))
+    (is equal '(:duplicate-component "archives" "/components/schemas/archives.S" "archives.S")
+        (compose-outcome (list (compose-one :components "{schemas: {archives.S: {type: object}}}"))
+                         :groups (list (compose-group
+                                        :components "{schemas: {archives.S: {type: object}}}"))))
+    ;; a parameter and a schema that the other fragment has
+    (flet ((user (tag id kind)
+             (list :tags (format nil "[{name: ~A}]" tag)
+                   :paths (format nil "{\"/c/{x}\": {parameters: [{$ref: \"#/components/parameters/archives.P\"}], get: ~A}}"
+                                  (compose-op id :tag tag :responses "{\"200\": {description: ok, content: {application/json: {schema: {$ref: \"#/components/schemas/archives.S\"}}}}}"))
+                   :operations (list (list :get "/c/{x}" id :kind kind)))))
+      (is eq :composed
+          (compose-outcome (list (compose-one :components shared))
+                           :groups (list (apply #'compose-group
+                                                (user "Kept" "archives.z" :administration)))))
+      (is eq :composed
+          (compose-outcome (list (apply #'compose-one (user "Archives" "archives.a" :normal)))
+                           :groups (list (compose-group :components shared)))))))
+
+(define-test an-operations-facts-are-not-read-from-another-capabilitys-components
+  ;; The parameter q is there, but it is the reader's.
+  (flet ((outcome (owner)
+           (let ((components (format nil "{parameters: {~A.Q: {name: q, in: query, schema: {type: string}}}}"
+                                     owner)))
+             (compose-reason
+              (list (compose-one
+                     :paths (format nil "{/b: {get: ~A}}"
+                                    (compose-op "archives.a"
+                                                :extra (format nil "parameters: [{$ref: \"#/components/parameters/~A.Q\"}]" owner)))
+                     :operations '((:get "/b" "archives.a" :request (:query ("q"))))
+                     :components (and (string= owner "archives") components))
+                    (compose-reader :components (and (string= owner "reader") components)))))))
+    (is eq :composed (outcome "archives"))
+    (is eq :query-mismatch (outcome "reader"))))
+
+(define-test the-two-fragments-of-a-capability-repeat-no-tag-identifier-or-capability
+  (is equal '(:duplicate-tag "archives" "/tags/0" "Archives")
+      (compose-outcome (list (compose-one))
+                       :groups (list (compose-group
+                                      :tags "[{name: Archives}]"
+                                      :paths (format nil "{/b: {get: ~A}}"
+                                                     (compose-op "archives.z"))))))
+  (let ((mounts (compose-mounts '("archives" "admin"))))
+    (is equal '(:duplicate-operation-id "archives" "/paths/~1c/get/operationId" "archives.a")
+        (compose-outcome (list (compose-one))
+                         :mounts mounts
+                         :table (compose-route-table-of mounts (list (compose-one)))
+                         :groups (list (compose-group
+                                        :paths (format nil "{/c: {get: ~A}}"
+                                                       (compose-op "archives.a" :tag "Kept"))))))
+    (is equal '(:duplicate-capability "archives" "/capability" "archives")
+        (compose-outcome (list (compose-one)) :groups (list (compose-group) (compose-group))))
+    (is eq :unmounted-capability
+        (compose-reason (list (compose-one))
+                        :mounts (compose-mounts '("archives"))
+                        :table (compose-route-table-of (compose-mounts '("archives"))
+                                                       (list (compose-one)))
+                        :groups (list (compose-group))))
+    ;; the fragments of a capability the wrong way round are not its routes
+    (is equal '(:comparison :mismatch)
+        (let ((outcome (compose-outcome
+                        (list (compose-group))
+                        :mounts mounts
+                        :table (compose-route-table-of mounts (list (compose-one))
+                                                       (list (compose-group)))
+                        :groups (list (compose-one)))))
+          (if (eq :comparison (first outcome)) '(:comparison :mismatch) outcome)))))
 
 (define-test an-operation-identifier-is-unique-in-the-whole-document
   (flet ((taken (&rest base-arguments)

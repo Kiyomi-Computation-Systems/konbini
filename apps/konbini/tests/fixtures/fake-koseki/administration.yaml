@@ -1,0 +1,57 @@
+# The administrative fragment of the fake provider of accounts (ADR 0008): its
+# paths are relative to the group accounts of the administration capability. It
+# refers to components of openapi.yaml, the ordinary fragment.
+x-konbini-fragment: 1
+capability: "accounts"
+tags:
+  - name: "accounts administration"
+    description: "Accounts, for an administrator."
+paths:
+  /session:
+    get:
+      operationId: "accounts.getAdministratorSession"
+      summary: "Read the session of the signed-in administrator"
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}]
+      responses:
+        "200":
+          description: "The session."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Session"}
+              example: {authenticated: true}
+  /subjects/{subject_id}:
+    parameters:
+      - {$ref: "#/components/parameters/accounts.AdministeredSubject"}
+    delete:
+      operationId: "accounts.deleteSubject"
+      summary: "Delete a subject"
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "204":
+          description: "The subject is deleted."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "409":
+          description: "last_admin: the subject is the last administrator."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Problem"}
+                  - {$ref: "#/components/schemas/accounts.LastAdminMembers"}
+              examples:
+                last_admin: {$ref: "#/components/examples/accounts.LastAdmin"}
+components:
+  parameters:
+    accounts.AdministeredSubject:
+      name: "subject_id"
+      in: "path"
+      required: true
+      schema: {$ref: "#/components/schemas/Uuid"}

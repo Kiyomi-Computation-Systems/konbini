@@ -4,7 +4,7 @@
 ;;;;
 ;;;; The problem codes a service owns (ADR 0003, "Error catalog ownership";
 ;;;; Phase 3, WP8), from its fragment to the answer: the profile here has two
-;;;; capabilities, st and admin, each with a fragment that declares codes, of two
+;;;; capabilities, st and second, each with a fragment that declares codes, of two
 ;;;; services or of one.
 
 (defun pc-problem (code status &optional members)
@@ -56,10 +56,10 @@ in the first operation of its first path, that shows the examples KEY."
       (pc-with-member (cdr (first paths)) (car method)
                       (pc-with-member (cdr method) "responses" responses))))))
 
-(defun pc-fragment (capability manifest codes &optional shown members)
+(defun pc-fragment (capability manifest codes &optional shown members (tag capability))
   "The octets of the fragment of MANIFEST that declares and shows CODES, (CODE .
 STATUS), each with the extension MEMBERS, and shows too the examples SHOWN,
-\(KEY CODE STATUS), it does not declare."
+\(KEY CODE STATUS), it does not declare. Its one tag is TAG."
   (let* ((index 0)
          (rows (mapcar (lambda (row)
                          (list (format nil "~A.P~D" capability (incf index)) (car row) (cdr row)))
@@ -68,7 +68,7 @@ STATUS), each with the extension MEMBERS, and shows too the examples SHOWN,
      (konbini.lib.openapi:canonical-json
       (pc-showing
        (pc-with-member
-        (konbini.lib.json:parse-json (manifest-fragment-octets capability manifest))
+        (konbini.lib.json:parse-json (manifest-fragment-octets capability manifest tag))
         "components"
         (%json "examples"
                (konbini.lib.json:json-object-from-alist
@@ -94,9 +94,9 @@ STATUS), each with the extension MEMBERS, and shows too the examples SHOWN,
         (cp-operation "undeclared" "/undeclared" (cp-refusal "nobodys"))
         (cp-operation "undeclaredStage" "/undeclared-stage" (list 200 '() nil)
                       :validate (bd-refuse "nobodys"))
-        (cp-operation "foreign" "/foreign" (cp-refusal "admin_taken"))
+        (cp-operation "foreign" "/foreign" (cp-refusal "second_taken"))
         (cp-operation "foreignStage" "/foreign-stage" (list 200 '() nil)
-                      :validate (bd-refuse "admin_taken"))
+                      :validate (bd-refuse "second_taken"))
         (cp-operation "withMember" "/with-member"
                       (cp-refusal "st_taken" :members '(("artifact_id" . "secret-value"))))
         (cp-operation "withOther" "/with-other"
@@ -105,11 +105,11 @@ STATUS), each with the extension MEMBERS, and shows too the examples SHOWN,
         (cp-operation "withShared" "/with-shared"
                       (cp-refusal "conflict" :members '(("artifact_id" . "secret-value"))))))
 
-(defun pc-profile (&key (st '(("st_taken" . 409))) (admin '(("admin_taken" . 404)))
+(defun pc-profile (&key (st '(("st_taken" . 409))) (second '(("second_taken" . 404)))
                      shown members one-service?)
-  "The profile, whose capabilities st and admin declare the codes ST and ADMIN. St
+  "The profile, whose capabilities st and second declare the codes ST and SECOND. St
 shows SHOWN besides, and its codes declare the extension MEMBERS. The service st
-provides st, and the service other admin; or st both when ONE-SERVICE?."
+provides st, and the service other second; or st both when ONE-SERVICE?."
   (flet ((service (id &rest capabilities)
            (make-service-spec
             :id id :required? t :default-enabled? t
@@ -117,16 +117,16 @@ provides st, and the service other admin; or st both when ONE-SERVICE?."
                            (apply #'dp-make-service arguments))
             :capabilities capabilities)))
     (let ((st (pc-capability :st st #'pc-operations shown members))
-          (admin (pc-capability :admin admin
+          (second (pc-capability :second second
                                 (lambda ()
                                   (list (bd-operation
-                                         "ok" :get "/ok" :capability "admin"
-                                         :kind :administration :authentication :required
+                                         "ok" :get "/ok" :capability "second"
+                                         :kind :non-json :authentication :required
                                          :handler (bd-text "ok")))))))
       (make-profile :id :pc
                     :services (if one-service?
-                                  (list (service :st st admin))
-                                  (list (service :st st) (service :other admin)))))))
+                                  (list (service :st st second))
+                                  (list (service :st st) (service :other second)))))))
 
 (define-test problem-code-a-services-own-code-is-answered-as-its-problem
   (bd-with (port world application :profile (pc-profile))
@@ -142,7 +142,7 @@ provides st, and the service other admin; or st both when ONE-SERVICE?."
 (define-test problem-code-a-service-answers-its-code-under-its-other-capability
   (bd-with (port world application :profile (pc-profile :one-service? t))
     (dolist (path '("/api/v1/st/foreign" "/api/v1/st/foreign-stage"))
-      (bd-problem port 404 "admin_taken" (bd-target path)))
+      (bd-problem port 404 "second_taken" (bd-target path)))
     (is = 0 (length (bd-events world "request_failed")))))
 
 (define-test problem-code-anothers-code-is-the-generic-500
@@ -150,8 +150,8 @@ provides st, and the service other admin; or st both when ONE-SERVICE?."
     (dolist (path '("/api/v1/st/foreign" "/api/v1/st/foreign-stage"))
       (multiple-value-bind (headers body) (bd-problem port 500 "internal_error" (bd-target path))
         (declare (ignore headers))
-        (false (search "admin" body))))
-    (is equal '(("foreign" "admin_taken") ("foreign" "admin_taken"))
+        (false (search "second" body))))
+    (is equal '(("foreign" "second_taken") ("foreign" "second_taken"))
         (pc-reported world))))
 
 (defun pc-reported (world)
@@ -184,20 +184,20 @@ detail is in none."
     (collides? (pc-profile :st '(("conflict" . 409)))
                '(("st" "other") :shared-problem-code "/components/examples/st.P1"
                  "capability st conflict"))
-    (collides? (pc-profile :admin '(("other" . 409) ("st_taken" . 404)))
+    (collides? (pc-profile :second '(("other" . 409) ("st_taken" . 404)))
                '(("st" "other") :duplicate-problem-code "/components/examples/st.P1"
                  "capability st st_taken, by the services other and st"))
-    (collides? (pc-profile :one-service? t :admin '(("st_taken" . 404)))
+    (collides? (pc-profile :one-service? t :second '(("st_taken" . 404)))
                '(("st") :duplicate-problem-code "/components/examples/st.P1"
                  "capability st st_taken, twice by the service st"))
     ;; another service's example, by reference
-    (collides? (pc-profile :shown '(("admin.P1" "admin_taken" 404)))
+    (collides? (pc-profile :shown '(("second.P1" "second_taken" 404)))
                '(("st" "other") :foreign-reference
-                 "/paths/~1foreign/get/responses/404/content/application~1problem+json/examples/admin_taken"
-                 "capability st #/components/examples/admin.P1")))
+                 "/paths/~1foreign/get/responses/404/content/application~1problem+json/examples/second_taken"
+                 "capability st #/components/examples/second.P1")))
   ;; and a service's own, in its other fragment
   (false (find :foreign-reference
-               (pc-faults (pc-profile :one-service? t :shown '(("admin.P1" "admin_taken" 404))))
+               (pc-faults (pc-profile :one-service? t :shown '(("second.P1" "second_taken" 404))))
                :key #'second))
   (false (intersection '(:shared-problem-code :duplicate-problem-code :bad-problem
                          :undeclared-problem-code :foreign-reference :unused-problem-code
@@ -206,8 +206,8 @@ detail is in none."
 
 (define-test problem-code-a-collision-ends-the-start
   (dolist (row (list (list (pc-profile :st '(("conflict" . 409))) "shared-problem-code")
-                     (list (pc-profile :admin '(("st_taken" . 409))) "duplicate-problem-code")
-                     (list (pc-profile :shown '(("admin.P1" "admin_taken" 404)))
+                     (list (pc-profile :second '(("st_taken" . 409))) "duplicate-problem-code")
+                     (list (pc-profile :shown '(("second.P1" "second_taken" 404)))
                            "foreign-reference")))
     (destructuring-bind (profile reason) row
       (let* ((world (make-fk-world))

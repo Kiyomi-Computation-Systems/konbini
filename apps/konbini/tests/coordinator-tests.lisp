@@ -1569,6 +1569,7 @@ the condition arises in STOP-APPLICATION!."
                          profile :reader (lambda () (fk-database-pairs profile))))
          (application (make-application profile configuration
                                         :random-octets (fk-random world)
+                                        :listen-function (fk-null-listen-function)
                                         :lock-function (fk-lock-function world))))
     (start-application! application)
     (is eq #'monotonic-ms (getf (first (fk-world-constructor-calls world)) :clock))
@@ -1589,9 +1590,9 @@ of four passes its constructors, and the counts the source was asked for."
          (application (make-application
                        profile configuration :clock (fk-clock world)
                        :lock-function (fk-lock-function world)
+                       :listen-function (fk-null-listen-function)
                        :random-octets (lambda (count)
-                                        ;; ten octets are a request identifier's: the
-                                        ;; listener's probe at the start is a request
+                                        ;; ten octets are a request identifier's
                                         (unless (= count 10)
                                           (push count counts))
                                         (if (= count 4)
@@ -1601,7 +1602,8 @@ of four passes its constructors, and the counts the source was asked for."
     (start-application! application)
     (let ((jitter (getf (first (fk-world-constructor-calls world)) :jitter)))
       (is equal '(32 16) counts)
-      (values (funcall jitter) (funcall jitter) counts))))
+      (multiple-value-prog1 (values (funcall jitter) (funcall jitter) counts)
+        (stop-application! application)))))
 
 (define-test coordinator-the-default-jitter-is-four-octets-over-two-to-the-32
   (multiple-value-bind (first second counts) (fk-default-jitter '(1 2 3 4))

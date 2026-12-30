@@ -407,3 +407,14 @@
     (is equal '() (headers :post "/items"))
     (is equal '(("If-None-Match" "header" nil)) (headers :get "/items/{item_id}"))
     (is equal '(("If-Match" "header" t)) (headers :put "/items/{item_id}"))))
+
+(define-test the-administrative-count-is-of-the-items
+  (with-client (client)
+    (flet ((counted ()
+             (let ((*mount* *group-mount*))
+               (json-object-get (nth-value 2 (request! client :get "/item-count"))
+                                "item_count"))))
+      (is = 0 (counted))
+      (create! client "a")
+      (create! client "b")
+      (is = 2 (counted)))))

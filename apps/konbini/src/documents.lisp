@@ -46,14 +46,26 @@ number the form does not: the composed document could not be written."
       (document-invalid (condition)
         (%refuse-documents! :base-invalid nil nil (%document-fault condition))))))
 
-(defun %checked-fragment (service capability)
-  "The FRAGMENT of CAPABILITY, a CAPABILITY-SPEC of SERVICE, a SERVICE-SPEC,
-else PROFILE-DOCUMENTS-INVALID. A fragment function that signals an ERROR is
+(defun %call-naming-group (function)
+  "What FUNCTION, which checks an administrative fragment, answers; what it refuses is
+signalled again with a detail that says which of the two fragments it is of."
+  (handler-case (funcall function)
+    (profile-documents-invalid (condition)
+      (%refuse-documents! (profile-documents-invalid-reason condition)
+                          (profile-documents-invalid-service condition)
+                          (profile-documents-invalid-capability condition)
+                          (format nil "the administrative fragment: ~A"
+                                  (profile-documents-invalid-detail condition))))))
+
+(defun %checked-fragment (service capability function)
+  "The FRAGMENT that FUNCTION, the fragment function of CAPABILITY or of its
+administration group, answers for SERVICE, a SERVICE-SPEC, else
+PROFILE-DOCUMENTS-INVALID. A fragment function that signals an ERROR is
 :FRAGMENT-UNREADABLE, and nothing of its condition is kept."
   (let* ((service-name (service-spec-name service))
          (name (capability-spec-name capability))
          (octets (handler-case
-                     (let ((answer (funcall (capability-spec-fragment capability))))
+                     (let ((answer (funcall function)))
                        (check-type answer (vector (unsigned-byte 8)))
                        answer)
                    (error ()
@@ -71,19 +83,33 @@ else PROFILE-DOCUMENTS-INVALID. A fragment function that signals an ERROR is
                                   (fragment-capability fragment))))
     fragment))
 
+(defun %checked-fragments (entries &optional (checkpoint (constantly nil)))
+  "Two lists for ENTRIES, conses (CAPABILITY-SPEC . SERVICE-SPEC): the FRAGMENT of
+each, and the administrative FRAGMENT of each of CONTRIBUTING-CAPABILITIES.
+CHECKPOINT is called before each."
+  (flet ((checked (entry function)
+           (funcall checkpoint)
+           (%checked-fragment (cdr entry) (car entry) function)))
+    (values (mapcar (lambda (entry) (checked entry (capability-spec-fragment (car entry))))
+                    entries)
+            (mapcar (lambda (entry)
+                      (%call-naming-group
+                       (lambda ()
+                         (checked entry (administration-group-fragment
+                                         (capability-spec-administration (car entry)))))))
+                    (contributing-capabilities entries)))))
+
 (defun check-profile-documents (profile &key (base (application-base-document)))
   "PROFILE, when BASE, the octets of a base document, and the fragment of
-EVERY capability of PROFILE, enabled or not, are good: CHECK-BASE and
+EVERY capability of PROFILE, and of its administration group, enabled or not, are
+good: CHECK-BASE and
 CHECK-FRAGMENT accept them and each fragment declares the capability it was
 given for. Else PROFILE-DOCUMENTS-INVALID, of the first at fault: the base,
-then each capability in profile order."
+then each capability in profile order, then each group."
   (check-type profile profile)
   (check-type base (vector (unsigned-byte 8)))
   (%checked-base base)
-  (mapc (lambda (service)
-          (mapc (lambda (capability) (%checked-fragment service capability))
-                (service-spec-capabilities service)))
-        (profile-services profile))
+  (%checked-fragments (mounted-capabilities (profile-services profile)))
   profile)
 
 ;;; Composition
@@ -91,7 +117,8 @@ then each capability in profile order."
 (defun %composed-document (base entries mounts table version catalog
                            &key (checkpoint (constantly nil)))
   "Two values: the composed document of BASE, the octets of a base document, and the
-fragments of ENTRIES, (CAPABILITY-SPEC . SERVICE-SPEC), under MOUNTS and the
+fragments of ENTRIES, (CAPABILITY-SPEC . SERVICE-SPEC), those of their
+administration groups included, under MOUNTS and the
 route TABLE composed from them, with VERSION as info.version: check the base and
 each fragment (CHECKPOINT is called before each), compose them, and compare the
 routes, the application's own included, with the document; and the problem
@@ -100,19 +127,21 @@ catalog CATALOG, the shared one, with the problems those services declare
 PROFILE-DOCUMENTS-INVALID, COMPOSITION-FAILED, COMPARISON-FAILED or
 CANONICAL-UNWRITABLE, as each step does. The start and COMPOSE-PROFILE-DOCUMENT
 both compose here."
-  (let* ((checked-base (%checked-base base))
-         (fragments (mapcar (lambda (entry)
-                              (funcall checkpoint)
-                              (%checked-fragment (cdr entry) (car entry)))
-                            entries))
-         (document (compose checked-base fragments mounts table :version version)))
-    (compare-routes (append (table-triples table) (%operational-triples))
-                    (document-triples document))
-    (values document
-            (compose-problems catalog
-                              (mapcar (lambda (entry fragment)
-                                        (cons (service-spec-name (cdr entry)) fragment))
-                                      entries fragments)))))
+  (let ((checked-base (%checked-base base)))
+    (multiple-value-bind (fragments groups) (%checked-fragments entries checkpoint)
+      (let ((document (compose checked-base fragments mounts table
+                               :version version :groups groups)))
+        (flet ((contributions (entries fragments)
+                 (mapcar (lambda (entry fragment)
+                           (cons (service-spec-name (cdr entry)) fragment))
+                         entries fragments)))
+          (compare-routes (append (table-triples table) (%operational-triples))
+                          (document-triples document))
+          (values document
+                  (compose-problems
+                   catalog
+                   (append (contributions entries fragments)
+                           (contributions (contributing-capabilities entries) groups)))))))))
 
 (defun %id-list? (value)
   "True when VALUE is a proper list of keywords."
@@ -122,12 +151,16 @@ both compose here."
   "A function of a capability's mount key that answers its mount: the one MOUNTS,
 (CAPABILITY-ID . MOUNT), gives it, else its default."
   (let ((table (make-hash-table :test 'equal)))
-    (mapc (lambda (entry)
-            (let ((capability (car entry)))
-              (setf (gethash (capability-mount-key (capability-spec-name capability)) table)
-                    (or (cdr (assoc (capability-spec-id capability) mounts))
-                        (capability-spec-default-mount capability)))))
-          (mounted-capabilities (profile-services profile)))
+    (flet ((keep! (key id default)
+             (setf (gethash key table) (or (cdr (assoc id mounts)) default))))
+      (mapc (lambda (entry)
+              (let ((capability (car entry)))
+                (keep! (capability-mount-key (capability-spec-name capability))
+                       (capability-spec-id capability)
+                       (capability-spec-default-mount capability))))
+            (mounted-capabilities (profile-services profile)))
+      (keep! (administration-mount-key) +administration-capability+
+             +administration-default-mount+))
     (lambda (key) (values (gethash key table)))))
 
 (defun %enablement-settings (profile enabled)
@@ -147,7 +180,8 @@ which the plan refuses."
   "The composed document, a transport value, that a start of PROFILE with the
 services of ENABLED, a list of service ids, and no other enabled would publish
 with VERSION, a non-empty string, as its build version. MOUNTS, an alist of
-\(CAPABILITY-ID . MOUNT), says another mount than a capability's default; BASE
+\(CAPABILITY-ID . MOUNT), says another mount than a capability's default, :ADMIN
+being the administration capability; BASE
 is the octets of the base document. Nothing is constructed.
 
 It signals what the start's steps signal: ACTIVATION-INVALID for an ENABLED
@@ -164,12 +198,18 @@ CANONICAL-UNWRITABLE."
          (specs (activation-plan-enabled plan))
          (entries (mounted-capabilities specs))
          (mount-map (validate-capability-mounts specs (%mount-lookup profile mounts)))
-         (manifests (mapcar (lambda (entry)
-                              (cons (capability-spec-id (car entry))
-                                    (read-route-manifest
-                                     (funcall (capability-spec-manifest (car entry))))))
-                            entries))
-         (table (compose-route-table mount-map manifests)))
+         (table (flet ((manifests (entries function-of)
+                         (mapcar (lambda (entry)
+                                   (cons (capability-spec-id (car entry))
+                                         (read-route-manifest
+                                          (funcall (funcall function-of (car entry))))))
+                                 entries)))
+                  (compose-route-table
+                   mount-map
+                   (manifests entries #'capability-spec-manifest)
+                   :groups (manifests (contributing-capabilities entries)
+                                      #'%group-manifest-function)
+                   :administration +administration-capability+))))
     (values (%composed-document base entries mount-map table version
                                 (read-application-catalog (application-problems))))))
 

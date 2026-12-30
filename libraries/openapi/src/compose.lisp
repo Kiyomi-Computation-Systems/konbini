@@ -1,8 +1,9 @@
 (in-package #:konbini.lib.openapi)
 
 ;;;; Composition (ADR 0008, "Composition and boot contract", steps 1 to 5):
-;;;; the base document and one fragment for each enabled capability become
-;;;; the one public document. Pure: it reads no source and keeps no state.
+;;;; the base document, one fragment for each enabled capability and the
+;;;; administrative fragment of each that contributes one become the one public
+;;;; document. Pure: it reads no source and keeps no state.
 
 (alexandria:define-constant +added-responses+
     '(("400" "MalformedRequestResponse" :always)
@@ -81,28 +82,55 @@ empty list when there is no object there."
              :key (lambda (entry) (string-downcase (symbol-name (car entry))))
              :test #'string=)))
 
+(defstruct (%placed (:include fragment)
+                    (:constructor %placed (capability document mount))
+                    (:copier nil))
+  "A FRAGMENT with the MOUNT its paths stand below: its capability's, or for an
+administrative fragment its group's; NIL when there is none."
+  (mount nil :type (or null string) :read-only t))
+
+(defun %in-order (fragments groups mounts)
+  "FRAGMENTS and the administrative GROUPS as %PLACED under MOUNTS, in ascending
+order of capability, the ordinary fragment of a capability before its group. The
+administration capability is :ADMIN, GROUP-MOUNT-OF's default: the public contract has
+one name for it (ADR 0003), and no caller composes a document under another."
+  (flet ((placed (list mount-function)
+           (mapcar (lambda (fragment)
+                     (let ((capability (%fragment-capability fragment)))
+                       (%placed capability (%fragment-document fragment)
+                                (funcall mount-function mounts capability))))
+                   list)))
+    (stable-sort (append (placed fragments #'%mount-for) (placed groups #'group-mount-of))
+                 #'string< :key #'%fragment-capability)))
+
+(defun %documents-of (capability fragments)
+  "The documents of the one or two of FRAGMENTS that are of CAPABILITY: each may
+refer to the other's components."
+  (mapcar #'%fragment-document
+          (remove capability fragments :key #'%fragment-capability :test-not #'string=)))
+
 (defun %map-operations (function fragments)
-  "Calls FUNCTION with the capability, the path, the method and the operation
+  "Calls FUNCTION with the fragment, the path, the method and the operation
 of each operation under the paths of FRAGMENTS, in order."
   (dolist (fragment fragments)
     (dolist (path (%entries-of (%fragment-document fragment) "paths"))
       (dolist (member (%item-operations (cdr path)))
-        (funcall function (%fragment-capability fragment) (car path) (car member) (cdr member))))))
+        (funcall function fragment (car path) (car member) (cdr member))))))
 
 ;;; The rules before the comparison
 
-(defun %check-compose-capabilities (fragments mounts)
-  "FRAGMENTS are sorted by capability."
-  (mapl (lambda (tail)
-          (let ((capability (%fragment-capability (first tail))))
-            (when (and (rest tail)
-                       (string= capability (%fragment-capability (second tail))))
-              (%compose-fault :duplicate-capability capability "/capability" capability))))
-        fragments)
-  (dolist (fragment fragments)
-    (let ((capability (%fragment-capability fragment)))
-      (unless (%mount-for mounts capability)
-        (%compose-fault :unmounted-capability capability "/capability")))))
+(defun %check-compose-capabilities (fragments groups ordered)
+  "One fragment of a capability in FRAGMENTS and one in GROUPS at most, and a mount
+for each of ORDERED, both of them placed."
+  (dolist (list (list fragments groups))
+    (mapl (lambda (tail)
+            (let ((capability (first tail)))
+              (when (and (rest tail) (string= capability (second tail)))
+                (%compose-fault :duplicate-capability capability "/capability" capability))))
+          (sort (mapcar #'%fragment-capability list) #'string<)))
+  (dolist (fragment ordered)
+    (unless (%placed-mount fragment)
+      (%compose-fault :unmounted-capability (%fragment-capability fragment) "/capability"))))
 
 (defun %holds-segments? (path mount)
   "True when the segments of MOUNT stand in a row among those of PATH; both
@@ -233,10 +261,10 @@ status, so no answer can be held to it."
       (dolist (fragment fragments)
         (take (%fragment-capability fragment) (%fragment-document fragment))))))
 
-(defun %check-places (fragments mounts)
+(defun %check-places (fragments)
   (let ((taken (make-hash-table :test 'equal)))
     (dolist (fragment fragments)
-      (let ((mount (%mount-for mounts (%fragment-capability fragment))))
+      (let ((mount (%placed-mount fragment)))
         (dolist (path (%entries-of (%fragment-document fragment) "paths"))
           (let* ((composed (concatenate 'string mount (car path)))
                  (key (place-key composed)))
@@ -303,11 +331,11 @@ component section of the base and has no value of its own."
   (mapcar (lambda (member) (%path-unit nil (car member) (cdr member)))
           (%entries-of base-document "paths")))
 
-(defun %fragment-path-units (fragments mounts)
+(defun %fragment-path-units (fragments)
   "The units of the paths of FRAGMENTS at their composed paths."
   (alexandria:mappend
    (lambda (fragment)
-     (let ((mount (%mount-for mounts (%fragment-capability fragment))))
+     (let ((mount (%placed-mount fragment)))
        (mapcar (lambda (member)
                  (%path-unit (%fragment-capability fragment)
                              (concatenate 'string mount (car member))
@@ -434,10 +462,10 @@ operations. ROUTES maps (METHOD . PATH) to the route's operation."
 
 (defun %check-owned-statuses (fragments)
   (%map-operations
-   (lambda (capability path method operation)
+   (lambda (fragment path method operation)
      (dolist (response (%entries-of operation "responses"))
        (when (assoc (car response) +added-responses+ :test #'string=)
-         (%compose-fault :composer-owned-status capability
+         (%compose-fault :composer-owned-status (%fragment-capability fragment)
                          (%pointer "/paths" path method "responses" (car response))
                          (car response)))))
    fragments))
@@ -475,11 +503,12 @@ an alternative of its own."
                           (equal (first offered) (%session-scheme-name (json-object-members schemes)))))
            (:any (= (length offered) (length (json-object-members schemes))))))))
 
-(defun %check-security (fragments mounts routes schemes)
+(defun %check-security (fragments routes schemes)
   (%map-operations
-   (lambda (capability path method operation)
-     (let ((pointer (%pointer "/paths" path method))
-           (route (gethash (cons method (concatenate 'string (%mount-for mounts capability) path))
+   (lambda (fragment path method operation)
+     (let ((capability (%fragment-capability fragment))
+           (pointer (%pointer "/paths" path method))
+           (route (gethash (cons method (concatenate 'string (%placed-mount fragment) path))
                            routes)))
        (multiple-value-bind (security present?) (json-object-get operation "security")
          (unless present?
@@ -498,7 +527,7 @@ an alternative of its own."
   "A fragment's operation and what it is compared with: POINTER its place in
 the fragment, PATH its composed path, ROUTE the operation of its route,
 PARAMETERS its parameters and DOCUMENTS the documents whose components a
-reference of it may name, the fragment's and then the base."
+reference of it may name, those of its capability's fragments and then the base."
   (capability "" :read-only t)
   (pointer "" :read-only t)
   (path "" :read-only t)
@@ -548,13 +577,13 @@ left to the reference rule."
                 (setf (gethash (cons in key) parameters) (list in key parameter))))))))
     (alexandria:hash-table-values parameters)))
 
-(defun %requests (fragments mounts routes base-document)
+(defun %requests (fragments routes base-document)
   "A %REQUEST for each operation under the paths of FRAGMENTS, in order."
   (alexandria:mappend
    (lambda (fragment)
      (let* ((capability (%fragment-capability fragment))
-            (mount (%mount-for mounts capability))
-            (documents (list (%fragment-document fragment) base-document)))
+            (mount (%placed-mount fragment))
+            (documents (append (%documents-of capability fragments) (list base-document))))
        (alexandria:mappend
         (lambda (path)
           (let ((composed (concatenate 'string mount (car path))))
@@ -1049,25 +1078,30 @@ listener URLs, database paths, ... secret references\"."
         ((stringp value) (copy-seq value))
         (t value)))
 
-(defun compose (base fragments mounts table &key version)
+(defun compose (base fragments mounts table &key version groups)
   "The composed public document, a fresh transport value, of BASE (a BASE of
 CHECK-BASE), FRAGMENTS (a proper list of FRAGMENTs of CHECK-FRAGMENT, one for
 each enabled capability, in any order), MOUNTS (a KONBINI.LIB.HTTP:MOUNT-MAP)
 and TABLE (the ROUTE-TABLE composed from those mounts and the enabled
 providers' manifests). VERSION is the application's build version, a string
-that is not empty, and becomes /info/version. Anything else is a TYPE-ERROR
+that is not empty, and becomes /info/version. GROUPS, a list like FRAGMENTS, holds
+the administrative fragment of each capability that contributes a group: its
+paths stand below KONBINI.LIB.HTTP:GROUP-MOUNT-OF of its capability, and nothing
+in it says that it is one. Below, a fragment is one of either list. Anything else is a TYPE-ERROR
 by CHECK-TYPE. No argument is changed, and the answer shares no object or
 array with them that a caller could change through it.
 
-The answer does not depend on the order of FRAGMENTS. It is built so:
+The answer does not depend on the order of FRAGMENTS or of GROUPS. The order of
+capabilities is ascending (STRING<), and the two fragments of one capability are in
+the order ordinary, administrative. It is built so:
 
   1. The root is the base's members in the base's order, with info/version
      replaced. A fragment's marker and its capability member are left out.
   2. tags: the base's, then each fragment's in ascending order of capability
      (STRING<), each in its own order.
   3. paths: the base's three, then each fragment's in that order of
-     capabilities and its own order, each path being the capability's mount
-     followed by the fragment's relative path.
+     capabilities and its own order, each path being the capability's mount, or
+     its group's, followed by the fragment's relative path.
   4. components: for each section in the base's order, then any section only
      fragments have in the order of *COMPONENT-SECTIONS*, the base's entries
      and then each fragment's in that order of capabilities.
@@ -1091,15 +1125,17 @@ and its components, and then each capability's tags, paths and components.
 CAPABILITY is the fragment's where one is to blame.
 
 The caller owns step 1 of ADR 0008: one fragment for each enabled provider,
-its capability the provider's (the plan's WP19). The operations of callbacks
+its capability the provider's (the plan's WP19), and one more for a provider's group. The operations of callbacks
 are requests the application sends: they have no route, are given no added
 responses, may write those statuses, and their security, parameters and bodies
 are not compared.
-:MOUNT-IN-PATH, :DUPLICATE-COMPONENT and :MISSING-COMPONENT cannot be reached
+:MOUNT-IN-PATH and :MISSING-COMPONENT cannot be reached
 through CHECK-FRAGMENT and CHECK-BASE as they stand and are kept as guards.
 
-  :DUPLICATE-CAPABILITY     two fragments of one capability. Detail: it.
-  :UNMOUNTED-CAPABILITY     a fragment whose capability MOUNTS does not bind.
+  :DUPLICATE-CAPABILITY     two fragments of one capability in FRAGMENTS, or in
+                            GROUPS. Detail: it.
+  :UNMOUNTED-CAPABILITY     a fragment whose capability MOUNTS does not bind, or
+                            one of GROUPS when it does not bind :ADMIN.
                             (Capabilities are keywords in MOUNTS and strings
                             in fragments: \"archives\" is :ARCHIVES.)
   :MOUNT-IN-PATH            a fragment's relative path that holds, as whole
@@ -1108,8 +1144,9 @@ through CHECK-FRAGMENT and CHECK-BASE as they stand and are kept as guards.
   :DUPLICATE-TAG            a tag name the base or an earlier fragment has,
                             whether or not the two tags are equal: tags are
                             never merged. Detail: the name.
-  :DUPLICATE-COMPONENT      a component key its section already has. Detail:
-                            the key.
+  :DUPLICATE-COMPONENT      a component key its section already has: the two
+                            fragments of one capability share the prefix.
+                            Detail: the key.
   :DUPLICATE-OPERATION-ID   an operationId an earlier operation has,
                             anywhere: paths, the base's included, and the
                             path items and callbacks of components. Detail:
@@ -1148,7 +1185,7 @@ through CHECK-FRAGMENT and CHECK-BASE as they stand and are kept as guards.
 The next four compare a fragment's operation with its route's. Its parameters
 are those of its path item and its own, which override them by name and in; a
 parameter that is a reference is followed through the parameter components of
-the fragment and of the base, and one that ends nowhere there is not counted
+the fragments of its capability and of the base, and one that ends nowhere there is not counted
 (:UNRESOLVED-REFERENCE's, when it names nothing at all). Each has the
 operation's pointer in the fragment.
 
@@ -1161,8 +1198,8 @@ operation's pointer in the fragment.
                             Detail: likewise.
   :BODY-MISMATCH            OPERATION-BODY :NONE with a requestBody member;
                             :JSON without a requestBody, its own or the
-                            component of the fragment or the base it refers
-                            to, whose content has application/json; :MERGE-PATCH
+                            component of its capability's fragments or the base it
+                            refers to, whose content has application/json; :MERGE-PATCH
                             without one that has application/merge-patch+json.
                             Detail: \"none\", \"json\" or \"merge-patch\".
   :VALIDATOR-MISMATCH       OPERATION-VALIDATOR :REQUIRED without an
@@ -1216,19 +1253,20 @@ operation's pointer in the fragment.
                             Pointer: the place; detail: the schema pointer."
   (check-type base base)
   (check-type fragments (satisfies %fragment-list?))
+  (check-type groups (satisfies %fragment-list?))
   (check-type mounts mount-map)
   (check-type table route-table)
   (check-type version (satisfies %build-version?))
   (let ((root (%base-document base))
-        (ordered (stable-sort (copy-list fragments) #'string< :key #'%fragment-capability)))
-    (%check-compose-capabilities ordered mounts)
+        (ordered (%in-order fragments groups mounts)))
+    (%check-compose-capabilities fragments groups ordered)
     (%check-mounts-in-paths ordered mounts)
     (%check-compose-tags root ordered)
     (%check-component-keys root ordered)
     (%check-identifiers root ordered)
-    (%check-places ordered mounts)
+    (%check-places ordered)
     (%check-path-items ordered)
-    (let ((paths (%fragment-path-units ordered mounts))
+    (let ((paths (%fragment-path-units ordered))
           (routes (%route-operations table)))
       (compare-routes (table-triples table)
                       (document-triples
@@ -1236,9 +1274,9 @@ operation's pointer in the fragment.
                         "paths" (konbini.lib.json:json-object-from-alist (%unit-members paths)))))
       (%check-response-keys root ordered)
       (%check-owned-statuses ordered)
-      (%check-security ordered mounts routes
+      (%check-security ordered routes
                        (values (%get (%get root "components") "securitySchemes")))
-      (%check-facts (%requests ordered mounts routes root))
+      (%check-facts (%requests ordered routes root))
       (%check-added-supplied root)
       (let* ((tags (%all-tag-units root ordered))
              (all-paths (append (%base-path-units root)

@@ -1,0 +1,30 @@
+# The administrative fragment of the fake provider of archives (ADR 0008): its
+# paths are relative to the group archives of the administration capability.
+x-konbini-fragment: 1
+capability: "archives"
+tags:
+  - name: "archives administration"
+    description: "Archived items, for an administrator."
+paths:
+  /item-count:
+    get:
+      operationId: "archives.countItems"
+      summary: "Count the items"
+      tags: ["archives administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "200":
+          description: "The number of items."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/archives.ItemCount"}
+              example: {item_count: 0}
+components:
+  schemas:
+    archives.ItemCount:
+      type: "object"
+      properties:
+        item_count: {type: "integer", minimum: 0}
+      required: ["item_count"]
