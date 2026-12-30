@@ -26,7 +26,6 @@ to DATABASE-LOCK. The one global of the library; guarded by
 (defconstant +lock-file-mode+ #o600 "The mode of a created lock file.")
 (defconstant +enotdir+ 20 "ENOTDIR on Linux.")
 (defconstant +eloop+ 40 "ELOOP on Linux.")
-(defconstant +s-ifmt+ #o170000 "The file type bits of st_mode.")
 (defconstant +s-ifdir+ #o040000 "A directory.")
 (defconstant +s-iflnk+ #o120000 "A symbolic link.")
 

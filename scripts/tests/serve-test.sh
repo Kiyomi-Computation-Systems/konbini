@@ -205,5 +205,20 @@ check "storage: one line names it" \
 check "storage: no debugger prompt" no_prompt "$dir/a.err"
 check "storage: standard output holds only events" only_json "$dir/a.out"
 
+### 8. A start refused for a damaged database leaves the log beside it, which may
+### hold the only copy of the last commits (FL-APP-19).
+new_case
+leave_log "$db" "INSERT INTO notes (body) VALUES ('only in the log')"
+damage "$db"
+check "damaged: there is a log" test -s "$db-wal"
+before=$(files_of "$db")
+serve a
+wait_exit "$pid" 30
+show a
+check "damaged: the exit status is 1" [ "$status" = 1 ]
+check "damaged: the start is refused" last_has "$dir/a.out" 'spine-store:preflight_failed'
+check "damaged: the main file and the log are unchanged" [ "$before" = "$(files_of "$db")" ]
+check "damaged: the log is there" test -s "$db-wal"
+
 printf 'serve-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

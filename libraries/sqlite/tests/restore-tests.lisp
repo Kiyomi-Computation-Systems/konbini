@@ -446,3 +446,147 @@ result CODE. Every other query of the library runs."
            (lambda ()
              (replace-database! (acquire-database-lock! database) backup
                                 (items-registry))))))))
+
+;;; A log beside a main file that is no sound database (FL-APP-19)
+
+(defun dl-damage! (path damage)
+  "Damage the main file PATH: :HEADER overwrites its first 100 octets, :SHORT
+keeps 50 of them and :EMPTY none."
+  (let ((octets (read-octets path)))
+    (write-octets! path
+                   (ecase damage
+                     (:header (fill (copy-seq octets) 88 :end 100))
+                     (:short (subseq octets 0 50))
+                     (:empty (octet-vector))))))
+
+(defun dl-answer (condition)
+  "What tells one refusal of an open from another, or NIL without a CONDITION."
+  (etypecase condition
+    (null nil)
+    (database-unavailable (database-unavailable-reason condition))
+    (database-setting-rejected (database-setting-rejected-setting condition))))
+
+(defun dl-check-kept (path expected function description)
+  "Call FUNCTION and check that it is refused with EXPECTED and that the main
+file at PATH and its log, which is not empty, keep every octet."
+  (let* ((log-file (concatenate 'string path "-wal"))
+         (main (read-octets path))
+         (log-octets (read-octets log-file)))
+    (true (plusp (length log-octets)) "~A: there is a log" description)
+    (is eq expected (dl-answer (condition-of function)) "~A" description)
+    (true (equalp main (read-octets path)) "~A: the main file is unchanged" description)
+    (true (equalp log-octets (read-octets log-file)) "~A: the log is unchanged" description)))
+
+(defparameter *dl-damages*
+  '((:header :not-a-database) (:short :not-a-database) (:empty :journal-mode))
+  "Each damage of DL-DAMAGE! and the answer of an open.")
+
+(define-test a-refused-verification-or-backup-of-a-damaged-file-leaves-its-log
+  (dolist (row *dl-damages*)
+    (destructuring-bind (damage expected) row
+      (with-temporary-directory (directory)
+        (let ((path (rs-crashed-database directory))
+              (copy (database-path-in (sub-directory directory "backups") "copy.db")))
+          (dl-damage! path damage)
+          (dl-check-kept path expected (lambda () (verify-database path (items-registry)))
+                         (list :verify damage))
+          (dl-check-kept path expected (lambda () (backup-database! path copy (items-registry)))
+                         (list :backup damage))
+          (true (directory-empty? (concatenate 'string directory "backups/"))))))))
+
+(define-test a-refused-open-of-a-damaged-file-leaves-its-log-for-every-role
+  ;; :MIGRATION makes a database of an empty file, so it is not refused one.
+  (dolist (role +connection-roles+)
+    (dolist (row (if (eq role :migration)
+                     (remove :empty *dl-damages* :key #'first)
+                     *dl-damages*))
+      (destructuring-bind (damage expected) row
+        (with-temporary-directory (directory)
+          (let ((path (rs-crashed-database directory)))
+            (dl-damage! path damage)
+            (dl-check-kept path expected
+                           (lambda () (close-connection! (open-connection! path role)))
+                           (list role damage))))))))
+
+(define-test a-database-whose-log-holds-the-first-page-is-read-whatever-its-header
+  ;; Why the header is not judged before SQLite opens the file: a change of the
+  ;; schema puts page 1 in the log, and the database is then whole.
+  (with-temporary-directory (directory)
+    (let* ((source (filled-items-database (sub-directory directory "writer") :rows 3))
+           (path (database-path-in (sub-directory directory "live") "app.db")))
+      (with-connection (holder source :worker)
+        (execute! holder "CREATE TABLE extra (x)")
+        (copy-main-file! source path)
+        (copy-main-file! (concatenate 'string source "-wal") (concatenate 'string path "-wal")))
+      (dl-damage! path :header)
+      (true (verification-ok? (check-verification-leaves-file-alone path (items-registry))))
+      (is = 3 (length (item-labels path))))))
+
+(define-test a-writers-close-still-moves-the-log-into-a-sound-database
+  (dolist (role '(:request :worker :supervisor :migration :probe))
+    (with-temporary-directory (directory)
+      (let ((path (rs-crashed-database directory)))
+        (is = 5 (length (item-labels path)) "a reader sees the rows of the log")
+        (true (plusp (length (read-octets (concatenate 'string path "-wal"))))
+              "and leaves the log")
+        (close-connection! (open-connection! path role))
+        (is equal '() (rs-companions path) "~S" role)
+        (is = 5 (length (rs-rows-of-the-main-file path directory)) "~S" role)))))
+
+(define-test an-empty-file-behind-a-symbolic-link-keeps-its-log
+  ;; SQLite follows the link, so the log it would delete is beside the file.
+  (with-temporary-directory (directory)
+    (let ((path (rs-crashed-database directory))
+          (link (database-path-in (sub-directory directory "link") "app.db")))
+      (dl-damage! path :empty)
+      (is eql 0 (make-symlink! path link))
+      (dl-check-kept path :journal-mode (lambda () (verify-database link (items-registry)))
+                     "through a link"))))
+
+(define-test a-fifo-is-not-taken-for-an-empty-file
+  (with-temporary-directory (directory)
+    (let ((path (database-path-in directory "app.db")))
+      (is eql 0 (sb-alien:alien-funcall
+                 (sb-alien:extern-alien "mkfifo" (function sb-alien:int sb-alien:c-string
+                                                           sb-alien:unsigned-int))
+                 path #o600))
+      (is eq :cannot-open (dl-answer (condition-of
+                                      (lambda () (verify-database path (items-registry)))))))))
+
+(define-test an-empty-file-that-cannot-be-written-is-read-only
+  (if (running-as-root?)
+      (note-root! "an-empty-file-that-cannot-be-written-is-read-only")
+      (with-temporary-directory (directory)
+        (let* ((path (rs-crashed-database directory))
+               (live (concatenate 'string directory "live")))
+          (dl-damage! path :empty)
+          (flet ((check (name mode normal)
+                   (change-mode! name mode)
+                   (unwind-protect
+                        (dl-check-kept path :read-only
+                                       (lambda () (verify-database path (items-registry)))
+                                       name)
+                     (change-mode! name normal))))
+            (check live #o555 #o755)
+            (check path #o444 #o644))))))
+
+(define-test an-open-whose-checkpoint-setting-sqlite-refuses-fails-and-leaves-the-log
+  ;; FAIL-AT is the call that fails, 1 before the first read and 2 once the
+  ;; settings hold; ANSWER is SQLite's result code and the value in force.
+  (dolist (row '((1 (1 -1)) (1 (1 1)) (1 (0 0)) (2 (1 -1)) (2 (1 0)) (2 (0 1))))
+    (destructuring-bind (fail-at answer) row
+      (with-temporary-directory (directory)
+        (let ((path (rs-crashed-database directory))
+              (calls 0))
+          (with-encapsulation ('konbini.lib.sqlite::%configure-no-checkpoint-on-close!
+                               'dl-configure
+                               (lambda (real connection on?)
+                                 (if (= fail-at (incf calls))
+                                     (values-list answer)
+                                     (funcall real connection on?))))
+            (dl-check-kept path :checkpoint-on-close
+                           (lambda () (close-connection! (open-connection! path :worker)))
+                           row))
+          (is = fail-at calls)
+          (is equal '() (open-descriptors-of
+                         (resolved-path (concatenate 'string directory "live/") "app.db"))))))))

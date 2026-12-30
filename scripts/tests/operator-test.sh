@@ -330,6 +330,40 @@ check "interrupt: the signal is 2" has int '"signal":2'
 check "interrupt: nothing named int.db is left" none_left int.db
 check "interrupt: nothing on standard error" quiet int
 
+### K2. A log left beside the database outlives verify-db, and a restore that is
+### refused (FL-APP-19): of a sound database, of a damaged one and of an empty file.
+new_case
+leave_log "$db" "INSERT INTO notes (body) VALUES ('only in the log')"
+check "log: there is one" test -s "$db-wal"
+before=$(files_of "$db")
+run a verify-db spine-store
+check "log, sound: verify-db exit 0" [ "$status" = 0 ]
+check "log, sound: the files are unchanged" [ "$before" = "$(files_of "$db")" ]
+for state in damaged empty; do
+  new_case
+  run src backup spine-store "$dir/src.db"
+  check "log, $state: the source backup" [ "$status" = 0 ]
+  leave_log "$db" "INSERT INTO notes (body) VALUES ('only in the log')"
+  check "log, $state: there is one" test -s "$db-wal"
+  if [ "$state" = damaged ]; then
+    damage "$db"
+    reason='"reason":"database_unavailable","detail":"not_a_database"'
+  else
+    : >"$db"
+    reason='"reason":"database_setting_rejected","detail":"journal_mode"'
+  fi
+  before=$(files_of "$db")
+  run "v-$state" verify-db spine-store
+  check "log, $state: verify-db exit 1" [ "$status" = 1 ]
+  check "log, $state: verify-db reason" has "v-$state" "$reason"
+  check "log, $state: verify-db leaves the files" [ "$before" = "$(files_of "$db")" ]
+  run "r-$state" restore spine-store "$dir/src.db" --backup "$dir/r.db" --confirm
+  check "log, $state: restore exit 1" [ "$status" = 1 ]
+  check "log, $state: restore reason" has "r-$state" "$reason"
+  check "log, $state: restore leaves the files" [ "$before" = "$(files_of "$db")" ]
+  check "log, $state: the log is there" test -s "$db-wal"
+done
+
 ### L. Every command's standard output holds only events.
 while read -r file; do
   check "only events: ${file#"$tmp"/}" only_json "$file"

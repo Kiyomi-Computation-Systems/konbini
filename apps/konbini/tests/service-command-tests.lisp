@@ -648,3 +648,47 @@ once: what OPEN-CONNECTION! and the binding's own CONNECT were given."
                               :writes? t :function function))))
           spec))
     (profile-services profile))))
+
+;;; The log beside a database (FL-APP-19)
+
+(defparameter *sc-logged-rows*
+  '(("fake-koseki" "koseki" "INSERT INTO accounts (id) VALUES ('logged')")
+    ("fake-akaibu" "akaibu"
+     "INSERT INTO items (id, title, revision, created_at) VALUES ('1', 'logged', 1, 't')"))
+  "A service, the name of its file and an insert into it.")
+
+(defun sc-check-refused-and-kept (directory damage reason detail)
+  "Damage both databases and check that the command of each is refused with
+REASON and DETAIL and leaves the files as they were."
+  (mapc (lambda (row arguments)
+          (let ((path (sc-path directory (second row))))
+            (op-leave-log! path (third row))
+            (op-damage-main! path damage)
+            (op-check-files-kept
+             path
+             (lambda ()
+               (true (op-field? (sc-refused reason arguments (sc-entries directory))
+                                "detail" detail)))
+             (list damage (first arguments)))))
+        *sc-logged-rows* (list *sc-add* '("count-items"))))
+
+(define-test a-services-command-refused-a-damaged-database-leaves-its-log
+  (dolist (row *op-damages*)
+    (destructuring-bind (damage reason detail) row
+      (with-sc-directory (directory)
+        (sc-migrate! directory "fake-koseki" "fake-akaibu")
+        (sc-check-refused-and-kept directory damage reason detail)))))
+
+(define-test a-services-command-that-reads-leaves-the-log-of-a-sound-database
+  (with-sc-directory (directory)
+    (sc-migrate! directory "fake-akaibu")
+    (let ((path (sc-path directory "akaibu")))
+      (op-leave-log! path (third (second *sc-logged-rows*)))
+      (dotimes (run 2)
+        (op-check-files-kept
+         path
+         (lambda ()
+           (multiple-value-bind (status lines) (sc-run '("count-items") (sc-entries directory))
+             (is = 0 status)
+             (true (op-field? (first lines) "item_count" "1"))))
+         run)))))

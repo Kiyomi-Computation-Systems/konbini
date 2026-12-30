@@ -109,12 +109,6 @@ refused when one existed before."
     (%remove-file-quietly! (concatenate 'string destination-path suffix)))
   (values))
 
-(defun %file-size (path)
-  "The size of the file PATH in octets, or NIL when it is absent."
-  (multiple-value-bind (ok device inode mode links uid gid rdev size) (sb-unix:unix-stat path)
-    (declare (ignore device inode mode links uid gid rdev))
-    (and ok size)))
-
 (defun %remove-empty-companions! (destination-path)
   "Remove the -wal and -shm that the verification of the copy left beside it
 when the -wal holds no frame: only the verifier had the copy open, and it

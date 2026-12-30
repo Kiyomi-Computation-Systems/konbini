@@ -497,6 +497,28 @@ run fresh add-account --login-name ada --password-ref env:HOME
 failed fresh database_not_migrated
 check "command, not migrated: no database is made" no test -e "$koseki"
 check "command: nothing of the other service's database is made" nothing_at "$akaibu"
+# A log left beside a damaged database outlives a command of a service, one that
+# writes and one that reads (FL-APP-19).
+full_case
+migrate_both
+printf '%s\n' "$secret" >"$dir/secret"
+leave_log "$koseki" "INSERT INTO accounts (id) VALUES ('logged')"
+leave_log "$akaibu" \
+  "INSERT INTO items (id, title, revision, created_at) VALUES ('1', 'logged', 1, 't')"
+before=$(files_of "$akaibu")
+run logged count-items
+check "command, log: a reader counts what is in the log" grep -q '"item_count":1' "$dir/logged.out"
+check "command, log: a reader leaves the files" [ "$before" = "$(files_of "$akaibu")" ]
+damage "$koseki"
+damage "$akaibu"
+before=$(files_of "$koseki"; files_of "$akaibu")
+run writer add-account --login-name ada --password-ref "file:$dir/secret"
+failed writer database_unavailable
+run reader count-items
+failed reader database_unavailable
+check "command, damaged: the files are unchanged" \
+  [ "$before" = "$(files_of "$koseki"; files_of "$akaibu")" ]
+check "command, damaged: the logs are there" test -s "$koseki-wal" -a -s "$akaibu-wal"
 
 printf 'full-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

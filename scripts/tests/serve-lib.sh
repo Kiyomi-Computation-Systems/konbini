@@ -18,6 +18,8 @@ export KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example
 client=apps/konbini/tests/process/http-request.lisp
 # An earlier build's history, for the upgrade case of operator-test.sh.
 migrate=apps/konbini/tests/process/migrate-spine.lisp
+# A commit left in a database's log, as a killed writer leaves it.
+leave=apps/konbini/tests/process/leave-log.lisp
 tmp=$(mktemp -d)
 holder=
 pids=
@@ -196,6 +198,19 @@ wait_event() {
 
 # show NAME: make NAME's output what a failing check prints.
 show() { cp "$dir/$1.out" "$dir/out"; cp "$dir/$1.err" "$dir/err"; }
+
+# leave_log DATABASE SQL: run SQL on DATABASE and leave its commit in the -wal
+# alone. damage DATABASE: overwrite the first 100 octets of the main file.
+# files_of DATABASE: the digests of the main file and its log; one that is
+# absent has none (FL-APP-19).
+leave_log() {
+  (cd "$root" && "$sealed" --non-interactive --load "$leave" --end-toplevel-options "$1" "$2") \
+    >"$dir/leave" 2>&1 </dev/null || { cat "$dir/leave" >&2; echo "serve-lib: cannot leave a log" >&2; exit 1; }
+}
+damage() {
+  printf '%0100d' 0 | dd of="$1" conv=notrunc 2>/dev/null
+}
+files_of() { sha256sum "$1" "$1-wal" 2>/dev/null; }
 
 only_json() { [ -s "$1" ] && no grep -qv '^{".*}$' "$1"; }
 last_has()  { tail -1 "$1" | grep -q "$2"; }
