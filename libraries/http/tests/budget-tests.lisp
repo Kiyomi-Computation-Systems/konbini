@@ -133,8 +133,10 @@ admission answers what the function ADMISSION does."
         ;; the parsed body at either place, not the input
         (is equalp (konbini.lib.json:parse-json (stages-octets "{\"a\":1}")) body)
         (is equal "192.0.2.4" address))
-      (is equal (list :context request :input :ticket) (stages-args result :handler))
-      (is equal (list :context request :input) (stages-args result :idempotency))
+      ;; and what the gate passed, NIL
+      (is equal (list :context request :input :ticket nil) (stages-args result :handler))
+      (is equalp (list :context request :input (stages-octets "{\"a\":1}"))
+          (stages-args result :idempotency))
       (dolist (name '(:fence-entry :rate-limit :validate :idempotency :handler))
         (false (member "192.0.2.4" (stages-args result name) :test #'equal) "~A" name)))))
 
@@ -147,8 +149,8 @@ admission answers what the function ADMISSION does."
       (is = 4 (length (stages-args result :handler)))
       (is eq ticket (fourth (stages-args result :handler)))
       (false (stages-called? result :budget-release))))
-  ;; with no budget the handler has its three arguments
-  (is = 3 (length (stages-args (stages-run) :handler))))
+  ;; with no budget and no key the handler has its three arguments
+  (is = 3 (length (stages-args (stages-run :request '(:body :json)) :handler))))
 
 (define-test budget-an-admission-the-handler-never-sees-is-released-once
   (let ((ticket (list :ticket)))

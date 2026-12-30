@@ -440,3 +440,27 @@
           (test-abort () nil))
         (is = 0 (item-count connection))
         (true (clean? connection))))))
+
+(define-test only-the-inside-of-a-write-transaction-is-one
+  (with-temporary-directory (directory)
+    (with-items-database (path directory)
+      (let ((connection (open-connection! path :worker)))
+        (flet ((write? () (connection-in-write-transaction? connection)))
+          (false (write?))
+          (with-read-transaction (connection) (false (write?)))
+          (with-write-transaction (connection)
+            (true (write?))
+            (with-read-transaction (connection) (true (write?)))
+            (with-write-transaction (connection) (true (write?)))
+            (true (write?)))
+          (false (write?))
+          ;; SQLite ended it by itself: a statement now would commit alone
+          (condition-of
+           (lambda ()
+             (with-write-transaction (connection)
+               (raw-execute connection "ROLLBACK")
+               (false (write?)))))
+          (false (write?))
+          (close-connection! connection)
+          (is eq :closed (reason-of #'write?))))))
+  (fail (connection-in-write-transaction? nil) type-error))

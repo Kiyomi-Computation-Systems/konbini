@@ -207,3 +207,12 @@ and the end.")
        (stages-run :request (list :body :json :token-refused-when *rules-state*)
                    :request-value (list :path-parameters
                                         (list (cons "thing_id" *rules-own*)))))))
+
+(define-test rules-the-gate-is-given-the-octets-of-a-body-that-stage-1-read
+  ;; the rule reads the body for a token and lets it go: the body is not read again
+  (let* ((sent "{ \"state\":\"disabled\" }")
+         (result (rules-run *rules-state* sent
+                            :request '(:body :json :idempotency-key :accepted))))
+    (is eq :handled (stages-result-outcome result))
+    (is = 2 (stages-result-reads result))
+    (is equalp (stages-octets sent) (fourth (stages-args result :idempotency)))))

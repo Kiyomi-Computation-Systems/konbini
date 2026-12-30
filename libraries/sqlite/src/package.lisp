@@ -37,7 +37,8 @@ an object or a condition of the cl-sqlite binding.")
    #:connection #:open-connection! #:close-connection! #:connection-open?
    #:connection-path #:connection-role #:connection-settings
    #:set-connection-busy-timeout!
-   #:connection-in-transaction? #:connection-busy-statement-count
+   #:connection-in-transaction? #:connection-in-write-transaction?
+   #:connection-busy-statement-count
    #:execute! #:query-rows #:query-value
    ;; transactions
    #:call-with-read-transaction #:call-with-write-transaction

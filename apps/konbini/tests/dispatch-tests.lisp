@@ -403,12 +403,14 @@ return their threads."
     (is eq :running (start-application! application))
     (is = 200 (first (handle-request! application :get "/api/v1/held/ok?a=1")))
     (let ((request (first seen)))
-      (is equal '(:method :path :path-parameters :query :headers :request-id :cancelled?)
+      (is equal '(:method :path :path-parameters :query :query-string :headers :request-id
+                 :cancelled?)
           (plist-keys request))
       (is equal '() (getf request :path-parameters))
       (is eq :get (getf request :method))
       (is equal "/api/v1/held/ok" (getf request :path))
       (is equal '(("a" . "1")) (getf request :query))
+      (is equal "a=1" (getf request :query-string))
       (is eq nil (funcall (getf request :cancelled?))))
     (stop-application! application)))
 

@@ -284,6 +284,14 @@ success and a success that returns an existing resource included, and none
 for a refusal. An operation declared read-only, such as a dry run, does not
 pass through the gate at all (ADR 0003).
 
+The library also exports a delete of one record by its scope and key, and a
+listing of the subjects that hold a record, which a participant's subject
+listing needs (ADR 0012). The digest of a request is made from the body's
+octets as they were sent, the query and the validator's value: the request
+stages hand the octets to the gate and to nothing else, and hand the gate's
+value to the operation, which needs it to look again in stage 10. (Added on
+2026-12-30; MD-LIF-109, MD-LIF-112.)
+
 ** Request stages in =konbini.lib.http=
 
 A request passes fixed stages in a fixed order. The table gives the whole

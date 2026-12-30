@@ -322,18 +322,26 @@ MAKE-APPLICATION-STAGES.
                     operation that declares no body. Its VALUE is the
                     operation's input. With NIL the input is the parsed
                     body.
-  IDEMPOTENCY-GATE  stage 6. Called with the request context, the request
-                    and the input. It may also answer (values :replay
-                    RESPONSE), for a stored response. Its VALUE is not
-                    used.
+  IDEMPOTENCY-GATE  stage 6. Called with the request context, the request,
+                    the input and the octets of the body as the client sent
+                    them, a (simple-array (unsigned-byte 8) (*)) that is empty
+                    for an operation that declares no body. They are for the
+                    digest of the request and go to no other function; do not
+                    change them, and do not pass them on. It may also answer
+                    (values :replay RESPONSE), for a stored response. Its VALUE
+                    is any value, NIL included, which the library looks at
+                    nowhere and hands to the handler: what the operation's
+                    second look for the record, inside its transaction, needs
+                    of the request.
   HANDLER           the service operation. Called with the request context,
                     the request and the input. It answers anything: its
                     first value is the result. It is called last and at
                     most once. With a budget it is given one argument more,
-                    the ticket (below); with PRIVATE-VALUE? true it is given
-                    the private value as its last argument, after the ticket
-                    when there is one: (CONTEXT REQUEST INPUT [TICKET]
-                    [PRIVATE]).
+                    the ticket (below); when IDEMPOTENCY-GATE was called, which
+                    is for every request of an operation that declares a key
+                    and has a gate, what the gate passed; and with
+                    PRIVATE-VALUE? true the private value, always the last:
+                    (CONTEXT REQUEST INPUT [TICKET] [GATE-VALUE] [PRIVATE]).
   PRIVATE-VALUE?    true when HANDLER takes what the authenticator passed
                     beside the context (see AUTHENTICATE of
                     MAKE-APPLICATION-STAGES). It is NIL when the authenticator
@@ -377,7 +385,7 @@ The REQUEST is the one object that RUN-REQUEST-STAGES was given as its
 :REQUEST, the application's own value for this request, passed on as it is.
 An operation's functions get everything of the request from it: the If-Match
 value that the operation compares in its transaction, the query, the path
-parameters, the idempotency key.
+parameters, the idempotency key. Only the octets of the body are not in it.
 
 For an operation that declares no authentication the request context given
 to VALIDATE, IDEMPOTENCY-GATE and HANDLER is NIL, and FENCE-ENTRY is not
@@ -413,6 +421,10 @@ TYPE-ERROR for any other argument."
 
 (deftype %octets ()
   '(simple-array (unsigned-byte 8) (*)))
+
+(defun %no-octets ()
+  "A fresh empty octet vector."
+  (make-array 0 :element-type '(unsigned-byte 8)))
 
 (defun %join-chunks (chunks total)
   "A fresh octet vector of TOTAL octets, the concatenation of CHUNKS, a list of
@@ -805,7 +817,9 @@ The stages, each skipped when the operation does not have it:
                    with a body of NIL for an operation that declares none.
                    Then BUDGET-ADMISSION, for a budget :AFTER-VALIDATION.
   :idempotency     IDEMPOTENCY-GATE, when the operation declares an
-                   idempotency key and has one.
+                   idempotency key and has one. It is given the octets of
+                   the body, whichever stage read them; for any other operation
+                   they are dropped once they are parsed.
 
 A refusal a stage function made is returned as a fresh REFUSAL with its
 stage set to the stage that returned it now, whatever stage it carried; the
@@ -867,7 +881,11 @@ or the handler signals is not handled here."
         (let* ((operation (route-operation route))
                (body (operation-body operation))
                (body? (not (eq :none body)))
-               (authenticated? (eq :required (operation-authentication operation))))
+               (authenticated? (eq :required (operation-authentication operation)))
+               (gate (and (eq :accepted (operation-idempotency-key operation))
+                          (operation-stages-%idempotency-gate operation-stages)))
+               ;; the body as it was sent, kept for the gate alone
+               (sent (%no-octets)))
           ;; framing: from the head alone
           (let ((length (%head-%content-length head)))
             (when (and length (> length max-body-bytes))
@@ -884,6 +902,8 @@ or the handler signals is not handled here."
                      (read-body-within read-chunk max-body-bytes)
                    (when (eq status :too-large)
                      (refuse stage "payload_too_large"))
+                   (when gate
+                     (setf sent octets))
                    (multiple-value-bind (value parsed?)
                        (handler-case (values (parse-json octets) t)
                          (json-malformed () (values nil nil)))
@@ -928,17 +948,16 @@ or the handler signals is not handled here."
                      (unless handed?
                        (funcall (operation-stages-%budget-release operation-stages) ticket)))))
                (finish (context private input hand-over! &rest ticket)
-                 (when (and (eq :accepted (operation-idempotency-key operation))
-                            (operation-stages-%idempotency-gate operation-stages))
-                   (run-stage :idempotency (operation-stages-%idempotency-gate operation-stages)
-                              context request input))
-                 (funcall hand-over!)
-                 (values :handled
-                         (apply (operation-stages-%handler operation-stages)
-                                context request input
-                                (if (operation-stages-%private-value? operation-stages)
-                                    (append ticket (list private))
-                                    ticket)))))
+                 (let ((passed (and gate
+                                    (list (run-stage :idempotency gate
+                                                     context request input sent)))))
+                   (funcall hand-over!)
+                   (values :handled
+                           (apply (operation-stages-%handler operation-stages)
+                                  context request input
+                                  (append ticket passed
+                                          (and (operation-stages-%private-value? operation-stages)
+                                               (list private))))))))
             (multiple-value-bind (context private)
                 (if authenticated?
                     (run-stage :authentication

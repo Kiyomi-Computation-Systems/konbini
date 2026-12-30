@@ -139,7 +139,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:classify-request #:live-response #:readiness-response #:openapi-response
    #:response? #:handler-response #:problem-response
    #:application-problems #:handle-arrival!
-   #:parse-request-target #:declared-length #:client-request-id?
+   #:parse-request-target #:request-query-string #:declared-length #:client-request-id?
    ;; The transport rules (ADR 0014)
    #:trusted-addresses #:parse-trusted-addresses #:trusted-address?
    #:transport-decision

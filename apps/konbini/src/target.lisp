@@ -148,6 +148,14 @@ appearance (see %DECODE-QUERY). NIL and NIL when the request is malformed:
           (values path query)
           (values nil nil)))))
 
+(defun request-query-string (target)
+  "The query of TARGET, a raw request target, as the client wrote it: what follows
+the first question mark, not decoded, a fresh string; or NIL when there is none.
+PARSE-REQUEST-TARGET decodes it, and what it gives cannot be turned back."
+  (check-type target string)
+  (let ((mark (position #\? target)))
+    (and mark (subseq target (1+ mark)))))
+
 (defun header-value (headers name)
   "The value of the header NAME, in lowercase, in HEADERS, an alist of
 (lowercase-name . value): the lines of that name joined by commas, in order,
