@@ -24,6 +24,8 @@ NAME: none."
    (pool-size :initarg :pool-size :reader %pool-size)
    (checkout-timeout-ms :initarg :checkout-timeout-ms :reader %checkout-timeout-ms)
    (readiness-timeout-ms :initarg :readiness-timeout-ms :reader %readiness-timeout-ms)
+   (wall-clock :initarg :wall-clock :reader %wall-clock)
+   (log-event :initarg :log-event :reader %log-event)
    (pool :initform nil :accessor %pool)
    (probe :initform nil :accessor %probe))
   (:documentation "A service value. The pool and the readiness probe are set
@@ -37,14 +39,19 @@ while it is started and NIL otherwise."))
       (error 'type-error :datum slice :expected-type `(cons (cons (eql ,key) t) list)))
     (cdr entry)))
 
-(defun make-fake-akaibu (&key name configuration process-generation &allow-other-keys)
+(defun make-fake-akaibu (&key name configuration process-generation (wall-clock (constantly 0))
+                           (log-event (constantly nil)) &allow-other-keys)
   "A service named NAME from CONFIGURATION, the slice of its keys as
-CONFIG-SLICE returns it. It has no side effect: no file, connection or thread."
+CONFIG-SLICE returns it, WALL-CLOCK and LOG-EVENT, which only its operator command
+uses. It has no side effect: no file, connection or thread."
   (check-type name string)
   (check-type configuration list)
   (check-type process-generation string)
+  (check-type wall-clock function)
+  (check-type log-event function)
   (flet ((value (suffix) (%slice-value configuration name suffix)))
     (make-instance 'fake-akaibu
+                   :wall-clock wall-clock :log-event log-event
                    :path (value ".database.path")
                    :pool-size (value ".database.pool-size")
                    :checkout-timeout-ms (value ".database.checkout-timeout-ms")
@@ -207,3 +214,15 @@ item holds TITLE; in that order."
                     title note revision id)
                    (values :replaced
                            (%make-item id title note revision (item-created-at stored))))))))))
+
+;;; The operator command count-items (Phase 3 plan, WP11), which only reads
+
+(defun count-items! (service connection)
+  "Log the event \"items_counted\" with the number of items CONNECTION reads."
+  (check-type service fake-akaibu)
+  (funcall (%log-event service)
+           (konbini.lib.logging:make-event
+            (funcall (%wall-clock service)) :info "items_counted"
+            (list (cons "item_count" (konbini.lib.sqlite:query-value
+                                      connection "SELECT count(*) FROM items")))))
+  :done)

@@ -114,6 +114,119 @@ environment variable is KONBINI_APPLICATION_CAPABILITY_<NAME>_MOUNT."
 made from the constant keyword can fail its type check in an executable (FL-OAS-04)."
   (capability-mount-key "admin"))
 
+;;; The operator commands of a service (ADR 0014, "First administrator"; ADR
+;;; 0005, "Operator command lock")
+
+(alexandria:define-constant +application-command-names+
+    '("serve" "migrate" "verify-db" "backup" "restore" "effective-config" "help" "version")
+  :test #'equal
+  :documentation "The names no command of a service may have: the application's own
+commands, and the two words of its options --help and --version.")
+
+(defstruct (command-option (:constructor %make-command-option) (:copier nil)
+                           (:predicate command-option?))
+  "One valued option of an operator command. See MAKE-COMMAND-OPTION."
+  (id nil :read-only t :type keyword)
+  (placeholder "" :read-only t :type string)
+  (required? nil :read-only t :type boolean)
+  (secret? nil :read-only t :type boolean))
+
+(defun %one-line? (object)
+  "True when OBJECT is a string that is not empty, of printable ASCII."
+  (and (stringp object)
+       (plusp (length object))
+       (every (lambda (character) (<= 32 (char-code character) 126)) object)))
+
+(defun make-command-option (&key id (placeholder "VALUE") required? secret?)
+  "An option of an operator command, given as --NAME VALUE.
+
+- ID: a keyword as a capability's (MAKE-CAPABILITY-SPEC): :LOGIN-NAME is the option
+  --login-name, and the keyword argument the command's function gets its value as.
+- PLACEHOLDER: the word that stands for the value in the help.
+- REQUIRED?: a command line without the option is a usage error.
+- SECRET?: the value is a secret reference, env:NAME or file:/absolute/path (ADR
+  0009). Anything else is a usage error, so that a literal secret is refused before
+  anything runs; the function gets the resolved secret as a
+  KONBINI.LIB.CONFIG:SECRET-HANDLE.
+
+Anything of another type is a TYPE-ERROR."
+  (check-type id (satisfies %capability-id?))
+  (check-type placeholder (satisfies %one-line?))
+  (%make-command-option :id id :placeholder (copy-seq placeholder)
+                        :required? (and required? t) :secret? (and secret? t)))
+
+(defun command-option-name (option)
+  "The name of OPTION, without its two hyphens."
+  (check-type option command-option)
+  (string-downcase (symbol-name (command-option-id option))))
+
+(defstruct (operator-command (:constructor %make-operator-command) (:copier nil)
+                             (:predicate operator-command?))
+  "One operator command of a service. See MAKE-OPERATOR-COMMAND."
+  (id nil :read-only t :type keyword)
+  (options '() :read-only t :type list)
+  (description "" :read-only t :type string)
+  (writes? nil :read-only t :type boolean)
+  (function #'identity :read-only t :type function))
+
+(defun %option-list? (object)
+  "True when OBJECT is a proper list of COMMAND-OPTIONs, no two of one id."
+  (and (alexandria:proper-list-p object)
+       (every #'command-option? object)
+       (alexandria:setp object :key #'command-option-id)))
+
+(defun make-operator-command (&key id (options '()) description writes? function)
+  "An operator command of a service, for :COMMANDS of MAKE-SERVICE-SPEC, given on the
+command line as its name and its options, with no service named.
+
+- ID: a keyword as a capability's: :CREATE-ADMIN is the command create-admin.
+- OPTIONS: a list of COMMAND-OPTIONs with different ids, in the help's order.
+- DESCRIPTION: one line of printable ASCII, for the help.
+- WRITES?: the command writes the service's database. The application then takes the
+  database lock, without waiting, before anything is opened (ADR 0005). A command that
+  only reads takes none and runs beside `serve`: its function is called inside a read
+  transaction, a snapshot of the database, in which a statement that writes is a
+  KONBINI.LIB.SQLITE:CONNECTION-MISUSE and the command fails with \"database_error\".
+- FUNCTION: called as (apply FUNCTION SERVICE CONNECTION OPTIONS), where
+  - SERVICE is the value the service's CONSTRUCTOR returned, given what `serve` gives
+    it, and not started: it has its configuration, clock, random source and log
+    function, and no pool. It is constructed whole, not its store alone;
+  - CONNECTION is an open connection on the service's database, whose migration history
+    is current. The application closes it;
+  - OPTIONS is a property list from the ID of each option given to its value: a string
+    that is not empty, or the SECRET-HANDLE of a SECRET? option.
+  It answers :DONE; or (values :REFUSED REASON), when it wrote nothing, with REASON a
+  fixed word that KONBINI.LIB.LOGGING:EVENT-CODE? takes, such as
+  \"login_name_conflict\", never a value it was given and none of the application's own
+  reasons (+COMMAND-REASONS+). It reports its result with the log function: an event is
+  what a command prints. See RUN-OPERATOR-COMMAND! for what becomes of another answer
+  and of an ERROR.
+
+There is no transaction around the function of a command that writes. It must do its
+work in one transaction of its own: a :REFUSED, or an ERROR, after a write that has
+committed by itself leaves that write in the database. A function that commits and then
+fails to report it (standard output is closed, an ERROR after the commit, a signal) is
+reported as a failure though the write happened. So it logs its result right after the
+commit, with nothing between the two, where it can.
+
+Anything of another type is a TYPE-ERROR."
+  (check-type id (satisfies %capability-id?))
+  (check-type options (satisfies %option-list?))
+  (check-type description (satisfies %one-line?))
+  (check-type function function)
+  (%make-operator-command :id id :options (copy-list options)
+                          :description (copy-seq description)
+                          :writes? (and writes? t) :function function))
+
+(defun operator-command-name (command)
+  "The name of COMMAND: its id's name, downcased."
+  (check-type command operator-command)
+  (string-downcase (symbol-name (operator-command-id command))))
+
+(defun %operator-command-list? (object)
+  "True when OBJECT is a proper list of OPERATOR-COMMANDs."
+  (and (alexandria:proper-list-p object) (every #'operator-command? object)))
+
 (defstruct (service-spec (:constructor %make-service-spec) (:copier nil))
   "One compiled-in service of a profile. See MAKE-SERVICE-SPEC."
   (id nil :read-only t :type keyword)
@@ -127,7 +240,8 @@ made from the constant keyword can fail its type check in an executable (FL-OAS-
   (depends-on '() :read-only t :type list)
   (declarations '() :read-only t :type list)
   (rules '() :read-only t :type list)
-  (stall-thresholds-seconds '() :read-only t :type list))
+  (stall-thresholds-seconds '() :read-only t :type list)
+  (commands '() :read-only t :type list))
 
 ;;; The name grammar
 
@@ -182,7 +296,7 @@ and single hyphens, begins with a letter and does not end in a hyphen."
 (defun make-service-spec (&key id required? (default-enabled? t) constructor capabilities
                             authenticator
                             database? migration-registry (depends-on '()) (declarations '()) (rules '())
-                            (stall-thresholds-seconds '()))
+                            (stall-thresholds-seconds '()) (commands '()))
   "The specification of one compiled-in service.
 
 - ID: a keyword whose name, downcased, is the service's name: lowercase
@@ -304,10 +418,15 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   that worker counts as stalled. The list is copied. The largest one over
   the enabled services of a profile is what the restart-window rule takes
   (ASSEMBLE-PROFILE-CONFIGURATION); the default is the empty list.
+- COMMANDS: a list of OPERATOR-COMMANDs, the operator commands of the service besides
+  those the application has for every database; the list is copied. The help of every
+  build that compiles the service in lists them. The service needs a DATABASE? and a
+  MIGRATION-REGISTRY. Their names are the profile's to judge (MAKE-PROFILE).
 
 Anything of another type is a TYPE-ERROR, a DEPENDS-ON that is not a list of
 keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
-\(:OPTIONAL-AUTHENTICATOR). The booleans are taken as generalized booleans."
+\(:OPTIONAL-AUTHENTICATOR), and so are COMMANDS without a database or a registry
+\(:COMMANDS-WITHOUT-DATABASE). The booleans are taken as generalized booleans."
   (check-type id (satisfies %service-id?))
   (check-type constructor function)
   (check-type capabilities (satisfies %capability-spec-list?))
@@ -317,8 +436,11 @@ keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
   (check-type declarations list)
   (check-type rules list)
   (check-type stall-thresholds-seconds (satisfies %positive-integer-list?))
+  (check-type commands (satisfies %operator-command-list?))
   (when (and authenticator (not required?))
     (error 'service-spec-invalid :reason :optional-authenticator :service id))
+  (when (and commands (not (and database? migration-registry)))
+    (error 'service-spec-invalid :reason :commands-without-database :service id))
   (%make-service-spec :id id
                       :required? (and required? t)
                       :default-enabled? (and default-enabled? t)
@@ -330,7 +452,8 @@ keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
                       :depends-on (copy-list depends-on)
                       :declarations (copy-list declarations)
                       :rules (copy-list rules)
-                      :stall-thresholds-seconds (copy-list stall-thresholds-seconds)))
+                      :stall-thresholds-seconds (copy-list stall-thresholds-seconds)
+                      :commands (copy-list commands)))
 
 (defun service-spec-name (spec)
   "The name of SPEC's service: the name of its id, downcased."
@@ -369,6 +492,17 @@ has, in the same service or an earlier one, or NIL."
                        (prog1 (gethash (capability-spec-id capability) seen)
                          (setf (gethash (capability-spec-id capability) seen) t)))
                      (service-spec-capabilities spec)))
+             services)))
+
+(defun %duplicate-command-service (services)
+  "The first of SERVICES that has an operator command whose name an earlier command
+has, in the same service or an earlier one, or NIL."
+  (let ((seen (make-hash-table :test 'equal)))
+    (find-if (lambda (spec)
+               (some (lambda (command)
+                       (prog1 (gethash (operator-command-name command) seen)
+                         (setf (gethash (operator-command-name command) seen) t)))
+                     (service-spec-commands spec)))
              services)))
 
 (defun %contributing? (spec)
@@ -431,6 +565,14 @@ NIL when the profile is valid."
                         (find +administration-capability+ (service-spec-capabilities spec)
                               :key #'capability-spec-id))
                       services))
+      (fault :duplicate-command (%duplicate-command-service services))
+      (fault :reserved-command
+             (find-if (lambda (spec)
+                        (intersection +application-command-names+
+                                      (mapcar #'operator-command-name
+                                              (service-spec-commands spec))
+                                      :test #'string=))
+                      services))
       nil)))
 
 (defun make-profile (&key id services)
@@ -455,7 +597,12 @@ when:
   provider (ADR 0003, mount validation rule 9);
 - a service has the capability :ADMIN (:RESERVED-CAPABILITY): the application
   provides it (ADR 0003, \"Administration namespace\"), and a service contributes
-  an ADMINISTRATION-GROUP.
+  an ADMINISTRATION-GROUP;
+- two operator commands, in one service or two, have one name
+  (:DUPLICATE-COMMAND, at the service of the second): a command line names no
+  service (ADR 0014; MD-LIF-104);
+- an operator command of a service has a name of the application's
+  (:RESERVED-COMMAND, +APPLICATION-COMMAND-NAMES+).
 
 The reasons are tested in that order, each over the whole profile before
 the next. A profile with no service is valid."
@@ -470,6 +617,14 @@ the next. A profile with no service is valid."
   "The SERVICE-SPEC with ID in PROFILE, or NIL."
   (check-type profile profile)
   (find id (profile-services profile) :key #'service-spec-id :test #'eq))
+
+(defun profile-commands (profile)
+  "The operator commands of the services of PROFILE, in profile order, each as
+\(SERVICE-SPEC . OPERATOR-COMMAND)."
+  (check-type profile profile)
+  (mappend (lambda (spec)
+             (mapcar (lambda (command) (cons spec command)) (service-spec-commands spec)))
+           (profile-services profile)))
 
 (defun profile-configured-services (profile)
   "The services of PROFILE as the CONFIGURED-SERVICEs that configuration

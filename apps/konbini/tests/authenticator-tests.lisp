@@ -763,5 +763,6 @@ the reports whose code is not known."
     ;; read, and a service's are held to the list by %SERVICE-LOGGER itself. Another
     ;; report whose code the source does not show fails here.
     (is equal '(("%NOTICE" "CODE") ("%EMIT!" "CODE") ("%SERVICE-LOGGER" "(EVENT-CODE EVENT)")
-                ("%NOTE-SERVER!" "CODE") ("%SERVE-CONFIGURED!" "CODE") ("%LOG!" "CODE"))
+                ("%NOTE-SERVER!" "CODE") ("%SERVE-CONFIGURED!" "CODE") ("%LOG!" "CODE")
+                ("%CONSTRUCT-FOR-COMMAND" "CODE"))
         unknown)))

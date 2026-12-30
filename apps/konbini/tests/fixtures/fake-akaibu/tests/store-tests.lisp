@@ -179,3 +179,22 @@ The list of the values, or the type of the error, of each."
              (list (count :replaced outcomes) (count :stale outcomes))
              "~S" outcomes)
          (is = 2 (item-revision (find-item service *id-1*))))))))
+
+(define-test count-items-says-how-many-its-connection-reads
+  (with-temporary-directory (directory)
+    (let ((path (migrated-database directory))
+          (events '()))
+      (with-started-service (service path)
+        (create-item! service *id-1* "a" nil *at*)
+        (create-item! service *id-2* "b" nil *at*))
+      (let ((service (make-fake-akaibu :name "fake-akaibu" :configuration (slice-for path)
+                                       :process-generation "generation-1"
+                                       :log-event (lambda (event) (push event events))))
+            (connection (konbini.lib.sqlite:open-connection! path :verifier)))
+        (unwind-protect (is eq :done (count-items! service connection))
+          (konbini.lib.sqlite:close-connection! connection)))
+      (is equal '(("items_counted" (("item_count" . 2))))
+          (mapcar (lambda (event)
+                    (list (konbini.lib.logging:event-code event)
+                          (konbini.lib.logging:event-fields event)))
+                  events)))))

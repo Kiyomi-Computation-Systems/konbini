@@ -11,5 +11,5 @@
   (:import-from #:konbini.lib.json #:json-object-get #:parse-json #:write-json)
   (:import-from #:konbini.service.fake-koseki
                 #:make-fake-koseki #:fake-koseki-declarations #:fake-koseki-registry #:fake-koseki-not-started #:account-count
-                #:reserve-attempt! #:refund-attempt!)
+                #:reserve-attempt! #:refund-attempt! #:add-account!)
   (:import-from #:parachute #:define-test #:is #:true #:false #:fail))

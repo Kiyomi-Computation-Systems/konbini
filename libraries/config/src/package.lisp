@@ -25,6 +25,7 @@ application shell supplies the reader and the resolver.")
    #:secret-handle
    #:make-secret-handle
    #:reveal-secret
+   #:resolve-secret-reference
    ;; Declarations
    #:key-declaration
    #:make-declaration

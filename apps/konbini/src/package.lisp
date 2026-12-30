@@ -88,6 +88,13 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:capability-spec-fragment #:capability-spec-administration
    #:administration-group #:administration-group? #:make-administration-group
    #:administration-group-manifest #:administration-group-fragment
+   ;; The operator commands of a service (ADR 0014, "First administrator")
+   #:service-spec-commands
+   #:operator-command #:make-operator-command #:operator-command-id #:operator-command-name
+   #:operator-command-options #:operator-command-description #:operator-command-writes?
+   #:operator-command-function
+   #:command-option #:make-command-option #:command-option-id #:command-option-name
+   #:command-option-placeholder #:command-option-required? #:command-option-secret?
    ;; The OpenAPI documents (ADR 0008)
    #:application-base-document #:check-profile-documents
    #:compose-profile-document #:profile-enablements #:profile-publication-faults

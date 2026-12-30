@@ -1216,3 +1216,21 @@ the list (:LEAK WHERE) when one is."
                                   :secret-validator (constantly t)
                                   :applicable? (constantly t))
       invalid-declaration))
+
+(define-test a-reference-of-no-declaration-is-resolved-by-the-same-rules
+  (let ((reference (parse-secret-reference "env:X")))
+    (flet ((resolved (answer)
+             (multiple-value-bind (handle fault)
+                 (resolve-secret-reference
+                  reference (lambda (given)
+                              (is eq reference given)
+                              (if (functionp answer) (funcall answer) answer)))
+               (if handle (list (reveal-secret handle) fault) fault))))
+      (is equal '("the secret" nil) (resolved "the secret"))
+      (dolist (bad (list nil "" " x" "x " (format nil "x~C" #\Return) 7
+                         (lambda () (error "no"))))
+        (is eq :unresolvable-secret (resolved bad) "~S" bad))
+      (is eq :secret-too-large
+          (resolved (lambda () (error 'secret-over-limit :limit 4096))))))
+  (fail (resolve-secret-reference "env:X" #'identity) type-error)
+  (fail (resolve-secret-reference (parse-secret-reference "env:X") nil) type-error))

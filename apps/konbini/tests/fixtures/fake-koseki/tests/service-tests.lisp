@@ -85,3 +85,33 @@
         (is = 2 (account-count service))))
     (fail (account-count (service-at (concatenate 'string directory "app.db")))
         'fake-koseki-not-started)))
+
+(define-test add-account-writes-one-account-and-says-so-without-its-name
+  (with-temporary-directory (directory)
+    (let* ((path (migrated-database directory))
+           (events '())
+           (service (make-fake-koseki :name "fake-koseki" :configuration (slice-for path)
+                                      :process-generation "generation-1"
+                                      :wall-clock (constantly 7)
+                                      :log-event (lambda (event) (push event events))))
+           (connection (konbini.lib.sqlite:open-connection! path :worker)))
+      (flet ((add (name secret)
+               (multiple-value-list
+                (add-account! service connection :login-name name
+                              :password-ref (konbini.lib.config:make-secret-handle secret)))))
+        (unwind-protect
+             (progn
+               (is equal '(:done) (add "ada" "one"))
+               (is equal '(:refused "login_name_conflict") (add "ada" "two"))
+               (is equal '(:done) (add "eve" "one"))
+               (is equal '(("ada" "ada:one") ("eve" "eve:one"))
+                   (konbini.lib.sqlite:query-rows
+                    connection
+                    "SELECT accounts.id, secret FROM accounts JOIN credentials ON subject_id = accounts.id ORDER BY 1")))
+          (konbini.lib.sqlite:close-connection! connection)))
+      (is equal '(("account_added" 7 ()) ("account_added" 7 ()))
+          (mapcar (lambda (event)
+                    (list (konbini.lib.logging:event-code event)
+                          (konbini.lib.logging:event-time-ms event)
+                          (konbini.lib.logging:event-fields event)))
+                  events)))))

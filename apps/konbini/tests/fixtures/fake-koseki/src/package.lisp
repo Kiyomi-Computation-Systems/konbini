@@ -7,4 +7,5 @@ has no worker. It is a test fixture and is never released.")
    #:fake-koseki #:make-fake-koseki
    #:fake-koseki-declarations #:fake-koseki-registry
    #:fake-koseki-not-started #:account-count #:find-credential
-   #:reserve-attempt! #:refund-attempt!))
+   #:reserve-attempt! #:refund-attempt!
+   #:add-account!))

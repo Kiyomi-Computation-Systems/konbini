@@ -3,7 +3,8 @@
 (Phase 2 plan, WP21): an optional service that owns one SQLite database with
 one small resource, items. It is a test fixture and is never released."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.config" "konbini.lib.lifecycle" "konbini.lib.sqlite")
+  :depends-on ("konbini.lib.config" "konbini.lib.lifecycle" "konbini.lib.logging"
+               "konbini.lib.sqlite")
   :pathname "src/"
   :serial t
   :components ((:file "package")
@@ -31,7 +32,7 @@ one small resource, items. It is a test fixture and is never released."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.fake-akaibu" "konbini.service.fake-akaibu/http"
                "konbini.lib.config" "konbini.lib.http" "konbini.lib.identity/fixture"
-               "konbini.lib.json" "konbini.lib.lifecycle"
+               "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.logging"
                "konbini.lib.openapi" "konbini.lib.sqlite" "konbini.lib.test-support"
                "konbini.lib.uuidv7" "parachute")
   :pathname "tests/"
