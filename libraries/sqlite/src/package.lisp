@@ -18,6 +18,8 @@ an object or a condition of the cl-sqlite binding.")
    #:database-pool-exhausted #:database-pool-closed
    #:migration-registry-invalid #:migration-registry-invalid-reason
    #:migration-registry-invalid-id
+   #:migration-fragment-invalid #:migration-fragment-invalid-reason
+   #:migration-fragment-invalid-fragment #:migration-fragment-invalid-version
    #:migration-history-mismatch #:migration-history-mismatch-reason
    #:migration-history-mismatch-id
    #:migration-locked
@@ -51,6 +53,11 @@ an object or a condition of the cl-sqlite binding.")
    #:migration-digest #:migration-id? #:migration-payload #:compute-migration-digest
    #:registry #:make-registry #:registry-service #:registry-migrations
    #:judge-history
+   ;; migration fragments
+   #:migration-fragment #:make-migration-fragment #:migration-fragment-name
+   #:migration-fragment-statements #:migration-fragment-findings
+   #:fragment-finding #:fragment-finding-kind #:fragment-finding-fragment
+   #:fragment-finding-versions #:fragment-finding-migration
    ;; lock
    #:database-lock #:database-lock-path #:database-lock-file-name
    #:acquire-database-lock!

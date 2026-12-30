@@ -104,6 +104,24 @@ programming error, not a state of the database."))
                      (migration-registry-invalid-id condition)
                      (migration-registry-invalid-reason condition)))))
 
+(define-condition migration-fragment-invalid (database-error)
+  ((reason :initarg :reason :reader migration-fragment-invalid-reason
+           :documentation "One of :NAME, :NO-VERSION, :VERSION-NUMBER,
+:NO-STATEMENT, :EMPTY-STATEMENT, :DUPLICATE-STATEMENT, :UNKNOWN-VERSION.")
+   (fragment :initarg :fragment :initform nil
+             :reader migration-fragment-invalid-fragment
+             :documentation "The name of the fragment, or NIL for :NAME.")
+   (version :initarg :version :initform nil
+            :reader migration-fragment-invalid-version
+            :documentation "The version as it was given, or NIL."))
+  (:report (lambda (condition stream)
+             (format stream "The migration fragment ~A is invalid at version ~A (~(~A~))."
+                     (migration-fragment-invalid-fragment condition)
+                     (migration-fragment-invalid-version condition)
+                     (migration-fragment-invalid-reason condition))))
+  (:documentation "A library published a fragment that is none, or a service
+asked a fragment for a version it does not have."))
+
 (define-condition migration-history-mismatch (database-error)
   ((reason :initarg :reason :reader migration-history-mismatch-reason
            :documentation "One of :NO-HISTORY (tables but no history),

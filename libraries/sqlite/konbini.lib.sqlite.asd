@@ -1,8 +1,9 @@
 (defsystem "konbini.lib.sqlite"
   :description "The SQLite persistence shell of ADR 0005: the runtime
 floor, configured connections, transactions, the pool, the readiness
-probe, the migration registry and runner, verification, online backup and
-the database lock. It owns no business schema and no data."
+probe, the migration registry and runner, migration fragments,
+verification, online backup and the database lock. It owns no business
+schema and no data."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "cffi" "ironclad/digest/sha256" "serapeum" "sqlite"
                "trivia")
@@ -16,6 +17,7 @@ the database lock. It owns no business schema and no data."
                (:file "pool")
                (:file "readiness")
                (:file "migration")
+               (:file "fragment")
                (:file "lock")
                (:file "runner")
                (:file "verify")
@@ -42,6 +44,7 @@ in temporary directories, and process tests of the database lock."
                (:file "migration-tests")
                (:file "lock-tests")
                (:file "runner-tests")
+               (:file "fragment-tests")
                (:file "verify-tests")
                (:file "backup-tests")
                (:file "restore-tests"))

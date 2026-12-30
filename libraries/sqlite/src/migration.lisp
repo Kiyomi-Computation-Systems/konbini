@@ -64,15 +64,17 @@ its maker."
   (statements '() :read-only t :type list)
   (digest "" :read-only t :type string))
 
+(defun statement-whitespace? (character)
+  "True when CHARACTER is a space, a tab, a line feed or another of that kind."
+  (member character '(#\Space #\Tab #\Newline #\Return #\Page #\Vt)))
+
 (defun blank-statement? (object)
   "True when OBJECT is not a string, holds only whitespace, or holds a NUL
 character: SQLite reads the text of a statement only up to a NUL, so such a
 statement is not the one that was written."
   (or (not (stringp object))
       (find (code-char 0) object)
-      (every (lambda (character)
-               (member character '(#\Space #\Tab #\Newline #\Return #\Page #\Vt)))
-             object)))
+      (every #'statement-whitespace? object)))
 
 (defun digest-syntax? (object)
   "True when OBJECT is 64 lower-case hexadecimal characters."
