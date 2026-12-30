@@ -1083,7 +1083,7 @@ text changes only on the owner's word (AGENTS.md).
 | 15 | WP15 | Two suites read the route manifest (ADR 0018), and a =/conformance= system may not depend on =konbini.lib.http=, where its type lives (ADR 0002) | The adapter gives the manifest as the plain list the service writes, taken from the service's own manifest function. No amendment. *Decided by the foreman on 2026-12-30, the owner away (MD-LIF-114):* as recommended |
 | 16 | WP12 | Where the fragment value and its check live | =konbini.lib.sqlite=: one check, called by each suite. *Decided by the owner on 2026-12-29:* as recommended |
 | 17 | WP18 | When the =deletion-participant= and =request-stage-fence= groups are written. No Phase 3 service runs either | Phase 4, with Akaibu. A suite written against a fixture alone would be fitted to a toy |
-| 18 | WP16 | A proposal (=.plans/proposals/shimbun-simplification.org=) asks whether Shimbun keeps a non-renewing checkpoint before the leases library is built | Build ADR 0018's six functions as they stand; the proposal is not a binding record |
+| 18 | WP16 | A proposal (=.plans/proposals/shimbun-simplification.org=) asks whether Shimbun keeps a non-renewing checkpoint before the leases library is built | Build ADR 0018's six functions as they stand; the proposal is not a binding record. *Decided by the foreman on 2026-12-30, the owner away (MD-LIF-115):* as recommended |
 | 19 | WP4 (a key's encoding), WP20, WP21 | The wire form of the three credentials, the CSRF token's derivation, the encoding of a verifier key, the blocklist's form. Sessions and tokens outlive a release, so a form is costly to change | A type prefix, the public UUIDv7 and the secret in unpadded base64url; CSRF as HMAC-SHA-256 keyed by the session secret over a fixed label; a key as exactly 64 lowercase hexadecimal digits; the blocklist as UTF-8 lines compared after NFC and case folding. Shown to the owner as examples before WP21. *Decided by the owner on 2026-12-29, for a key's encoding only:* exactly 64 lowercase hexadecimal digits; the rest waits for WP20 and WP21 |
 | 20 | WP22, WP25 (lists), WP32 (filters) | Login-name normalization and limits, display-name and label limits, the sort order of the seven lists, the names of the time-range filters | Login names: NFC, case folded, 1 to 64 code points, no whitespace or control characters. Lists by =-created_at= with the identifier as tie-breaker |
 | 21 | WP19 | Two points of the schema: where a tombstone lives, and whether the accepted key generations are stored. ADR 0012 audits a key-generation change; the model's KEY rules name no audit event; preflight may not write | A tombstone table of its own, so finalization removes the account row; the accepted labels stored, and they and the audit event written at Koseki's start, not at preflight |
@@ -1096,7 +1096,7 @@ text changes only on the owner's word (AGENTS.md).
 | 28 | WP32 | The maintenance worker's wait and batch size, which no record gives | Fixed in code, not keys: a wait of at most 30 s and a batch of 500 rows, as starting values |
 | 29 | WP40 | Whether an image of =full= is built and smoked. P2 decision 23 kept it out because it about doubles the image job; =libargon2= in the final image has no other test | An unreleased image of =full= beside =spine='s, with the added CI minutes measured first |
 | 30 | WP19 | Verification choices the verification plan leaves to this phase: the longer seeded suite, the audit command's name, three lint checks not built | The command's name at WP19; each lint check with the first package whose tests need it |
-| 31 | WP16 | The instant a lease expires (MD-LIF-18). The model's DEL-07 says "at or before =now=" | Expired at its expiry second, everywhere, after the Akaibu and Shimbun models are checked for another word |
+| 31 | WP16 | The instant a lease expires (MD-LIF-18). The model's DEL-07 says "at or before =now=" | Expired at its expiry second, everywhere, after the Akaibu and Shimbun models are checked for another word. *Decided by the foreman on 2026-12-30, the owner away (MD-LIF-115):* as recommended. The three models agree: Koseki's DEL-07 "at or before =now=", Shimbun's "A completion at or after the expiry is =stale-lease=", and Akaibu's two guards of which one holds at any instant |
 | 32 | WP6 | ADR 0008 says business operations declare the session-or-bearer alternatives; ADR 0014 has operations that refuse an API token (P2 decision 26 left the fact to Phase 3) | A session-only operation documents the session alternative alone. A ledger row; ADR 0008's sentence changes only on the owner's word. *Decided by the owner on 2026-12-29:* as recommended, and ADR 0008 is amended: an operation that always refuses an API token lists the session alone; one that refuses a token only for some requests lists both and documents the =403= |
 
 * Record gaps found while planning
@@ -1538,6 +1538,32 @@ hangs (MD-LIF-90) being a separate case.
   conformance suite now does; Koseki's tests must, or =make test= will
   fail before Phase 3 ends.
 
+** From WP16
+
+- *WP17, WP34 and every user of leases:* instants are Unix milliseconds and
+  durations are seconds, and every name says which (=now-ms=,
+  =expires-at-ms=, =backoff-base-seconds=). An instant under 10^11 is
+  refused, so a clock in seconds is told at once; the operator command's
+  clock is in seconds. =claim= and =recover= take =:token= and
+  =:generation= by keyword. =release= takes the policy.
+- The caller makes the token. No report of the library shows one.
+- *Koseki (WP34 to WP38):* a restart is free and does not give the attempt
+  back. At DEL-03 the count belongs to the old target: read the new
+  target's after it. At DEL-06 the service resets.
+- *Akaibu, Phase 4:* at MR-07 the service writes the cancelled row.
+- *Shimbun, Phase 4:* =eligible-at= stays the service's column (FW-04,
+  FW-07, FW-13), and the next-due time it gives the library is the later of
+  =eligible-at= and the source's own time, or every ordinary claim of a
+  suspect source is isolated for the whole backoff. FW-03 under the
+  threshold: =fail= answers =:retry= and the service ends the item. FW-09
+  and FW-12 on a probe: use =classify-expiry=.
+- *For the owner, before Shimbun:* FW-07, FW-13 and ADR 0017 ("Drain") say
+  the work attempt is given back; ADR 0007 and ADR 0018 say a failures
+  policy gives nothing back. The library follows the two shared records.
+  Either Shimbun's count comes to mean "claims made" and three sentences
+  are reworded, or Shimbun takes one off itself.
+- The spike's result says nine deliberate defects and names eight.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1558,3 +1584,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, a read-only review, the foreman | WP13 as built, and fragment version 1 against the records of all four services | The table is sound to publish: each service's keyed operations fit it, and every look and delete uses an index. ADR 0003's rule is enforced sentence by sentence or is the service's duty; a threaded race of 200 rounds gave one effect and one record each time. No blocking finding. Two of the review's 37 planted defects survived, both in code that was right; corrected with tests, with a listing of subjects, a floor under a stored response and conditions that print no value. | The foreman's choices are in MD-LIF-112, and ADR 0018 gained one paragraph; the owner was away and reviews them |
 | 2026-12-30 | One builder, a read-only review, the foreman | WP14 as built | By runs on the real server no malformed key reached a gate or a handler, no key was printed, and a replay equalled the first answer in status, headers and octets. Two blocking findings: a keyed operation could leave =409= undocumented and still answer it, and no test held the record's subject to the caller. Seven of the review's 28 planted defects survived, each in code that was right. All corrected, with three new composition rules and the header withheld from services. | The foreman's choices are in MD-LIF-113, and ADR 0003 gained one paragraph; the owner was away and reviews them |
 | 2026-12-30 | One builder, a read-only review in two passes, the foreman | WP15 as built | The first pass found five blocking points, all in the suite: its proof of the look inside the transaction passed four kinds of broken service and waited 5 s for each operation; an operation with no body was skipped by one group and wrongly reported by the other; an adapter could switch assertions off unseen; six main assertions had no test. The proof was replaced, waivers became data that a service asserts, and each gap got a broken adapter. The second pass found nothing blocking and every earlier survivor caught. The foreman's whole check then failed: each trial's database kept a lock descriptor open and the listener met descriptor 1552. Corrected, with a test that a run leaves no descriptor open. | The foreman's choices are in MD-LIF-114, and ADR 0018 gained one paragraph; the owner was away and reviews them. Left: an effect in another transaction after the store, which each keyed operation must test itself |
+| 2026-12-30 | One builder, a read-only review, the foreman | WP16 as built | The review walked every leased transition of the Koseki, Akaibu and Shimbun models through the library with a script of its own: each is expressible, some with a stated adaptation in the service. Two blocking findings: two planted defects in =recover= survived (the next-due time counted from the old expiry), and =release= guessed the charging mode and could be silently wrong for a lease the constructor accepted. Smaller: mixed units with no refusal, a token printed by a swapped argument, generators that could stop producing a case unseen, and no rule holding the library to depend on nothing. All corrected. | The foreman's choices are in MD-LIF-115, and ADR 0018's row for =release= gained the policy; the owner was away and reviews them. Open for the owner before Shimbun: FW-07 and FW-13 against ADR 0007 and ADR 0018 |
