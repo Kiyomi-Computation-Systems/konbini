@@ -54,7 +54,8 @@ ALL-OF and ANY-OF need at least one policy.")
 
 (defpackage #:konbini.lib.identity.constructor
   (:documentation "The one way to make a request context from parts. Only
-Koseki, which authenticates credentials (ADR 0004, \"Decision\"), and this
-library may use or import from this package.")
+Koseki, which authenticates credentials (ADR 0004, \"Decision\"), this
+library, and the fixture that stands for Koseki in the full profile may use or
+import from this package (`make check-boundaries`).")
   (:use #:common-lisp)
   (:export #:make-request-context))

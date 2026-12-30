@@ -145,6 +145,10 @@ answers."
         (is equal (list :refused "last_admin" '() (list (cons "administrator_id" id)))
             (end id))))))
 
+(define-test the-authenticator-is-made-of-a-fake-koseki-only
+  (fail (konbini.service.fake-koseki.http:fake-koseki-authenticator nil) type-error)
+  (fail (konbini.service.fake-koseki.http:fake-koseki-authenticator "fake-koseki") type-error))
+
 (define-test the-document-asks-nothing-of-a-request
   (is equal '() (declared-parameters :get "/status"))
   (false (%member-of (composed-document) "paths" (concatenate 'string *mount* "/status")

@@ -320,6 +320,62 @@ done
 run migrate-unknown migrate fake-shimbun
 check "a service without a database has no operator command" [ "$status" = 1 ]
 
+### 7. A real authenticator (Phase 3, WP9): fake-koseki's, which reads its own
+### database, answers for every service.
+# ask CODE METHOD PATH [HEADER ...]: one request with the headers.
+ask() {
+  expected=$1; method=$2; path=$3; shift 3
+  { printf '%s %s HTTP/1.1\r\nHost: h\r\n' "$method" "$path"
+    for header in "$@"; do printf '%s\r\n' "$header"; done
+    printf '\r\n'; } >"$dir/ask"
+  get "@$dir/ask"
+  check "$method $path with $# headers is $expected (was $code)" [ "$code" = "$expected" ]
+}
+full_case
+migrate_both
+subject=0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d
+session_canary=session-canary-81c4
+csrf_canary=csrf-canary-52e7
+token_canary=token-canary-39b0
+check "authentication: the credentials are stored" \
+  sh -c 'cd "$1" && shift && "$@" >/dev/null 2>&1' sh "$root" "$sealed" --non-interactive \
+  --load apps/konbini/tests/process/add-credentials.lisp --end-toplevel-options \
+  "$koseki" "$subject" "$session_canary" "$csrf_canary" "$token_canary"
+serve a
+check "authentication: ready" wait_code /health/ready 200 30
+cookie="Cookie: __Host-konbini_session=$session_canary"
+bearer="Authorization: Bearer $token_canary"
+csrf="X-CSRF-Token: $csrf_canary"
+origin="Origin: $KONBINI_APPLICATION_PUBLIC_ORIGIN"
+administrator=/api/v1/accounts/subjects/$subject/administrator
+ask 200 GET /api/v1/archives/caller "$cookie"
+check "authentication: another service names the session's subject" \
+  grep -q -F "{\"subject_id\":\"$subject\",\"principal_kind\":\"session\"}" "$dir/reply"
+check "authentication: and shows no CSRF token" no grep -q -F "$csrf_canary" "$dir/reply"
+ask 200 GET /api/v1/archives/caller "$bearer"
+ask 401 GET /api/v1/archives/caller "Authorization: Bearer nobody"
+ask 200 GET /api/v1/accounts/session "$cookie"
+check "authentication: the authenticating service shows the CSRF token" \
+  grep -q -F "\"csrf_token\":\"$csrf_canary\"" "$dir/reply"
+# the principal and the policy
+ask 403 GET /api/v1/accounts/session "$bearer"
+ask 403 GET /api/v1/accounts/audit "$cookie"
+ask 200 GET /api/v1/accounts/audit "$bearer"
+# the CSRF token and the Origin of an unsafe request
+ask 204 DELETE "$administrator" "$cookie" "$csrf" "$origin"
+ask 403 DELETE "$administrator" "$cookie" "$origin"
+ask 403 DELETE "$administrator" "$cookie" "$csrf"
+ask 403 DELETE "$administrator" "$cookie" "$csrf" "Origin: https://evil.example"
+ask 204 DELETE "$administrator" "$bearer"
+stop a
+check "authentication: exit 0" [ "$status" = 0 ]
+check "authentication: only events" only_json "$dir/a.out"
+check "authentication: two Origins were refused" \
+  [ "$(grep -c '"event":"origin_refused","service":"fake-koseki"' "$dir/a.out")" = 2 ]
+check "authentication: no credential is logged" \
+  no grep -q -e "$session_canary" -e "$csrf_canary" -e "$token_canary" -e evil.example \
+  "$dir/a.out" "$dir/a.err"
+
 ### A cursor key given by reference (WP4): a cursor outlives the process, and
 ### the secret is in nothing the executable writes.
 canary=c0ffee5ec4e7c0ffee5ec4e7c0ffee5ec4e7c0ffee5ec4e7c0ffee5ec4e7c0ff

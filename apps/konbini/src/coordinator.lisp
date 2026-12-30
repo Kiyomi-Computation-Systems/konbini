@@ -186,9 +186,13 @@ supervisor's reason. It returns no value."
 KONBINI.LIB.LOGGING event, that reports it through the application's event
 function with the field \"service\" NAME first. A field \"service\" of the
 event's own is dropped, so that a service cannot name another. The sink stamps
-the line with its own time. It returns no value."
+the line with its own time. An event with one of the application's own codes is an
+EVENT-CODE-RESERVED (MD-LIF-91). It returns no value."
   (lambda (event)
     (check-type event konbini.lib.logging:event)
+    (when (application-event-code? (konbini.lib.logging:event-code event))
+      (error 'event-code-reserved :service name
+                                  :code (konbini.lib.logging:event-code event)))
     (apply #'%emit! application
            (konbini.lib.logging:event-level event)
            (konbini.lib.logging:event-code event)
@@ -307,8 +311,31 @@ step at its next check."
     (%apply-service! entry :preflight-passes)
     (%mark-preflight-passed! entry)))
 
+(defun %take-authenticator! (application tag entry)
+  "Startup step 5, right after the service ENTRY has started: when it is the one
+that authenticates, ask its specification's AUTHENTICATOR for the function and
+keep it. One that signals an ERROR, or answers no function, ends the startup
+with \"authenticator_failed\" against the service; the event names the type of what
+it signalled and nothing else of it."
+  (let ((name (service-runtime-name entry)))
+    (when (equal name (application-runtime-authenticating-service application))
+      (let ((function (handler-case (funcall (service-spec-authenticator
+                                              (service-runtime-spec entry))
+                                             (service-runtime-service entry))
+                        (error (condition)
+                          (%refuse-start! application tag "authenticator_failed" name
+                                          "The function of :AUTHENTICATOR signalled an error."
+                                          "condition" (%condition-type condition))))))
+        (unless (functionp function)
+          (%refuse-start! application tag "authenticator_failed" name
+                          "The function of :AUTHENTICATOR answered no function."))
+        (sb-thread:with-mutex ((application-runtime-record-mutex application))
+          (setf (application-runtime-service-authenticator application) function)))))
+  (values))
+
 (defun %start-services! (application tag)
-  "Startup step 5, after APP-03: start each service in order."
+  "Startup step 5, after APP-03: start each service in order, and take the
+authenticator of the one that has it."
   (dolist (entry (reverse (application-runtime-registry application)))
     (%checkpoint! application tag)
     (%apply-service! entry :start-service)
@@ -317,7 +344,8 @@ step at its next check."
                   (konbini.lib.lifecycle:start-service!
                    (service-runtime-service entry) (%startup-context application)
                    (service-runtime-ledger entry))))
-    (%apply-service! entry :start-completes)))
+    (%apply-service! entry :start-completes)
+    (%take-authenticator! application tag entry)))
 
 (defun %collect-readiness! (application tag)
   "Startup step 6, the initial readiness report: ask each service for its
@@ -333,19 +361,32 @@ whose health signals, ends the startup."
       (setf (service-runtime-reason entry) "not_ready")
       (%fail! application tag (service-runtime-name entry) "not_ready"))))
 
-(defun %refuse-start! (application tag reason component report &optional key)
+(defun %refuse-start! (application tag reason component report &rest fields)
   "End the startup with REASON, \"mounts_invalid\", \"routes_invalid\",
-\"openapi_invalid\" or \"problems_invalid\", recorded
-against COMPONENT, \"application\" or a service's name. The log gets the event
+\"openapi_invalid\", \"problems_invalid\", \"authenticators_invalid\" or
+\"authenticator_failed\", recorded against COMPONENT, \"application\" or a service's name. The log gets the event
 \"startup_refused\" with the component, the reason and REPORT, a string that
-names a capability or an operation and never a mount's text. KEY, when given,
-is the name of the configuration key the refusal is about (ADR 0009: a
-validation error names the key); the event carries it as \"key\", never the
-key's value."
+names a capability or an operation and never a mount's text. FIELDS, a property
+list, are added to it: \"key\", the name of the configuration key the refusal is
+about (ADR 0009: a validation error names the key), never the key's value, or
+\"condition\", the type of a condition, never its report."
   (apply #'%emit! application :error "startup_refused"
          "component" component "reason" reason "report" report
-         (and key (list "key" key)))
+         fields)
   (%fail! application tag component reason))
+
+(defun %find-authenticating-service! (application tag)
+  "Startup step 2: keep the name of the enabled service that authenticates, or
+NIL. Two of them end the startup with \"authenticators_invalid\" against
+\"application\"; the report names both."
+  (let ((spec (handler-case (plan-authenticating-service (application-runtime-plan application))
+                (multiple-authenticators (condition)
+                  (%refuse-start! application tag "authenticators_invalid" "application"
+                                  (princ-to-string condition))))))
+    (sb-thread:with-mutex ((application-runtime-record-mutex application))
+      (setf (application-runtime-authenticating-service application)
+            (and spec (service-spec-name spec)))))
+  (values))
 
 (defun %read-manifests! (application tag entries)
   "The manifests of ENTRIES, the (CAPABILITY-SPEC . SERVICE-SPEC) of the enabled
@@ -404,9 +445,10 @@ constructed."
                                             (%fail! application tag "application"
                                                     "invalid_activation")))))
                    (http-surface-error (condition)
-                     (%refuse-start! application tag "mounts_invalid"
-                                     (refusal-owner condition specs) (princ-to-string condition)
-                                     (refusal-mount-key condition)))))
+                     (let ((key (refusal-mount-key condition)))
+                       (apply #'%refuse-start! application tag "mounts_invalid"
+                              (refusal-owner condition specs) (princ-to-string condition)
+                              (and key (list "key" key)))))))
          (manifests (%read-manifests! application tag entries))
          (table (handler-case (compose-route-table mounts manifests)
                   (http-surface-error (condition)
@@ -517,8 +559,9 @@ operation, and no mount's text."
   "The OPERATION-STAGES of ROUTE, an operation of CAPABILITY of the service ENTRY:
 its handler factory is called with the service's value and a fresh context, the
 property list that MAKE-SERVICE-SPEC documents. A factory that signals an ERROR,
-answers no OPERATION-STAGES, or answers some whose budget is not what the manifest
-declares (OPERATION-STAGES-FIT?), ends the startup with \"routes_invalid\"
+answers no OPERATION-STAGES, answers some whose budget is not what the manifest
+declares (OPERATION-STAGES-FIT?), or some that ask for the private value in a service
+that does not authenticate (%CHECK-PRIVATE-VALUE), ends the startup with \"routes_invalid\"
 against the service; the report names the operation and nothing of the
 condition."
   (let* ((name (service-runtime-name entry))
@@ -545,6 +588,10 @@ condition."
                       (format nil
                               "operation ~A: its stages and its manifest differ about a budget"
                               (operation-id operation))))
+    (handler-case (%check-private-value name (operation-id operation) stages
+                                        (application-runtime-authenticating-service application))
+      (private-value-misplaced (condition)
+        (%refuse-start! application tag "routes_invalid" name (princ-to-string condition))))
     stages))
 
 (defun %bind-route-handlers! (application tag)
@@ -691,6 +738,7 @@ plus application.startup.deadline-ms."
           (%startup-cursor-key application tag configuration))
     ;; Step 2
     (%checkpoint! application tag)
+    (%find-authenticating-service! application tag)
     (%read-catalog! application tag)
     (%take-locks! application tag)
     (%compose-routes! application tag)
@@ -1215,6 +1263,8 @@ The steps, with the rows they apply:
    pass records SVC-03). No preflight begins before every service is
    constructed.
 5. APP-03, then each service is started in the same order (SVC-04, SVC-05).
+   Right after the SVC-05 of the service that authenticates (:AUTHENTICATOR of
+   MAKE-SERVICE-SPEC) its authenticator is taken from it.
 6. In this order:
    a. The initial readiness report: SERVICE-HEALTH of each service, in order,
       each with the startup context (an OPERATION-CONTEXT of the startup
@@ -1249,7 +1299,7 @@ PREFLIGHT-SERVICE! and START-SERVICE! receives an OPERATION-CONTEXT with the
 startup deadline, the application's clock and its shutdown request.
 
 Failure (APP-05, then APP-07 at once). An ERROR from any step is handled
-here; nothing but ERROR is. A refusal of a mount or a route is also reported
+here; nothing but ERROR is. A refusal of a mount, a route or an authenticator is also reported
 as the event \"startup_refused\" at level :ERROR with the fields \"component\",
 \"reason\" and \"report\"; the report names a capability or an operation and
 never a mount's text. The safe reasons, each recorded against
@@ -1259,6 +1309,8 @@ never a mount's text. The safe reasons, each recorded against
 | the plan cannot be made (ACTIVATION-INVALID, or the configuration was not assembled for this profile) | \"invalid_activation\" | application |
 | the random source fails | \"random_source_unavailable\" | application |
 | the problem catalog is refused, or lacks a code the application answers with, at step 2 | \"problems_invalid\" | application |
+| two enabled services authenticate (MULTIPLE-AUTHENTICATORS), at step 2 | \"authenticators_invalid\" | application; the event names both |
+| the authenticating service, once started, signals or answers no function for its authenticator | \"authenticator_failed\" | the service (it stays :RUNNING until cleanup); the event has the \"condition\" it signalled |
 | a lock is held (DATABASE-LOCK-HELD) | \"database_lock_held\" | the service |
 | the lock function signals another error | \"database_lock_unavailable\" | the service |
 | a constructor signals, or returns NIL | \"construction_failed\" | the service; it stays out of the registry |
@@ -1271,6 +1323,7 @@ never a mount's text. The safe reasons, each recorded against
 | a manifest function signals, a manifest is refused or the manifests do not compose, at step 2 | \"routes_invalid\" | the service of the capability, or application when it is about two |
 | the base document or a fragment is refused, the composition fails, or the routes and the composed document differ, at step 2 | \"openapi_invalid\" | the service of the capability at fault, else application |
 | a handler factory signals, or answers no OPERATION-STAGES, at step 6 | \"routes_invalid\" | the service whose factory it was |
+| the stages of an operation ask for the private value and its service does not authenticate (PRIVATE-VALUE-MISPLACED), at step 6 | \"routes_invalid\" | the service of the operation |
 | the listen function signals an ERROR, or returns what is not a function | \"listener_bind_failed\" | application |
 | a critical worker reports a terminal condition while the application is :STARTING | \"worker_restart_budget_exhausted\" | the service that reported (APP-17) |
 

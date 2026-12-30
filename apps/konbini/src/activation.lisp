@@ -158,3 +158,13 @@ when the profile value learns of them, in a later phase."
                              (and (gethash (service-spec-id spec) enabled)
                                   (service-spec-database? spec)))
                            (profile-services (activation-plan-profile plan))))))
+
+(defun plan-authenticating-service (plan)
+  "The SERVICE-SPEC of the one service enabled in PLAN that authenticates for the
+application (:AUTHENTICATOR of MAKE-SERVICE-SPEC), or NIL when none does. Two or
+more are a MULTIPLE-AUTHENTICATORS with their names in start order."
+  (check-type plan activation-plan)
+  (let ((claimants (remove-if-not #'service-spec-authenticator (activation-plan-enabled plan))))
+    (when (rest claimants)
+      (error 'multiple-authenticators :services (mapcar #'service-spec-name claimants)))
+    (first claimants)))

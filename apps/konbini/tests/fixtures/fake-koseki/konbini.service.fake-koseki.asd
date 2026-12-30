@@ -14,10 +14,12 @@ full profile (Phase 2 plan, WP21), never released."
 (defsystem "konbini.service.fake-koseki/http"
   :description "The HTTP facet of konbini.service.fake-koseki."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.http" "konbini.lib.json" "konbini.lib.openapi" "konbini.service.fake-koseki")
+  :depends-on ("alexandria" "konbini.lib.http" "konbini.lib.identity" "konbini.lib.json"
+               "konbini.lib.openapi" "konbini.service.fake-koseki")
   :pathname "src/http/"
   :serial t
   :components ((:file "package")
+               (:file "authentication")
                (:file "routes")
                ;; The fragment is compiled into fragment.lisp.
                (:static-file "openapi.yaml" :pathname "../../openapi.yaml")

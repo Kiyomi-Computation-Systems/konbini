@@ -176,4 +176,5 @@ components:
       type: "object"
       properties:
         authenticated: {type: "boolean", const: true}
+        csrf_token: {type: "string"}
       required: ["authenticated"]

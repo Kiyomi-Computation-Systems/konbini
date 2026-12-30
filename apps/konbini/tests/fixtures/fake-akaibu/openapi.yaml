@@ -113,8 +113,29 @@ paths:
         "404": {$ref: "#/components/responses/NotFoundResponse"}
         "409": {$ref: "#/components/responses/ProblemResponse"}
         "412": {$ref: "#/components/responses/archives.PreconditionFailed"}
+  /caller:
+    get:
+      operationId: "archives.getCaller"
+      summary: "Name the caller"
+      tags: ["archives"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "200":
+          description: "The caller."
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/archives.Caller"}
+              example: {subject_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", principal_kind: "session"}
 components:
   schemas:
+    archives.Caller:
+      type: "object"
+      properties:
+        subject_id: {$ref: "#/components/schemas/Uuid"}
+        principal_kind: {type: "string", enum: ["session", "api_token"]}
+      required: ["subject_id", "principal_kind"]
     archives.Item:
       type: "object"
       properties:

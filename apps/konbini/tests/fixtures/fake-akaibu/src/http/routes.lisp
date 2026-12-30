@@ -1,6 +1,6 @@
 (in-package #:konbini.service.fake-akaibu.http)
 
-;;;; The operations of the capability archives. A fake has no subject, so the
+;;;; The operations of the capability archives. The items have no owner, so the
 ;;;; list's cursor scope is fixed.
 
 (defconstant +title-maximum+ 200)
@@ -148,6 +148,21 @@ schema archives.ItemInput."
            (:replaced (list 200 (list :etag (%entity-tag item))
                             (%representation item)))))))))
 
+(defun %caller-stages (service context)
+  "The caller, as the request context says: what another service's authenticator
+made (Phase 3 plan, WP9)."
+  (declare (ignore service context))
+  (make-operation-stages
+   :handler
+   (lambda (context request input)
+     (declare (ignore request input))
+     (list 200 '()
+           (json-object-from-alist
+            (list (cons "subject_id" (context-subject-id context))
+                  (cons "principal_kind" (ecase (context-principal-kind context)
+                                           (:session "session")
+                                           (:api-token "api_token")))))))))
+
 ;;; The manifest
 
 (defun %operation (method template id factory &rest request)
@@ -155,20 +170,25 @@ schema archives.ItemInput."
         :template template
         :operation-id (concatenate 'string "archives." id)
         :kind :normal
-        :policy :public
+        :policy (if (eq :required (getf request :authentication)) '(:authentication) :public)
         :contract (concatenate 'string "archives/" id)
-        :request (list* :authentication :none request)
+        :request (if (getf request :authentication)
+                     request
+                     (list* :authentication :none request))
         :handler-factory factory))
 
 (defun fake-akaibu-manifest ()
   "The route manifest of the capability archives, as plain data for the
-application to read (a fresh list on each call): four public JSON operations.
+application to read (a fresh list on each call): four public JSON operations and
+an authenticated one.
 
 - GET /items (\"archives.listItems\"): a cursor-paginated list.
 - POST /items (\"archives.createItem\"): 201, or 409 when the title is taken.
 - GET /items/{item_id} (\"archives.getItem\"): 200, 304 or 404.
 - PUT /items/{item_id} (\"archives.replaceItem\"): needs If-Match; 200, 404,
   409 or 412.
+- GET /caller (\"archives.getCaller\"), authenticated: the subject and the kind of
+  principal of the caller.
 
 The handler factory of each is called with the service and the context of the
 application, and answers the operation's stages."
@@ -178,4 +198,6 @@ application, and answers the operation's stages."
               (%operation :post "/items" "createItem" #'%create-stages :body :json)
               (%operation :get "/items/{item_id}" "getItem" #'%get-stages)
               (%operation :put "/items/{item_id}" "replaceItem" #'%replace-stages
-                          :body :json :validator :required))))
+                          :body :json :validator :required)
+              (%operation :get "/caller" "getCaller" #'%caller-stages
+                          :authentication :required))))

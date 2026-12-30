@@ -1,11 +1,12 @@
 ;;;; The HTTP contract suite on the full profile (ADR 0008 AC 10 and 12; Phase 2
 ;;;; plan, WP21 and decision 33): the four fakes behind their capability mounts
 ;;;; on a real listener, each answer held to the composed document, and at the
-;;;; end the same ledger as the spine's. The test authenticator answers for the
-;;;; subject that the executable's, which denies all, cannot.
+;;;; end the same ledger as the spine's. The test authenticator answers for any
+;;;; subject; fake-koseki's own, for the two of its database, is
+;;;; authenticator-tests.lisp's.
 ;;;;
-;;;; Arranged observations, which no client can cause at will: fourteen 500s (the three
-;;;; operational operations and eleven of the fakes'), made by the listener's
+;;;; Arranged observations, which no client can cause at will: fifteen 500s (the three
+;;;; operational operations and twelve of the fakes'), made by the listener's
 ;;;; status (+CT-SERVER-STATUS-HEADER+); and, by taking the one connection of
 ;;;; fake-koseki's pool and then closing the pool, the readiness 503 and the 503
 ;;;; and 500 of accounts.getStatus, which its handler really signals
@@ -58,6 +59,7 @@ query of its own when it needs one."
           (list :post "/api/v1/archives/items" "archives.createItem")
           (list :get item "archives.getItem")
           (list :put item "archives.replaceItem")
+          (list :get "/api/v1/archives/caller" "archives.getCaller")
           (list :get "/api/v1/reader/feeds" "reader.listFeeds")
           (list :get "/api/v1/weather/current?latitude=35.6&longitude=139.7"
                 "weather.getCurrent"))))
@@ -69,13 +71,16 @@ before the item is read.")
 
 (defun ctf-request-of (method operation-id)
   "The headers and body of a good request of METHOD and OPERATION-ID, as two values: the
-credential that every operation takes, an administrator's session, and for a body its media type and, for a
+credential that every operation takes, an administrator's session, with its Origin for an unsafe
+method, and for a body its media type and, for a
 replacement, an If-Match that names no item's tag."
   (case method
     (:post (values (ct-post-headers (ct-session :admin? t))
                    (values (ctf-bodies operation-id))))
-    (:put (values (ct-post-headers (ct-session :admin? t) (cons "If-Match" +ct-full-tag+))
+    (:put (values (ct-post-headers (ct-session :admin? t) (ct-origin)
+                                   (cons "If-Match" +ct-full-tag+))
                   (values (ctf-bodies operation-id))))
+    (:delete (values (list (ct-session :admin? t) (ct-origin)) nil))
     (t (values (list (ct-session :admin? t)) nil))))
 
 (defun ctf-with-query (target query)
@@ -99,7 +104,7 @@ transport's and the gate's."
               ;; getStatus's own 500 is made by CTF-NOT-READY!, by a closed pool
               (unless (string= id "accounts.getStatus")
                 ;; arranged: no client can cause it at will, for each of the
-                ;; other eleven operations of the fakes
+                ;; other twelve operations of the fakes
                 (ct-check! recorder port method target 500 id
                            :headers (append headers
                                             (list (cons +ct-server-status-header+ "1")))
@@ -112,16 +117,19 @@ transport's and the gate's."
                          :headers (list (cons "Content-Type" "text/plain") (cons "If-Match" +ct-full-tag+))
                          :body "hello")
               (ct-check! recorder port method target 400 id
-                         :headers (ct-post-headers (ct-session) (cons "If-Match" +ct-full-tag+))
+                         :headers (ct-post-headers (ct-session) (ct-origin)
+                                                   (cons "If-Match" +ct-full-tag+))
                          :body "{")
               ;; an empty title, for one: the service refuses it, and the
               ;; document's schema does too (the judgement of a 422)
               (ct-check! recorder port method target 422 id
-                         :headers (ct-post-headers (ct-session) (cons "If-Match" +ct-full-tag+))
+                         :headers (ct-post-headers (ct-session) (ct-origin)
+                                                   (cons "If-Match" +ct-full-tag+))
                          :body (nth-value 1 (ctf-bodies id))))))
         (ctf-operations))
   (ct-check! recorder port :get "/api/v1/accounts/session" 401 "accounts.getSession")
   (ct-check! recorder port :get "/api/v1/accounts/audit" 401 "accounts.getAudit")
+  (ct-check! recorder port :get "/api/v1/archives/caller" 401 "archives.getCaller")
   ;; stage 1's refusals of a known caller: a token where a session is asked
   ;; for, administrator or not, and either kind without the permission
   (dolist (row (list (list "session" "getSession" (ct-authorization))
@@ -219,7 +227,7 @@ If-Match, and what it may is served."
                                               (and tag? (list (cons "If-Match" +ct-full-tag+)))))
                       :body body)))
     (let ((token (list (ct-authorization)))
-          (session (list (ct-session)))
+          (session (list (ct-session) (ct-origin)))
           (own (format nil "/api/v1/accounts/subjects/~A/state" +fixture-subject-id+))
           (active "{\"state\":\"active\"}")
           (disabled "{\"state\":\"disabled\"}"))
@@ -240,10 +248,10 @@ the 409 of the service's own problem."
            (ct-check! recorder port :delete target status "accounts.removeAdministrator"
                       :headers headers)))
     (end 401 +ct-full-administrator+)
-    (true (cdr (assoc "etag" (end 204 +ct-full-administrator+ (ct-session)) :test #'string=)))
+    (true (cdr (assoc "etag" (end 204 +ct-full-administrator+ (ct-session) (ct-origin)) :test #'string=)))
     (end 409 (format nil "/api/v1/accounts/subjects/~A/administrator"
                      konbini.service.fake-koseki.http:*sole-administrator-id*)
-         (ct-session))))
+         (ct-session) (ct-origin))))
 
 (defun ctf-sign-in! (recorder port)
   "The sign-in of an anonymous client: its 200 and 401, and the 429 of its spent
@@ -273,6 +281,9 @@ budget, which comes before the validation and says how long to wait."
   ;; a token is served where the policy allows its principal
   (dolist (credential (list (ct-authorization :admin? t) (ct-session :admin? t)))
     (ct-check! recorder port :get "/api/v1/accounts/audit" 200 "accounts.getAudit"
+               :headers (list credential)))
+  (dolist (credential (list (ct-authorization) (ct-session)))
+    (ct-check! recorder port :get "/api/v1/archives/caller" 200 "archives.getCaller"
                :headers (list credential)))
   (ct-check! recorder port :get "/api/v1/reader/feeds" 200 "reader.listFeeds")
   (ct-check! recorder port :get "/api/v1/weather/current?latitude=35.6&longitude=139.7" 200
@@ -373,12 +384,13 @@ timeout out. The test lowers that timeout (BZ-SHORTEN!)."
     path))
 
 (defun ctf-call-with-application (directory pairs function
-                                  &key on-event
+                                  &key on-event (authenticator #'st-authenticate)
                                     (make-profile #'konbini.app.full:make-full-profile)
                                     (archives-name "fake-akaibu"))
   "Call FUNCTION with a started full application whose two databases are new
 files under DIRECTORY, migrated, with a real listener and its port, the
-configuration PAIRS set besides. ON-EVENT is the application's event function.
+configuration PAIRS set besides. ON-EVENT is the application's event function and
+AUTHENTICATOR that of CT-CALL-WITH-SERVED-APPLICATION.
 MAKE-PROFILE answers the profile, which has fake-koseki and an archives
 provider named ARCHIVES-NAME that owns the second database, or none when
 ARCHIVES-NAME is NIL."
@@ -402,7 +414,7 @@ ARCHIVES-NAME is NIL."
                         (st-allowing-insecure pairs)))))
          (st-assemble-profile-configuration (funcall make-profile)
                                          :reader (lambda () variables))))
-     function :on-event on-event)))
+     function :on-event on-event :authenticator authenticator)))
 
 (defun ctf-directory (directory name)
   "A new directory NAME under DIRECTORY, as a namestring ending in a slash."
@@ -461,6 +473,7 @@ ARCHIVES-NAME is NIL."
           (ctf-gate! recorder application port)
           (ctf-rate-limit! recorder port "/api/v1/accounts/session" "accounts.getSession")
           (ctf-rate-limit! recorder port "/api/v1/accounts/audit" "accounts.getAudit")
+          (ctf-rate-limit! recorder port "/api/v1/archives/caller" "archives.getCaller")
           (ctf-rate-limit! recorder port +ct-full-state+ "accounts.replaceState" :put)
           (ctf-rate-limit! recorder port +ct-full-administrator+ "accounts.removeAdministrator"
                            :delete)

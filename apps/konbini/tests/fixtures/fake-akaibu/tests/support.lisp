@@ -142,7 +142,7 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
                            :transport (lambda () (values :pass nil))
                            :authenticate (lambda (route head connection)
                                            (declare (ignore route head connection))
-                                           (values :pass t))
+                                           (values :pass (fixture-request-context)))
                            :rate-limit (lambda (context)
                                          (declare (ignore context))
                                          (values :pass nil))))

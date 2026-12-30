@@ -107,12 +107,15 @@ In order:
     head of the declared length, Content-Type, Accept and If-Match, the limit
     application.request.max-body-bytes and READ-CHUNK. The application's
     stages are transport (%TRANSPORT-STAGE, ADR 0014), authentication
-    (%AUTHENTICATION-STAGE: the application's authenticator, then the
-    operation's principal and policy; an operation that declares authentication
+    (%AUTHENTICATION-STAGE: the authenticator, a service's when the profile has
+    one, then the Origin of an unsafe request of a session, then the operation's
+    principal and policy; an operation that declares authentication
     :NONE never reaches it; the library then holds an API token to the
     operation's rules for one, which may read the body) and the rate limit (%RATE-LIMIT-STAGE, ADR 0003).
     The handler is called as (HANDLER CONTEXT REQUEST INPUT), with the ticket of
-    its budget besides when the operation declares one. What the stages
+    its budget besides when the operation declares one, and last, when its stages
+    ask for it, the private value of the authenticator; only the operations of the
+    service that authenticates may ask. What the stages
     answer:
 
     - :HANDLED: a handler that answers a refusal is answered as :REFUSED is,
@@ -133,7 +136,10 @@ In order:
     - A handler or a stage function that signals an ERROR gives the generic
       500 Problem and the event, except a DATABASE-BUSY or a
       DATABASE-POOL-EXHAUSTED, which gives the Problem service_unavailable without
-      Retry-After and the event \"request_busy\" (see %FAILED-REQUEST!). Nothing but
+      Retry-After and the event \"request_busy\" (see %FAILED-REQUEST!). One of
+      the service that authenticates is reported against that service and not the
+      route's; when it cannot answer the Problem is service_unavailable
+      (%FAILED-AUTHENTICATION!). Nothing but
       ERROR is handled: a storage condition in a handler is not caught here (ADR 0015, \"Failing
       safely\"), and no response or event follows.
 
@@ -475,22 +481,102 @@ today reads it."
         (:pass (values :pass answer))
         (:refuse (values :refuse (make-refusal answer)))))))
 
-(defun %authentication-stage (application request route head client-address)
+(defun %service-running? (application name)
+  "True when the service NAME of APPLICATION is :RUNNING."
+  (sb-thread:with-mutex ((application-runtime-record-mutex application))
+    (let ((entry (find name (application-runtime-registry application)
+                       :key #'service-runtime-name :test #'string=)))
+      (and entry (eq :running (service-runtime-state entry))))))
+
+(defun %ask-service (application name credentials)
+  "The three values of the authenticator of the service NAME for CREDENTIALS
+\(%CREDENTIALS). When it gives no answer: AUTHENTICATION-FAILED, which names the
+service,
+
+- :NOT-RUNNING when the service has not started yet, or is not :RUNNING, before
+  the call or once the call has signalled an ERROR: a pool closed under a
+  request by the shutdown is no fault;
+- :UNAVAILABLE when it signalled one of the conditions of a database that cannot be
+  asked now: the credential may be good (MD-LIF-100);
+- :FAILED for any other ERROR, and for an answer outside the protocol
+  \(%AUTHENTICATION-ANSWER?).
+
+Nothing but ERROR is handled."
+  (let ((function (sb-thread:with-mutex ((application-runtime-record-mutex application))
+                    (application-runtime-service-authenticator application))))
+    (flet ((failed (reason &optional cause)
+             (error 'authentication-failed :service name :reason reason :cause cause)))
+      (unless (and function (%service-running? application name))
+        (failed :not-running))
+      (multiple-value-bind (outcome value private)
+          (handler-case (funcall function credentials)
+            (error (condition)
+              (failed (cond ((not (%service-running? application name)) :not-running)
+                            ((typep condition
+                                    '(or konbini.lib.sqlite:database-busy
+                                      konbini.lib.sqlite:database-pool-exhausted
+                                      konbini.lib.sqlite:database-pool-closed
+                                      konbini.lib.sqlite:database-unavailable
+                                      konbini.lib.sqlite:database-statement-failed))
+                             :unavailable)
+                            (t :failed))
+                      condition)))
+        (unless (%authentication-answer? outcome value (getf credentials :request-id))
+          (failed :failed (make-condition 'stage-protocol-violated :stage :authentication)))
+        (values outcome value private)))))
+
+(defun %authenticate (application request route head client-address)
+  "Ask the authenticator of APPLICATION (see authentication.lisp) about REQUEST,
+the request value with every header, at ROUTE. Its three values."
+  (let ((given (application-runtime-authenticator application))
+        (service (%authenticating-service application))
+        (whole (list* :client-address client-address request)))
+    (cond (given (funcall given route head whole))
+          (service (%ask-service application service (%credentials request client-address)))
+          (t (deny-all-authenticator route head whole)))))
+
+(defun %authenticating-service (application)
+  "The name of the enabled service that authenticates, or NIL."
+  (sb-thread:with-mutex ((application-runtime-record-mutex application))
+    (application-runtime-authenticating-service application)))
+
+(defun %authentication-stage (application request owner route head client-address)
   "Stage 1 (ADR 0018) for REQUEST, the request value with every header, at
-ROUTE: the application's authenticator, which is given REQUEST with
-:CLIENT-ADDRESS, the CLIENT-ADDRESS of %TRANSPORT-STAGE, besides; and, for the
-context it passes, the kind of principal and the policy the operation of ROUTE
-declares. A context they do not allow is refused \"forbidden\" (ADR 0014,
-\"Where the check runs\": before the validator, the body and every lookup). The
-rules of the operation's :TOKEN-REFUSED-WHEN, which look at the path and the body,
-are evaluated after it by RUN-REQUEST-STAGES."
-  (multiple-value-bind (outcome value)
-      (funcall (application-runtime-authenticator application)
-               route head (list* :client-address client-address request))
-    (if (and (eq outcome :pass)
-             (not (operation-allows? (route-operation route) value)))
-        (values :refuse (make-refusal "forbidden"))
-        (values outcome value))))
+ROUTE, an operation of the service OWNER. In this order:
+
+1. the authenticator (%AUTHENTICATE), which holds the credential and, for a
+   session on an unsafe method, its CSRF token;
+2. the Origin of the request (ORIGIN-FAULT), after any authenticator, a test's
+   too: \"forbidden\", and the event \"origin_refused\" with OWNER and why, never the
+   header's value;
+3. for the context passed, the kind of principal and the policy the operation of
+   ROUTE declares: a context they do not allow is refused \"forbidden\" (ADR 0014,
+   \"Where the check runs\": before the validator, the body and every lookup).
+
+The rules of the operation's :TOKEN-REFUSED-WHEN, which look at the path and the
+body, are evaluated after it by RUN-REQUEST-STAGES.
+
+The third value is the private value of the authenticator, NIL unless OWNER is the
+service that authenticates (MD-LIF-85). An operation of another service that asks
+for it has refused the start already (%CHECK-PRIVATE-VALUE)."
+  (multiple-value-bind (outcome value private)
+      (%authenticate application request route head client-address)
+    (if (not (eq outcome :pass))
+        (values outcome value)
+        (let ((fault (origin-fault (getf request :method)
+                                   (context-principal-kind value)
+                                   (header-value (getf request :headers) "origin")
+                                   (konbini.lib.config:config-value
+                                    (application-runtime-configuration application)
+                                    "application.public-origin"))))
+          (when fault
+            (%emit! application :warn "origin_refused" "service" owner
+                    "request_id" (getf request :request-id) "reason" fault))
+          (if (or fault (not (operation-allows? (route-operation route) value)))
+              (values :refuse (make-refusal "forbidden"))
+              (values :pass value
+                      (and (equal owner (%authenticating-service application))
+                           private)))))))
 
 (defun %rate-limit-stage (application context)
   "The rate limit stage for CONTEXT, the request context authentication gave:
@@ -503,9 +589,10 @@ seconds left of the subject's window."
         (values :refuse (make-refusal "rate_limited" :retry-after retry-after))
         (values :pass nil))))
 
-(defun %request-application-stages (application request admitted?)
+(defun %request-application-stages (application request admitted? &optional owner)
   "The application's four stage functions for REQUEST, as closures (ADR 0018):
-REQUEST being the request value with every header (see %MAKE-REQUEST):
+REQUEST being the request value with every header (see %MAKE-REQUEST) and OWNER
+the name of the service whose operation it asks for, or NIL:
 admission passes when ADMITTED? and else refuses \"service_unavailable\" with
 Retry-After 1, transport is %TRANSPORT-STAGE, authentication is
 %AUTHENTICATION-STAGE, and the rate limit is %RATE-LIMIT-STAGE. The
@@ -517,7 +604,8 @@ closures hold APPLICATION and REQUEST."
                 (values :refuse (make-refusal "service_unavailable" :retry-after 1))))
    :transport (lambda () (%transport-stage application request))
    :authenticate (lambda (route head client-address)
-                   (%authentication-stage application request route head client-address))
+                   (%authentication-stage application request owner route head
+                                          client-address))
    :rate-limit (lambda (context) (%rate-limit-stage application context))))
 
 (defun %run-stages! (application table stages arrived length)
@@ -534,7 +622,8 @@ service that owns it, or NIL. Handles ERROR and nothing else."
             (%make-request application arrived (and route parameters))
           (multiple-value-bind (outcome value)
               (handler-case
-                  (run-request-stages (%request-application-stages application whole-request t)
+                  (run-request-stages (%request-application-stages application whole-request t
+                                                                   (cdr entry))
                                       (%request-head arrived length)
                                       answer
                                       :route route
@@ -586,6 +675,27 @@ default of an authenticated answer (ADR 0003, \"Cache and privacy headers\")."
         response
         (list status (list* :cache-control "private, no-store" headers) body))))
 
+(defun %failed-authentication! (application request-id failure)
+  "The response and the event of FAILURE, an AUTHENTICATION-FAILED, reported
+against the service that authenticates. :FAILED, a busy database and an exhausted
+pool are %FAILED-REQUEST!'s, 500 and 503. Any other :UNAVAILABLE and :NOT-RUNNING
+are the Problem service_unavailable, without Retry-After since there is no
+estimate (ADR 0003), and the event \"authentication_unavailable\": at :ERROR when
+the service runs and its database cannot be used, else at :WARN."
+  (let ((service (authentication-failed-service failure))
+        (reason (authentication-failed-reason failure))
+        (cause (authentication-failed-cause failure)))
+    (if (or (eq :failed reason)
+            (and (eq :unavailable reason)
+                 (typep cause '(or konbini.lib.sqlite:database-busy
+                                konbini.lib.sqlite:database-pool-exhausted))))
+        (%failed-request! application service request-id cause)
+        (progn
+          (apply #'%emit! application (if (eq :unavailable reason) :error :warn)
+                 "authentication_unavailable" "service" service "request_id" request-id
+                 (and cause (list "condition" (%condition-type cause))))
+          (%problem-answer application request-id "service_unavailable")))))
+
 (defun %answer-admitted! (application table stages arrived length)
   "The values of %ANSWER! for an admitted request: what the stages make of it
 (see HANDLE-REQUEST!), and not_found when TABLE is NIL. The caller holds no
@@ -605,7 +715,9 @@ lock."
                      (:refused
                       (%refusal-response application owner request-id value))
                      (:failed
-                      (%failed-request! application owner request-id value)))))
+                      (if (typep value 'authentication-failed)
+                          (%failed-authentication! application request-id value)
+                          (%failed-request! application owner request-id value))))))
             (values response (and operation (operation-id operation)) service))))))
 
 (defun application-in-flight (application)

@@ -1,6 +1,7 @@
 (defpackage #:konbini.service.fake-akaibu.http
   (:documentation "The HTTP facet of konbini.service.fake-akaibu: the
-capability archives, one small resource, items. All its operations are public.
+capability archives, one small resource, items, whose operations are public, and an
+authenticated operation that names its caller.
 Loading this system registers nothing: the application reads the manifest.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.http
@@ -9,6 +10,7 @@ Loading this system registers nothing: the application reads the manifest.")
                 #:make-cursor-scope #:encode-cursor #:read-page-request
                 #:page-request-limit #:page-request-after #:collection-envelope
                 #:make-entity-tag #:retrieval-response #:created-response)
+  (:import-from #:konbini.lib.identity #:context-subject-id #:context-principal-kind)
   (:import-from #:konbini.lib.json
                 #:json-object-from-alist #:json-object-get
                 #:format-wire-timestamp)

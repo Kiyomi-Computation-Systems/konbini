@@ -114,8 +114,13 @@ never changed."
   (readiness-mutex (sb-thread:make-mutex :name "application readiness") :read-only t)
   (readiness-reported 0 :type unsigned-byte)
   (readiness-reasons '() :type list)
-  ;; Stage 1's function (see authentication.lisp).
+  ;; Stage 1 (see authentication.lisp): the function a test gave, or NIL; the
+  ;; name of the enabled service that authenticates, or NIL, set at step 2; and
+  ;; the function that service answered when it had started, NIL before. The
+  ;; last two are set and read under RECORD-MUTEX.
   (authenticator nil :read-only t)
+  (authenticating-service nil)
+  (service-authenticator nil)
   ;; Set at startup step 1: the CURSOR-KEY of this start. A secret.
   (cursor-key nil)
   ;; Woken, with RECORD-MUTEX, whenever the shutdown request is set.
@@ -191,7 +196,7 @@ over 2^32, so a real number from 0 up to but not including 1."
 (defun make-application (profile configuration &key (clock #'monotonic-ms) random-octets
                                                  lock-function jitter listen-function
                                                  on-event (wall-clock #'%wall-clock-ms)
-                                                 (authenticator #'deny-all-authenticator)
+                                                 authenticator
                                                  (problems (application-problems))
                                                  (base (application-base-document))
                                                  (build-version "0.0.0-dev"))
@@ -237,7 +242,9 @@ is read, opened, locked or constructed, and no random octet is drawn.
   | :WARN \"worker_failure\" \"service\" S \"worker\" W \"critical\" B | REPORT-WORKER-EVENT!, after its mutex was released |
   | :ERROR \"worker_terminal\" and the same fields | likewise |
   | :ERROR \"request_failed\" \"service\" S \"request_id\" I | a request could not be answered: 500; \"problem_code\" and \"problem_fault\" besides when a refusal's code is \"undeclared\" or \"foreign\", or its extension members are not the code's: \"undeclared_member\" or \"missing_member\" |
-  | :WARN \"request_busy\" and the same fields, with \"condition\" C | a database stayed busy, or no connection came free in time: 503 |
+  | :WARN \"request_busy\" and the same fields, with \"condition\" C | a database stayed busy, or no connection came free in time: 503. S of this event and of \"request_failed\" is the service that failed: the one that authenticates when it was authentication |
+  | :WARN or :ERROR \"authentication_unavailable\" \"service\" S \"request_id\" I | the service S, which authenticates, could not be asked: 503; \"condition\" besides when its authenticator signalled one. :ERROR when S is running and its database cannot be used |
+  | :WARN \"origin_refused\" \"service\" S \"request_id\" I \"reason\" R | a session's unsafe request to an operation of S was refused for its Origin: R is \"absent\" or \"mismatch\" |
   | :WARN \"readiness_degraded\" \"service\" S \"reasons\" R | /health/ready found S degraded, and before it was not, or for other reasons |
   | :INFO \"readiness_recovered\" \"service\" S | /health/ready found S, reported degraded, no longer so |
   | :INFO \"request_completed\" | each request (see HANDLE-REQUEST!) |
@@ -259,8 +266,12 @@ is read, opened, locked or constructed, and no random octet is drawn.
   compiled-in APPLICATION-BASE-DOCUMENT.
 - BUILD-VERSION: a non-empty string, the composed document's info.version; the
   default \"0.0.0-dev\" is a build with no release version.
-- AUTHENTICATOR: the function of stage 1 (see authentication.lisp). The
-  default denies every request; a test gives a fixture's.
+- AUTHENTICATOR: NIL, the default, for the authenticator of the profile: that of
+  the enabled service that has one, else one that denies every request (see
+  authentication.lisp). A test gives a function, which is used in its place; the
+  checks the application makes after it, Origin among them, are made all the
+  same, and its private value goes to the operations of the enabled
+  authenticating service alone.
 
 TYPE-ERROR for an argument of another type."
   (check-type profile profile)
@@ -272,7 +283,7 @@ TYPE-ERROR for an argument of another type."
   (check-type listen-function (or null function))
   (check-type on-event (or null function))
   (check-type wall-clock function)
-  (check-type authenticator function)
+  (check-type authenticator (or null function))
   (check-type base (vector (unsigned-byte 8)))
   (check-type build-version (and string (not (string 0)) (satisfies %scalar-text?)))
   (%make-application-runtime

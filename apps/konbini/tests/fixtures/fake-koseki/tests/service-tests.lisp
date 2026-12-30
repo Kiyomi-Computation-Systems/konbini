@@ -8,7 +8,7 @@
 (define-test the-registry-names-the-service-and-is-fresh
   (false (eq (fake-koseki-registry) (fake-koseki-registry)))
   (is equal "fake-koseki" (konbini.lib.sqlite:registry-service (fake-koseki-registry)))
-  (is equal '("0001-accounts")
+  (is equal '("0001-accounts" "0002-credentials")
       (mapcar #'konbini.lib.sqlite:migration-id
               (konbini.lib.sqlite:registry-migrations (fake-koseki-registry)))))
 

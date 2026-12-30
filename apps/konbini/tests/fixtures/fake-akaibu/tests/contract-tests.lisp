@@ -29,6 +29,7 @@
                             (documented-statuses id))
                  #'string<)))
     (is equal '("200") (own "archives.listItems"))
+    (is equal '("200" "401") (own "archives.getCaller"))
     (is equal '("201" "409") (own "archives.createItem"))
     (is equal '("200" "304" "404") (own "archives.getItem"))
     (is equal '("200" "404" "409" "412") (own "archives.replaceItem"))))

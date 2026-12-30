@@ -15,6 +15,7 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
   :serial t
   :components ((:file "package")
                (:file "conditions")
+               (:file "events")
                (:file "transport")
                (:file "configuration")
                (:file "profile")
@@ -130,6 +131,7 @@ and fake-tenki (optional, default-enabled)."
                (:static-file "predecessor-routes.sexp"
                 :pathname "fixtures/predecessor-routes.sexp")
                (:file "busy-tests")
+               (:file "authenticator-tests")
                (:file "readiness-tests")
                (:file "resources-tests"))
   :perform (test-op (operation component)

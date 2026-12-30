@@ -13,12 +13,18 @@
 
 (defun %session-stages (service context)
   "The session: the application's authentication has passed before the handler
-runs, and a fake keeps no subject, so the answer is fixed."
+runs. The CSRF token is of the private value that FAKE-KOSEKI-AUTHENTICATOR
+passed; there is none when another authenticator did."
   (declare (ignore service context))
   (make-operation-stages
-   :handler (lambda (context request input)
+   :private-value? t
+   :handler (lambda (context request input private)
               (declare (ignore context request input))
-              (list 200 '() (json-object-from-alist (list (cons "authenticated" :true)))))))
+              (let ((csrf-token (getf private :csrf-token)))
+                (list 200 '()
+                      (json-object-from-alist
+                       (list* (cons "authenticated" :true)
+                              (and csrf-token (list (cons "csrf_token" csrf-token))))))))))
 
 (defun %audit-stages (service context)
   "The audit, for an administrator: the manifest's policy has been held to the

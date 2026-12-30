@@ -483,7 +483,8 @@ authenticates, with a clock that stands still, so that no rate window ends."
                  (dp-summary
                   (handle-request! application :put target
                                    :headers (list* credential
-                                                   '("content-type" . "application/json") headers)
+                                                   '("content-type" . "application/json")
+                                                   (cons "origin" +st-origin+) headers)
                                    :peer-address "127.0.0.1"
                                    :read-chunk (lambda () (incf reads) (pop chunks))))))
              (change (&rest arguments)
@@ -571,12 +572,14 @@ ST-WATCHING-AUTHENTICATE authenticates, with a clock that stands still."
 
 (defun st-sent (application method path body &key headers (type "application/json")
                                                (peer "127.0.0.1"))
-  "Send BODY, a string, to PATH below /api/v1/st: two values, the response and
+  "Send BODY, a string, to PATH below /api/v1/st, with the Origin that a session
+needs: two values, the response and
 how often the body was read, the end of it not counted."
   (let ((chunks (list (st-octets body)))
         (reads 0))
     (values (handle-request! application method (concatenate 'string "/api/v1/st" path)
-                             :headers (list* (cons "content-type" type) headers)
+                             :headers (list* (cons "content-type" type)
+                                             (cons "origin" +st-origin+) headers)
                              :peer-address peer
                              :read-chunk (lambda () (when chunks (incf reads)) (pop chunks)))
             reads)))

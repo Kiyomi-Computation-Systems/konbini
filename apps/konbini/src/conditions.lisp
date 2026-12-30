@@ -104,3 +104,65 @@ capability the fragment declares. It holds no value of a document."))
                      (profile-documents-invalid-detail condition))))
   (:documentation "A base document or a fragment of a profile is refused
 (ADR 0008). The build and the start both signal it."))
+
+(define-condition multiple-authenticators (error)
+  ((services :initarg :services :reader multiple-authenticators-services
+             :documentation "The names of the services, in the plan's order."))
+  (:report (lambda (condition stream)
+             (format stream "More than one enabled service authenticates: ~{~A~^, ~}."
+                     (multiple-authenticators-services condition))))
+  (:documentation "Two enabled services or more each say that they authenticate
+for the application (:AUTHENTICATOR of MAKE-SERVICE-SPEC). ADR 0004 has one."))
+
+(define-condition service-spec-invalid (error)
+  ((reason :initarg :reason :reader service-spec-invalid-reason
+           :documentation "One of :OPTIONAL-AUTHENTICATOR (the service authenticates
+and is not required).")
+   (service :initarg :service :reader service-spec-invalid-service
+            :documentation "The id of the service."))
+  (:report (lambda (condition stream)
+             (format stream "The service specification is invalid: ~(~A~) at ~(~A~)."
+                     (service-spec-invalid-reason condition)
+                     (service-spec-invalid-service condition))))
+  (:documentation "MAKE-SERVICE-SPEC refused values that are each of the right type and
+do not go together. It is a defect of the build, found when the profile is made."))
+
+(define-condition private-value-misplaced (error)
+  ((service :initarg :service :reader private-value-misplaced-service
+            :documentation "The name of the service of the operation.")
+   (operation :initarg :operation :reader private-value-misplaced-operation
+              :documentation "The operation's identifier."))
+  (:report (lambda (condition stream)
+             (format stream "operation ~A: its stages ask for the private value of the ~
+                             authenticator, and the service ~A does not authenticate"
+                     (private-value-misplaced-operation condition)
+                     (private-value-misplaced-service condition))))
+  (:documentation "The stages of an operation have :PRIVATE-VALUE? and its service is not
+the one that authenticates, which alone may have that value (MD-LIF-85)."))
+
+(define-condition event-code-reserved (error)
+  ((service :initarg :service :reader event-code-reserved-service)
+   (code :initarg :code :reader event-code-reserved-code))
+  (:report (lambda (condition stream)
+             (format stream "The service ~A may not log the application's own event ~A."
+                     (event-code-reserved-service condition)
+                     (event-code-reserved-code condition))))
+  (:documentation "A service gave its log function an event whose code is one of
+the application's own. It is a defect of the service; nothing was logged."))
+
+(define-condition authentication-failed (error)
+  ((service :initarg :service :reader authentication-failed-service
+            :documentation "The name of the service that authenticates.")
+   (reason :initarg :reason :reader authentication-failed-reason
+           :documentation "One of :NOT-RUNNING (the service has not started or
+no longer runs), :UNAVAILABLE (its database cannot be asked now) and :FAILED (any
+other error, or an answer outside the protocol).")
+   (cause :initarg :cause :initform nil :reader authentication-failed-cause
+          :documentation "The condition its authenticator signalled, or NIL."))
+  (:report (lambda (condition stream)
+             (format stream "The service ~A could not authenticate a request (~(~A~))."
+                     (authentication-failed-service condition)
+                     (authentication-failed-reason condition))))
+  (:documentation "The authenticator of a service gave no answer to a request.
+Internal: %ANSWER-ADMITTED! turns it into a response and an event that names the
+service that failed, not the one that owns the route."))

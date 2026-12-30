@@ -64,6 +64,24 @@ signals, or :VALID."
   (fail (make-service-spec :id :a :constructor (constantly nil) :rules 3) type-error)
   (fail (service-spec-name "a") type-error))
 
+(define-test make-service-spec-refuses-an-authenticator-of-an-optional-service
+  ;; ADR 0007: the service that authenticates is "a required lifecycle dependency of
+  ;; the application request edge". An optional one could be disabled, and every
+  ;; credential would then be denied by an application that says it is ready.
+  (dolist (required '(nil t))
+    (let ((made (handler-case (make-service-spec :id :a :required? required
+                                                 :constructor (constantly nil)
+                                                 :authenticator #'identity)
+                  (service-spec-invalid (condition) condition))))
+      (if required
+          (is eq #'identity (service-spec-authenticator made))
+          (progn
+            (of-type service-spec-invalid made)
+            (when (typep made 'service-spec-invalid)
+              (is eq :optional-authenticator (service-spec-invalid-reason made))
+              (is eq :a (service-spec-invalid-service made)))))))
+  (is eq nil (service-spec-authenticator (spec :a))))
+
 (define-test make-service-spec-takes-booleans-as-generalized-and-holds-the-fields
   (let* ((capability (capability :a))
          (made (make-service-spec :id :a :required? 1 :default-enabled? nil
