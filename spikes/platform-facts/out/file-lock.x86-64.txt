@@ -1,7 +1,7 @@
 $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/file-lock.lisp
 
 == Advisory file lock (SBCL 2.6.4, X86-64)
-   filesystem of the scratch directory: "/dev/mapper/data-root ext4 474655784 229967048 220504112  52% /home/kishu/src/kcs-konbini"
+   filesystem of the scratch directory: "/dev/mapper/data-root ext4 474655784 229967048 220504112  52% /home/user/src/kcs-konbini"
 
 == lockf: two processes
    holder: "lock: lockf :LOCKED after 0 ms, pid 4477"
