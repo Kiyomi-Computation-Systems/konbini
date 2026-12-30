@@ -6,7 +6,9 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
 0015). The Phase 1 plan's work package 11 adds the operator commands.")
   (:use #:common-lisp)
   (:import-from #:alexandria #:mappend)
-  (:import-from #:konbini.lib.identity #:context-subject-id)
+  (:import-from #:konbini.lib.identity
+                #:context-subject-id #:context-principal-kind #:context-request-id
+                #:request-context?)
   (:import-from #:konbini.lib.json #:write-json #:json-value?)
   (:import-from #:serapeum #:nlet)
   (:import-from #:trivia #:ematch)
@@ -17,11 +19,13 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
   (:import-from #:konbini.lib.http
                 #:find-route #:route-table-routes #:route-capability #:route-operation
                 #:operation-handler-factory #:operation-id #:operation-stages?
-                #:operation-stages-fit?
+                #:operation-stages-fit? #:operation-stages-private-value?
                 #:operation-allows?
                 #:make-operation-stages #:make-cursor-key
                 #:make-application-stages #:make-request-head #:run-request-stages
+                #:stage-protocol-violated
                 #:make-refusal #:refusal-code #:refusal-allow #:refusal-retry-after
+                #:refusal-issues #:refusal-members
                 #:refusal-problem #:refusal-member-fault #:refusal? #:operation-kind #:operation-authentication
                 #:+problem-type-prefix+ #:+problem-media-type+ #:read-problem-catalog
                 #:find-catalog-entry #:entry-status #:entry-owner #:catalog-invalid #:make-problem
@@ -70,10 +74,15 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:application-not-stopped #:application-not-stopped-state
    #:worker-report-invalid #:worker-report-invalid-reason
    #:worker-report-invalid-service #:worker-report-invalid-event
+   #:multiple-authenticators #:multiple-authenticators-services
+   #:service-spec-invalid #:service-spec-invalid-reason #:service-spec-invalid-service
+   #:private-value-misplaced #:private-value-misplaced-service
+   #:private-value-misplaced-operation
+   #:event-code-reserved #:event-code-reserved-service #:event-code-reserved-code
    ;; The profile value
    #:service-spec #:make-service-spec #:service-spec-id #:service-spec-name
    #:service-spec-required? #:service-spec-default-enabled?
-   #:service-spec-constructor #:service-spec-capabilities
+   #:service-spec-constructor #:service-spec-capabilities #:service-spec-authenticator
    #:capability-spec #:make-capability-spec #:capability-spec-id
    #:capability-spec-default-mount #:capability-spec-manifest #:capability-spec-name
    #:capability-spec-fragment
@@ -94,7 +103,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    ;; The activation plan
    #:activation-plan #:make-activation-plan #:activation-plan-profile
    #:activation-plan-enabled #:activation-plan-disabled
-   #:configuration-settings #:plan-enabled? #:plan-lock-names
+   #:configuration-settings #:plan-enabled? #:plan-lock-names #:plan-authenticating-service
    ;; The process generation and the log level
    #:make-process-generation #:configured-log-level
    ;; The runtime

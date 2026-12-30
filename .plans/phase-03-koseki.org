@@ -1315,6 +1315,36 @@ None changes a record's text here.
   0013's three), since the composer owns =422= and a declared code that no
   response shows is refused.
 
+** From WP9
+
+- *WP22 to WP24:* Koseki fills the =:authenticator= slot of its
+  specification, which must be a required service's. The function takes
+  the credentials (method, authorization, cookie, CSRF token, request
+  identifier, client address) and answers =:pass= with a context and a
+  private value, or =:refuse= with =unauthorized= or =forbidden= alone.
+  Repeated =Cookie=, =Authorization= and =X-CSRF-Token= lines arrive joined
+  by a comma. No credential has a length bound before the authenticator:
+  check the length first.
+- *WP23 (decision 23):* the authenticator runs before the application's
+  =Origin= and policy checks, so a touch of last use made inside it comes
+  before those two refusals. An absent =Origin= on an unsafe session
+  request is refused provisionally. A cookie with a bearer is the
+  fixture's choice only.
+- *WP24:* only the database conditions give a =503= from the
+  authenticator; another refusal of capacity there would be a =500=.
+- *WP25:* an operation that needs the session sets =:private-value? t=,
+  which only the authenticating service may.
+- *WP10:* the owner of an administrative route in the stage table must be
+  the contributing service, or Koseki's administrative handlers are
+  refused the private value.
+- *WP27:* move the slot to Koseki, remove the boundary exception
+  (MD-LIF-102), and replace the tests' reach into the fixture's pool.
+- *Stage A's checkpoint:* an authenticator, like a handler, that never
+  returns has no bound; a stop then takes its whole limit.
+- *Reported by the review, by a run, and not reproduced by the foreman:*
+  =make check-boundaries= sees a forbidden import and not a forbidden
+  symbol written with its package. It is older than this package.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1326,3 +1356,4 @@ None changes a record's text here.
 | 2026-12-29 | One builder, a read-only review, the foreman | WP6 as built | The review reached no handler without the check, by nineteen kinds of request, and found no broken record and nothing that fails open. Of its fourteen planted defects four passed every test, three of them on stage 1 (the check skipped for =HEAD=; the policy after the limiter; a refused request counted). Corrected, each new test watched failing. | What WP7, WP9, WP10 and WP23 must add is under "From WP6". Not shown on the built executable, whose authenticator refuses everyone until WP9: the =403= and the =200= |
 | 2026-12-29 | One builder, a read-only review, the foreman | WP7 as built | The review reached no handler with a refused request, by some thirty kinds of body and path; found the body read once on every path and no ticket lost or released twice. Of its 21 planted defects three passed every test. Blocking: headers that can carry the client's address still reached a handler; the owner narrowed the rule (MD-LIF-99). Corrected: an anonymous budget after validation is refused; =make check-openapi= requires =Retry-After= on a =429=. | What later packages must do is under "From WP7". Not shown on the built executable: the =403= of a rule, since its authenticator refuses everyone until WP9 |
 | 2026-12-29 | One builder, a read-only review, the foreman | WP8 as built | The review confirmed the comparison, the refusal of unknown members and the =204= by some sixty kinds of header, body and response, and 17 of its 18 planted defects failed a test. Blocking, both on problem codes: a fragment could show another capability's code and its real answer was then a =500=; and one code could not be answered under two capabilities, which ADR 0014 needs. The owner decided that a code belongs to its service, and that a Problem may carry declared extension members (MD-LIF-101). Also corrected: a =304= with a body left unframed; one long member name defeated the limit of sixteen issues; a status mismatch, an unused code and a misspelt prefix passed composition. | What later packages must do is under "From WP8". ADR 0003, "Error catalog ownership", said "a capability may define" a code: amended with the owner's approval on 2026-12-29 |
+| 2026-12-29 | One builder, a read-only review, the foreman | WP9 as built | The review found no credential and no private value where it must not be, no =Origin= wrongly accepted and nothing that fails open, by runs on a listener and on the built executable. Of its 21 planted defects nine passed every test, seven of them on main claims (three on =Origin=, the client's address, two on the private value, the exact name of the boundary exception). Corrected with tests, each seen failing under its defect. Also changed: an authenticating service must be a required one; an operation of another service that asks for the private value refuses the start; an answer outside the protocol is a =500= against the authenticating service. | What later packages must do is under "From WP9". The built =full= executable now shows the =200=, =204=, =401= and =403= that WP6 and WP7 could not |

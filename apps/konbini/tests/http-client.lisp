@@ -242,6 +242,11 @@ that list every event of a start are about something else."
         (unless (string= code "insecure_transport_allowed")
           (apply on-event level code fields)))))
 
+;;; The Origin a browser of the tests' configuration sends (ST-WITH-ORIGIN): an
+;;; unsafe request of a session needs it (Phase 3 plan, WP9).
+
+(alexandria:define-constant +st-origin+ "https://konbini.example" :test #'string=)
+
 ;;; The fixture authenticator (ADR 0004: "Tests may use a fixture constructor").
 ;;; It is test code: no build profile holds it.
 

@@ -1,17 +1,22 @@
 (in-package #:konbini.service.fake-koseki)
 
-;;;; The service: its value, its registry, its lifecycle and its one read. Every
+;;;; The service: its value, its registry, its lifecycle and its reads. Every
 ;;;; mutable thing is a slot of the instance. It has no worker.
 
 (defun fake-koseki-registry ()
   "The migration registry of the service, a fresh value on each call:
-0001-accounts, which creates the table accounts."
+0001-accounts, which creates the table accounts, and 0002-credentials, which
+creates the table credentials (see FIND-CREDENTIAL)."
   (konbini.lib.sqlite:make-registry
    "fake-koseki"
    (list (konbini.lib.sqlite:make-migration
           "0001-accounts"
           '("CREATE TABLE accounts (id TEXT PRIMARY KEY)")
-          "1fc8037d09a2df745c2a7280b2ab392864ac39383ffaa28613020e68cda4580d"))))
+          "1fc8037d09a2df745c2a7280b2ab392864ac39383ffaa28613020e68cda4580d")
+         (konbini.lib.sqlite:make-migration
+          "0002-credentials"
+          '("CREATE TABLE credentials (kind TEXT NOT NULL, secret TEXT NOT NULL, subject_id TEXT NOT NULL, admin INTEGER NOT NULL, csrf_token TEXT, PRIMARY KEY (kind, secret))")
+          "1abcbaefc74880c8d9870437f56aaefda2901f1d911be41d3c7c74009246a06c"))))
 
 (defun fake-koseki-declarations (name)
   "The key declarations the service owns besides the database keys, owned by
@@ -112,7 +117,7 @@ CONFIG-SLICE returns it. It has no side effect: no file, connection or thread."
   (declare (ignore context))
   (values))
 
-;;; The one read
+;;; The two reads
 
 (defun account-count (service)
   "The number of accounts."
@@ -120,3 +125,22 @@ CONFIG-SLICE returns it. It has no side effect: no file, connection or thread."
   (konbini.lib.sqlite:with-pooled-connection
       (connection (or (%pool service) (error 'fake-koseki-not-started)))
     (values (konbini.lib.sqlite:query-value connection "SELECT count(*) FROM accounts"))))
+
+(defun find-credential (service kind secret)
+  "The credential of KIND, :SESSION or :API-TOKEN, whose text is SECRET: a list
+\(SUBJECT-ID ADMIN? CSRF-TOKEN), CSRF-TOKEN a string or NIL; or NIL when there is
+none. A fixture keeps the text itself; the real service keeps a verifier of it
+\(ADR 0004)."
+  (check-type service fake-koseki)
+  (check-type kind (member :session :api-token))
+  (check-type secret string)
+  (konbini.lib.sqlite:with-pooled-connection
+      (connection (or (%pool service) (error 'fake-koseki-not-started)))
+    (let ((row (first (konbini.lib.sqlite:query-rows
+                       connection
+                       "SELECT subject_id, admin, csrf_token FROM credentials WHERE kind = ? AND secret = ?"
+                       (ecase kind (:session "session") (:api-token "api_token"))
+                       secret))))
+      (and row
+           (destructuring-bind (subject-id admin csrf-token) row
+             (list subject-id (= 1 admin) csrf-token))))))

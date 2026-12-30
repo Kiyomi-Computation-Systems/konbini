@@ -101,7 +101,7 @@ library must pass on as it is.")
                      (kind :normal) (answer :found) (allow '(:get :put)) refuse-at
                      (limit 1000) head chunks (read-chunk? t) (fence? t) (validate? t)
                      (gate? t) overrides (request-value *stages-request*)
-                     read-chunk (application :default) raw)
+                     read-chunk (application :default) raw private-value?)
   "Run RUN-REQUEST-STAGES on a request, with every stage function recording its
 call. REFUSE-AT is a list of stages that are to refuse the request: the
 functions of :ADMISSION, :TRANSPORT, :AUTHENTICATION, :FENCE-ENTRY,
@@ -112,7 +112,8 @@ that refuses. OVERRIDES is an alist (NAME . FUNCTION): the recorded function
 NAME (:ADMIT :TRANSPORT :AUTHENTICATE :RATE-LIMIT :FENCE-ENTRY :VALIDATE
 :GATE :HANDLER, and :BUDGET-ADMISSION and :BUDGET-RELEASE, which are given for an
 operation that declares a budget; the admission passes :TICKET) then answers what FUNCTION returns for its arguments. RAW is
-a list of keyword arguments that go first to RUN-REQUEST-STAGES. REQUEST-VALUE
+a list of keyword arguments that go first to RUN-REQUEST-STAGES. PRIVATE-VALUE? is
+MAKE-OPERATION-STAGES's. REQUEST-VALUE
 is the object given as the request. Answers a
 STAGES-RESULT: its outcome is :TYPE-ERROR or :VIOLATED (with the stage as
 its value) when RUN-REQUEST-STAGES signals those."
@@ -147,6 +148,7 @@ its value) when RUN-REQUEST-STAGES signals those."
                         :budget-admission (and budget?
                                                (stage-function :budget-admission :ticket nil))
                         :budget-release (and budget? (stage-function :budget-release nil nil))
+                        :private-value? private-value?
                         :fence-entry (and fence?
                                           (stage-function :fence-entry nil (refuse? :fence-entry)))
                         :validate (and validate?
@@ -1514,3 +1516,39 @@ DECLARED, for a request whose query has NAMES, in order."
                                   (make-refusal "artifact_made" :members '(("a" . "v")))
                                   *problems-id*)))
     (is equal "v" (konbini.lib.json:json-object-get (problem-json problem) "a"))))
+
+;;; What the authenticator passes beside the context (Phase 3 plan, WP9)
+
+(defun stages-private-overrides ()
+  (list (cons :authentication (lambda (&rest arguments)
+                                (declare (ignore arguments))
+                                (values :pass :context :the-private-value)))))
+
+(define-test stages-the-private-value-reaches-the-handler-that-asks-and-no-other-function
+  (dolist (row '((:none (:input)) (:after-parse (:input :ticket))
+                 (:after-validation (:input :ticket))))
+    (destructuring-bind (budget rest) row
+      (let ((request (list* :budget budget *stages-full-request*)))
+        (dolist (asks? '(t nil))
+          (let ((result (stages-run :request request :private-value? asks?
+                                    :overrides (stages-private-overrides))))
+            (is eq :handled (stages-result-outcome result))
+            (is equal (append (list :context *stages-request*) rest
+                              (and asks? '(:the-private-value)))
+                (stages-args result :handler)
+                "~A ~A" budget asks?)
+            (dolist (name '(:rate-limit :fence-entry :validate :idempotency :budget-admission
+                            :budget-release))
+              (false (member :the-private-value (stages-args result name)) "~A" name))))))))
+
+(define-test stages-say-whether-their-handler-asks-for-the-private-value
+  (is eq t (konbini.lib.http:operation-stages-private-value?
+            (make-operation-stages :handler #'list :private-value? 1)))
+  (is eq nil (konbini.lib.http:operation-stages-private-value?
+              (make-operation-stages :handler #'list)))
+  (fail (konbini.lib.http:operation-stages-private-value? nil) type-error))
+
+(define-test stages-the-private-value-is-nil-when-there-is-none
+  (dolist (request (list '(:body :json) '(:authentication :none :body :json)))
+    (is equal (list (if (= 2 (length request)) :context nil) *stages-request* :input nil)
+        (stages-args (stages-run :request request :private-value? t) :handler))))

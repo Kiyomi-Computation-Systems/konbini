@@ -14,7 +14,7 @@ closure\"; Phase 2 plan, WP21 and decisions 22, 23, 33 and 34).
 | fake-shimbun | no | yes | no | :reader | /api/v1/reader |
 | fake-tenki | no | yes | no | :weather | /api/v1/weather |
 
-The three optional services start after fake-koseki. A public mount is the
+fake-koseki authenticates for all of them (Phase 3 plan, WP9). The three optional services start after fake-koseki. A public mount is the
 capability's, never the provider's identifier (ADR 0003). The providers are
 fakes until Phases 3 to 6, so the profile is not released. The administration
 mount of ADR 0003 is Phase 3.")
@@ -36,6 +36,7 @@ mount of ADR 0003 is Phase 3.")
           :database? t
           :migration-registry #'konbini.service.fake-koseki:fake-koseki-registry
           :constructor #'konbini.service.fake-koseki:make-fake-koseki
+          :authenticator #'konbini.service.fake-koseki.http:fake-koseki-authenticator
           :capabilities
           (list (make-capability-spec
                  :id :accounts

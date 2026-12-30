@@ -91,7 +91,7 @@ package to do it.")
    #:refusal-members #:refusal-member-fault #:refusal-stage #:refusal-problem
    #:application-stages #:application-stages? #:make-application-stages
    #:operation-stages #:operation-stages? #:make-operation-stages
-   #:operation-stages-fit?
+   #:operation-stages-fit? #:operation-stages-private-value?
    #:read-body-within
    #:run-request-stages
    ;; unknown members

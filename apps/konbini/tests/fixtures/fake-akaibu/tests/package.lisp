@@ -8,6 +8,7 @@ ADR 0005 cannot be released, so no two tests may share a path.")
                 #:release-handles! #:health-ready? #:health-reasons
                 #:preflight-service! #:start-service! #:service-health
                 #:drain-service! #:stop-service!)
+  (:import-from #:konbini.lib.identity.fixture #:fixture-request-context #:+fixture-subject-id+)
   (:import-from #:konbini.lib.json #:json-object-get #:parse-json #:write-json)
   (:import-from #:konbini.service.fake-akaibu
                 #:make-fake-akaibu #:fake-akaibu-declarations #:fake-akaibu-registry

@@ -194,18 +194,23 @@ can cause at will.")
   "The header of a session of the fixture subject."
   (cons "Cookie" (st-cookie +fixture-subject-id+ :admin? admin?)))
 
+(defun ct-origin ()
+  "The Origin header that an unsafe request of a session needs."
+  (cons "Origin" +st-origin+))
+
 (defun ct-call-with-served-application (profile make-configuration function
-                                        &key release on-event)
-  "Call FUNCTION with a started application of PROFILE, its authenticator the
-fixture's and its listener real, and the port. MAKE-CONFIGURATION is a function
+                                        &key release on-event
+                                          (authenticator #'st-authenticate))
+  "Call FUNCTION with a started application of PROFILE, its AUTHENTICATOR the
+fixture's, or with NIL the profile's own, and its listener real, and the port. MAKE-CONFIGURATION is a function
 of the port that answers the configuration. RELEASE, a function of the
 application, lets go of whatever a held request holds; the application is then
 stopped. ON-EVENT, when not NIL, is the application's event function."
   (let* ((port (hc-free-port))
-         (application (make-application profile (funcall make-configuration port)
-                                        :authenticator #'st-authenticate
-                                        :listen-function (ct-listen-function)
-                                        :on-event on-event)))
+         (application (apply #'make-application profile (funcall make-configuration port)
+                             :listen-function (ct-listen-function)
+                             :on-event on-event
+                             (and authenticator (list :authenticator authenticator)))))
     (unwind-protect
          (progn
            (is eq :running (start-application! application))

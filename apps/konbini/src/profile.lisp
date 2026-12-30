@@ -73,6 +73,7 @@ environment variable is KONBINI_APPLICATION_CAPABILITY_<NAME>_MOUNT."
   (default-enabled? t :read-only t :type boolean)
   (constructor #'identity :read-only t :type function)
   (capabilities '() :read-only t :type list)
+  (authenticator nil :read-only t :type (or null function))
   (database? nil :read-only t :type boolean)
   (migration-registry nil :read-only t :type (or null function))
   (depends-on '() :read-only t :type list)
@@ -131,6 +132,7 @@ and single hyphens, begins with a letter and does not end in a hyphen."
                (t nil)))))
 
 (defun make-service-spec (&key id required? (default-enabled? t) constructor capabilities
+                            authenticator
                             database? migration-registry (depends-on '()) (declarations '()) (rules '())
                             (stall-thresholds-seconds '()))
   "The specification of one compiled-in service.
@@ -178,7 +180,8 @@ and single hyphens, begins with a letter and does not end in a hyphen."
     service's name as the field \"service\", replacing any the event has. The
     line carries the log's time, not the event's. It returns no value. The
     service must never put revealed secret text in an event: only a secret
-    handle is refused.
+    handle is refused. An event whose code is one of the application's own
+    (+APPLICATION-EVENT-CODES+) is an EVENT-CODE-RESERVED, and is not logged.
   It returns the service value, on which the methods of the lifecycle
   protocol are defined, and has no side effect (ADR 0007, MAKE-SERVICE). It
   must accept other keyword arguments (&allow-other-keys): later work
@@ -199,13 +202,44 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   A factory answers an OPERATION-STAGES
   (KONBINI.LIB.HTTP:MAKE-OPERATION-STAGES) whose handler is called as
   (funcall HANDLER CONTEXT REQUEST INPUT), with the ticket of its budget besides
-  when the operation declares one, and answers a response as plain
+  when the operation declares one, and with the private value of the session last
+  when its stages were made with :PRIVATE-VALUE? (see AUTHENTICATOR), and answers a response as plain
   data, (STATUS HEADERS BODY) with a status from 200 to 399, or a refusal
   (KONBINI.LIB.HTTP:MAKE-REFUSAL or OUTCOME-REFUSAL), which the application
   answers as a Problem. A factory that signals an ERROR, or
   answers no operation stages, or some whose budget is not what the manifest
   declares, fails the start with \"routes_invalid\" against the service. The capabilities of a disabled service are not mounted, and
   their factories are never called.
+- AUTHENTICATOR: NIL, or a function by which the service says that it
+  authenticates for the whole application (ADR 0004: one service does). It is
+  called once as (funcall AUTHENTICATOR SERVICE), with the value the constructor
+  returned, right after that service has started, and answers the function
+  that is asked about every request of an authenticated operation of every
+  service, from any thread, as (funcall F CREDENTIALS). CREDENTIALS is a property list,
+  now:
+    :METHOD          the request's method, a keyword, so that it can hold a session
+                     on a method other than GET and HEAD to its CSRF token;
+    :AUTHORIZATION, :COOKIE, :X-CSRF-TOKEN
+                     the headers of those names, a string or NIL, which no
+                     handler is given;
+    :REQUEST-ID      the request's identifier, for the context;
+    :CLIENT-ADDRESS  the address the transport stage decided, or NIL.
+  It answers (values :pass CONTEXT PRIVATE), CONTEXT a
+  KONBINI.LIB.IDENTITY:REQUEST-CONTEXT and PRIVATE any value or NIL, or
+  \(values :refuse REFUSAL) with the code unauthorized or forbidden. PRIVATE reaches
+  only the handlers of this service's own operations whose stages ask for it
+  (:PRIVATE-VALUE? of KONBINI.LIB.HTTP:MAKE-OPERATION-STAGES); one of another
+  service that asks refuses the start (\"routes_invalid\"). The CONTEXT must have the
+  request's identifier, and the REFUSAL its code alone: no issue, member, Allow
+  or Retry-After. Any other answer is a failure of this service, 500. The application checks Origin itself, after this
+  function. An ERROR it signals is answered 503 or 500 and reported against this
+  service (see %ASK-SERVICE).
+  Two enabled services that have one refuse the start (\"authenticators_invalid\");
+  a function that signals, or answers no function, fails it
+  (\"authenticator_failed\"). The service must be REQUIRED? (ADR 0007: it is \"a
+  required lifecycle dependency of the application request edge\"): an optional one
+  could be disabled, and is a SERVICE-SPEC-INVALID. A profile in which no enabled service has one denies
+  every credential.
 - DATABASE?: the service owns a database and so declares the database keys.
 - MIGRATION-REGISTRY: a function of no arguments that returns the
   KONBINI.LIB.SQLITE registry of the service's database, or NIL. The
@@ -223,20 +257,25 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   (ASSEMBLE-PROFILE-CONFIGURATION); the default is the empty list.
 
 Anything of another type is a TYPE-ERROR, a DEPENDS-ON that is not a list of
-keywords included. The booleans are taken as generalized booleans."
+keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
+\(:OPTIONAL-AUTHENTICATOR). The booleans are taken as generalized booleans."
   (check-type id (satisfies %service-id?))
   (check-type constructor function)
   (check-type capabilities (satisfies %capability-spec-list?))
+  (check-type authenticator (or null function))
   (check-type migration-registry (or null function))
   (check-type depends-on (satisfies %keyword-list?))
   (check-type declarations list)
   (check-type rules list)
   (check-type stall-thresholds-seconds (satisfies %positive-integer-list?))
+  (when (and authenticator (not required?))
+    (error 'service-spec-invalid :reason :optional-authenticator :service id))
   (%make-service-spec :id id
                       :required? (and required? t)
                       :default-enabled? (and default-enabled? t)
                       :constructor constructor
                       :capabilities (copy-list capabilities)
+                      :authenticator authenticator
                       :database? (and database? t)
                       :migration-registry migration-registry
                       :depends-on (copy-list depends-on)

@@ -275,7 +275,13 @@ the stage protocol: (values :pass VALUE) to let the request go on, or
                 context. Holding the context to the operation is part of it:
                 the library offers OPERATION-ALLOWS? and does not call it. The
                 rules of :TOKEN-REFUSED-WHEN are not: the library evaluates
-                them after this function has passed.
+                them after this function has passed. It may answer a third
+                value, (values :pass CONTEXT PRIVATE): any value, which the
+                library looks at nowhere and hands to the HANDLER of an
+                operation whose stages ask for it (:PRIVATE-VALUE? of
+                MAKE-OPERATION-STAGES), and to no other function. Which
+                service may have it is the application's to decide: it answers
+                NIL here for every other.
   RATE-LIMIT    stage 3. Called with the request context. Its VALUE is not
                 used.
 
@@ -288,7 +294,7 @@ Signals a TYPE-ERROR when one is missing or is no function."
 
 (defstruct (operation-stages (:constructor %make-operation-stages
                                  (%fence-entry %validate %idempotency-gate %handler
-                                  %budget-admission %budget-release))
+                                  %budget-admission %budget-release %private-value?))
                              (:copier nil)
                              (:predicate operation-stages?))
   "A service's stage functions for one operation. Immutable."
@@ -297,10 +303,11 @@ Signals a TYPE-ERROR when one is missing or is no function."
   (%idempotency-gate nil :read-only t)
   (%handler nil :read-only t)
   (%budget-admission nil :read-only t)
-  (%budget-release nil :read-only t))
+  (%budget-release nil :read-only t)
+  (%private-value? nil :read-only t))
 
 (defun make-operation-stages (&key fence-entry validate idempotency-gate handler
-                                budget-admission budget-release)
+                                budget-admission budget-release private-value?)
   "The OPERATION-STAGES of one operation. HANDLER is required; the others
 are a function or NIL, for a stage the operation does not have. All but
 BUDGET-RELEASE and HANDLER answer by the stage protocol of
@@ -322,8 +329,16 @@ MAKE-APPLICATION-STAGES.
   HANDLER           the service operation. Called with the request context,
                     the request and the input. It answers anything: its
                     first value is the result. It is called last and at
-                    most once. With a budget it is given a fourth argument,
-                    the ticket (below).
+                    most once. With a budget it is given one argument more,
+                    the ticket (below); with PRIVATE-VALUE? true it is given
+                    the private value as its last argument, after the ticket
+                    when there is one: (CONTEXT REQUEST INPUT [TICKET]
+                    [PRIVATE]).
+  PRIVATE-VALUE?    true when HANDLER takes what the authenticator passed
+                    beside the context (see AUTHENTICATE of
+                    MAKE-APPLICATION-STAGES). It is NIL when the authenticator
+                    passed none, when the application withholds it from the
+                    service, and for an operation without authentication.
   BUDGET-ADMISSION  the service's own budget (ADR 0014, \"Authentication
                     budget\"; ADR 0018, \"Unauthenticated mutating
                     operations\"), for an operation whose manifest declares
@@ -377,7 +392,13 @@ function, or one of the two of the budget is given without the other."
       (check-type budget-release function)
       (check-type budget-release null))
   (%make-operation-stages fence-entry validate idempotency-gate handler
-                          budget-admission budget-release))
+                          budget-admission budget-release (and private-value? t)))
+
+(defun operation-stages-private-value? (stages)
+  "True when the handler of STAGES, an OPERATION-STAGES, asks for the private value of
+the authenticator (:PRIVATE-VALUE? of MAKE-OPERATION-STAGES)."
+  (check-type stages operation-stages)
+  (operation-stages-%private-value? stages))
 
 (defun operation-stages-fit? (operation stages)
   "T when STAGES, an OPERATION-STAGES, has the functions of a budget exactly when
@@ -818,12 +839,13 @@ or the handler signals is not handled here."
     (check-type allow (satisfies %allow-set?)))
   (block run
     (flet ((run-stage (stage function &rest arguments)
-             ;; the value a stage passes; a refusal or a replay ends the run
-             (multiple-value-bind (kind value) (apply function arguments)
+             ;; the value a stage passes, and as a second value what it passes
+             ;; beside it; a refusal or a replay ends the run
+             (multiple-value-bind (kind value beside) (apply function arguments)
                (flet ((violated ()
                         (error 'stage-protocol-violated :stage stage)))
                  (case kind
-                   (:pass value)
+                   (:pass (values value beside))
                    (:refuse (if (refusal? value)
                                 (return-from run (values :refused (%stamp-refusal value stage)))
                                 (violated)))
@@ -905,7 +927,7 @@ or the handler signals is not handled here."
                         (funcall function ticket (lambda () (setf handed? t)))
                      (unless handed?
                        (funcall (operation-stages-%budget-release operation-stages) ticket)))))
-               (finish (context input hand-over! &rest ticket)
+               (finish (context private input hand-over! &rest ticket)
                  (when (and (eq :accepted (operation-idempotency-key operation))
                             (operation-stages-%idempotency-gate operation-stages))
                    (run-stage :idempotency (operation-stages-%idempotency-gate operation-stages)
@@ -913,35 +935,41 @@ or the handler signals is not handled here."
                  (funcall hand-over!)
                  (values :handled
                          (apply (operation-stages-%handler operation-stages)
-                                context request input ticket))))
-            (let* ((context (and authenticated?
-                                 (or (run-stage :authentication
-                                                (application-stages-%authenticate
-                                                 application-stages)
-                                                route head connection)
-                                     (error 'stage-protocol-violated :stage :authentication))))
-                   (early (and authenticated? (judge-token! context))))
-              (when (and authenticated? (operation-stages-%fence-entry operation-stages))
-                (run-stage :fence-entry (operation-stages-%fence-entry operation-stages)
-                           context request))
-              (when authenticated?
-                (run-stage :rate-limit (application-stages-%rate-limit application-stages)
-                           context))
-              (when (and (eq :required (operation-validator operation))
-                         (%blank? (%head-%if-match head)))
-                (refuse :validator "precondition_required"))
-              (let ((parsed (cond (early (first early))
-                                  (body? (read-body! :body))
-                                  (t nil))))
-                (ecase (operation-budget operation)
-                  (:none (finish context (validated context parsed) (constantly nil)))
-                  (:after-parse
-                   (call-admitted context parsed
-                                  (lambda (ticket hand-over!)
-                                    (finish context (validated context parsed) hand-over!
-                                            ticket))))
-                  (:after-validation
-                   (let ((input (validated context parsed)))
+                                context request input
+                                (if (operation-stages-%private-value? operation-stages)
+                                    (append ticket (list private))
+                                    ticket)))))
+            (multiple-value-bind (context private)
+                (if authenticated?
+                    (run-stage :authentication
+                               (application-stages-%authenticate application-stages)
+                               route head connection)
+                    (values nil nil))
+              (when (and authenticated? (null context))
+                (error 'stage-protocol-violated :stage :authentication))
+              (let ((early (and authenticated? (judge-token! context))))
+                (when (and authenticated? (operation-stages-%fence-entry operation-stages))
+                  (run-stage :fence-entry (operation-stages-%fence-entry operation-stages)
+                             context request))
+                (when authenticated?
+                  (run-stage :rate-limit (application-stages-%rate-limit application-stages)
+                             context))
+                (when (and (eq :required (operation-validator operation))
+                           (%blank? (%head-%if-match head)))
+                  (refuse :validator "precondition_required"))
+                (let ((parsed (cond (early (first early))
+                                    (body? (read-body! :body))
+                                    (t nil))))
+                  (ecase (operation-budget operation)
+                    (:none (finish context private (validated context parsed) (constantly nil)))
+                    (:after-parse
                      (call-admitted context parsed
                                     (lambda (ticket hand-over!)
-                                      (finish context input hand-over! ticket))))))))))))))
+                                      (finish context private (validated context parsed)
+                                              hand-over! ticket))))
+                    (:after-validation
+                     (let ((input (validated context parsed)))
+                       (call-admitted context parsed
+                                      (lambda (ticket hand-over!)
+                                        (finish context private input hand-over!
+                                                ticket)))))))))))))))

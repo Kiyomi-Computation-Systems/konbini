@@ -27,22 +27,36 @@
 (defun cursor-of (page)
   (json-object-get (json-object-get page "page") "next_cursor"))
 
-(define-test the-manifest-declares-the-four-operations
+(define-test the-manifest-declares-its-operations
   (let* ((data (konbini.service.fake-akaibu.http:fake-akaibu-manifest))
          (operations (getf data :operations)))
     (is equal '((:get "/items" "archives.listItems")
                 (:post "/items" "archives.createItem")
                 (:get "/items/{item_id}" "archives.getItem")
-                (:put "/items/{item_id}" "archives.replaceItem"))
+                (:put "/items/{item_id}" "archives.replaceItem")
+                (:get "/caller" "archives.getCaller"))
         (mapcar (lambda (operation)
                   (list (getf operation :method) (getf operation :template)
                         (getf operation :operation-id)))
                 operations))
     (dolist (operation operations)
-      (is eq :normal (getf operation :kind))
-      (is eq :none (getf (getf operation :request) :authentication)))
+      (is eq :normal (getf operation :kind)))
+    (is equal '((:none :public) (:none :public) (:none :public) (:none :public)
+                (:required (:authentication)))
+        (mapcar (lambda (operation)
+                  (list (getf (getf operation :request) :authentication)
+                        (getf operation :policy)))
+                operations))
     (konbini.lib.http:read-route-manifest data)
     (false (eq data (konbini.service.fake-akaibu.http:fake-akaibu-manifest)))))
+
+(define-test the-caller-is-the-subject-of-the-context
+  (with-client (client)
+    (multiple-value-bind (status headers body) (request! client :get "/caller")
+      (declare (ignore headers))
+      (is = 200 status)
+      (is equal +fixture-subject-id+ (json-object-get body "subject_id"))
+      (is equal "api_token" (json-object-get body "principal_kind")))))
 
 (define-test an-empty-list-is-an-empty-array
   (with-client (client)
