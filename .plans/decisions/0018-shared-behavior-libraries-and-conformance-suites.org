@@ -550,6 +550,22 @@ lease truthfully in a column the suite does not know, or anything about
 what else a transition writes, or which count a charged event goes to: it
 trusts the adapter's read. It forces no race between two workers.
 
+Amended on 2026-12-30 (MD-LIF-116), as the two groups were built. The suite
+does force races, with no thread: it wraps the library's decision for one
+call and, after the decision and before the adapter's write, lets a rival
+act on a second connection. It does so for two claims of one item, two
+recoveries of one lease, a holder's step against a recovery in both orders,
+and a recovery beside a renewing checkpoint; what the rival left must stand.
+The functions of the adapter's events take the policy, so that a lowered
+limit can be shown. The adapter also supplies a second item of one thing,
+for "where process recoveries are stored", and names the tables beside its
+own that one worker serves. It may state that its worker takes one lease at
+a time, in one of two senses, or that a release and a free recovery keep
+the due time; the suite checks each statement. It may waive a checkpoint it
+does not have, which the suite must believe. Statements and waivers are
+returned for the service's own test to assert. Under a failures policy the
+attempt is not compared.
+
 *** Deletion participant
 
 The service supplies:
