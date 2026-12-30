@@ -609,6 +609,20 @@ right one to store. A service whose operation skips the re-check fails the
 concurrent case; an operation that makes the re-check outside its
 transaction can still pass it.
 
+Amended on 2026-12-30 (MD-LIF-114), as the group was built. The library's
+function offers no probe: the suite wraps the gate that the adapter hands
+it, and product code has no hook. An operation that makes the re-check
+outside its transaction no longer passes: the suite wraps the library's
+second look and its store for one request, and requires both on one
+connection in one write transaction that is not yet committed. A look
+outside the transaction beside the one inside it is allowed. The adapter
+also states, for each keyed operation, what a retry answers, two subjects,
+a clock, and a request that passes the gate and is refused; it may state
+that an operation has no no-op, or no second request where its declaration
+has no body, validator or query name, and the suite returns those waivers
+for the service's own test to assert. The suite still cannot see an effect
+made in another transaction after the store.
+
 *** Request stages
 
 The service supplies:

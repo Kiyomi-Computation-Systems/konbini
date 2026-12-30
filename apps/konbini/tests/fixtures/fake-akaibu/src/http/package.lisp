@@ -22,5 +22,5 @@ Loading this system registers nothing: the application reads the manifest.")
                 #:item-id #:item-title #:item-note #:item-revision #:item-created-at
                 #:list-items #:item-count #:find-item #:create-item! #:replace-item!
                 #:look-up-save #:save-item!)
-  (:export #:fake-akaibu-manifest #:fake-akaibu-fragment
+  (:export #:fake-akaibu-manifest #:fake-akaibu-fragment #:save-stage-functions
            #:fake-akaibu-administration-manifest #:fake-akaibu-administration-fragment))

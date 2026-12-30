@@ -17,12 +17,28 @@ runs no migration, and knows no route and no table of a service."
                (:file "records"))
   :in-order-to ((test-op (test-op "konbini.lib.idempotency/tests"))))
 
+(defsystem "konbini.lib.idempotency/conformance"
+  :description "The conformance suite of konbini.lib.idempotency (ADR 0018,
+\"Conformance suites\"): the group idempotency-gate and the adapter a service
+supplies for it. Test code. Loading it defines no test and runs nothing; a
+service's /tests system runs the group."
+  :license "BSD-3-Clause"
+  :depends-on ("konbini.lib.idempotency" "konbini.lib.sqlite"
+               "konbini.lib.test-support")
+  :pathname "conformance/"
+  :serial t
+  :components ((:file "package")
+               (:file "adapter")
+               (:file "trial")
+               (:file "idempotency-gate")))
+
 (defsystem "konbini.lib.idempotency/tests"
   :description "The tests of konbini.lib.idempotency: pure tests of the key,
 the digest and the stored response, and tests of the records on real database
-files in temporary directories."
+files in temporary directories; and of its conformance suite."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.idempotency" "konbini.lib.sqlite"
+  :depends-on ("konbini.lib.idempotency" "konbini.lib.idempotency/conformance"
+               "konbini.lib.sqlite"
                "konbini.lib.test-support" "parachute")
   :pathname "tests/"
   :serial t
@@ -31,7 +47,9 @@ files in temporary directories."
                (:file "request-tests")
                (:file "response-tests")
                (:file "fragment-tests")
-               (:file "records-tests"))
+               (:file "records-tests")
+               (:file "conformance-support")
+               (:file "conformance-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.IDEMPOTENCY.TESTS")))

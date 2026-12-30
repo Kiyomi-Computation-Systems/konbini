@@ -75,7 +75,8 @@ nothing; a service's /tests system runs the group."
                (:file "pagination-tests")
                (:file "validators-tests")
                (:file "conformance-tests")
-               (:file "ruled-conformance-tests"))
+               (:file "ruled-conformance-tests")
+               (:file "keyed-conformance-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.LIB.HTTP.TESTS")))

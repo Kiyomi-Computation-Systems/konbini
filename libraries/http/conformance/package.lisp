@@ -13,7 +13,8 @@ request context itself, and gets one from the adapter.")
   (:import-from #:konbini.lib.http
                 #:route-manifest #:manifest-operations #:operation-id #:operation-method
                 #:operation-authentication #:operation-validator #:operation-body
-                #:operation-template #:operation-idempotency-key #:template-parameter-names
+                #:operation-template #:operation-query #:operation-idempotency-key
+                #:template-parameter-names
                 #:operation-token-rules #:operation-budget
                 #:+request-stages+ #:route-answer-problem-code
                 #:make-request-head #:head-content-type #:head-accept #:head-if-match
@@ -27,4 +28,5 @@ request context itself, and gets one from the adapter.")
    #:request-stage-adapter?
    #:make-request-stage-adapter
    #:request-stage-order
+   #:request-stage-order-waivers
    #:conformance-groups))

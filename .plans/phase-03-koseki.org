@@ -1080,7 +1080,7 @@ text changes only on the owner's word (AGENTS.md).
 | 12 | WP5 | How =libargon2= is pinned. Today: Guix's package, fixed by the channel commit, and Ubuntu's and Debian's, unpinned; nothing holds the three to one version, against ADR 0015 | Built from checksummed source, as SQLite is. It is the only choice that gives one version in three places; it adds CI minutes, measured before it is chosen. The Guix container keeps Guix's package and the doctor compares the versions. *Decided by the owner on 2026-12-28:* as recommended |
 | 13 | WP7 | The =401= and =429= of sign-in and redemption. P2 decision 20 has the composer add them to authenticated operations only and refuse a fragment that writes them | A declared budget on an unauthenticated operation calls for both. This amends decision 20. *Decided by the owner on 2026-12-29:* as recommended; a fragment still may not write either status itself. *Also decided for WP7:* the rules of stage 1 over the body and the path are declared in the manifest as clauses (the path's subject is the caller's own; a member is present, contains a value, equals a value), not as a function of the service; and the address the transport stage decides is passed to an operation's admission function and to no handler (MD-LIF-98) |
 | 14 | WP13, WP14 | A malformed =Idempotency-Key= (rare: a client with a faulty key generator), and whether =If-Match= is part of the effective request (cannot arise in Phase 3: no keyed Koseki operation takes =If-Match=) | =422= in stage 5, as an issue located in the header; and the validator's value is included where the operation declares one. The library is handed the request's octets and does not depend on =konbini.lib.openapi= *Decided by the owner on 2026-12-30 (MD-LIF-109):* =422= for a malformed key, as recommended. The digest is of the body's octets as they were sent, with the query and the validator's value where one is declared: the request stages keep the octets until the gate and hand them to it, since the stage A review found they were gone by then. A retry written in another order of members is =409 idempotency_key_reused= |
-| 15 | WP15 | Two suites read the route manifest (ADR 0018), and a =/conformance= system may not depend on =konbini.lib.http=, where its type lives (ADR 0002) | The adapter gives the manifest as the plain list the service writes, taken from the service's own manifest function. No amendment |
+| 15 | WP15 | Two suites read the route manifest (ADR 0018), and a =/conformance= system may not depend on =konbini.lib.http=, where its type lives (ADR 0002) | The adapter gives the manifest as the plain list the service writes, taken from the service's own manifest function. No amendment. *Decided by the foreman on 2026-12-30, the owner away (MD-LIF-114):* as recommended |
 | 16 | WP12 | Where the fragment value and its check live | =konbini.lib.sqlite=: one check, called by each suite. *Decided by the owner on 2026-12-29:* as recommended |
 | 17 | WP18 | When the =deletion-participant= and =request-stage-fence= groups are written. No Phase 3 service runs either | Phase 4, with Akaibu. A suite written against a fixture alone would be fitted to a toy |
 | 18 | WP16 | A proposal (=.plans/proposals/shimbun-simplification.org=) asks whether Shimbun keeps a non-renewing checkpoint before the leases library is built | Build ADR 0018's six functions as they stand; the proposal is not a binding record |
@@ -1509,6 +1509,35 @@ hangs (MD-LIF-90) being a separate case.
   form with no dependency, so that the idempotency library and the stages
   share one rule.
 
+** From WP15
+
+- *Every keyed Koseki operation (WP24, WP26, WP29, WP30, WP33):* the suite
+  cannot see an effect made in another transaction after the store. Each
+  operation needs a test of its own that fails at or after the store and
+  shows that neither the record nor the effect remains (ADR 0003: the
+  record commits or rolls back with the request's effects).
+- *WP19 onward, Koseki's adapter:* give =make-idempotency-adapter= the
+  manifests, the registry, each keyed operation with what its retry answers
+  (=:first-answer=, or the stated =409 credential_secret_not_replayable=),
+  two subjects, a clock, and for each operation a request that passes the
+  gate and is refused. An operation with no body states =:without
+  '(:second)=. Koseki's test asserts =idempotency-waivers= and
+  =request-stage-order-waivers= exactly: nothing else forces it to.
+- The suite knows the second look by =recheck-request= and
+  =store-response!=. A service that calls either through a function object
+  taken before the run is reported though it is right.
+- *WP30:* rotating a token revokes it, so the adapter must repair the row
+  before the suite's second success on that path.
+- *Phase 4, Tenki:* its early look outside the transaction passes, since
+  the look before the store is inside. An adapter that builds only the
+  coordinates form never tests the place form.
+- *Descriptors in the test image.* Every database a test migrates under a
+  new path keeps one lock descriptor open for the life of the process (ADR
+  0005), and the listener fails at descriptor 1024. =make test= ends at 551
+  after this package. A new suite reuses one path per image, as the
+  conformance suite now does; Koseki's tests must, or =make test= will
+  fail before Phase 3 ends.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1528,3 +1557,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, a read-only review, the foreman | WP12 as built | The review held the check to a rule written apart from it over 56,156 registries and found no difference, and no registry that breaks the record's rules without a finding. Each sentence of ADR 0005, "Library migration fragments", is enforced or cannot be judged without reading SQL. Two of its planted defects made a wrong registry pass every test (three versions joined; the service's own statement between a version's); corrected with tests. | The foreman's choices are in MD-LIF-108; the owner was away and reviews them. What later packages must do is under "From WP12" |
 | 2026-12-30 | One builder, a read-only review, the foreman | WP13 as built, and fragment version 1 against the records of all four services | The table is sound to publish: each service's keyed operations fit it, and every look and delete uses an index. ADR 0003's rule is enforced sentence by sentence or is the service's duty; a threaded race of 200 rounds gave one effect and one record each time. No blocking finding. Two of the review's 37 planted defects survived, both in code that was right; corrected with tests, with a listing of subjects, a floor under a stored response and conditions that print no value. | The foreman's choices are in MD-LIF-112, and ADR 0018 gained one paragraph; the owner was away and reviews them |
 | 2026-12-30 | One builder, a read-only review, the foreman | WP14 as built | By runs on the real server no malformed key reached a gate or a handler, no key was printed, and a replay equalled the first answer in status, headers and octets. Two blocking findings: a keyed operation could leave =409= undocumented and still answer it, and no test held the record's subject to the caller. Seven of the review's 28 planted defects survived, each in code that was right. All corrected, with three new composition rules and the header withheld from services. | The foreman's choices are in MD-LIF-113, and ADR 0003 gained one paragraph; the owner was away and reviews them |
+| 2026-12-30 | One builder, a read-only review in two passes, the foreman | WP15 as built | The first pass found five blocking points, all in the suite: its proof of the look inside the transaction passed four kinds of broken service and waited 5 s for each operation; an operation with no body was skipped by one group and wrongly reported by the other; an adapter could switch assertions off unseen; six main assertions had no test. The proof was replaced, waivers became data that a service asserts, and each gap got a broken adapter. The second pass found nothing blocking and every earlier survivor caught. The foreman's whole check then failed: each trial's database kept a lock descriptor open and the listener met descriptor 1552. Corrected, with a test that a run leaves no descriptor open. | The foreman's choices are in MD-LIF-114, and ADR 0018 gained one paragraph; the owner was away and reviews them. Left: an effect in another transaction after the store, which each keyed operation must test itself |

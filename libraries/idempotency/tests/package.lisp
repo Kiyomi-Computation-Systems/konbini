@@ -9,7 +9,7 @@
                 #:acquire-database-lock! #:migrate-database!
                 #:migration-fragment-statements #:migration-fragment-findings
                 #:migration-fragment-name #:fragment-finding-kind
-                #:database-busy #:set-connection-busy-timeout!)
+                #:connection-path #:database-error #:database-busy #:set-connection-busy-timeout!)
   (:import-from #:konbini.lib.test-support
                 #:check-property #:gen-choice #:gen-integer #:gen-list #:gen-text #:gen-tuple)
   (:import-from #:parachute #:define-test #:is #:true #:false #:fail))

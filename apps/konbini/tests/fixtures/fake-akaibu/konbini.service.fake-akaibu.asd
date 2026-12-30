@@ -33,6 +33,7 @@ one small resource, items. It is a test fixture and is never released."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.fake-akaibu" "konbini.service.fake-akaibu/http"
                "konbini.lib.config" "konbini.lib.http" "konbini.lib.idempotency"
+               "konbini.lib.idempotency/conformance"
                "konbini.lib.identity/fixture"
                "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.logging"
                "konbini.lib.openapi" "konbini.lib.sqlite" "konbini.lib.test-support"
@@ -44,7 +45,8 @@ one small resource, items. It is a test fixture and is never released."
                (:file "store-tests")
                (:file "route-tests")
                (:file "key-tests")
-               (:file "contract-tests"))
+               (:file "contract-tests")
+               (:file "idempotency-conformance-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.SERVICE.FAKE-AKAIBU.TESTS")))
