@@ -76,7 +76,9 @@ OPENAPI_SOURCES := apps/konbini/openapi/base.yaml \
                    apps/konbini/tests/fixtures/spine-store/openapi.yaml \
                    apps/konbini/tests/fixtures/spine-echo/openapi.yaml \
                    apps/konbini/tests/fixtures/fake-koseki/openapi.yaml \
+                   apps/konbini/tests/fixtures/fake-koseki/administration.yaml \
                    apps/konbini/tests/fixtures/fake-akaibu/openapi.yaml \
+                   apps/konbini/tests/fixtures/fake-akaibu/administration.yaml \
                    apps/konbini/tests/fixtures/fake-shimbun/openapi.yaml \
                    apps/konbini/tests/fixtures/fake-tenki/openapi.yaml
 OPENAPI_STAMP   := build/openapi/.stamp

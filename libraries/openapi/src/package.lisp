@@ -17,7 +17,7 @@ document; what needs several of them, or the schema, is composition.")
                 #:problem-catalog #:extend-problem-catalog #:find-catalog-entry #:entry-owner
                 #:entry-status #:entry-members
                 #:catalog-invalid #:catalog-invalid-reason
-                #:mount-map #:mount-map-entries
+                #:mount-map #:mount-map-entries #:group-mount-of
                 #:route-table #:route-table-routes #:route-method #:route-path-template
                 #:route-operation
                 #:operation-id #:operation-kind #:operation-authentication #:operation-principal

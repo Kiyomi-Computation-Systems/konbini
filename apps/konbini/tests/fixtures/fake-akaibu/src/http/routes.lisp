@@ -163,6 +163,15 @@ made (Phase 3 plan, WP9)."
                                            (:session "session")
                                            (:api-token "api_token")))))))))
 
+(defun %item-count-stages (service context)
+  "The number of items, for an administrator."
+  (declare (ignore context))
+  (make-operation-stages
+   :handler
+   (lambda (context request input)
+     (declare (ignore context request input))
+     (list 200 '() (json-object-from-alist (list (cons "item_count" (item-count service))))))))
+
 ;;; The manifest
 
 (defun %operation (method template id factory &rest request)
@@ -201,3 +210,18 @@ application, and answers the operation's stages."
                           :body :json :validator :required)
               (%operation :get "/caller" "getCaller" #'%caller-stages
                           :authentication :required))))
+
+(defun fake-akaibu-administration-manifest ()
+  "The administrative manifest of archives, as FAKE-AKAIBU-MANIFEST answers its
+own. Its template is relative to the group, /api/v1/admin/archives.
+
+- GET /item-count (\"archives.countItems\"): the number of items."
+  (list :operations
+        (list (list :method :get
+                    :template "/item-count"
+                    :operation-id "archives.countItems"
+                    :kind :administration
+                    :policy '(:permission :admin)
+                    :contract "archives/countItems"
+                    :request '(:authentication :required)
+                    :handler-factory #'%item-count-stages))))

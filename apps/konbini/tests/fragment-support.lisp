@@ -49,19 +49,19 @@
         (let ((type (if (eq body :json) "application/json" "application/merge-patch+json")))
           (list (cons "requestBody" (%json "content" (%json type (%json)))))))))
 
-(defun %manifest-operation-object (capability operation template)
+(defun %manifest-operation-object (tag operation template)
   (konbini.lib.json:json-object-from-alist
    (append
     (list (cons "operationId" (konbini.lib.http:operation-id operation))
-          (cons "tags" (%json-list (list capability)))
+          (cons "tags" (%json-list (list tag)))
           (cons "security" (%manifest-security operation))
           (cons "parameters" (%manifest-parameters operation template)))
     (%manifest-request-body operation)
     (list (cons "responses" (%json "200" (%json "description" "An answer.")))))))
 
-(defun manifest-fragment-octets (capability manifest)
+(defun manifest-fragment-octets (capability manifest &optional (tag capability))
   "The JSON octets of the fragment of CAPABILITY, a name, that documents the
-operations of MANIFEST, plain manifest data."
+operations of MANIFEST, plain manifest data, under the one tag TAG."
   (let* ((operations (konbini.lib.http:manifest-operations
                       (konbini.lib.http:read-route-manifest manifest)))
          (paths (make-hash-table :test 'equal))
@@ -76,7 +76,7 @@ operations of MANIFEST, plain manifest data."
      (konbini.lib.openapi:canonical-json
       (%json "x-konbini-fragment" 1
              "capability" capability
-             "tags" (%json-list (list (%json "name" capability)))
+             "tags" (%json-list (list (%json "name" tag)))
              "paths"
              (konbini.lib.json:json-object-from-alist
               (mapcar (lambda (template)
@@ -87,19 +87,31 @@ operations of MANIFEST, plain manifest data."
                                   (cons (string-downcase
                                          (symbol-name
                                           (konbini.lib.http:operation-method operation)))
-                                        (%manifest-operation-object capability operation
+                                        (%manifest-operation-object tag operation
                                                                     template)))
                                 (reverse (gethash template paths))))))
                       (reverse order)))))
      :external-format :utf-8)))
 
-(defun make-test-capability (&key id default-mount manifest)
+(defun make-test-group (id manifest)
+  "An ADMINISTRATION-GROUP of the capability ID with the fragment made of the data of
+the function MANIFEST."
+  (let ((name (string-downcase (symbol-name id))))
+    (make-administration-group
+     :manifest manifest
+     :fragment (lambda ()
+                 (manifest-fragment-octets name (funcall manifest)
+                                           (concatenate 'string name " administration"))))))
+
+(defun make-test-capability (&key id default-mount manifest administration)
   "MAKE-CAPABILITY-SPEC with the fragment made of MANIFEST's data. The fragment
 uses the data the manifest function answered last, so that the application
-calls MANIFEST as often as without it."
+calls MANIFEST as often as without it. ADMINISTRATION is NIL or the function of the
+administrative manifest of its group (MAKE-TEST-GROUP)."
   (let ((last (list nil)))
     (make-capability-spec
      :id id :default-mount default-mount
+     :administration (and administration (make-test-group id administration))
      :manifest (lambda () (setf (car last) (funcall manifest)))
      :fragment (lambda ()
                  (manifest-fragment-octets (string-downcase (symbol-name id))

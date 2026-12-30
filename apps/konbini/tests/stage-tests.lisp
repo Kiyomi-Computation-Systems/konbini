@@ -364,7 +364,7 @@ of the kind :ADMINISTRATION."
                                  :validate #'st-remember))))
 
 (defun st-guarded-profile ()
-  "ST-PROFILE of ST-GUARDED-OPERATIONS, with the administration capability of one
+  "ST-PROFILE of ST-GUARDED-OPERATIONS, with an administration group of one
 operation, which takes an administrator."
   (make-profile
    :id :st
@@ -376,13 +376,12 @@ operation, which takes an administrator."
           :capabilities
           (list (make-test-capability
                  :id :st :default-mount "/api/v1/st"
-                 :manifest (lambda () (list :operations (st-guarded-operations))))
-                (make-test-capability
-                 :id :admin :default-mount "/api/v1/admin"
-                 :manifest (lambda ()
+                 :manifest (lambda () (list :operations (st-guarded-operations)))
+                 :administration
+                 (lambda ()
                              (list :operations
                                    (list (bd-operation
-                                          "guarded" :get "/guarded" :capability "admin"
+                                          "guarded" :get "/guarded" :capability "st"
                                           :kind :administration :authentication :required
                                           :policy '(:permission :admin)
                                           :handler (bd-answer
@@ -420,8 +419,9 @@ authenticates, with a clock that stands still, so that no rate window ends."
     ;; for a session, a session that is an administrator, a token, a token that is
     ;; a HEAD is held to what its GET is
     (dolist (row '((:get "/st/session" 200 200 403 403) (:get "/st/admin" 403 200 403 200)
-                   (:get "/st/either" 200 200 403 200) (:get "/admin/guarded" 403 200 403 200)
-                   (:head "/st/session" 200 200 403 403) (:head "/st/admin" 403 200 403 200)))
+                   (:get "/st/either" 200 200 403 200) (:get "/admin/st/guarded" 403 200 403 200)
+                   (:head "/st/session" 200 200 403 403) (:head "/st/admin" 403 200 403 200)
+                   (:head "/admin/st/guarded" 403 200 403 200)))
       (mapc (lambda (credential status)
               (setf *bd-requests* '())
               (let ((response (st-get application

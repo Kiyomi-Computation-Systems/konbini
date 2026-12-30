@@ -6,7 +6,7 @@
   ((reason :initarg :reason :reader profile-invalid-reason
            :documentation "One of :DUPLICATE-SERVICE, :UNKNOWN-DEPENDENCY,
 :SELF-DEPENDENCY, :DEPENDENCY-CYCLE, :REQUIRED-NOT-DEFAULT-ENABLED,
-:REQUIRED-DEPENDS-ON-OPTIONAL, :DUPLICATE-CAPABILITY.")
+:REQUIRED-DEPENDS-ON-OPTIONAL, :DUPLICATE-CAPABILITY, :RESERVED-CAPABILITY.")
    (service :initarg :service :initform nil :reader profile-invalid-service
             :documentation "The id of the first service in profile order that
 the reason is about."))

@@ -19,6 +19,15 @@
   (format t "probe: ~A~%" text)
   (finish-output))
 
+(defun free-port ()
+  "A TCP port that was free a moment ago. The default port may be another process's."
+  (let ((socket (make-instance 'sb-bsd-sockets:inet-socket :type :stream :protocol :tcp)))
+    (unwind-protect
+         (progn
+           (sb-bsd-sockets:socket-bind socket #(127 0 0 1) 0)
+           (nth-value 1 (sb-bsd-sockets:socket-name socket)))
+      (sb-bsd-sockets:socket-close socket))))
+
 (defun run! ()
   (let* ((fault (or (uiop:getenv "KONBINI_TEST_WORKER_FAULT") "none"))
          (wait (parse-integer (or (uiop:getenv "KONBINI_TEST_WAIT_SECONDS") "0")))
@@ -37,6 +46,12 @@
     (let* ((variables (list (cons (konbini.lib.config:environment-name
                                    "application.public-origin")
                                   "https://konbini.example")
+                            (cons (konbini.lib.config:environment-name
+                                   "application.listener.address")
+                                  "127.0.0.1")
+                            (cons (konbini.lib.config:environment-name
+                                   "application.listener.port")
+                                  (princ-to-string (free-port)))
                             (cons (konbini.lib.config:environment-name
                                    "spine-store.database.path")
                                   path)

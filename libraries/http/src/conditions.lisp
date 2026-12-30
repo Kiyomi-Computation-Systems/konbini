@@ -61,7 +61,8 @@ ascending STRING< order, or the empty list when no operation is at fault.
 CAPABILITIES is a fresh list of the capabilities at fault, each once, in
 ascending order of their names (STRING<): for :DUPLICATE-CAPABILITY those
 with two manifests, for :UNMOUNTED-CAPABILITY those with a manifest and no
-mount, and the empty list for every other reason. The two readers return a
+mount, for :GROUP-WITHOUT-CAPABILITY those with a group and no manifest, and the
+empty list for every other reason. The two readers return a
 fresh list on every call."))
 
 (defun composition-invalid-operations (condition)

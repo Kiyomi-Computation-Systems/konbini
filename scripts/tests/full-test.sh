@@ -137,7 +137,9 @@ check "the served document's strong ETag is its digest" [ \
 for path in /api/v1/accounts/status /api/v1/accounts/session /api/v1/accounts/audit \
   /api/v1/accounts/sessions '/api/v1/accounts/subjects/{subject_id}/state' \
   /api/v1/archives/items \
-  '/api/v1/archives/items/{item_id}' /api/v1/reader/feeds /api/v1/weather/current; do
+  '/api/v1/archives/items/{item_id}' /api/v1/reader/feeds /api/v1/weather/current \
+  /api/v1/admin/accounts/session '/api/v1/admin/accounts/subjects/{subject_id}' \
+  /api/v1/admin/archives/item-count; do
   check "the document has $path" document_has "$path"
 done
 check "the document has no path under a provider's name" no grep -q '"/api/v1/fake-' "$dir/served.json"
@@ -188,7 +190,10 @@ status_of /openapi.json 200
 document_of "$dir/served.json"
 check "disabled: the document has the accounts" document_has /api/v1/accounts/status
 check "disabled: the document has no archives operation" \
-  no grep -q -e '"/api/v1/archives' -e '"archives\.' "$dir/served.json"
+  no grep -q -e '"/api/v1/archives' -e '"/api/v1/admin/archives' -e '"archives\.' \
+  "$dir/served.json"
+check "disabled: the document has the administration of accounts" \
+  document_has /api/v1/admin/accounts/session
 check "disabled: the koseki database is open" opened "$koseki"
 check "disabled: the akaibu database is not open" no opened "$akaibu"
 check "disabled: no file of the akaibu database was made" nothing_at "$akaibu"
@@ -361,6 +366,14 @@ check "authentication: the authenticating service shows the CSRF token" \
 ask 403 GET /api/v1/accounts/session "$bearer"
 ask 403 GET /api/v1/accounts/audit "$cookie"
 ask 200 GET /api/v1/accounts/audit "$bearer"
+# the administration capability: a group of each of two services (WP10)
+ask 200 GET /api/v1/admin/archives/item-count "$bearer"
+check "administration: the count is the archives'" grep -q -F '{"item_count":0}' "$dir/reply"
+ask 403 GET /api/v1/admin/archives/item-count "$cookie"
+ask 401 GET /api/v1/admin/archives/item-count
+ask 204 DELETE "/api/v1/admin/accounts/subjects/$subject" "$bearer"
+ask 403 DELETE "/api/v1/admin/accounts/subjects/$subject" "$cookie" "$csrf" "$origin"
+ask 404 GET /api/v1/admin "$bearer"
 # the CSRF token and the Origin of an unsafe request
 ask 204 DELETE "$administrator" "$cookie" "$csrf" "$origin"
 ask 403 DELETE "$administrator" "$cookie" "$origin"

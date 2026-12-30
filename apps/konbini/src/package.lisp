@@ -17,7 +17,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
   ;; The route table, its lookup and the request stages are the library's:
   ;; the application has no table or lookup of its own beside them.
   (:import-from #:konbini.lib.http
-                #:find-route #:route-table-routes #:route-capability #:route-operation
+                #:find-route #:route-table-routes #:route-capability #:route-operation #:route-mount
                 #:operation-handler-factory #:operation-id #:operation-stages?
                 #:operation-stages-fit? #:operation-stages-private-value?
                 #:operation-allows?
@@ -31,7 +31,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
                 #:find-catalog-entry #:entry-status #:entry-owner #:catalog-invalid #:make-problem
                 #:problem #:problem-status
                 #:problem-json #:unexpected-condition-problem
-                #:validate-mounts #:mount-of #:mount-map-entries #:read-route-manifest
+                #:validate-mounts #:mount-map-entries #:read-route-manifest
                 #:compose-route-table
                 #:http-surface-error
                 #:if-none-match?)
@@ -85,7 +85,9 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:service-spec-constructor #:service-spec-capabilities #:service-spec-authenticator
    #:capability-spec #:make-capability-spec #:capability-spec-id
    #:capability-spec-default-mount #:capability-spec-manifest #:capability-spec-name
-   #:capability-spec-fragment
+   #:capability-spec-fragment #:capability-spec-administration
+   #:administration-group #:administration-group? #:make-administration-group
+   #:administration-group-manifest #:administration-group-fragment
    ;; The OpenAPI documents (ADR 0008)
    #:application-base-document #:check-profile-documents
    #:compose-profile-document #:profile-enablements #:profile-publication-faults
@@ -95,6 +97,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:profile-documents-invalid-service #:profile-documents-invalid-capability
    #:profile-documents-invalid-detail
    #:capability-mount-key #:capability-declarations
+   #:administration-mount-key #:administration-declarations
    #:service-spec-database? #:service-spec-depends-on
    #:service-spec-declarations #:service-spec-rules
    #:service-spec-stall-thresholds-seconds
@@ -138,7 +141,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:rate-limiter-size
    ;; Mounts (ADR 0003)
    #:composition #:composition-table #:composition-mounts #:composition-capabilities
-   #:mounted-capabilities #:check-capability-providers #:mount-bindings
+   #:mounted-capabilities #:contributing-capabilities #:check-capability-providers #:mount-bindings
    #:validate-capability-mounts
    #:refusal-owner #:refusal-mount-key #:make-capability-url-builder
    #:composition? #:capability-spec?

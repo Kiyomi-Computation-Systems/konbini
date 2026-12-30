@@ -52,7 +52,7 @@ is made with the internal constructor of the operation."
                          (operation-budget read))
                         read)))
     (konbini.lib.http::%make-route method (concatenate 'string "/api/v1/archives" template)
-                                   :archives operation)))
+                                   :archives operation "/api/v1/archives" nil)))
 
 (defun stages-head (&key (content-length 2) (content-type "application/json") accept
                       (if-match "\"v1\""))

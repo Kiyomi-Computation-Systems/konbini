@@ -292,7 +292,12 @@ of the following:
 7. It is unique after normalization.
 8. It is neither equal to nor a segment-prefix ancestor or descendant of
    another capability mount.
-9. Its capability is enabled and supplied by exactly one provider.
+9. Its capability is enabled and supplied by exactly one provider. The
+   administration mount is the application's own and has no provider: it is
+   bound while at least one enabled provider contributes a group of
+   administrative operations, each group stands below it at the segment of its
+   provider's capability identifier, and no provider's capability may be named
+   =admin=. (Amended on 2026-12-29; MD-LIF-103.)
 
 Configuration supplies canonical input rather than relying on a lossy
 normalization step. A value that would need case folding, slash removal,
@@ -341,7 +346,8 @@ table before it starts the listener. It rejects:
 - duplicate public operation identifiers;
 - explicit =HEAD= operations inconsistent with their =GET= operation;
 - provider-defined =OPTIONS= handlers;
-- routes outside the provider's assigned mount; and
+- routes outside the provider's assigned mount, or for an administrative
+  group outside its segment below the administration mount; and
 - normal capability routes beneath the administration mount.
 
 A literal segment and a parameter may occupy the same position for the same

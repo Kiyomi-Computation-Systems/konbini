@@ -10,7 +10,8 @@
 ;;;; exist (tests/ningle-tests.lisp shows both). It answers 404 for a known
 ;;;; path and another method, so the method is looked up here, in the table.
 
-(defstruct (route (:constructor %make-route (%method %path-template %capability %operation))
+(defstruct (route (:constructor %make-route (%method %path-template %capability %operation
+                                             %mount %administrative?))
                   (:copier nil)
                   (:predicate route?)
                   (:conc-name %route-))
@@ -19,7 +20,9 @@ COMPOSE-ROUTE-TABLE."
   (%method nil :read-only t)
   (%path-template "" :type string :read-only t)
   (%capability nil :read-only t)
-  (%operation nil :read-only t))
+  (%operation nil :read-only t)
+  (%mount "" :type string :read-only t)
+  (%administrative? nil :read-only t))
 
 (defstruct (route-table (:constructor %make-route-table (%routes %matcher))
                         (:copier nil)
@@ -77,6 +80,20 @@ COMPOSE-ROUTE-TABLE takes."
 
 ;;; Composition
 
+(defun group-mount-of (mounts capability &key (administration :admin))
+  "What the paths of CAPABILITY's administrative operations stand below (ADR 0003,
+\"Administration namespace\"): the mount that MOUNTS, a MOUNT-MAP, gives
+ADMINISTRATION, a slash and CAPABILITY's name in lowercase, as a fresh string:
+\"/api/v1/admin/archives\". NIL when MOUNTS has no mount for ADMINISTRATION.
+CAPABILITY is a keyword or a string, the name. Signals a TYPE-ERROR for anything
+else."
+  (check-type mounts mount-map)
+  (check-type capability (or keyword string))
+  (check-type administration keyword)
+  (let ((mount (mount-of mounts administration)))
+    (and mount
+         (concatenate 'string mount "/" (string-downcase (string capability))))))
+
 (defun %check-manifests (manifests)
   "Signal a TYPE-ERROR unless MANIFESTS is a MANIFEST-ENTRIES."
   (unless (typep manifests 'manifest-entries)
@@ -102,48 +119,67 @@ member, as a fresh list. TEST is EQ or EQUAL."
   "The keywords of the fresh list CAPABILITIES, each once, sorted by name."
   (sort (remove-duplicates capabilities :test #'eq) #'string<))
 
-(defun %check-capabilities (mounts manifests)
-  "Signal the first COMPOSITION-INVALID about the capabilities of MANIFESTS:
-a capability twice, then one with no mount."
-  (let ((twice (%sorted-capabilities (mapcar #'car (%repeated manifests #'car 'eq)))))
-    (when twice
-      (error 'composition-invalid :reason :duplicate-capability :operations '()
-                                  :capabilities twice)))
-  (let ((unmounted (%sorted-capabilities
-                    (remove-if (lambda (capability) (mount-of mounts capability))
-                               (mapcar #'car manifests)))))
-    (when unmounted
-      (error 'composition-invalid :reason :unmounted-capability :operations '()
-                                  :capabilities unmounted))))
+(defun %check-capabilities (mounts manifests groups administration)
+  "Signal the first COMPOSITION-INVALID about the capabilities of MANIFESTS and
+GROUPS: a capability twice in either, then one with no mount, ADMINISTRATION
+among them when there is a group, then a group of a capability with no manifest."
+  (flet ((refuse-any (reason capabilities)
+           (when capabilities
+             (error 'composition-invalid :reason reason :operations '()
+                                         :capabilities (%sorted-capabilities capabilities)))))
+    (refuse-any :duplicate-capability
+                (append (mapcar #'car (%repeated manifests #'car 'eq))
+                        (mapcar #'car (%repeated groups #'car 'eq))))
+    (refuse-any :unmounted-capability
+                (remove-if (lambda (capability) (mount-of mounts capability))
+                           (append (mapcar #'car manifests)
+                                   (and groups (list administration)))))
+    (refuse-any :group-without-capability
+                (remove-if (lambda (capability) (assoc capability manifests))
+                           (mapcar #'car groups)))))
 
 (defun %composed-segments (mount template)
   "The segments of MOUNT followed by those of TEMPLATE, from the left."
   (append (%split-segments mount) (template-segments template)))
 
-(defun %candidate-of (mounts capability operation)
-  "The candidate of OPERATION in the manifest of CAPABILITY."
-  (let* ((mount (mount-of mounts capability))
-         (template (operation-template operation)))
+(defun %candidate-of (mount administrative? capability operation)
+  "The candidate of OPERATION, below MOUNT, in the manifest of CAPABILITY or, when
+ADMINISTRATIVE?, in an administrative one."
+  (let ((template (operation-template operation)))
     (%make-candidate
      (%make-route (operation-method operation)
                   (concatenate 'string mount (template-string template))
                   capability
-                  operation)
+                  operation
+                  mount
+                  administrative?)
      (%composed-segments mount template)
      (concatenate 'string mount (template-structural-key template)))))
 
-(defun %candidates (mounts manifests administration)
+(defun %candidates (mounts manifests groups administration)
   "The candidates of every operation of MANIFESTS, after every refusal of
 COMPOSE-ROUTE-TABLE has been looked for in its order."
-  (%check-capabilities mounts manifests)
-  (let ((candidates
-          (alexandria:mappend
-           (lambda (entry)
-             (mapcar (lambda (operation) (%candidate-of mounts (car entry) operation))
-                     (manifest-operations (cdr entry))))
-           manifests)))
-    (%check-operations candidates administration)
-    candidates))
+  (%check-capabilities mounts manifests groups administration)
+  (flet ((candidates-of (entries mount-function administrative-function)
+           (alexandria:mappend
+            (lambda (entry)
+              (let ((mount (funcall mount-function (car entry)))
+                    (administrative? (funcall administrative-function (car entry))))
+                (mapcar (lambda (operation)
+                          (%candidate-of mount administrative? (car entry) operation))
+                        (manifest-operations (cdr entry)))))
+            entries)))
+    (let ((candidates
+            (append (candidates-of manifests
+                                   (lambda (capability) (mount-of mounts capability))
+                                   (lambda (capability) (eq administration capability)))
+                    (candidates-of groups
+                                   (lambda (capability)
+                                     (group-mount-of mounts capability
+                                                     :administration administration))
+                                   (constantly t)))))
+      (%check-operations candidates)
+      candidates)))
 
 (defun %route-id (route)
   (operation-id (%route-%operation route)))
@@ -158,10 +194,9 @@ COMPOSE-ROUTE-TABLE has been looked for in its order."
   "The identifier prefix of CAPABILITY: its name in lowercase and a dot."
   (concatenate 'string (string-downcase (symbol-name capability)) "."))
 
-(defun %outside-ids (candidates administration)
+(defun %outside-ids (candidates)
   "The identifiers of the operations whose identifier does not begin with
 their capability's prefix."
-  (declare (ignore administration))
   (mapcar #'%route-id
           (remove-if (lambda (route)
                        (let ((prefix (%capability-prefix (%route-%capability route)))
@@ -176,12 +211,10 @@ with another operation."
   (mapcar #'%route-id
           (%repeated (mapcar #'%candidate-%route candidates) key-function test)))
 
-(defun %duplicate-id-ids (candidates administration)
-  (declare (ignore administration))
+(defun %duplicate-id-ids (candidates)
   (%repeated-ids candidates #'%route-id 'equal))
 
-(defun %duplicate-route-ids (candidates administration)
-  (declare (ignore administration))
+(defun %duplicate-route-ids (candidates)
   (%repeated-ids candidates
                  (lambda (route)
                    (cons (%route-%method route) (%route-%path-template route)))
@@ -191,11 +224,10 @@ with another operation."
   "The lists of CANDIDATES that have one composed structure, as a fresh list."
   (alexandria:hash-table-values (%buckets candidates #'%candidate-%structure 'equal)))
 
-(defun %ambiguous-ids (candidates administration)
+(defun %ambiguous-ids (candidates)
   "The identifiers of the operations on composed templates that have the
 structure of another that is not STRING= to them (ADR 0003), whatever the
 methods."
-  (declare (ignore administration))
   (mapcar #'%candidate-id
           (alexandria:mappend
            (lambda (members)
@@ -222,11 +254,10 @@ parameter."
                               (t (walk (rest left) (rest right) left-literal? right-literal?))))))))
     (walk left right nil nil)))
 
-(defun %crossing-ids (candidates administration)
+(defun %crossing-ids (candidates)
   "The identifiers of the operations on a composed template that crosses
 another (see COMPOSE-ROUTE-TABLE). Each structure holds one template by now,
 so its candidates are compared with those of the structures after it."
-  (declare (ignore administration))
   (labels ((ids (members) (mapcar #'%candidate-id members))
            (walk (remaining found)
              (if (endp remaining)
@@ -247,11 +278,10 @@ so its candidates are compared with those of the structures after it."
   (let ((policy (operation-policy operation)))
     (if (policy? policy) (policy-form policy) policy)))
 
-(defun %head-ids (candidates administration)
+(defun %head-ids (candidates)
   "The identifiers of the HEAD operations with no GET operation of the same
 composed template, kind, policy, authentication, principal, rules for a token and
 validator."
-  (declare (ignore administration))
   (let* ((routes (mapcar #'%candidate-%route candidates))
          (gets (make-hash-table :test 'equal)))
     (mapc (lambda (route)
@@ -278,39 +308,59 @@ validator."
                                     (operation-validator (%route-%operation get))))))))
              routes))))
 
-(defun %administration-outside-ids (candidates administration)
+(defun %ids-that (candidates bad?)
+  "The identifiers of the operations of CANDIDATES for which BAD?, a function of
+the operation and whether its manifest is an administrative one, is true."
   (mapcar #'%route-id
-          (remove-if-not
-           (lambda (route)
-             (and (eq :administration (operation-kind (%route-%operation route)))
-                  (not (eq administration (%route-%capability route)))))
-           (mapcar #'%candidate-%route candidates))))
+          (remove-if-not (lambda (route)
+                           (funcall bad? (%route-%operation route) (%route-%administrative? route)))
+                         (mapcar #'%candidate-%route candidates))))
 
-(defun %normal-under-administration-ids (candidates administration)
-  "The identifiers of the :NORMAL operations in the manifest of ADMINISTRATION."
-  (mapcar #'%route-id
-          (remove-if-not
-           (lambda (route)
-             (and (eq administration (%route-%capability route))
-                  (eq :normal (operation-kind (%route-%operation route)))))
-           (mapcar #'%candidate-%route candidates))))
+(defun %administration-outside-ids (candidates)
+  (%ids-that candidates
+             (lambda (operation administrative?)
+               (and (not administrative?)
+                    (eq :administration (operation-kind operation))))))
 
-(defun %idempotency-key-ids (candidates administration)
+(defun %normal-under-administration-ids (candidates)
+  (%ids-that candidates
+             (lambda (operation administrative?)
+               (and administrative?
+                    (not (eq :administration (operation-kind operation)))))))
+
+(defun %requires-admin? (form)
+  "True when no context without the permission :ADMIN passes the policy of FORM, a
+policy form."
+  (case (first form)
+    (:permission (eq :admin (second form)))
+    (:all-of (some #'%requires-admin? (rest form)))
+    (:any-of (every #'%requires-admin? (rest form)))
+    (t nil)))
+
+(defun %without-admin-ids (candidates)
+  "The identifiers of the operations of an administrative manifest that a caller
+without the permission :ADMIN could reach, an unauthenticated one among them."
+  (%ids-that candidates
+             (lambda (operation administrative?)
+               (let ((policy (operation-policy operation)))
+                 (and administrative?
+                      (not (and (policy? policy) (%requires-admin? (policy-form policy)))))))))
+
+(defun %idempotency-key-ids (candidates)
   "The identifiers of the operations that declare an idempotency key
 :ACCEPTED."
-  (declare (ignore administration))
   (mapcar #'%route-id
           (remove-if-not
            (lambda (route)
              (eq :accepted (operation-idempotency-key (%route-%operation route))))
            (mapcar #'%candidate-%route candidates))))
 
-(defun %check-operations (candidates administration)
+(defun %check-operations (candidates)
   "Signal a COMPOSITION-INVALID with the first of the operation faults, in
 the documented order, and every operation that has it."
   (labels ((walk (checks)
              (unless (endp checks)
-               (let ((ids (funcall (cdr (first checks)) candidates administration)))
+               (let ((ids (funcall (cdr (first checks)) candidates)))
                  (if ids
                      (error 'composition-invalid
                             :reason (car (first checks))
@@ -324,6 +374,7 @@ the documented order, and every operation that has it."
                 (cons :head-inconsistent #'%head-ids)
                 (cons :administration-outside-admin #'%administration-outside-ids)
                 (cons :normal-under-administration #'%normal-under-administration-ids)
+                (cons :administration-without-admin #'%without-admin-ids)
                 (cons :idempotency-key-unavailable #'%idempotency-key-ids)))))
 
 (defun %method-index (method)
@@ -466,7 +517,7 @@ of its parameters in order; or NIL."
       (%match-with (route-table-%matcher table) path)
       nil))
 
-(defun compose-route-table (mounts manifests &key (administration :admin))
+(defun compose-route-table (mounts manifests &key groups (administration :admin))
   "The ROUTE-TABLE of MOUNTS, a MOUNT-MAP, and MANIFESTS, a proper list of
 conses (CAPABILITY . ROUTE-MANIFEST). Each operation's composed path
 template is its capability's mount followed by its template:
@@ -474,24 +525,37 @@ template is its capability's mount followed by its template:
 \"/api/v1/archives/bookmarks/{bookmark_id}\". ADMINISTRATION is the
 capability that owns the administration namespace.
 
+GROUPS, a proper list of the same form, holds the administrative manifest of each
+capability that contributes a group to that namespace. Its operations stand below
+GROUP-MOUNT-OF of the capability: \"/users\" in the group of :ARCHIVES gives
+\"/api/v1/admin/archives/users\". They are the capability's own: their
+identifiers have its prefix, and ROUTE-CAPABILITY answers it. The manifests of
+GROUPS, and one of ADMINISTRATION itself in MANIFESTS, are the administrative
+manifests.
+
 A capability with a mount and no manifest contributes no route. Signals a
-TYPE-ERROR when MOUNTS is not a MOUNT-MAP, MANIFESTS is not a proper list of
+TYPE-ERROR when MOUNTS is not a MOUNT-MAP, MANIFESTS or GROUPS is not a proper list of
 conses of a keyword and a ROUTE-MANIFEST, or ADMINISTRATION is not a
 keyword. Signals a COMPOSITION-INVALID with the first of these reasons,
 looked for in this order. OPERATIONS then holds the identifier of every
 operation that has that fault, each once, in ascending order:
 
-  :DUPLICATE-CAPABILITY   two manifests for one capability. No operations;
+  :DUPLICATE-CAPABILITY   two manifests, or two groups, for one capability. No operations;
                           COMPOSITION-INVALID-CAPABILITIES holds each
                           capability that has two, sorted by name.
   :UNMOUNTED-CAPABILITY   a manifest whose capability has no mount in
-                          MOUNTS. No operations;
+                          MOUNTS, or a group and no mount for
+                          ADMINISTRATION. No operations;
+                          COMPOSITION-INVALID-CAPABILITIES holds each such
+                          capability, sorted by name.
+  :GROUP-WITHOUT-CAPABILITY  a group of a capability that has no manifest in
+                          MANIFESTS. No operations;
                           COMPOSITION-INVALID-CAPABILITIES holds each such
                           capability, sorted by name.
   :OPERATION-OUTSIDE-CAPABILITY  an operation whose identifier does not
                           begin with its capability's name in lowercase and
                           a dot (ADR 0008): \"reader.listFeeds\" in the
-                          manifest of :ARCHIVES.
+                          manifest, or the group, of :ARCHIVES.
   :DUPLICATE-OPERATION-ID two operations with one identifier, in one
                           manifest or in two.
   :DUPLICATE-ROUTE        two operations with one method and one composed
@@ -518,12 +582,16 @@ operation that has that fault, each once, in ascending order:
                           policy, :AUTHENTICATION, :PRINCIPAL or :VALIDATOR
                           declaration differs from that GET operation's. The HEAD
                           operation is the one reported.
-  :ADMINISTRATION-OUTSIDE-ADMIN  an operation of kind :ADMINISTRATION in the
-                          manifest of a capability other than
-                          ADMINISTRATION.
-  :NORMAL-UNDER-ADMINISTRATION   an operation of kind :NORMAL in the
-                          manifest of ADMINISTRATION (kinds :ADMINISTRATION
-                          and :NON-JSON compose there).
+  :ADMINISTRATION-OUTSIDE-ADMIN  an operation of kind :ADMINISTRATION in a
+                          manifest that is no administrative one.
+  :NORMAL-UNDER-ADMINISTRATION   an operation of any other kind, :NON-JSON
+                          included, in an administrative manifest.
+  :ADMINISTRATION-WITHOUT-ADMIN  an operation of an administrative manifest
+                          whose policy lets a caller without the permission
+                          :ADMIN pass (ADR 0014, \"Administration API\"), as
+                          :PUBLIC does, the policy of an operation without
+                          authentication. An :ALL-OF needs one part that
+                          requires it, an :ANY-OF every part.
   :IDEMPOTENCY-KEY-UNAVAILABLE  an operation that declares
                           :IDEMPOTENCY-KEY :ACCEPTED in its :REQUEST: the
                           idempotency library does not exist before
@@ -544,7 +612,8 @@ by the same readers for every request. No handler factory is called."
   (check-type mounts mount-map)
   (check-type administration keyword)
   (%check-manifests manifests)
-  (let ((candidates (%candidates mounts manifests administration)))
+  (%check-manifests groups)
+  (let ((candidates (%candidates mounts manifests groups administration)))
     (%make-route-table (%sorted-routes candidates)
                        (%make-matcher (%make-groups candidates)))))
 
@@ -557,7 +626,7 @@ in the list. Signals a TYPE-ERROR for anything but a ROUTE-TABLE."
   (copy-list (route-table-%routes table)))
 
 (defun route-method (route)
-  "The method of ROUTE, one of +ROUTE-METHODS+. This and the three readers
+  "The method of ROUTE, one of +ROUTE-METHODS+. This and the four readers
 after it signal a TYPE-ERROR for anything but a ROUTE."
   (check-type route route)
   (%route-%method route))
@@ -570,9 +639,15 @@ after it signal a TYPE-ERROR for anything but a ROUTE."
 
 (defun route-capability (route)
   "The capability of ROUTE, a keyword. Never a service's or a provider's
-name."
+name. For an operation of a group it is the capability that contributes it."
   (check-type route route)
   (%route-%capability route))
+
+(defun route-mount (route)
+  "What the template of ROUTE's operation stands below, as a fresh string: the
+mount of its capability, or for an operation of a group GROUP-MOUNT-OF of it."
+  (check-type route route)
+  (copy-seq (%route-%mount route)))
 
 (defun route-operation (route)
   "The OPERATION of ROUTE, with its identifier, kind, policy, contract and

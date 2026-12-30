@@ -7,6 +7,43 @@
 ;;; The capabilities of a service (ADR 0003, "Public mount"; ADR 0001, "Public
 ;;; mount")
 
+(alexandria:define-constant +administration-capability+ :admin
+  :documentation "The capability the application itself provides, which collects the
+ADMINISTRATION-GROUPs of the enabled services. It is enabled when there is one.")
+
+(alexandria:define-constant +administration-default-mount+ "/api/v1/admin"
+  :test #'string=
+  :documentation "Its public mount unless the configuration says another (ADR
+0003, \"Initial default mounts\").")
+
+(defstruct (administration-group (:constructor %make-administration-group (manifest fragment))
+                                 (:copier nil)
+                                 (:predicate administration-group?))
+  "The administrative operations a service contributes for one capability. See
+MAKE-ADMINISTRATION-GROUP."
+  (manifest nil :read-only t :type function)
+  (fragment nil :read-only t :type function))
+
+(defun make-administration-group (&key manifest fragment)
+  "The group that a capability contributes to the application's administration
+capability (ADR 0003, \"Administration namespace\"), for :ADMINISTRATION of
+MAKE-CAPABILITY-SPEC. MANIFEST and FRAGMENT are functions as that function takes
+them, and are called when it calls the capability's own:
+
+- MANIFEST answers the administrative manifest. Its operations have the kind
+  :ADMINISTRATION and a policy that requires the permission :ADMIN, and no other is
+  taken; the ordinary manifest takes none of that kind.
+- FRAGMENT answers the administrative fragment (ADR 0008). It has the capability's
+  own identifier. Its components and operation identifiers have the capability's
+  prefix and are no key and no identifier of the ordinary fragment, whose components
+  it may refer to; its tags are its own.
+
+The paths of both are relative to the group: the administration mount, a slash and
+the capability's name. Anything of another type is a TYPE-ERROR."
+  (check-type manifest function)
+  (check-type fragment function)
+  (%make-administration-group manifest fragment))
+
 (defstruct (capability-spec (:constructor %make-capability-spec) (:copier nil)
                             (:predicate capability-spec?))
   "One capability a service provides, and the public mount it has unless the
@@ -14,7 +51,8 @@ configuration says another. See MAKE-CAPABILITY-SPEC."
   (id nil :read-only t :type keyword)
   (default-mount "" :read-only t :type string)
   (manifest nil :read-only t :type function)
-  (fragment nil :read-only t :type function))
+  (fragment nil :read-only t :type function)
+  (administration nil :read-only t :type (or null administration-group)))
 
 (defun %capability-id? (object)
   "True when OBJECT is a keyword whose downcased name is lowercase letters, digits
@@ -24,7 +62,7 @@ an identifier prefix (ADR 0008) and a segment of a configuration key."
        (%service-name? (string-downcase (symbol-name object)))
        (string= (symbol-name object) (string-upcase (symbol-name object)))))
 
-(defun make-capability-spec (&key id default-mount manifest fragment)
+(defun make-capability-spec (&key id default-mount manifest fragment administration)
   "The specification of one capability.
 
 - ID: a keyword whose name, in uppercase as the reader makes it, is the
@@ -44,6 +82,10 @@ an identifier prefix (ADR 0008) and a segment of a configuration key."
   KONBINI.LIB.OPENAPI gives them. It is called at startup step 2 for a
   capability of an enabled service, and by CHECK-PROFILE-DOCUMENTS, at build
   time, for every capability of a profile. Required.
+- ADMINISTRATION: NIL, or an ADMINISTRATION-GROUP: the administrative operations
+  of the capability, mounted below the administration mount under the capability's
+  name. They are the service's own like the ordinary ones: its value, its private
+  value and its problem codes. A disabled service contributes no group.
 
 A capability belongs to one service, and no two capabilities of a profile have
 one id (MAKE-PROFILE). Anything of another type is a TYPE-ERROR."
@@ -51,8 +93,9 @@ one id (MAKE-PROFILE). Anything of another type is a TYPE-ERROR."
   (check-type default-mount string)
   (check-type manifest function)
   (check-type fragment function)
+  (check-type administration (or null administration-group))
   (%make-capability-spec :id id :default-mount (copy-seq default-mount) :manifest manifest
-                         :fragment fragment))
+                         :fragment fragment :administration administration))
 
 (defun capability-spec-name (capability)
   "The name of CAPABILITY: its id's name, downcased."
@@ -65,6 +108,11 @@ application.capability.<name>.mount (ADR 0003, \"Mount configuration\"). Its
 environment variable is KONBINI_APPLICATION_CAPABILITY_<NAME>_MOUNT."
   (check-type name string)
   (concatenate 'string "application.capability." name ".mount"))
+
+(defun administration-mount-key ()
+  "CAPABILITY-MOUNT-KEY of the administration capability. The name is written out: one
+made from the constant keyword can fail its type check in an executable (FL-OAS-04)."
+  (capability-mount-key "admin"))
 
 (defstruct (service-spec (:constructor %make-service-spec) (:copier nil))
   "One compiled-in service of a profile. See MAKE-SERVICE-SPEC."
@@ -193,9 +241,10 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   construction order, as (funcall FACTORY SERVICE CONTEXT), where SERVICE is
   the value the constructor returned and CONTEXT is a property list that can
   grow, now:
-    :URL-BUILDER  a function of a path below the capability's mount, a string
+    :URL-BUILDER  a function of a path below the capability's mount, or for an
+                  operation of its administration group below the group, a string
                   that begins with \"/\", that answers the absolute path with
-                  the mount in front;
+                  what it is below in front;
     :CURSOR-KEY   the KONBINI.LIB.HTTP:CURSOR-KEY of this start;
     :WALL-CLOCK   a function of no arguments returning Unix milliseconds, for
                   the issue time and the expiry of a cursor.
@@ -322,6 +371,11 @@ has, in the same service or an earlier one, or NIL."
                      (service-spec-capabilities spec)))
              services)))
 
+(defun %contributing? (spec)
+  "True when a capability of SPEC, a SERVICE-SPEC, contributes a group to the
+administration capability."
+  (and (some #'capability-spec-administration (service-spec-capabilities spec)) t))
+
 (defun %on-cycle? (spec by-id)
   "True when SPEC can reach itself through the dependencies in BY-ID, a table
 from id to spec of every service of the profile."
@@ -372,6 +426,11 @@ NIL when the profile is valid."
                                        (service-spec-depends-on spec))))
                       services))
       (fault :duplicate-capability (%duplicate-capability-service services))
+      (fault :reserved-capability
+             (find-if (lambda (spec)
+                        (find +administration-capability+ (service-spec-capabilities spec)
+                              :key #'capability-spec-id))
+                      services))
       nil)))
 
 (defun make-profile (&key id services)
@@ -393,7 +452,10 @@ when:
   valid activation;
 - two capabilities, in one service or two, have one id
   (:DUPLICATE-CAPABILITY, at the service of the second): a capability has one
-  provider (ADR 0003, mount validation rule 9).
+  provider (ADR 0003, mount validation rule 9);
+- a service has the capability :ADMIN (:RESERVED-CAPABILITY): the application
+  provides it (ADR 0003, \"Administration namespace\"), and a service contributes
+  an ADMINISTRATION-GROUP.
 
 The reasons are tested in that order, each over the whole profile before
 the next. A profile with no service is valid."
@@ -438,11 +500,27 @@ capabilities\"). The value is not checked here: startup step 2 validates it."
                                                (service-enabled? activation owner))))
             (service-spec-capabilities spec))))
 
+(defun administration-declarations (profile)
+  "The declaration of the mount key of the administration capability, in a list, like
+those of CAPABILITY-DECLARATIONS; the empty list when no service of PROFILE
+contributes a group. It applies while a service that does is enabled."
+  (check-type profile profile)
+  (let ((contributors (mapcar #'service-spec-name
+                              (remove-if-not #'%contributing? (profile-services profile)))))
+    (and contributors
+         (list (make-declaration (administration-mount-key)
+                                 :owner "application" :type :string
+                                 :default +administration-default-mount+
+                                 :applicable? (lambda (activation)
+                                                (some (lambda (name)
+                                                        (service-enabled? activation name))
+                                                      contributors)))))))
+
 (defun assemble-profile-configuration (profile &key reader resolver)
   "ASSEMBLE-APPLICATION-CONFIGURATION for PROFILE: its configured services,
 with the DECLARATIONS and RULES of every service spec as the service
 declarations and rules, and the mount key of every capability of the profile
-(CAPABILITY-DECLARATIONS). The restart-window rule takes the largest of
+(CAPABILITY-DECLARATIONS, ADMINISTRATION-DECLARATIONS). The restart-window rule takes the largest of
 the stall thresholds that the profile's enabled services declare, 0 when
 there is none (ADR 0007). READER and RESOLVER are passed on. Signals what that function
 signals."
@@ -453,7 +531,8 @@ signals."
      :reader reader
      :resolver resolver
      :service-declarations (append (mappend #'service-spec-declarations services)
-                                   (mappend #'capability-declarations services))
+                                   (mappend #'capability-declarations services)
+                                   (administration-declarations profile))
      :service-rules (mappend #'service-spec-rules services)
      :service-stall-thresholds
      (mapcan (lambda (spec)

@@ -23,7 +23,8 @@ one small resource, items. It is a test fixture and is never released."
                (:file "routes")
                ;; The fragment is compiled into fragment.lisp.
                (:static-file "openapi.yaml" :pathname "../../openapi.yaml")
-               (:file "fragment" :depends-on ("openapi.yaml"))))
+               (:static-file "administration.yaml" :pathname "../../administration.yaml")
+               (:file "fragment" :depends-on ("openapi.yaml" "administration.yaml"))))
 
 (defsystem "konbini.service.fake-akaibu/tests"
   :description "The tests of konbini.service.fake-akaibu."

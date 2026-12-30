@@ -13,12 +13,12 @@
   (is equal '() (finding-list
                  (konbini.lib.openapi:publication-findings (composed-document)))))
 
-(define-test the-fragment-names-no-real-service
-  (let ((text (sb-ext:octets-to-string
-               (konbini.service.fake-akaibu.http:fake-akaibu-fragment)
-               :external-format :utf-8)))
-    (dolist (name '("koseki" "akaibu" "shimbun" "tenki" "fake"))
-      (false (search name text :test #'char-equal) "the fragment holds ~A" name))))
+(define-test the-fragments-name-no-real-service
+  (dolist (octets (list (konbini.service.fake-akaibu.http:fake-akaibu-fragment)
+                        (konbini.service.fake-akaibu.http:fake-akaibu-administration-fragment)))
+    (let ((text (sb-ext:octets-to-string octets :external-format :utf-8)))
+      (dolist (name '("koseki" "akaibu" "shimbun" "tenki" "fake"))
+        (false (search name text :test #'char-equal) "the fragment holds ~A" name)))))
 
 (define-test each-operation-documents-its-own-statuses
   (flet ((own (id)
@@ -30,6 +30,7 @@
                  #'string<)))
     (is equal '("200") (own "archives.listItems"))
     (is equal '("200" "401") (own "archives.getCaller"))
+    (is equal '("200" "401") (own "archives.countItems"))
     (is equal '("201" "409") (own "archives.createItem"))
     (is equal '("200" "304" "404") (own "archives.getItem"))
     (is equal '("200" "404" "409" "412") (own "archives.replaceItem"))))

@@ -5,8 +5,8 @@
 ;;;; subject; fake-koseki's own, for the two of its database, is
 ;;;; authenticator-tests.lisp's.
 ;;;;
-;;;; Arranged observations, which no client can cause at will: fifteen 500s (the three
-;;;; operational operations and twelve of the fakes'), made by the listener's
+;;;; Arranged observations, which no client can cause at will: eighteen 500s (the three
+;;;; operational operations and fifteen of the fakes'), made by the listener's
 ;;;; status (+CT-SERVER-STATUS-HEADER+); and, by taking the one connection of
 ;;;; fake-koseki's pool and then closing the pool, the readiness 503 and the 503
 ;;;; and 500 of accounts.getStatus, which its handler really signals
@@ -35,6 +35,17 @@ the full profile no test can honestly produce (decision 27). None.")
   :test #'string=
   :documentation "The role of administrator of a subject that is not the last one.")
 
+(alexandria:define-constant +ct-full-administered+
+    "/api/v1/admin/accounts/subjects/0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"
+  :test #'string=
+  :documentation "The same subject, below the administration mount.")
+
+(defun ctf-administrative-operations ()
+  "(METHOD TARGET OPERATION-ID) of each operation of the two administration groups."
+  (list (list :get "/api/v1/admin/accounts/session" "accounts.getAdministratorSession")
+        (list :delete +ct-full-administered+ "accounts.deleteSubject")
+        (list :get "/api/v1/admin/archives/item-count" "archives.countItems")))
+
 (defun ctf-bodies (operation-id)
   "Two values for an operation with a body: a good one, and one that only stage 5
 refuses, as the document does."
@@ -49,7 +60,7 @@ refuses, as the document does."
   "(METHOD TARGET OPERATION-ID) of each operation of the four fakes, each with a
 query of its own when it needs one."
   (let ((item (concatenate 'string "/api/v1/archives/items/" +ct-full-item-id+)))
-    (list (list :get "/api/v1/accounts/status" "accounts.getStatus")
+    (list* (list :get "/api/v1/accounts/status" "accounts.getStatus")
           (list :get "/api/v1/accounts/session" "accounts.getSession")
           (list :get "/api/v1/accounts/audit" "accounts.getAudit")
           (list :put +ct-full-state+ "accounts.replaceState")
@@ -62,7 +73,8 @@ query of its own when it needs one."
           (list :get "/api/v1/archives/caller" "archives.getCaller")
           (list :get "/api/v1/reader/feeds" "reader.listFeeds")
           (list :get "/api/v1/weather/current?latitude=35.6&longitude=139.7"
-                "weather.getCurrent"))))
+                "weather.getCurrent")
+          (ctf-administrative-operations))))
 
 (alexandria:define-constant +ct-full-tag+ "\"tag\""
   :test #'string=
@@ -104,7 +116,7 @@ transport's and the gate's."
               ;; getStatus's own 500 is made by CTF-NOT-READY!, by a closed pool
               (unless (string= id "accounts.getStatus")
                 ;; arranged: no client can cause it at will, for each of the
-                ;; other twelve operations of the fakes
+                ;; other fifteen operations of the fakes
                 (ct-check! recorder port method target 500 id
                            :headers (append headers
                                             (list (cons +ct-server-status-header+ "1")))
@@ -253,6 +265,30 @@ the 409 of the service's own problem."
                      konbini.service.fake-koseki.http:*sole-administrator-id*)
          (ct-session) (ct-origin))))
 
+(defun ctf-administration! (recorder port)
+  "The administrative operations: 401 to nobody, 403 to either kind of principal
+without the permission, and to an administrator each's success, with the 409 whose
+problem the ordinary fragment of accounts declares."
+  (dolist (entry (ctf-administrative-operations))
+    (destructuring-bind (method target id) entry
+      (ct-check! recorder port method target 401 id)
+      (dolist (credential (list (ct-session) (ct-authorization)))
+        (ct-check! recorder port method target 403 id :headers (list credential (ct-origin))))))
+  (flet ((administered (status method target id credential)
+           (ct-check! recorder port method target status id
+                      :headers (list credential (ct-origin)))))
+    (administered 200 :get "/api/v1/admin/accounts/session" "accounts.getAdministratorSession"
+                  (ct-session :admin? t))
+    ;; an administrator's token, where a session is asked for
+    (administered 403 :get "/api/v1/admin/accounts/session" "accounts.getAdministratorSession"
+                  (ct-authorization :admin? t))
+    (dolist (credential (list (ct-session :admin? t) (ct-authorization :admin? t)))
+      (administered 200 :get "/api/v1/admin/archives/item-count" "archives.countItems" credential)
+      (administered 204 :delete +ct-full-administered+ "accounts.deleteSubject" credential)
+      (administered 409 :delete (format nil "/api/v1/admin/accounts/subjects/~A"
+                                        konbini.service.fake-koseki.http:*sole-administrator-id*)
+                    "accounts.deleteSubject" credential))))
+
 (defun ctf-sign-in! (recorder port)
   "The sign-in of an anonymous client: its 200 and 401, and the 429 of its spent
 budget, which comes before the validation and says how long to wait."
@@ -301,7 +337,15 @@ budget, which comes before the validation and says how long to wait."
   "404 and 405 from routing, and no route under a provider's identifier."
   (ct-check! recorder port :get "/api/v1/archives/nothing" 404 nil)
   (ct-check! recorder port :get "/api/v1/fake-akaibu/items" 404 nil)
-  (ct-check! recorder port :delete "/api/v1/archives/items" 405 nil))
+  (ct-check! recorder port :delete "/api/v1/archives/items" 405 nil)
+  (dolist (path '("" "/accounts" "/archives" "/reader" "/session" "/archives/items"
+                  "/accounts/subjects"))
+    (ct-check! recorder port :get (concatenate 'string "/api/v1/admin" path) 404 nil))
+  (flet ((allowed (method target)
+           (cdr (assoc "allow" (ct-check! recorder port method target 405 nil)
+                       :test #'string=))))
+    (is equal "GET, HEAD" (allowed :post "/api/v1/admin/archives/item-count"))
+    (is equal "DELETE" (allowed :get +ct-full-administered+))))
 
 (defun ctf-gate! (recorder application port)
   "The 503 of every operation of the fakes from a full admission gate. The gate
@@ -467,6 +511,7 @@ ARCHIVES-NAME is NIL."
           (ctf-successes! recorder port)
           (ctf-state! recorder port)
           (ctf-administrator! recorder port)
+          (ctf-administration! recorder port)
           (ctf-sign-in! recorder port)
           (ctf-archives! recorder port)
           (ctf-routing! recorder port)
@@ -477,6 +522,9 @@ ARCHIVES-NAME is NIL."
           (ctf-rate-limit! recorder port +ct-full-state+ "accounts.replaceState" :put)
           (ctf-rate-limit! recorder port +ct-full-administrator+ "accounts.removeAdministrator"
                            :delete)
+          (dolist (entry (ctf-administrative-operations))
+            (destructuring-bind (method target id) entry
+              (ctf-rate-limit! recorder port target id method)))
           (ctf-degraded! recorder application port)))
        (ctf-call-with-application
         (ctf-directory directory "pool")

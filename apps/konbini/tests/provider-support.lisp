@@ -68,7 +68,7 @@ is not there is an error: a plant that plants nothing."
   "The capability archives as SW-VAULT supplies it. PATHS and OPERATION-IDS are
 \(OLD . NEW) strings, changed in the manifest and the fragment alike;
 DESCRIPTIONS in the fragment alone. HEADERS and TITLE are what the list
-answers."
+answers. Its administration group is fake-akaibu's, with handlers of its own."
   (flet ((renamed (text replacements)
            (or (cdr (assoc text replacements :test #'string=)) text))
          (quoted (replacements)
@@ -78,6 +78,19 @@ answers."
     (konbini.app:make-capability-spec
      :id :archives
      :default-mount "/api/v1/archives"
+     :administration
+     (konbini.app:make-administration-group
+      :manifest
+      (lambda ()
+        (list :operations
+              (mapcar (lambda (operation)
+                        (let ((copy (copy-list operation)))
+                          (setf (getf copy :handler-factory)
+                                (sw-vault-factory (getf operation :operation-id) '() title))
+                          copy))
+                      (getf (konbini.service.fake-akaibu.http:fake-akaibu-administration-manifest)
+                            :operations))))
+      :fragment #'konbini.service.fake-akaibu.http:fake-akaibu-administration-fragment)
      :manifest
      (lambda ()
        (list :operations

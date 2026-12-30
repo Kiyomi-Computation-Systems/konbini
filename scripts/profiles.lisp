@@ -31,6 +31,7 @@
                                    "spine-echo.exhaustHeapSlowly")
              ;; The source of each capability's fragment, from the repository
              ;; root; a source is also named in the Makefile's OPENAPI_SOURCES.
+             ;; "admin/" and a name is that of its administration group.
              :fragment-sources
              (("spine-store" . "apps/konbini/tests/fixtures/spine-store/openapi.yaml")
               ("spine-echo" . "apps/konbini/tests/fixtures/spine-echo/openapi.yaml")))
@@ -43,6 +44,10 @@
             (("accounts" . "apps/konbini/tests/fixtures/fake-koseki/openapi.yaml")
              ("archives" . "apps/konbini/tests/fixtures/fake-akaibu/openapi.yaml")
              ("reader" . "apps/konbini/tests/fixtures/fake-shimbun/openapi.yaml")
+             ("admin/accounts"
+              . "apps/konbini/tests/fixtures/fake-koseki/administration.yaml")
+             ("admin/archives"
+              . "apps/konbini/tests/fixtures/fake-akaibu/administration.yaml")
              ("weather" . "apps/konbini/tests/fixtures/fake-tenki/openapi.yaml"))))
   "Profile name, then the system that holds the profile, the package and
 name of its factory function, the executable's path under the repository root,
@@ -99,17 +104,27 @@ exit with status 2."
 
 (defun compiled-in-documents (profile)
   "The OpenAPI documents compiled into the systems of PROFILE, each as (NAME .
-OCTETS): the application's base and the fragment of every capability."
+OCTETS): the application's base, the fragment of every capability and, as
+admin/<capability>, that of every administration group."
   (cons (cons "the application"
               (uiop:symbol-call "KONBINI.APP" "APPLICATION-BASE-DOCUMENT"))
         (uiop:symbol-call
          "ALEXANDRIA" "MAPPEND"
          (lambda (service)
-           (mapcar (lambda (capability)
-                     (cons (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-NAME" capability)
-                           (funcall (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-FRAGMENT"
-                                                      capability))))
-                   (uiop:symbol-call "KONBINI.APP" "SERVICE-SPEC-CAPABILITIES" service)))
+           (uiop:symbol-call
+            "ALEXANDRIA" "MAPPEND"
+            (lambda (capability)
+              (let ((name (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-NAME" capability))
+                    (group (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-ADMINISTRATION"
+                                             capability)))
+                (cons (cons name (funcall (uiop:symbol-call
+                                           "KONBINI.APP" "CAPABILITY-SPEC-FRAGMENT" capability)))
+                      (and group
+                           (list (cons (concatenate 'string "admin/" name)
+                                       (funcall (uiop:symbol-call
+                                                 "KONBINI.APP" "ADMINISTRATION-GROUP-FRAGMENT"
+                                                 group))))))))
+            (uiop:symbol-call "KONBINI.APP" "SERVICE-SPEC-CAPABILITIES" service)))
          (uiop:symbol-call "KONBINI.APP" "PROFILE-SERVICES" profile))))
 
 (defun generated-file (source root)

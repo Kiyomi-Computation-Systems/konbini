@@ -11,4 +11,5 @@ application reads the manifest.")
   (:import-from #:konbini.service.fake-koseki #:fake-koseki #:account-count #:find-credential #:reserve-attempt!
                 #:refund-attempt!)
   (:export #:*sole-administrator-id* #:fake-koseki-manifest #:fake-koseki-fragment
+           #:fake-koseki-administration-manifest #:fake-koseki-administration-fragment
            #:fake-koseki-authenticator))

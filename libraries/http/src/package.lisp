@@ -58,7 +58,7 @@ package to do it.")
    #:operation-allows?
    ;; table
    #:route-table #:route-table? #:compose-route-table #:route-table-routes
-   #:route #:route? #:route-method #:route-path-template #:route-capability
+   #:route #:route? #:route-method #:route-path-template #:route-capability #:route-mount #:group-mount-of
    #:route-operation
    #:find-route
    ;; problems

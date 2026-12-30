@@ -86,6 +86,19 @@ subject: the tag is made of its identifier."
                     (make-refusal "last_admin" :members (list (cons "administrator_id" id)))
                     (no-content-response :entity-tag (make-entity-tag "subject" id 2)))))))
 
+(defun %subject-stages (service context)
+  "The deletion of a subject, an administrative operation: a 204, or the problem
+last_admin of the ordinary fragment for the last administrator."
+  (declare (ignore service context))
+  (make-operation-stages
+   :handler (lambda (context request input)
+              (declare (ignore context input))
+              (let ((id (cdr (assoc "subject_id" (getf request :path-parameters)
+                                    :test #'string=))))
+                (if (string= id *sole-administrator-id*)
+                    (make-refusal "last_admin" :members (list (cons "administrator_id" id)))
+                    (no-content-response))))))
+
 (defparameter *the-password* "open sesame"
   "The one password of every login name.")
 
@@ -168,3 +181,24 @@ application, and answers the operation's stages."
               (%operation :delete "removeAdministrator" "/subjects/{subject_id}/administrator"
                           #'%administrator-stages '(:authentication)
                           :authentication :required))))
+
+(defun %administrative (operation)
+  "OPERATION, of %OPERATION, as one of the administration group."
+  (list* :kind :administration (alexandria:remove-from-plist operation :kind)))
+
+(defun fake-koseki-administration-manifest ()
+  "The administrative manifest of accounts, as FAKE-KOSEKI-MANIFEST answers its
+own. Its templates are relative to the group, /api/v1/admin/accounts.
+
+- GET /session (\"accounts.getAdministratorSession\"): the session of an
+  administrator, for a session principal only.
+- DELETE /subjects/{subject_id} (\"accounts.deleteSubject\"): 204, or the
+  service's own 409 last_admin."
+  (list :operations
+        (mapcar #'%administrative
+                (list (%operation :get "getAdministratorSession" "/session" #'%session-stages
+                                  '(:permission :admin)
+                                  :authentication :required :principal :session)
+                      (%operation :delete "deleteSubject" "/subjects/{subject_id}"
+                                  #'%subject-stages '(:permission :admin)
+                                  :authentication :required)))))

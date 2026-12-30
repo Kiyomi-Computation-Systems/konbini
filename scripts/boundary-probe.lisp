@@ -387,13 +387,20 @@ empty string when it has none."
         "")))
 
 (defun manifest-packages (profile)
-  "The MANIFEST-PACKAGE of every capability of PROFILE, in profile order."
+  "The MANIFEST-PACKAGE of every capability of PROFILE, in profile order, each
+followed by that of its administration group when it has one."
   (append-map
    (lambda (service)
-     (mapcar (lambda (capability)
-               (manifest-package
-                (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-MANIFEST" capability)))
-             (uiop:symbol-call "KONBINI.APP" "SERVICE-SPEC-CAPABILITIES" service)))
+     (append-map
+      (lambda (capability)
+        (let ((group (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-ADMINISTRATION" capability)))
+          (cons (manifest-package
+                 (uiop:symbol-call "KONBINI.APP" "CAPABILITY-SPEC-MANIFEST" capability))
+                (and group
+                     (list (manifest-package
+                            (uiop:symbol-call "KONBINI.APP" "ADMINISTRATION-GROUP-MANIFEST"
+                                              group)))))))
+      (uiop:symbol-call "KONBINI.APP" "SERVICE-SPEC-CAPABILITIES" service)))
    (uiop:symbol-call "KONBINI.APP" "PROFILE-SERVICES" profile)))
 
 (defun observe-profile! (system output package factory providers definition-files)
