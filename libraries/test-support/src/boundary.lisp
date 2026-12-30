@@ -411,6 +411,32 @@ judged: it reaches the router through konbini.lib.http, which may name it."
                                     :test #'string= :from-end t))))
      (%system-names facts))))
 
+(alexandria:define-constant +libraries-that-depend-on-nothing+ '("konbini.lib.leases")
+  :test #'equal
+  :documentation "The libraries whose systems, those for tests apart, name no
+system but their own. konbini.lib.leases is pure functions over two values, with no
+storage, clock or thread (ADR 0018).")
+
+(defun %self-contained-findings (facts)
+  "The :LIBRARY-DEPENDS-ON-SOMETHING findings of FACTS: a system of one of
++LIBRARIES-THAT-DEPEND-ON-NOTHING+, one that is not test-only, names a system of
+another owner, the project's or not, in a dependency of any form."
+  (let ((table (%reach-table facts)))
+    (mappend
+     (lambda (name)
+       (let ((primary (nth-value 1 (system-family name))))
+         (when (and (member primary +libraries-that-depend-on-nothing+ :test #'equal)
+                    (not (%test-only-system? name)))
+           (mapcar (lambda (dependency)
+                     (%boundary-finding :library-depends-on-something name
+                                        (format nil "depends on ~A" dependency)))
+                   (remove-duplicates
+                    (remove-if (lambda (dependency)
+                                 (equal primary (nth-value 1 (system-family dependency))))
+                               (gethash name table))
+                    :test #'string= :from-end t)))))
+     (%system-names facts))))
+
 (defun dependency-findings (facts)
   "The BOUNDARY-FINDINGs of the dependency rules that the declared
 dependencies of FACTS, a list of SYSTEM-FACTs, break. Each dependency must
@@ -421,6 +447,7 @@ rule; each is reported."
   (let ((dependencies-by-name (%dependencies-by-name facts)))
     (append
      (%server-dependency-findings facts)
+     (%self-contained-findings facts)
      (mappend
      (lambda (fact)
        (let ((name (system-fact-name fact)))

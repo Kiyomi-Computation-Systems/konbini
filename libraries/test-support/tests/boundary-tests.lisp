@@ -827,6 +827,37 @@ lists. Each fact is a list of a system name and its dependencies."
     (is eq :fixture-used-outside-tests (boundary-finding-rule finding))
     (is equal "depends on konbini.lib.identity/fixture" (boundary-finding-detail finding))))
 
+;;; A library that depends on nothing (ADR 0018, "konbini.lib.leases")
+
+(define-test the-leases-library-depends-on-nothing
+  (flet ((found (name &rest depends-on)
+           (remove :library-depends-on-something (apply #'dependencies name depends-on)
+                   :key #'first :test-not #'eq))
+         (weakly (name &rest reaches)
+           (findings-of (dependency-findings
+                         (list (make-system-fact :name name :file #p"/repo/x/x.asd"
+                                                 :reaches reaches))))))
+    (dolist (dependency '("konbini.lib.sqlite" "konbini.lib.logging" "konbini.lib.json"
+                          "serapeum" "sb-posix"))
+      (is equal '((:library-depends-on-something "konbini.lib.leases"))
+          (found "konbini.lib.leases" dependency))
+      (is equal '((:library-depends-on-something "konbini.lib.leases"))
+          (weakly "konbini.lib.leases" dependency))
+      ;; a system of its own that is not for tests is held to it too
+      (is equal '((:library-depends-on-something "konbini.lib.leases/extra"))
+          (found "konbini.lib.leases/extra" "konbini.lib.leases" dependency)))
+    (is equal '() (found "konbini.lib.leases"))
+    (is equal '() (found "konbini.lib.leases/tests" "konbini.lib.leases" "parachute"
+                         "konbini.lib.test-support"))
+    (is equal '() (found "konbini.lib.leases/conformance" "konbini.lib.leases"
+                         "konbini.lib.sqlite"))
+    ;; no other library is
+    (is equal '() (found "konbini.lib.idempotency" "konbini.lib.sqlite")))
+  (is equal "depends on serapeum"
+      (boundary-finding-detail
+       (first (dependency-findings (list (fact "konbini.lib.leases" "/repo/x/x.asd"
+                                               :depends-on '("serapeum"))))))))
+
 ;;; The request-context constructors (ADR 0004, "Decision" and "Identity
 ;;; configuration and trust boundaries").
 

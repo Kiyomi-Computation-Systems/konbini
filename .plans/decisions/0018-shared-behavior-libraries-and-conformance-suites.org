@@ -132,7 +132,7 @@ writes its own row inside its own transaction.
 | =checkpoint= | lease, policy, presented token, now, =renew?= | =checkpointed=: still leased, process recoveries 0, and with =renew?= an expiry of now + lease seconds. =stale-lease= |
 | =fail= | lease, policy, presented token, now | =retry=: waiting, one charge, next-due = now + backoff, process recoveries 0, token cleared. =terminal=: ended, one charge, process recoveries 0, token cleared. =stale-lease= |
 | =recover= | lease, policy, now, current generation | =free=: waiting, due now, attempt given back under an attempt policy, process recoveries +1, token cleared, no charge. =charged-retry=: waiting, one charge, next-due = now + backoff, process recoveries unchanged, token cleared. =charged-terminal=: ended, one charge, token cleared. =not-leased= or =not-expired=: unchanged |
-| =release= | lease, presented token, now | =released=: waiting, due now, attempt given back under an attempt policy, process recoveries and failure count unchanged, token cleared. =stale-lease= |
+| =release= | lease, policy (added on 2026-12-30, MD-LIF-115: the function must know the charging mode and may not guess it), presented token, now | =released=: waiting, due now, attempt given back under an attempt policy, process recoveries and failure count unchanged, token cleared. =stale-lease= |
 
 - /What "one charge" means./ Under an attempt policy, the attempt the claim
   spent stays spent and is the count compared. Under a failures policy, the
