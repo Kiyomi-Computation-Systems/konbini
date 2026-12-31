@@ -117,9 +117,78 @@ string would be accepted."
 (define-test make-koseki-service-shows-no-argument
   (flet ((make (key value)
            (make-koseki-service key value :name "koseki" :configuration '()
-                                          :clock (constantly 0) :random-octets #'identity)))
+                                          :clock (constantly 0) :random-octets #'identity
+                                          :wall-clock (constantly 0) :log-event #'identity)))
     (redaction-each (make :name w) (make :configuration m) (make :clock m)
-                    (make :random-octets m))))
+                    (make :random-octets m) (make :wall-clock m) (make :log-event m))))
+
+(define-test nothing-of-a-sign-in-or-an-authentication-shows-an-argument-in-the-wrong-place
+  ;; every exported function of WP22 to WP24 that a password, a hash or a credential can reach. What
+  ;; each leaves unwritten besides is a test of its own file
+  ;; WATCHED: CHECK-TYPE in place of %REQUIRE-UNPRINTED in one of them.
+  (with-sign-in-world (world)
+    (world-account! world)
+    (let* ((service (world-service world))
+           (connection (world-connection world))
+           (keys (koseki-verifier-keys service))
+           (credential (store-credential))
+           (handle (secret *store-password*))
+           (budget (koseki-attempt-budget service))
+           (candidate (find-sign-in-candidate connection "hana")))
+      (flet ((ticket () (reserve-attempt! budget "198.51.100.9" :login-name "hana")))
+        (redaction-each
+          (with-write-transaction (connection)
+            (issue-session! connection m :keys keys :subject +store-subject+
+                                         :event-id +store-event-id+ :now 1))
+          (with-write-transaction (connection)
+            (issue-session! connection credential :keys m :subject +store-subject+
+                                                  :event-id +store-event-id+ :now 1))
+          (with-write-transaction (connection)
+            (issue-session! connection credential :keys keys :subject m
+                                                  :event-id +store-event-id+ :now 1))
+          (issue-session! m credential :keys keys :subject +store-subject+
+                                       :event-id +store-event-id+ :now 1)
+          (authenticate-session! m credential :keys keys :now 1 :absolute-ms 1 :idle-ms 1)
+          (authenticate-session! connection m :keys keys :now 1 :absolute-ms 1 :idle-ms 1)
+          (authenticate-session! connection credential :keys m :now 1 :absolute-ms 1 :idle-ms 1)
+          (authenticate-session! connection credential :keys keys :now m :absolute-ms 1 :idle-ms 1)
+          (sign-in! m (ticket) "hana" (make-password *store-password*) +store-request-id+)
+          (sign-in! service m "hana" (make-password *store-password*) +store-request-id+)
+          (sign-in! service (ticket) w (make-password *store-password*) +store-request-id+)
+          (sign-in! service (ticket) "hana" m +store-request-id+)
+          (sign-in! service (ticket) "hana" (make-password *store-password*) m)
+          (create-admin! m connection :login-name "ren" :password-ref handle)
+          (create-admin! service m :login-name "ren" :password-ref handle)
+          (create-admin! service connection :login-name w :password-ref handle)
+          (create-admin! service connection :login-name "ren" :password-ref m)
+          (create-admin! service connection :login-name "ren" :password-ref handle :display-name w)
+          (provision-account! m)
+          (account-store-provision! connection :login-name w)
+          (account-store-provision! connection :phc m)
+          (find-sign-in-candidate connection w)
+          (candidate-current? connection m)
+          (active-administrator-check m)
+          (with-write-transaction (connection)
+            (replace-password-hash! connection m (history-phc 1) :event-id +store-event-id+ :now 1))
+          (with-write-transaction (connection)
+            (replace-password-hash! connection candidate m :event-id +store-event-id+ :now 1))
+          (with-write-transaction (connection)
+            (append-audit-event! connection :id +store-event-id+ :kind :session-issued
+                                            :subject m :now 1))
+          (presented-session-text w)
+          (session-body m)
+          (session-cookie w 1)
+          (normalized-login-name w)
+          (normalized-display-name w)
+          (call-with-attempt m (ticket) #'identity)
+          (call-with-attempt budget m #'identity)
+          (call-with-attempt budget (ticket) m)
+          (service-now m)
+          (service-identifier m 1)
+          (service-identifier service m)
+          (session-lifetimes m)
+          (log-service-event! m :info "a_code"))
+        (is equal '(1 0 1 0 0) (mapcar #'length (account-store-rows connection)))))))
 
 ;;; Wiping
 
@@ -165,3 +234,12 @@ string would be accepted."
 
 (define-test no-wipe-shows-its-argument
   (redaction-each (wipe-password! m) (wipe-credential! m)))
+
+(define-test a-constructor-and-a-rule-show-no-argument-of-a-wrong-type
+  ;; a stored hash can reach the candidate's. WATCHED: the slot's own check, which shows the value
+  (redaction-each
+    (make-sign-in-candidate :phc w)
+    (remaining-session-seconds m 0 1)
+    (remaining-session-seconds 0 m 1)
+    (remaining-session-seconds 0 0 m)
+    (attempt-settlement m)))

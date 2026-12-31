@@ -1,0 +1,115 @@
+(in-package #:konbini.service.koseki.tests)
+
+;;;; Rows of accounts and sessions for the tests of WP22 to WP24, written by the tests' own SQL, so
+;;;; that a test of one store needs no other store to be built. Every helper is prefixed STORE-.
+
+(alexandria:define-constant +store-subject+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c01" :test #'string=)
+(alexandria:define-constant +store-other-subject+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c02"
+  :test #'string=)
+(alexandria:define-constant +store-event-id+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c03" :test #'string=)
+(alexandria:define-constant +store-request-id+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c04"
+  :test #'string=)
+
+(defconstant +store-now+ 1789309531482 "The wall clock of a test's service (SERVICE-OF).")
+
+(defparameter *store-password* "canary~~~password~~~"
+  "The password of the accounts below: the canary of KOSEKI-CANARIES.")
+
+(defun store-phc (fake)
+  "The hash of *STORE-PASSWORD* by FAKE, a FAKE-ARGON2, which then verifies it."
+  (with-hash-slot (slot (make-password-hasher (fake-argon2-value fake)
+                                              :random-octets (make-fake-entropy 7)
+                                              :slots 1 :wait-ms 1000))
+    (hash-password slot (make-password *store-password*))))
+
+(defun store-account! (connection &key (subject +store-subject+) (login-name "hana")
+                                    (state "active") (permissions '()) phc)
+  "One account, with the password PHC unless that is NIL."
+  (execute! connection
+            "INSERT INTO accounts (subject, login_name, display_name, state, revision, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, 1, 1, 1)"
+            subject login-name login-name state)
+  (dolist (permission permissions)
+    (execute! connection "INSERT INTO account_permissions (subject, permission) VALUES (?, ?)"
+              subject permission))
+  (when phc
+    (execute! connection "INSERT INTO password_credentials (subject, phc, version) VALUES (?, ?, 1)"
+              subject phc)))
+
+(defun store-keys (&key previous?)
+  "Verifier keys whose session generation is s2, with s1 before it when PREVIOUS?."
+  (flet ((key (label octet)
+           (make-verifier-key label (make-array 32 :element-type '(unsigned-byte 8)
+                                                   :initial-element octet))))
+    (apply #'make-verifier-keys :session (key "s2" 2) :token (key "t2" 3)
+           (and previous? (list :previous-session (key "s1" 1))))))
+
+(defun store-credential (&optional (id *canary-credential-id*))
+  "The session credential whose secret is the canary session-secret."
+  (make-credential :session id
+                   (utf-8 (subseq "canary~~~session-secret~~~~~~~~~~~~~~~~~" 0 32))))
+
+(defun store-session! (connection keys credential &key (subject +store-subject+)
+                                                    (issued-at +store-now+)
+                                                    (last-used-at issued-at) revoked-at)
+  "The row of CREDENTIAL, with its verifier under the current key of KEYS."
+  (multiple-value-bind (verifier generation) (make-verifier keys credential)
+    (execute! connection
+              "INSERT INTO sessions (id, subject, verifier, generation, issued_at_ms, last_used_at_ms, revoked_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+              (credential-id credential) subject verifier generation issued-at last-used-at
+              revoked-at)))
+
+(defun store-session-times (connection &optional (id *canary-credential-id*))
+  "(ISSUED LAST-USED REVOKED) of the session ID, or NIL."
+  (first (query-rows connection
+                     "SELECT issued_at_ms, last_used_at_ms, revoked_at_ms FROM sessions WHERE id = ?"
+                     id)))
+
+(defun store-audit-rows (connection)
+  "(KIND OUTCOME SUBJECT RESOURCE ACTOR REQUEST-ID TIME) of every event, in the order appended."
+  (query-rows connection
+              "SELECT kind, outcome, subject, resource, actor, request_id, occurred_at_ms FROM audit_events ORDER BY rowid"))
+
+(defun store-log-held? (path)
+  "True when the write-ahead log of the database at PATH stands and holds something, so that
+SEARCH-DATABASE reads it too. It is gone once the last connection is closed."
+  (let ((log (concatenate 'string path "-wal")))
+    (and (probe-file log)
+         (with-open-file (stream log :element-type '(unsigned-byte 8))
+           (plusp (file-length stream))))))
+
+;;; A started service, for the tests of a sign-in
+
+(defstruct (sign-in-world (:conc-name world-) (:copier nil))
+  "What a test of a sign-in holds: a started SERVICE, the FAKE that hashes for it, a CONNECTION of
+its own to its database at PATH, and the RECORDER of its log."
+  (service nil :read-only t)
+  (fake nil :read-only t)
+  (connection nil :read-only t)
+  (path nil :read-only t)
+  (recorder nil :read-only t))
+
+(defun call-with-sign-in-world (function &key slice before)
+  "Call FUNCTION with a SIGN-IN-WORLD whose database holds no account and whose fake has no call.
+SLICE is given to SLICE-FOR and BEFORE to the fake."
+  (with-database (path)
+    (let ((fake (make-fake-argon2 :before before))
+          (recorder (make-log-recorder)))
+      (call-with-opening
+       (lambda (open) (declare (ignore open)) (fake-argon2-value fake))
+       (lambda ()
+         (let ((service (service-of (apply #'slice-for path slice)
+                                    :log-event (recorder-function recorder)))
+               (ledger (make-handle-ledger)))
+           (unwind-protect
+                (progn
+                  (start-service! service (open-context) ledger)
+                  (setf (fake-argon2-calls fake) '()
+                        (log-recorder-events recorder) '())
+                  (with-connection (connection path)
+                    (funcall function
+                             (make-sign-in-world :service service :fake fake :path path
+                                                 :connection connection :recorder recorder))))
+             (release-handles! ledger))))))))
+
+(defmacro with-sign-in-world ((world &rest options) &body body)
+  `(call-with-sign-in-world (lambda (,world) ,@body) ,@options))

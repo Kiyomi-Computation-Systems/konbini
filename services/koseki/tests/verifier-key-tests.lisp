@@ -19,8 +19,7 @@
           (is = 32 (length api-verifier))
           (false (equalp api-verifier setup-verifier)))))))
 
-;;; Owner question 5.2, the recommended option A: the literal digests. Another answer changes
-;;; %VERIFIER-OCTETS and this group.
+;;; The stored form the owner decided on 2026-12-31, as literal digests. It outlives a release.
 
 (defun verifier-hex (octets)
   (format nil "~(~{~2,'0x~}~)" (coerce octets 'list)))

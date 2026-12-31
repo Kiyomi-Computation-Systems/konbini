@@ -109,7 +109,7 @@ and SETTINGS, a list of variable names and texts, in which NIL takes the variabl
         (configuration-problems (configuration-variable key) nil))))
 
 (define-test configuration-the-label-of-a-current-key-is-required
-  ;; the owner's question 5.5: the one test of that answer
+  ;; a label is required and has no default (the owner, 2026-12-31)
   (dolist (key '("koseki.session-verifier-key-label" "koseki.token-verifier-key-label"))
     (is equal (list (list :missing-required (list key)))
         (configuration-problems (configuration-variable key) nil))))

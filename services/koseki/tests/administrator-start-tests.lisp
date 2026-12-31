@@ -1,0 +1,48 @@
+(in-package #:konbini.service.koseki.tests)
+
+;;;; The warning of a start whose database has accounts and no administrator who can sign in (ADR
+;;;; 0014, "First administrator", AC 18 and 44).
+
+(defun administrator-start-events (path)
+  "The codes, levels and fields of the events of a start on the database at PATH."
+  (let ((recorder (make-log-recorder)))
+    (with-started-service (service ledger (service-of (slice-for path)
+                                                      :log-event (recorder-function recorder)))
+      (declare (ignore service))
+      (mapcar (lambda (event) (list (event-code event) (event-level event) (event-fields event)))
+              (recorded-events recorder)))))
+
+(define-test a-start-whose-only-administrator-has-no-password-warns-once-and-goes-on
+  ;; WATCHED: count an administrator without a password
+  (with-database (path)
+    (is equal '() (administrator-start-events path) "an empty database logs nothing")
+    (with-connection (connection path) (store-account! connection :permissions '("admin")))
+    (is equal '(("no_active_admin" :warn ())) (administrator-start-events path))))
+
+(define-test a-start-warns-of-every-database-without-an-administrator-who-can-sign-in
+  ;; ADR 0014, AC 18 and 44: "The event holds no subject identifier". WATCHED: the check skipped; the
+  ;; warning given whatever it says
+  (dolist (row (list '(1 "disabled" ("admin") t) '(1 "deletion-pending" ("admin") t)
+                     '(1 "active" () t) '(1 "active" ("admin") nil)
+                     '(0 "active" ("admin") t)))
+    (destructuring-bind (warnings state permissions password?) row
+      (with-database (path)
+        (with-connection (connection path)
+          (store-account! connection :state state :permissions permissions
+                                     :phc (and password? (history-phc 1))))
+        (is equal (make-list warnings :initial-element '("no_active_admin" :warn ()))
+            (administrator-start-events path) "~S" row)))))
+
+(define-test a-start-that-cannot-ask-for-the-administrators-does-not-go-on
+  ;; the pool is on the ledger by then, so the caller gives it back
+  (with-database (path)
+    (let ((service (service-at path))
+          (ledger (make-handle-ledger)))
+      (sb-int:encapsulate 'active-administrator-check 'administrator-start
+                          (lambda (function connection)
+                            (declare (ignore function connection))
+                            (error 'operation-aborted)))
+      (unwind-protect (fail (start! service (open-context) ledger) 'operation-aborted)
+        (sb-int:unencapsulate 'active-administrator-check 'administrator-start))
+      (is equal (butlast *start-kinds*) (ledger-held-kinds ledger))
+      (is equal '(() () ()) (multiple-value-list (release-handles! ledger))))))

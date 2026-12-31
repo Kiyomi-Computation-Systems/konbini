@@ -73,7 +73,7 @@
   (is eq nil (password-problem-of "               "))
   (is eq nil (password-problem-of "111111111111111")))
 
-;;; The blocklist (the plan's question 5.4: %BLOCKED-FORM)
+;;; The blocklist (the owner, 2026-12-31: %BLOCKED-FORM)
 
 (define-test a-blocked-password-is-compared-whole-after-nfc-and-case-folding
   (let ((list "Correct Horse Battery"))
@@ -92,6 +92,19 @@
         (decomposed (password-repeated 15 (password-string (char-code #\E) #x301))))
     (is eq :blocked (password-problem-of composed decomposed))
     (is eq :blocked (password-problem-of decomposed composed))))
+
+(define-test the-two-cases-of-cherokee-are-one-blocked-password
+  ;; SB-UNICODE:CASEFOLD of SBCL 2.6.11 swaps the two cases of Cherokee and folds neither
+  ;; WATCHED: fold with SB-UNICODE:CASEFOLD alone
+  (dolist (pair '((#x13A0 #xAB70) (#x13EF #xABBF) (#x13F0 #x13F8) (#x13F5 #x13FD)))
+    (destructuring-bind (capital small)
+        (mapcar (lambda (code) (password-repeated 15 (password-string code))) pair)
+      (is eq :blocked (password-problem-of small capital))
+      (is eq :blocked (password-problem-of capital small))
+      (is eq :blocked (password-problem-of capital capital))
+      (is eq :blocked (password-problem-of small small))
+      (is = 1 (password-blocked-count (format nil "~A~%~A" capital small)))
+      (is eq nil (password-problem-of small (password-repeated 15 (password-string #x13A1)))))))
 
 (define-test what-folding-leaves-unnormalized-is-normalized-again
   ;; U+01F0 folds to j and a caron, which then stand before the dot below that belongs first

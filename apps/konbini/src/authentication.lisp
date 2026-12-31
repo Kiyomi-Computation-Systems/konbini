@@ -21,6 +21,10 @@
 ;;;; (values :refuse REFUSAL). It says who the caller is, not what the caller
 ;;;; may do: the application holds the request to its Origin, and the context to
 ;;;; the operation's principal and policy, after it.
+;;;;
+;;;; An operation that declares no authentication never reaches this stage. The
+;;;; transport stage holds its unsafe requests to their Origin
+;;;; (ANONYMOUS-ORIGIN-FAULT; %TRANSPORT-STAGE of dispatch.lisp).
 
 (in-package #:konbini.app)
 
@@ -72,12 +76,22 @@ AUTHENTICATING-SERVICE, the name of the one that authenticates, or NIL. No value
 ORIGIN, a string or NIL, is refused, or NIL when it is not (ADR 0004, \"The public
 HTTP edge also validates the browser =Origin= for unsafe requests\"; ADR 0014).
 Only a session on a method other than GET and HEAD is held to it: ORIGIN must be
-PUBLIC-ORIGIN, character for character, else \"mismatch\".
-
-PROVISIONAL: with no Origin at all the answer is \"absent\", a refusal. The owner
-decides that case at WP23 (Phase 3 plan, decision 23)."
+PUBLIC-ORIGIN, character for character, else \"mismatch\". With no Origin at all the
+answer is \"absent\", a refusal too (Phase 3 plan, decision 23)."
   (cond ((not (eq :session principal-kind)) nil)
         ((member method '(:get :head)) nil)
         ((null origin) "absent")
+        ((string= origin public-origin) nil)
+        (t "mismatch")))
+
+(defun anonymous-origin-fault (method origin public-origin)
+  "Why a request of METHOD with the Origin header ORIGIN, a string or NIL, to an operation that
+declares no authentication is refused, or NIL when it is not (Phase 3 plan, decision 23:
+\"refuse sign-in when Origin is present and not allowed, accept it when absent\"). On a method
+other than GET and HEAD an ORIGIN that is there must be PUBLIC-ORIGIN, character for character,
+else \"mismatch\": \"null\", the empty string and two lines joined by a comma are refused too.
+With no Origin the request is not a browser's, or comes from one that sends none, and passes."
+  (cond ((member method '(:get :head)) nil)
+        ((null origin) nil)
         ((string= origin public-origin) nil)
         (t "mismatch")))

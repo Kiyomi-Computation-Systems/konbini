@@ -19,6 +19,35 @@ empty directory, and remove the directory and everything in it afterwards."
   "BODY with DIRECTORY bound as CALL-WITH-TEMPORARY-DIRECTORY gives it."
   `(call-with-temporary-directory (lambda (,directory) ,@body)))
 
+(defvar *reused-directories* (make-hash-table :test 'equal)
+  "The directory of each name that CALL-WITH-REUSED-DIRECTORY was given. It changes as tests run.")
+
+(defun %make-reused-directory (name)
+  "A new directory for NAME, removed when the process exits."
+  (let ((directory (ensure-directories-exist
+                    (uiop:ensure-directory-pathname
+                     (merge-pathnames (format nil "konbini-sqlite-~A-~36R-~36R/" name
+                                              (get-universal-time)
+                                              (random (expt 36 8) (make-random-state t)))
+                                      (uiop:temporary-directory))))))
+    (push (lambda ()
+            (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))
+          sb-ext:*exit-hooks*)
+    directory))
+
+(defun call-with-reused-directory (name function)
+  "As CALL-WITH-TEMPORARY-DIRECTORY, but every call with NAME gives the same directory, which
+holds no database, log or other file of an earlier call. Its lock files stay: the library keeps
+one lock descriptor for each path for the life of the process, so a test file that makes hundreds
+of databases must not give each a path of its own. Not for two calls at once, or one inside
+another."
+  (let ((directory (or (gethash name *reused-directories*)
+                       (setf (gethash name *reused-directories*) (%make-reused-directory name)))))
+    (dolist (file (uiop:directory-files directory))
+      (unless (equal "lock" (pathname-type file))
+        (delete-file file)))
+    (funcall function (sb-ext:native-namestring directory))))
+
 ;;; Migrations and the lock
 
 (defun octet-vector (&rest octets)

@@ -2,9 +2,9 @@
 
 ;;;; The CSRF token of a session (ADR 0004; ADR 0014: "derived from the session value, so Koseki
 ;;;; can return it again without storing anything recoverable"). Pure. The derivation stands in
-;;;; CSRF-TOKEN alone. WORKING ASSUMPTION until the owner decides (decision 19): the HMAC-SHA-256 of
-;;;; the ASCII text "konbini.koseki.csrf" under the session's 32 secret octets, in base64url
-;;;; without padding, 43 characters. A client holds one no longer than its session, so a change
+;;;; CSRF-TOKEN alone (decision 19; the owner, 2026-12-31): the HMAC-SHA-256 of the ASCII text
+;;;; "konbini.koseki.csrf" under the session's 32 secret octets, in base64url without padding, 43
+;;;; characters. A client holds one no longer than its session, so a change
 ;;;; costs each browser one 403 and a read of /sessions/current.
 
 (defconstant +csrf-token-characters+ 43

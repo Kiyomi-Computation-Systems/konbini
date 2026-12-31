@@ -90,11 +90,12 @@ required key and the default, or a small number, of every other that has one. SE
         #'string< :key #'car))
 
 (defun service-of (slice &key (name "koseki") (clock (constantly 0))
-                           (random-octets (make-fake-entropy 1)))
+                           (random-octets (make-fake-entropy 1))
+                           (wall-clock (constantly 1789309531482)) (log-event (constantly nil)))
   "A service with the configuration SLICE, constructed as the application constructs one."
   (make-koseki-service :name name :process-generation "generation-1" :configuration slice
-                       :wall-clock (constantly 1789309531482) :clock clock
-                       :random-octets random-octets))
+                       :wall-clock wall-clock :clock clock
+                       :random-octets random-octets :log-event log-event))
 
 (defun service-at (path &key (name "koseki"))
   "A service on the database at PATH."

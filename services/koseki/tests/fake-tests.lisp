@@ -48,6 +48,16 @@
     (is equal '("first" "second") (mapcar #'event-code (recorded-events recorder)))
     (fail (funcall log-event "a line") 'content-unsearchable)))
 
+(define-test a-fake-library-remembers-a-password-that-is-wiped-afterwards
+  ;; the octets of a PASSWORD are zeros once its sign-in has ended. WATCHED: the octets kept uncopied
+  (let ((fake (make-fake-argon2))
+        (password (make-password "canary-canary-canary")))
+    (with-hash-slot (slot (hashing-hasher fake))
+      (let ((phc (hash-password slot password)))
+        (wipe-password! password)
+        (true (verify-password slot phc (make-password "canary-canary-canary")))
+        (false (verify-password slot phc (make-password "canary-canary-canarz")))))))
+
 (define-test the-harness-leaves-no-descriptor-open
   (flet ((run! ()
            (with-database (path)

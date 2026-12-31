@@ -22,7 +22,10 @@ image: see CALL-WITH-DIRECTORY.")
                 #:ledger-held-kinds #:make-handle-ledger #:make-operation-context
                 #:operation-aborted #:operation-deadline-exceeded #:preflight-service!
                 #:release-handles! #:service-health #:start-service! #:stop-service!)
-  (:import-from #:konbini.lib.logging #:encode-event #:event-code #:make-event)
+  (:import-from #:konbini.lib.logging #:encode-event #:event-code #:event-fields #:event-level
+                #:make-event)
+  (:import-from #:konbini.lib.json #:json-object-from-alist #:json-object-get #:parse-json
+                #:write-json)
   (:import-from #:konbini.lib.sqlite
                 #:acquire-database-lock! #:close-connection! #:compute-migration-digest
                 #:database-constraint-violation #:database-pool-exhausted
@@ -63,8 +66,26 @@ image: see CALL-WITH-DIRECTORY.")
                 #:make-verifier #:verifier-matches?
                 #:csrf-token #:csrf-token-matches?
                 #:koseki-declarations #:koseki-rules #:configured-verifier-keys
-                #:wipe-password! #:wipe-credential! #:wiped-secret-used)
-  (:import-from #:konbini.service.koseki.http #:session-cookie #:cleared-session-cookie)
+                #:wipe-password! #:wipe-credential! #:wiped-secret-used
+                #:+login-name-maximum-length+ #:+display-name-maximum-length+
+                #:normalized-login-name #:normalized-display-name
+                #:+audit-event-kinds+ #:append-audit-event!
+                #:provision-account! #:active-administrator-check
+                #:sign-in-candidate #:make-sign-in-candidate #:candidate-subject
+                #:candidate-state #:candidate-phc #:candidate-version #:find-sign-in-candidate
+                #:candidate-current? #:replace-password-hash!
+                #:session-effective? #:touch-due? #:remaining-session-seconds #:judge-session
+                #:session #:make-session #:session-id #:session-subject #:session-permissions
+                #:session-generation #:session-issued-at #:session-last-used-at
+                #:issue-session! #:authenticate-session!
+                #:call-with-attempt #:with-attempt
+                #:service-now #:service-identifier #:log-service-event! #:session-lifetimes
+                #:create-admin! #:sign-in!)
+  (:import-from #:konbini.service.koseki.http
+                #:session-cookie #:cleared-session-cookie #:koseki-manifest #:koseki-fragment
+                #:koseki-authenticator #:presented-session-text #:admit-sign-in! #:sign-in-validator
+                #:sign-in-stages
+                #:session-body)
   (:import-from #:konbini.service.koseki.model.tests
                 #:+model-version+ #:account-created-at #:account-display-name
                 #:account-login-name #:account-password #:account-permissions

@@ -20,17 +20,18 @@ arguments that answers the events so far, oldest first, each (LEVEL CODE
               (sb-ext:atomic-push (list* level code fields) (car cell)))
             (lambda () (reverse (car cell))))))
 
-(defun bz-shorten! (application &optional (name "fake-akaibu"))
-  "Lower the busy timeout of the one pooled connection of fake-akaibu, the
-service NAME of APPLICATION. The
+(defun bz-shorten-pool! (pool)
+  "Lower the busy timeout of the one connection of POOL. The
 library lowers it for a readiness probe only, so the test sets it under the
 library, on the connection's handle, as SET-CONNECTION-BUSY-TIMEOUT! does."
-  (konbini.lib.sqlite:with-pooled-connection
-      (connection (konbini.service.fake-akaibu::%pool
-                   (spine-service application name)))
+  (konbini.lib.sqlite:with-pooled-connection (connection pool)
     (konbini.lib.sqlite::with-sqlite-floats
       (sqlite:set-busy-timeout (konbini.lib.sqlite::connection-handle connection)
                                +bz-wait-ms+))))
+
+(defun bz-shorten! (application &optional (name "fake-akaibu"))
+  "BZ-SHORTEN-POOL! for the pool of fake-akaibu, the service NAME of APPLICATION."
+  (bz-shorten-pool! (konbini.service.fake-akaibu::%pool (spine-service application name))))
 
 (defun bz-call-holding-write! (path function)
   "Call FUNCTION while a second connection holds the write lock of the database

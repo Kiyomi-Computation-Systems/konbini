@@ -13,11 +13,15 @@ slot of the instance.")
                 #:check-operation! #:drain-service! #:make-health #:operation-remaining-ms
                 #:preflight-service! #:record-handle! #:service-health #:start-service!
                 #:stop-service!)
+  (:import-from #:konbini.lib.logging #:make-event)
   (:import-from #:konbini.lib.sqlite
                 #:check-database-readiness #:close-connection! #:close-pool!
                 #:close-readiness-probe! #:database-history-state #:make-migration
                 #:make-pool! #:make-registry #:migration-fragment-statements
-                #:open-connection! #:open-readiness-probe! #:pool-lost-count)
+                #:open-connection! #:open-readiness-probe! #:pool-lost-count
+                #:connection #:database-error #:execute! #:query-rows #:query-value
+                #:with-pooled-connection #:with-read-transaction #:with-write-transaction)
+  (:import-from #:konbini.lib.uuidv7 #:make-uuidv7 #:uuidv7? #:+uuidv7-random-octet-count+)
   (:export #:koseki #:make-koseki-service #:koseki-pool
            #:koseki-registry
            #:koseki-history-not-current #:koseki-history-not-current-state
@@ -60,4 +64,26 @@ slot of the instance.")
            ;; csrf.lisp, pure
            #:csrf-token #:csrf-token-matches?
            ;; configuration.lisp, pure
-           #:koseki-declarations #:koseki-rules #:configured-verifier-keys))
+           #:koseki-declarations #:koseki-rules #:configured-verifier-keys
+           ;; names.lisp, pure
+           #:+login-name-maximum-length+ #:+display-name-maximum-length+
+           #:normalized-login-name #:normalized-display-name
+           ;; audit-events.lisp
+           #:+audit-event-kinds+ #:append-audit-event!
+           ;; accounts.lisp: the store of accounts and passwords
+           #:provision-account! #:active-administrator-check
+           #:sign-in-candidate #:candidate-subject #:candidate-state
+           #:candidate-phc #:candidate-version #:find-sign-in-candidate #:candidate-current?
+           #:replace-password-hash!
+           ;; session-rules.lisp, pure
+           #:session-effective? #:touch-due? #:remaining-session-seconds #:judge-session
+           ;; sessions.lisp: the store of sessions
+           #:session #:make-session #:session-id #:session-subject #:session-permissions
+           #:session-generation #:session-issued-at #:session-last-used-at
+           #:issue-session! #:authenticate-session!
+           ;; attempt.lisp
+           #:call-with-attempt #:with-attempt
+           ;; the service as its commands and its HTTP facet use it
+           #:service-now #:service-identifier #:log-service-event! #:session-lifetimes
+           ;; create-admin.lisp, sign-in.lisp
+           #:create-admin! #:sign-in!))

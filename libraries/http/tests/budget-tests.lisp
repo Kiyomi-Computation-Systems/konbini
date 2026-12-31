@@ -183,6 +183,25 @@ admission answers what the function ADMISSION does."
                                                   :garbage)))))
       (released (run :after-parse (cons :validate (constantly :garbage)))))))
 
+(define-test budget-a-thread-that-leaves-as-its-admission-answers-loses-no-unit
+  ;; WATCHED: the admission open to interrupts: what it reserved is then released by nobody
+  (let ((this sb-thread:*current-thread*)
+        (released '()))
+    (is eq :left
+        (catch 'budget-left
+          (stages-run :request (budget-request :after-parse)
+                      :overrides (budget-overrides
+                                  (lambda (&rest arguments)
+                                    (declare (ignore arguments))
+                                    ;; as TERMINATE-THREAD arrives: after the unit is held
+                                    (sb-thread:interrupt-thread
+                                     this (lambda () (throw 'budget-left :left)))
+                                    (values :pass :ticket))
+                                  (cons :budget-release
+                                        (lambda (ticket) (push ticket released)))))
+          :returned))
+    (is equal '(:ticket) released)))
+
 (define-test budget-the-handler-settles-what-it-was-given
   ;; it answers a refusal, or signals: the ticket is not released for it
   (dolist (handler (list (lambda (&rest arguments)

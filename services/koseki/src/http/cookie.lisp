@@ -2,7 +2,7 @@
 
 ;;;; The writer of the one session cookie (ADR 0004, "Credentials and authentication"). Pure. It
 ;;;; takes a value and a lifetime and nothing else, so no caller can write the cookie with a Domain
-;;;; or without Secure (ADR 0004, AC 4). Reading a Cookie header is WP23's.
+;;;; or without Secure (ADR 0004, AC 4). cookie-reader.lisp reads one.
 
 (defun %cookie-text? (value)
   "True when VALUE is a non-empty string of ASCII letters, digits, hyphens and underscores."

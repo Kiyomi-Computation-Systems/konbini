@@ -17,8 +17,7 @@
               (and read (list (credential-kind read) (credential-id read)
                               (credential-text read)))))))))
 
-;;; Owner question 5.1, the recommended option A: the literal texts. Another answer changes
-;;; CREDENTIAL-TEXT, PARSE-CREDENTIAL and this group.
+;;; The wire form the owner decided on 2026-12-31, as literal texts. It outlives a release.
 
 (defun credential-counting-secret ()
   "The octets 0 to 31."

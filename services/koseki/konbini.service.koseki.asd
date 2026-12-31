@@ -4,13 +4,15 @@ database."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "cffi" "ironclad/digest/sha256" "ironclad/mac/hmac" "konbini.lib.config"
                "konbini.lib.http/base64url"
-               "konbini.lib.idempotency" "konbini.lib.lifecycle" "konbini.lib.sqlite"
+               "konbini.lib.idempotency" "konbini.lib.lifecycle" "konbini.lib.logging"
+               "konbini.lib.sqlite"
                "konbini.lib.uuidv7" "serapeum")
   :pathname "src/"
   :serial t
   :components ((:file "package")
                (:file "conditions")
                (:file "registry")
+               (:file "case-folding")
                (:file "password")
                (:file "phc")
                (:file "argon2")
@@ -21,18 +23,34 @@ database."
                (:file "verifier-keys")
                (:file "csrf")
                (:file "configuration")
-               (:file "service"))
+               (:file "names")
+               (:file "audit-events")
+               (:file "accounts")
+               (:file "session-rules")
+               (:file "sessions")
+               (:file "attempt")
+               (:file "service")
+               (:file "create-admin")
+               (:file "sign-in"))
   :in-order-to ((test-op (test-op "konbini.service.koseki/tests"))))
 
 (defsystem "konbini.service.koseki/http"
   :description "The HTTP facet of konbini.service.koseki."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.http" "konbini.service.koseki")
+  :depends-on ("konbini.lib.http" "konbini.lib.identity" "konbini.lib.json" "konbini.lib.openapi"
+               "konbini.lib.sqlite" "konbini.service.koseki")
   :pathname "src/http/"
   :serial t
   :components ((:file "package")
                (:file "cookie")
-               (:file "routes")))
+               (:file "cookie-reader")
+               (:file "authentication")
+               (:file "session-body")
+               (:file "sign-in-route")
+               (:file "routes")
+               ;; The fragment is compiled into fragment.lisp.
+               (:static-file "openapi.yaml" :pathname "../../openapi.yaml")
+               (:file "fragment" :depends-on ("openapi.yaml"))))
 
 (defsystem "konbini.service.koseki/tests"
   :description "The tests of konbini.service.koseki."
@@ -40,9 +58,9 @@ database."
   :depends-on ("konbini.service.koseki" "konbini.service.koseki/http" "alexandria"
                "ironclad/digest/md5" "ironclad/digest/sha1" "ironclad/digest/sha256"
                "konbini.lib.config" "konbini.lib.http" "konbini.lib.idempotency"
-               "konbini.lib.lifecycle"
+               "konbini.lib.identity" "konbini.lib.json" "konbini.lib.lifecycle"
                "konbini.lib.logging" "konbini.lib.sqlite" "konbini.lib.test-support"
-               "konbini.lib.uuidv7" "parachute" "serapeum")
+               "konbini.lib.uuidv7" "parachute" "serapeum" "sqlite")
   :pathname "tests/"
   :serial t
   :components ((:file "package")
@@ -74,7 +92,23 @@ database."
                (:file "cookie-tests")
                (:file "configuration-tests")
                (:file "start-tests")
-               (:file "redaction-tests"))
+               (:file "store-support")
+               (:file "redaction-tests")
+               (:file "name-tests")
+               (:file "audit-event-tests")
+               (:file "account-store-tests")
+               (:file "create-admin-tests")
+               (:file "administrator-start-tests")
+               (:file "session-rule-tests")
+               (:file "session-store-tests")
+               (:file "cookie-reader-tests")
+               (:file "authentication-tests")
+               (:file "attempt-tests")
+               (:file "sign-in-tests")
+               (:file "session-body-tests")
+               (:file "sign-in-route-tests")
+               (:file "query-plan-tests")
+               (:file "store-history-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.SERVICE.KOSEKI.TESTS")))
