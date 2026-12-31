@@ -76,35 +76,76 @@ BEGIN, COMMIT, ROLLBACK, SAVEPOINT and RELEASE, the history table's statements
 and the internals of verification and backup. The authorizer of every
 connection reads it. It is bound with LET, around the preparation and every
 step of a statement (SQLite prepares a statement again during a step after a
-schema change), and never set. The one global of this file.")
+schema change), and never set. It and *MIGRATION-ALTER* are the globals of this
+file.")
 
 (defconstant +sqlite-ok+ 0 "SQLITE_OK, the authorizer's answer to allow.")
 (defconstant +sqlite-deny+ 1 "SQLITE_DENY, the authorizer's answer to refuse.")
 
+(defconstant +sqlite-pragma+ 19 "SQLITE_PRAGMA, the action of running a pragma.")
 (defconstant +sqlite-read+ 20 "SQLITE_READ, the action of reading a column.")
+(defconstant +sqlite-update+ 23 "SQLITE_UPDATE, the action of writing a column.")
+(defconstant +sqlite-alter-table+ 26 "SQLITE_ALTER_TABLE, the action of altering a table.")
 
-(defun %temp-schema? (database)
-  "True when DATABASE, the authorizer's database-name argument, is the C
-string \"temp\". It reads five octets at most and allocates nothing."
-  (and (not (cffi:null-pointer-p database))
-       (= 116 (cffi:mem-aref database :uchar 0))
-       (= 101 (cffi:mem-aref database :uchar 1))
-       (= 109 (cffi:mem-aref database :uchar 2))
-       (= 112 (cffi:mem-aref database :uchar 3))
-       (= 0 (cffi:mem-aref database :uchar 4))))
+(defvar *migration-alter* nil
+  "The %ALTER-KIND of the statement that a :MIGRATION connection runs now, and
+NIL while any other statement or connection does. The authorizer then allows what
+SQLite does by itself to alter the table, see %ALTER-TABLE-NEEDS?. %EXEC binds it
+with LET around the preparation and every step of each statement, and nothing sets
+it: SQLite prepares its quick_check inside a step.")
 
-(defun %authorizer-verdict (action temp-schema?)
-  "The authorizer's answer for the SQLite action code ACTION on a database
-that is the temporary schema when TEMP-SCHEMA?. Pure in its arguments and
-*LIBRARY-STATEMENT?*; it signals nothing and allocates nothing. When the
-statement is not the library's own, a caller's, it refuses what only the
-library may do: a temporary index, table, trigger or view (3 to 6), a pragma
-(19), a transaction statement (22), ATTACH (24), DETACH (25) and SAVEPOINT,
+(defun %c-string-is? (pointer string)
+  "True when POINTER, an argument of the authorizer, is the C string STRING, in
+the same letter case. NULL is no string. It allocates nothing and reads no octet
+after the first that differs."
+  (and (not (cffi:null-pointer-p pointer))
+       (let ((length (length string)))
+         (nlet next ((index 0))
+           (cond ((= index length) (zerop (cffi:mem-aref pointer :uchar index)))
+                 ((= (char-code (char string index)) (cffi:mem-aref pointer :uchar index))
+                  (next (1+ index)))
+                 (t nil))))))
+
+(defun %alter-table-needs? (kind action detail-1 detail-2 database)
+  "True when the arguments are what SQLite asks for a statement of its own while
+it runs an ALTER TABLE of KIND on a table of the main database (FL-APP-20):
+- :ADD-COLUMN: the pragma quick_check with a table of main, after a column was
+  added to a STRICT table, or one with a CHECK or a generated NOT NULL;
+- :OTHER: an update of the columns sql and tbl_name of the temporary schema, whose
+  views and triggers may name the table, for RENAME and DROP COLUMN.
+A caller's SELECT from pragma_quick_check asks the same as SQLite's, and SQLite
+runs the CHECK of an ADD CONSTRAINT over the rows, a SELECT in it included. So
+ADD CONSTRAINT is of the kind :OTHER and gets no pragma. In ADD COLUMN SQLite
+refuses a SELECT before anything runs."
+  (ecase kind
+    ((nil) nil)
+    (:add-column (and (= action +sqlite-pragma+)
+                      (%c-string-is? detail-1 "quick_check")
+                      (not (cffi:null-pointer-p detail-2))
+                      (%c-string-is? database "main")))
+    (:other (and (= action +sqlite-update+)
+                 (%c-string-is? database "temp")
+                 (%c-string-is? detail-1 "sqlite_temp_master")
+                 (or (%c-string-is? detail-2 "sql")
+                     (%c-string-is? detail-2 "tbl_name"))))))
+
+(defun %authorizer-verdict (action detail-1 detail-2 database)
+  "The authorizer's answer for the SQLite action code ACTION with its details
+and the name of its database, C strings or NULL. Pure in its arguments,
+*LIBRARY-STATEMENT?* and *MIGRATION-ALTER*; it signals nothing and allocates
+nothing. When the statement is not the library's own, a caller's, it refuses what
+only the library may do: a temporary index, table, trigger or view (3 to 6), a
+pragma (19), a transaction statement (22), ATTACH (24), DETACH (25) and SAVEPOINT,
 which also stands for RELEASE and ROLLBACK TO (32). It also refuses every
 action on the temporary schema but a read: SQLite reports CREATE TABLE temp.x
-as an ordinary CREATE TABLE whose database is temp."
+as an ordinary CREATE TABLE whose database is temp. An ALTER TABLE names its
+database in the first detail, so that of a temporary table is refused by it. The
+one exception is %ALTER-TABLE-NEEDS?, in an ALTER TABLE of a migration."
   (cond (*library-statement?* +sqlite-ok+)
-        ((and temp-schema? (/= action +sqlite-read+)) +sqlite-deny+)
+        ((%alter-table-needs? *migration-alter* action detail-1 detail-2 database)
+         +sqlite-ok+)
+        ((and (/= action +sqlite-read+) (%c-string-is? database "temp")) +sqlite-deny+)
+        ((and (= action +sqlite-alter-table+) (%c-string-is? detail-1 "temp")) +sqlite-deny+)
         (t (case action
              ((3 4 5 6 19 22 24 25 32) +sqlite-deny+)
              (t +sqlite-ok+)))))
@@ -112,8 +153,8 @@ as an ordinary CREATE TABLE whose database is temp."
 (cffi:defcallback %authorizer :int
     ((user-data :pointer) (action :int) (detail-1 :pointer) (detail-2 :pointer)
      (database :pointer) (trigger :pointer))
-  (declare (ignore user-data detail-1 detail-2 trigger))
-  (%authorizer-verdict action (%temp-schema? database)))
+  (declare (ignore user-data trigger))
+  (%authorizer-verdict action detail-1 detail-2 database))
 
 (cffi:defcfun ("sqlite3_set_authorizer" %sqlite3-set-authorizer) :int
   (db :pointer) (callback :pointer) (user-data :pointer))
@@ -149,15 +190,14 @@ the path itself, and never the handle."
 (defun %signal-for-code (code path context)
   "Signal the condition of ours for the SQLite result CODE. CONTEXT is :OPEN
 while a connection is being opened and :STATEMENT afterwards. :AUTH, the
-authorizer's refusal of a statement, is CONNECTION-MISUSE
-:TRANSACTION-STATEMENT."
+authorizer's refusal of a statement, is CONNECTION-MISUSE :STATEMENT-REFUSED."
   (let ((code (if (keywordp code) code :error)))
     (ecase context
       (:statement
        (case code
          (:busy (error 'database-busy :path path))
          (:constraint (error 'database-constraint-violation :path path))
-         (:auth (error 'connection-misuse :path path :reason :transaction-statement))
+         (:auth (error 'connection-misuse :path path :reason :statement-refused))
          (t (error 'database-statement-failed :path path :code code))))
       (:open
        (case code
@@ -587,8 +627,9 @@ cannot be bound."
 (defun %blank-character? (character)
   "True when SQLite skips CHARACTER in front of a statement, or the filter
 does: whitespace, the semicolon and U+FEFF, the byte order mark, which
-SQLite's tokenizer takes for a space."
-  (member character (list #\Space #\Tab #\Newline #\Return #\Page #\;
+SQLite's tokenizer takes for a space. The vertical tab (U+000B) is a space to it
+after another one only, and an error elsewhere."
+  (member character (list #\Space #\Tab #\Newline (code-char #x0B) #\Page #\Return #\;
                           (code-char #xFEFF))))
 
 (defun %skip-blanks (sql start)
@@ -609,6 +650,68 @@ whitespace, a semicolon, U+FEFF or a leading comment."
                (if end (next (+ end 2)) length)))
             (t index)))))
 
+(defun %keyword-at (sql start)
+  "The first word of SQL at or after START, in upper case, after what %SKIP-BLANKS
+skips, and as second value the index after it; an empty string when no word
+stands there."
+  (let* ((start (%skip-blanks sql start))
+         (end (or (position-if-not (lambda (character)
+                                     (or (alphanumericp character) (char= #\_ character)))
+                                   sql :start start)
+                  (length sql))))
+    (values (string-upcase (subseq sql start end)) end)))
+
+(defun %name-end (sql start)
+  "The index after the name of SQL at or after START, a bare word or one in double
+quotes; NIL for anything else."
+  (let ((start (%skip-blanks sql start)))
+    (if (and (< start (length sql)) (char= #\" (char sql start)))
+        (nlet next ((index (1+ start)))
+          (let ((quote (position #\" sql :start index)))
+            (cond ((null quote) nil)
+                  ;; a doubled quote is one inside the name
+                  ((and (< (1+ quote) (length sql)) (char= #\" (char sql (1+ quote))))
+                   (next (+ 2 quote)))
+                  (t (1+ quote)))))
+        (multiple-value-bind (word end) (%keyword-at sql start)
+          (and (plusp (length word)) end)))))
+
+(defun %table-name-end (sql start)
+  "The index after the name, or the schema, a dot and the name, of SQL at or after
+START; NIL when it cannot be read."
+  (let* ((end (%name-end sql start))
+         (dot (and end (%skip-blanks sql end))))
+    (if (and dot (< dot (length sql)) (char= #\. (char sql dot)))
+        (%name-end sql (1+ dot))
+        end)))
+
+(defun %alter-kind (sql)
+  "What the first real statement of SQL is: :ADD-COLUMN for an ALTER TABLE that
+adds a column, :OTHER for any other ALTER TABLE, the one statement of SQLite that
+begins with ALTER, and NIL for anything else. After ADD must stand COLUMN or a
+name that can be read, and neither CONSTRAINT nor CHECK, which begin no column.
+
+What cannot be read is :OTHER or NIL, and only lacks an allowance of
+%ALTER-TABLE-NEEDS?: SQLite's check of the new column is then refused, so ADD
+COLUMN fails on a STRICT table, and with a CHECK or a generated NOT NULL on any.
+Names are read bare, of letters, digits and underscores, or in double quotes. Not
+read are a table (or schema, or a column after ADD without COLUMN) written [a],
+`a` or 'a', and a bare name with a $ or with a character beyond ASCII that is no
+letter or digit; and a text with U+FEFF anywhere, which is a blank here and may be
+a part of a name to SQLite."
+  (multiple-value-bind (alter end) (%keyword-at sql 0)
+    (and (string= "ALTER" alter)
+         (multiple-value-bind (table end) (%keyword-at sql end)
+           (let ((end (and (string= "TABLE" table) (%table-name-end sql end))))
+             (multiple-value-bind (add end) (if end (%keyword-at sql end) (values "" 0))
+               (if (and (string= "ADD" add)
+                        (not (member (%keyword-at sql end) '("CONSTRAINT" "CHECK")
+                                     :test #'string=))
+                        (%name-end sql end)
+                        (not (find (code-char #xFEFF) sql)))
+                   :add-column
+                   :other)))))))
+
 (defun %transaction-statement? (sql)
   "True when the first real statement of SQL begins with a keyword the library
 keeps for itself, after whitespace, comments, semicolons and U+FEFF, in any
@@ -624,16 +727,11 @@ prepared for itself, as its own, would come from the cache with the library's
 authority. So every text the library runs with *LIBRARY-STATEMENT?* true must
 be refused here, or must need no action the authorizer denies (the history
 table's SELECT, CREATE TABLE and INSERT do not): a test pins it."
-  (let* ((start (%skip-blanks sql 0))
-         (end (or (position-if-not (lambda (character)
-                                     (or (alphanumericp character) (char= #\_ character)))
-                                   sql :start start)
-                  (length sql))))
-    (and (member (string-upcase (subseq sql start end))
-                 '("BEGIN" "COMMIT" "END" "ROLLBACK" "SAVEPOINT" "RELEASE"
-                   "ATTACH" "DETACH" "PRAGMA" "VACUUM" "EXPLAIN")
-                 :test #'string=)
-         t)))
+  (and (member (%keyword-at sql 0)
+               '("BEGIN" "COMMIT" "END" "ROLLBACK" "SAVEPOINT" "RELEASE"
+                 "ATTACH" "DETACH" "PRAGMA" "VACUUM" "EXPLAIN")
+               :test #'string=)
+       t))
 
 (defun %trim-sql (sql)
   "SQL without trailing whitespace."
@@ -702,14 +800,17 @@ has not as many parameters as PARAMETERS holds values is CONNECTION-MISUSE
 library's own: *LIBRARY-STATEMENT?* is bound true around its preparation and
 every step, and the authorizer allows what only the library may do; when not,
 the binding in force is left as it is (a caller's statement runs with it
-false). SQLite's refusal of a statement is CONNECTION-MISUSE
-:TRANSACTION-STATEMENT. The caller holds the guard."
+false). On a :MIGRATION connection *MIGRATION-ALTER* is bound to the %ALTER-KIND of the
+statement, on every other to NIL. The authorizer's refusal of a statement
+is CONNECTION-MISUSE :STATEMENT-REFUSED. The caller holds the guard."
   (let ((handle (connection-handle connection))
         (path (connection-path connection)))
     (unless handle
       (%misuse connection :closed))
     (with-sqlite-floats
-      (let ((*library-statement?* (or library? *library-statement?*)))
+      (let ((*library-statement?* (or library? *library-statement?*))
+            (*migration-alter* (and (eq (connection-role connection) :migration)
+                                    (%alter-kind sql))))
         (with-translated-errors (path context)
           (let ((sql (%trim-sql sql)))
             (when (%more-than-one-statement? (%db-pointer connection) sql)
@@ -795,11 +896,15 @@ Conditions, all DATABASE-ERRORs with the connection's path:
   other call is not disturbed); :TRANSACTION-STATEMENT when the first real
   statement of SQL begins, after whitespace, comments, semicolons and U+FEFF
   and in any letter case, with BEGIN, COMMIT, END, ROLLBACK, SAVEPOINT,
-  RELEASE, ATTACH, DETACH, PRAGMA, VACUUM or EXPLAIN, or when SQLite's
-  authorizer, installed on every connection of the library, refuses what the
-  statement does: a pragma (a table-valued pragma_x() function too), a
+  RELEASE, ATTACH, DETACH, PRAGMA, VACUUM or EXPLAIN; :STATEMENT-REFUSED when
+  SQLite's authorizer, installed on every connection of the library, refuses what
+  the statement does: a pragma (a table-valued pragma_x() function too), a
   transaction statement, ATTACH, DETACH, SAVEPOINT, or the creation of a
-  temporary table, index, trigger or view, however the text is spelled.
+  temporary table, index, trigger or view, however the text is spelled, and, on
+  every role but :MIGRATION, an ALTER TABLE that renames, that drops a column,
+  or that adds a column SQLite must check (to a STRICT table, or with a CHECK);
+  on :MIGRATION too when the table is not named by a bare word or in double quotes
+  (%ALTER-KIND).
   Transactions go through the transaction forms only, and the settings and
   the temporary schema are the library's; :WRITE-INSIDE-READ for a
   statement that writes inside a read transaction, refused before it is

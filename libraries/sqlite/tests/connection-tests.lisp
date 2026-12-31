@@ -1067,7 +1067,7 @@ cache included."
                              "CREATE TEMP TABLE x (n)"
                              "CREATE TEMPORARY VIEW v AS SELECT 1"
                              "CREATE TEMP TRIGGER g AFTER INSERT ON main.items BEGIN DELETE FROM main.items; END"))
-            (is equal '(:transaction-statement :transaction-statement :transaction-statement)
+            (is equal '(:statement-refused :statement-refused :statement-refused)
                 (refusals-of connection sql) "~S" sql))
           (is equal settings (connection-settings connection))
           (is = 0 (connection-busy-statement-count connection))
@@ -1090,7 +1090,7 @@ cache included."
                         (24 "ATTACH ':memory:' AS other")
                         (25 "DETACH other")
                         (32 "SAVEPOINT a")))
-          (is eq :transaction-statement (unfiltered-reason-of connection (second case))
+          (is eq :statement-refused (unfiltered-reason-of connection (second case))
               "action ~D: ~A" (first case) (second case))
           (false (connection-in-transaction? connection)))))))
 
@@ -1103,8 +1103,8 @@ cache included."
         (dolist (sql '("CREATE TABLE temp.zz (n)"
                        "CREATE VIEW temp.vv AS SELECT 1"
                        "CREATE TRIGGER temp.gg AFTER INSERT ON items BEGIN DELETE FROM items; END"))
-          (is eq :transaction-statement (unfiltered-reason-of connection sql) "~A" sql)
-          (is eq :transaction-statement
+          (is eq :statement-refused (unfiltered-reason-of connection sql) "~A" sql)
+          (is eq :statement-refused
               (handler-case (progn (execute! connection sql) :ran)
                 (connection-misuse (condition) (connection-misuse-reason condition)))
               "through execute!: ~A" sql))
@@ -1125,10 +1125,12 @@ cache included."
                                     "EXPLAIN PRAGMA writable_schema=ON"
                                     "EXPLAIN PRAGMA query_only=ON"
                                     "EXPLAIN PRAGMA ignore_check_constraints=ON"
-                                    "EXPLAIN QUERY PLAN PRAGMA synchronous=OFF"
-                                    "SELECT * FROM pragma_foreign_keys"
-                                    "CREATE TEMP TRIGGER g AFTER INSERT ON main.items BEGIN DELETE FROM main.items; END"))
+                                    "EXPLAIN QUERY PLAN PRAGMA synchronous=OFF"))
                    (is eq :transaction-statement (reason-of (lambda () (execute! connection sql)))
+                       "~S" sql))
+                 (dolist (sql '("SELECT * FROM pragma_foreign_keys"
+                                "CREATE TEMP TRIGGER g AFTER INSERT ON main.items BEGIN DELETE FROM main.items; END"))
+                   (is eq :statement-refused (reason-of (lambda () (execute! connection sql)))
                        "~S" sql)))
                (with-pooled-connection (connection pool)
                  (is equal settings (connection-settings connection))
@@ -1145,7 +1147,7 @@ cache included."
         (dotimes (index 20)
           (execute! connection "INSERT INTO items (label, qty) VALUES (?, ?)"
                     (format nil "l~D" index) index))
-        (is eq :transaction-statement
+        (is eq :statement-refused
             (reason-of (lambda ()
                          (with-read-transaction (connection)
                            (query-rows connection "SELECT * FROM pragma_optimize(65538)")))))
@@ -1273,7 +1275,7 @@ role, runs transactions, migrates, verifies, backs up, probes and pools."
                   (t
                    ;; Not caught by the filter: it must need no denied action, so that
                    ;; a caller's identical text is no bypass whatever the cache holds.
-                   (false (eq :transaction-statement (unfiltered-reason-of connection text))
+                   (false (eq :statement-refused (unfiltered-reason-of connection text))
                           "~A" text)
                    (true (zerop (connection-busy-statement-count connection)))))))))))
 
