@@ -146,8 +146,15 @@ settled, with OUTCOME, or with none by its body."
   (dotimes (turn count)
     (sb-ext:spin-loop-hint)))
 
-(defun attempt-terminate-once (state)
+(defun attempt-spin-until-terminated ()
+  (serapeum:nlet spin ()
+    (sb-ext:spin-loop-hint)
+    (spin)))
+
+(defun attempt-terminate-once (state stay?)
   "Run an attempt on a thread and terminate it at a random moment at or after its body's start.
+With STAY? the body does not leave by itself, so the thread is terminated inside it whatever the
+speed of the machine; without, the end can come in the body, in the cleanup or after it.
 Two values: whether its body was entered and not left, and whether a unit is still held though the
 body was entered."
   (let* ((budget (make-attempt-budget :clock (constantly 0) :pair-limit 5 :client-limit 5
@@ -164,7 +171,9 @@ body was entered."
                                          (declare (ignore settle))
                                          (setf (car entered) t)
                                          (sb-thread:barrier (:write))
-                                         (attempt-spin work)
+                                         (if stay?
+                                             (attempt-spin-until-terminated)
+                                             (attempt-spin work))
                                          (setf (car left) t)))))))
     (serapeum:nlet await ()
       (sb-thread:barrier (:read))
@@ -186,9 +195,11 @@ body was entered."
         (inside 0)
         (held 0))
     (dotimes (trial +attempt-terminations+)
-      (multiple-value-bind (inside? held?) (attempt-terminate-once state)
+      (multiple-value-bind (inside? held?) (attempt-terminate-once state (evenp trial))
         (when inside? (incf inside))
         (when held? (incf held))))
     (is = 0 held)
-    ;; else the loop proves nothing
-    (true (>= inside 100) "only ~D threads were terminated inside the body" inside)))
+    ;; else the loop proves nothing: every second thread stays in its body until it is terminated,
+    ;; so this count does not depend on the machine's speed
+    (true (>= inside (floor +attempt-terminations+ 2))
+          "only ~D threads were terminated inside the body" inside)))
