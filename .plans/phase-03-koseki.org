@@ -1670,8 +1670,11 @@ hangs (MD-LIF-90) being a separate case.
   file that does not compile stops there, before the lint's own findings.
 - Not guarded: a second =start-service!= on a started service. The
   application's state table holds it.
-- =migrate= still accepts an orphan log; the refusal the owner decided
-  (MD-LIF-110) is a small package of its own, owed before WP27.
+- =migrate= refuses an orphan log since 2026-12-31 (MD-LIF-119): the
+  database file absent and a =-wal= beside it. Left as they were: an empty
+  database file beside a log, which the command refuses and a direct
+  library call does not; =restore --confirm= over an orphan log, which
+  replaces it. The command's line names the service and no path.
 
 * Review record
 
@@ -1697,3 +1700,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, a read-only review in two passes, the foreman | WP17 as built | The first pass built adapters in the shape of each service's leased work and ran the suite on them: Shimbun's fetch and its retention could not conform though right, and a Koseki that refuses a second lease could not either. Six blocking findings, all in the suite: a worker of one lease reported; "due at once" held equal to now; a claim whose loser overwrites the winner passing; an adapter that answers from memory passing; two surviving planted defects. Corrected with checked statements, a read of a second empty database, and forced races of recovery and of holder steps. The second pass found every shape clean with its true statements and nothing blocking; its three small gaps and the recovery beside a renewing checkpoint were then added. | The foreman's choices are in MD-LIF-116, and ADR 0018 gained one paragraph; the owner was away and reviews them. For the owner: whether ADR 0007 should word recovery's condition as token and expiry |
 | 2026-12-30 | One builder, one read-only review, the foreman | WP18 as built | The review held the receipt table against every record that names a receipt and found it sound, and no blocking point. It found the records open on who begins the purge's transaction. Six planted defects survived, four of them real gaps in the tests: a receipt overwritten inside the purge, a stored subject read as a pattern, a listing that folds case, a silent limit. A value in the connection's place was printed by both table-owning libraries, and the boundary check held neither. All corrected. | MD-LIF-117; ADR 0018 gained one paragraph and the plan's stage B line was corrected. The owner was away and reviews the choice of who begins the transaction |
 | 2026-12-30 | One builder, one read-only review, the foreman, the owner on one point | WP19 as built | The review traced every column of the three tables to a record and found them sound, with nothing blocking. It showed that an unnamed CHECK cannot be dropped later, that preflight leaves two empty files beside a database, and that six planted defects in the configuration wiring survived. All corrected; the CHECKs are named. | MD-LIF-118. The owner decided that an account always has a display name and what =create-admin= writes; ADR 0014 gained three lines. Open for the owner: the audit event's columns (WP22) |
+| 2026-12-31 | One builder, one read-only review, the foreman | =migrate= refuses an orphan log (MD-LIF-110, point 1) | The review ran 98 combinations of files through the built command, the library and a raw open: every orphan log was refused with each file's octets and times unchanged, and no other command answered differently. Nothing blocking; two planted defects on the refusal's edges survived and now have tests. | MD-LIF-119. For the owner: the command's line names the service and not the path |

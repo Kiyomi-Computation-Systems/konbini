@@ -323,6 +323,13 @@ the busy timeout, because a writer that does not take the database lock (a
 tool outside Konbini) holds the database, signals =migration-locked= and
 performs no retry loop or partial repair.
 
+Added on 2026-12-31 (the owner's decision, MD-LIF-110; built under
+MD-LIF-119). =migrate= refuses a path whose database file is absent while
+a write-ahead log stands beside it: it answers =database_unavailable= with
+the detail =orphan_log=, creates nothing but the lock file and leaves the
+log as it was. The log may hold commits of a database that was moved or
+removed, and a new database made over it would destroy them.
+
 =serve= never auto-migrates. Before binding the listener or constructing a
 request pool, it verifies every enabled service database has a valid history and
 no pending migration. A fresh service path is made usable only by the explicit

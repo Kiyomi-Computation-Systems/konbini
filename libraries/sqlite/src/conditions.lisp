@@ -20,9 +20,13 @@
   ((reason :initarg :reason :reader database-unavailable-reason
            :documentation "One of :ABSENT (no file where one is required, or
 no directory to hold it), :READ-ONLY (the file or its directory cannot be
-written; this holds for every role), :NOT-A-DATABASE (SQLite refuses the
-file, or it is corrupt at open), :CANNOT-OPEN (any other failure to
-open)."))
+written; this holds for every role), :ORPHAN-LOG (the file is to be created
+and a -wal already stands beside its place; to put the main file back beside it
+keeps the log, and SQLite reads its commits again; to move the log away keeps
+it as a file, and a new database begins without its commits; the command
+`restore --confirm` puts a backup in the database's place and destroys the
+log), :NOT-A-DATABASE (SQLite refuses the file, or it is corrupt at open),
+:CANNOT-OPEN (any other failure to open)."))
   (:report (lambda (condition stream)
              (format stream "The database ~A is unavailable (~(~A~))."
                      (database-error-path condition)

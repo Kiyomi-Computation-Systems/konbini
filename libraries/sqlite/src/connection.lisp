@@ -208,7 +208,10 @@ holding a NUL character are a TYPE-ERROR, before anything is opened), for ROLE, 
 Before anything else, CHECK-SQLITE-RUNTIME!.
 
 The file:
-- role :MIGRATION creates the file when it is absent;
+- role :MIGRATION creates the file when it is absent, unless a -wal stands
+  beside its place, whatever it holds: that log has lost its database, SQLite
+  would delete it, and the open is :ORPHAN-LOG (MD-LIF-110). A -shm alone is
+  no reason to refuse;
 - every other role signals DATABASE-UNAVAILABLE :ABSENT when it is absent,
   and creates nothing: no file, no -wal, no -shm; so does every role when
   the directory does not exist;
@@ -277,7 +280,7 @@ native path cannot hold: the C string would end there."
 (defun %check-file! (path role)
   "The file rules of OPEN-CONNECTION!, checked with access(2) before SQLite
 touches PATH, so that they do not depend on what -wal or -shm file a crashed
-process left."
+process left. The one -wal that is judged is an orphan, beside no main file."
   (let ((directory (%directory-of path))
         (exists? (zerop (%access path 0))))
     (cond ((not (zerop (%access directory 0)))
@@ -287,10 +290,19 @@ process left."
           ((or (not (zerop (%access directory 2)))
                (and exists? (not (zerop (%access path 2)))))
            (error 'database-unavailable :path path :reason :read-only))
+          ;; Only :MIGRATION comes here without a main file. SQLite would create
+          ;; one and delete the log
+          ((and (not exists?) (%exists-at? (concatenate 'string path "-wal")))
+           (error 'database-unavailable :path path :reason :orphan-log))
           ;; What SQLite answers for it, without the read that would delete
           ;; the log beside it (FL-APP-19)
           ((and exists? (not (eq role :migration)) (%empty-file? path))
            (error 'database-setting-rejected :path path :setting :journal-mode)))))
+
+(defun %exists-at? (path)
+  "True when anything is at PATH, a dangling symbolic link and a directory
+included: lstat(2) does not follow a link."
+  (and (sb-unix:unix-lstat path) t))
 
 (defconstant +s-ifmt+ #o170000 "The file type bits of st_mode on Linux.")
 (defconstant +s-ifreg+ #o100000 "A regular file.")
