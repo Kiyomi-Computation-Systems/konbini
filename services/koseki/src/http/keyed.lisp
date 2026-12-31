@@ -15,9 +15,18 @@
                                                                :external-format :utf-8)
                                       '(simple-array (unsigned-byte 8) (*)))))
 
+(defun %answer? (value)
+  "True when VALUE is a proper list of three elements."
+  (and (consp value)
+       (consp (rest value))
+       (consp (cddr value))
+       (null (cdddr value))))
+
 (defun stored-answer (answer)
   "The STORED-RESPONSE of ANSWER, a handler's (STATUS HEADERS BODY) with a JSON body and no secret:
-a retry is answered with the same."
+a retry is answered with the same. An ANSWER of another shape is a TYPE-ERROR that does not hold
+it."
+  (%require-unprinted answer '(satisfies %answer?))
   (destructuring-bind (status headers body) answer
     (%stored-json status headers body)))
 

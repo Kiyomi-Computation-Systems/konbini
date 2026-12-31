@@ -108,7 +108,7 @@ slot of the instance.")
            ;; keyed-records.lisp: the transaction of an operation that takes an idempotency key
            #:look-up-keyed-request #:call-with-keyed-transaction
            ;; setup-tokens.lisp, redemption.lisp
-           #:setup-token #:make-setup-token #:setup-token-id #:setup-token-subject
+           #:setup-token #:make-setup-token #:setup-token-id
            #:setup-token-issued-at #:setup-token-expires-at #:setup-token-generation
            #:redemption-token #:redemption-revision #:redemption-account
            #:revoke-setup-tokens! #:issue-setup-token! #:find-redemption-candidate #:redeem!

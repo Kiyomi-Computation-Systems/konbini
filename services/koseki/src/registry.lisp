@@ -38,7 +38,8 @@ MAKE-VERIFIER makes and GENERATION the label of its key. No column holds an expi
 PST-01 to PST-05). VERIFIER and GENERATION are as a session's, of the token key. EXPIRES_AT_MS is
 stored, unlike a session's: a changed setting does not move the end of a token that somebody was
 handed. A row is active while CONSUMED_AT_MS and REVOKED_AT_MS are both NULL, and never has both;
-each is a time and not a mark, since the retention floor counts from it.
+each is a time and not a mark, since the retention floor counts from it. An account has one active
+row at most, an expired one included (PASSWORD_SETUP_TOKENS_ONE_ACTIVE): the issue revokes first.
 
 0006-api-tokens creates two tables (ADR 0014, \"API token lifetime and limits\"; TOK-01 to TOK-10):
 - api_tokens: LABEL is NULL for a token without one, and two tokens may have the same (the owner's
@@ -48,8 +49,9 @@ each is a time and not a mark, since the retention floor counts from it.
 - api_token_permissions: the fixed grant, which no change of the account's own permissions touches.
 
 0007-idempotency-record-subjects creates the table of the same name (decision 26 of the Phase 3
-plan; the owner's answer 21): one row for each keyed record whose stored response speaks of another
-account than its caller's, which today is the creation of an account. ABOUT_SUBJECT is that account.
+plan; the owner's answer 21): one row for each keyed record that names an account other than its
+caller's, in its stored response or in its path, which today are the creation of an account and the
+issue of a setup token (there the account may be the caller's own). ABOUT_SUBJECT is that account.
 The primary key is the five parts of the record's name, which DELETE-RECORD! takes, and SUBJECT is
 the caller, as in the library's table. No key refers to that table: its rows are the library's own
 to replace and to remove. STORED_AT_MS is the record's, so that the two are removed at one age.
@@ -131,8 +133,9 @@ foreign key refuses the other order."
   CONSTRAINT password_setup_tokens_expiry_after_issue CHECK (expires_at_ms > issued_at_ms),
   CONSTRAINT password_setup_tokens_one_end CHECK (consumed_at_ms IS NULL OR revoked_at_ms IS NULL)
 ) STRICT"
-            "CREATE INDEX password_setup_tokens_by_subject ON password_setup_tokens (subject, id)")
-          "0a63ff0e7f9b75e86c2379911dd22599b70b2965fef50c34842589d9e4ac555b")
+            "CREATE INDEX password_setup_tokens_by_subject ON password_setup_tokens (subject, id)"
+            "CREATE UNIQUE INDEX password_setup_tokens_one_active ON password_setup_tokens (subject) WHERE consumed_at_ms IS NULL AND revoked_at_ms IS NULL")
+          "618b47d1e4b74efd79b68bf2187a4e5f06f3d96c8a73c4c14651849042cca8b1")
          (make-migration
           "0006-api-tokens"
           '("CREATE TABLE api_tokens (

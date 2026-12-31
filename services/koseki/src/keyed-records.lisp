@@ -36,9 +36,9 @@ to three values, (values ANSWER STORED ABOUT):
 - ANSWER: anything but the two keywords above.
 - STORED: the STORED-RESPONSE of a success, which is stored when there is a key; NIL for a refusal,
   so that no request that is refused leaves a record. A refusal has written nothing.
-- ABOUT: the subject of an account that the stored response speaks of and that is not the caller's,
-  or NIL. It is kept beside the record, for the finalization of that account's deletion (WP36). The
-  account must be there.
+- ABOUT: the subject of an account that the record names, in its path or its stored response, and
+  that is not the caller's as a rule, or NIL. It is kept beside the record, for the finalization of
+  that account's deletion (WP36). The account must be there.
 
 The effects, the record and the row about it commit together or not at all: a condition, whether
 FUNCTION's, the store's or the commit's, passes through with nothing written. An argument of another

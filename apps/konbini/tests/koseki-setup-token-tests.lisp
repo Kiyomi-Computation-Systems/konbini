@@ -382,6 +382,23 @@ until all have arrived there."
          (is equalp before (kso-stored path))))
      (is eql 201 (ksu-issue port (ks-keyed "one" admin))))))
 
+(define-test the-record-of-a-setup-token-is-about-the-account-that-its-path-names
+  ;; The record names the account in its path, so the finalization of that account's deletion has
+  ;; to find it (decision 26). WATCHED: no row written
+  (ksu-call
+   (lambda (application port path admin)
+     (declare (ignore application))
+     (let ((before (kso-stored path)))
+       (kss-execute! path "CREATE TRIGGER no_row BEFORE INSERT ON idempotency_record_subjects BEGIN SELECT RAISE(ABORT, 'no'); END")
+       (is eql 500 (ksu-issue port (ks-keyed "one" admin)))
+       (is = 0 (ksi-count path "password_setup_tokens"))
+       (is = 0 (ksi-count path "idempotency_records"))
+       (is equalp before (kso-stored path))
+       (kss-execute! path "DROP TRIGGER no_row"))
+     (is eql 201 (ksu-issue port (ks-keyed "one" admin)))
+     (is equal (list (list +ksi-ren+ +ks-subject+ "accounts.createPasswordSetup" "one"))
+         (ks-rows path "SELECT about_subject, subject, operation, idempotency_key FROM idempotency_record_subjects")))))
+
 (define-test of-two-first-uses-of-one-key-one-issues-a-token
   ;; the model: "one commits, the other replays its stored response". Both have passed the gate
   ;; before either writes. WATCHED: what the second look found not answered

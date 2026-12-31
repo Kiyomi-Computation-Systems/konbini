@@ -96,7 +96,8 @@ OPTIONS to its arguments."
 
 (defun state-credentials! (connection keys subject first)
   "For SUBJECT, with identifiers from the number FIRST on: a session, an API token and a setup token
-that are good; those three expired; the three revoked at 5; and a setup token consumed at 5."
+that are good; a session and an API token expired (an account holds one setup token at most that has
+not ended, 0005); the three revoked at 5; and a setup token consumed at 5."
   (let ((number first)
         (old (- +store-now+ 90000000000)))
     (flet ((next (kind)
@@ -110,7 +111,6 @@ that are good; those three expired; the three revoked at 5; and a setup token co
                                                           :expires-at (1+ old))
       (store-api-token! connection keys (next :api-token) :subject subject :revoked-at 5)
       (store-setup-token! connection keys (next :setup-token) :subject subject)
-      (store-setup-token! connection keys (next :setup-token) :subject subject :issued-at old)
       (store-setup-token! connection keys (next :setup-token) :subject subject :revoked-at 5)
       (store-setup-token! connection keys (next :setup-token) :subject subject :consumed-at 5))))
 
@@ -141,12 +141,12 @@ times at which its setup tokens were consumed."
             (kept (list (second (account-store-rows connection))
                         (third (account-store-rows connection))))
             (now +store-now+))
-        (is equal '((nil nil 5) (nil nil 5) (nil nil 5 nil) (nil nil nil 5)) others)
+        (is equal '((nil nil 5) (nil nil 5) (nil 5 nil) (nil nil 5)) others)
         (multiple-value-bind (outcome account) (state-put! connection :disabled)
           (is eq :disabled outcome)
           (is equal (list +store-subject+ "hana" "hana" '(:admin) :disabled 2 1 now)
               (store-account-slots account)))
-        (is equal (list (list now now 5) (list now now 5) (list now now 5 nil) '(nil nil nil 5))
+        (is equal (list (list now now 5) (list now now 5) (list now 5 nil) '(nil nil 5))
             (state-ends connection +store-subject+))
         (is equal others (state-ends connection +store-other-subject+))
         (is equal kept (list (second (account-store-rows connection))

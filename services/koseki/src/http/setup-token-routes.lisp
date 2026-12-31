@@ -50,7 +50,8 @@ the gate passed, or NIL for a request with no key."
                   ;; the metadata alone: the body of the 201 is made after the commit
                   (values issued
                           (and (typep issued 'setup-token)
-                               (not-replayable-response (setup-token-metadata issued)))))))
+                               (not-replayable-response (setup-token-metadata issued)))
+                          subject))))
            (or (record-answer answer stored)
                (etypecase answer
                  (setup-token
@@ -70,7 +71,7 @@ CALL-WITH-KEYED-TRANSACTION at the same time:
 
 - a SETUP-TOKEN: 201 with ISSUED-SETUP-TOKEN-BODY of the credential's text and no Location, since
   the token cannot be read again. What is stored for the key is NOT-REPLAYABLE-RESPONSE of
-  SETUP-TOKEN-METADATA, about no other account (the path names it; it is not in the response);
+  SETUP-TOKEN-METADATA, about the account SUBJECT, which the record's path names;
 - :NOT-FOUND: not_found;
 - :STATE-CONFLICT: conflict;
 - what the second look found: RECORD-ANSWER.

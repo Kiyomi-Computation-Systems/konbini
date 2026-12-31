@@ -14,16 +14,18 @@
                  (apply #'store-setup-token! connection keys
                         (store-token-credential :setup-token (invariant-uuid number)) options)))
           (store! 1)
-          (store! 2 :issued-at 1 :expires-at 2)
           (store! 3 :consumed-at 5)
           (store! 4 :revoked-at 6)
-          (store! 5 :subject +store-other-subject+))
-        (flet ((revoke! (now)
-                 (with-write-transaction (connection)
-                   (revoke-setup-tokens! connection +store-subject+ now))))
-          (is = 2 (revoke! 9))
-          (is = 0 (revoke! 10)))
-        (is equal '((nil 9) (nil 9) (5 nil) (nil 6) (nil nil))
+          (store! 5 :subject +store-other-subject+)
+          (flet ((revoke! (now)
+                   (with-write-transaction (connection)
+                     (revoke-setup-tokens! connection +store-subject+ now))))
+            (is = 1 (revoke! 9))
+            ;; one that has expired unredeemed: an account holds one of these at most (0005)
+            (store! 2 :issued-at 1 :expires-at 2)
+            (is = 1 (revoke! 10))
+            (is = 0 (revoke! 11))))
+        (is equal '((nil 9) (nil 10) (5 nil) (nil 6) (nil nil))
             (query-rows connection "SELECT consumed_at_ms, revoked_at_ms FROM password_setup_tokens ORDER BY id"))
         (is equal '() (store-audit-rows connection))
         (fail (revoke-setup-tokens! connection +store-subject+ 9) 'type-error)
@@ -56,6 +58,51 @@
         (is equal (list (list "setup_token_issued" "succeeded" +store-subject+ new
                               +store-other-subject+ +store-request-id+ (+ +store-now+ 5)))
             (store-audit-rows connection))))))
+
+;;; As it prints
+
+(define-test a-setup-token-prints-its-identifier-only
+  ;; WATCHED: the default printer, which shows every slot
+  (let* ((token (make-setup-token :id (invariant-uuid 1) :subject "canary-subject"
+                                  :issued-at 1789309531482 :expires-at 1789309531483
+                                  :generation "canary-generation"))
+         (printed (list (prin1-to-string token)
+                        (with-output-to-string (stream) (describe token stream)))))
+    (dolist (text printed)
+      (true (search (invariant-uuid 1) text))
+      (false (search "canary" text))
+      (false (search "1789309531482" text)))))
+
+;;; One active token
+
+(define-test an-account-holds-one-setup-token-that-has-not-ended
+  ;; 0005, password_setup_tokens_one_active. WATCHED: the index left out
+  (with-database (path)
+    (with-connection (connection path)
+      (let ((keys (store-keys)))
+        (store-account! connection)
+        (flet ((store! (number &rest options)
+                 (apply #'store-setup-token! connection keys
+                        (store-token-credential :setup-token (invariant-uuid number)) options)))
+          (store! 1)
+          (fail (store! 2) 'database-constraint-violation)
+          ;; ended ones are not counted
+          (store! 3 :consumed-at 5)
+          (store! 4 :revoked-at 6)
+          (is = 3 (query-value connection "SELECT count(*) FROM password_setup_tokens")))))))
+
+(define-test a-setup-token-that-expired-unredeemed-makes-way-for-a-new-one
+  ;; PST-01 revokes it too, else 0005 refuses the new row. WATCHED: REVOKE-SETUP-TOKENS! that
+  ;; leaves the expired ones
+  (with-database (path)
+    (with-connection (connection path)
+      (let ((keys (store-keys))
+            (old (invariant-uuid 1)))
+        (store-account! connection)
+        (store-setup-token! connection keys (store-token-credential :setup-token old)
+                            :issued-at 1 :expires-at 2)
+        (true (typep (setup-issue! connection keys) 'setup-token))
+        (is = +store-now+ (fourth (store-setup-token-times connection old)))))))
 
 ;;; The issue
 

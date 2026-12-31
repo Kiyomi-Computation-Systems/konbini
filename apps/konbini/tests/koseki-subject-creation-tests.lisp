@@ -291,14 +291,14 @@ sorted."
 
 (defparameter *ksc-keyed*
   (list
-   ;; the operation, its path, a body, whether its 201 shows a secret, and whether its record is
-   ;; about another account than the caller's: that of a setup token names the account in its path
-   ;; alone, which is an opaque identifier (the batch's plan, section 7, 8)
+   ;; the operation, its path, a body, whether its 201 shows a secret, and the account other than
+   ;; the caller's that its record names, for which it has a row: :MADE, the one that the answer
+   ;; makes; that of a setup token, which the path names; or NIL
    (list "accounts.createApiToken" "/api/v1/accounts/api-tokens"
          "{\"label\":\"canary-label\",\"permissions\":[]}" :secret nil)
    (list "accounts.createPasswordSetup" (format nil "~A/~A/password-setups" +ksc-subjects+ +ksi-ren+)
-         nil :secret nil)
-   (list "accounts.createSubject" +ksc-subjects+ (ksc-body "yui") :same :about)
+         nil :secret +ksi-ren+)
+   (list "accounts.createSubject" +ksc-subjects+ (ksc-body "yui") :same :made)
    (list "accounts.rotateApiToken" (format nil "/api/v1/accounts/api-tokens/~A/rotation" +ksi-aki+)
          nil :secret nil)))
 
@@ -326,7 +326,7 @@ sorted."
                                    (ks-rows path "SELECT phc FROM password_credentials"))))
            (count 0))
        (dolist (row *ksc-keyed*)
-         (destructuring-bind (id target body kind about?) row
+         (destructuring-bind (id target body kind about) row
            (flet ((ask () (ks-request port :post target :headers (ks-keyed "one" hana) :body body)))
              (multiple-value-bind (status headers body) (ask)
                (declare (ignore headers))
@@ -335,7 +335,8 @@ sorted."
                  (incf count)
                  (is equal (list (list "one" 1))
                      (ks-rows path (format nil "SELECT idempotency_key, count(*) FROM idempotency_records WHERE operation = '~A'" id)))
-                 (is equal (and about? (list (list (ksi-member body "id") +ks-subject+ target)))
+                 (is equal (and about (list (list (if (eq :made about) (ksi-member body "id") about)
+                                                  +ks-subject+ target)))
                      (ks-rows path (format nil "SELECT about_subject, subject, path FROM idempotency_record_subjects WHERE operation = '~A'" id))
                      "~A" id)
                  (multiple-value-bind (status headers again) (ask)
