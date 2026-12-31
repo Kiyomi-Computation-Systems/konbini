@@ -835,15 +835,44 @@ SELECT count(*) FROM items WHERE label = 'begin'"))))))
 (define-test a-failed-close-keeps-the-handle-and-a-later-close-succeeds
   (with-temporary-directory (directory)
     (let* ((path (make-database directory "close.db" '("CREATE TABLE ok (x)")))
-           (connection (open-connection! path :worker)))
-      ;; A statement the binding does not know: SQLite refuses to close.
-      (cffi:with-foreign-string (text "SELECT 1")
-        (cffi:with-foreign-objects ((pointer :pointer) (tail :pointer))
-          (konbini.lib.sqlite::%sqlite3-prepare (konbini.lib.sqlite::%db-pointer connection)
-                                                text -1 pointer tail)))
+           (connection (open-connection! path :worker))
+           ;; A statement that the library did not prepare, so SQLite refuses to close.
+           (foreign (cffi:with-foreign-string (text "SELECT 1")
+                      (cffi:with-foreign-objects ((pointer :pointer) (tail :pointer))
+                        (konbini.lib.sqlite::%sqlite3-prepare
+                         (konbini.lib.sqlite::%db-pointer connection) text -1 pointer tail)
+                        (cffi:mem-ref pointer :pointer)))))
+      (is = 1 (query-value connection "SELECT count(*) + 1 FROM ok"))
+      (dotimes (round 2)
+        (true (typep (condition-of (lambda () (close-connection! connection))) 'database-busy))
+        (true (connection-open? connection) "the handle is kept")
+        (is = 1 (query-value connection "SELECT count(*) + 1 FROM ok")))
+      (is = 0 (konbini.lib.sqlite::%sqlite3-finalize foreign) "nobody finalized it before")
       (close-connection! connection)
-      (false (connection-open? connection) "the orphan statement is finalized first")
+      (false (connection-open? connection))
       (is equal '() (open-descriptors-of path)))))
+
+(define-test the-statement-cache-after-a-refused-close-is-bounded-and-finalizes-what-it-drops
+  (with-temporary-directory (directory)
+    (let ((path (make-database directory "cache.db" '("CREATE TABLE ok (x)"))))
+      (flet ((held-after-many-texts (connection)
+               (dotimes (index 40)
+                 (query-value connection (format nil "SELECT ~D" index)))
+               (native-statement-count connection)))
+        (let ((usual (with-connection (connection path :worker)
+                       (held-after-many-texts connection)))
+              (connection (open-connection! path :worker)))
+          (let ((foreign (cffi:with-foreign-string (text "SELECT 1")
+                           (cffi:with-foreign-objects ((pointer :pointer) (tail :pointer))
+                             (konbini.lib.sqlite::%sqlite3-prepare
+                              (konbini.lib.sqlite::%db-pointer connection) text -1 pointer tail)
+                             (cffi:mem-ref pointer :pointer)))))
+            (true (typep (condition-of (lambda () (close-connection! connection))) 'database-busy))
+            (konbini.lib.sqlite::%sqlite3-finalize foreign))
+          (true (< usual 40) "the cache is bounded")
+          (is = usual (held-after-many-texts connection))
+          (is eq nil (condition-of (lambda () (close-connection! connection))))
+          (is equal '() (open-descriptors-of path)))))))
 
 ;;; The state functions take the use guard.
 

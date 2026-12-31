@@ -45,6 +45,7 @@ in temporary directories, and process tests of the database lock."
                (:file "lock-tests")
                (:file "runner-tests")
                (:file "alter-tests")
+               (:file "fts-tests")
                (:file "fragment-tests")
                (:file "verify-tests")
                (:file "backup-tests")
