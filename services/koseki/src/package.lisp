@@ -9,13 +9,17 @@ slot of the instance.")
                 #:reveal-secret #:secret-handle #:secret-key-octets #:secret-key-text?
                 #:secret-reference-payload)
   (:import-from #:konbini.lib.idempotency
-                #:idempotency-fragment #:keyed-request #:keyed-request-name #:look-up-request
+                #:+idempotency-window-ms+ #:idempotency-fragment #:keyed-request #:keyed-request-name #:look-up-request
                 #:recheck-request #:record-name-key #:record-name-method #:record-name-operation
-                #:record-name-path #:record-name-subject #:store-response!)
+                #:record-name-path #:record-name-subject #:remove-expired-records!
+                #:store-response!)
   (:import-from #:konbini.lib.lifecycle
-                #:check-operation! #:drain-service! #:make-health #:operation-remaining-ms
+                #:check-operation! #:drain-service! #:drain-supervisor! #:handle-still-held
+                #:health-ready? #:health-reasons #:make-health #:make-operation-context
+                #:make-supervisor #:make-worker-declaration #:operation-remaining-ms
                 #:preflight-service! #:record-handle! #:service-health #:start-service!
-                #:stop-service!)
+                #:start-supervisor! #:stop-service! #:stop-supervisor! #:supervisor-health
+                #:worker-cancelled? #:worker-heartbeat! #:worker-progress! #:worker-report!)
   (:import-from #:konbini.lib.logging #:make-event)
   (:import-from #:konbini.lib.sqlite
                 #:check-database-readiness #:close-connection! #:close-pool!
@@ -25,6 +29,7 @@ slot of the instance.")
                 #:connection #:database-busy #:database-error #:database-statement-failed
                 #:database-statement-failed-code #:execute! #:query-rows #:query-value
                 #:with-pooled-connection #:with-read-transaction #:with-write-transaction)
+  (:import-from #:serapeum #:nlet)
   (:import-from #:konbini.lib.uuidv7 #:make-uuidv7 #:uuidv7? #:+uuidv7-random-octet-count+)
   (:export #:koseki #:make-koseki-service #:koseki-pool
            #:koseki-registry
@@ -39,6 +44,10 @@ slot of the instance.")
            #:hash-capacity-unavailable
            #:verifier-keys-invalid #:verifier-keys-invalid-reason #:verifier-keys-invalid-names
            #:wiped-secret-used #:attempt-budget-inconsistent
+           #:verifier-generation-in-use #:verifier-generation-in-use-uses
+           #:verifier-generation-in-use-names
+           ;; the skeleton of WP27, WP31 and WP32: the integrator removes both
+           #:koseki-not-built #:%not-built
            ;; the refusal that names no argument, for the HTTP facet too
            #:%require-unprinted
            ;; password.lisp: the password policy, pure
@@ -122,4 +131,30 @@ slot of the instance.")
            #:revoke-api-tokens! #:create-api-token! #:rotate-api-token! #:revoke-api-token!
            #:find-api-token #:list-api-tokens #:authenticate-api-token!
            ;; account-state.lisp
-           #:judge-state-change #:set-account-state!))
+           #:judge-state-change #:set-account-state!
+           ;; key-generations.lisp, pure: what is accepted, and who still needs what is not (WP31)
+           #:generation-use #:make-generation-use #:generation-use-purpose
+           #:generation-use-generation #:generation-use-sessions #:generation-use-api-tokens
+           #:generation-use-setup-tokens
+           #:lost-generations #:generation-digest #:accepted-generation-rows #:judge-generations
+           ;; key-generation-records.lisp: the same against the database
+           #:count-dependent-artifacts #:record-accepted-generations!
+           ;; invariants.lisp: what must be true of the rows at rest
+           #:*koseki-invariants* #:invariant #:make-invariant #:invariant-name
+           #:invariant-severity #:invariant-findings
+           #:finding #:make-finding #:finding-name #:finding-severity #:finding-count
+           #:finding-subjects
+           ;; audit-command.lisp: the operator command audit
+           #:audit-database!
+           ;; maintenance-rules.lisp, pure (WP32)
+           #:+maintenance-steps+ #:+maintenance-batch-rows+ #:+maintenance-wait-ms+
+           #:+maintenance-stall-seconds+ #:next-maintenance-step #:maintenance-wait-ms
+           #:retention-cut-off
+           ;; maintenance.lisp, maintenance-worker.lisp
+           #:run-maintenance-batch! #:koseki-stall-thresholds-seconds
+           #:make-maintenance-supervisor
+           ;; audit-records.lisp: reading the audit events
+           #:audit-event #:make-audit-event #:audit-event-id #:audit-event-kind
+           #:audit-event-outcome #:audit-event-subject #:audit-event-resource
+           #:audit-event-actor #:audit-event-request-id #:audit-event-created-at
+           #:list-audit-events))

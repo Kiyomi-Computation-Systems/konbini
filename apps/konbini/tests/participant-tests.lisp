@@ -13,19 +13,30 @@
 (alexandria:define-constant +pt-operation+ "0190f5a1-7c3e-7b21-9d44-00000000d001"
   :test #'string=)
 
+(defun pt-koseki-pairs (path)
+  "Koseki's keys, its database at PATH."
+  (cons (cons "koseki.database.path" path)
+        (remove "koseki.database.path" (ks-pairs (directory-namestring path))
+                :key #'car :test #'string=)))
+
+(defun pt-environment (pairs)
+  (mapcar (lambda (pair) (cons (konbini.lib.config:environment-name (car pair)) (cdr pair)))
+          pairs))
+
 (defun pt-variables (koseki akaibu &rest pairs)
   "The environment of a full application whose databases are at KOSEKI and AKAIBU, with
 the configuration PAIRS besides."
-  (mapcar (lambda (pair) (cons (konbini.lib.config:environment-name (car pair)) (cdr pair)))
-          (st-allowing-insecure (list* (cons "fake-koseki.database.path" koseki)
-                                       (cons "fake-akaibu.database.path" akaibu)
-                                       pairs))))
+  (pt-environment
+   (st-allowing-insecure (append (pt-koseki-pairs koseki)
+                                 (list (cons "fake-akaibu.database.path" akaibu))
+                                 pairs))))
 
 (defun pt-configuration (koseki akaibu &rest pairs)
   "The configuration of the full profile under PT-VARIABLES."
   (st-assemble-profile-configuration
    (konbini.app.full:make-full-profile)
-   :reader (lambda () (apply #'pt-variables koseki akaibu pairs))))
+   :reader (lambda () (apply #'pt-variables koseki akaibu pairs))
+   :resolver #'ctf-secret))
 
 (defun pt-participant ()
   "The specification of the participant archives."
@@ -37,10 +48,11 @@ the configuration PAIRS besides."
   (flet ((problems (&rest pairs)
            (assembly-problems
             (konbini.app.full:make-full-profile)
+            :resolver #'ctf-secret
             :reader (lambda ()
-                      (cons '("KONBINI_FAKE_KOSEKI_DATABASE_PATH" . "/data/koseki.db")
-                            (cons '("KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED" . "false")
-                                  pairs))))))
+                      (append (pt-environment (pt-koseki-pairs "/data/koseki.db"))
+                              (cons '("KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED" . "false")
+                                    pairs))))))
     (is equal '((:missing-required "fake-akaibu.database.path")) (problems))
     (is equal '((:malformed "fake-akaibu.database.path"))
         (problems '("KONBINI_FAKE_AKAIBU_DATABASE_PATH" . "akaibu.db")))
@@ -77,11 +89,11 @@ lock it asked for, and the failures of its report."
 
 (defmacro pt-with-koseki ((directory koseki) &body body)
   "BODY with the native namestring of a new DIRECTORY and the path of a migrated database of
-fake-koseki in it."
+Koseki in it."
   `(call-with-spine-directory
     (lambda (,directory)
       (let ((,koseki (ctf-migrate! ,directory "koseki"
-                                   (konbini.service.fake-koseki:fake-koseki-registry))))
+                                   (konbini.service.koseki:koseki-registry))))
         ,@body))))
 
 (define-test pt-a-disabled-participants-database-is-locked-and-is-not-made
@@ -247,7 +259,7 @@ own: the descriptor, or NIL when the lock is held. Closing it lets go of the loc
          ;; another service's history
          (unavailable "migration_history_mismatch"
                       (ctf-migrate! directory "other"
-                                    (konbini.service.fake-koseki:fake-koseki-registry)))
+                                    (konbini.service.koseki:koseki-registry)))
          (let ((damaged (concatenate 'string directory "damaged.db")))
            (alexandria:write-string-into-file
             (make-string 5000 :initial-element #\x) damaged)
@@ -302,7 +314,7 @@ own: the descriptor, or NIL when the lock is held. Closing it lets go of the loc
 
 (define-test pt-the-opening-is-of-a-participant
   (fail (konbini.app::%call-with-deletion-opening
-         (profile-service (konbini.app.full:make-full-profile) :fake-koseki)
+         (profile-service (konbini.app.full:make-full-profile) :koseki)
          (pt-configuration "/data/koseki.db" "/data/akaibu.db")
          #'pt-not-called)
       type-error))

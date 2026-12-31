@@ -118,9 +118,14 @@ string would be accepted."
   (flet ((make (key value)
            (make-koseki-service key value :name "koseki" :configuration '()
                                           :clock (constantly 0) :random-octets #'identity
-                                          :wall-clock (constantly 0) :log-event #'identity)))
+                                          :wall-clock (constantly 0) :log-event #'identity
+                                          :worker-settings '(:restart-max 1) :jitter (constantly 0)
+                                          :report-worker-event #'list
+                                          :claims-open? (constantly nil))))
     (redaction-each (make :name w) (make :configuration m) (make :clock m)
-                    (make :random-octets m) (make :wall-clock m) (make :log-event m))))
+                    (make :random-octets m) (make :wall-clock m) (make :log-event m)
+                    (make :worker-settings m) (make :jitter m) (make :report-worker-event m)
+                    (make :claims-open? m))))
 
 (define-test nothing-of-a-sign-in-or-an-authentication-shows-an-argument-in-the-wrong-place
   ;; every exported function of WP22 to WP24 that a password, a hash or a credential can reach. What

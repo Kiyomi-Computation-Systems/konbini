@@ -27,8 +27,9 @@
                         (:rotate-session . 2) (:revoke-session . 1) (:change-password . 4)
                         (:issue-setup-token . 7) (:redeem . 9) (:create-token . 16)
                         (:authenticate-token . 26) (:rotate-token . 10) (:revoke-token . 6)))
-  "Those and the commands of WP28 to WP30: all that production has. A package that builds another adds it
-here, with a method of STORE-HISTORY-APPLY!.")
+  "Those and the commands of WP28 to WP30: all but maintenance, a start and the reading of the events,
+which *HISTORY-MAINTENANCE-COMMANDS* has besides. A package that builds another adds it here or there,
+with a method of STORE-HISTORY-APPLY!.")
 
 (defconstant +store-history-length+ 40 "The most commands of a history without tokens.")
 
@@ -43,6 +44,32 @@ here, with a method of STORE-HISTORY-APPLY!.")
   (format nil "~{~A~%~}" (mapcar #'store-history-password
                                  (alexandria:iota +store-history-token-length+ :start 1))))
 
+;;; The verifier keys
+
+(defun store-history-key-octets (key)
+  "The 32 octets of KEY, a key of the model."
+  (sha-256 (utf-8 key)))
+
+(defun store-history-key-settings (purpose keys)
+  "The settings that give KEYS of the model, the current one and at most one before it, to PURPOSE."
+  (alexandria:mappend
+   (lambda (key end)
+     (flet ((name (word) (format nil "~(~A~)-verifier-~A~A" purpose end word)))
+       (list (cons (name "key-label") (history-label key))
+             (cons (name "key-ref") (secret (map 'string #'code-char
+                                            (hex-text (store-history-key-octets key) nil)))))))
+   keys '("" "previous-")))
+
+(defun store-history-digest-table ()
+  "What production stores of each key of a history: a table by the key and the purpose."
+  (let ((digests (make-hash-table :test 'equal)))
+    (dolist (key *history-keys* digests)
+      (dolist (purpose '(:session :token))
+        (setf (gethash (list key purpose) digests)
+              (generation-digest (make-verifier-key (history-label key)
+                                                    (store-history-key-octets key))
+                                 purpose))))))
+
 (defstruct (store-history (:copier nil))
   "The driver: services on one database, the CONNECTION it reads and presents sessions with, and what
 it keeps of the history that runs. SERVICE signs in, BLOCKING does so with every password on its
@@ -50,7 +77,9 @@ blocklist, and COMMAND, which is never started, is the operator command's, with 
 CLOCK is the wall clock of all three. MODEL-IDS and REAL-IDS map the identifiers of accounts,
 sessions and tokens, PHCS each stored hash to the model's. PASSWORDS is by the real subject, since a login name
 moves, and CREDENTIALS by the real identifier of the session or token. ENROLLED counts the passwords of the history
-that runs. OUTCOMES are of every history, the latest first. Its slots change, which is
+that runs. OUTCOMES are of every history, the latest first. SERVICE writes its log to NOTICES; FIRST-KEYS
+are the verifier keys with which every history begins, and DIGESTS the stored digest of each key and
+purpose. Its slots change, which is
 the point of the type."
   (path "" :read-only t)
   (connection nil :read-only t)
@@ -59,7 +88,10 @@ the point of the type."
   (command nil :read-only t)
   (fake nil :read-only t)
   (recorder nil :read-only t)
+  (notices nil :read-only t)
   (clock nil :read-only t)
+  (first-keys nil :read-only t)
+  (digests (store-history-digest-table) :read-only t)
   (model-ids (make-hash-table :test 'equal) :read-only t)
   (real-ids (make-hash-table :test 'equal) :read-only t)
   (phcs (make-hash-table :test 'equal) :read-only t)
@@ -74,18 +106,23 @@ the point of the type."
   (with-database (path)
     (let* ((fake (make-fake-argon2))
            (recorder (make-log-recorder))
+           (notices (make-log-recorder))
+           (first-keys (append (store-history-key-settings :session '("s2"))
+                               (store-history-key-settings :token '("t2"))))
            (clock (make-fake-clock +history-start-ms+))
            (ledgers (list (make-handle-ledger) (make-handle-ledger)))
            (opening (lambda (open) (declare (ignore open)) (fake-argon2-value fake))))
-      (flet ((service (seed &rest slice)
-               (service-of (apply #'slice-for path slice)
+      (flet ((service (seed &rest settings)
+               (service-of (slice-for path :settings (append settings first-keys))
                            :random-octets (make-fake-entropy seed)
                            :wall-clock (clock-function clock)
-                           :log-event (if (= 3 seed) (recorder-function recorder) (constantly nil)))))
+                           :log-event (ecase seed
+                                        (1 (recorder-function notices))
+                                        (2 (constantly nil))
+                                        (3 (recorder-function recorder))))))
         (let ((service (service 1))
-              (blocking (service 2 :settings
-                                 (list (cons "password-blocklist-ref"
-                                             (secret (store-history-blocklist)))))))
+              (blocking (service 2 (cons "password-blocklist-ref"
+                                         (secret (store-history-blocklist))))))
           (unwind-protect
                (progn
                  (mapc (lambda (service ledger)
@@ -99,11 +136,20 @@ the point of the type."
                                (make-store-history :path path :connection connection
                                                    :service service :blocking blocking
                                                    :command (service 3) :fake fake
-                                                   :recorder recorder :clock clock))))))
-            (mapc #'release-handles! ledgers)))))))
+                                                   :recorder recorder :notices notices
+                                                   :first-keys (koseki-verifier-keys service)
+                                                   :clock clock))))))
+            (mapc #'stop-and-release! (list service blocking) ledgers)))))))
+
+(defun store-history-accept! (driver keys)
+  "The services of DRIVER accept KEYS, a VERIFIER-KEYS, from now on, as those of a new process would."
+  (dolist (service (list (store-history-service driver) (store-history-blocking driver)) (values))
+    (setf (slot-value service 'konbini.service.koseki::verifier-keys) keys)))
 
 (defun store-history-reset! (driver)
-  "Make DRIVER's database empty and its clock the model's at the start of a history."
+  "Make DRIVER's database empty, and its clock and its keys the model's at the start of a history. No
+generation is stored: a start with which a history begins is the first."
+  (store-history-accept! driver (store-history-first-keys driver))
   (with-write-transaction ((store-history-connection driver))
     (dolist (table *history-tables*)
       (execute! (store-history-connection driver) (format nil "DELETE FROM ~A" table))))
@@ -644,6 +690,115 @@ returned must be the one that a reader finds."
 (defmethod store-history-apply! ((name (eql :enable-subject)) driver arguments)
   (store-history-set-state! driver :active arguments))
 
+;;; The commands of maintenance, of a start and of the audit list
+
+(defmethod store-history-apply! ((name (eql :let-days-pass)) driver arguments)
+  (store-history-apply! :advance-clock driver arguments))
+
+(defconstant +store-history-batch+ 3
+  "The rows of one batch of a run: few, so that a generated history has runs of several.")
+
+(defun store-history-step! (driver step arguments &optional (after-batch (constantly nil)))
+  "One step of a run for ARGUMENTS of :MAINTAIN, in batches until one is not full, each a transaction of
+its own, with a call of AFTER-BATCH after each. How many rows it changed, or :MORE-THAN-THE-LIMIT."
+  (let ((connection (store-history-connection driver))
+        (now (service-now (store-history-service driver))))
+    (nlet next ((sum 0))
+      (let ((count (with-write-transaction (connection)
+                     (apply #'run-maintenance-batch! connection step
+                            :now now :limit +store-history-batch+ arguments))))
+        (funcall after-batch)
+        (cond ((< count +store-history-batch+) (+ sum count))
+              ((= count +store-history-batch+) (next (+ sum count)))
+              (t :more-than-the-limit))))))
+
+(defmethod store-history-apply! ((name (eql :maintain)) driver arguments)
+  (cons :maintained
+        (alexandria:mappend (lambda (step)
+                              (list step (store-history-step! driver step arguments)))
+                            +maintenance-steps+)))
+
+(defun store-history-replaced-keys (driver)
+  "The (PURPOSE LABEL) of each replaced key that the log of DRIVER's service warns of."
+  (sort (mapcar (lambda (event)
+                  (flet ((field (name) (cdr (assoc name (event-fields event) :test #'string=))))
+                    (list (alexandria:eswitch ((field "purpose") :test #'string=)
+                            ("session" :session) ("token" :token))
+                          (field "generation"))))
+                (remove "verifier_key_replaced" (recorded-events (store-history-notices driver))
+                        :key #'event-code :test-not #'string=))
+        #'string< :key (lambda (entry) (format nil "~{~A ~A~}" entry))))
+
+(defmethod store-history-apply! ((name (eql :boot)) driver arguments)
+  "The preflight is that of a service of its own with the new configuration. What a start then does with
+the generations is done by the service that runs: a start of the whole, with its worker to stop, is a test
+of key-boot-tests.lisp, and too slow for some hundred of them."
+  (destructuring-bind (&key session-keys token-keys absolute-ms idle-ms) arguments
+    (let* ((settings (append (store-history-key-settings :session session-keys)
+                             (store-history-key-settings :token token-keys)
+                             (list (cons "session.absolute-ttl-seconds" (/ absolute-ms 1000))
+                                   (cons "session.idle-ttl-seconds" (/ idle-ms 1000)))))
+           (slice (slice-for (store-history-path driver) :settings settings))
+           (service (service-of slice
+                                :wall-clock (clock-function (store-history-clock driver)))))
+      (handler-case (preflight-service! service (open-context))
+        (verifier-keys-invalid () :verifier-keys-invalid)
+        (verifier-generation-in-use (condition)
+          (cons :verifier-generation-in-use
+                (mapcar (lambda (use)
+                          (list (generation-use-purpose use) (generation-use-generation use)
+                                (generation-use-sessions use) (generation-use-api-tokens use)
+                                (generation-use-setup-tokens use)))
+                        (verifier-generation-in-use-uses condition))))
+        (:no-error (&rest values)
+          (declare (ignore values))
+          (let ((keys (configured-verifier-keys "koseki" slice)))
+            (setf (log-recorder-events (store-history-notices driver)) '())
+            (record-accepted-generations! (store-history-service driver) keys)
+            (store-history-accept! driver keys)
+            (cons :booted (store-history-replaced-keys driver))))))))
+
+(defun store-history-listed (driver filters limit)
+  "Every AUDIT-EVENT for FILTERS, read in pages of LIMIT, or a word for what a page must not be: longer
+than its limit, or not in the descending order of the identifiers, over the end of the last page too."
+  (nlet next ((after nil) (pages '()))
+    (let* ((page (apply #'list-audit-events (store-history-connection driver)
+                        :after after :limit limit filters))
+           (ids (mapcar #'audit-event-id page)))
+      (cond ((> (length page) limit) :a-page-longer-than-its-limit)
+            ((notevery #'string> (if after (cons after ids) ids) (if after ids (rest ids)))
+             :a-page-out-of-order)
+            ((< (length page) limit) (alexandria:mappend #'identity (nreverse (cons page pages))))
+            (t (next (car (last ids)) (cons page pages)))))))
+
+(defmethod store-history-apply! ((name (eql :list-events)) driver arguments)
+  (destructuring-bind (&key subject kind from until limit) arguments
+    (let ((listed (store-history-listed
+                   driver (list :subject (and subject (store-history-real driver subject))
+                                :kind kind :from from :until until)
+                   limit))
+          (places (make-hash-table :test 'equal)))
+      (if (symbolp (alexandria:ensure-car listed))
+          (if listed (list :events listed) (list :events))
+          (progn
+            (dolist (row (query-rows (store-history-connection driver)
+                                     "SELECT id, rowid FROM audit_events"))
+              (setf (gethash (first row) places) (second row)))
+            (cons :events
+                  (mapcar (lambda (event)
+                            (store-history-in-model-words
+                             driver
+                             (list :kind (audit-event-kind event)
+                                   :outcome (alexandria:make-keyword
+                                             (string-upcase (audit-event-outcome event)))
+                                   :subject (audit-event-subject event)
+                                   :resource (audit-event-resource event)
+                                   :actor (audit-event-actor event)
+                                   :request (audit-event-request-id event)
+                                   :at (audit-event-created-at event))))
+                          (sort listed #'< :key (lambda (event)
+                                                  (gethash (audit-event-id event) places))))))))))
+
 ;;; What is observed
 
 (defun store-history-in-model-words (driver row)
@@ -662,8 +817,10 @@ returned must be the one that a reader finds."
 
 (defun store-history-observed (driver)
   "The whole database as PROJECTION shows the model."
-  (destructuring-bind (&key accounts sessions setup-tokens api-tokens records events)
-      (state-in-database (store-history-connection driver))
+  (destructuring-bind (&key accounts sessions setup-tokens api-tokens records generations events)
+      (state-in-database (store-history-connection driver)
+                         :digest (lambda (key purpose)
+                                   (gethash (list key purpose) (store-history-digests driver))))
     (flet ((words (rows) (mapcar (lambda (row) (store-history-in-model-words driver row)) rows))
            (sorted (rows key) (sort rows #'string< :key (lambda (row) (getf row key)))))
       (append (list :accounts (sorted (words accounts) :subject)
@@ -671,13 +828,19 @@ returned must be the one that a reader finds."
                     :setup-tokens (sorted (words setup-tokens) :id)
                     :api-tokens (sorted (words api-tokens) :id)
                     :records (sort (words records) #'string< :key #'history-record-order)
+                    :generations generations
                     :events (words events))
               ;; The model's events have no identifier, so the replay can say only this of them:
               ;; each has one of its own. A key that the model lacks is a mismatch.
               (let ((shared (query-value
                              (store-history-connection driver)
                              "SELECT count(*) FROM audit_events AS e WHERE e.id IS e.resource OR (SELECT count(*) FROM audit_events WHERE id = e.id) <> 1")))
-                (and (plusp shared) (list :events-without-own-id shared)))))))
+                (and (plusp shared) (list :events-without-own-id shared)))
+              ;; a record shows whom it is about, so a row without a record would be seen by nobody
+              (let ((orphans (query-value
+                              (store-history-connection driver)
+                              "SELECT count(*) FROM idempotency_record_subjects AS named WHERE NOT EXISTS (SELECT 1 FROM idempotency_records AS held WHERE held.subject = named.subject AND held.method = named.method AND held.path = named.path AND held.operation = named.operation AND held.idempotency_key = named.idempotency_key AND held.stored_at_ms = named.stored_at_ms)")))
+                (and (plusp orphans) (list :record-subjects-without-record orphans)))))))
 
 (defun store-history-replay! (driver history)
   "The number of steps of HISTORY, each of which left the store as the model is; else
@@ -755,7 +918,8 @@ histories, the ones of the shrinking too."
   "A history in which two administrators, 0 \"ren\" and 1 \"sora\", sign in, with the sessions 2 and
 3, and COMMANDS follow. A number after :SUBJECT, :SESSION, :NEW-SESSION, :SETUP-TOKEN, :TOKEN, :NEW-TOKEN
 or :ACTOR is an identifier, and what a command lacks is added: the subject and actor 0, its session 2,
-the right password and the default lifetimes; and for a token the number 5, the maximum 2 and no key."
+the right password and the default lifetimes; and for a token the number 5, the maximum 2 and no key; for
+a run the retention of 30 days, for a start the keys of the beginning and for a list pages of 2."
   (let ((defaults '((:rotate-session :session 2 :subject 0 :new-session 4)
                     (:revoke-session :session 2 :subject 0 :actor 0)
                     (:change-password :session 2 :subject 0 :current :right)
@@ -772,7 +936,8 @@ the right password and the default lifetimes; and for a token the number 5, the 
                     (:authenticate-token :token 5 :evidence :right)
                     (:disable-subject :subject 0 :expected-revision 1 :actor 1)
                     (:enable-subject :subject 0 :expected-revision 2 :actor 1)
-                    (:create-admin) (:advance-clock)))
+                    (:create-admin) (:advance-clock) (:maintain :retention-days 30)
+                    (:boot :session-keys ("s2") :token-keys ("t2")) (:list-events :limit 2)))
         (request (svref *store-history-uuids* 11)))
     (flet ((full (command)
              (destructuring-bind (name &rest given) command
@@ -792,12 +957,14 @@ the right password and the default lifetimes; and for a token the number 5, the 
                                            value))))
                          (alexandria:plist-alist arguments))
                         (when (member name '(:rotate-session :revoke-session :change-password
-                                             :authenticate :create-token :rotate-token))
+                                             :authenticate :create-token :rotate-token :maintain
+                                             :boot))
                           '(:absolute-ms 2592000000 :idle-ms 604800000))
                         (when (member name '(:sign-in :change-password :redeem))
                           (list :new-phc (history-phc 9)))
                         (unless (member name '(:create-admin :read-subject :authenticate
-                                               :authenticate-token :advance-clock))
+                                               :authenticate-token :advance-clock :maintain
+                                               :boot :list-events))
                           (list :request request))))))))
       (mapcar #'full
               (append `((:create-admin :subject 0 :login-name "ren" :phc ,(history-phc 1))
@@ -1041,6 +1208,178 @@ as OUTCOMES, ended so, in the word of each."
        (true (<= 5 (count-if #'history-cut-grant? steps)))
        (true (<= 5 (history-expired-keys steps)))))))
 
+;;; Maintenance, starts and the audit list
+
+(defconstant +store-history-period-ms+ (* 30 24 60 60 1000) "The retention of a run below.")
+
+(define-test the-store-purges-as-the-model-does
+  ;; AUD-02, SES-07, SES-10, TOK-07, TOK-10, PST-05 and IDM-01, each one millisecond before it is due
+  ;; or at the last moment at which it is not, and then due
+  (store-history-outcomes-of
+   '(:setup-token-issued :token-created :token-created :revoked :maintained
+     :advanced :maintained :advanced :maintained :authentication-failed
+     :advanced :maintained :unchanged :advanced :maintained :not-found
+     :advanced :maintained :advanced :maintained)
+   (store-history-example
+    '(:issue-setup-token :key "k-1" :setup-token 7)
+    `(:create-token :expires-at ,(+ +history-start-ms+ 86400000)) '(:create-token :token 6)
+    '(:revoke-session :session 3 :subject 1)
+    ;; nothing is due
+    '(:maintain)
+    ;; the record and the token 5 have a millisecond left, and then none
+    '(:advance-clock :by-ms 86399999) '(:maintain) '(:advance-clock :by-ms 1) '(:maintain)
+    '(:authenticate-token)
+    ;; the session 2 ends at its idle lifetime; the session 3, the events and the setup token are
+    ;; exactly as old as the period
+    `(:advance-clock :by-ms ,(- +store-history-period-ms+ 86400000)) '(:maintain)
+    '(:revoke-session :session 3 :subject 1)
+    '(:advance-clock :by-ms 1) '(:maintain) '(:revoke-session :session 3 :subject 1)
+    ;; the period of the session 2 and of the token 5 is from their revocation and their expiry
+    `(:advance-clock :by-ms ,(- +store-history-period-ms+ 2)) '(:maintain)
+    '(:advance-clock :by-ms 86400002) '(:maintain))))
+
+(defun store-history-absolute-example ()
+  "A session that is used every six days, so it never gets idle, until its absolute lifetime ends it."
+  (apply #'store-history-example
+         (append (alexandria:mappend (lambda (ms) `((:advance-clock :by-ms ,ms) (:authenticate)))
+                                     (append (make-list 4 :initial-element (* 6 86400000))
+                                             (list (1- (* 6 86400000)))))
+                 '((:maintain) (:advance-clock :by-ms 1) (:maintain) (:authenticate)))))
+
+(define-test the-store-ends-a-session-in-use-at-its-absolute-lifetime-as-the-model-does
+  ;; SES-10 in a run, by the time of the issue
+  (store-history-outcomes-of
+   '(:authenticated :maintained :advanced :maintained :authentication-failed)
+   (store-history-absolute-example)))
+
+(defun store-history-expiry-example ()
+  "Starts without the old keys, one millisecond before the last thing that depends on each expires and
+then, the second under a shorter idle lifetime than the sessions were made with."
+  (store-history-example
+   '(:boot) '(:issue-setup-token)
+   '(:advance-clock :by-ms 59999) '(:boot :token-keys ("t3"))
+   '(:advance-clock :by-ms 1) '(:boot :token-keys ("t3"))
+   '(:advance-clock :by-ms 3539999)
+   '(:boot :session-keys ("s3") :token-keys ("t3") :idle-ms 3600000)
+   '(:advance-clock :by-ms 1) '(:boot :session-keys ("s3") :token-keys ("t3"))
+   '(:boot :session-keys ("s3") :token-keys ("t3") :idle-ms 3600000)))
+
+(define-test the-store-lets-a-key-go-when-the-last-that-needs-it-has-expired-as-the-model-does
+  ;; KEY-04: "with the configuration and clock of the starting process"
+  (store-history-outcomes-of
+   '(:booted :setup-token-issued :advanced :verifier-generation-in-use :advanced :booted
+     :advanced :verifier-generation-in-use :advanced :verifier-generation-in-use :booted)
+   (store-history-expiry-example)))
+
+(define-test the-store-rotates-its-keys-as-the-model-does
+  ;; KEY-01 to KEY-04, and invariant 16
+  (store-history-outcomes-of
+   '(:token-created :booted :booted :authenticated :token-authenticated :verifier-generation-in-use
+     :signed-in :authenticated :verifier-generation-in-use :revoked :revoked :revoked :booted
+     :booted :verifier-keys-invalid :authenticated)
+   (store-history-example
+    '(:create-token)
+    '(:boot) '(:boot :session-keys ("s3" "s2") :token-keys ("t3" "t2"))
+    ;; both generations are accepted, and what is new has the current one
+    '(:authenticate) '(:authenticate-token)
+    '(:boot :session-keys ("s3") :token-keys ("t3"))
+    '(:sign-in :login-name "ren" :session 7) '(:authenticate :session 7)
+    ;; a second rotation is the same loss
+    '(:boot :session-keys ("s4" "s3") :token-keys ("t4" "t3"))
+    '(:revoke-session) '(:revoke-session :session 3 :subject 1) '(:revoke-token)
+    '(:boot :session-keys ("s3") :token-keys ("t3"))
+    ;; the token key alone, under its label
+    '(:boot :session-keys ("s3") :token-keys ("t3~b"))
+    '(:boot :session-keys ("s3" "s3~b") :token-keys ("t3~b"))
+    '(:authenticate :session 7))))
+
+(define-test the-store-refuses-what-a-replaced-key-made-as-the-model-does
+  ;; the owner's answer 8A: a start with another key under the old label is no refusal. SES-10 needs a
+  ;; matching verifier, so what was made with the old key is not even revoked, and it is good again when
+  ;; the old key is put back
+  (store-history-outcomes-of
+   '(:token-created :setup-token-issued :booted :booted :authentication-failed
+     :authentication-failed :authentication-failed :booted :authenticated :token-authenticated
+     :redeemed)
+   (store-history-example
+    '(:create-token) '(:issue-setup-token :setup-token 7) '(:boot)
+    '(:boot :session-keys ("s2~b") :token-keys ("t2~b"))
+    '(:authenticate) '(:authenticate-token) '(:redeem :setup-token 7)
+    '(:boot) '(:authenticate) '(:authenticate-token) '(:redeem :setup-token 7))))
+
+(define-test the-store-lists-its-events-as-the-model-does
+  (store-history-outcomes-of
+   '(:advanced :revoked :events :events :events :events :events :events)
+   (store-history-example
+    '(:advance-clock :by-ms 1000) '(:revoke-session :session 3 :subject 1)
+    '(:list-events) '(:list-events :subject 1) '(:list-events :kind :session-issued)
+    `(:list-events :from ,(+ +history-start-ms+ 1000)) `(:list-events :until ,+history-start-ms+)
+    `(:list-events :subject 0 :kind :session-issued :from ,+history-start-ms+
+                   :until ,(+ +history-start-ms+ 1000) :limit 1))))
+
+(define-test every-batch-of-a-run-leaves-a-sound-database
+  ;; a process may die after any batch, and the command audit may look between two
+  (call-with-store-history
+   (lambda (driver)
+     (let* ((source (make-random-source 3))
+            (generator (gen-history *history-maintenance-commands* +store-history-token-length+))
+            (batches 0))
+       (dotimes (number 12)
+         (let ((history (funcall generator source)))
+           (store-history-replay! driver history)
+           (incf (fake-clock-now (store-history-clock driver))
+                 (draw-choice source (vector 1000 (* 8 86400000) (+ 1 +store-history-period-ms+)
+                                             (* 2 +store-history-period-ms+))))
+           (dolist (step +maintenance-steps+)
+             (store-history-step!
+              driver step '(:retention-days 30 :absolute-ms 2592000000 :idle-ms 604800000)
+              (lambda ()
+                (incf batches)
+                (is equal '() (remove "no-active-admin"
+                                      (mapcar #'finding-name
+                                              (verify-invariants (store-history-path driver)))
+                                      :test #'string=)
+                    "after a batch of ~S" step))))))
+       ;; more than one for each step
+       (true (< (* 12 7) batches))))))
+
+(define-test the-store-is-what-the-model-is-with-maintenance-and-starts
+  (call-with-store-history
+   (lambda (driver)
+     (let* ((histories (store-history-check driver *history-maintenance-commands* 250
+                                            +store-history-token-length+))
+            (outcomes (store-history-outcomes driver))
+            (steps (alexandria:mappend #'history-trail histories))
+            (runs (remove-if-not #'history-run? steps)))
+       (store-history-at-least
+        30 outcomes
+        '((:maintain :maintained) (:boot :booted) (:boot :verifier-generation-in-use)
+          (:boot :verifier-keys-invalid) (:list-events :events) (:let-days-pass :advanced)
+          (:authenticate :authenticated) (:authenticate-token :token-authenticated)
+          (:redeem :redeemed)))
+       (store-history-at-least
+        10 (alexandria:mappend (lambda (step) (mapcar #'first (fifth step))) runs)
+        '(:aud-02 :ses-10 :tok-10 :pst-05 :ses-07 :tok-07 :idm-01))
+       ;; what one batch cannot do
+       (true (<= 20 (count-if (lambda (step)
+                                (some (lambda (value)
+                                        (and (integerp value) (< +store-history-batch+ value)))
+                                      (rest (fourth step))))
+                              runs)))
+       (store-history-at-least
+        2 (alexandria:mappend #'history-run-cases runs)
+        (append (alexandria:map-product #'list '(:event :session :setup-token :api-token)
+                                        '(:at-its-period :just-past-its-period))
+                (alexandria:map-product #'list '(:session :setup-token :api-token :record)
+                                        '(:almost-expired :expires-now))))
+       (store-history-at-least
+        5 (alexandria:mappend #'history-start-cases
+                              (remove :boot steps :key #'caar :test-not #'eq))
+        '(:key-01 :key-02 :key-03 :replaced-key :ordinary-restart :for-a-session
+          :for-an-api-token :for-a-setup-token))
+       (store-history-at-least 5 (history-key-uses steps) '((t t) (nil nil)))
+       (true (<= 3 (history-revived-tries steps)))))))
+
 ;;; The driver can fail
 
 (defun store-history-call-changed (name change function)
@@ -1191,3 +1530,72 @@ functions that the docstrings of the product say are called.")
 (define-test the-replay-of-every-command-finds-each-defect-planted-in-it
   (store-history-finds *store-history-token-faults* *store-history-token-commands*
                        +store-history-token-length+))
+
+(defun store-history-shifted (key change)
+  "A change for STORE-HISTORY-CHANGED: the argument KEY of the function is what CHANGE makes of it."
+  (lambda (next connection &rest arguments)
+    (multiple-value-bind (leading options)
+        (if (oddp (length arguments))
+            (values (list (first arguments)) (rest arguments))
+            (values '() arguments))
+      (apply next connection
+             (append leading
+                     (list key (funcall change (getf options key)))
+                     (alexandria:remove-from-plist options key))))))
+
+(defparameter *store-history-maintenance-faults*
+  (flet ((trigger (text) (store-history-trigger text))
+         (changed (name change) (store-history-changed name change)))
+    (list
+     (cons "a run that keeps what is a millisecond past its period"
+           (changed 'retention-cut-off (lambda (next now days) (1- (funcall next now days)))))
+     (cons "a run that removes what is exactly as old as its period"
+           (changed 'retention-cut-off (lambda (next now days) (1+ (funcall next now days)))))
+     (cons "a run that deletes a live session"
+           (trigger "AFTER DELETE ON audit_events WHEN old.kind = 'session_issued' BEGIN DELETE FROM sessions WHERE id = old.resource AND revoked_at_ms IS NULL; END"))
+     (cons "a run that ends every session at the idle lifetime of another"
+           (changed 'run-maintenance-batch! (store-history-shifted :idle-ms #'1-)))
+     (cons "a run that revokes expired sessions and says so in an event"
+           (trigger "AFTER UPDATE OF revoked_at_ms ON sessions WHEN new.revoked_at_ms >= old.last_used_at_ms + 604800000 BEGIN INSERT INTO audit_events SELECT new.id, 'session_revoked', 'succeeded', new.subject, new.id, new.subject, NULL, new.revoked_at_ms; END"))
+     (cons "a run that revokes a token at its expiry and not now"
+           (trigger "AFTER UPDATE OF revoked_at_ms ON api_tokens WHEN new.expires_at_ms <= new.revoked_at_ms BEGIN UPDATE api_tokens SET revoked_at_ms = expires_at_ms WHERE id = new.id; END"))
+     (cons "a run that leaves whom a record is about"
+           ;; the reset empties the events first
+           (trigger "BEFORE DELETE ON idempotency_record_subjects WHEN EXISTS (SELECT 1 FROM audit_events) BEGIN SELECT RAISE(IGNORE); END"))
+     (cons "a preflight that loses nothing" (changed 'lost-generations (constantly '())))
+     (cons "a replaced key that keeps its digest"
+           (trigger "AFTER INSERT ON verifier_key_generations BEGIN UPDATE verifier_key_generations SET digest = zeroblob(32) WHERE generation = new.generation; END"))
+     (cons "a change of a key without its event"
+           (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'verifier_key_changed' BEGIN DELETE FROM audit_events WHERE id = new.id; END"))
+     (cons "a change that leaves a generation that is accepted no more"
+           (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'verifier_key_changed' BEGIN INSERT OR IGNORE INTO verifier_key_generations VALUES ('session', 's9', zeroblob(32), 0); END"))
+     (cons "a page that begins at the start again"
+           (changed 'list-audit-events (store-history-shifted :after (constantly nil))))
+     (cons "a list whose end is not included"
+           (changed 'list-audit-events
+                    (store-history-shifted :until (lambda (until) (and until (1- until))))))))
+  "Defects of maintenance, of a start and of the audit list, as *STORE-HISTORY-OWNER-FAULTS*.")
+
+(define-test the-replay-with-maintenance-finds-each-defect-planted-in-it
+  (store-history-finds *store-history-maintenance-faults* *history-maintenance-commands*
+                       +store-history-token-length+))
+
+(define-test the-histories-of-an-expiry-find-a-lifetime-that-is-not-the-right-one
+  ;; generated histories meet these too seldom
+  (flet ((found? (history fault)
+           (call-with-store-history
+            (lambda (driver)
+              (funcall fault driver
+                       (lambda ()
+                         (handler-case (progn (store-history-replay! driver history) nil)
+                           (history-mismatch () t)))))))
+         (shifted (name key change)
+           (store-history-changed name (store-history-shifted key change))))
+    (let ((absolute (store-history-absolute-example))
+          (expiry (store-history-expiry-example)))
+      (true (found? absolute (shifted 'run-maintenance-batch! :absolute-ms #'1+)))
+      (true (found? absolute (shifted 'run-maintenance-batch! :absolute-ms #'1-)))
+      (true (found? expiry (shifted 'count-dependent-artifacts :now #'1-)))
+      (true (found? expiry (shifted 'count-dependent-artifacts :now #'1+)))
+      ;; the lifetimes of the process that ends
+      (true (found? expiry (shifted 'count-dependent-artifacts :idle-ms (constantly 604800000)))))))

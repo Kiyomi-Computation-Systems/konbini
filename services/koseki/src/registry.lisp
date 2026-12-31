@@ -54,7 +54,18 @@ The primary key is the five parts of the record's name, which DELETE-RECORD! tak
 the caller, as in the library's table. No key refers to that table: its rows are the library's own
 to replace and to remove. STORED_AT_MS is the record's, so that the two are removed at one age.
 The finalization of a deletion removes the rows about its account before the account (WP36): the
-foreign key refuses the other order."
+foreign key refuses the other order.
+
+0008-verifier-key-generations creates the table of the same name: one row for each generation of a
+verifier key that the last start accepted, so four at most (KEY-01 to KEY-04).
+- PURPOSE: the session key or the token key (the state model, \"Verifier-key acceptance machine\"). A
+  setup token uses the token key.
+- GENERATION: the label, which is not a secret; 1 to 32 characters (ADR 0004; decision 21 of the
+  Phase 3 plan, \"the accepted key generations are stored\").
+- DIGEST: GENERATION-DIGEST of the key under that label, which tells that a key was replaced under
+  its old name and nothing of the key (the owner's answer 8A, \"one stored one-way digest per
+  label\").
+- ACCEPTED_AT_MS: when a start stored the row (decision 21). An operator reads it; no code does."
   (make-registry
    "koseki"
    (list (make-migration
@@ -169,4 +180,18 @@ foreign key refuses the other order."
 ) STRICT"
             "CREATE INDEX idempotency_record_subjects_by_about ON idempotency_record_subjects (about_subject)"
             "CREATE INDEX idempotency_record_subjects_by_stored_at ON idempotency_record_subjects (stored_at_ms)")
-          "5b4f8255206dddfc7e9450880abd545ed5a8345153d22eb0688aae073a3377e7"))))
+          "5b4f8255206dddfc7e9450880abd545ed5a8345153d22eb0688aae073a3377e7")
+         (make-migration
+          "0008-verifier-key-generations"
+          '("CREATE TABLE verifier_key_generations (
+  purpose TEXT NOT NULL
+    CONSTRAINT verifier_key_generations_purpose CHECK (purpose IN ('session', 'token')),
+  generation TEXT NOT NULL
+    CONSTRAINT verifier_key_generations_generation CHECK (length(generation) BETWEEN 1 AND 32),
+  digest BLOB NOT NULL
+    CONSTRAINT verifier_key_generations_digest CHECK (length(digest) = 32),
+  accepted_at_ms INTEGER NOT NULL
+    CONSTRAINT verifier_key_generations_accepted_at CHECK (accepted_at_ms >= 0),
+  PRIMARY KEY (purpose, generation)
+) STRICT")
+          "df63b3a776486b4eb1ee6ba1549b2f952b7afde2a9e187f5e781db91c7db93ec"))))

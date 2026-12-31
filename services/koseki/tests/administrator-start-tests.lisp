@@ -44,5 +44,5 @@
                             (error 'operation-aborted)))
       (unwind-protect (fail (start! service (open-context) ledger) 'operation-aborted)
         (sb-int:unencapsulate 'active-administrator-check 'administrator-start))
-      (is equal (butlast *start-kinds*) (ledger-held-kinds ledger))
-      (is equal '(() () ()) (multiple-value-list (release-handles! ledger))))))
+      (is equal (butlast *start-kinds* 2) (ledger-held-kinds ledger))
+      (is equal '(() () ()) (multiple-value-list (stop-and-release! service ledger))))))

@@ -63,12 +63,12 @@ released. Included: spine-store (required, default-enabled) and spine-echo
 
 (defsystem "konbini.app/full"
   :description "The full profile (Phase 2 plan, WP21): the four capabilities,
-each bound to a fake provider until Phases 3 to 6, so it is not released.
-Included: fake-koseki (required, default-enabled), fake-akaibu, fake-shimbun
-and fake-tenki (optional, default-enabled)."
+each bound to a provider. Included: koseki (required, default-enabled),
+fake-akaibu, fake-shimbun and fake-tenki (optional, default-enabled). The fakes
+stand until Phases 4 to 6, so it is not released."
   :license "BSD-3-Clause"
   :depends-on ("konbini.app"
-               "konbini.service.fake-koseki" "konbini.service.fake-koseki/http"
+               "konbini.service.koseki" "konbini.service.koseki/http"
                "konbini.service.fake-akaibu" "konbini.service.fake-akaibu/http"
                "konbini.service.fake-shimbun" "konbini.service.fake-shimbun/http"
                "konbini.service.fake-tenki" "konbini.service.fake-tenki/http")
@@ -87,6 +87,8 @@ and fake-tenki (optional, default-enabled)."
                "konbini.lib.openapi/source" "konbini.lib.random"
                "konbini.lib.test-support" "konbini.lib.uuidv7"
                "konbini.service.koseki" "konbini.service.koseki/http" "parachute"
+               ;; until every test that names it has moved to Koseki (WP27)
+               "konbini.service.fake-koseki" "konbini.service.fake-koseki/http"
                (:require "sb-bsd-sockets"))
   :pathname "tests/"
   :serial t
@@ -152,7 +154,10 @@ and fake-tenki (optional, default-enabled)."
                (:file "koseki-setup-token-tests")
                (:file "koseki-api-token-tests")
                (:file "koseki-subject-creation-tests")
-               (:file "koseki-state-tests"))
+               (:file "koseki-state-tests")
+               (:file "koseki-key-tests")
+               (:file "koseki-audit-tests")
+               (:file "ledger-owner-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

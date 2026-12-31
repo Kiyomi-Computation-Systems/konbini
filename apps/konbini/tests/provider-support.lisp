@@ -137,7 +137,7 @@ service identifier ID."
      (konbini.app:make-service-spec
       :id id
       :database? t
-      :depends-on '(:fake-koseki)
+      :depends-on '(:koseki)
       :migration-registry #'konbini.service.fake-akaibu:fake-akaibu-registry
       :constructor #'konbini.service.fake-akaibu:make-fake-akaibu
       :capabilities (service-spec-capabilities
@@ -150,7 +150,7 @@ arguments of SW-VAULT-CAPABILITY."
   (sw-profile-with-archives
    (konbini.app:make-service-spec
     :id :vault
-    :depends-on '(:fake-koseki)
+    :depends-on '(:koseki)
     :constructor #'sw-make-vault
     :capabilities (list (apply #'sw-vault-capability plants)))))
 

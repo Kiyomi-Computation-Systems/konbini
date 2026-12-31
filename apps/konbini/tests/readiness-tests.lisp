@@ -1,5 +1,5 @@
 ;;;; Readiness with a busy database and a shrunken pool (CD-28), on the full
-;;;; profile over a real listener: fake-koseki is required, fake-akaibu
+;;;; profile over a real listener: Koseki is required, fake-akaibu
 ;;;; optional.
 ;;;;
 ;;;; In WAL a reader does not wait for a writer. It does wait while the
@@ -62,9 +62,12 @@ its databases, the readiness timeouts +RD-TIMEOUT-MS+ and PAIRS set besides."
        (ctf-call-with-application
         directory
         (append pairs
-                (list (cons "fake-koseki.database.readiness-timeout-ms" timeout)
+                (list (cons "koseki.database.readiness-timeout-ms" timeout)
                       (cons "fake-akaibu.database.readiness-timeout-ms" timeout)))
         (lambda (application port)
+          ;; Koseki's worker is not critical, so the start does not wait for its first report,
+          ;; and until it comes the service is degraded
+          (true (fk-wait-until (lambda () (every #'null (mapcar #'third (rd-report application))))))
           (funcall function application port directory))
         :on-event on-event)))))
 
@@ -88,8 +91,8 @@ is not put back."
 
 (defun rd-pool (application name)
   (let ((service (spine-service application name)))
-    (if (string= name "fake-koseki")
-        (konbini.service.fake-koseki::%pool service)
+    (if (string= name "koseki")
+        (konbini.service.koseki:koseki-pool service)
         (konbini.service.fake-akaibu::%pool service))))
 
 (defun rd-busy-makes-not-ready (file expected-report)
@@ -113,7 +116,7 @@ answer 503 after the readiness timeout, and ready again when it is over."
 
 (define-test readiness-a-busy-required-database-is-not-ready
   (rd-busy-makes-not-ready "koseki.db"
-                           '(("fake-koseki" nil (:database-busy))
+                           '(("koseki" nil (:database-busy))
                              ("fake-akaibu" t ())
                              ("fake-shimbun" t ())
                              ("fake-tenki" t ()))))
@@ -122,7 +125,7 @@ answer 503 after the readiness timeout, and ready again when it is over."
   "ADR 0007: an enabled service's database is readiness-critical, optional
 service or not."
   (rd-busy-makes-not-ready "akaibu.db"
-                           '(("fake-koseki" t ())
+                           '(("koseki" t ())
                              ("fake-akaibu" nil (:database-busy))
                              ("fake-shimbun" t ())
                              ("fake-tenki" t ()))))
@@ -166,17 +169,17 @@ connection is no loss."
 (define-test readiness-the-required-service-s-shrunken-pool-is-degraded-then-not-ready
   (multiple-value-bind (on-event events) (bz-events-recorder)
     (rd-call-with-full
-     '(("fake-koseki.database.pool-size" . "2"))
+     '(("koseki.database.pool-size" . "2"))
      (lambda (application port directory)
        (declare (ignore directory))
-       (rd-lose-connection! (rd-pool application "fake-koseki"))
+       (rd-lose-connection! (rd-pool application "koseki"))
        (is equal '(200 "{\"status\":\"ready\",\"degraded\":true}") (rd-ready port))
-       (is equal '((:warn "readiness_degraded" "service" "fake-koseki"
+       (is equal '((:warn "readiness_degraded" "service" "koseki"
                     "reasons" "pool-shrunken"))
            (rd-degraded-events events))
-       (rd-lose-connection! (rd-pool application "fake-koseki"))
-       (is equal '("fake-koseki" nil (:pool-saturated))
-           (assoc "fake-koseki" (rd-report application) :test #'string=))
+       (rd-lose-connection! (rd-pool application "koseki"))
+       (is equal '("koseki" nil (:pool-saturated))
+           (assoc "koseki" (rd-report application) :test #'string=))
        (is equal '(503 "{\"status\":\"not_ready\"}") (rd-ready port)))
      :on-event on-event)))
 

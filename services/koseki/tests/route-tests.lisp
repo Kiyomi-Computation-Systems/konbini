@@ -37,7 +37,7 @@
                 "accounts.createSubject" "accounts.replaceSubjectState"
                 "accounts.createPasswordSetup" "accounts.listSubjectSessions"
                 "accounts.deleteSubjectSession" "accounts.listSubjectApiTokens"
-                "accounts.deleteSubjectApiToken")
+                "accounts.deleteSubjectApiToken" "accounts.listAuditEvents")
         (mapcar #'konbini.lib.http:operation-id operations))
     (true (every (lambda (operation)
                    (and (eq :administration (konbini.lib.http:operation-kind operation))
@@ -60,7 +60,8 @@
                 ("accounts.createPasswordSetup") ("accounts.listSubjectSessions")
                 ("accounts.deleteSubjectSession" ((:own-subject "subject_id")))
                 ("accounts.listSubjectApiTokens")
-                ("accounts.deleteSubjectApiToken" ((:own-subject "subject_id"))))
+                ("accounts.deleteSubjectApiToken" ((:own-subject "subject_id")))
+                ("accounts.listAuditEvents"))
         (mapcar (lambda (operation)
                   (cons (konbini.lib.http:operation-id operation)
                         (konbini.lib.http:operation-token-rules operation)))

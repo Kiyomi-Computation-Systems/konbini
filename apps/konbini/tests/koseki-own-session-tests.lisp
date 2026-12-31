@@ -540,10 +540,9 @@ the call: no window ends meanwhile, however slow the machine."
                           (list :get +kso-current+ "accounts.getCurrentSession")
                           (list :post +kso-rotation+ "accounts.rotateSession")
                           (list :delete (kso-target +ks-nobody+) "accounts.deleteSession")))
-        (pointers '("/paths/~1api~1v1~1accounts~1sessions/get"
-                    "/paths/~1api~1v1~1accounts~1sessions~1current/get"
-                    "/paths/~1api~1v1~1accounts~1sessions~1current~1rotation/post"
-                    "/paths/~1api~1v1~1accounts~1sessions~1{session_id}/delete")))
+        (pointers
+          (ksl-owned-pointers
+           'every-documented-answer-of-the-operations-on-sessions-is-given-and-no-other)))
     (ksi-call
      (lambda (application port events path hasher)
        (declare (ignore events path hasher))

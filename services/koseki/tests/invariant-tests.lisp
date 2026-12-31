@@ -42,6 +42,10 @@
     (invariant-event 3 "password_rehashed" :resource 12)
     ;; the one kind that may be about nobody (the owner, 2026-12-31)
     (invariant-event 4 "verifier_key_changed")
+    ;; the revoked session of s-2 is of a generation that was retired since
+    "INSERT INTO verifier_key_generations VALUES ('session', 's2', zeroblob(32), 1)"
+    "INSERT INTO verifier_key_generations VALUES ('token', 't1', zeroblob(32), 1)"
+    "INSERT INTO verifier_key_generations VALUES ('token', 't2', zeroblob(32), 5)"
     "INSERT INTO idempotency_records VALUES ('s-1', 'POST', '/subjects', 'o', 'k', zeroblob(32), 1, 201, '[]', NULL, NULL)")
   "Rows that break nothing.")
 
@@ -73,7 +77,7 @@
 rows of *INVARIANT-SOUND-ROWS*.")
 
 (defparameter *invariant-plants*
-  '(("login-name-unique" ("s-1" "s-4")
+  `(("login-name-unique" ("s-1" "s-4")
      "INSERT INTO accounts VALUES ('s-4', 'hana', 'Other', 'active', 1, 1, 1)")
     ("one-account-per-subject" ("s-2" "s-2")
      "INSERT INTO accounts VALUES ('s-2', 'other', 'Other', 'active', 1, 1, 1)")
@@ -177,6 +181,34 @@ rows of *INVARIANT-SOUND-ROWS*.")
      "UPDATE audit_events SET actor = 'hana' WHERE kind = 'account_provisioned'")
     ("event-identifiers-opaque" ()
      "UPDATE audit_events SET request_id = 'hana' WHERE kind = 'session_issued'")
+    ,@(mapcar (lambda (plant)
+                `(,(first plant) ()
+                  ,(format nil "UPDATE verifier_key_generations SET ~A WHERE generation = 't1'"
+                           (second plant))))
+              '(("generation-purpose-known" "purpose = 'other'")
+                ("generation-purpose-known" "purpose = NULL")
+                ("generation-label-well-formed" "generation = ''")
+                ("generation-label-well-formed" "generation = NULL")
+                ("generation-label-well-formed" "generation = 'a key'")
+                ("generation-label-well-formed" "generation = zeroblob(2)")
+                ("generation-label-well-formed" "generation = 'a23456789012345678901234567890123'")
+                ("generation-digest-is-32-octets" "digest = zeroblob(31)")
+                ("generation-digest-is-32-octets" "digest = zeroblob(33)")
+                ("generation-digest-is-32-octets" "digest = 'abcdefghijklmnopqrstuvwxyz012345'")
+                ("generation-digest-is-32-octets" "digest = NULL")
+                ("generation-has-time" "accepted_at_ms = NULL")
+                ("generation-has-time" "accepted_at_ms = 'abc'")
+                ("generation-stored-once" "generation = 't2'")))
+    ("two-generations-per-purpose-at-most" ()
+     "INSERT INTO verifier_key_generations VALUES ('token', 't3', zeroblob(32), 5)")
+    ("generations-of-both-purposes-or-none" ()
+     "DELETE FROM verifier_key_generations WHERE purpose = 'token'")
+    ("generations-of-both-purposes-or-none" ()
+     "DELETE FROM verifier_key_generations WHERE purpose = 'session'")
+    ("key-change-has-no-actor-and-no-request" ("0199d0c5-7a10-7c3e-9f10-000000000004")
+     "UPDATE audit_events SET actor = '0199d0c5-7a10-7c3e-9f10-000000000011' WHERE kind = 'verifier_key_changed'")
+    ("key-change-has-no-actor-and-no-request" ("0199d0c5-7a10-7c3e-9f10-000000000004")
+     "UPDATE audit_events SET request_id = '0199d0c5-7a10-7c3e-9f10-000000000011' WHERE kind = 'verifier_key_changed'")
     ("no-active-admin" () "UPDATE accounts SET state = 'disabled' WHERE subject = 's-1'")
     ("no-active-admin" () "DELETE FROM account_permissions")
     ("no-active-admin" () "DELETE FROM password_credentials WHERE subject = 's-1'"))
@@ -348,7 +380,7 @@ rows of *INVARIANT-SOUND-ROWS*.")
         ("consumed-setup-token-has-its-event" ,ren
          ,(change "audit_events" 72 (format nil "resource = '~A'" (uuid 85))))
         ("consumed-setup-token-has-its-event" ,ren
-         ,(setup-token 85 (uuid 60) :consumed 1))
+         ,(setup-token 85 (uuid 60) :consumed 2))
         ("setup-token-with-redemption-event-is-consumed" ,ren
          ,(change "password_setup_tokens" 61 "consumed_at_ms = NULL, revoked_at_ms = 6"))
         ("one-redemption-per-setup-token" ,ren
@@ -369,6 +401,10 @@ rows of *INVARIANT-SOUND-ROWS*.")
          ,(change "audit_events" 74 "kind = 'api_token_rotated'"))
         ("no-active-session-from-before-a-disablement" ,ren
          ,(change "sessions" 62 "revoked_at_ms = NULL"))
+        ("endless-api-token-names-an-accepted-generation" ,ren
+         ,(change "api_tokens" 67 "expires_at_ms = NULL, generation = 't9'"))
+        ("endless-api-token-names-an-accepted-generation" ,ren
+         ,(change "api_tokens" 67 "expires_at_ms = NULL, generation = 's2'"))
         ("api-token-with-revocation-event-is-revoked" ,ren
          ,(change "api_tokens" 68 "revoked_at_ms = NULL"))
         ("api-token-account-has-password" ("s-6") ,no-password ,(api-token 85 "s-6" 6))
@@ -496,6 +532,49 @@ constraint, so that a row the schema refuses can be written."
                      (append *invariant-owner-rows*
                              (list "DELETE FROM audit_events WHERE kind = 'session_issued'"))))))
 
+(define-test a-row-that-ended-or-expires-may-name-a-retired-generation
+  ;; KEY-03 retires a generation when nothing effective depends on it, and leaves the rows. Whether what
+  ;; is not revoked has expired depends on a clock that the verifier does not have
+  (flet ((change (table number change)
+           (format nil "UPDATE ~A SET generation = 't0'~A WHERE id = '~A'" table change
+                   (invariant-uuid number))))
+    (is equal '()
+        (apply #'invariant-findings-after
+               (append *invariant-token-rows*
+                       (list (change "sessions" 65 "") (change "password_setup_tokens" 69 "")
+                             (change "api_tokens" 67 "")
+                             ;; revoked, and without an expiry
+                             (change "api_tokens" 68 ""))))))
+  ;; before the first start since the table was made there is nothing to compare with
+  (is equal '()
+      (apply #'invariant-findings-after
+             (append *invariant-token-rows*
+                     (list (format nil "UPDATE api_tokens SET expires_at_ms = NULL WHERE id = '~A'"
+                                   (invariant-uuid 67))
+                           "DELETE FROM verifier_key_generations")))))
+
+(define-test what-retention-took-half-of-is-no-violation
+  ;; a run removes the events in batches, the oldest first, and a batch may end between two of one
+  ;; millisecond; the process may die there. WATCHED: with <= for the consumption, and without the
+  ;; older event for the sign-ins
+  (flet ((left (rows &rest numbers)
+           "What is found with the events NUMBERS and those after them removed as a batch would."
+           (mapcar #'finding-name
+                   (apply #'invariant-findings-after
+                          (append rows
+                                  (list "DELETE FROM audit_events WHERE occurred_at_ms < 5")
+                                  (mapcar (lambda (number)
+                                            (format nil "DELETE FROM audit_events WHERE id = '~A'"
+                                                    (invariant-uuid number)))
+                                          numbers))))))
+    ;; four sign-ins in the millisecond 5, of which two sessions stand and one event does
+    (is equal '() (left *invariant-owner-rows* 41 42 43 44 45 46))
+    ;; the redemption in the millisecond 5, and another event of the same one
+    (is equal '() (left (append *invariant-token-rows*
+                                (list (format nil "UPDATE audit_events SET occurred_at_ms = 5 WHERE id >= '~A'"
+                                              (invariant-uuid 72))))
+                        72))))
+
 (define-test every-check-has-a-violation-planted
   ;; WP34 adds its check to the list and its plant here
   (is equal '()
@@ -588,7 +667,10 @@ constraint, so that a row the schema refuses can be written."
                                                 ;; one by its owner has no resource
                                                 :resource (unless (eq :password-changed (car kind))
                                                             (invariant-uuid 12))
-                                                :actor (invariant-uuid 11) :now 1)))
+                                                ;; at a start nobody acts
+                                                :actor (unless (eq :verifier-key-changed (car kind))
+                                                         (invariant-uuid 11))
+                                                :now 1)))
             +audit-event-kinds+
             (alexandria:iota (length +audit-event-kinds+) :start 100))
       (is = (length +audit-event-kinds+)
@@ -601,7 +683,8 @@ constraint, so that a row the schema refuses can be written."
       (apply #'invariant-findings-after
              (mapcar (lambda (kind number)
                        (invariant-event number kind
-                                        :subject 11 :actor 11
+                                        :subject 11
+                                        :actor (unless (string= "verifier_key_changed" kind) 11)
                                         :resource (unless (string= "password_changed" kind) 12)))
                      '("session_rotated" "session_revoked" "password_changed" "account_changed"
                        "account_disabled" "account_enabled" "setup_token_issued"

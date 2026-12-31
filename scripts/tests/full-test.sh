@@ -23,6 +23,21 @@ cp "$exe" "$tmp/konbini"
 exe=$tmp/konbini
 mkdir "$tmp/empty"
 
+# Koseki's secrets, by reference: two random verifier keys, a blocklist and the password of the
+# one administrator. Each is written by a builtin, so no command line holds one.
+secrets=$tmp/secrets
+mkdir "$secrets"
+# random_hex N: N random octets as hexadecimal text.
+random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+session_key=$(random_hex 32)
+token_key=$(random_hex 32)
+password=pw-canary-$(random_hex 12)
+printf '%s' "$session_key" >"$secrets/session-key"
+printf '%s' "$token_key" >"$secrets/token-key"
+printf 'blocklisted-canary\n' >"$secrets/blocklist"
+printf '%s\n' "$password" >"$secrets/password"
+printf '%s\n' "$(random_hex 32)" >"$secrets/other-key"
+
 # full_case: a fresh directory and a port; the two database paths, not yet
 # migrated.
 full_case() {
@@ -35,7 +50,8 @@ full_case() {
 }
 
 # in_empty [VARIABLE=VALUE ...] -- ARGUMENT...: replace this shell with the
-# executable, in the empty directory, with the case's two database paths.
+# executable, in the empty directory, with the case's two database paths and
+# Koseki's references.
 in_empty() {
   cd "$tmp/empty" || exit 99
   variables=
@@ -44,7 +60,12 @@ in_empty() {
   # unquoted on purpose: no value here holds a space
   exec env -i "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
     KONBINI_APPLICATION_PUBLIC_ORIGIN="$KONBINI_APPLICATION_PUBLIC_ORIGIN" \
-    KONBINI_FAKE_KOSEKI_DATABASE_PATH="$koseki" KONBINI_FAKE_AKAIBU_DATABASE_PATH="$akaibu" \
+    KONBINI_KOSEKI_DATABASE_PATH="$koseki" KONBINI_FAKE_AKAIBU_DATABASE_PATH="$akaibu" \
+    KONBINI_KOSEKI_SESSION_VERIFIER_KEY_REF="file:$secrets/session-key" \
+    KONBINI_KOSEKI_SESSION_VERIFIER_KEY_LABEL=s1 \
+    KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_REF="file:$secrets/token-key" \
+    KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_LABEL=t1 \
+    KONBINI_KOSEKI_PASSWORD_BLOCKLIST_REF="file:$secrets/blocklist" \
     $variables "$exe" "$@"
 }
 
@@ -58,8 +79,8 @@ run() {
 }
 
 migrate_both() {
-  run migrate-koseki migrate fake-koseki
-  [ "$status" = 0 ] || { bad "cannot migrate fake-koseki"; return 1; }
+  run migrate-koseki migrate koseki
+  [ "$status" = 0 ] || { bad "cannot migrate koseki"; return 1; }
   run migrate-akaibu migrate fake-akaibu
   [ "$status" = 0 ] || { bad "cannot migrate fake-akaibu"; return 1; }
 }
@@ -108,29 +129,66 @@ status_of() { # PATH CODE
   check "GET $1 is $2 (was $code)" [ "$code" = "$2" ]
 }
 
-# The credentials of one subject, an administrator's token among them. The archives
-# take no request without one.
-subject=0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d
-session_canary=session-canary-81c4
-csrf_canary=csrf-canary-52e7
-token_canary=token-canary-39b0
-cookie="Cookie: __Host-konbini_session=$session_canary"
-bearer="Authorization: Bearer $token_canary"
-# add_credentials: put them into the case's migrated fake-koseki database.
-add_credentials() {
-  check "the credentials are stored" \
-    sh -c 'cd "$1" && shift && "$@" >/dev/null 2>&1' sh "$root" "$sealed" --non-interactive \
-    --load apps/konbini/tests/process/add-credentials.lisp --end-toplevel-options \
-    "$koseki" "$subject" "$session_canary" "$csrf_canary" "$token_canary"
+# request METHOD PATH BODY [HEADER ...]: one request of the headers and, unless
+# BODY is empty, of a JSON body; $code and $dir/reply as for get.
+request() {
+  method=$1; path=$2; body=$3; shift 3
+  { printf '%s %s HTTP/1.1\r\nHost: h\r\n' "$method" "$path"
+    for header in "$@"; do printf '%s\r\n' "$header"; done
+    [ -z "$body" ] ||
+      printf 'Content-Type: application/json\r\nContent-Length: %s\r\n' "${#body}"
+    printf '\r\n%s' "$body"; } >"$dir/ask"
+  get "@$dir/ask"
 }
 # ask CODE METHOD PATH [HEADER ...]: one request with the headers.
 ask() {
   expected=$1; method=$2; path=$3; shift 3
-  { printf '%s %s HTTP/1.1\r\nHost: h\r\n' "$method" "$path"
-    for header in "$@"; do printf '%s\r\n' "$header"; done
-    printf '\r\n'; } >"$dir/ask"
-  get "@$dir/ask"
+  request "$method" "$path" '' "$@"
   check "$method $path with $# headers is $expected (was $code)" [ "$code" = "$expected" ]
+}
+# send CODE METHOD PATH BODY [HEADER ...]: ask, with a JSON body.
+send() {
+  expected=$1; method=$2; path=$3; body=$4; shift 4
+  request "$method" "$path" "$body" "$@"
+  check "$method $path with a body and $# headers is $expected (was $code)" [ "$code" = "$expected" ]
+}
+# member NAME: the value of the string member NAME of the reply's body.
+member() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$dir/reply" | head -1; }
+origin="Origin: $KONBINI_APPLICATION_PUBLIC_ORIGIN"
+# sign_in NAME CODE: sign NAME in with the password. A 201 sets $cookie, $csrf
+# (header lines) and $session_text, the cookie's value.
+sign_in() {
+  send "$2" POST /api/v1/accounts/sessions \
+    "{\"login_name\":\"$1\",\"password\":\"$password\"}"
+  [ "$code" = 201 ] || return 0
+  session_text=$(sed -n 's/^[Ss]et-[Cc]ookie: __Host-konbini_session=\([^;]*\);.*/\1/p' "$dir/reply")
+  cookie="Cookie: __Host-konbini_session=$session_text"
+  csrf_text=$(member csrf_token)
+  csrf="X-CSRF-Token: $csrf_text"
+  check "sign-in: a cookie and a CSRF token are issued" [ -n "$session_text" -a -n "$csrf_text" ]
+}
+# mint PERMISSIONS: an API token of the signed-in account that holds the JSON
+# array PERMISSIONS; $token_text is its secret.
+mint() {
+  send 201 POST /api/v1/accounts/api-tokens "{\"label\":\"t\",\"permissions\":$1}" \
+    "$cookie" "$csrf" "$origin"
+  token_text=$(member token)
+  check "a token is issued" [ -n "$token_text" ]
+}
+# rows FILE DATABASE: the number of rows of each table of DATABASE, into FILE.
+rows() {
+  (cd "$root" && "$sealed" --non-interactive --load apps/konbini/tests/process/count-rows.lisp \
+     --end-toplevel-options "$2") </dev/null 2>"$dir/rows.err" | grep '^count ' >"$1"
+  check "the rows of $2 are counted" [ -s "$1" ]
+}
+# counted FILE TABLE: the count that FILE has for TABLE.
+counted() { sed -n "s/^count $2 //p" "$1"; }
+# copy_database FROM TO: a database that no process holds, with its log.
+copy_database() {
+  for suffix in '' -wal; do
+    [ -e "$1$suffix" ] && cp "$1$suffix" "$2$suffix"
+  done
+  return 0
 }
 
 ### 0. The facts of the artifact.
@@ -142,22 +200,57 @@ check "version: the version is a development one" \
   sh -c 'head -1 "$1" | grep -Eq "^konbini [0-9]+\.[0-9]+\.[0-9]+-dev$"' sh "$dir/version.out"
 check "version: nothing on stderr" no test -s "$dir/version.err"
 
-### 1. The default activation: four capabilities at their default mounts.
+### The one administrator, its session and its tokens. A database that has served once is made
+### here, with one hash for create-admin and one for the sign-in; later cases take a copy of it, so
+### the same session and tokens are good in them.
 full_case
 migrate_both
-add_credentials
+run admin create-admin --login-name ada --password-ref "file:$secrets/password"
+check "setup: create-admin exits 0 (was $status)" [ "$status" = 0 ]
+serve a
+check "setup: ready" wait_code /health/ready 200 30
+sign_in ada 201
+cp "$dir/reply" "$tmp/signed-in"
+admin_session=$session_text
+admin_cookie=$cookie
+admin_csrf=$csrf
+admin_csrf_text=$csrf_text
+ask 200 GET /api/v1/accounts/me "$cookie"
+subject=$(member id)
+check "setup: me names the account" [ -n "$subject" -a "$(member login_name)" = ada ]
+mint '["admin"]'
+admin_token=$token_text
+bearer="Authorization: Bearer $token_text"
+mint '[]'
+plain_token=$token_text
+plain="Authorization: Bearer $token_text"
+stop a
+check "setup: SIGTERM ends with status 0" [ "$status" = 0 ]
+template=$koseki
+# seeded_case: full_case, with koseki's database as the setup left it.
+seeded_case() {
+  full_case
+  copy_database "$template" "$koseki"
+}
+
+### 1. The default activation: four capabilities at their default mounts.
+seeded_case
+migrate_both
 serve a
 check "ready within 30 seconds" wait_code /health/ready 200 30
 # The first failing test of WP21.
 ask 200 GET /api/v1/archives/items "$bearer"
 status_of /api/v1/archives/items 401
-status_of /api/v1/accounts/status 200
-status_of /api/v1/accounts/session 401
-status_of /api/v1/accounts/audit 401
+status_of /api/v1/accounts/me 401
+status_of /api/v1/accounts/sessions/current 401
+status_of /api/v1/admin/accounts/audit-events 401
+ask 200 GET /api/v1/accounts/me "$admin_cookie"
+check "me names the account to its session" [ "$(member login_name)" = ada ]
+ask 200 GET /api/v1/accounts/me "$bearer"
 status_of /api/v1/reader/feeds 200
 status_of '/api/v1/weather/current?latitude=35.6&longitude=139.7' 200
 # The mounts are the capabilities' names, never a provider's identifier.
-for path in /api/v1/fake-akaibu /api/v1/fake-akaibu/items /api/v1/fake-koseki/status \
+for path in /api/v1/fake-akaibu /api/v1/fake-akaibu/items /api/v1/koseki/me \
   /api/v1/fake-shimbun/feeds '/api/v1/fake-tenki/current?latitude=1&longitude=2'; do
   status_of "$path" 404
 done
@@ -168,11 +261,12 @@ check "the served document is the one make openapi PROFILE=full writes" \
 check "the served document's strong ETag is its digest" [ \
   "$(sed -n 's/^[Ee][Tt][Aa][Gg]: //p' "$dir/reply")" = \
   "\"sha256:$(sha256sum <"$dir/served.json" | cut -d' ' -f1)\"" ]
-for path in /api/v1/accounts/status /api/v1/accounts/session /api/v1/accounts/audit \
-  /api/v1/accounts/sessions '/api/v1/accounts/subjects/{subject_id}/state' \
+for path in /api/v1/accounts/me /api/v1/accounts/sessions/current /api/v1/accounts/sessions \
+  /api/v1/accounts/api-tokens /api/v1/admin/accounts/subjects \
+  '/api/v1/admin/accounts/subjects/{subject_id}/state' /api/v1/admin/accounts/audit-events \
   /api/v1/archives/items \
   '/api/v1/archives/items/{item_id}' /api/v1/reader/feeds /api/v1/weather/current \
-  /api/v1/admin/accounts/session '/api/v1/admin/accounts/subjects/{subject_id}' \
+  '/api/v1/admin/accounts/subjects/{subject_id}' \
   /api/v1/admin/archives/item-count; do
   check "the document has $path" document_has "$path"
 done
@@ -181,7 +275,7 @@ check "the document has no path under a provider's name" no grep -q '"/api/v1/fa
 # reads, neither in the document nor in the headers (or bodies) of answers.
 names='akaibu|shimbun|koseki|tenki'
 check "the served document holds no provider's name" no grep -qiE "$names" "$dir/served.json"
-for path in /health /health/ready /openapi.json /api/v1/accounts/status /api/v1/archives/items \
+for path in /health /health/ready /openapi.json /api/v1/accounts/me /api/v1/archives/items \
   /api/v1/reader/feeds '/api/v1/weather/current?latitude=35.6&longitude=139.7' /api/v1/nothing; do
   get "$path"
   check "GET $path was answered (was $code)" grep -q '^HTTP/' "$dir/reply"
@@ -189,6 +283,12 @@ for path in /health /health/ready /openapi.json /api/v1/accounts/status /api/v1/
 done
 ask 200 GET /api/v1/archives/items "$bearer"
 check "a list of items: no provider's name in the answer" no grep -qiE "$names" "$dir/reply"
+check "the sign-in's answer: no provider's name" no grep -qiE "$names" "$tmp/signed-in"
+for path in /api/v1/accounts/me /api/v1/accounts/sessions/current /api/v1/accounts/sessions \
+  /api/v1/accounts/api-tokens /api/v1/admin/accounts/subjects /api/v1/admin/accounts/audit-events; do
+  ask 200 GET "$path" "$admin_cookie"
+  check "GET $path: no provider's name in the answer" no grep -qiE "$names" "$dir/reply"
+done
 check "the executable has the koseki database open" opened "$koseki"
 check "the executable has the akaibu database open" opened "$akaibu"
 stop a
@@ -200,9 +300,8 @@ check "the build reports the profile" \
 check "nothing was written in the working directory" [ -z "$(ls -A "$tmp/empty")" ]
 
 ### 2. A mount moved by configuration moves the routes and the document.
-full_case
+seeded_case
 migrate_both
-add_credentials
 serve a KONBINI_APPLICATION_CAPABILITY_ARCHIVES_MOUNT=/api/v1/library
 check "moved: ready" wait_code /health/ready 200 30
 ask 200 GET /api/v1/library/items "$bearer"
@@ -217,22 +316,22 @@ stop a
 ### given, as ADR 0009 has it apply while disabled, and nothing is at it. The
 ### service is a deletion participant, so its lock is taken and its lock file
 ### made (ADR 0005, "Who takes the lock", AC 8).
-full_case
-run migrate-koseki migrate fake-koseki
+seeded_case
+run migrate-koseki migrate koseki
 check "disabled: koseki migrates" [ "$status" = 0 ]
 serve a KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
 check "disabled: ready without the archives" wait_code /health/ready 200 30
 status_of /api/v1/archives/items 404
-status_of /api/v1/accounts/status 200
+ask 200 GET /api/v1/accounts/me "$bearer"
 status_of /api/v1/reader/feeds 200
 status_of /openapi.json 200
 document_of "$dir/served.json"
-check "disabled: the document has the accounts" document_has /api/v1/accounts/status
+check "disabled: the document has the accounts" document_has /api/v1/accounts/me
 check "disabled: the document has no archives operation" \
   no grep -q -e '"/api/v1/archives' -e '"/api/v1/admin/archives' -e '"archives\.' \
   "$dir/served.json"
 check "disabled: the document has the administration of accounts" \
-  document_has /api/v1/admin/accounts/session
+  document_has /api/v1/admin/accounts/subjects
 check "disabled: the koseki database is open" opened "$koseki"
 check "disabled: the akaibu database is locked and not open" opened_lock_only "$akaibu"
 check "disabled: the lock file alone was made" lock_only_at "$akaibu"
@@ -242,7 +341,7 @@ check "disabled: the lock file alone after the stop" lock_only_at "$akaibu"
 
 # The same when the disabled service's database is there already: the file and
 # what is beside it keep their bytes and their times.
-full_case
+seeded_case
 migrate_both
 # snapshot PATH: the name, size, time and digest of PATH and each file beside
 # it whose name begins with its own.
@@ -268,7 +367,7 @@ check "disabled, locked: with operator_lock_held" \
   grep -q '"reason":"operator_lock_held"' "$dir/beside.out"
 first_koseki=$koseki
 koseki=$dir/second-koseki.db
-run migrate-second migrate fake-koseki
+run migrate-second migrate koseki
 check "disabled, locked: the second required database migrates" [ "$status" = 0 ]
 first_port=$port
 port=$((port + 200))
@@ -293,7 +392,7 @@ stop holder
 # A disabled participant whose directory is not there does not stop the start,
 # and nothing is made; an enabled one does.
 full_case
-run migrate-koseki migrate fake-koseki
+run migrate-koseki migrate koseki
 akaibu=$dir/absent/akaibu.db
 serve a KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
 check "disabled, no directory: ready" wait_code /health/ready 200 30
@@ -311,7 +410,7 @@ check "enabled, no directory: for a storage reason, not a held lock" \
 (cd "$root" && "$sealed" --non-interactive --load scripts/tests/composed-digests.lisp) \
   </dev/null >"$tmp/digests" 2>"$tmp/digests.err" || cat "$tmp/digests.err" >&2
 check "there are eight enablements" [ "$(grep -c ' sha256:' "$tmp/digests")" = 8 ]
-full_case
+seeded_case
 migrate_both
 while read -r with_akaibu with_shimbun with_tenki digest; do
   which="akaibu=$with_akaibu shimbun=$with_shimbun tenki=$with_tenki"
@@ -329,12 +428,12 @@ done <"$tmp/digests"
 ### 4. The required service cannot be disabled.
 full_case
 migrate_both
-serve a KONBINI_APPLICATION_SERVICE_FAKE_KOSEKI_ENABLED=false
+serve a KONBINI_APPLICATION_SERVICE_KOSEKI_ENABLED=false
 wait_exit "$pid" 30
 show a
 check "required: the start fails with status 1" [ "$status" = 1 ]
 check "required: the enable key is named" \
-  grep -q 'application.service.fake-koseki.enabled' "$dir/a.out"
+  grep -q 'application.service.koseki.enabled' "$dir/a.out"
 check "required: only events" only_json "$dir/a.out"
 get /health 3
 check "required: nothing listens" [ "$code" = refused ]
@@ -378,8 +477,8 @@ check "composition: nothing listened" [ "$answered" != 0 ]
 
 ### 6. CD-61: two database owners, each migrated, verified, backed up and
 ### restored.
-full_case
-for service in fake-koseki fake-akaibu; do
+seeded_case
+for service in koseki fake-akaibu; do
   run "migrate-$service" migrate "$service"
   check "$service: migrate exits 0" [ "$status" = 0 ]
   check "$service: migration_completed" \
@@ -396,9 +495,9 @@ for service in fake-koseki fake-akaibu; do
 done
 check "the two databases are two files" no cmp -s "$koseki" "$akaibu"
 check "the two backups are two files" \
-  no cmp -s "$dir/fake-koseki.backup" "$dir/fake-akaibu.backup"
-for service in fake-koseki fake-akaibu; do
-  case $service in fake-koseki) other=$akaibu ;; *) other=$koseki ;; esac
+  no cmp -s "$dir/koseki.backup" "$dir/fake-akaibu.backup"
+for service in koseki fake-akaibu; do
+  case $service in koseki) other=$akaibu ;; *) other=$koseki ;; esac
   other_before=$(sha256sum "$other")
   run "restore-$service" restore "$service" "$dir/$service.backup" \
     --backup "$dir/$service.previous" --confirm
@@ -412,54 +511,61 @@ for service in fake-koseki fake-akaibu; do
   check "$service: sound after the restore" \
     grep -q '"sound":true' "$dir/restored-$service.out"
 done
+# The restored accounts database answers: the account signs in on it.
+serve a
+check "restored koseki: ready" wait_code /health/ready 200 30
+sign_in ada 201
+stop a
+check "restored koseki: exit 0" [ "$status" = 0 ]
 run migrate-unknown migrate fake-shimbun
 check "a service without a database has no operator command" [ "$status" = 1 ]
 
-### 7. A real authenticator (Phase 3, WP9): fake-koseki's, which reads its own
-### database, answers for every service.
-full_case
+### 7. Koseki's authenticator, which reads its own database, answers for every service.
+seeded_case
 migrate_both
-add_credentials
 serve a
 check "authentication: ready" wait_code /health/ready 200 30
-csrf="X-CSRF-Token: $csrf_canary"
-origin="Origin: $KONBINI_APPLICATION_PUBLIC_ORIGIN"
-administrator=/api/v1/accounts/subjects/$subject/administrator
+cookie=$admin_cookie
+csrf=$admin_csrf
 ask 200 GET /api/v1/archives/caller "$cookie"
 check "authentication: another service names the session's subject" \
   grep -q -F "{\"subject_id\":\"$subject\",\"principal_kind\":\"session\"}" "$dir/reply"
-check "authentication: and shows no CSRF token" no grep -q -F "$csrf_canary" "$dir/reply"
+check "authentication: and shows no CSRF token" no grep -q -F "$admin_csrf_text" "$dir/reply"
 ask 200 GET /api/v1/archives/caller "$bearer"
 ask 401 GET /api/v1/archives/caller "Authorization: Bearer nobody"
-ask 200 GET /api/v1/accounts/session "$cookie"
+ask 401 GET /api/v1/archives/caller "Authorization: Bearer nobody" "$cookie"
+ask 200 GET /api/v1/accounts/sessions/current "$cookie"
 check "authentication: the authenticating service shows the CSRF token" \
-  grep -q -F "\"csrf_token\":\"$csrf_canary\"" "$dir/reply"
+  grep -q -F "\"csrf_token\":\"$admin_csrf_text\"" "$dir/reply"
 # the principal and the policy
-ask 403 GET /api/v1/accounts/session "$bearer"
-ask 403 GET /api/v1/accounts/audit "$cookie"
-ask 200 GET /api/v1/accounts/audit "$bearer"
+ask 403 GET /api/v1/accounts/sessions/current "$bearer"
+ask 403 GET /api/v1/admin/accounts/audit-events "$plain"
+ask 200 GET /api/v1/admin/accounts/audit-events "$bearer"
 # the administration capability: a group of each of two services (WP10)
 ask 200 GET /api/v1/admin/archives/item-count "$bearer"
 check "administration: the count is the archives'" grep -q -F '{"item_count":0}' "$dir/reply"
-ask 403 GET /api/v1/admin/archives/item-count "$cookie"
+ask 403 GET /api/v1/admin/archives/item-count "$plain"
 ask 401 GET /api/v1/admin/archives/item-count
-ask 204 DELETE "/api/v1/admin/accounts/subjects/$subject" "$bearer"
-ask 403 DELETE "/api/v1/admin/accounts/subjects/$subject" "$cookie" "$csrf" "$origin"
+send 201 POST /api/v1/admin/accounts/subjects \
+  '{"login_name":"bea","display_name":"Bea","permissions":[]}' "$bearer"
+send 403 POST /api/v1/admin/accounts/subjects \
+  '{"login_name":"cy","display_name":"Cy","permissions":[]}' "$plain"
 ask 404 GET /api/v1/admin "$bearer"
 # the CSRF token and the Origin of an unsafe request
-ask 204 DELETE "$administrator" "$cookie" "$csrf" "$origin"
-ask 403 DELETE "$administrator" "$cookie" "$origin"
-ask 403 DELETE "$administrator" "$cookie" "$csrf"
-ask 403 DELETE "$administrator" "$cookie" "$csrf" "Origin: https://evil.example"
-ask 204 DELETE "$administrator" "$bearer"
+send 201 POST /api/v1/archives/items '{"title":"by-cookie"}' "$cookie" "$csrf" "$origin"
+send 403 POST /api/v1/archives/items '{"title":"no-csrf"}' "$cookie" "$origin"
+send 403 POST /api/v1/archives/items '{"title":"no-origin"}' "$cookie" "$csrf"
+send 403 POST /api/v1/archives/items '{"title":"evil"}' "$cookie" "$csrf" \
+  "Origin: https://evil.example"
+send 201 POST /api/v1/archives/items '{"title":"by-bearer"}' "$bearer"
 stop a
 check "authentication: exit 0" [ "$status" = 0 ]
 check "authentication: only events" only_json "$dir/a.out"
 check "authentication: two Origins were refused" \
-  [ "$(grep -c '"event":"origin_refused","service":"fake-koseki"' "$dir/a.out")" = 2 ]
+  [ "$(grep -c '"event":"origin_refused","service":"fake-akaibu"' "$dir/a.out")" = 2 ]
 check "authentication: no credential is logged" \
-  no grep -q -e "$session_canary" -e "$csrf_canary" -e "$token_canary" -e evil.example \
-  "$dir/a.out" "$dir/a.err"
+  no grep -q -e "$admin_session" -e "$admin_csrf_text" -e "$admin_token" -e "$plain_token" \
+  -e evil.example "$dir/a.out" "$dir/a.err"
 
 ### A cursor key given by reference (WP4): a cursor outlives the process, and
 ### the secret is in nothing the executable writes.
@@ -475,9 +581,8 @@ post() {
   check "cursor key: item $1 is created (was $code)" [ "$code" = 201 ]
 }
 canary_nowhere() { no grep -q -F "$canary" "$dir/$1.out" "$dir/$1.err"; }
-full_case
+seeded_case
 migrate_both
-add_credentials
 # unquoted on purpose: two variables, and neither holds a space
 serve a $keyed
 check "cursor key: ready" wait_code /health/ready 200 30
@@ -512,8 +617,6 @@ check "cursor key: only events" only_json "$dir/d.out"
 ### administrator"; ADR 0005 AC 7).
 full_case
 migrate_both
-secret=command-canary-60d3
-printf '%s\n' "$secret" >"$dir/secret"
 # failed NAME REASON: the command NAME ended with status 1 and one event.
 failed() {
   check "$1: exit 1 (was $status)" [ "$status" = 1 ]
@@ -524,48 +627,65 @@ failed() {
 }
 run help --help
 check "command: the help lists the one that writes" \
-  grep -qx '  add-account --login-name NAME --password-ref REFERENCE' "$dir/help.out"
+  grep -q '^  create-admin --login-name NAME --password-ref REFERENCE' "$dir/help.out"
+check "command: the help lists the audit" grep -qx '  audit' "$dir/help.out"
 check "command: the help lists the one that reads" grep -qx '  count-items' "$dir/help.out"
-run add add-account --login-name ada --password-ref "file:$dir/secret"
+run add create-admin --login-name ada --password-ref "file:$secrets/password"
 check "command: exit 0 (was $status)" [ "$status" = 0 ]
 check "command: its event names the service" \
-  grep -q '"event":"account_added","service":"fake-koseki"' "$dir/add.out"
+  grep -q '"event":"admin_created","service":"koseki"' "$dir/add.out"
 check "command: one line" [ "$(wc -l <"$dir/add.out")" = 1 ]
 check "command: nothing on stderr" no test -s "$dir/add.err"
-run again add-account --login-name ada --password-ref "file:$dir/secret"
+run again create-admin --login-name ada --password-ref "file:$secrets/password"
 failed again login_name_conflict
-run usage add-account --login-name eve --password-ref "$secret"
+literal=literal-canary-60d3
+run usage create-admin --login-name eve --password-ref "$literal"
 check "command, a literal secret: exit 2" [ "$status" = 2 ]
 check "command, a literal secret: nothing on stdout" no test -s "$dir/usage.out"
 check "command, a literal secret: the help on stderr" \
   grep -q 'Usage: konbini COMMAND' "$dir/usage.err"
+check "command, a literal secret: it is not echoed" no grep -q -F "$literal" "$dir/usage.err"
 (in_empty KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false -- count-items) \
   </dev/null >"$dir/disabled.out" 2>"$dir/disabled.err"
 status=$?
 failed disabled service_disabled
-# Beside `serve`: the writer is refused by the lock. The reader is given the port
-# that `serve` holds, and would fail if it listened.
+# Beside `serve` (ADR 0014, ADR 0005): the writer is refused by the lock and writes
+# nothing; the readers run. The reader is given the port that `serve` holds, and
+# would fail if it listened. The rows are counted with the server stopped.
+serve first
+check "command: a first serve is ready" wait_code /health/ready 200 30
+stop first
+rows "$dir/before-rows" "$koseki"
+check "command: the one account is there" [ "$(counted "$dir/before-rows" accounts)" = 1 ]
 serve a
 check "command: serve is ready" wait_code /health/ready 200 30
-get /api/v1/accounts/status
-check "command: the row is there" grep -q -F '"account_count":1' "$dir/reply"
-run held add-account --login-name eve --password-ref "file:$dir/secret"
+run held create-admin --login-name eve --password-ref "file:$secrets/password"
 failed held operator_lock_held
+sign_in eve 401
 (in_empty KONBINI_APPLICATION_LISTENER_PORT="$port" -- count-items) \
   </dev/null >"$dir/beside.out" 2>"$dir/beside.err"
 status=$?
 check "command, beside serve: a reader exits 0 (was $status)" [ "$status" = 0 ]
 check "command, beside serve: it counted" \
   grep -q '"event":"items_counted","service":"fake-akaibu","item_count":0' "$dir/beside.out"
-get /api/v1/accounts/status
-check "command, beside serve: nothing was written" grep -q -F '"account_count":1' "$dir/reply"
+run audit-beside audit
+check "command, beside serve: audit exits 0 (was $status)" [ "$status" = 0 ]
+check "command, beside serve: audit completes" \
+  grep -q '"event":"audit_completed","service":"koseki"' "$dir/audit-beside.out"
+status_of /health/ready 200
 stop a
-check "command: no output holds the secret or the login name" \
-  no grep -qw -e "$secret" -e ada -e eve "$dir/add.out" "$dir/again.out" "$dir/usage.err" \
-  "$dir/held.out" "$dir/a.out"
+rows "$dir/after-rows" "$koseki"
+check "command, beside serve: nothing was written" cmp -s "$dir/before-rows" "$dir/after-rows"
+run after create-admin --login-name eve --password-ref "file:$secrets/password"
+check "command, after the stop: the same command succeeds (was $status)" [ "$status" = 0 ]
+rows "$dir/later-rows" "$koseki"
+check "command, after the stop: eve is there" [ "$(counted "$dir/later-rows" accounts)" = 2 ]
+check "command: no output holds the password or the login name" \
+  no grep -qw -e "$password" -e ada -e eve "$dir/add.out" "$dir/again.out" "$dir/usage.err" \
+  "$dir/held.out" "$dir/after.out" "$dir/audit-beside.out" "$dir/a.out"
 # A database that is not migrated is refused and not made.
 full_case
-run fresh add-account --login-name ada --password-ref env:HOME
+run fresh create-admin --login-name ada --password-ref "file:$secrets/password"
 failed fresh database_not_migrated
 check "command, not migrated: no database is made" no test -e "$koseki"
 check "command: nothing of the other service's database is made" nothing_at "$akaibu"
@@ -573,8 +693,7 @@ check "command: nothing of the other service's database is made" nothing_at "$ak
 # writes and one that reads (FL-APP-19).
 full_case
 migrate_both
-printf '%s\n' "$secret" >"$dir/secret"
-leave_log "$koseki" "INSERT INTO accounts (id) VALUES ('logged')"
+leave_log "$koseki" "INSERT INTO accounts VALUES ('logged', 'logged', 'Logged', 'active', 1, 1, 1)"
 leave_log "$akaibu" \
   "INSERT INTO items (id, subject, title, revision, created_at) VALUES ('1', 's', 'logged', 1, 't')"
 before=$(files_of "$akaibu")
@@ -584,13 +703,52 @@ check "command, log: a reader leaves the files" [ "$before" = "$(files_of "$akai
 damage "$koseki"
 damage "$akaibu"
 before=$(files_of "$koseki"; files_of "$akaibu")
-run writer add-account --login-name ada --password-ref "file:$dir/secret"
+run writer create-admin --login-name ada --password-ref "file:$secrets/password"
 failed writer database_unavailable
 run reader count-items
 failed reader database_unavailable
+run damaged-audit audit
+failed damaged-audit database_unavailable
 check "command, damaged: the files are unchanged" \
   [ "$before" = "$(files_of "$koseki"; files_of "$akaibu")" ]
 check "command, damaged: the logs are there" test -s "$koseki-wal" -a -s "$akaibu-wal"
+
+### 9. `audit` finds a violation and changes nothing: an audit event of a kind that is none.
+seeded_case
+run audit-clean audit
+check "audit: a sound database exits 0 (was $status)" [ "$status" = 0 ]
+check "audit: it completes" grep -q '"event":"audit_completed"' "$dir/audit-clean.out"
+leave_log "$koseki" "INSERT INTO audit_events VALUES ('0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d', 'no-such-kind', 'succeeded', '$subject', NULL, NULL, NULL, 1)"
+before=$(files_of "$koseki")
+run audit-bad audit
+failed_events() { grep -q "\"event\":\"command_failed\".*\"reason\":\"$1\"" "$2"; }
+check "audit: a violation exits 1 (was $status)" [ "$status" = 1 ]
+check "audit: invariant_violated" grep -q '"event":"invariant_violated"' "$dir/audit-bad.out"
+check "audit: the outcome is invariants_violated" failed_events invariants_violated "$dir/audit-bad.out"
+check "audit: the files are unchanged" [ "$before" = "$(files_of "$koseki")" ]
+
+### 10. A token key removed while tokens depend on it refuses the start (ADR 0012 AC 51).
+seeded_case
+migrate_both
+serve a KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_REF="file:$secrets/other-key" \
+  KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_LABEL=t2
+wait_code /health 200 30 2>/dev/null
+answered=$?
+wait_exit "$pid" 30
+show a
+check "premature retirement: the start fails with status 1 (was $status)" [ "$status" = 1 ]
+check "premature retirement: it is named" \
+  grep -q '"event":"verifier_generation_in_use".*"generation":"t1"' "$dir/a.out"
+check "premature retirement: nothing listened" [ "$answered" != 0 ]
+check "premature retirement: it never ran" no grep -q '"event":"application_running"' "$dir/a.out"
+check "premature retirement: no reference and no key is written" \
+  no grep -q -e "file:" -e "$secrets" -e "$token_key" "$dir/a.out" "$dir/a.err"
+
+# Nothing the run wrote holds the password, a verifier key or a credential.
+printf '%s\n' "$password" "$session_key" "$token_key" "$admin_session" "$admin_csrf_text" \
+  "$admin_token" "$plain_token" >"$tmp/canaries"
+check "no output of the executable holds a secret" \
+  no grep -q -F -f "$tmp/canaries" "$tmp"/case*/*.out "$tmp"/case*/*.err
 
 printf 'full-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

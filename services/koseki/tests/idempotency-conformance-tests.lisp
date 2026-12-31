@@ -151,11 +151,14 @@ token as the rotation left it."
            service subject kind))
 
 (defun conforming-cleanup (service)
-  "IDM-01 as the maintenance worker will do it: the worker is built by WP32, whose package puts it
-here in the place of the library's function."
+  "IDM-01 by the step of the maintenance run that does it."
   (with-pooled-connection (connection (koseki-pool service))
-    (with-write-transaction (connection)
-      (remove-expired-records! connection (service-now service) 500))))
+    (multiple-value-bind (absolute-ms idle-ms) (session-lifetimes service)
+      (with-write-transaction (connection)
+        (run-maintenance-batch! connection :idempotency-records
+                                :now (service-now service) :retention-days 365
+                                :absolute-ms absolute-ms :idle-ms idle-ms
+                                :limit +maintenance-batch-rows+)))))
 
 ;;; The run. WATCHED: the second look left out; a refusal stored; the body left out of the digest;
 ;;; the record of another subject found
@@ -191,10 +194,15 @@ here in the place of the library's function."
               ("accounts.rotateApiToken" :no-op :second))
       (konbini.lib.idempotency.conformance:idempotency-waivers (conforming-adapter))))
 
+(defun conforming-runs (group)
+  "The runs of GROUP in this package, each (SERVICE GROUP ADAPTER-LABEL)."
+  (remove group
+          (mapcar (lambda (run)
+                    (list (konbini.lib.test-support:conformance-assignment-service run)
+                          (konbini.lib.test-support:conformance-assignment-group run)
+                          (konbini.lib.test-support:conformance-assignment-adapter run)))
+                  (konbini.lib.test-support:conformance-runs "KONBINI.SERVICE.KOSEKI.TESTS"))
+          :key #'second :test-not #'string=))
+
 (define-test the-service-runs-the-idempotency-gate-once
-  (is equal '(("koseki" "idempotency-gate" "service"))
-      (mapcar (lambda (run)
-                (list (konbini.lib.test-support:conformance-assignment-service run)
-                      (konbini.lib.test-support:conformance-assignment-group run)
-                      (konbini.lib.test-support:conformance-assignment-adapter run)))
-              (konbini.lib.test-support:conformance-runs "KONBINI.SERVICE.KOSEKI.TESTS"))))
+  (is equal '(("koseki" "idempotency-gate" "service")) (conforming-runs "idempotency-gate")))

@@ -9,8 +9,8 @@
 ;;; name before SBCL starts.
 ;;;
 ;;; `spine` is the test-artifact profile of the Phase 1 plan. `full` is the
-;;; production composition of ADR 0002; until Phases 3 to 6 its four providers
-;;; are fakes and it is not released (Phase 2 plan, decision 22).
+;;; production composition of ADR 0002; until Phases 4 to 6 three of its four
+;;; providers are fakes and it is not released (Phase 2 plan, decision 22).
 
 (defpackage #:konbini.build
   (:use #:common-lisp)
@@ -35,17 +35,17 @@
              :fragment-sources
              (("spine-store" . "apps/konbini/tests/fixtures/spine-store/openapi.yaml")
               ("spine-echo" . "apps/konbini/tests/fixtures/spine-echo/openapi.yaml")))
-    ;; The four fake providers of the Phase 2 plan's WP21: not a released
-    ;; profile (decision 22).
+    ;; Koseki and three fake providers: not a released profile (Phase 2 plan,
+    ;; decision 22).
     ("full" :system "konbini.app/full"
             :factory ("KONBINI.APP.FULL" "MAKE-FULL-PROFILE")
             :artifact "build/konbini-full"
             :fragment-sources
-            (("accounts" . "apps/konbini/tests/fixtures/fake-koseki/openapi.yaml")
+            (("accounts" . "services/koseki/openapi.yaml")
              ("archives" . "apps/konbini/tests/fixtures/fake-akaibu/openapi.yaml")
              ("reader" . "apps/konbini/tests/fixtures/fake-shimbun/openapi.yaml")
              ("admin/accounts"
-              . "apps/konbini/tests/fixtures/fake-koseki/administration.yaml")
+              . "services/koseki/administration.yaml")
              ("admin/archives"
               . "apps/konbini/tests/fixtures/fake-akaibu/administration.yaml")
              ("weather" . "apps/konbini/tests/fixtures/fake-tenki/openapi.yaml"))))

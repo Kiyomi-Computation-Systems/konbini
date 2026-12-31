@@ -717,9 +717,9 @@ their printed form. Both have been authenticated and have passed the gate before
                            (list :delete nobody "accounts.deleteApiToken")
                            (list :post (kst-target +ks-nobody+ "/rotation")
                                  "accounts.rotateApiToken")))
-         (pointers '("/paths/~1api~1v1~1accounts~1api-tokens/"
-                     "/paths/~1api~1v1~1accounts~1api-tokens~1{token_id}/"
-                     "/paths/~1api~1v1~1accounts~1api-tokens~1{token_id}~1rotation/")))
+         (pointers
+           (ksl-owned-pointers
+            'every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other)))
     (ksi-call
      (lambda (application port events path hasher)
        (declare (ignore events hasher))

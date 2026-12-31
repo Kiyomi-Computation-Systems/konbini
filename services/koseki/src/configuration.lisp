@@ -64,11 +64,14 @@ service, since it authenticates, and cannot be disabled.
 | auth.max-tracked-keys | integer 1000 to 1000000 | 100000 |
 | auth.max-concurrent-hashes | integer 1 to 16 | 2 |
 | auth.hash-wait-ms | integer 100 to 10000 | 2000 |
+| maintenance.interval-hours | integer 1 to 168 | 24 |
+| audit.retention-days | integer 30 to 3650 | 365 |
 
 A key is exactly 64 lowercase hexadecimal digits (decided 2026-12-29), checked by the
 SECRET-VALIDATOR of each of the four references with the library's predicate. A generation label
-is 1 to 32 lowercase letters, digits and hyphens. The keys koseki.maintenance.*,
-koseki.audit.* and koseki.deletion.* come with the packages that read them (WP32, WP35)."
+is 1 to 32 lowercase letters, digits and hyphens. The last two are ADR 0014's (\"Maintenance work\",
+\"Audit access and retention\"). The keys koseki.deletion.* come with the package that reads them
+(WP35)."
   (%require-unprinted name 'string)
   (flet ((number (suffix minimum maximum default)
            (%declare name suffix (list :integer minimum maximum) :default default)))
@@ -88,7 +91,9 @@ koseki.audit.* and koseki.deletion.* come with the packages that read them (WP32
            (number "auth.window-seconds" 60 86400 900)
            (number "auth.max-tracked-keys" 1000 1000000 100000)
            (number "auth.max-concurrent-hashes" 1 16 2)
-           (number "auth.hash-wait-ms" 100 10000 2000)))))
+           (number "auth.hash-wait-ms" 100 10000 2000)
+           (number "maintenance.interval-hours" 1 168 24)
+           (number "audit.retention-days" 30 3650 365)))))
 
 (defun koseki-rules (name)
   "The cross-key rules of KOSEKI-DECLARATIONS for NAME:

@@ -1,6 +1,6 @@
 (in-package #:konbini.app.tests)
 
-;;;; Koseki in a profile that the tests build (Phase 3 plan, WP22 to WP24), until WP27 puts it into
+;;;; Koseki in a profile that the tests build (Phase 3 plan, WP22 to WP24), without the fakes of
 ;;;; `full`. Beside it stands VAULT, the approach plan's "small protected test service": it holds
 ;;;; nothing and answers who called. The tests are here and not in services/koseki/, since a service
 ;;;; may use nothing of the application (`make check-boundaries`). Helpers are prefixed KS-.
@@ -53,37 +53,11 @@
                                               :stages (list :handler #'ks-cookie))))
 
 (defun ks-profile ()
-  "Koseki, as WP27 will compose it, and VAULT."
+  "Koseki, as the profile `full` composes it, and VAULT."
   (make-profile
    :id :koseki-test
    :services
-   (list (make-service-spec
-          :id :koseki :required? t :database? t
-          :migration-registry #'konbini.service.koseki:koseki-registry
-          :constructor #'konbini.service.koseki:make-koseki-service
-          :authenticator #'konbini.service.koseki.http:koseki-authenticator
-          :declarations (konbini.service.koseki:koseki-declarations "koseki")
-          :rules (konbini.service.koseki:koseki-rules "koseki")
-          :capabilities
-          (list (make-capability-spec
-                 :id :accounts :default-mount "/api/v1/accounts"
-                 :manifest #'konbini.service.koseki.http:koseki-manifest
-                 :fragment #'konbini.service.koseki.http:koseki-fragment
-                 :administration
-                 (make-administration-group
-                  :manifest #'konbini.service.koseki.http:koseki-administration-manifest
-                  :fragment #'konbini.service.koseki.http:koseki-administration-fragment)))
-          :commands
-          (list (make-operator-command
-                 :id :create-admin
-                 :options (list (make-command-option :id :login-name :placeholder "NAME"
-                                                     :required? t)
-                                (make-command-option :id :password-ref :placeholder "REFERENCE"
-                                                     :required? t :secret? t)
-                                (make-command-option :id :display-name :placeholder "TEXT"))
-                 :description "create an administrator; REFERENCE is env:NAME or file:/absolute/path"
-                 :writes? t
-                 :function #'konbini.service.koseki:create-admin!)))
+   (list (profile-service (konbini.app.full:make-full-profile) :koseki)
          (make-service-spec
           :id :vault :depends-on '(:koseki) :constructor #'sw-make-vault
           :capabilities (list (make-test-capability
@@ -94,6 +68,22 @@
 
 (defvar *ks-directory-name* (spine-directory-name)
   "The one directory of KS-CALL-WITH-APPLICATION, empty at each call.")
+
+(defun ks-configuration (directory port &optional pairs)
+  "The configuration of KS-PROFILE with Koseki's database in DIRECTORY and the listener's PORT. PAIRS
+go before the defaults."
+  (let ((variables (mapcar (lambda (pair)
+                             (cons (konbini.lib.config:environment-name (car pair)) (cdr pair)))
+                           (append (st-allowing-insecure pairs) (ks-pairs directory)
+                                   (list (cons "application.listener.port"
+                                               (princ-to-string port)))))))
+    (st-assemble-profile-configuration
+     (ks-profile)
+     :reader (lambda () variables)
+     :resolver (lambda (reference &rest options)
+                 (declare (ignore options))
+                 (cdr (assoc (konbini.lib.config:secret-reference-payload reference)
+                             *ks-secrets* :test #'string=))))))
 
 (defun ks-call-with-application (function &optional pairs authenticator)
   "Call FUNCTION with a started application of KS-PROFILE on a real listener, its port, the reader
@@ -106,20 +96,7 @@ One call at a time: they have one directory in turn."
        (multiple-value-bind (on-event events) (bz-events-recorder)
          (ct-call-with-served-application
           (ks-profile)
-          (lambda (port)
-            (let ((variables (mapcar (lambda (pair)
-                                       (cons (konbini.lib.config:environment-name (car pair))
-                                             (cdr pair)))
-                                     (append (st-allowing-insecure pairs) (ks-pairs directory)
-                                             (list (cons "application.listener.port"
-                                                         (princ-to-string port)))))))
-              (st-assemble-profile-configuration
-               (ks-profile)
-               :reader (lambda () variables)
-               :resolver (lambda (reference &rest options)
-                           (declare (ignore options))
-                           (cdr (assoc (konbini.lib.config:secret-reference-payload reference)
-                                       *ks-secrets* :test #'string=))))))
+          (lambda (port) (ks-configuration directory port pairs))
           (lambda (application port) (funcall function application port events path))
           :on-event on-event :authenticator authenticator))))
    *ks-directory-name*))

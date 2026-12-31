@@ -13,15 +13,30 @@
                  (mapcar #'car (konbini.lib.json:json-object-members
                                 (oa-at document "paths")))))
 
+(alexandria:define-constant +adm-account-paths+
+    '("/api/v1/admin/accounts/subjects" "/api/v1/admin/accounts/subjects/{subject_id}"
+      "/api/v1/admin/accounts/subjects/{subject_id}/state"
+      "/api/v1/admin/accounts/subjects/{subject_id}/password-setups"
+      "/api/v1/admin/accounts/subjects/{subject_id}/sessions"
+      "/api/v1/admin/accounts/subjects/{subject_id}/sessions/{session_id}"
+      "/api/v1/admin/accounts/subjects/{subject_id}/api-tokens"
+      "/api/v1/admin/accounts/subjects/{subject_id}/api-tokens/{token_id}"
+      "/api/v1/admin/accounts/audit-events")
+  :test #'equal)
+
 (define-test two-services-each-contribute-a-group-and-each-operation-is-once-in-the-document
   ;; The starting test of WP10.
   (let ((document (compose-profile-document
                    (konbini.app.full:make-full-profile)
-                   '(:fake-koseki :fake-akaibu :fake-shimbun :fake-tenki) "0.0.0-dev")))
-    (is equal '("/api/v1/admin/accounts/session" "/api/v1/admin/accounts/subjects/{subject_id}"
-                "/api/v1/admin/archives/item-count")
-        (adm-paths document))
-    (dolist (id '("accounts.getAdministratorSession" "accounts.deleteSubject"
+                   '(:koseki :fake-akaibu :fake-shimbun :fake-tenki) "0.0.0-dev")))
+    (is equal (sort (cons "/api/v1/admin/archives/item-count" (copy-list +adm-account-paths+))
+                    #'string<)
+        (sort (copy-list (adm-paths document)) #'string<))
+    (dolist (id '("accounts.listSubjects" "accounts.getSubject" "accounts.updateSubject"
+                  "accounts.createSubject" "accounts.replaceSubjectState"
+                  "accounts.createPasswordSetup" "accounts.listSubjectSessions"
+                  "accounts.deleteSubjectSession" "accounts.listSubjectApiTokens"
+                  "accounts.deleteSubjectApiToken" "accounts.listAuditEvents"
                   "archives.countItems"))
       (is = 1 (count id (mapcar #'konbini.lib.openapi:triple-operation-id
                                 (konbini.lib.openapi:document-triples document))
@@ -39,41 +54,61 @@
   (au-call-with-full
    (lambda (application port events path)
      (declare (ignore events path))
-     (is equal '((:get "/api/v1/admin/accounts/session")
-                 (:delete "/api/v1/admin/accounts/subjects/{subject_id}"))
-         (adm-routes application))
-     (is equal '("/api/v1/admin/accounts/session" "/api/v1/admin/accounts/subjects/{subject_id}")
-         (adm-paths (ct-document port)))
+     (let ((templates (remove-duplicates (mapcar #'second (adm-routes application))
+                                         :test #'string= :from-end t)))
+       (is equal (sort (copy-list +adm-account-paths+) #'string<) (sort templates #'string<)))
+     (is = 11 (length (adm-routes application)))
+     (is equal (sort (copy-list +adm-account-paths+) #'string<)
+         (sort (copy-list (adm-paths (ct-document port))) #'string<))
      (is eql 404 (au-send port :get "/api/v1/admin/archives/item-count" (au-bearer))))
    '(("application.service.fake-akaibu.enabled" . "false"))))
 
 (define-test an-administrative-operation-answers-its-services-code-and-is-given-its-private-value
   (au-call-with-full
    (lambda (application port events path)
-     (declare (ignore application))
-     (au-add-credential! path "session" "session-of-eve" :admin? t :csrf-token +au-csrf+)
-     (flet ((ask (method path &rest headers)
-              (multiple-value-bind (status headers body)
-                  (apply #'au-send port method (concatenate 'string "/api/v1/admin" path) headers)
-                (declare (ignore headers))
-                (list status body)))
-            (code (answer) (list (first answer) (bd-member (second answer) "code"))))
-       (let ((sole (concatenate 'string "/accounts/subjects/"
-                                konbini.service.fake-koseki.http:*sole-administrator-id*))
-             (eve (au-cookie "session-of-eve")))
-         ;; last_admin is declared in the ordinary fragment of accounts
-         (let ((answer (ask :delete sole (au-bearer))))
-           (is equal '(409 "last_admin") (code answer))
-           (is equal konbini.service.fake-koseki.http:*sole-administrator-id*
-               (bd-member (second answer) "administrator_id")))
-         (is equal (list 200 (format nil "{\"authenticated\":true,\"csrf_token\":\"~A\"}"
-                                     +au-csrf+))
-             (ask :get "/accounts/session" eve))
-         (is equal '(200 "{\"item_count\":0}") (ask :get "/archives/item-count" eve))
-         ;; a session that is no administrator's, and the CSRF check of an unsafe method
-         (is equal '(403 "forbidden") (code (ask :get "/archives/item-count" (au-cookie))))
-         (is equal '(403 "forbidden") (code (ask :delete sole eve (ct-origin))))
-         (is equal '(401 "unauthorized") (code (ask :get "/archives/item-count")))
+     (au-add-account! path "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c0a" "eve"
+                      :admin? t :password-row? t)
+     (multiple-value-bind (eve-session eve-csrf)
+         (au-add-session! application path "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c0a"
+                          "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c0b" 11)
+       (let* ((eve (au-cookie eve-session))
+              (csrf (cons "X-CSRF-Token" eve-csrf))
+              (sole "/accounts/subjects/0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c0a"))
+         (flet ((ask (method target headers &optional body media-type)
+                  (multiple-value-bind (status response-headers response-body)
+                      (ks-request port method (concatenate 'string "/api/v1/admin" target)
+                                  :headers headers :body body
+                                  :media-type (or media-type "application/json"))
+                    (list status response-body response-headers)))
+                (code (answer) (list (first answer) (bd-member (second answer) "code"))))
+           (let ((etag (cdr (assoc "etag" (third (ask :get sole (list eve))) :test #'string=))))
+             ;; last_admin is declared in the fragment of accounts; hers is the only account
+             ;; that is an active administrator with a password
+             (is equal '(409 "last_admin")
+                 (code (ask :patch sole
+                            (list eve csrf (ct-origin) (cons "If-Match" etag))
+                            "{\"permissions\":[]}" "application/merge-patch+json"))))
+           (is equal '(200 "{\"item_count\":0}")
+               (subseq (ask :get "/archives/item-count" (list eve)) 0 2))
+           ;; a session that is no administrator's, and the CSRF check of an unsafe method
+           (is equal '(403 "forbidden") (code (ask :get "/archives/item-count" (list (au-cookie)))))
+           (is equal '(403 "forbidden")
+               (code (ask :delete (concatenate 'string sole "/sessions/" +au-session-id+)
+                          (list eve (ct-origin)))))
+           (is equal '(401 "unauthorized") (code (ask :get "/archives/item-count" '())))
+           ;; the private value names the caller's own session, which alone clears the cookie
+           (let ((other (ask :delete
+                             (concatenate 'string "/accounts/subjects/" +au-subject+
+                                          "/sessions/" +au-session-id+)
+                             (list eve csrf (ct-origin)))))
+             (is eql 204 (first other))
+             (false (assoc "set-cookie" (third other) :test #'string=)))
+           (let ((own (ask :delete
+                           (concatenate 'string sole
+                                        "/sessions/0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c0b")
+                           (list eve csrf (ct-origin)))))
+             (is eql 204 (first own))
+             (true (assoc "set-cookie" (third own) :test #'string=))))
          (is equal '() (bz-events-of events "request_failed")))))))
 
 ;;; ADM: GATE, which is required and authenticates, and SHOP, which is optional;

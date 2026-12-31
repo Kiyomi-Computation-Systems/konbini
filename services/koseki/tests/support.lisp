@@ -85,17 +85,27 @@ required key and the default, or a small number, of every other that has one. SE
                                ("auth.window-seconds" . 900)
                                ("auth.max-tracked-keys" . 100000)
                                ("auth.max-concurrent-hashes" . 2)
-                               ("auth.hash-wait-ms" . 2000))))
+                               ("auth.hash-wait-ms" . 2000)
+                               ("maintenance.interval-hours" . 24)
+                               ("audit.retention-days" . 365))))
                  :key #'car :test #'string= :from-end t))
         #'string< :key #'car))
 
 (defun service-of (slice &key (name "koseki") (clock (constantly 0))
                            (random-octets (make-fake-entropy 1))
-                           (wall-clock (constantly 1789309531482)) (log-event (constantly nil)))
-  "A service with the configuration SLICE, constructed as the application constructs one."
+                           (wall-clock (constantly 1789309531482)) (log-event (constantly nil))
+                           (worker-settings '(:restart-max 5 :restart-window-seconds 3600
+                                              :cancel-wait-ms 10000))
+                           (jitter (constantly 0)) (report-worker-event (constantly nil))
+                           (claims-open? (constantly nil)))
+  "A service with the configuration SLICE, constructed as the application constructs one, but that its
+claim gate is closed: the maintenance worker runs and changes nothing, unless a test is about it and
+gives a CLAIMS-OPEN? of its own."
   (make-koseki-service :name name :process-generation "generation-1" :configuration slice
                        :wall-clock wall-clock :clock clock
-                       :random-octets random-octets :log-event log-event))
+                       :random-octets random-octets :log-event log-event
+                       :worker-settings worker-settings :jitter jitter
+                       :report-worker-event report-worker-event :claims-open? claims-open?))
 
 (defun service-at (path &key (name "koseki"))
   "A service on the database at PATH."
@@ -112,9 +122,43 @@ required key and the default, or a small number, of every other that has one. SE
   (funcall open)
   (fake-argon2-value (make-fake-argon2)))
 
+(defun await-or-nil! (function &key (tries 12000))
+  "The first true value of FUNCTION, asked again every 5 ms, or NIL after TRIES, 60 s: a bound for a
+test that would never end, not one that a slow machine meets."
+  (nlet again ((tries tries))
+    (let ((value (funcall function)))
+      (cond (value value)
+            ((zerop tries) nil)
+            (t (sleep 0.005)
+               (again (1- tries)))))))
+
+(defun await! (what function)
+  "The first true value of FUNCTION, as AWAIT-OR-NIL! asks for it, or an error that names WHAT."
+  (or (await-or-nil! function) (error "it never came: ~A" what)))
+
+(defun worker-healthy? (service)
+  "True when the worker of SERVICE, which is started, has reported and is well."
+  (null (health-reasons (konbini.lib.lifecycle:supervisor-health
+                         (konbini.service.koseki::%supervisor service)))))
+
 (defun start! (service context ledger &key (opening #'open-and-fake))
-  "START-SERVICE!, which makes a hash of 64 MiB, with the fake library in its place."
-  (call-with-opening opening (lambda () (start-service! service context ledger))))
+  "START-SERVICE!, which makes a hash of 64 MiB, with the fake library in its place. No value. The
+start does not wait for the report of a worker that is not critical, so this does: a service is
+degraded until then."
+  (call-with-opening opening (lambda () (start-service! service context ledger)))
+  (await! "the report of the worker" (lambda () (worker-healthy? service)))
+  (values))
+
+(defun stop-and-release! (service ledger)
+  "Drain and stop SERVICE and release LEDGER, as the application does: the handle of the worker refuses
+while its thread is alive. What RELEASE-HANDLES! answers. Also for a start that failed."
+  (drain-service! service)
+  ;; the context's clock stands still, so the wait ends with the thread and not with the deadline
+  (stop-service! service (open-context))
+  (multiple-value-prog1 (release-handles! ledger)
+    ;; a thread that has ended may still be listed for a moment
+    (await! "the end of the worker's threads"
+            (lambda () (every #'sb-thread:thread-alive-p (sb-thread:list-all-threads))))))
 
 (defun open-context (&key (clock (constantly 0)) (deadline-ms 1000000)
                        (stop-requested? (constantly nil)))
@@ -133,13 +177,13 @@ counted from 1, and by every later one."
         (ledger (make-handle-ledger)))
     (unwind-protect (progn (start! service (open-context) ledger)
                            (funcall function service ledger))
-      (release-handles! ledger))))
+      (stop-and-release! service ledger))))
 
 (defmacro with-started-service ((service ledger path-or-service) &body body)
   "BODY with SERVICE, the one given or one on the database at the path given, started and LEDGER its handles, which are
 released afterwards."
   `(call-with-started-service ,path-or-service (lambda (,service ,ledger)
-                                      (declare (ignorable ,ledger))
+                                      (declare (ignorable ,service ,ledger))
                                       ,@body)))
 
 (defun milliseconds-of (function)

@@ -1,7 +1,8 @@
 ;;;; The full profile (ADR 0002, "Profile selection"; ADR 0003, "Initial default
 ;;;; mounts"; Phase 2 plan, WP21): the four capabilities of the product, each
-;;;; bound to a provider. All four providers are fakes until Phases 3 to 6, so
-;;;; the profile is not released (decision 22). Loading this file changes no
+;;;; bound to a provider. Koseki is real (Phase 3 plan, WP27); the other three
+;;;; providers are fakes until Phases 4 to 6, so the profile is not released
+;;;; (decision 22). Loading this file changes no
 ;;;; registry: the profile is a value that MAKE-FULL-PROFILE returns.
 
 (defpackage #:konbini.app.full
@@ -9,18 +10,18 @@
 closure\"; Phase 2 plan, WP21 and decisions 22, 23, 33 and 34).
 
 | Service | Required | Default-enabled | Database | Capability | Default mount |
-| fake-koseki | yes | yes | yes | :accounts | /api/v1/accounts |
+| koseki | yes | yes | yes | :accounts | /api/v1/accounts |
 | fake-akaibu | no | yes | yes | :archives | /api/v1/archives |
 | fake-shimbun | no | yes | no | :reader | /api/v1/reader |
 | fake-tenki | no | yes | no | :weather | /api/v1/weather |
 
-fake-koseki authenticates for all of them (Phase 3 plan, WP9). The three optional services start after fake-koseki. A public mount is the
-capability's, never the provider's identifier (ADR 0003). The providers are
-fakes until Phases 3 to 6, so the profile is not released. fake-koseki and
-fake-akaibu each contribute a group to the application's administration capability
-(Phase 3 plan, WP10), at /api/v1/admin/accounts and /api/v1/admin/archives. Each of
-the two has an operator command (Phase 3 plan, WP11): add-account, which writes, and
-count-items, which reads. fake-akaibu is the deletion participant archives (Phase 3
+Koseki authenticates for all of them. The three optional services start after it.
+A public mount is the capability's, never the provider's identifier (ADR 0003). The
+optional providers are fakes until Phases 4 to 6, so the profile is not released.
+Koseki and fake-akaibu each contribute a group to the application's administration capability
+(Phase 3 plan, WP10), at /api/v1/admin/accounts and /api/v1/admin/archives. The
+operator commands are Koseki's create-admin, which writes, and audit, which reads, and
+fake-akaibu's count-items, which reads. fake-akaibu is the deletion participant archives (Phase 3
 plan, WP33; ADR 0012).")
   (:use #:common-lisp)
   (:import-from #:konbini.app #:make-profile #:make-service-spec #:make-capability-spec
@@ -35,42 +36,47 @@ plan, WP33; ADR 0012).")
    :id :full
    :services
    (list (make-service-spec
-          :id :fake-koseki
+          :id :koseki
           :required? t
           :default-enabled? t
           :database? t
-          :migration-registry #'konbini.service.fake-koseki:fake-koseki-registry
-          :constructor #'konbini.service.fake-koseki:make-fake-koseki
-          :authenticator #'konbini.service.fake-koseki.http:fake-koseki-authenticator
+          :migration-registry #'konbini.service.koseki:koseki-registry
+          :constructor #'konbini.service.koseki:make-koseki-service
+          :authenticator #'konbini.service.koseki.http:koseki-authenticator
           :capabilities
           (list (make-capability-spec
                  :id :accounts
                  :default-mount "/api/v1/accounts"
-                 :manifest #'konbini.service.fake-koseki.http:fake-koseki-manifest
-                 :fragment #'konbini.service.fake-koseki.http:fake-koseki-fragment
+                 :manifest #'konbini.service.koseki.http:koseki-manifest
+                 :fragment #'konbini.service.koseki.http:koseki-fragment
                  :administration
                  (make-administration-group
-                  :manifest
-                  #'konbini.service.fake-koseki.http:fake-koseki-administration-manifest
-                  :fragment
-                  #'konbini.service.fake-koseki.http:fake-koseki-administration-fragment)))
-          :declarations (konbini.service.fake-koseki:fake-koseki-declarations "fake-koseki")
+                  :manifest #'konbini.service.koseki.http:koseki-administration-manifest
+                  :fragment #'konbini.service.koseki.http:koseki-administration-fragment)))
+          :declarations (konbini.service.koseki:koseki-declarations "koseki")
+          :rules (konbini.service.koseki:koseki-rules "koseki")
+          :stall-thresholds-seconds (konbini.service.koseki:koseki-stall-thresholds-seconds)
           :commands
           (list (make-operator-command
-                 :id :add-account
+                 :id :create-admin
                  :options (list (make-command-option :id :login-name :placeholder "NAME"
                                                      :required? t)
                                 (make-command-option :id :password-ref :placeholder "REFERENCE"
-                                                     :required? t :secret? t))
-                 :description "add an account; REFERENCE is env:NAME or file:/absolute/path"
+                                                     :required? t :secret? t)
+                                (make-command-option :id :display-name :placeholder "TEXT"))
+                 :description "create an administrator; REFERENCE is env:NAME or file:/absolute/path"
                  :writes? t
-                 :function #'konbini.service.fake-koseki:add-account!)))
+                 :function #'konbini.service.koseki:create-admin!)
+                (make-operator-command
+                 :id :audit
+                 :description "check the accounts database and change nothing"
+                 :function #'konbini.service.koseki:audit-database!)))
          (make-service-spec
           :id :fake-akaibu
           :required? nil
           :default-enabled? t
           :database? t
-          :depends-on '(:fake-koseki)
+          :depends-on '(:koseki)
           :migration-registry #'konbini.service.fake-akaibu:fake-akaibu-registry
           :constructor #'konbini.service.fake-akaibu:make-fake-akaibu
           :capabilities
@@ -99,7 +105,7 @@ plan, WP33; ADR 0012).")
           :id :fake-shimbun
           :required? nil
           :default-enabled? t
-          :depends-on '(:fake-koseki)
+          :depends-on '(:koseki)
           :constructor #'konbini.service.fake-shimbun:make-fake-shimbun
           :capabilities
           (list (make-capability-spec
@@ -112,7 +118,7 @@ plan, WP33; ADR 0012).")
           :id :fake-tenki
           :required? nil
           :default-enabled? t
-          :depends-on '(:fake-koseki)
+          :depends-on '(:koseki)
           :constructor #'konbini.service.fake-tenki:make-fake-tenki
           :capabilities
           (list (make-capability-spec

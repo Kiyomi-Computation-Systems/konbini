@@ -157,19 +157,13 @@ of libargon2, and Hana's account with *KS-PASSWORD*."
 
 ;;; The document
 
-(defun ksi-ledger-findings (recorder)
-  "What RECORDER's ledger lacks or has too much of for the sign-in: a documented status, media type
-or code that no request here was answered with, and the other way round."
-  (remove "/paths/~1api~1v1~1accounts~1sessions/post"
-          (ct-findings-text (konbini.lib.openapi:ledger-findings
-                             (ct-recorder-document recorder) (ct-recorder-observations recorder)))
-          :key #'second :test-not #'equal))
-
 (define-test every-documented-answer-of-the-sign-in-is-given-and-no-other
   ;; ADR 0008, "coverage gate"; the 403 is the application's. WATCHED: a status left out here
   (ksi-call
    (lambda (application port events path hasher)
      (let ((recorder (make-ct-recorder :document (ct-document port)))
+           (pointers (ksl-owned-pointers
+                      'every-documented-answer-of-the-sign-in-is-given-and-no-other))
            (good (format nil "{\"login_name\":\"hana\",\"password\":\"~A\"}" *ks-password*))
            (wrong "{\"login_name\":\"hana\",\"password\":\"no\"}")
            (service (spine-service application "koseki")))
@@ -207,8 +201,9 @@ or code that no request here was answered with, and the other way round."
        (is = 2 (ksi-count path "sessions"))
        ;; and it is the ledger of this operation that is empty when it lacks nothing
        (is equal 201 (second (alexandria:lastcar (ct-recorder-observations recorder))))
-       (true (ksi-ledger-findings (make-ct-recorder :document (ct-recorder-document recorder))))
-       (is equal '() (ksi-ledger-findings recorder))
+       (is = 11 (length (ks-ledger-findings
+                         (make-ct-recorder :document (ct-recorder-document recorder)) pointers)))
+       (is equal '() (ks-ledger-findings recorder pointers))
        (is equal '() (ct-recorder-leaks recorder))))
    '(("koseki.auth.max-failures-per-login-and-client" . "3")
      ("koseki.auth.max-concurrent-hashes" . "1")

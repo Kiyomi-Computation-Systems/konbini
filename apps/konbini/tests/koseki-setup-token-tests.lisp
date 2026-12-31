@@ -460,8 +460,8 @@ until all have arrived there."
          (redeem "accounts.redeemPasswordSetup")
          (target (format nil "/api/v1/admin/accounts/subjects/~A/password-setups" +ksi-ren+))
          (operations (list (list :post target issue)))
-         (pointers '("/paths/~1api~1v1~1accounts~1password-setups~1redemption/post"
-                     "/paths/~1api~1v1~1admin~1accounts~1subjects~1{subject_id}~1password-setups/post")))
+         (pointers (ksl-owned-pointers
+                    'every-documented-answer-of-the-setup-tokens-is-given-and-no-other)))
     (ksi-call
      (lambda (application port events path hasher)
        (declare (ignore events hasher))

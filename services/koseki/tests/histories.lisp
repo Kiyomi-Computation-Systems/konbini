@@ -420,6 +420,116 @@ there is one, with its own account, else as DRAW-OWNED-SESSION has them."
 (defmethod draw-command ((name (eql :authenticate-token)) state source)
   (list :token (getf (draw-api-token state source) :token) :evidence (draw-evidence source)))
 
+;;; The commands of a maintenance run and of a start
+
+(defconstant +history-day-ms+ 86400000)
+
+(defconstant +history-retention-days+ 30
+  "The retention of most runs: the shortest that the configuration allows, so that few days have to pass.")
+
+(defun history-ended-at (artifact)
+  "Since when ARTIFACT, a session or a token as PROJECTION shows it, has been ineffective by its row, or
+NIL: the earliest of its consumption, its revocation and its stored expiry."
+  (let ((ends (remove nil (list (getf artifact :consumed-at) (getf artifact :revoked-at)
+                                (getf artifact :expires-at)))))
+    (and ends (reduce #'min ends))))
+
+(defun retention-boundaries (state)
+  "The last moment at which a run leaves each event and each ended session and token of STATE, and the
+first at which it removes it."
+  (destructuring-bind (&key sessions setup-tokens api-tokens events &allow-other-keys)
+      (projection state)
+    (alexandria:mappend (lambda (time)
+                          (let ((last (+ time (* +history-retention-days+ +history-day-ms+))))
+                            (list last (1+ last))))
+                        (append (mapcar (lambda (event) (getf event :at)) events)
+                                (remove nil (mapcar #'history-ended-at
+                                                    (append sessions setup-tokens api-tokens)))))))
+
+(defmethod draw-command ((name (eql :let-days-pass)) state source)
+  "Mostly to a boundary of the retention that is still to come, else by days: within the idle lifetime
+of a session, past it, and past every period."
+  (let ((ahead (remove (state-now state) (retention-boundaries state) :test #'>=)))
+    (list :by-ms (if (or (null ahead) (zerop (draw-below source 3)))
+                     (* +history-day-ms+ (draw-choice source #(1 6 8 31 400)))
+                     (- (draw-choice source ahead) (state-now state))))))
+
+(defmethod draw-command ((name (eql :maintain)) state source)
+  "The shorter lifetimes are those of a process whose configuration was changed: they end what the
+next one, with the longer, would have let pass."
+  (cons :retention-days
+        (cons (draw-weighted source `((8 . ,+history-retention-days+) (1 . 365)))
+              (lifetime-arguments
+               (svref *history-lifetimes* (if (zerop (draw-below source 3)) 1 0))))))
+
+(defparameter *history-key-labels* '((:session "s2" "s3" "s4") (:token "t2" "t3" "t4"))
+  "The labels of the generations of each purpose: few, so that one that was retired comes back.")
+
+(defun history-other-key (key)
+  "The other of the two keys that a history has under the label of KEY."
+  (let ((mark (search "~b" key)))
+    (if mark (subseq key 0 mark) (concatenate 'string key "~b"))))
+
+(defparameter *history-keys*
+  (alexandria:mappend (lambda (entry)
+                        (alexandria:mappend (lambda (label) (list label (history-other-key label)))
+                                            (rest entry)))
+                      *history-key-labels*)
+  "Every key that a history can have.")
+
+(defun history-label (key)
+  "The generation label of KEY."
+  (subseq key 0 (position #\~ key)))
+
+(defun history-accepted-keys (state purpose)
+  "The keys that the running process of STATE accepts for PURPOSE, the current one first."
+  ;; the model's package does not export the function
+  (konbini.service.koseki.model.tests::state-keys state purpose))
+
+(defun draw-keys (state source purpose)
+  "The keys of PURPOSE with which a process starts after the one of STATE: what an operator may mean, and
+what one may get wrong."
+  (destructuring-bind (current &optional previous) (history-accepted-keys state purpose)
+    (let ((new (draw-choice source (remove-if (lambda (label)
+                                                (member label (list current previous)
+                                                        :key (lambda (key)
+                                                               (and key (history-label key)))
+                                                        :test #'equal))
+                                              (rest (assoc purpose *history-key-labels*)))))
+          (previous (and previous (list previous))))
+      (ecase (draw-weighted source '((5 . :rotated) (3 . :retired) (2 . :not-kept) (1 . :swapped)
+                                     (2 . :replaced) (1 . :old-one-added) (1 . :one-label-twice)))
+        (:rotated (list new current))
+        (:retired (list current))
+        (:not-kept (list new))
+        (:swapped (append previous (list current)))
+        (:replaced (cons (history-other-key current) previous))
+        (:old-one-added (list current new))
+        (:one-label-twice (list current (history-other-key current)))))))
+
+(defmethod draw-command ((name (eql :boot)) state source)
+  "Now and then an ordinary restart, else the keys of one purpose are others, and seldom of both."
+  (let ((changed (draw-weighted source '((2) (4 :session) (4 :token) (1 :session :token)))))
+    (flet ((keys (purpose)
+             (if (member purpose changed)
+                 (draw-keys state source purpose)
+                 (history-accepted-keys state purpose))))
+      (list* :session-keys (keys :session) :token-keys (keys :token)
+             (lifetime-arguments
+              (svref *history-lifetimes* (if (zerop (draw-below source 3)) 1 0)))))))
+
+(defmethod draw-command ((name (eql :list-events)) state source)
+  "Each filter is there or not. A time is mostly that of an event, or the millisecond beside it."
+  (let ((events (getf (projection state) :events)))
+    (flet ((maybe (function) (when (zerop (draw-below source 3)) (funcall function)))
+           (event () (when events (draw-choice source events))))
+      (flet ((time-near ()
+               (+ (or (getf (event) :at) (state-now state)) (draw-choice source #(-1 0 0 1)))))
+        (list :subject (when (zerop (draw-below source 2)) (draw-subject state source))
+              :kind (maybe (lambda () (or (getf (event) :kind) :account-provisioned)))
+              :from (maybe #'time-near) :until (maybe #'time-near)
+              :limit (1+ (draw-below source 4)))))))
+
 ;;; The histories
 
 (defparameter *history-created*
@@ -440,10 +550,21 @@ another."
       (list* created (funcall (gen-uuid) source) :request (funcall (gen-uuid) source)
              (alexandria:remove-from-plist (rest (draw-choice source earlier)) created :request)))))
 
+(defun draw-sequel (history state source)
+  "Now and then, right after a run that revoked a session, that session presented under the default
+lifetimes, by which it may still be good; else NIL."
+  (when (eq :maintain (first (first history)))
+    (let ((swept (remove (state-now state) (history-sessions state)
+                         :key (lambda (session) (getf session :revoked-at)) :test-not #'eql)))
+      (when (and swept (zerop (draw-below source 2)))
+        (list* :authenticate :session (getf (draw-choice source swept) :id) :evidence :right
+               :csrf-passes? t (lifetime-arguments (svref *history-lifetimes* 0)))))))
+
 (defun gen-history (names max-length)
   "A generator of histories of 1 to MAX-LENGTH commands, each named by one of NAMES, a list of
 the commands that the system under test has; one that is there twice is drawn twice as often.
-Each command is drawn from the state that the model has reached, or repeats a keyed one."
+Each command is drawn from the state that the model has reached, or repeats a keyed one, or follows a
+run; so with :MAINTAIN among NAMES there is an :AUTHENTICATE too."
   (let ((names (coerce names 'simple-vector)))
     (lambda (source)
       (nlet next ((remaining (1+ (draw-below source max-length)))
@@ -452,8 +573,9 @@ Each command is drawn from the state that the model has reached, or repeats a ke
         (if (zerop remaining)
             (nreverse history)
             (let* ((name (draw-choice source names))
-                   (command (cons name (or (draw-repetition name history source)
-                                       (draw-command name state source)))))
+                   (command (or (draw-sequel history state source)
+                                (cons name (or (draw-repetition name history source)
+                                               (draw-command name state source))))))
               (next (1- remaining) (values (run-command state command))
                     (cons command history))))))))
 
@@ -496,6 +618,16 @@ What the driver of a real service must do in the two functions:
   the command names, and the key; its digest is of the rest of the request: what a first request and its
   repetition have in common. A replay answers (:REPLAYED SUBJECT) or
   (:CREDENTIAL-SECRET-NOT-REPLAYABLE ID), read from what was stored;
+- apply :MAINTAIN as the worker does, each step of +MAINTENANCE-STEPS+ in batches until one is not full,
+  and answer (:MAINTAINED ...) with the count of each step. The batches are small;
+- let a :BOOT judge its keys by PREFLIGHT-SERVICE! of a service that is configured with them, answer
+  :VERIFIER-KEYS-INVALID or (:VERIFIER-GENERATION-IN-USE (PURPOSE LABEL SESSIONS API-TOKENS SETUP-TOKENS)
+  ...), and otherwise store the generations as a start does, have every later command use the new keys,
+  and answer (:BOOTED (PURPOSE LABEL) ...) with the replaced keys that were warned of. A key of the model
+  is another 32 octets for each name in *HISTORY-KEYS*, under the label before the tilde. OBSERVE knows
+  a key again by its digest;
+- read :LIST-EVENTS in pages of :LIMIT to the end, hold each to what a page must be, and answer
+  (:EVENTS ...) with all of them in the order appended, each as PROJECTION has it;
 - sort again. All but :EVENTS are in the order of the model's identifiers, not of production's. :EVENTS are in the order appended, which is that of the rowid and not of the time;
 - map the password. :PHC and :NEW-PHC are inputs of the model and outputs of production: APPLY!
   enrolls a password of the test's own for each account, and OBSERVE answers the command's text
@@ -514,7 +646,7 @@ What the driver of a real service must do in the two functions:
   :AUTHENTICATE-TOKEN and :REDEEM: for :WRONG-SECRET one with
   the same identifier and another secret, for :UNACCEPTED-KEY the right one with verifier keys that
   lack its generation. One that never was has a well-formed credential. The generation of the
-  current session key is \"s2\" and that of the token key \"t2\";
+  current session key is \"s2\" at first and that of the token key \"t2\", and none is stored;
 - judge the :NEW-PASSWORD of a :REDEEM by the policy before the redemption, as the validation of the
   request does: a :BLOCKED one is :PASSWORD-POLICY-REJECTED whatever the token is;
 - answer with what production returned for a new token, (:SETUP-TOKEN-ISSUED ...), (:TOKEN-CREATED ...)
@@ -623,6 +755,18 @@ no response, so the one is of zeros and the other empty. No value."
                  "INSERT INTO idempotency_record_subjects (subject, method, path, operation, idempotency_key, stored_at_ms, about_subject) VALUES (?, 'POST', ?, ?, ?, ?, ?)"
                  (append name (list stored-at about))))))))
 
+(defun history-key-digest (key)
+  "What stands for the digest of KEY in the rows of STORE-STATE!."
+  (sha-256 (utf-8 key)))
+
+(defun store-generations! (connection state)
+  "Write the accepted generations of STATE as rows. No value."
+  (dolist (row (getf (projection state) :generations) (values))
+    (destructuring-bind (&key purpose generation key accepted-at) row
+      (execute! connection
+                "INSERT INTO verifier_key_generations (purpose, generation, digest, accepted_at_ms) VALUES (?, ?, ?, ?)"
+                (string-downcase purpose) generation (history-key-digest key) accepted-at))))
+
 (defun store-events! (connection state)
   "Write the audit events of STATE as rows. The model gives an event no identifier, so each has
 the number of its place. No value."
@@ -643,6 +787,7 @@ the number of its place. No value."
   (store-setup-tokens! connection state)
   (store-api-tokens! connection state)
   (store-records! connection state)
+  (store-generations! connection state)
   (store-events! connection state))
 
 (defun accounts-in-database (connection)
@@ -700,6 +845,22 @@ itself."
                 (query-rows connection "SELECT held.subject, held.path, held.operation, held.idempotency_key, held.stored_at_ms, about_subject FROM idempotency_records AS held LEFT JOIN idempotency_record_subjects AS named ON named.subject = held.subject AND named.method = held.method AND named.path = held.path AND named.operation = held.operation AND named.idempotency_key = held.idempotency_key"))
         #'string< :key #'history-record-order))
 
+(defun generations-in-database (connection digest)
+  "The accepted generations of the database in the form of PROJECTION. DIGEST is a function of a key and
+its purpose; a stored digest that it answers for none of *HISTORY-KEYS* is shown as it is."
+  (mapcar (lambda (row)
+            (destructuring-bind (word generation stored accepted-at) row
+              (let ((purpose (alexandria:switch (word :test #'equal)
+                               ("session" :session) ("token" :token) (t word))))
+                (list :purpose purpose :generation generation
+                      :key (or (find-if (lambda (key)
+                                          (and (equal generation (history-label key))
+                                               (equalp stored (funcall digest key purpose))))
+                                        *history-keys*)
+                               stored)
+                      :accepted-at accepted-at))))
+          (query-rows connection "SELECT purpose, generation, digest, accepted_at_ms FROM verifier_key_generations ORDER BY purpose, generation")))
+
 (defun events-in-database (connection)
   "The audit events of the database in the form of PROJECTION, in the order appended. A kind or
 an outcome that is not known is the text itself."
@@ -710,11 +871,15 @@ an outcome that is not known is the text itself."
                     :subject subject :resource resource :actor actor :request request :at at)))
           (query-rows connection "SELECT kind, outcome, subject, resource, actor, request_id, occurred_at_ms FROM audit_events ORDER BY rowid")))
 
-(defun state-in-database (connection)
-  "The whole database in the form of PROJECTION, with production's identifiers in their order."
+(defun state-in-database (connection &key (digest (lambda (key purpose)
+                                                    (declare (ignore purpose))
+                                                    (history-key-digest key))))
+  "The whole database in the form of PROJECTION, with production's identifiers in their order. DIGEST is
+as in GENERATIONS-IN-DATABASE; the default knows the rows of STORE-STATE!."
   (list :accounts (accounts-in-database connection)
         :sessions (sessions-in-database connection)
         :setup-tokens (setup-tokens-in-database connection)
         :api-tokens (api-tokens-in-database connection)
         :records (records-in-database connection)
+        :generations (generations-in-database connection digest)
         :events (events-in-database connection)))

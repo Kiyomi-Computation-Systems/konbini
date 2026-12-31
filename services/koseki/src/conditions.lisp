@@ -13,6 +13,17 @@ and the condition of CHECK-TYPE holds the value and its report prints it."
   (%require-unprinted connection
                       '(satisfies konbini.lib.sqlite:connection-in-write-transaction?)))
 
+(define-condition koseki-not-built (error)
+  ((name :initarg :name :reader koseki-not-built-name))
+  (:report (lambda (condition stream)
+             (format stream "~(~A~) is not built yet." (koseki-not-built-name condition))))
+  (:documentation "A function of the skeleton of WP27, WP31 and WP32 was called before its builder
+wrote it. The integrator removes this condition and %NOT-BUILT."))
+
+(defun %not-built (name)
+  "Signal KOSEKI-NOT-BUILT for the function NAME."
+  (error 'koseki-not-built :name name))
+
 (define-condition koseki-history-not-current (error)
   ((state :initarg :state :reader koseki-history-not-current-state))
   (:report (lambda (condition stream)
@@ -62,6 +73,18 @@ never holds the string."))
 :SAME-LABEL (one purpose names its current and its previous generation alike) and :SAME-KEY
 (two of the keys have the same octets). NAMES are configuration keys, or the initargs of
 MAKE-VERIFIER-KEYS as lowercase texts. It holds no key and no reference."))
+
+(define-condition verifier-generation-in-use (error)
+  ((uses :initarg :uses :reader verifier-generation-in-use-uses)
+   (names :initarg :names :reader verifier-generation-in-use-names))
+  (:report (lambda (condition stream)
+             (format stream "A verifier-key generation is still needed (~{~A~^, ~}): ~{~A~^, ~}."
+                     (verifier-generation-in-use-uses condition)
+                     (verifier-generation-in-use-names condition))))
+  (:documentation "A generation that live sessions or tokens depend on is accepted no more (KEY-04,
+premature). USES are the lost GENERATION-USEs and NAMES the configuration keys that could accept
+them again. The report has the keys, the purposes and the counts, and no reference; each label is in
+the event that Koseki logs before it signals."))
 
 (define-condition wiped-secret-used (error)
   ()

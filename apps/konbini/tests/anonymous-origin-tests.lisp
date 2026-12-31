@@ -2,7 +2,7 @@
 
 ;;;; The Origin of an unsafe request that needs no authentication (Phase 3 plan, decision 23). First
 ;;;; the decision alone, then AO, an application of operations of every method, then the sign-in of
-;;;; the full profile's fake-koseki on a real listener. Helpers are prefixed AO-.
+;;;; the full profile's Koseki on a real listener. Helpers are prefixed AO-.
 
 (defparameter *ao-foreign-origins*
   (list "https://evil.example" "null" "" "http://konbini.example" "HTTPS://konbini.example"
@@ -216,13 +216,31 @@ read; and the response. *AO-CALLS* then holds the calls of this request."
          (false (search "subject" anonymous :test #'char-equal))
          (false (search "issues" anonymous)))))))
 
+(defun au-add-password-account! (application path)
+  "Put the account hana, whose password is *KS-PASSWORD*, into the database at PATH. One real hash."
+  (let ((connection (konbini.lib.sqlite:open-connection! path :worker)))
+    (unwind-protect
+         (konbini.service.koseki:with-hash-slot
+             (slot (konbini.service.koseki:koseki-password-hasher
+                    (spine-service application "koseki")))
+           (is eq :created
+               (konbini.service.koseki:provision-account!
+                connection :subject "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c08" :login-name "hana"
+                           :display-name "hana" :permissions '()
+                           :phc (konbini.service.koseki:hash-password
+                                 slot (konbini.service.koseki:make-password (symbol-value '*ks-password*)))
+                           :event-id "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c09"
+                           :now (funcall (konbini.app::application-runtime-wall-clock
+                                          application)))))
+      (konbini.lib.sqlite:close-connection! connection))))
+
 (define-test the-sign-in-refuses-a-foreign-origin-on-a-listener-as-the-document-says
   (au-call-with-full
    (lambda (application port events path)
-     (declare (ignore application path))
+     (au-add-password-account! application path)
      (let ((recorder (make-ct-recorder :document (ct-document port)))
-           (good (ctf-bodies "accounts.createSession"))
-           (wrong "{\"login_name\":\"ada\",\"password\":\"no\"}"))
+           (good (format nil "{\"login_name\":\"hana\",\"password\":\"~A\"}" (symbol-value '*ks-password*)))
+           (wrong "{\"login_name\":\"hana\",\"password\":\"no\"}"))
        (flet ((sign-in (status body &rest headers)
                 (ct-check! recorder port :post "/api/v1/accounts/sessions" status
                            "accounts.createSession"
@@ -233,7 +251,7 @@ read; and the response. *AO-CALLS* then holds the calls of this request."
          (sign-in 403 good (cons "Origin" "null"))
          (sign-in 403 good (ct-origin) (ct-origin))
          (is = 7 (length (bz-events-of events "origin_refused")))
-         (sign-in 200 good)
-         (sign-in 200 good (ct-origin))
+         (sign-in 201 good)
+         (sign-in 201 good (ct-origin))
          (sign-in 401 wrong (ct-origin))
          (is = 7 (length (bz-events-of events "origin_refused"))))))))

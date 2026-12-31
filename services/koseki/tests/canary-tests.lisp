@@ -229,6 +229,22 @@ one as it stands in a text.")
                       "test-secret" (:request-body :stored-request :raw))
                     (columns) :test #'equal)))))
 
+(define-test a-digest-of-a-key-without-the-key-is-found
+  ;; what a start stores of a key is no plain digest of it (the owner's answer 8A)
+  (with-database (path)
+    (let ((search (make-canary-search (koseki-canaries))))
+      (with-started-service (service ledger path) (values))
+      (with-connection (connection path)
+        (is = 2 (query-value connection "SELECT count(*) FROM verifier_key_generations"))
+        (is equal '() (search-database search path))
+        (execute! connection "UPDATE verifier_key_generations SET digest = ? WHERE purpose = 'token'"
+                  (sha-256 (canary-octets (find "token-verifier-key" (koseki-canaries)
+                                                :key #'canary-name :test #'string=)))))
+      (is equal '(("database koseki.db table verifier_key_generations column digest"
+                   "token-verifier-key" (:value :sha-256 :raw)))
+          (remove "file" (search-database search path)
+                  :key (lambda (finding) (subseq (first finding) 0 4)) :test #'string=)))))
+
 (define-test every-column-of-every-table-is-searched
   (with-database (path)
     (with-connection (connection path)

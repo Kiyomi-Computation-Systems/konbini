@@ -80,7 +80,12 @@ run() {
   # a variable of another profile's service would be refused as unknown
   case $profile in
     spine) databases="KONBINI_SPINE_STORE_DATABASE_PATH=$dir/spine-store.db" ;;
-    full) databases="KONBINI_FAKE_KOSEKI_DATABASE_PATH=$dir/koseki.db
+    full) databases="KONBINI_KOSEKI_DATABASE_PATH=$dir/koseki.db
+                     KONBINI_KOSEKI_SESSION_VERIFIER_KEY_REF=file:$dir/session-key
+                     KONBINI_KOSEKI_SESSION_VERIFIER_KEY_LABEL=s1
+                     KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_REF=file:$dir/token-key
+                     KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_LABEL=t1
+                     KONBINI_KOSEKI_PASSWORD_BLOCKLIST_REF=file:$dir/blocklist
                      KONBINI_FAKE_AKAIBU_DATABASE_PATH=$dir/akaibu.db" ;;
   esac
   # unquoted on purpose: no path here holds a space
@@ -122,12 +127,16 @@ no_files_in() { [ -z "$(find "$1" -type f)" ]; }
 for profile in $profiles; do
   case $profile in
     spine) owners=spine-store ;;
-    full) owners='fake-koseki fake-akaibu' ;;
+    full) owners='koseki fake-akaibu' ;;
     *) bad "no case for the profile $profile"; continue ;;
   esac
   case=$((case + 1))
   dir=$tmp/case$case
   mkdir "$dir" "$dir/home" "$dir/empty"
+  # Koseki's secrets, random, written by builtins: the case's references name them.
+  printf '%s' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >"$dir/session-key"
+  printf '%s' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >"$dir/token-key"
+  printf 'blocklisted-canary\n' >"$dir/blocklist"
   : >"$dir/children"
   config_traps
   path_traps
