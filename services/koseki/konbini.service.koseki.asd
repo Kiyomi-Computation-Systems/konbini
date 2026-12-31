@@ -24,15 +24,28 @@ database."
   :description "The tests of konbini.service.koseki."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.koseki" "konbini.service.koseki/http" "alexandria"
+               "ironclad/digest/md5" "ironclad/digest/sha1" "ironclad/digest/sha256"
                "konbini.lib.http" "konbini.lib.idempotency" "konbini.lib.lifecycle"
-               "konbini.lib.sqlite" "konbini.lib.test-support" "parachute")
+               "konbini.lib.logging" "konbini.lib.sqlite" "konbini.lib.test-support"
+               "konbini.lib.uuidv7" "parachute" "serapeum")
   :pathname "tests/"
   :serial t
   :components ((:file "package")
                (:file "support")
+               (:file "encodings")
+               (:file "canary")
+               (:file "fakes")
+               (:file "invariants")
+               (:file "model")
+               (:file "histories")
                (:file "registry-tests")
                (:file "lifecycle-tests")
-               (:file "route-tests"))
+               (:file "route-tests")
+               (:file "fake-tests")
+               (:file "canary-tests")
+               (:file "invariant-tests")
+               (:file "model-tests")
+               (:file "history-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.SERVICE.KOSEKI.TESTS")))

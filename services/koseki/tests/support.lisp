@@ -137,3 +137,24 @@ the write-ahead log's index, as the application's readiness tests do."
 
 (defun octets-of (path)
   (alexandria:read-file-into-byte-vector path))
+
+(defun call-with-logged-copy (function)
+  (with-database (path)
+    (with-connection (keeper path)
+      ;; a connection that has read keeps the log of the next one from being moved
+      (query-rows keeper "SELECT subject FROM accounts")
+      (with-connection (connection path)
+        (execute! connection "INSERT INTO accounts VALUES ('s-1', 'hana', 'Hana', 'active', 1, 1, 1)"))
+      (uiop:copy-file path (concatenate 'string path ".copy"))
+      (uiop:copy-file (concatenate 'string path "-wal") (concatenate 'string path ".copy-wal")))
+    (funcall function (concatenate 'string path ".copy"))))
+
+(defmacro with-logged-copy ((path) &body body)
+  "BODY with PATH the path of a database that no process has open and whose one account is in
+its write-ahead log only, as after a kill."
+  `(call-with-logged-copy (lambda (,path) ,@body)))
+
+(defun file-contents (path)
+  "The octets of the database at PATH and of its log, NIL for one that is absent."
+  (mapcar (lambda (file) (and (probe-file file) (octets-of file)))
+          (list path (concatenate 'string path "-wal"))))
