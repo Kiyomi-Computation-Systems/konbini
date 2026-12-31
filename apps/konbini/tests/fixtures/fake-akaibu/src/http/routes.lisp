@@ -1,7 +1,7 @@
 (in-package #:konbini.service.fake-akaibu.http)
 
-;;;; The operations of the capability archives. The items have no owner, so the
-;;;; list's cursor scope is fixed.
+;;;; The operations of the capability archives. An item belongs to the subject of the
+;;;; request that made it; another subject is answered as if it did not exist.
 
 (defconstant +title-maximum+ 200)
 (defconstant +note-maximum+ 2000)
@@ -62,38 +62,52 @@ schema archives.ItemInput."
 (defun %entity-tag (item)
   (make-entity-tag "archives.item" (item-id item) (item-revision item)))
 
+;;; The deletion fence (ADR 0012; ADR 0018, stages 2 and 7)
+
+(defun %fence-entry (service)
+  "Stage 2 of every operation for a subject. The store asks again in each transaction."
+  (lambda (context request)
+    (declare (ignore request))
+    (if (subject-purged? service (context-subject-id context))
+        (values :refuse (outcome-refusal :subject-deleted))
+        (values :pass nil))))
+
 ;;; The handlers
 
 (defun %item-id-of (request)
   (cdr (assoc "item_id" (getf request :path-parameters) :test #'string=)))
 
-(defun %list-scope ()
-  (make-cursor-scope :subject "anonymous" :capability "archives"
+(defun %list-scope (context)
+  (make-cursor-scope :subject (context-subject-id context) :capability "archives"
                      :operation "archives.listItems" :filters '() :sort "id"))
 
 (defun %list-stages (service context)
   (let ((key (getf context :cursor-key))
         (clock (getf context :wall-clock)))
     (make-operation-stages
+     :fence-entry (%fence-entry service)
      :validate (lambda (context request body)
-                 (declare (ignore context body))
-                 (read-page-request (getf request :query) key (%list-scope)
+                 (declare (ignore body))
+                 (read-page-request (getf request :query) key (%list-scope context)
                                     :now (funcall clock)))
      :handler
      (lambda (context request page)
-       (declare (ignore context request))
+       (declare (ignore request))
        (let* ((limit (page-request-limit page))
               (after (first (page-request-after page)))
-              (found (list-items service after (1+ limit)))
-              (more? (> (length found) limit))
-              (shown (if more? (butlast found) found)))
-         (list 200 '()
-               (collection-envelope
-                (mapcar #'%representation shown)
-                limit
-                (and more?
-                     (encode-cursor key (%list-scope) (list (item-id (car (last shown))))
-                                    :now (funcall clock))))))))))
+              (found (list-items service (context-subject-id context) after (1+ limit))))
+         (if (eq :subject-deleted found)
+             (outcome-refusal :subject-deleted)
+             (let* ((more? (> (length found) limit))
+                    (shown (if more? (butlast found) found)))
+               (list 200 '()
+                     (collection-envelope
+                      (mapcar #'%representation shown)
+                      limit
+                      (and more?
+                           (encode-cursor key (%list-scope context)
+                                          (list (item-id (car (last shown))))
+                                          :now (funcall clock))))))))))))
 
 (defun %new-item-id (now)
   (konbini.lib.uuidv7:make-uuidv7
@@ -108,15 +122,18 @@ schema archives.ItemInput."
   (let ((url-builder (getf context :url-builder))
         (clock (getf context :wall-clock)))
     (make-operation-stages
+     :fence-entry (%fence-entry service)
      :validate (%input-validator)
      :handler
      (lambda (context request input)
-       (declare (ignore context request))
+       (declare (ignore request))
        (destructuring-bind (title note) input
          (let ((now (funcall clock)))
            (multiple-value-bind (outcome item)
-               (create-item! service (%new-item-id now) title note (format-wire-timestamp now))
+               (create-item! service (context-subject-id context) (%new-item-id now)
+                             title note (format-wire-timestamp now))
              (ecase outcome
+               (:subject-deleted (outcome-refusal :subject-deleted))
                (:title-taken (make-refusal "conflict"))
                (:created (%created-answer url-builder item))))))))))
 
@@ -147,8 +164,10 @@ schema archives.ItemInput."
                                     :operation "archives.saveItem"
                                     :key key)
                   :body octets :query (getf request :query-string))))
-      (multiple-value-bind (found stored) (look-up-save service keyed (funcall clock))
+      (multiple-value-bind (found stored)
+          (look-up-save service (context-subject-id context) keyed (funcall clock))
         (ecase found
+          (:subject-deleted (values :refuse (outcome-refusal :subject-deleted)))
           (:first-use (values :pass keyed))
           (:replay (values :replay (%replayed-answer stored)))
           (:idempotency-key-reused
@@ -163,19 +182,21 @@ conformance suite needs the gate, to come between it and the handler (ADR 0018,
   (let ((url-builder (getf context :url-builder))
         (clock (getf context :wall-clock)))
     (list
+     :fence-entry (%fence-entry service)
      :validate (%input-validator)
      :idempotency-gate (%save-gate service clock)
      :handler
      ;; KEYED is what the gate passed, or NIL for a request with no key
      (lambda (context request input keyed)
-       (declare (ignore context request))
+       (declare (ignore request))
        (destructuring-bind (title note) input
          (let ((now (funcall clock)))
            (multiple-value-bind (outcome found)
-               (save-item! service keyed now
+               (save-item! service (context-subject-id context) keyed now
                            (lambda (item) (%stored-answer (%created-answer url-builder item)))
                            (%new-item-id now) title note (format-wire-timestamp now))
              (ecase outcome
+               (:subject-deleted (outcome-refusal :subject-deleted))
                (:title-taken (make-refusal "conflict"))
                (:idempotency-key-reused (outcome-refusal :idempotency-key-reused))
                (:replay (%replayed-answer found))
@@ -187,29 +208,31 @@ conformance suite needs the gate, to come between it and the handler (ADR 0018,
 (defun %get-stages (service context)
   (declare (ignore context))
   (make-operation-stages
+   :fence-entry (%fence-entry service)
    :handler
    (lambda (context request input)
-     (declare (ignore context input))
-     (let ((item (find-item service (%item-id-of request))))
-       (if item
-           (retrieval-response (getf request :headers) (%entity-tag item) '()
-                               (%representation item))
-           (make-refusal "not_found"))))))
+     (declare (ignore input))
+     (let ((found (find-item service (context-subject-id context) (%item-id-of request))))
+       (cond ((null found) (make-refusal "not_found"))
+             ((eq :subject-deleted found) (outcome-refusal :subject-deleted))
+             (t (retrieval-response (getf request :headers) (%entity-tag found) '()
+                                    (%representation found))))))))
 
 (defun %replace-stages (service context)
   (declare (ignore context))
   (make-operation-stages
+   :fence-entry (%fence-entry service)
    :validate (%input-validator)
    :handler
    (lambda (context request input)
-     (declare (ignore context))
      (destructuring-bind (title note) input
        (multiple-value-bind (outcome item)
-           (replace-item! service (%item-id-of request)
+           (replace-item! service (context-subject-id context) (%item-id-of request)
                           (lambda (stored)
                             (if-match? (getf request :headers) (%entity-tag stored)))
                           title note)
          (ecase outcome
+           (:subject-deleted (outcome-refusal :subject-deleted))
            (:not-found (make-refusal "not_found"))
            (:stale (outcome-refusal :revision-precondition-failed))
            (:title-taken (make-refusal "conflict"))
@@ -219,8 +242,9 @@ conformance suite needs the gate, to come between it and the handler (ADR 0018,
 (defun %caller-stages (service context)
   "The caller, as the request context says: what another service's authenticator
 made (Phase 3 plan, WP9)."
-  (declare (ignore service context))
+  (declare (ignore context))
   (make-operation-stages
+   :fence-entry (%fence-entry service)
    :handler
    (lambda (context request input)
      (declare (ignore request input))
@@ -247,26 +271,25 @@ made (Phase 3 plan, WP9)."
         :template template
         :operation-id (concatenate 'string "archives." id)
         :kind :normal
-        :policy (if (eq :required (getf request :authentication)) '(:authentication) :public)
+        :policy '(:authentication)
         :contract (concatenate 'string "archives/" id)
-        :request (if (getf request :authentication)
-                     request
-                     (list* :authentication :none request))
+        :request (list* :authentication :required request)
         :handler-factory factory))
 
 (defun fake-akaibu-manifest ()
   "The route manifest of the capability archives, as plain data for the
-application to read (a fresh list on each call): four public JSON operations and
-two authenticated ones.
+application to read (a fresh list on each call): six JSON operations, each
+authenticated. An item is its subject's: another subject's is a 404, and its title is
+free. A subject whose data was purged is refused with 401 by every one (ADR 0012).
 
 - GET /items (\"archives.listItems\"): a cursor-paginated list.
 - POST /items (\"archives.createItem\"): 201, or 409 when the title is taken.
 - GET /items/{item_id} (\"archives.getItem\"): 200, 304 or 404.
 - PUT /items/{item_id} (\"archives.replaceItem\"): needs If-Match; 200, 404,
   409 or 412.
-- GET /caller (\"archives.getCaller\"), authenticated: the subject and the kind of
+- GET /caller (\"archives.getCaller\"): the subject and the kind of
   principal of the caller.
-- POST /saved-items (\"archives.saveItem\"), authenticated: creates an item as
+- POST /saved-items (\"archives.saveItem\"): creates an item as
   POST /items does, and takes an idempotency key: 201, or 409 when the title is
   taken or the key was used for another request.
 
@@ -279,11 +302,9 @@ application, and answers the operation's stages."
               (%operation :get "/items/{item_id}" "getItem" #'%get-stages)
               (%operation :put "/items/{item_id}" "replaceItem" #'%replace-stages
                           :body :json :validator :required)
-              (%operation :get "/caller" "getCaller" #'%caller-stages
-                          :authentication :required)
+              (%operation :get "/caller" "getCaller" #'%caller-stages)
               (%operation :post "/saved-items" "saveItem" #'%save-stages
-                          :authentication :required :body :json
-                          :idempotency-key :accepted))))
+                          :body :json :idempotency-key :accepted))))
 
 (defun fake-akaibu-administration-manifest ()
   "The administrative manifest of archives, as FAKE-AKAIBU-MANIFEST answers its

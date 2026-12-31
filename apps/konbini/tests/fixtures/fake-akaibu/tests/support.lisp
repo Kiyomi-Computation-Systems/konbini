@@ -99,19 +99,25 @@ read now, so that no compiled copy of it can be stale."
 
 ;;; The requests
 
-(defstruct (client (:constructor %make-client (service context table)))
-  service context table)
+(defstruct (client (:constructor %make-client (service context table subject after-fence)))
+  service context table subject after-fence)
 
-(defun make-test-client (service &key (wall-clock (constantly 1789309531482))
+(defun make-test-client (service &key (subject +fixture-subject-id+)
+                                      (after-fence (constantly nil))
+                                      (wall-clock (constantly 1789309531482))
                                       (key (make-array 32 :element-type '(unsigned-byte 8)
                                                           :initial-element 7)))
-  "A client of SERVICE, with the factory context the application gives."
+  "A client of SERVICE that sends requests of SUBJECT, with the factory context the
+application gives. AFTER-FENCE is called in stage 3 of each request, after the entry check
+of the deletion fence and before the rest."
   (%make-client
    service
    (list :url-builder (lambda (path) (concatenate 'string *mount* path))
          :cursor-key (konbini.lib.http:make-cursor-key key)
          :wall-clock wall-clock)
-   (table)))
+   (table)
+   subject
+   after-fence))
 
 (defun operation-id-of (client method path)
   (multiple-value-bind (answer route) (konbini.lib.http:find-route
@@ -150,9 +156,11 @@ CODE ISSUES) for a refusal, after checking that the document gives the answer."
                            :transport (lambda () (values :pass nil))
                            :authenticate (lambda (route head connection)
                                            (declare (ignore route head connection))
-                                           (values :pass (fixture-request-context)))
+                                           (values :pass (fixture-request-context
+                                                          :subject-id (client-subject client))))
                            :rate-limit (lambda (context)
                                          (declare (ignore context))
+                                         (funcall (client-after-fence client))
                                          (values :pass nil))))
              (chunk octets))
         (multiple-value-bind (outcome result)

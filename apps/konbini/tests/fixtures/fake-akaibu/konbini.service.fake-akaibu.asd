@@ -1,9 +1,11 @@
 (defsystem "konbini.service.fake-akaibu"
   :description "A fake provider of the capability archives for the full profile
 (Phase 2 plan, WP21): an optional service that owns one SQLite database with
-one small resource, items. It is a test fixture and is never released."
+one small resource, items, and is the deletion participant archives. It is a
+test fixture and is never released."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.config" "konbini.lib.idempotency" "konbini.lib.lifecycle"
+  :depends-on ("konbini.lib.config" "konbini.lib.deletion" "konbini.lib.idempotency"
+               "konbini.lib.lifecycle"
                "konbini.lib.logging" "konbini.lib.sqlite")
   :pathname "src/"
   :serial t
@@ -32,7 +34,8 @@ one small resource, items. It is a test fixture and is never released."
   :description "The tests of konbini.service.fake-akaibu."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.fake-akaibu" "konbini.service.fake-akaibu/http"
-               "konbini.lib.config" "konbini.lib.http" "konbini.lib.idempotency"
+               "konbini.lib.config" "konbini.lib.deletion" "konbini.lib.http"
+               "konbini.lib.idempotency"
                "konbini.lib.idempotency/conformance"
                "konbini.lib.identity/fixture"
                "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.logging"
@@ -45,6 +48,7 @@ one small resource, items. It is a test fixture and is never released."
                (:file "store-tests")
                (:file "route-tests")
                (:file "key-tests")
+               (:file "deletion-tests")
                (:file "contract-tests")
                (:file "idempotency-conformance-tests"))
   :perform (test-op (operation component)

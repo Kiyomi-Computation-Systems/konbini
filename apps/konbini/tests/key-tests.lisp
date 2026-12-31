@@ -252,12 +252,12 @@ fake-koseki's."
                   (is eql 201 status "~A" body)
                   (append (ky-headers headers "location" "etag") (list body)))))
          (let ((of-ada (save ada)))
-           ;; a title is of one item: Ada's takes another, so that Bob's can be made
+           ;; Ada's item changes before the retry: a replay is the answer that was given
            (is eql 200
                (hc-parse-response
                 (hc-exchange port (ct-request-text
                                    :put (first of-ada)
-                                   (ct-post-headers (cons "If-Match" (second of-ada)))
+                                   (ct-post-headers ada (cons "If-Match" (second of-ada)))
                                    "{\"title\":\"two\"}")
                              :timeout 30)))
            (let ((of-bob (save bob)))

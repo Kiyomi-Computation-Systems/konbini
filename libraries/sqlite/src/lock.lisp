@@ -41,6 +41,25 @@ is followed)."
     (declare (ignore device inode))
     (and ok (= +s-ifdir+ (logand mode +s-ifmt+)))))
 
+(defun database-directory-writable? (database-path)
+  "True when the directory that holds DATABASE-PATH, an absolute native namestring, exists,
+links followed, and this process may create a file in it. When it is false no database and
+no lock file can be made there. The database file itself need not exist. An answer is out
+of date as soon as it is given."
+  (check-type database-path (and string (satisfies %absolute-path-string?)))
+  (let ((directory (%directory-of database-path)))
+    ;; W_OK and X_OK: a name in a directory cannot be reached without the second
+    (and (%directory? directory) (zerop (%access directory 3)))))
+
+(defun database-file-absent? (database-path)
+  "True when nothing is at DATABASE-PATH, an absolute native namestring, or its directory
+does not exist: lstat(2) answers ENOENT or ENOTDIR. False when anything is there, a
+dangling link included, and when it cannot be told: in a directory that this process may
+not search a file is not absent, where OPEN-CONNECTION! says :ABSENT."
+  (check-type database-path (and string (satisfies %absolute-path-string?)))
+  (multiple-value-bind (there? errno) (sb-unix:unix-lstat database-path)
+    (and (not there?) (or (= errno sb-unix:enoent) (= errno +enotdir+)))))
+
 (defun %symbolic-link? (native-name)
   "True when the last component of NATIVE-NAME is a symbolic link, dangling
 or not: lstat(2) does not follow it."

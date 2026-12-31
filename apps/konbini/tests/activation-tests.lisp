@@ -330,6 +330,16 @@ default, and an optional echo without one."
     (is equal '(:early :late) (mapcar #'service-spec-id (activation-plan-enabled plan)))
     (is equal '("late" "early") (plan-lock-names plan))))
 
+(define-test plan-lock-names-has-every-deletion-participant-enabled-or-not
+  (let ((profile (profile-of (spec :a :database? t)
+                             (apply #'spec :b (participant-arguments))
+                             (spec :c :database? t))))
+    (is equal '("a" "b" "c") (plan-lock-names (make-activation-plan profile '())))
+    ;; both are off, and c is no participant
+    (is equal '("a" "b")
+        (plan-lock-names (make-activation-plan profile '(("b" . nil) ("c" . nil)))))
+    (is equal '(:b) (mapcar #'service-spec-id (profile-participants profile)))))
+
 (define-test plan-enabled?-follows-the-plan
   (let ((plan (lock-plan)))
     (true (plan-enabled? plan :spine-store))

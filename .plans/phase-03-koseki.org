@@ -1768,6 +1768,44 @@ one review.
 - Built on the recommended answer of each of the six questions put to the
   owner on 2026-12-31, each kept in the functions named in MD-LIF-121.
 
+** From WP33
+
+- A service's specification has four deletion keys. A profile is refused
+  when it is built for a participant identifier without a purge, receipts
+  or subjects function, for a participant without a database
+  (=:participant-without-database=, a fourth refusal the plan did not
+  name), and for two participants of one identifier
+  (=:duplicate-participant=).
+- =fake-akaibu= is the participant =archives=. Its four operations that
+  were public are authenticated.
+- The application locks the database of every participant in the build,
+  enabled or not, before it opens any database. A disabled participant
+  whose directory is missing gets no lock at the start; the deletion
+  opening then takes the lock itself, first, and keeps it.
+- The deletion opening: =(call-with-deletion-opening application spec
+  function)= answers =:opened= with the function's values, =:absent= when
+  no database file is there (ADR 0002: acknowledged, no data), or
+  =:unavailable= with a reason for a file that is there and cannot be
+  used now. An enabled participant is opened only while it runs, and the
+  stop of the application waits for an opening in progress. Reconciliation
+  (WP38) opens before services start, through
+  =%call-with-deletion-opening=, which checks no state.
+- The functions are called as =(purge connection :subject s :operation o)=,
+  =(receipts connection)= and =(subjects connection)=. The service begins
+  the purge's transaction (MD-LIF-117).
+- The claim gate is open only while the application is =:running= and is
+  read at each use as =:claims-open?=. A claim that passed just before
+  APP-09 can still commit after it: WP35 checks again or relies on the
+  drain's release.
+- The opening is an ordinary worker connection: nothing but the role
+  keeps a purge function from another table. No record asks for less.
+- Owed by later packages: Koseki's constructor is given the participant
+  list and a port (WP34); the lease's least value of 60 seconds, ADR 0009
+  AC 8 and ADR 0012 AC 31 (WP35); a command that locks every database, for
+  =purge-unknown-subjects= (WP38); the discard of a worker's result, the
+  worker half of ADR 0012 AC 45, which needs a participant with a worker
+  (Phase 4).
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1798,3 +1836,4 @@ one review.
 | 2026-12-31 | One builder, one read-only review, a fixer, the foreman | Full-text search through the SQLite library (FL-APP-21) | The review found nothing blocking: the earlier code died at close and the corrected code closed 400 connections cleanly; no spelling of a module's name loaded another module. One test could not fail for its main claim and two planted defects survived; corrected. | FL-APP-22. ADR 0005 gained one paragraph. For Akaibu's plan: search an external-content index by rowid and join |
 | 2026-12-31 | A designer, six builders in parallel (two on Sonnet), one read-only review, a fixer, the foreman | WP20 and WP21 as built | The review found the design sound and wrote and ran the callers of WP22 to WP24, WP28 and WP29 against it. Three blocking findings, all small: an ordinary blocklist file refused the start; no test held that two login names have different budget keys; two readers of a credential printed their argument. Of its 44 planted defects 40 were caught. All corrected, with eight smaller points. | MD-LIF-121. ADR 0014 and the state model: the most tracked keys is 1000000. ADR 0015: what Ironclad is used for. For the owner: the six questions on permanent forms, and the timing of an obsolete profile |
 | 2026-12-31 | The owner | The six questions on permanent forms of WP20 and WP21, and the audit event's actor | All six decided as built. An audit event records who performed the action. | MD-LIF-122. ADR 0004 and ADR 0009 amended for the key names and the forms; ADR 0012 gained the actor |
+| 2026-12-31 | One builder, one read-only review, the foreman | WP33 as built | The review showed two defects by runs with real processes: the deletion opening could write a database whose lock nobody held, when a directory appeared after the start; and a missing database answered "unavailable" where the records say there is no data. It found a test removed as needless that was the only guard of a keyed replay, three planted defects that survived, and that two participants of one identifier were accepted. All corrected. | MD-LIF-123 |

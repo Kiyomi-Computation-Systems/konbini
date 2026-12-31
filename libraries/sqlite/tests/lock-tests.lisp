@@ -62,6 +62,47 @@ of the process whose /proc fd directory is PROCESS-DIRECTORY."
 
 ;;; In-process tests
 
+(define-test lock-the-directory-of-a-database-is-writable-when-it-is-one-and-lets-files-in
+  (with-temporary-directory (directory)
+    (flet ((writable? (name)
+             (konbini.lib.sqlite:database-directory-writable?
+              (concatenate 'string directory name))))
+      (true (writable? "app.db"))
+      (is equal '() (uiop:directory-files directory) "nothing is made")
+      (false (writable? "absent/app.db"))
+      (with-open-file (out (concatenate 'string directory "file") :direction :output)
+        (write-line "x" out))
+      (false (writable? "file/app.db"))
+      (ensure-directories-exist (concatenate 'string directory "inner/"))
+      (let ((inner (concatenate 'string directory "inner")))
+        (unwind-protect
+             (dolist (row '((#o700 t) (#o500 nil) (#o600 nil)))
+               (change-mode! inner (first row))
+               (is eq (second row) (writable? "inner/app.db") "mode ~O" (first row)))
+          (change-mode! inner #o700))))
+    (fail (konbini.lib.sqlite:database-directory-writable? "app.db") type-error)))
+
+(define-test lock-a-database-file-is-absent-only-when-that-can-be-told
+  (with-temporary-directory (directory)
+    (flet ((absent? (name)
+             (konbini.lib.sqlite:database-file-absent? (concatenate 'string directory name))))
+      (true (absent? "app.db"))
+      (true (absent? "none/app.db"))
+      (ensure-directories-exist (concatenate 'string directory "inner/"))
+      (dolist (name '("file" "inner/app.db"))
+        (with-open-file (out (concatenate 'string directory name) :direction :output)
+          (write-line "x" out)))
+      (false (absent? "file"))
+      (true (absent? "file/app.db"))
+      (let ((inner (concatenate 'string directory "inner")))
+        (unwind-protect
+             (dolist (row '((#o500 nil t) (#o000 nil nil)))
+               (change-mode! inner (first row))
+               (is eq (second row) (absent? "inner/app.db") "mode ~O" (first row))
+               (is eq (third row) (absent? "inner/none.db") "mode ~O" (first row)))
+          (change-mode! inner #o700))))
+    (fail (konbini.lib.sqlite:database-file-absent? "app.db") type-error)))
+
 (define-test lock-file-name-appends-lock
   (is string= "/a/b/notes.db.lock" (database-lock-file-name "/a/b/notes.db"))
   (is string= ".lock" (database-lock-file-name "")))

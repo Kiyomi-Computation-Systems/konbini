@@ -1535,7 +1535,8 @@ the condition arises in STOP-APPLICATION!."
       (is = 3 (length calls))
       (mapc (lambda (call name)
               (is equal '(:name :configuration :process-generation :clock :worker-settings
-                          :jitter :report-worker-event :wall-clock :random-octets :log-event)
+                          :jitter :report-worker-event :wall-clock :random-octets :log-event
+                          :claims-open?)
                   (mapcar #'car (alexandria:plist-alist call)))
               (is string= name (getf call :name))
               (is eq clock (getf call :clock))

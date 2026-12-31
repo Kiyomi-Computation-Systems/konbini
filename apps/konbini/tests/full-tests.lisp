@@ -27,6 +27,13 @@ CAPABILITIES as (ID DEFAULT-MOUNT)."
           (:fake-tenki nil t nil (:fake-koseki) ((:weather "/api/v1/weather"))))
         (mapcar #'fp-facts (profile-services profile)))))
 
+(define-test the-full-profile-has-one-deletion-participant
+  (is equal '((:fake-akaibu "archives"))
+      (mapcar (lambda (spec)
+                (list (service-spec-id spec)
+                      (service-spec-deletion-participant spec)))
+              (profile-participants (konbini.app.full:make-full-profile)))))
+
 (define-test each-database-owner-of-the-full-profile-has-its-own-history
   "CD-61: an operator command reaches the history of each database owner, and
 no other service has one."
