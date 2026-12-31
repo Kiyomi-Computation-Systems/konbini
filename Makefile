@@ -226,6 +226,7 @@ check-worker-storage: openapi-sources ## Prove a storage condition in a worker t
 lint: check-help openapi-sources ## Fail on a keyword loop, an nlet self-call outside tail position, a Makefile target without help, or a finding of the model, traceability or conformance lint
 	@sh scripts/tests/model-lint-test.sh
 	@sh scripts/tests/conformance-lint-test.sh
+	@$(LISP) --load scripts/lint-closures.lisp </dev/null
 	@$(LISP) --load scripts/lint.lisp </dev/null
 
 verify-sealed: openapi-sources ## Prove SBCL starts sealed and every dependency resolves inside the allowed roots

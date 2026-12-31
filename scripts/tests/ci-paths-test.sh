@@ -57,6 +57,8 @@ answer true 'a README of a library needs a run' libraries/openapi/schema/README.
 answer true 'a document fixture of a library needs a run' libraries/test-support/tests/fixtures/model-lint/a.org
 answer true 'a markdown file under apps needs a run' apps/konbini/notes.md
 answer true 'a document under scripts needs a run' scripts/notes.org
+answer true 'a document of a service needs a run' services/koseki/README.org
+answer true 'a markdown file of a service needs a run' services/koseki/tests/notes.md
 answer false 'a README.org below another directory needs no run' spikes/x/README.org
 answer false 'a directory that only ends in apps needs no run' docs/apps/a.org
 
@@ -96,7 +98,9 @@ expected="      - '**'
       - 'libraries/**/*.org'
       - 'libraries/**/*.md'
       - 'scripts/**/*.org'
-      - 'scripts/**/*.md'"
+      - 'scripts/**/*.md'
+      - 'services/**/*.org'
+      - 'services/**/*.md'"
 listed=$(awk '/^  push:/ {p=1; next} p && /^    paths:/ {q=1; next} q && /^      - / {print; next} q {exit}' \
   "$root/.github/workflows/ci.yml")
 if [ "$listed" = "$expected" ]; then

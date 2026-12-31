@@ -94,5 +94,12 @@ for profile in $profiles; do
   esac
 done
 
+# The conformance lint kills a probe after 120 seconds, and a real service's closure
+# takes over 60 to compile: a step without a limit compiles it first (MD-LIF-92).
+closures=$(recipe lint | grep -nF '$(LISP) --load scripts/lint-closures.lisp' | cut -d: -f1)
+lints=$(recipe lint | grep -nF '$(LISP) --load scripts/lint.lisp' | cut -d: -f1)
+[ -n "$closures" ] && [ -n "$lints" ] && [ "$closures" -lt "$lints" ] ||
+  bad "make lint does not compile the services' closures before its probes load them"
+
 [ "$fail" -eq 0 ] && echo 'ok   every gate is wired and both image builds take an image-profile'
 exit "$fail"

@@ -89,6 +89,7 @@ COPY scripts/ /src/scripts/
 COPY ci/checksums.sha256 /src/ci/checksums.sha256
 COPY apps/ /src/apps/
 COPY libraries/ /src/libraries/
+COPY services/ /src/services/
 RUN make doctor
 RUN PROFILE="${PROFILE}" REVISION="${REVISION}" make build </dev/null
 

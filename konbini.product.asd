@@ -25,6 +25,7 @@
                                   "konbini.lib.idempotency/tests"
                                   "konbini.lib.deletion/tests"
                                   "konbini.lib.leases/tests"
+                                  "konbini.service.koseki/tests"
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"
                                   "konbini.service.spine-echo/tests"

@@ -566,6 +566,10 @@ ADR 0003.
 =created_at=, and =updated_at=. A subject cannot change its own login name or
 permissions.
 
+Added on 2026-12-30 (the owner's decision, MD-LIF-118): every account has
+a display name; it is never =null= and cannot be cleared. =create-admin=
+writes the login name as the display name unless one is given.
+
 The CSRF token is derived from the session value, so Koseki can return it again
 at =GET /sessions/current= without storing anything recoverable.
 

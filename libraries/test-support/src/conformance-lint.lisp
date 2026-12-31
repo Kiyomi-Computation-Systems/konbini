@@ -276,8 +276,7 @@ such a service needs a row. A suite's CONFORMANCE-GROUPS is its own word and is
 checked against nothing. \"Every test of a run is defined\" is met by one
 Parachute test for each run, whose case names equal the group's: the lint does
 not look inside the test. A service of ASSIGNMENTS that is not among SERVICES
-is no finding: in Phase 2 no service exists yet, and the assignment names all
-four."
+is no finding: the assignment names all four, and they are built one by one."
   (check-type assignments list)
   (check-type services list)
   (check-type pending (or null string))
@@ -504,8 +503,7 @@ definition files are then passed to the process, which would not find them in
 the source registry.
 
 With no service to judge and no finding on the pending list it prints
-\"conformance lint: no service to judge\", as it does on the repository in
-Phase 2. A probe that fails or a suite that does not name its groups is a
+\"conformance lint: no service to judge\". A probe that fails or a suite that does not name its groups is a
 failure too.
 
 Limits: see CONFORMANCE-LINT-FINDINGS. The lint judges the runs of the /tests
