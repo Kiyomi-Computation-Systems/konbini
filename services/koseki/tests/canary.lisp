@@ -85,17 +85,31 @@ CANARY-REFUSED."
 ;;; - in a JSON text, a value with a quotation mark or a backslash, which JSON escapes: such a
 ;;;   canary is refused.
 
+;;; The identifier is public; the derived canaries need one.
+(defparameter *canary-credential-id* "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c05")
+
 (defun koseki-canaries ()
-  "The canaries of the secrets a test supplies. A secret has 32 octets (ADR 0004: 256 bits).
-Each value has a + in its Base64, so that it differs from its Base64url. The CSRF token and
-the text of a credential are derived, and get their canaries where they are."
-  (cons (make-canary "password" "canary~~~password~~~")
-        (mapcar (lambda (name)
-                  (make-canary name (subseq (concatenate 'string "canary~~~" name
-                                                         "~~~~~~~~~~~~~~~~~~~~~~~")
-                                            0 32)))
-                '("session-secret" "api-token-secret" "setup-token-secret"
-                  "session-verifier-key" "token-verifier-key"))))
+  "The canaries of the secrets a test supplies, then those of the texts Koseki derives from
+them and puts on the wire: the three credential texts and the session's CSRF token. A test
+that issues a credential of its own gives its text where it is. A secret has 32 octets
+(ADR 0004: 256 bits). Each supplied value has a + in its Base64, so that it differs from its
+Base64url."
+  (flet ((value (name)
+           (subseq (concatenate 'string "canary~~~" name "~~~~~~~~~~~~~~~~~~~~~~~") 0 32)))
+    (flet ((credential (kind name)
+             (make-credential kind *canary-credential-id* (utf-8 (value name)))))
+      (let ((session (credential :session "session-secret")))
+        (append
+         (list (make-canary "password" "canary~~~password~~~"))
+         (mapcar (lambda (name) (make-canary name (value name)))
+                 '("session-secret" "api-token-secret" "setup-token-secret"
+                   "session-verifier-key" "token-verifier-key"))
+         (list (make-canary "session-text" (credential-text session))
+               (make-canary "api-token-text"
+                            (credential-text (credential :api-token "api-token-secret")))
+               (make-canary "setup-token-text"
+                            (credential-text (credential :setup-token "setup-token-secret")))
+               (make-canary "csrf-token" (csrf-token session))))))))
 
 ;;; The forms
 

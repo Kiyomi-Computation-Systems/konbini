@@ -255,21 +255,6 @@ bit at a time, so an unused bit of the last character counts too."
       (fail (scope :filters (list (cons lone "a"))) type-error)
       (fail (scope :filters (list (cons "a" lone))) type-error))))
 
-(define-test cursor-the-decoder-reads-the-vectors-of-rfc-4648
-  (dolist (vector
-           '(("" "") ("Zg" "f") ("Zm8" "fo") ("Zm9v" "foo") ("Zm9vYg" "foob")
-     ("Zm9vYmE" "fooba") ("Zm9vYmFy" "foobar")))
-    (destructuring-bind (text plain) vector
-      (is equalp (map 'vector #'char-code plain)
-          (konbini.lib.http::%base64url-octets text))
-      (is string= text
-          (konbini.lib.http::%base64url (map 'vector #'char-code plain))))))
-
-(define-test cursor-the-decoder-refuses-what-base64url-is-not
-  (dolist (text '("A" "AAAAA" "Zh" "Zm9=" "Zg==" "ab+d" "ab/d" "Zm 8"))
-    (false (konbini.lib.http::%base64url-octets text)))
-  (is equalp #(251 255) (konbini.lib.http::%base64url-octets "-_8")))
-
 (define-test cursor-a-token-rewritten-in-the-other-alphabet-is-unusable
   "Some token holds - or _; with + and / in their place it is no token."
   (let ((token (find-if (lambda (token) (or (find #\- token) (find #\_ token)))

@@ -39,7 +39,32 @@ image: see CALL-WITH-DIRECTORY.")
   (:import-from #:konbini.lib.uuidv7 #:make-uuidv7 #:uuidv7?)
   (:import-from #:konbini.service.koseki
                 #:koseki-history-not-current #:koseki-history-not-current-state #:koseki-pool
-                #:koseki-registry #:make-koseki-service)
+                #:koseki-registry #:make-koseki-service
+                #:koseki-password-hasher #:koseki-dummy-phc #:koseki-blocklist
+                #:koseki-attempt-budget #:koseki-verifier-keys
+                #:argon2-unavailable #:argon2-unavailable-reason
+                #:argon2-failed #:argon2-failed-code #:password-hash-unacceptable
+                #:hash-capacity-unavailable #:verifier-keys-invalid
+                #:verifier-keys-invalid-reason #:verifier-keys-invalid-names
+                #:+password-minimum-length+ #:+password-maximum-length+
+                #:make-password #:password-problem #:make-blocklist #:blocklist-count
+                #:phc-standing
+                #:make-argon2 #:open-argon2! #:argon2-verify #:argon2-hash
+                #:make-password-hasher #:with-hash-slot #:call-with-hash-slot #:hash-password
+                #:verify-password #:make-dummy-phc
+                #:attempt-keys #:make-budget-entry #:entry-window-start #:entry-kept
+                #:entry-held #:entry-at #:entry-count #:entry-retry-after #:take-unit
+                #:settle-unit #:attempt-settlement
+                #:make-attempt-budget #:reserve-attempt! #:settle-attempt!
+                #:tracked-entry-count
+                #:make-credential #:credential-kind #:credential-id #:credential-text
+                #:parse-credential
+                #:make-verifier-key #:make-verifier-keys #:accepted-generations
+                #:make-verifier #:verifier-matches?
+                #:csrf-token #:csrf-token-matches?
+                #:koseki-declarations #:koseki-rules #:configured-verifier-keys
+                #:wipe-password! #:wipe-credential! #:wiped-secret-used)
+  (:import-from #:konbini.service.koseki.http #:session-cookie #:cleared-session-cookie)
   (:import-from #:konbini.service.koseki.model.tests
                 #:+model-version+ #:account-created-at #:account-display-name
                 #:account-login-name #:account-password #:account-permissions

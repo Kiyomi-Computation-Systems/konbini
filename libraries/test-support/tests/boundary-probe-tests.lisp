@@ -115,6 +115,23 @@ file FILE and the dependencies DEPENDS-ON."
        (is equal '() (load-observation-threads observation))
        (is equal '() (load-observation-changed-globals observation))))))
 
+(define-test observe-load-sees-a-foreign-library-the-load-opened
+  ;; libargon2 is a pinned library of the container, and nothing the fixture
+  ;; depends on opens it.
+  (let ((observation
+          (observe-fixture
+           (list (cons "konbini.service.probe-foreign.asd"
+                       (fixture-definition "konbini.service.probe-foreign" "main" "cffi"))
+                 (cons "main.lisp" "(cffi:load-foreign-library \"libargon2.so.1\")"))
+           "konbini.service.probe-foreign")))
+    (is = 0 (load-observation-status observation))
+    (is equal '("libargon2.so.1") (load-observation-foreign-libraries observation))
+    (is equal '() (load-observation-threads observation))
+    (is equal '() (load-observation-descriptors observation))
+    (is equal '() (load-observation-changed-globals observation))
+    (is equal '((:opens-foreign-library "konbini.service.probe-foreign"))
+        (findings-of (load-findings observation)))))
+
 (defparameter *probe-a-files*
   (list (cons "a/konbini.service.probe-a.asd"
               (fixture-definition "konbini.service.probe-a" "a"))
@@ -467,7 +484,7 @@ application, and the number of facts of that system."
   (fail (konbini.lib.test-support::probe-observation
          "konbini.lib.x" :load 0
          '(:loaded-systems () :packages () :threads (:not-a-string) :descriptors ()
-           :changed-globals ()))))
+           :changed-globals () :foreign-libraries ()))))
 
 (define-test boundary-findings-are-reported-on-the-error-output
   (let* ((errors (make-string-output-stream))

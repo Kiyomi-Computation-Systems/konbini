@@ -26,6 +26,8 @@ application shell supplies the reader and the resolver.")
    #:make-secret-handle
    #:reveal-secret
    #:resolve-secret-reference
+   #:secret-key-text?
+   #:secret-key-octets
    ;; Declarations
    #:key-declaration
    #:make-declaration
@@ -48,6 +50,7 @@ application shell supplies the reader and the resolver.")
    #:config-problem-names
    #:invalid-configuration
    #:invalid-configuration-problems
+   #:secret-key-malformed
    #:secret-over-limit
    #:secret-over-limit-limit
    #:config-problem-limit

@@ -13,7 +13,8 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
   (:import-from #:serapeum #:nlet)
   (:import-from #:trivia #:ematch)
   (:import-from #:konbini.lib.config
-                #:assemble-configuration #:make-declaration #:make-rule)
+                #:assemble-configuration #:make-declaration #:make-rule
+                #:secret-key-text? #:secret-key-octets)
   ;; The route table, its lookup and the request stages are the library's:
   ;; the application has no table or lookup of its own beside them.
   (:import-from #:konbini.lib.http
@@ -58,7 +59,6 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:configured-service-database?
    #:service-enabled-key
    #:application-declarations
-   #:cursor-key-octets
    #:database-declarations
    #:application-rules
    #:database-rules

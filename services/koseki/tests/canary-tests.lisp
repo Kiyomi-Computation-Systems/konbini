@@ -266,8 +266,8 @@ one as it stands in a text.")
   (let ((canaries (koseki-canaries)))
     (is equal '("password" "session-secret" "api-token-secret" "setup-token-secret"
                 "session-verifier-key" "token-verifier-key")
-        (mapcar #'canary-name canaries))
-    (dolist (canary canaries)
+        (mapcar #'canary-name (subseq canaries 0 6)))
+    (dolist (canary (subseq canaries 0 6))
       (let ((octets (canary-octets canary)))
         (is = 7 (length (remove-duplicates (mapcar (lambda (encoding)
                                                      (funcall (cdr encoding) octets))
@@ -278,6 +278,33 @@ one as it stands in a text.")
         ;; found under its own name only
         (is equal (list (list "here" (canary-name canary) '(:value :base64url)))
             (search-content (make-canary-search canaries) "here" (base64url-text octets)))))))
+
+(define-test the-credential-texts-and-the-csrf-token-are-canaries
+  (let* ((canaries (koseki-canaries))
+         (search (make-canary-search canaries)))
+    (is equal '("session-text" "api-token-text" "setup-token-text" "csrf-token")
+        (mapcar #'canary-name (nthcdr 6 canaries)))
+    (flet ((names (text)
+             (sort (remove-duplicates (mapcar #'second (search-content search "here" text))
+                                      :test #'string=)
+                   #'string<)))
+      (canary-each-wire-text
+       (lambda (kind name secret-name)
+         (let ((credential (make-credential kind *canary-credential-id*
+                                            (canary-octets
+                                             (find secret-name canaries
+                                                   :key #'canary-name :test #'string=)))))
+           ;; the text holds its secret in base64url, so both are found
+           (is equal (sort (list name secret-name) #'string<)
+               (names (credential-text credential))))))
+      (is equal '("csrf-token")
+          (names (csrf-token (make-credential :session *canary-credential-id*
+                                              (canary-octets (second canaries)))))))))
+
+(defun canary-each-wire-text (function)
+  (funcall function :session "session-text" "session-secret")
+  (funcall function :api-token "api-token-text" "api-token-secret")
+  (funcall function :setup-token "setup-token-text" "setup-token-secret"))
 
 (defparameter *canary-shapes*
   (list '("canary~~~1") '("a" . "canary~~~1") '|canary~~~1| :|canary~~~1| (vector "canary~~~1")

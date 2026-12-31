@@ -15,6 +15,13 @@
       (migrate! path)
       (returns-no-value (preflight-service! service (open-context))))))
 
+;;; Order and kinds of what a start acquires
+(defparameter *start-kinds*
+  '(:verifier-keys :blocklist :password-hasher :dummy-phc :attempt-budget :request-pool
+    :readiness-probe)
+  "The kinds of the handles of a started service, in the order it acquires them. libargon2, opened
+after the first, is not among them: nothing closes it (OPEN-ARGON2!).")
+
 (defun refused-state (path)
   "The state with which preflight refuses the database at PATH, or :ACCEPTED."
   (handler-case (progn (preflight-service! (service-at path) (open-context)) :accepted)
@@ -91,7 +98,10 @@ connection open, as a killed process leaves it. The name of the log."
 
 (define-test a-service-needs-each-key-and-the-error-names-keys-and-no-value
   (let ((slice (slice-for "/marker-path/koseki.db" :pool-size 777001 :checkout-timeout-ms 777002
-                                                   :readiness-timeout-ms 777003)))
+                                                   :readiness-timeout-ms 777003))
+        (canaries (make-canary-search (cons (make-canary "blocklist-line" *blocklist-line*)
+                                            (koseki-canaries)))))
+    (is = 19 (length slice))
     (true (service-of slice))
     (dolist (missing slice)
       (let ((report (handler-case (progn (service-of (remove missing slice)) "accepted")
@@ -100,7 +110,8 @@ connection open, as a killed process leaves it. The name of the log."
         (dolist (entry slice)
           (true (search (car entry) report) "~A is not in ~A" (car entry) report))
         (false (search "marker" report))
-        (false (search "777" report))))))
+        (false (search "777" report))
+        (is equal '() (search-content canaries "report" report))))))
 
 (defun check-out-together (pool count function)
   "Call FUNCTION while this thread has COUNT connections of POOL."
@@ -140,18 +151,18 @@ connection open, as a killed process leaves it. The name of the log."
       (flet ((late () (open-context :clock (constantly 10) :deadline-ms 5)))
         (fail (preflight-service! service (aborted-at-check 1)) 'operation-aborted)
         (fail (preflight-service! service (late)) 'operation-deadline-exceeded)
-        (fail (start-service! service (aborted-at-check 1) ledger) 'operation-aborted)
-        (fail (start-service! service (late) ledger) 'operation-deadline-exceeded))
+        (fail (start! service (aborted-at-check 1) ledger) 'operation-aborted)
+        (fail (start! service (late) ledger) 'operation-deadline-exceeded))
       (is equal '() (ledger-held-kinds ledger)))))
 
 (define-test a-start-stopped-half-way-leaves-what-it-acquired-on-the-ledger
-  ;; SVC-07: the service releases nothing itself
+  ;; SVC-07: the service releases nothing itself. START-TESTS stops it at every step
   (with-database (path)
     (let ((service (service-at path))
           (ledger (make-handle-ledger))
           (descriptors (open-descriptors)))
-      (fail (start-service! service (aborted-at-check 2) ledger) 'operation-aborted)
-      (is equal '(:request-pool) (ledger-held-kinds ledger))
+      (fail (start! service (aborted-at-check 8) ledger) 'operation-aborted)
+      (is equal (butlast *start-kinds*) (ledger-held-kinds ledger))
       (false (health-ready? (service-health service)))
       (let ((pool (koseki-pool service)))
         (false (pool-closed? pool))
@@ -166,16 +177,16 @@ connection open, as a killed process leaves it. The name of the log."
           (ledger (make-handle-ledger))
           (descriptors (open-descriptors)))
       (is equal '(:not-started) (health-reasons (service-health service)))
-      (returns-no-value (start-service! service (open-context) ledger))
-      ;; ADR 0007, SVC-04: the pool first
-      (is equal '(:request-pool :readiness-probe) (ledger-held-kinds ledger))
+      (returns-no-value (start! service (open-context) ledger))
+      ;; ADR 0007, SVC-04: in the order they were acquired
+      (is equal *start-kinds* (ledger-held-kinds ledger))
       (let ((health (service-health service)))
         (true (health-ready? health))
         (false (health-degraded? health)))
       (returns-no-value (drain-service! service))
       (returns-no-value (stop-service! service (open-context)))
       ;; neither released a recorded handle
-      (is equal '(:request-pool :readiness-probe) (ledger-held-kinds ledger))
+      (is equal *start-kinds* (ledger-held-kinds ledger))
       (false (pool-closed? (koseki-pool service)))
       (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
       (is equal '(:not-started) (health-reasons (service-health service)))
@@ -185,9 +196,11 @@ connection open, as a killed process leaves it. The name of the log."
   (with-path (path)
     (let ((service (service-at path))
           (ledger (make-handle-ledger)))
-      (fail (start-service! service (open-context) ledger) 'database-unavailable)
+      (fail (start! service (open-context) ledger) 'database-unavailable)
       (is equal '() (file-names path))
-      (is equal '() (ledger-held-kinds ledger)))))
+      ;; what a start acquires before the pool is in memory only
+      (is equal (butlast *start-kinds* 2) (ledger-held-kinds ledger))
+      (is equal '(() () ()) (multiple-value-list (release-handles! ledger))))))
 
 (define-test stop-is-safe-on-a-service-that-never-started
   (with-path (path)

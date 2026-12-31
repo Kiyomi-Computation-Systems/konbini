@@ -27,9 +27,9 @@ prints it."
                     (let ((text (if (integerp part) (format nil "~D" part) part)))
                       (format out "~C~D:~A" (if (integerp part) #\i #\s) (length text) text))))))
     (format nil "\"~A\""
-            (%base64url (ironclad:digest-sequence
-                         :sha256
-                         (sb-ext:string-to-octets framed :external-format :utf-8))))))
+            (base64url-text (ironclad:digest-sequence
+                             :sha256
+                             (sb-ext:string-to-octets framed :external-format :utf-8))))))
 
 (defun %listed-tags (text)
   "The opaque tags, with their quotes, that the If-None-Match value TEXT lists,
@@ -145,8 +145,9 @@ hexadecimal digits (RFC 3986, 3.3)."
                (cond ((>= index length) t)
                      ((char= #\% (char path index))
                       (and (hex? (+ index 1)) (hex? (+ index 2)) (next (+ index 3))))
-                     ((or (%base64url-value (char path index))
-                          (find (char path index) ".~!$&'()*+,;=:@/"))
+                     ((let ((char (char path index)))
+                        (or (char<= #\A char #\Z) (char<= #\a char #\z) (char<= #\0 char #\9)
+                            (find char "-_.~!$&'()*+,;=:@/")))
                       (next (1+ index)))
                      (t nil))))
       (next 0))))

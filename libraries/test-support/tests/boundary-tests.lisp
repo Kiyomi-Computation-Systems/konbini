@@ -652,6 +652,15 @@ details."
                                :threads '("a" "b") :descriptors '("fd 5")
                                :changed-globals '("KONBINI.LIB.CONFIG::*A*" "COMMON-LISP::*B*")))))
 
+(define-test a-load-may-not-open-a-foreign-library
+  (is equal '((:opens-foreign-library "konbini.lib.config")
+              (:opens-foreign-library "konbini.lib.config"))
+      (load-rules (observation "konbini.lib.config"
+                               :foreign-libraries '("liba.so" "libb.so"))))
+  (is equal '()
+      (load-rules (observation "konbini.service.alpha/tests" :mode :test
+                               :foreign-libraries '("liba.so")))))
+
 (define-test the-test-mode-does-not-judge-threads-descriptors-or-globals
   (is equal '()
       (load-rules (observation "konbini.service.alpha/tests" :mode :test

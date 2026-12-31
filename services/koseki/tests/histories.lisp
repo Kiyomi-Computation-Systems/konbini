@@ -32,6 +32,12 @@
   "ADR 0004's vocabulary has one permission so far."
   (draw-choice source '(() ("admin"))))
 
+(defun history-phc (number)
+  "A well-formed hash of the current profile that is no password's, another for each NUMBER
+under 1000."
+  (format nil "$argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$~3,'0D~A" number
+          (make-string 40 :initial-element #\A)))
+
 (defgeneric draw-command (name state source)
   (:documentation "The arguments of a command NAME that is worth trying in STATE, legal or
 not, drawn from SOURCE. A package that adds a command to the model adds a method here."))
@@ -39,7 +45,7 @@ not, drawn from SOURCE. A package that adds a command to the model adds a method
 (defmethod draw-command ((name (eql :create-admin)) state source)
   (list :subject (funcall (gen-uuid) source)
         :login-name (draw-choice source *history-login-names*)
-        :phc (format nil "$argon2id$fixture-~D" (draw-below source 100))))
+        :phc (history-phc (draw-below source 100))))
 
 (defmethod draw-command ((name (eql :provision-subject)) state source)
   (list :subject (funcall (gen-uuid) source)

@@ -12,7 +12,8 @@ only through the function its caller gives, under a limit. Paths are matched
 by Ningle, which is never given a request's body."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "ironclad" "ningle" "lack-component"
-               "konbini.lib.http/idempotency-key" "konbini.lib.identity"
+               "konbini.lib.http/base64url" "konbini.lib.http/idempotency-key"
+               "konbini.lib.identity"
                "konbini.lib.json" "konbini.lib.uuidv7")
   :pathname "src/"
   :serial t
@@ -24,7 +25,6 @@ by Ningle, which is never given a request's body."
                (:file "problems")
                (:file "stages")
                (:file "members")
-               (:file "base64url")
                (:file "cursor")
                (:file "pagination")
                (:file "validators"))
@@ -37,6 +37,15 @@ konbini.lib.idempotency, which must not load the router for it."
   :license "BSD-3-Clause"
   :pathname "idempotency-key/"
   :components ((:file "idempotency-key")))
+
+(defsystem "konbini.lib.http/base64url"
+  :description "base64url without padding (RFC 4648, section 5), for
+konbini.lib.http and for a service's primary system, which must not load the
+router for it."
+  :license "BSD-3-Clause"
+  :depends-on ("alexandria")
+  :pathname "src/"
+  :components ((:file "base64url")))
 
 (defsystem "konbini.lib.http/conformance"
   :description "The conformance suite of konbini.lib.http (ADR 0018,
@@ -53,7 +62,7 @@ nothing; a service's /tests system runs the group."
 (defsystem "konbini.lib.http/tests"
   :description "The tests of konbini.lib.http."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.http" "konbini.lib.http/conformance"
+  :depends-on ("konbini.lib.http" "konbini.lib.http/base64url" "konbini.lib.http/conformance"
                "konbini.lib.test-support" "parachute"
                "alexandria" "ningle" "lack-component" "myway"
                "konbini.lib.identity" "konbini.lib.identity/fixture" "konbini.lib.json")
@@ -71,6 +80,7 @@ nothing; a service's /tests system runs the group."
                (:file "budget-tests")
                (:file "key-tests")
                (:file "members-tests")
+               (:file "base64url-tests")
                (:file "cursor-tests")
                (:file "pagination-tests")
                (:file "validators-tests")

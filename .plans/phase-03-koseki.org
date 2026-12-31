@@ -1721,6 +1721,53 @@ hangs (MD-LIF-90) being a separate case.
   lint checks of decision 30. Each comes with the first package whose
   tests need it.
 
+** From WP20 and WP21
+
+Built together: one designer's skeleton, six builders on disjoint files,
+one review.
+
+- Pure: =password.lisp= (NFC, length in code points, the blocklist),
+  =phc.lisp= (the standing of a stored string: current, obsolete or
+  unacceptable), =budget.lisp= (keys and the settlement rules),
+  =credentials.lisp=, =verifier-keys.lisp=, =csrf.lisp=,
+  =http/cookie.lisp=. Shell: =argon2.lisp= (the binding),
+  =hashing.lisp= (the slots, =hash-password=, =verify-password=, the
+  dummy), =attempt-budget.lisp= (the bounded table),
+  =configuration.lisp=, and the start in =service.lisp=.
+- The start's order: keys, libargon2, blocklist, hasher, dummy, budget,
+  pool, probe. Loading the system opens no library: =make
+  check-boundaries= now reports a foreign library opened at load
+  (=:opens-foreign-library=). It does not see a library that was open
+  already or one opened and closed again. The plan's claim that the
+  boundary check already showed this was wrong before this package.
+- libargon2 stays loaded after stop, as SQLite's library does.
+- The budget table is a binary heap, not the list the design named: an
+  entry that rolls into its next window can belong in the middle of the
+  order. At most four ended windows are removed for each reservation,
+  more when the table is full.
+- A stored string's salt and tag are at most 64 octets each; beyond that
+  the string is unacceptable before any hash. No record set a bound.
+- =wipe-password!= and =wipe-credential!= zero the octets held in Lisp.
+  Nothing calls them yet: WP22 to WP24 do. A password's normalized string
+  cannot be zeroed.
+- For WP24: nothing makes a caller settle a ticket it reserved, and an
+  unsettled ticket holds its unit until its entry is evicted. Build a
+  =call-with-attempt= that refunds on exit, as =with-hash-slot= returns a
+  slot. A caller must hold no database connection while it waits for a
+  slot. =settle-unit= and =attempt-settlement= print a wrong action or
+  outcome through =ecase=; neither is a secret.
+- For the first raise of the Argon2 profile: an account whose stored
+  string is of a cheaper, accepted profile verifies faster than the
+  dummy, so "an unknown login name takes as long as a wrong password"
+  (ADR 0014) does not hold for it. Nothing writes such a row before then.
+- =konbini.lib.config= gained =secret-key-octets= (moved from the
+  application's cursor key) and the declaration option
+  =:whitespace-kept?=, used by the blocklist's key only.
+  =konbini.lib.http/base64url= is a system of its own, which a service
+  may depend on.
+- Built on the recommended answer of each of the six questions put to the
+  owner on 2026-12-31, each kept in the functions named in MD-LIF-121.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1748,3 +1795,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-31 | One builder, one read-only review, the foreman | =migrate= refuses an orphan log (MD-LIF-110, point 1) | The review ran 98 combinations of files through the built command, the library and a raw open: every orphan log was refused with each file's octets and times unchanged, and no other command answered differently. Nothing blocking; two planted defects on the refusal's edges survived and now have tests. | MD-LIF-119. For the owner: the command's line names the service and not the path |
 | 2026-12-31 | One builder, one read-only review, the foreman, the owner on two points | WP19a as built | The review found that the canary search could print a canary in its own error, that the verifier opened the database with a role that could change it, that three checks could be silenced by a NULL, and that six planted defects survived, among them answers of status 400 and above left unsearched. All corrected. It confirmed, by runs through =migrate=, a defect of the SQLite library that the builder had met: ALTER TABLE is refused in most forms. | MD-LIF-120 and FL-APP-20. The owner allowed Ironclad in test code and gave the =audit= command to WP27; AGENTS.md and ADR 0015 say so |
 | 2026-12-31 | One builder, one read-only review, the foreman | The correction of FL-APP-20 | See the ledger rows FL-APP-20 and FL-APP-21. | ADR 0005 gained one paragraph |
+| 2026-12-31 | A designer, six builders in parallel (two on Sonnet), one read-only review, a fixer, the foreman | WP20 and WP21 as built | The review found the design sound and wrote and ran the callers of WP22 to WP24, WP28 and WP29 against it. Three blocking findings, all small: an ordinary blocklist file refused the start; no test held that two login names have different budget keys; two readers of a credential printed their argument. Of its 44 planted defects 40 were caught. All corrected, with eight smaller points. | MD-LIF-121. ADR 0014 and the state model: the most tracked keys is 1000000. ADR 0015: what Ironclad is used for. For the owner: the six questions on permanent forms, and the timing of an obsolete profile |

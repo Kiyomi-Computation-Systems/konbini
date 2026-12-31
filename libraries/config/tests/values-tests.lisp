@@ -271,3 +271,28 @@ give :APPLICABLE?."
          (value (parse-config-value type text)))
     (false (eq value text))
     (false (eq value (third type)))))
+
+;;; secret keys
+
+(define-test a-secret-key-decodes-all-32-octets
+  (is equalp (coerce (append (alexandria:iota 31) (list 255)) '(vector (unsigned-byte 8)))
+      (secret-key-octets
+       "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1eff")))
+
+(define-test a-secret-key-is-64-lowercase-hexadecimal-digits-and-nothing-else
+  (let ((good (make-string 64 :initial-element #\a)))
+    (true (secret-key-text? good))
+    (dolist (text (list (subseq good 1) (concatenate 'string good "a") (string-upcase good)
+                        (concatenate 'string (subseq good 1) "g") "" "short" nil 64))
+      (false (secret-key-text? text) "~S" text))))
+
+(define-test a-refused-secret-key-is-not-printed
+  (dolist (text (list (concatenate 'string "canary" (make-string 58 :initial-element #\a))
+                      "canary"))
+    (let ((report (handler-case (progn (secret-key-octets text) nil)
+                    (secret-key-malformed (condition)
+                      (with-standard-io-syntax
+                        (let ((*print-readably* nil))
+                          (format nil "~A ~S" condition condition)))))))
+      (true report)
+      (false (search "canary" report)))))

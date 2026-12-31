@@ -126,3 +126,11 @@ condition holds no part of it: the entry may be a supplied value.")
              (declare (ignore condition))
              (format stream "The environment reader returned an entry that is not a ~
                              (NAME . VALUE) pair of strings."))))
+
+(define-condition secret-key-malformed (error)
+  ()
+  (:report (lambda (condition stream)
+             (declare (ignore condition))
+             (write-string "a secret key is 64 lowercase hexadecimal digits" stream)))
+  (:documentation "SECRET-KEY-OCTETS was given something that is no secret key.
+It holds nothing of what was given."))

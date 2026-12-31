@@ -43,23 +43,77 @@ directory."
   "BODY with CONNECTION a connection of ROLE to the database at PATH."
   `(call-with-connection ,path ,role (lambda (,connection) ,@body)))
 
-(defun slice-for (path &key (name "koseki") (pool-size 2) (checkout-timeout-ms 500)
-                         (readiness-timeout-ms 500))
-  "The configuration slice of the service NAME, in the application's form."
-  (flet ((entry (suffix value) (cons (concatenate 'string name ".database." suffix) value)))
-    (list (entry "checkout-timeout-ms" checkout-timeout-ms)
-          (entry "path" path)
-          (entry "pool-size" pool-size)
-          (entry "readiness-timeout-ms" readiness-timeout-ms))))
+;;; The configuration of a service. The secrets are canaries, so a leak of one can be found.
 
-(defun service-of (slice &optional (name "koseki"))
+(defparameter *blocklist-line* "canary~~~blocklisted~~~"
+  "The one line of the blocklist of a test's service.")
+
+(defun key-text (name)
+  "The octets of the canary NAME as the text of a verifier key: 64 hexadecimal digits."
+  ;; the structure is defined in a later file
+  (declare (notinline canary-name canary-octets))
+  (map 'string #'code-char
+       (hex-text (canary-octets (find name (koseki-canaries) :key #'canary-name :test #'string=))
+                 nil)))
+
+(defun secret (text) (konbini.lib.config:make-secret-handle text))
+
+(defun slice-for (path &key (name "koseki") (pool-size 2) (checkout-timeout-ms 500)
+                         (readiness-timeout-ms 500) (settings '()))
+  "The configuration slice of the service NAME, in the application's form: a value for each
+required key and the default, or a small number, of every other that has one. SETTINGS, a list of
+\(SUFFIX . VALUE), goes before those: it adds an optional key or gives another value."
+  (sort (mapcar (lambda (entry) (cons (concatenate 'string name "." (car entry)) (cdr entry)))
+                (remove-duplicates
+                 (append
+                  settings
+                  (list (cons "database.checkout-timeout-ms" checkout-timeout-ms)
+                        (cons "database.path" path)
+                        (cons "database.pool-size" pool-size)
+                        (cons "database.readiness-timeout-ms" readiness-timeout-ms)
+                        (cons "session-verifier-key-ref" (secret (key-text "session-verifier-key")))
+                        (cons "session-verifier-key-label" "s2")
+                        (cons "token-verifier-key-ref" (secret (key-text "token-verifier-key")))
+                        (cons "token-verifier-key-label" "t2")
+                        (cons "password-blocklist-ref" (secret *blocklist-line*)))
+                  (copy-list '(("session.absolute-ttl-seconds" . 2592000)
+                               ("session.idle-ttl-seconds" . 604800)
+                               ("password-setup.ttl-seconds" . 86400)
+                               ("api-tokens.max-per-subject" . 25)
+                               ("auth.max-failures-per-login-and-client" . 10)
+                               ("auth.max-failures-per-client" . 100)
+                               ("auth.window-seconds" . 900)
+                               ("auth.max-tracked-keys" . 100000)
+                               ("auth.max-concurrent-hashes" . 2)
+                               ("auth.hash-wait-ms" . 2000))))
+                 :key #'car :test #'string= :from-end t))
+        #'string< :key #'car))
+
+(defun service-of (slice &key (name "koseki") (clock (constantly 0))
+                           (random-octets (make-fake-entropy 1)))
   "A service with the configuration SLICE, constructed as the application constructs one."
   (make-koseki-service :name name :process-generation "generation-1" :configuration slice
-                       :wall-clock (constantly 1789309531482)))
+                       :wall-clock (constantly 1789309531482) :clock clock
+                       :random-octets random-octets))
 
 (defun service-at (path &key (name "koseki"))
   "A service on the database at PATH."
-  (service-of (slice-for path :name name) name))
+  (service-of (slice-for path :name name) :name name))
+
+(defun call-with-opening (opening function)
+  "The values of FUNCTION while OPEN-ARGON2! is OPENING, a function of the real one."
+  (sb-int:encapsulate 'open-argon2! 'support-opening opening)
+  (unwind-protect (funcall function)
+    (sb-int:unencapsulate 'open-argon2! 'support-opening)))
+
+(defun open-and-fake (open)
+  "The OPENING of a start in a test: libargon2 is opened, and the fake is what hashes."
+  (funcall open)
+  (fake-argon2-value (make-fake-argon2)))
+
+(defun start! (service context ledger &key (opening #'open-and-fake))
+  "START-SERVICE!, which makes a hash of 64 MiB, with the fake library in its place."
+  (call-with-opening opening (lambda () (start-service! service context ledger))))
 
 (defun open-context (&key (clock (constantly 0)) (deadline-ms 1000000)
                        (stop-requested? (constantly nil)))
@@ -76,7 +130,7 @@ counted from 1, and by every later one."
 (defun call-with-started-service (path-or-service function)
   (let ((service (if (stringp path-or-service) (service-at path-or-service) path-or-service))
         (ledger (make-handle-ledger)))
-    (unwind-protect (progn (start-service! service (open-context) ledger)
+    (unwind-protect (progn (start! service (open-context) ledger)
                            (funcall function service ledger))
       (release-handles! ledger))))
 

@@ -265,16 +265,17 @@ key to CONFIG-ENTRY, and VALUED, a hash table of the keys that have a value."
                    '())))
            rules))
 
-(defun unresolvable-secret? (secret)
-  "True when SECRET, what a resolver returned, is NIL, empty or padded with
-whitespace."
+(defun unresolvable-secret? (secret whitespace-kept?)
+  "True when SECRET, what a resolver returned, is NIL, not a string or empty, or,
+unless WHITESPACE-KEPT?, padded with whitespace."
   (or (null secret)
       (not (stringp secret))
       (zerop (length secret))
-      (whitespace? (char secret 0))
-      (whitespace? (char secret (1- (length secret))))))
+      (and (not whitespace-kept?)
+           (or (whitespace? (char secret 0))
+               (whitespace? (char secret (1- (length secret))))))))
 
-(defun %resolved-text (reference resolver)
+(defun %resolved-text (reference resolver &optional whitespace-kept?)
   "The secret RESOLVER gives for REFERENCE, a string; :UNRESOLVABLE-SECRET when
 it gives none, one UNRESOLVABLE-SECRET? refuses, or signals an error; or
 :SECRET-TOO-LARGE when it signals SECRET-OVER-LIMIT."
@@ -282,7 +283,7 @@ it gives none, one UNRESOLVABLE-SECRET? refuses, or signals an error; or
                   (secret-over-limit () :secret-too-large)
                   (error () nil))))
     (cond ((eq :secret-too-large secret) secret)
-          ((unresolvable-secret? secret) :unresolvable-secret)
+          ((unresolvable-secret? secret whitespace-kept?) :unresolvable-secret)
           (t secret))))
 
 (defun resolve-secret-reference (reference resolver)
@@ -304,7 +305,8 @@ CONFIG-PROBLEM of DECLARATION. RESOLVER gets REFERENCE with the declaration's
 limit."
   (let* ((key (declaration-key declaration))
          (limit (declaration-max-octets declaration))
-         (secret (%resolved-text (limited-reference reference limit) resolver))
+         (secret (%resolved-text (limited-reference reference limit) resolver
+                                 (declaration-whitespace-kept? declaration)))
          (validator (declaration-secret-validator declaration)))
     (cond ((eq :secret-too-large secret)
            (values nil (make-config-problem :class :secret-too-large :names (list key)
@@ -407,7 +409,8 @@ build profile, step 7 the construction of the services; neither is here):
    an error, is :CONFLICT with the rule's names.
 6. Only when no problem was found so far, resolve each applicable secret
    reference with RESOLVER. NIL, anything but a string, an empty string, a
-   string that begins or ends with whitespace, or a resolver that signals an
+   string that begins or ends with whitespace (unless the declaration is
+   WHITESPACE-KEPT?), or a resolver that signals an
    error is :UNRESOLVABLE-SECRET. The reference the resolver gets carries the
    declaration's limit; a resolver that signals SECRET-OVER-LIMIT is
    :SECRET-TOO-LARGE, and a secret the declaration's SECRET-VALIDATOR refuses

@@ -1924,7 +1924,7 @@ never take a key past its limit.
 | =koseki.auth.max-failures-per-login-and-client= | pair of normalized login name and client | /64 prefix | 10 | 3 through 100 |
 | =koseki.auth.max-failures-per-client= | client | /48 prefix | 100 | 10 through 10000 |
 | =koseki.auth.window-seconds= | (length of a window, both budgets) | | 900 | 60 through 86400 |
-| =koseki.auth.max-tracked-keys= | (most entries held, both budgets together) | | 100000 | 1000 through 10000000 |
+| =koseki.auth.max-tracked-keys= | (most entries held, both budgets together) | | 100000 | 1000 through 1000000 (MD-LIF-121) |
 | =koseki.auth.max-concurrent-hashes= | (hashing operations at once; see "Password verification and hashing") | | 2 | 1 through 16 |
 | =koseki.auth.hash-wait-ms= | (longest wait for a hash slot, in milliseconds; see "Password verification and hashing") | | 2000 | 100 through 10000 |
 
@@ -2005,7 +2005,7 @@ succeeds for a client that has gone creates a session nobody received
   failure of the per-client budget. Nothing else discards a failure before
   its window ends.
 - Bound: the two budgets together track at most =koseki.auth.max-tracked-keys=
-  entries (default 100000, range 1000 through 10000000). When a new entry is
+  entries (default 100000, range 1000 through 1000000; MD-LIF-121). When a new entry is
   needed and the table is full, entries whose window has ended are removed
   first; if none has, the entry whose window started earliest is removed.
   Removing a live entry forgets its failures and its reserved units; an
