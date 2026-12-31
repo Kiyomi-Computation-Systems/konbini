@@ -330,6 +330,15 @@ the detail =orphan_log=, creates nothing but the lock file and leaves the
 log as it was. The log may hold commits of a database that was moved or
 removed, and a new database made over it would destroy them.
 
+Added on 2026-12-31 (FL-APP-20). A migration may use every form of
+=ALTER TABLE=. It may run no pragma and make or alter no temporary object:
+during an =ALTER TABLE= on a migration connection, and there only, the
+library allows the integrity check that SQLite itself makes when a column
+is added and the update of the temporary schema that it makes for a rename
+or a drop. To add a column to a STRICT table, the table's name is written
+bare or in double quotes; the library reads the statement itself and gives
+nothing to one it cannot read.
+
 =serve= never auto-migrates. Before binding the listener or constructing a
 request pool, it verifies every enabled service database has a valid history and
 no pending migration. A fresh service path is made usable only by the explicit

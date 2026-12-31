@@ -432,6 +432,25 @@ ADR 0005 forbids."
           (mapcar #'second (raw-rows path "PRAGMA table_info(receipts)")))
       (is equal '() (migrate-at! path registry) "a second run applies nothing"))))
 
+(define-test a-later-version-adds-a-column-to-a-strict-table-that-holds-rows
+  ;; Both fragments of the libraries are STRICT, and SQLite checks a STRICT table when a column
+  ;; is added to it (FL-APP-20)
+  (with-temporary-directory (directory)
+    (let* ((fragment (make-migration-fragment
+                      "fixture.strict"
+                      '((1 "CREATE TABLE receipts (id TEXT NOT NULL PRIMARY KEY, at INTEGER NOT NULL CHECK (at > 0)) STRICT")
+                        (2 "ALTER TABLE receipts ADD COLUMN actor TEXT"
+                         "ALTER TABLE receipts ADD COLUMN tries INTEGER NOT NULL DEFAULT 1 CHECK (tries > 0)"))))
+           (first (migration-fragment-statements fragment 1))
+           (registry (fragment-registry first (migration-fragment-statements fragment 2)))
+           (path (migrated-path directory (fragment-registry first))))
+      (is equal '() (migration-fragment-findings registry fragment))
+      (with-connection (connection path :worker)
+        (execute! connection "INSERT INTO receipts VALUES ('a', 5), ('b', 6)"))
+      (is equal '("0002-m") (migrate-at! path registry))
+      (is equal '(("a" 5 nil 1) ("b" 6 nil 1))
+          (raw-rows path "SELECT * FROM receipts ORDER BY id")))))
+
 (define-test a-fragment-edited-after-publication-fails-the-digest-and-the-database
   ;; ADR 0005 AC 4.
   (is equal '(:digest-mismatch "0002-receipts")

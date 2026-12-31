@@ -73,9 +73,10 @@ constraint violation."))
 (a write transaction, or a statement that writes, inside a read
 transaction), :TRANSACTION-STATEMENT (BEGIN, COMMIT, END, ROLLBACK,
 SAVEPOINT, RELEASE, ATTACH, DETACH, PRAGMA, VACUUM or EXPLAIN given to
-EXECUTE! or a query function, or any statement SQLite's authorizer refuses
-to calling code: transaction control, a pragma in any form, attaching, or a
-temporary table, index, view or trigger), :TRANSACTION-ENDED (SQLite ended the transaction of the
+EXECUTE! or a query function), :STATEMENT-REFUSED (a statement SQLite's
+authorizer refuses to calling code: transaction control, a pragma in any form,
+attaching, a temporary table, index, view or trigger, or, outside a migration, an
+ALTER TABLE for which SQLite needs one of these), :TRANSACTION-ENDED (SQLite ended the transaction of the
 enclosing form by itself, and a further statement was given inside the
 form), :PARAMETER (the SQL is not a string, or a parameter is of a type
 that cannot be bound, an integer outside 64 bits, a double-float that is

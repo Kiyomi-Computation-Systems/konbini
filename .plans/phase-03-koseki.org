@@ -1715,7 +1715,8 @@ hangs (MD-LIF-90) being a separate case.
 - *A defect of =konbini.lib.sqlite=, found here (FL-APP-20):* a migration
   cannot add, drop or rename a column of a STRICT table, or rename or drop
   one of any table. Until it is corrected, a migration makes new tables
-  and changes only a named CHECK or NOT NULL.
+  and changes only a named CHECK or NOT NULL. Corrected on 2026-12-31: every
+  form of =ALTER TABLE= works in a migration, and only there.
 - Not built, with no package yet: the longer seeded suite and the three
   lint checks of decision 30. Each comes with the first package whose
   tests need it.
@@ -1746,3 +1747,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, one read-only review, the foreman, the owner on one point | WP19 as built | The review traced every column of the three tables to a record and found them sound, with nothing blocking. It showed that an unnamed CHECK cannot be dropped later, that preflight leaves two empty files beside a database, and that six planted defects in the configuration wiring survived. All corrected; the CHECKs are named. | MD-LIF-118. The owner decided that an account always has a display name and what =create-admin= writes; ADR 0014 gained three lines. Open for the owner: the audit event's columns (WP22) |
 | 2026-12-31 | One builder, one read-only review, the foreman | =migrate= refuses an orphan log (MD-LIF-110, point 1) | The review ran 98 combinations of files through the built command, the library and a raw open: every orphan log was refused with each file's octets and times unchanged, and no other command answered differently. Nothing blocking; two planted defects on the refusal's edges survived and now have tests. | MD-LIF-119. For the owner: the command's line names the service and not the path |
 | 2026-12-31 | One builder, one read-only review, the foreman, the owner on two points | WP19a as built | The review found that the canary search could print a canary in its own error, that the verifier opened the database with a role that could change it, that three checks could be silenced by a NULL, and that six planted defects survived, among them answers of status 400 and above left unsearched. All corrected. It confirmed, by runs through =migrate=, a defect of the SQLite library that the builder had met: ALTER TABLE is refused in most forms. | MD-LIF-120 and FL-APP-20. The owner allowed Ironclad in test code and gave the =audit= command to WP27; AGENTS.md and ADR 0015 say so |
+| 2026-12-31 | One builder, one read-only review, the foreman | The correction of FL-APP-20 | See the ledger rows FL-APP-20 and FL-APP-21. | ADR 0005 gained one paragraph |

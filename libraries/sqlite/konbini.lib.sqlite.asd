@@ -44,6 +44,7 @@ in temporary directories, and process tests of the database lock."
                (:file "migration-tests")
                (:file "lock-tests")
                (:file "runner-tests")
+               (:file "alter-tests")
                (:file "fragment-tests")
                (:file "verify-tests")
                (:file "backup-tests")

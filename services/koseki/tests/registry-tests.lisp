@@ -78,6 +78,27 @@
         (insert-account! connection "s-1" "hana" :state "other" :revision 0)
         (is = 1 (query-value connection "SELECT count(*) FROM accounts"))))))
 
+(define-test a-later-migration-can-add-a-column-to-each-strict-table-that-holds-rows
+  (with-database (path)
+    (with-connection (connection path)
+      (insert-account! connection "s-1" "hana")
+      (execute! connection "INSERT INTO account_permissions (subject, permission) VALUES ('s-1', 'admin')")
+      (execute! connection
+                "INSERT INTO idempotency_records (subject, method, path, operation, idempotency_key, request_digest, stored_at_ms, status, headers) VALUES ('s-1', 'POST', '/', 'op', 'key', ?, 1, 200, '')"
+                (make-array 32 :element-type '(unsigned-byte 8) :initial-element 7)))
+    (let* ((statements '("ALTER TABLE accounts ADD COLUMN note TEXT"
+                         "ALTER TABLE idempotency_records ADD COLUMN tries INTEGER NOT NULL DEFAULT 1"))
+           (later (make-migration "0003-later" statements
+                                  (compute-migration-digest "0003-later" statements))))
+      (is equal '("0003-later")
+          (migrate! path (make-registry "koseki" (append (registry-migrations (koseki-registry))
+                                                         (list later)))))
+      (with-connection (connection path)
+        (is equal '(("s-1" "hana" nil))
+            (query-rows connection "SELECT subject, login_name, note FROM accounts"))
+        (is equal '(("key" 1))
+            (query-rows connection "SELECT idempotency_key, tries FROM idempotency_records"))))))
+
 (define-test a-permission-and-a-password-belong-to-an-account-once
   (with-database (path)
     (with-connection (connection path)
