@@ -6,7 +6,7 @@
 
 (define-test the-entity-tag-of-an-account-is-good-under-both-paths-and-once
   ;; ADR 0003 on strong tags, 304 and 412; ADR 0012 AC 6: "at most one success".
-  ;; WATCH IT FAIL: the path or the capability put into the entity tag; (b) IF-MATCH? asked before
+  ;; WATCHED: the path or the capability put into the entity tag; (b) IF-MATCH? asked before
   ;; the transaction, which OF-TWO-PATCHES-WITH-ONE-TAG-ONE-SUCCEEDS holds
   (ks-call-with-application
    (lambda (application port events path)
@@ -611,7 +611,8 @@ transactions begin only when both requests have come so far."
   ;; WATCHED: a status left out here
   (let ((recorder nil)
         (pointers '("/paths/~1api~1v1~1accounts~1me/get" "/paths/~1api~1v1~1accounts~1me/patch"
-                    "/paths/~1api~1v1~1admin~1accounts~1subjects")))
+                    "/paths/~1api~1v1~1admin~1accounts~1subjects/get"
+                    "/paths/~1api~1v1~1admin~1accounts~1subjects~1{subject_id}/")))
     (ksa-call
      (lambda (application port events path)
        (declare (ignore application events))
@@ -671,7 +672,7 @@ transactions begin only when both requests have come so far."
    '(("koseki.database.pool-size" . "1"))))
 
 (define-test if-match-on-an-account-takes-the-strong-tag-of-that-account-alone
-  ;; ADR 0003, "Validators". WATCH IT FAIL: the tag searched for in the header; the header compared
+  ;; ADR 0003, "Validators". WATCHED: the tag searched for in the header; the header compared
   ;; whole with the tag; the validator not required
   (ksa-call
    (lambda (application port events path)

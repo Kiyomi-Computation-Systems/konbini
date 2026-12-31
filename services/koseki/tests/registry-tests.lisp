@@ -9,7 +9,10 @@
   (is equal '(("0001-accounts" . "22b932eb20b891e400e5363bb7186ba9c7d48b0c45307cb4be542e7d816976f4")
               ("0002-idempotency-records" . "9d17d1e44146d11e25372640f48f7898325d787a188a3bc19b42e807c3caaac2")
               ("0003-audit-events" . "308f962da573835977ff65555afe6c9160cb66a9ae27618e9d16d57076bd0d2d")
-              ("0004-sessions" . "b77ae5e3a16d5f300aa63c501c80a69ec49985fd125aa67ad64a3af9c8cfd9ef"))
+              ("0004-sessions" . "b77ae5e3a16d5f300aa63c501c80a69ec49985fd125aa67ad64a3af9c8cfd9ef")
+              ("0005-password-setup-tokens" . "618b47d1e4b74efd79b68bf2187a4e5f06f3d96c8a73c4c14651849042cca8b1")
+              ("0006-api-tokens" . "7bfca4198705a6b409c287aac2121b340b981e388cf1daf1276989ed8ac375bb")
+              ("0007-idempotency-record-subjects" . "5b4f8255206dddfc7e9450880abd545ed5a8345153d22eb0688aae073a3377e7"))
       (mapcar (lambda (migration) (cons (migration-id migration) (migration-digest migration)))
               (registry-migrations (koseki-registry)))))
 
@@ -19,7 +22,9 @@
 (define-test a-second-migrate-changes-nothing
   ;; ADR 0005 AC 1
   (with-path (path)
-    (is equal '("0001-accounts" "0002-idempotency-records" "0003-audit-events" "0004-sessions")
+    (is equal '("0001-accounts" "0002-idempotency-records" "0003-audit-events" "0004-sessions"
+                "0005-password-setup-tokens" "0006-api-tokens"
+                "0007-idempotency-record-subjects")
         (migrate! path))
     (flet ((schema ()
              (with-connection (connection path)
@@ -73,10 +78,15 @@
                          "ALTER TABLE accounts DROP CONSTRAINT accounts_revision_positive"
                          "ALTER TABLE password_credentials DROP CONSTRAINT password_credentials_version_positive"
                          "ALTER TABLE audit_events DROP CONSTRAINT audit_events_about_something"
-                         "ALTER TABLE sessions DROP CONSTRAINT sessions_verifier_length"))
-           (later (make-migration "0005-later" statements
-                                  (compute-migration-digest "0005-later" statements))))
-      (is equal '("0005-later")
+                         "ALTER TABLE sessions DROP CONSTRAINT sessions_verifier_length"
+                         "ALTER TABLE password_setup_tokens DROP CONSTRAINT password_setup_tokens_verifier_length"
+                         "ALTER TABLE password_setup_tokens DROP CONSTRAINT password_setup_tokens_expiry_after_issue"
+                         "ALTER TABLE password_setup_tokens DROP CONSTRAINT password_setup_tokens_one_end"
+                         "ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_verifier_length"
+                         "ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_expiry_after_issue"))
+           (later (make-migration "0008-later" statements
+                                  (compute-migration-digest "0008-later" statements))))
+      (is equal '("0008-later")
           (migrate! path (make-registry "koseki" (append (registry-migrations (koseki-registry))
                                                          (list later)))))
       (with-connection (connection path)
@@ -93,9 +103,9 @@
                 (make-array 32 :element-type '(unsigned-byte 8) :initial-element 7)))
     (let* ((statements '("ALTER TABLE accounts ADD COLUMN note TEXT"
                          "ALTER TABLE idempotency_records ADD COLUMN tries INTEGER NOT NULL DEFAULT 1"))
-           (later (make-migration "0005-later" statements
-                                  (compute-migration-digest "0005-later" statements))))
-      (is equal '("0005-later")
+           (later (make-migration "0008-later" statements
+                                  (compute-migration-digest "0008-later" statements))))
+      (is equal '("0008-later")
           (migrate! path (make-registry "koseki" (append (registry-migrations (koseki-registry))
                                                          (list later)))))
       (with-connection (connection path)
@@ -160,3 +170,127 @@
         (fail (store! "x-1" 32) 'database-constraint-violation)
         ;; no deletion of an account takes its sessions along
         (fail (execute! connection "DELETE FROM accounts") 'database-constraint-violation)))))
+
+;;; The migrations of WP28 to WP30
+
+(defun registry-schema (path table)
+  "The columns of TABLE in the database at PATH, (NAME TYPE NOT-NULL PRIMARY-KEY-PLACE), and the
+names and columns of the indexes that a statement made. The library refuses a pragma, so the
+question goes through the binding."
+  (sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
+    (sqlite:with-open-database (database path)
+      (list (sqlite:execute-to-list
+             database
+             "SELECT name, type, \"notnull\", pk FROM pragma_table_info(?) ORDER BY cid" table)
+            (sqlite:execute-to-list
+             database
+             "SELECT l.name, group_concat(i.name, ' ') FROM pragma_index_list(?) AS l, pragma_index_info(l.name) AS i WHERE l.origin = 'c' GROUP BY l.name ORDER BY l.name"
+             table)))))
+
+(defun registry-octets (length)
+  (make-array length :element-type '(unsigned-byte 8) :initial-element 7))
+
+(defun registry-refused! (connection statement &rest parameters)
+  "STATEMENT is refused by a constraint."
+  (fail (apply #'execute! connection statement parameters) 'database-constraint-violation
+      "~A ~S" statement parameters))
+
+(define-test the-tables-of-the-tokens-are-as-planned
+  (with-database (path)
+    (is equal '((("id" "TEXT" 1 1) ("subject" "TEXT" 1 0) ("verifier" "BLOB" 1 0)
+                 ("generation" "TEXT" 1 0) ("issued_at_ms" "INTEGER" 1 0)
+                 ("expires_at_ms" "INTEGER" 1 0) ("consumed_at_ms" "INTEGER" 0 0)
+                 ("revoked_at_ms" "INTEGER" 0 0))
+                (("password_setup_tokens_by_subject" "subject id")
+                 ("password_setup_tokens_one_active" "subject")))
+        (registry-schema path "password_setup_tokens"))
+    (is equal '((("id" "TEXT" 1 1) ("subject" "TEXT" 1 0) ("label" "TEXT" 0 0)
+                 ("verifier" "BLOB" 1 0) ("generation" "TEXT" 1 0)
+                 ("issued_at_ms" "INTEGER" 1 0) ("last_used_at_ms" "INTEGER" 0 0)
+                 ("expires_at_ms" "INTEGER" 0 0) ("revoked_at_ms" "INTEGER" 0 0))
+                (("api_tokens_by_subject" "subject id")))
+        (registry-schema path "api_tokens"))
+    (is equal '((("token" "TEXT" 1 1) ("permission" "TEXT" 1 2)) ())
+        (registry-schema path "api_token_permissions"))
+    (is equal '((("about_subject" "TEXT" 1 0) ("subject" "TEXT" 1 1) ("method" "TEXT" 1 2)
+                 ("path" "TEXT" 1 3) ("operation" "TEXT" 1 4) ("idempotency_key" "TEXT" 1 5)
+                 ("stored_at_ms" "INTEGER" 1 0))
+                (("idempotency_record_subjects_by_about" "about_subject")
+                 ("idempotency_record_subjects_by_stored_at" "stored_at_ms")))
+        (registry-schema path "idempotency_record_subjects"))))
+
+(define-test a-setup-token-expires-after-its-issue-and-ends-once
+  ;; PST-01, PST-02, PST-04. WATCHED: each CHECK taken out in turn
+  (with-database (path)
+    (with-connection (connection path)
+      (flet ((refused! (&rest parameters)
+               (apply #'registry-refused! connection
+                      "INSERT INTO password_setup_tokens (id, subject, verifier, generation, issued_at_ms, expires_at_ms, consumed_at_ms, revoked_at_ms) VALUES (?, 's-1', ?, ?, ?, ?, ?, ?)"
+                      parameters))
+             (store! (&rest parameters)
+               (apply #'execute! connection
+                      "INSERT INTO password_setup_tokens (id, subject, verifier, generation, issued_at_ms, expires_at_ms, consumed_at_ms, revoked_at_ms) VALUES (?, 's-1', ?, ?, ?, ?, ?, ?)"
+                      parameters)))
+        (refused! "x-1" (registry-octets 32) "t1" 5 6 nil nil)
+        (insert-account! connection "s-1" "hana")
+        (refused! "x-1" (registry-octets 31) "t1" 5 6 nil nil)
+        (refused! "x-1" (registry-octets 32) nil 5 6 nil nil)
+        (refused! "x-1" (registry-octets 32) "t1" 5 5 nil nil)
+        ;; every setup token has an expiry
+        (refused! "x-1" (registry-octets 32) "t1" 5 nil nil nil)
+        (refused! "x-1" (registry-octets 32) "t1" 5 6 5 5)
+        (refused! nil (registry-octets 32) "t1" 5 6 nil nil)
+        (store! "x-1" (registry-octets 32) "t1" 5 6 nil nil)
+        (store! "x-2" (registry-octets 32) "t1" 5 6 5 nil)
+        (store! "x-3" (registry-octets 32) "t1" 5 6 nil 5)
+        (refused! "x-1" (registry-octets 32) "t1" 5 6 nil nil)
+        (registry-refused! connection "UPDATE password_setup_tokens SET revoked_at_ms = 5 WHERE id = 'x-2'")
+        (registry-refused! connection "DELETE FROM accounts")
+        (is = 3 (query-value connection "SELECT count(*) FROM password_setup_tokens"))))))
+
+(define-test an-api-token-may-have-no-label-and-no-expiry-and-a-permission-once
+  ;; TOK-01; the owner's answer 3A on labels. WATCHED: each CHECK taken out in turn; a UNIQUE index
+  ;; on (subject, label)
+  (with-database (path)
+    (with-connection (connection path)
+      (let ((statement "INSERT INTO api_tokens (id, subject, label, verifier, generation, issued_at_ms, expires_at_ms) VALUES (?, 's-1', ?, ?, 't1', 5, ?)"))
+        (flet ((refused! (&rest parameters)
+                 (apply #'registry-refused! connection statement parameters))
+               (store! (&rest parameters) (apply #'execute! connection statement parameters)))
+          (refused! "x-1" nil (registry-octets 32) nil)
+          (insert-account! connection "s-1" "hana")
+          (refused! "x-1" nil (registry-octets 33) nil)
+          (refused! "x-1" nil (registry-octets 32) 5)
+          (refused! nil nil (registry-octets 32) nil)
+          (store! "x-1" nil (registry-octets 32) nil)
+          (store! "x-2" nil (registry-octets 32) 6)
+          (store! "x-3" "laptop" (registry-octets 32) nil)
+          (store! "x-4" "laptop" (registry-octets 32) nil)
+          (refused! "x-1" nil (registry-octets 32) nil)))
+      (let ((statement "INSERT INTO api_token_permissions (token, permission) VALUES (?, ?)"))
+        (registry-refused! connection statement "x-9" "admin")
+        (registry-refused! connection statement "x-1" nil)
+        (execute! connection statement "x-1" "admin")
+        (registry-refused! connection statement "x-1" "admin")
+        (registry-refused! connection "DELETE FROM api_tokens WHERE id = 'x-1'"))
+      (registry-refused! connection "DELETE FROM accounts")
+      (is = 4 (query-value connection "SELECT count(*) FROM api_tokens")))))
+
+(define-test a-record-is-about-an-account-that-is-there-and-has-one-row
+  ;; Decision 26. WATCHED: the foreign key left out; the key without one of its five parts
+  (with-database (path)
+    (with-connection (connection path)
+      (let ((statement "INSERT INTO idempotency_record_subjects (about_subject, subject, method, path, operation, idempotency_key, stored_at_ms) VALUES (?, ?, ?, ?, ?, ?, 1)"))
+        (registry-refused! connection statement "s-1" "s-2" "POST" "/a" "op" "k")
+        (insert-account! connection "s-1" "hana")
+        (insert-account! connection "s-3" "ren")
+        ;; the caller is no key: a record outlives its caller until the library removes it
+        (execute! connection statement "s-1" "s-2" "POST" "/a" "op" "k")
+        (registry-refused! connection statement "s-3" "s-2" "POST" "/a" "op" "k")
+        (mapc (lambda (name) (apply #'execute! connection statement "s-1" name))
+              '(("s-9" "POST" "/a" "op" "k") ("s-2" "PUT" "/a" "op" "k")
+                ("s-2" "POST" "/b" "op" "k")
+                ("s-2" "POST" "/a" "op2" "k") ("s-2" "POST" "/a" "op" "k2")))
+        (registry-refused! connection statement "s-1" nil "POST" "/a" "op" "k")
+        (registry-refused! connection "DELETE FROM accounts WHERE subject = 's-1'")
+        (is = 6 (query-value connection "SELECT count(*) FROM idempotency_record_subjects"))))))

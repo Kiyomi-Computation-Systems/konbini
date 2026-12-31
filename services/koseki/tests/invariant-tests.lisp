@@ -154,7 +154,7 @@ rows of *INVARIANT-SOUND-ROWS*.")
     ("event-is-about-something" ("0199d0c5-7a10-7c3e-9f10-000000000003")
      "UPDATE audit_events SET resource = NULL WHERE kind = 'password_rehashed'")
     ("event-is-about-something" ("0199d0c5-7a10-7c3e-9f10-000000000004")
-     "UPDATE audit_events SET kind = 'account_disabled' WHERE kind = 'verifier_key_changed'")
+     "UPDATE audit_events SET kind = 'account_provisioned' WHERE kind = 'verifier_key_changed'")
     ("event-kind-known" ("0199d0c5-7a10-7c3e-9f10-000000000002")
      "UPDATE audit_events SET kind = 'session-issued' WHERE kind = 'session_issued'")
     ("event-kind-known" ("0199d0c5-7a10-7c3e-9f10-000000000002")
@@ -224,12 +224,18 @@ rows of *INVARIANT-SOUND-ROWS*.")
                     `("event-has-its-actor" (,(uuid number))
                       ,(format nil "UPDATE audit_events SET actor = '~A' WHERE id = '~A' AND kind = '~A'"
                                (uuid 11) (uuid number) kind)))
-                  '(41 42 43) '("session_issued" "session_rotated" "password_changed"))
+                  '(41 42) '("session_issued" "session_rotated"))
+        ;; the violating rows of before a redemption had an event: PWD-07 by another, and by nobody
+        ,@(mapcar (lambda (actor)
+                    `("password-change-has-its-actor-or-its-setup-token" (,(uuid 43))
+                      ,(format nil "UPDATE audit_events SET actor = ~A WHERE id = '~A'" actor
+                               (uuid 43))))
+                  (list (format nil "'~A'" (uuid 11)) "NULL"))
         ,@(mapcar (lambda (number)
                     `("event-has-its-actor" (,(uuid number))
                       ,(format nil "UPDATE audit_events SET actor = NULL WHERE id = '~A'"
                                (uuid number))))
-                  '(42 43 47 49))
+                  '(42 47 49))
         ("event-has-its-actor" (,(uuid 50))
          ,(invariant-event 50 "password_rehashed" :subject 11 :actor 20))
         ,@(mapcar (lambda (number)
@@ -240,6 +246,194 @@ rows of *INVARIANT-SOUND-ROWS*.")
         ("session-event-names-session-and-account" (,(uuid 49))
          ,(format nil "UPDATE audit_events SET subject = NULL WHERE id = '~A'" (uuid 49))))))
   "As *INVARIANT-PLANTS*, over *INVARIANT-OWNER-ROWS* too, and with one statement or more.")
+
+(defparameter *invariant-token-rows*
+  (flet ((uuid (number) (invariant-uuid number)))
+    (append
+     (list
+      ;; an account made over the API, without a password at first; disabled and enabled since
+      (format nil "INSERT INTO accounts VALUES ('~A', 'ren', 'Ren', 'active', 3, 1, 6)" (uuid 60))
+      (format nil "INSERT INTO password_credentials VALUES ('~A', '~A', 1)" (uuid 60)
+              (invariant-phc "m=65536,t=3,p=4")))
+     ;; one redeemed, one revoked by the disabling, and one that stands
+     (mapcar (lambda (number consumed revoked)
+               (format nil "INSERT INTO password_setup_tokens VALUES ('~A', '~A', zeroblob(32), 't2', 2, 9, ~A, ~A)"
+                       (uuid number) (uuid 60) consumed revoked))
+             '(61 64 69) '(5 "NULL" "NULL") '("NULL" 6 "NULL"))
+     (mapcar (lambda (number issued revoked)
+               (format nil "INSERT INTO sessions VALUES ('~A', '~A', zeroblob(32), 's2', ~D, ~:*~D, ~A)"
+                       (uuid number) (uuid 60) issued revoked))
+             '(62 65) '(5 7) '(6 "NULL"))
+     ;; one revoked by the disabling, one rotated, its successor, and one revoked by itself. A clock
+     ;; set back put a last use before the issue
+     (mapcar (lambda (number label last-used expires revoked)
+               (format nil "INSERT INTO api_tokens VALUES ('~A', '~A', ~A, zeroblob(32), 't2', 5, ~A, ~A, ~A)"
+                       (uuid number) (uuid 60) label last-used expires revoked))
+             '(63 66 67 68) '("NULL" "'laptop'" "'laptop'" "'laptop'") '("NULL" 4 "NULL" 8)
+             '("NULL" 100 100 "NULL") '(6 8 "NULL" 8))
+     (mapcar (lambda (number)
+               (format nil "INSERT INTO api_token_permissions VALUES ('~A', 'admin')" (uuid number)))
+             '(66 67))
+     (mapcar (lambda (event)
+               (destructuring-bind (number kind resource actor) event
+                 (invariant-event number kind :subject 60 :resource resource :actor actor)))
+             '((70 "account_provisioned" nil 11) (71 "setup_token_issued" 61 11)
+               (72 "password_changed" 61 nil) (73 "session_issued" 62 60)
+               (74 "api_token_issued" 63 60) (75 "setup_token_issued" 64 11)
+               (76 "account_disabled" nil 11) (77 "account_enabled" nil 11)
+               (78 "session_issued" 65 60) (79 "api_token_issued" 66 60)
+               (80 "api_token_rotated" 67 60) (81 "api_token_issued" 68 60)
+               (82 "api_token_revoked" 68 11) (83 "setup_token_issued" 69 11)))
+     (list
+      "INSERT INTO idempotency_records VALUES ('s-1', 'POST', '/subjects', 'o', 'k-2', zeroblob(32), 1, 201, '[]', 'application/json', CAST('{}' AS BLOB))"
+      (format nil "INSERT INTO idempotency_record_subjects VALUES ('~A', 's-1', 'POST', '/subjects', 'o', 'k-2', 1)"
+              (uuid 60)))))
+  "One account with a history of setup tokens and API tokens, that breaks nothing beside the rows of
+*INVARIANT-SOUND-ROWS*.")
+
+(defparameter *invariant-token-plants*
+  (labels ((uuid (number) (invariant-uuid number))
+           (change (table number change)
+             (format nil "UPDATE ~A SET ~A WHERE id = '~A'" table change (uuid number)))
+           (setup-token (number subject &key (issued 2) (expires 9) (consumed "NULL")
+                                          (revoked "NULL"))
+             (format nil "INSERT INTO password_setup_tokens VALUES ('~A', '~A', zeroblob(32), 't2', ~A, ~A, ~A, ~A)"
+                     (uuid number) subject issued expires consumed revoked))
+           (api-token (number subject revoked)
+             (format nil "INSERT INTO api_tokens VALUES ('~A', '~A', NULL, zeroblob(32), 't2', 5, NULL, NULL, ~A)"
+                     (uuid number) subject revoked)))
+    (let ((ren (list (uuid 60)))
+          (no-password "INSERT INTO accounts VALUES ('s-6', 'mio', 'Mio', 'active', 1, 1, 1)")
+          (second-version (format nil "UPDATE password_credentials SET version = 2 WHERE subject = '~A'"
+                                  (uuid 60)))
+          (no-session (change "sessions" 65 "revoked_at_ms = 9")))
+      `(;; what the two tables have in common, of a row that has ended
+        ,@(alexandria:mappend
+           (lambda (what table ended other)
+             (flet ((name (control) (format nil control what)))
+               `((,(name "~A-has-id") ,ren ,(change table ended "id = NULL"))
+                 (,(name "one-~A-per-id") (,@ren ,@ren)
+                  ,(change table ended (format nil "id = '~A'" (uuid other))))
+                 (,(name "~A-has-account") ("s-9") ,(change table ended "subject = 's-9'"))
+                 (,(name "~A-has-account") ("s-9") ,(change table other "subject = 's-9'"))
+                 ,@(mapcar (lambda (value)
+                             `(,(name "~A-verifier-is-32-octets") ,ren
+                               ,(change table ended (format nil "verifier = ~A" value))))
+                           '("zeroblob(31)" "zeroblob(33)" "'abcdefghijklmnopqrstuvwxyz012345'"
+                             "NULL"))
+                 ,@(mapcar (lambda (value)
+                             `(,(name "~A-names-its-key-generation") ,ren
+                               ,(change table ended (format nil "generation = ~A" value))))
+                           '("''" "NULL"))
+                 ,@(mapcar (lambda (change)
+                             `(,(name "~A-times-are-times") ,ren ,(change table ended change)))
+                           '("issued_at_ms = NULL" "expires_at_ms = 'abc'" "revoked_at_ms = 'abc'"))
+                 (,(name "~A-expires-after-its-issue") ,ren
+                  ,(change table ended "expires_at_ms = issued_at_ms")))))
+           '("setup-token" "api-token") '("password_setup_tokens" "api_tokens") '(64 63) '(69 67))
+        ("setup-token-times-are-times" ,ren
+         ,(change "password_setup_tokens" 64 "expires_at_ms = NULL"))
+        ("setup-token-times-are-times" ,ren
+         ,(change "password_setup_tokens" 61 "consumed_at_ms = 'abc'"))
+        ("api-token-times-are-times" ,ren ,(change "api_tokens" 63 "last_used_at_ms = 'abc'"))
+        ("setup-token-has-one-end" ,ren ,(change "password_setup_tokens" 61 "revoked_at_ms = 5"))
+        ("one-active-setup-token-per-account" ,ren ,(setup-token 85 (uuid 60)))
+        ("active-setup-token-has-active-account" ("s-2") ,(setup-token 85 "s-2"))
+        ("active-setup-token-has-active-account" ("s-3") ,(setup-token 85 "s-3"))
+        ("no-active-setup-token-from-before-a-disablement" ,ren
+         ,(change "password_setup_tokens" 64 "revoked_at_ms = NULL")
+         ,(change "password_setup_tokens" 69 "revoked_at_ms = 9"))
+        ("consumed-setup-token-has-its-event" ,ren
+         ,(format nil "DELETE FROM audit_events WHERE id = '~A'" (uuid 72)))
+        ("consumed-setup-token-has-its-event" ,ren
+         ,(change "audit_events" 72 (format nil "resource = '~A'" (uuid 85))))
+        ("consumed-setup-token-has-its-event" ,ren
+         ,(setup-token 85 (uuid 60) :consumed 1))
+        ("setup-token-with-redemption-event-is-consumed" ,ren
+         ,(change "password_setup_tokens" 61 "consumed_at_ms = NULL, revoked_at_ms = 6"))
+        ("one-redemption-per-setup-token" ,ren
+         ,(invariant-event 86 "password_changed" :subject 60 :resource 61) ,second-version
+         ,no-session)
+        ;; consumed before the oldest event that is kept, so that nothing is said of its own
+        ("consumed-setup-token-left-a-password" ("s-6")
+         ,no-password ,(setup-token 85 "s-6" :issued -1 :consumed 0))
+        ("api-token-label-normalized" ,ren ,(change "api_tokens" 66 "label = '  '"))
+        ("api-token-label-normalized" ,ren
+         ,(change "api_tokens" 66 "label = 'Ame' || char(769) || 'lie'"))
+        ("active-api-token-has-active-account" ("s-2") ,(api-token 85 "s-2" "NULL"))
+        ("active-api-token-has-active-account" ("s-3") ,(api-token 85 "s-3" "NULL"))
+        ("no-active-api-token-from-before-a-disablement" ,ren
+         ,(change "api_tokens" 63 "revoked_at_ms = NULL"))
+        ("no-active-api-token-from-before-a-disablement" ,ren
+         ,(change "api_tokens" 63 "revoked_at_ms = NULL")
+         ,(change "audit_events" 74 "kind = 'api_token_rotated'"))
+        ("no-active-session-from-before-a-disablement" ,ren
+         ,(change "sessions" 62 "revoked_at_ms = NULL"))
+        ("api-token-with-revocation-event-is-revoked" ,ren
+         ,(change "api_tokens" 68 "revoked_at_ms = NULL"))
+        ("api-token-account-has-password" ("s-6") ,no-password ,(api-token 85 "s-6" 6))
+        ("api-token-permission-has-token" (,(uuid 85))
+         ,(format nil "INSERT INTO api_token_permissions VALUES ('~A', 'admin')" (uuid 85)))
+        ("api-token-permission-known" (,(uuid 63))
+         ,(format nil "INSERT INTO api_token_permissions VALUES ('~A', 'reader')" (uuid 63)))
+        ("api-token-permission-known" (,(uuid 63))
+         ,(format nil "INSERT INTO api_token_permissions VALUES ('~A', NULL)" (uuid 63)))
+        ("api-token-permission-held-once" (,(uuid 66))
+         ,(format nil "INSERT INTO api_token_permissions VALUES ('~A', 'admin')" (uuid 66)))
+        ("record-subject-names-a-record" ,ren
+         "DELETE FROM idempotency_records WHERE idempotency_key = 'k-2'")
+        ,@(mapcar (lambda (change)
+                    `("record-subject-names-a-record" ,ren
+                      ,(format nil "UPDATE idempotency_record_subjects SET ~A" change)))
+                  '("subject = 's-2'" "method = 'PUT'" "path = '/'" "operation = 'p'"
+                    "idempotency_key = 'k-3'" "stored_at_ms = 2" "subject = NULL"))
+        ("record-subject-has-account" ("s-9")
+         "UPDATE idempotency_record_subjects SET about_subject = 's-9'")
+        ("one-subject-per-record" ,ren
+         "INSERT INTO idempotency_record_subjects SELECT 's-1', subject, method, path, operation, idempotency_key, stored_at_ms FROM idempotency_record_subjects")
+        ,@(mapcar (lambda (change)
+                    `("stored-response-holds-no-credential" ("s-1")
+                      ,(format nil "UPDATE idempotency_records SET ~A WHERE idempotency_key = 'k-2'"
+                               change)))
+                  '("body = CAST('{\"token\":\"konbini_setup_0\"}' AS BLOB)"
+                    "body = CAST('{\"token\":\"konbini_api_0\"}' AS BLOB)"
+                    "headers = '[[\"set-cookie\",\"konbini_session_0\"]]'"))
+        ;; who acted
+        ,@(mapcar (lambda (number)
+                    `("event-has-its-actor" (,(uuid number))
+                      ,(change "audit_events" number "actor = NULL")))
+                  '(71 74 76 77 80 82))
+        ,@(mapcar (lambda (number)
+                    `("event-has-its-actor" (,(uuid number))
+                      ,(change "audit_events" number (format nil "actor = '~A'" (uuid 11)))))
+                  '(74 80))
+        ;; a redemption with an actor, and one that names nobody, a session, an API token or
+        ;; the setup token of another account
+        ("password-change-has-its-actor-or-its-setup-token" (,(uuid 72))
+         ,(change "audit_events" 72 (format nil "actor = '~A'" (uuid 60))) ,second-version)
+        ("password-change-has-its-actor-or-its-setup-token" (,(uuid 87))
+         ,(invariant-event 87 "password_changed" :resource 89))
+        ,@(mapcar (lambda (resource)
+                    `("password-change-has-its-actor-or-its-setup-token" (,(uuid 87))
+                      ,(invariant-event 87 "password_changed" :subject 60 :resource resource)
+                      ,second-version ,no-session))
+                  '(65 67))
+        ("password-change-has-its-actor-or-its-setup-token" (,(uuid 87))
+         ,(setup-token 88 "s-2" :issued -1 :consumed 0)
+         ,(invariant-event 87 "password_changed" :subject 60 :resource 88) ,second-version
+         ,no-session)
+        ;; a first password that a redemption gave has one event and no more, and one that
+        ;; create-admin gave has none
+        ("password-version-covers-its-events" ,ren
+         ,(invariant-event 87 "password_rehashed" :subject 60 :actor 60))
+        ("password-version-covers-its-events" ,ren ,(change "audit_events" 70 "actor = NULL"))
+        ,@(mapcar (lambda (number)
+                    `("token-event-names-token-and-account" (,(uuid number))
+                      ,(change "audit_events" number "resource = NULL")))
+                  '(71 74 80 82))
+        ("token-event-names-token-and-account" (,(uuid 82))
+         ,(change "audit_events" 82 "subject = NULL")))))
+  "As *INVARIANT-OWNER-PLANTS*, over *INVARIANT-TOKEN-ROWS*.")
 
 (defun loosen! (connection)
   "Replace every table of the database by one with the same columns and rows and no
@@ -271,9 +465,11 @@ constraint, so that a row the schema refuses can be written."
       (dolist (statement *invariant-sound-rows*) (execute! connection statement)))
     (is equal '() (verify-invariants path))
     (with-connection (connection path)
-      (dolist (statement *invariant-owner-rows*) (execute! connection statement)))
+      (dolist (statement (append *invariant-owner-rows* *invariant-token-rows*))
+        (execute! connection statement)))
     (is equal '() (verify-invariants path)))
-  (is equal '() (apply #'invariant-findings-after *invariant-owner-rows*)))
+  (is equal '() (apply #'invariant-findings-after *invariant-owner-rows*))
+  (is equal '() (apply #'invariant-findings-after *invariant-token-rows*)))
 
 (defun invariant-plant-is-found (rows plant)
   "Assert that the check of PLANT alone reports the sound rows with ROWS and its statements."
@@ -288,7 +484,9 @@ constraint, so that a row the schema refuses can be written."
 (define-test each-check-reports-what-breaks-it-and-no-other-does
   (dolist (plant *invariant-plants*) (invariant-plant-is-found '() plant))
   (dolist (plant *invariant-owner-plants*)
-    (invariant-plant-is-found *invariant-owner-rows* plant)))
+    (invariant-plant-is-found *invariant-owner-rows* plant))
+  (dolist (plant *invariant-token-plants*)
+    (invariant-plant-is-found *invariant-token-rows* plant)))
 
 (define-test a-sign-in-whose-event-is-gone-says-nothing-of-its-sessions
   ;; AUD-02 may remove the event before SES-07 removes the row
@@ -302,7 +500,8 @@ constraint, so that a row the schema refuses can be written."
   ;; WP34 adds its check to the list and its plant here
   (is equal '()
       (set-exclusive-or (mapcar #'invariant-name *koseki-invariants*)
-                        (mapcar #'first (append *invariant-plants* *invariant-owner-plants*))
+                        (mapcar #'first (append *invariant-plants* *invariant-owner-plants*
+                                                *invariant-token-plants*))
                         :test #'string=))
   (is = (length *koseki-invariants*)
       (length (remove-duplicates *koseki-invariants* :key #'invariant-name :test #'string=))))
@@ -333,7 +532,11 @@ constraint, so that a row the schema refuses can be written."
                     ("idempotency-record-has-account"
                      "UPDATE idempotency_records SET subject = 's-9'")
                     ("session-has-account"
-                     "UPDATE sessions SET subject = 's-9' WHERE id = 'e-5'")))
+                     "UPDATE sessions SET subject = 's-9' WHERE id = 'e-5'")
+                    ("setup-token-has-account"
+                     "INSERT INTO password_setup_tokens VALUES ('p-1', 's-9', zeroblob(32), 't2', 1, 2, NULL, 2)")
+                    ("api-token-has-account"
+                     "INSERT INTO api_tokens VALUES ('p-1', 's-9', NULL, zeroblob(32), 't2', 1, NULL, NULL, 2)")))
     (is equal (list "account-has-subject" (first orphan))
         (mapcar #'finding-name
                 (invariant-findings-after
@@ -382,7 +585,9 @@ constraint, so that a row the schema refuses can be written."
               (with-write-transaction (connection)
                 (append-audit-event! connection :id (invariant-uuid number) :kind (car kind)
                                                 :subject (invariant-uuid 11)
-                                                :resource (invariant-uuid 12)
+                                                ;; one by its owner has no resource
+                                                :resource (unless (eq :password-changed (car kind))
+                                                            (invariant-uuid 12))
                                                 :actor (invariant-uuid 11) :now 1)))
             +audit-event-kinds+
             (alexandria:iota (length +audit-event-kinds+) :start 100))
@@ -395,7 +600,9 @@ constraint, so that a row the schema refuses can be written."
   (is equal '()
       (apply #'invariant-findings-after
              (mapcar (lambda (kind number)
-                       (invariant-event number kind :subject 11 :resource 12 :actor 11))
+                       (invariant-event number kind
+                                        :subject 11 :actor 11
+                                        :resource (unless (string= "password_changed" kind) 12)))
                      '("session_rotated" "session_revoked" "password_changed" "account_changed"
                        "account_disabled" "account_enabled" "setup_token_issued"
                        "api_token_issued" "api_token_rotated" "api_token_revoked"

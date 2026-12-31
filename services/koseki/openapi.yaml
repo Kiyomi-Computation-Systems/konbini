@@ -182,7 +182,173 @@ paths:
             Set-Cookie: {$ref: "#/components/headers/accounts.ClearedSessionCookie"}
             Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
             X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+  /password-setups/redemption:
+    post:
+      operationId: "accounts.redeemPasswordSetup"
+      summary: "Set a password with a setup token"
+      description: "Gives the account of the setup token its first or a new password and ends every session of the account. API tokens stay good. Nobody is signed in: sign in with the new password. The token is good once. Every token that is not good is answered alike, and such attempts are counted: after some of them the answer is 429 until Retry-After has passed. A new password that is not acceptable is 422, is not counted and leaves the token good. An Idempotency-Key is ignored."
+      tags: ["accounts"]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.PasswordSetupRedemption"}
+            example: {token: "konbini_setup_0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d_q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY", new_password: "a new long enough password"}
+      responses:
+        "204":
+          description: "The password is set."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+  /api-tokens:
+    get:
+      operationId: "accounts.listApiTokens"
+      summary: "List your API tokens"
+      description: "The API tokens that are good now, newest first. A token that was revoked or has expired is not listed; read by its identifier it says so. None shows its secret."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/PageLimit"}
+        - {$ref: "#/components/parameters/PageCursor"}
+      responses:
+        "200":
+          description: "A page of API tokens."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.ApiTokenPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", last_used_at: null, expires_at: null, key_generation: "2026-09", state: "active"}]
+                page: {limit: 50, next_cursor: null}
+    post:
+      operationId: "accounts.createApiToken"
+      summary: "Create an API token"
+      description: "The secret is in this answer and is never shown again. The permissions are fixed: a token can do what they allow and the account may do at the time. Without expires_at a token does not expire. A permission that the account does not hold, or an expires_at that is not in the future, is 422. A retry with the same Idempotency-Key makes no other token and cannot show the secret again: it is 409 credential_secret_not_replayable and says which token was made."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.ApiTokenCreation"}
+            example: {label: "laptop", permissions: ["admin"], expires_at: "2027-06-01T00:00:00.000Z"}
+      responses:
+        "201":
+          description: "The API token, with its secret."
+          headers:
+            Location: {$ref: "#/components/headers/accounts.ApiTokenLocation"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.IssuedApiToken"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", token: "konbini_api_0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d_q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", last_used_at: null, expires_at: "2027-06-01T00:00:00.000Z", key_generation: "2026-09", state: "active"}
+        "409":
+          description: "api_token_limit_reached: the account holds as many good tokens as it may. credential_secret_not_replayable: the key was used for this request, which made the token that credential describes. idempotency_key_reused: the key was used for another request."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Problem"}
+                  - {$ref: "#/components/schemas/accounts.CredentialMember"}
+              examples:
+                api_token_limit_reached: {$ref: "#/components/examples/accounts.ApiTokenLimitReached"}
+                credential_secret_not_replayable: {$ref: "#/components/examples/accounts.CredentialSecretNotReplayable"}
+                idempotency_key_reused:
+                  value: {type: "urn:kcs:konbini:problem:idempotency-key-reused", title: "Idempotency key reused", status: 409, detail: "The idempotency key was used for a different request.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "idempotency_key_reused", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+  /api-tokens/{token_id}:
+    parameters:
+      - name: "token_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    get:
+      operationId: "accounts.getApiToken"
+      summary: "Read an API token"
+      description: "One of your API tokens, one that has ended too. It does not show the secret."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "200":
+          description: "The API token."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.ApiToken"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", last_used_at: null, expires_at: null, key_generation: "2026-09", state: "active"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+    delete:
+      operationId: "accounts.deleteApiToken"
+      summary: "Revoke an API token"
+      description: "Ends one of your API tokens. One that has ended already is answered alike."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}]
+      responses:
+        "204":
+          description: "The API token is not good any more."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+  /api-tokens/{token_id}/rotation:
+    parameters:
+      - name: "token_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    post:
+      operationId: "accounts.rotateApiToken"
+      summary: "Replace an API token"
+      description: "Revokes one of your API tokens and creates another in its place, with the same label, permissions and expires_at. The request has no body; one that is sent is not read. The secret is in this answer and is never shown again. A retry with the same Idempotency-Key makes no other token and cannot show the secret again: it is 409 credential_secret_not_replayable and says which token was made."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      responses:
+        "201":
+          description: "The new API token, with its secret."
+          headers:
+            Location: {$ref: "#/components/headers/accounts.ApiTokenLocation"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.IssuedApiToken"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", token: "konbini_api_0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d_q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", last_used_at: null, expires_at: null, key_generation: "2026-09", state: "active"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+        "409":
+          description: "conflict: the token was revoked or has expired. credential_secret_not_replayable: the key was used for this request, which made the token that credential describes. idempotency_key_reused: the key was used for another request."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Problem"}
+                  - {$ref: "#/components/schemas/accounts.CredentialMember"}
+              examples:
+                conflict:
+                  value: {type: "urn:kcs:konbini:problem:conflict", title: "Conflict", status: 409, detail: "The request conflicts with the current state.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "conflict", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+                credential_secret_not_replayable: {$ref: "#/components/examples/accounts.CredentialSecretNotReplayable"}
+                idempotency_key_reused:
+                  value: {type: "urn:kcs:konbini:problem:idempotency-key-reused", title: "Idempotency key reused", status: 409, detail: "The idempotency key was used for a different request.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "idempotency_key_reused", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
 components:
+  examples:
+    accounts.ApiTokenLimitReached:
+      value: {type: "urn:kcs:konbini:problem:api-token-limit-reached", title: "API token limit reached", status: 409, detail: "The account holds as many API tokens as it may.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "api_token_limit_reached", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+    accounts.CredentialSecretNotReplayable:
+      value: {type: "urn:kcs:konbini:problem:credential-secret-not-replayable", title: "Credential secret not replayable", status: 409, detail: "The credential was created, and its secret is not shown again.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "credential_secret_not_replayable", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", credential: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", expires_at: null, key_generation: "2026-09"}}
   parameters:
     accounts.IfMatch:
       name: "If-Match"
@@ -197,6 +363,10 @@ components:
       description: "Entity tags of the copies the client holds, or *."
       schema: {type: "string"}
   headers:
+    accounts.ApiTokenLocation:
+      required: true
+      description: "The path of the API token."
+      schema: {type: "string"}
     accounts.ClearedSessionCookie:
       required: true
       description: "The cookie __Host-konbini_session, emptied and expired."
@@ -292,3 +462,69 @@ components:
         new_password: {type: "string", minLength: 1, description: "15 to 256 characters after Unicode normalization (NFC), and not one of the passwords known to be common."}
       required: ["current_password", "new_password"]
       additionalProperties: false
+    accounts.PasswordSetupRedemption:
+      type: "object"
+      properties:
+        token: {type: "string", description: "The setup token, as the administrator was given it."}
+        new_password: {type: "string", minLength: 1, description: "15 to 256 characters after Unicode normalization (NFC), and not one of the passwords known to be common."}
+      required: ["token", "new_password"]
+      additionalProperties: false
+    accounts.ApiToken:
+      type: "object"
+      description: "An API token, without its secret."
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        label: {type: ["string", "null"]}
+        permissions: {type: "array", uniqueItems: true, description: "What the token was created with. It can do what the account may do at the time, and no more.", items: {$ref: "#/components/schemas/accounts.Permission"}}
+        created_at: {type: "string", format: "date-time"}
+        last_used_at: {type: ["string", "null"], format: "date-time", description: "To within a minute. Null for a token that was never used."}
+        expires_at: {type: ["string", "null"], format: "date-time", description: "Null for a token that does not expire."}
+        key_generation: {type: "string", description: "The name of the key its verifier was made with."}
+        state: {type: "string", enum: ["active", "expired", "revoked"]}
+      required: ["id", "label", "permissions", "created_at", "last_used_at", "expires_at", "key_generation", "state"]
+      additionalProperties: false
+    accounts.IssuedApiToken:
+      type: "object"
+      description: "An API token as the response that creates it shows it."
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        token: {type: "string", description: "The secret. Send it as Authorization: Bearer."}
+        label: {type: ["string", "null"]}
+        permissions: {type: "array", uniqueItems: true, description: "What the token was created with. It can do what the account may do at the time, and no more.", items: {$ref: "#/components/schemas/accounts.Permission"}}
+        created_at: {type: "string", format: "date-time"}
+        last_used_at: {type: ["string", "null"], format: "date-time", description: "To within a minute. Null for a token that was never used."}
+        expires_at: {type: ["string", "null"], format: "date-time", description: "Null for a token that does not expire."}
+        key_generation: {type: "string", description: "The name of the key its verifier was made with."}
+        state: {type: "string", enum: ["active", "expired", "revoked"]}
+      required: ["id", "token", "label", "permissions", "created_at", "last_used_at", "expires_at", "key_generation", "state"]
+      additionalProperties: false
+    accounts.ApiTokenPage:
+      type: "object"
+      properties:
+        items: {type: "array", items: {$ref: "#/components/schemas/accounts.ApiToken"}}
+        page: {$ref: "#/components/schemas/CursorPage"}
+      required: ["items", "page"]
+    accounts.ApiTokenCreation:
+      type: "object"
+      properties:
+        label: {type: ["string", "null"], minLength: 1, description: "1 to 64 characters after Unicode normalization (NFC), not white space alone, with no control character. Two tokens may have one label."}
+        permissions: {type: "array", uniqueItems: true, description: "Permissions that the account holds. The array may be empty.", items: {$ref: "#/components/schemas/accounts.Permission"}}
+        expires_at: {type: ["string", "null"], format: "date-time", description: "A time in the future, as RFC 3339 writes it, with Z or an offset from UTC: 2027-06-01T00:00:00Z, 2027-06-01T02:00:00+02:00 and 2027-06-01T00:00:00.000Z are one time. Each answer gives it in the last of these forms, in UTC and with three digits of the second's fraction. Null, or left out, for a token that does not expire."}
+      required: ["permissions"]
+      additionalProperties: false
+    accounts.CredentialMember:
+      type: "object"
+      description: "What a Problem of the code credential_secret_not_replayable has beside the members of every Problem."
+      properties:
+        credential:
+          type: "object"
+          description: "The credential that the first request made. The label and the permissions are those of an API token; a setup token has neither."
+          properties:
+            id: {$ref: "#/components/schemas/Uuid"}
+            label: {type: ["string", "null"]}
+            permissions: {type: "array", uniqueItems: true, items: {$ref: "#/components/schemas/accounts.Permission"}}
+            created_at: {type: "string", format: "date-time"}
+            expires_at: {type: ["string", "null"], format: "date-time"}
+            key_generation: {type: "string"}
+          required: ["id", "created_at", "expires_at", "key_generation"]
+          additionalProperties: false

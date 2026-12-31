@@ -8,7 +8,7 @@
                           (name query &optional (severity :violation) judge))
                       (:copier nil))
   "One check. QUERY is one SELECT whose first column, SUBJECT, is the subject, or the identifier
-of an audit event, or NULL. Without JUDGE it
+of an audit event or of an API token, or NULL. Without JUDGE it
 has a row for each violation. With JUDGE, a function of a row, it is ordered by subject and
 the violations are the rows of which JUDGE is true. SEVERITY is :VIOLATION or :WARNING."
   (name "" :read-only t :type string)
@@ -85,9 +85,11 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; PWD-01: "advance credential version"
    (make-invariant "password-version-positive"
                    "SELECT subject FROM password_credentials WHERE typeof(version) <> 'integer' OR version < 1")
-   ;; PWD-03 and PWD-07: each "advance credential version" and appends one event
+   ;; PWD-03, PWD-04 and PWD-07: each "advance credential version" and appends one event. The first
+   ;; version has one of its own only when a redemption gave it (PWD-01 under PST-02), which cannot be
+   ;; when create-admin made the account, the one provision without an actor
    (make-invariant "password-version-covers-its-events"
-                   "SELECT subject FROM password_credentials AS held WHERE typeof(version) = 'integer' AND version >= 1 AND (SELECT count(*) FROM audit_events AS event WHERE event.subject = held.subject AND kind IN ('password_changed', 'password_rehashed')) > version - 1")
+                   "SELECT subject FROM password_credentials AS held WHERE typeof(version) = 'integer' AND version >= 1 AND (SELECT count(*) FROM audit_events AS event WHERE event.subject = held.subject AND kind IN ('password_changed', 'password_rehashed')) > version - 1 + (EXISTS (SELECT 1 FROM audit_events AS event WHERE event.subject = held.subject AND kind = 'password_changed' AND actor IS NULL) AND NOT EXISTS (SELECT 1 FROM audit_events AS event WHERE event.subject = held.subject AND kind = 'account_provisioned' AND actor IS NULL))")
    ;; ADR 0004: a password is stored as an Argon2id PHC string, of an accepted profile
    (make-invariant "password-phc-acceptable"
                    "SELECT subject, phc FROM password_credentials ORDER BY subject"
@@ -117,6 +119,10 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; were appended, since a clock may be set back
    (make-invariant "no-active-session-from-before-a-password-change"
                    "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events AS made JOIN audit_events AS changed ON changed.subject = held.subject AND changed.kind = 'password_changed' AND changed.rowid > made.rowid WHERE made.resource = held.id AND made.kind IN ('session_issued', 'session_rotated'))")
+   ;; KAC-05 with SES-05, and KAC-06: "do not un-revoke a session, API token, or setup token". By the
+   ;; order of the events too, so it holds of an account that was enabled again (invariant 3)
+   (make-invariant "no-active-session-from-before-a-disablement"
+                   "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events AS made JOIN audit_events AS disabled ON disabled.subject = held.subject AND disabled.kind = 'account_disabled' AND disabled.rowid > made.rowid WHERE made.resource = held.id AND made.kind IN ('session_issued', 'session_rotated'))")
    ;; SES-04: "mark it revoked once and append a safe audit event"; invariant 4
    (make-invariant "session-with-revocation-event-is-revoked"
                    "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE resource = held.id AND kind = 'session_revoked')")
@@ -130,6 +136,97 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; order between them is checked: a clock set back may break it
    (make-invariant "session-times-are-times"
                    "SELECT subject FROM sessions WHERE typeof(issued_at_ms) <> 'integer' OR typeof(last_used_at_ms) <> 'integer' OR typeof(revoked_at_ms) NOT IN ('integer', 'null')")
+   ;; PST-01: "with its verifier, key generation, issue time, and expiry"; PST-05: finalization removes
+   ;; "every setup token of the subject in any state"
+   (make-invariant "setup-token-has-id" "SELECT subject FROM password_setup_tokens WHERE id IS NULL")
+   (make-invariant "one-setup-token-per-id"
+                   "SELECT subject FROM password_setup_tokens WHERE id IN (SELECT id FROM password_setup_tokens GROUP BY id HAVING count(*) > 1)")
+   (make-invariant "setup-token-has-account"
+                   "SELECT subject FROM password_setup_tokens AS held WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject)")
+   (make-invariant "setup-token-verifier-is-32-octets"
+                   "SELECT subject FROM password_setup_tokens WHERE typeof(verifier) <> 'blob' OR length(verifier) <> 32")
+   (make-invariant "setup-token-names-its-key-generation"
+                   "SELECT subject FROM password_setup_tokens WHERE typeof(generation) <> 'text' OR generation = ''")
+   (make-invariant "setup-token-times-are-times"
+                   "SELECT subject FROM password_setup_tokens WHERE typeof(issued_at_ms) <> 'integer' OR typeof(expires_at_ms) <> 'integer' OR typeof(consumed_at_ms) NOT IN ('integer', 'null') OR typeof(revoked_at_ms) NOT IN ('integer', 'null')")
+   ;; a time that is none is the check above
+   (make-invariant "setup-token-expires-after-its-issue"
+                   "SELECT subject FROM password_setup_tokens WHERE typeof(expires_at_ms) = 'integer' AND typeof(issued_at_ms) = 'integer' AND expires_at_ms <= issued_at_ms")
+   ;; "The persisted state is active, consumed, or revoked"
+   (make-invariant "setup-token-has-one-end"
+                   "SELECT subject FROM password_setup_tokens WHERE consumed_at_ms IS NOT NULL AND revoked_at_ms IS NOT NULL")
+   ;; PST-01 applies PST-04 "to the subject's outstanding tokens"
+   (make-invariant "one-active-setup-token-per-account"
+                   "SELECT subject FROM password_setup_tokens WHERE consumed_at_ms IS NULL AND revoked_at_ms IS NULL GROUP BY subject HAVING count(*) > 1")
+   ;; PST-04 in KAC-05, and invariant 2
+   (make-invariant "active-setup-token-has-active-account"
+                   "SELECT subject FROM password_setup_tokens AS held WHERE consumed_at_ms IS NULL AND revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject) AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject AND accounts.state = 'active')")
+   (make-invariant "no-active-setup-token-from-before-a-disablement"
+                   "SELECT subject FROM password_setup_tokens AS held WHERE consumed_at_ms IS NULL AND revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events AS made JOIN audit_events AS disabled ON disabled.subject = held.subject AND disabled.kind = 'account_disabled' AND disabled.rowid > made.rowid WHERE made.resource = held.id AND made.kind = 'setup_token_issued')")
+   ;; PST-02: "mark the token consumed and apply PWD-01 ... or PWD-04 ..., in one transaction", each
+   ;; with its event. Retention removes the oldest events first, so while one as old as the
+   ;; consumption stands, that of the consumption does too
+   (make-invariant "consumed-setup-token-has-its-event"
+                   "SELECT subject FROM password_setup_tokens AS held WHERE typeof(consumed_at_ms) = 'integer' AND EXISTS (SELECT 1 FROM audit_events WHERE occurred_at_ms <= held.consumed_at_ms) AND NOT EXISTS (SELECT 1 FROM audit_events AS event WHERE event.resource = held.id AND event.subject = held.subject AND kind = 'password_changed')")
+   (make-invariant "setup-token-with-redemption-event-is-consumed"
+                   "SELECT subject FROM password_setup_tokens AS held WHERE consumed_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE resource = held.id AND kind = 'password_changed')")
+   ;; "Terminal states: consumed": it is redeemed once
+   (make-invariant "one-redemption-per-setup-token"
+                   "SELECT subject FROM password_setup_tokens AS held WHERE (SELECT count(*) FROM audit_events WHERE resource = held.id AND kind = 'password_changed') > 1")
+   ;; PWD-01 and PWD-04 store a password, which only finalization removes (PWD-06)
+   (make-invariant "consumed-setup-token-left-a-password"
+                   "SELECT subject FROM password_setup_tokens AS held WHERE consumed_at_ms IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject) AND NOT EXISTS (SELECT 1 FROM password_credentials WHERE password_credentials.subject = held.subject)")
+   ;; TOK-01: "one UUIDv7 token with fixed grant, current key generation, verifier, and safe metadata";
+   ;; TOK-09: finalization removes "every API-token row of the subject, in any state"
+   (make-invariant "api-token-has-id" "SELECT subject FROM api_tokens WHERE id IS NULL")
+   (make-invariant "one-api-token-per-id"
+                   "SELECT subject FROM api_tokens WHERE id IN (SELECT id FROM api_tokens GROUP BY id HAVING count(*) > 1)")
+   (make-invariant "api-token-has-account"
+                   "SELECT subject FROM api_tokens AS held WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject)")
+   (make-invariant "api-token-verifier-is-32-octets"
+                   "SELECT subject FROM api_tokens WHERE typeof(verifier) <> 'blob' OR length(verifier) <> 32")
+   (make-invariant "api-token-names-its-key-generation"
+                   "SELECT subject FROM api_tokens WHERE typeof(generation) <> 'text' OR generation = ''")
+   (make-invariant "api-token-times-are-times"
+                   "SELECT subject FROM api_tokens WHERE typeof(issued_at_ms) <> 'integer' OR typeof(last_used_at_ms) NOT IN ('integer', 'null') OR typeof(expires_at_ms) NOT IN ('integer', 'null') OR typeof(revoked_at_ms) NOT IN ('integer', 'null')")
+   ;; a time that is none is the check above
+   (make-invariant "api-token-expires-after-its-issue"
+                   "SELECT subject FROM api_tokens WHERE typeof(expires_at_ms) = 'integer' AND typeof(issued_at_ms) = 'integer' AND expires_at_ms <= issued_at_ms")
+   ;; the owner's answer 3A: "an API token's label follows the display name's rule", and is optional
+   (make-invariant "api-token-label-normalized"
+                   "SELECT subject, label FROM api_tokens ORDER BY subject"
+                   :violation (name-not-normalized? #'normalized-display-name))
+   ;; TOK-05 in KAC-05, and invariant 2
+   (make-invariant "active-api-token-has-active-account"
+                   "SELECT subject FROM api_tokens AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject) AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject AND accounts.state = 'active')")
+   (make-invariant "no-active-api-token-from-before-a-disablement"
+                   "SELECT subject FROM api_tokens AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events AS made JOIN audit_events AS disabled ON disabled.subject = held.subject AND disabled.kind = 'account_disabled' AND disabled.rowid > made.rowid WHERE made.resource = held.id AND made.kind IN ('api_token_issued', 'api_token_rotated'))")
+   ;; TOK-04: "mark it revoked once and append a safe audit event"; invariant 27
+   (make-invariant "api-token-with-revocation-event-is-revoked"
+                   "SELECT subject FROM api_tokens AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE resource = held.id AND kind = 'api_token_revoked')")
+   ;; TOK-01 needs a session, and a session a password, which only finalization removes (PWD-06)
+   (make-invariant "api-token-account-has-password"
+                   "SELECT subject FROM api_tokens AS held WHERE EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject) AND NOT EXISTS (SELECT 1 FROM password_credentials WHERE password_credentials.subject = held.subject)")
+   ;; the fixed grant, by the identifier of its token. That it is within the membership is no
+   ;; invariant: a permission taken from the account stays in the grant (TOK-03)
+   (make-invariant "api-token-permission-has-token"
+                   "SELECT token AS subject FROM api_token_permissions AS held WHERE NOT EXISTS (SELECT 1 FROM api_tokens WHERE api_tokens.id = held.token)")
+   (make-invariant "api-token-permission-known"
+                   "SELECT token AS subject FROM api_token_permissions WHERE permission IS NOT 'admin'")
+   (make-invariant "api-token-permission-held-once"
+                   "SELECT token AS subject FROM api_token_permissions GROUP BY token, permission HAVING count(*) > 1")
+   ;; the Phase 3 plan, decision 26: which of the keyed records names which subject; "the record is
+   ;; about" an account that is there. The two rows are stored and removed together
+   (make-invariant "record-subject-names-a-record"
+                   "SELECT about_subject AS subject FROM idempotency_record_subjects AS named WHERE NOT EXISTS (SELECT 1 FROM idempotency_records AS held WHERE held.subject = named.subject AND held.method = named.method AND held.path = named.path AND held.operation = named.operation AND held.idempotency_key = named.idempotency_key AND held.stored_at_ms = named.stored_at_ms)")
+   (make-invariant "record-subject-has-account"
+                   "SELECT about_subject AS subject FROM idempotency_record_subjects AS named WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = named.about_subject)")
+   (make-invariant "one-subject-per-record"
+                   "SELECT min(about_subject) AS subject FROM idempotency_record_subjects GROUP BY subject, method, path, operation, idempotency_key HAVING count(*) > 1")
+   ;; PST-06 and TOK-08: "return no raw secret", and "the stored response holds no raw secret". The
+   ;; texts with which a credential of each kind begins, written out
+   (make-invariant "stored-response-holds-no-credential"
+                   "SELECT subject FROM idempotency_records WHERE EXISTS (SELECT 1 FROM (SELECT 'konbini_session_' AS start UNION ALL SELECT 'konbini_api_' UNION ALL SELECT 'konbini_setup_') WHERE instr(CAST(coalesce(body, '') AS BLOB), CAST(start AS BLOB)) > 0 OR instr(coalesce(headers, ''), start) > 0)")
    ;; "Machine overview": an event's identity is a UUID of its own. These checks name the event,
    ;; whose subject may be absent
    (make-invariant "event-has-id" "SELECT NULL AS subject FROM audit_events WHERE id IS NULL")
@@ -148,12 +245,19 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
                    "SELECT id AS subject FROM audit_events WHERE outcome IS NOT 'succeeded'")
    (make-invariant "event-has-time"
                    "SELECT id AS subject FROM audit_events WHERE typeof(occurred_at_ms) <> 'integer'")
-   ;; who acts in SES-01, SES-03, PWD-03 and PWD-07 is the account's own person, and SES-04 and
-   ;; KAC-03 always have a principal
+   ;; who acts in SES-01, SES-03, PWD-03, TOK-01 and TOK-03 is the account's own person, and SES-04,
+   ;; TOK-04, KAC-03, KAC-05, KAC-06 and PST-01 always have a principal
    (make-invariant "event-has-its-actor"
-                   "SELECT id AS subject FROM audit_events AS event WHERE (kind IN ('session_issued', 'session_rotated', 'password_rehashed', 'password_changed') AND actor IS NOT event.subject) OR (kind IN ('session_revoked', 'account_changed') AND actor IS NULL)")
+                   "SELECT id AS subject FROM audit_events AS event WHERE (kind IN ('session_issued', 'session_rotated', 'password_rehashed', 'api_token_issued', 'api_token_rotated') AND actor IS NOT event.subject) OR (kind IN ('session_revoked', 'api_token_revoked', 'account_changed', 'account_disabled', 'account_enabled', 'setup_token_issued') AND actor IS NULL)")
+   ;; a password is changed by its owner (PWD-07), of no resource, or by a redemption (PST-02), in which
+   ;; nobody has authenticated: ADR 0012, "absent when no account acted". Then the resource is the setup
+   ;; token, whose row may be gone by now, but which is nothing else and nobody else's
+   (make-invariant "password-change-has-its-actor-or-its-setup-token"
+                   "SELECT id AS subject FROM audit_events AS event WHERE kind = 'password_changed' AND NOT ((event.subject IS NOT NULL AND actor IS event.subject AND resource IS NULL) OR (event.subject IS NOT NULL AND actor IS NULL AND resource IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.id = event.resource) AND NOT EXISTS (SELECT 1 FROM api_tokens WHERE api_tokens.id = event.resource) AND NOT EXISTS (SELECT 1 FROM password_setup_tokens AS held WHERE held.id = event.resource AND held.subject IS NOT event.subject)))")
    (make-invariant "session-event-names-session-and-account"
                    "SELECT id AS subject FROM audit_events AS event WHERE kind IN ('session_issued', 'session_rotated', 'session_revoked') AND (resource IS NULL OR event.subject IS NULL)")
+   (make-invariant "token-event-names-token-and-account"
+                   "SELECT id AS subject FROM audit_events AS event WHERE kind IN ('setup_token_issued', 'api_token_issued', 'api_token_rotated', 'api_token_revoked') AND (resource IS NULL OR event.subject IS NULL)")
    ;; AUD-01: "an event never holds a login name". It names no event: the identifier may be what
    ;; holds one
    (make-invariant "event-identifiers-opaque"
@@ -205,8 +309,10 @@ one, in order."
 (defun check-koseki-tables (connection)
   "Signal KOSEKI-TABLES-MISSING unless the tables that the checks read are there."
   (let* ((present (mapcar #'first (query-rows connection "SELECT name FROM sqlite_schema WHERE type = 'table'")))
-         (missing (set-difference '("account_permissions" "accounts" "audit_events"
-                                    "idempotency_records" "password_credentials" "sessions")
+         (missing (set-difference '("account_permissions" "accounts" "api_token_permissions"
+                                    "api_tokens" "audit_events" "idempotency_record_subjects"
+                                    "idempotency_records" "password_credentials"
+                                    "password_setup_tokens" "sessions")
                                   present :test #'string=)))
     (when missing
       (error 'koseki-tables-missing :tables (sort (copy-list missing) #'string<)))))

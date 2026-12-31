@@ -66,6 +66,13 @@ reckoned in."
   (%require-unprinted now '(integer 0))
   (make-uuidv7 now (funcall (%random-octets service) +uuidv7-random-octet-count+)))
 
+(defun new-credential (service kind now)
+  "A new credential of KIND, as MAKE-CREDENTIAL takes it, with an identifier of SERVICE for the time
+NOW. The octets of its secret are left in it alone. The caller wipes it."
+  (let ((secret (funcall (%random-octets service) +credential-secret-octets+)))
+    (unwind-protect (make-credential kind (service-identifier service now) secret)
+      (fill secret 0))))
+
 (defun log-service-event! (service level code &rest names-and-values)
   "Write the event CODE of LEVEL to SERVICE's log, with NAMES-AND-VALUES its fields. Never give it
 a login name, a password or a credential. No value."
@@ -79,6 +86,16 @@ a login name, a password or a credential. No value."
   (%require-unprinted service 'koseki)
   (values (* 1000 (%setting service "session.absolute-ttl-seconds"))
           (* 1000 (%setting service "session.idle-ttl-seconds"))))
+
+(defun setup-token-lifetime (service)
+  "The lifetime of a new setup token of SERVICE in milliseconds."
+  (%require-unprinted service 'koseki)
+  (* 1000 (%setting service "password-setup.ttl-seconds")))
+
+(defun api-token-maximum (service)
+  "The most live API tokens that one account of SERVICE may hold."
+  (%require-unprinted service 'koseki)
+  (%setting service "api-tokens.max-per-subject"))
 
 (defmethod preflight-service! ((service koseki) context)
   "Require verifier keys that go together (KEY-04), then a database at the current migration

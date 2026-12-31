@@ -136,3 +136,47 @@ KONBINI.SERVICE.KOSEKI are not imported here."
              (konbini.service.koseki:account-revision account)
              (konbini.service.koseki:account-created-at account)
              (konbini.service.koseki:account-updated-at account))))
+
+;;; Tokens, for the tests of WP28 to WP30
+
+(defun store-token-credential (kind &optional (id *canary-credential-id*))
+  "A credential of KIND, :API-TOKEN or :SETUP-TOKEN, whose secret is the canary of
+STORE-CREDENTIAL."
+  (make-credential kind id (utf-8 (subseq "canary~~~session-secret~~~~~~~~~~~~~~~~~" 0 32))))
+
+(defun store-setup-token! (connection keys credential
+                           &key (subject +store-subject+) (issued-at +store-now+)
+                             (expires-at (+ issued-at 86400000)) consumed-at revoked-at)
+  "The row of CREDENTIAL, a :SETUP-TOKEN credential, with its verifier under the current key of
+KEYS."
+  (multiple-value-bind (verifier generation) (make-verifier keys credential)
+    (execute! connection
+              "INSERT INTO password_setup_tokens (id, subject, verifier, generation, issued_at_ms, expires_at_ms, consumed_at_ms, revoked_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+              (credential-id credential) subject verifier generation issued-at expires-at
+              consumed-at revoked-at)))
+
+(defun store-api-token! (connection keys credential
+                         &key (subject +store-subject+) label (permissions '())
+                           (issued-at +store-now+) last-used-at expires-at revoked-at)
+  "The row of CREDENTIAL, an :API-TOKEN credential, and those of its grant, PERMISSIONS, which are
+texts as they are stored."
+  (multiple-value-bind (verifier generation) (make-verifier keys credential)
+    (execute! connection
+              "INSERT INTO api_tokens (id, subject, label, verifier, generation, issued_at_ms, last_used_at_ms, expires_at_ms, revoked_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+              (credential-id credential) subject label verifier generation issued-at last-used-at
+              expires-at revoked-at)
+    (dolist (permission permissions)
+      (execute! connection "INSERT INTO api_token_permissions (token, permission) VALUES (?, ?)"
+                (credential-id credential) permission))))
+
+(defun store-setup-token-times (connection &optional (id *canary-credential-id*))
+  "(ISSUED EXPIRES CONSUMED REVOKED) of the setup token ID, or NIL."
+  (first (query-rows connection
+                     "SELECT issued_at_ms, expires_at_ms, consumed_at_ms, revoked_at_ms FROM password_setup_tokens WHERE id = ?"
+                     id)))
+
+(defun store-api-token-times (connection &optional (id *canary-credential-id*))
+  "(ISSUED LAST-USED EXPIRES REVOKED) of the API token ID, or NIL."
+  (first (query-rows connection
+                     "SELECT issued_at_ms, last_used_at_ms, expires_at_ms, revoked_at_ms FROM api_tokens WHERE id = ?"
+                     id)))

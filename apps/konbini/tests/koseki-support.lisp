@@ -98,7 +98,7 @@
 (defun ks-call-with-application (function &optional pairs authenticator)
   "Call FUNCTION with a started application of KS-PROFILE on a real listener, its port, the reader
 of its events and the path of Koseki's migrated database. The start makes one real hash.
-AUTHENTICATOR takes the place of Koseki's own: ST-AUTHENTICATE, until WP29 the one way to a token.
+AUTHENTICATOR takes the place of Koseki's own: ST-AUTHENTICATE, whose tokens need no row.
 One call at a time: they have one directory in turn."
   (call-with-spine-directory
    (lambda (directory)
@@ -205,8 +205,8 @@ X-CSRF-Token of the session and the Origin."
 
 (defun ks-token-headers (subject &key admin?)
   "The headers of an API token of SUBJECT, for an application whose authenticator is ST-AUTHENTICATE.
-Koseki's own takes no bearer until WP29. A session of that authenticator (ST-COOKIE) has no private
-value, so its operations on the current session are not reached this way."
+Koseki's own takes the token of KS-ADD-API-TOKEN!. A session of that authenticator (ST-COOKIE) has
+no private value, so its operations on the current session are not reached this way."
   (list (cons "Authorization" (st-bearer subject :admin? admin?))))
 
 (defun ks-ledger-findings (recorder operation-pointers)
@@ -219,3 +219,45 @@ answered with, and the other way round."
                  (ct-findings-text (konbini.lib.openapi:ledger-findings
                                     (ct-recorder-document recorder)
                                     (ct-recorder-observations recorder)))))
+
+;;; Tokens and keys, for the tests of WP28 to WP30
+
+(defun ks-add-api-token! (application path &key (subject +ks-subject+) (id +ks-session+) (octet 7)
+                                             (permissions '()) expires-at revoked-at)
+  "Put an API token of SUBJECT, issued now, into the database at PATH, with the grant PERMISSIONS,
+texts as they are stored, and return the headers of a request that presents it to Koseki's own
+authenticator."
+  (let ((credential (konbini.service.koseki:make-credential
+                     :api-token id
+                     (make-array 32 :element-type '(unsigned-byte 8) :initial-element octet)))
+        (now (funcall (konbini.app::application-runtime-wall-clock application))))
+    (multiple-value-bind (verifier generation)
+        (konbini.service.koseki:make-verifier
+         (konbini.service.koseki:koseki-verifier-keys (spine-service application "koseki"))
+         credential)
+      (kss-execute! path
+                    "INSERT INTO api_tokens (id, subject, verifier, generation, issued_at_ms, expires_at_ms, revoked_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                    id subject verifier generation now expires-at revoked-at))
+    (dolist (permission permissions)
+      (kss-execute! path "INSERT INTO api_token_permissions (token, permission) VALUES (?, ?)"
+                    id permission))
+    (ks-bearer-headers (konbini.service.koseki:credential-text credential))))
+
+(defun ks-bearer-headers (text)
+  "The headers of a request that presents TEXT, the member token of a 201."
+  (list (cons "Authorization" (concatenate 'string "Bearer " text))))
+
+(defun ks-keyed (key headers)
+  "HEADERS with the Idempotency-Key KEY."
+  (cons (cons "Idempotency-Key" key) headers))
+
+(defun ks-database-holds? (path text)
+  "True when the database at PATH or its write-ahead log holds the octets of TEXT, which is ASCII."
+  (let ((octets (sb-ext:string-to-octets text :external-format :utf-8)))
+    (flet ((holds? (file)
+             (and (probe-file file)
+                  (with-open-file (stream file :element-type '(unsigned-byte 8))
+                    (let ((read (make-array (file-length stream) :element-type '(unsigned-byte 8))))
+                      (read-sequence read stream)
+                      (search octets read))))))
+      (and (or (holds? path) (holds? (concatenate 'string path "-wal"))) t))))

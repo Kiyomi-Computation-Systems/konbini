@@ -1,22 +1,22 @@
 (in-package #:konbini.service.koseki.model.tests)
 
-;;;; The reference model: accounts, passwords, sessions and audit events. A package that adds a
+;;;; The reference model: accounts, passwords, setup tokens, sessions, API tokens, audit events and the
+;;;; records of keyed operations. A package that adds a
 ;;;; transition adds a method of APPLY-COMMAND, and a slot of STATE for a machine that is not
 ;;;; here yet. Each rule names its transition of the Koseki state model.
 ;;;;
 ;;;; Not here, each with the package that adds it: principals and what is refused to an API
-;;;; token, the validation and normalization of names, setup tokens, API tokens, keys and their
-;;;; rotation, idempotency, retention, and deletion with the states deletion-pending and deleted.
-;;;; Nor are the events of KAC-05 and KAC-06: the package that builds each of them adds its event
-;;;; here, with the principal that is its actor.
+;;;; token, the validation and normalization of names, keys and their rotation, retention, and
+;;;; deletion with the states deletion-pending and deleted. PST-04 and TOK-05 have no command: a
+;;;; setup token is revoked by a newer one or by the disabling of its account, and by nothing else.
 ;;;;
-;;;; A command is one step, so the stale candidate of PWD-05 and the second look of a touch cannot
-;;;; occur here: the races are tests of the store. The budgets and the hash slots have none of
+;;;; A command is one step, so the stale candidate of PWD-05 and of PST-03 and the second look of a
+;;;; touch cannot occur here: the races are tests of the store. The budgets and the hash slots have none of
 ;;;; this state and are tested by themselves. A command of a signed-in owner is what follows the
 ;;;; authentication of its request, which is an :AUTHENTICATE of its own: so it writes no touch and
 ;;;; no SES-10, and it can still find that the session has ended in between.
 
-(alexandria:define-constant +model-version+ "koseki-reference-model/3" :test #'equal
+(alexandria:define-constant +model-version+ "koseki-reference-model/4" :test #'equal
   :documentation "Named in the report of a replay that fails. A change of a rule raises it.")
 
 (defstruct (account (:copier nil))
@@ -41,18 +41,61 @@ the version of the credential."
   (last-used-at 0 :read-only t)
   (revoked-at nil :read-only t))
 
+(defstruct (setup-token (:copier nil))
+  "\"The persisted state is active, consumed, or revoked\": active while CONSUMED-AT and REVOKED-AT
+are both NIL. Its expiry is stored."
+  (id "" :read-only t)
+  (subject "" :read-only t)
+  (generation "" :read-only t)
+  (issued-at 0 :read-only t)
+  (expires-at 0 :read-only t)
+  (consumed-at nil :read-only t)
+  (revoked-at nil :read-only t))
+
+(defstruct (api-token (:copier nil))
+  "PERMISSIONS is the fixed grant, a sorted list of strings. LABEL may be NIL, LAST-USED-AT is NIL
+until the first use, EXPIRES-AT for a token that never expires, and REVOKED-AT while it is active."
+  (id "" :read-only t)
+  (subject "" :read-only t)
+  (label nil :read-only t)
+  (permissions '() :read-only t)
+  (generation "" :read-only t)
+  (issued-at 0 :read-only t)
+  (last-used-at nil :read-only t)
+  (expires-at nil :read-only t)
+  (revoked-at nil :read-only t))
+
+(defstruct (record (:copier nil))
+  "The record of one keyed success. Its scope is \"subject, method, canonical path, and operation\":
+CALLER, OPERATION, the name of the command, and TARGET, the identifier that the path holds or NIL; the
+method is always the same. REQUEST is what else the request said, ANSWER the outcome of a replay, and
+ABOUT the subject of the account that the stored response speaks of, when it is not the caller's."
+  (caller "" :read-only t)
+  (operation nil :read-only t)
+  (target nil :read-only t)
+  (key "" :read-only t)
+  (request '() :read-only t)
+  (stored-at 0 :read-only t)
+  (about nil :read-only t)
+  (answer nil :read-only t))
+
 (defstruct (state (:copier nil))
-  "NOW in milliseconds; GENERATION the label of the current session key; ACCOUNTS and SESSIONS
-in the order of their creation; EVENTS, as AUDIT-EVENT makes them, in the order appended."
+  "NOW in milliseconds; GENERATION the label of the current session key and TOKEN-GENERATION that of
+the token key; ACCOUNTS, SESSIONS, SETUP-TOKENS, API-TOKENS and RECORDS in the order of their creation;
+EVENTS, as AUDIT-EVENT makes them, in the order appended."
   (now 0 :read-only t)
   (generation "" :read-only t)
+  (token-generation "" :read-only t)
   (accounts '() :read-only t)
   (sessions '() :read-only t)
+  (setup-tokens '() :read-only t)
+  (api-tokens '() :read-only t)
+  (records '() :read-only t)
   (events '() :read-only t))
 
-(defun initial-state (now &key (generation "s2"))
+(defun initial-state (now &key (generation "s2") (token-generation "t2"))
   "No account, at the time NOW."
-  (make-state :now now :generation generation))
+  (make-state :now now :generation generation :token-generation token-generation))
 
 (defun account-representation (account)
   "What a reader of ACCOUNT is given (KAC-02): \"the safe Account representation and strong ETag\",
@@ -71,14 +114,45 @@ which is made of the revision. It has nothing of the password."
         :generation (session-generation session) :issued-at (session-issued-at session)
         :last-used-at (session-last-used-at session) :revoked-at (session-revoked-at session)))
 
+(defun setup-token-metadata (token)
+  "What an administrator is told of TOKEN beside its text: \"key generation, issue time, and expiry\"."
+  (list :id (setup-token-id token) :subject (setup-token-subject token)
+        :generation (setup-token-generation token) :issued-at (setup-token-issued-at token)
+        :expires-at (setup-token-expires-at token)))
+
+(defun setup-token-view (token)
+  (append (setup-token-metadata token)
+          (list :consumed-at (setup-token-consumed-at token)
+                :revoked-at (setup-token-revoked-at token))))
+
+(defun api-token-view (token)
+  (list :id (api-token-id token) :subject (api-token-subject token) :label (api-token-label token)
+        :permissions (api-token-permissions token) :generation (api-token-generation token)
+        :issued-at (api-token-issued-at token) :last-used-at (api-token-last-used-at token)
+        :expires-at (api-token-expires-at token) :revoked-at (api-token-revoked-at token)))
+
+(defun record-view (record)
+  (list :caller (record-caller record) :operation (record-operation record)
+        :target (record-target record) :key (record-key record)
+        :stored-at (record-stored-at record) :about (record-about record)))
+
+(defun record-order (record)
+  "The text by which the records are sorted."
+  (format nil "~A ~A ~A ~A" (record-caller record) (record-operation record)
+          (record-target record) (record-key record)))
+
 (defun projection (state)
   "What is compared with a system under test, a property list: :ACCOUNTS, a property list for
-each in the order of the subject; :SESSIONS, the same in the order of the identifier; and
+each in the order of the subject; :SESSIONS, :SETUP-TOKENS and :API-TOKENS, the same in the order of the
+identifier; :RECORDS, the same in the order of RECORD-ORDER, without the request and the answer; and
 :EVENTS, in the order in which they were appended."
   (flet ((views (view list key)
            (mapcar view (sort (copy-list list) #'string< :key key))))
     (list :accounts (views #'account-view (state-accounts state) #'account-subject)
           :sessions (views #'session-view (state-sessions state) #'session-id)
+          :setup-tokens (views #'setup-token-view (state-setup-tokens state) #'setup-token-id)
+          :api-tokens (views #'api-token-view (state-api-tokens state) #'api-token-id)
+          :records (views #'record-view (state-records state) #'record-order)
           :events (state-events state))))
 
 (defun account-named (state subject)
@@ -88,6 +162,14 @@ each in the order of the subject; :SESSIONS, the same in the order of the identi
 (defun session-identified (state id)
   "The session ID, or NIL."
   (find id (state-sessions state) :key #'session-id :test #'string=))
+
+(defun setup-token-identified (state id)
+  "The setup token ID, or NIL."
+  (find id (state-setup-tokens state) :key #'setup-token-id :test #'string=))
+
+(defun api-token-identified (state id)
+  "The API token ID, or NIL."
+  (find id (state-api-tokens state) :key #'api-token-id :test #'string=))
 
 (defun permission-set (permissions)
   (sort (remove-duplicates permissions :test #'string=) #'string<))
@@ -123,8 +205,8 @@ each in the order of the subject; :SESSIONS, the same in the order of the identi
 ;;; Audit events
 
 (defun audit-event (state kind &key subject resource actor request)
-  "The event of AUD-01, committed now. SUBJECT is the account it is about, RESOURCE the session, NIL
-when the event is of no session, and ACTOR the subject that acted, NIL when no account did. An event
+  "The event of AUD-01, committed now. SUBJECT is the account it is about, RESOURCE the session or
+the token, NIL when the event is of neither, and ACTOR the subject that acted, NIL when no account did. An event
 is appended only when its transition commits, so there is one OUTCOME. Only this function knows
 the members of an event."
   (list :kind kind :outcome :succeeded :subject subject :resource resource :actor actor
@@ -136,9 +218,10 @@ the members of an event."
   '(:account-provisioned))
 
 (defun rotation-event-resource (replaced new)
-  "Which of the two sessions the one event of SES-03 names, the REPLACED or the NEW: the new one,
-so that every session that ever worked is named by the event that made it. The state model does not
-say; the question is with the owner, and this function is the one place of the choice."
+  "Which of the two the one event of SES-03, for a session, or of TOK-03, for an API token, names, the
+REPLACED or the NEW: the new one, so that every credential that ever worked is named by the event
+that made it. The state model does not say; the question is with the owner, and this function is the
+one place of the choice, for both."
   (declare (ignore replaced))
   new)
 
@@ -149,10 +232,15 @@ say; the question is with the owner, and this function is the one place of the c
 ;;; The next state
 
 (defun changed-state (state &key (now (state-now state)) (accounts (state-accounts state))
-                              (sessions (state-sessions state)) (events '()))
+                              (sessions (state-sessions state))
+                              (setup-tokens (state-setup-tokens state))
+                              (api-tokens (state-api-tokens state))
+                              (records (state-records state)) (events '()))
   "STATE with the values given, and EVENTS appended to its own."
-  (make-state :now now :generation (state-generation state) :accounts accounts
-              :sessions sessions :events (append (state-events state) events)))
+  (make-state :now now :generation (state-generation state)
+              :token-generation (state-token-generation state) :accounts accounts
+              :sessions sessions :setup-tokens setup-tokens :api-tokens api-tokens
+              :records records :events (append (state-events state) events)))
 
 (defun state-with (state account)
   "STATE with ACCOUNT in the place of the one with its subject, or added."
@@ -177,14 +265,15 @@ say; the question is with the owner, and this function is the one place of the c
                 :password (account-password account)))
 
 (defun account-with-hash (account phc)
-  "ACCOUNT with PHC in the place of its hash and the credential's version advanced once. Its
-revision and the time of its change stay (PWD-03, PWD-07; invariant 9)."
+  "ACCOUNT with PHC in the place of its hash, if any, and the credential's version advanced once: the
+first is 1 (PWD-01). Its revision and the time of its change stay (PWD-03, PWD-04, PWD-07; invariant
+9)."
   (make-account :subject (account-subject account) :login-name (account-login-name account)
                 :display-name (account-display-name account)
                 :permissions (account-permissions account) :state (account-state account)
                 :revision (account-revision account) :created-at (account-created-at account)
                 :updated-at (account-updated-at account)
-                :password (list phc (1+ (second (account-password account))))))
+                :password (list phc (1+ (or (second (account-password account)) 0)))))
 
 (defun changed-session (session &key (last-used-at (session-last-used-at session))
                                   (revoked-at (session-revoked-at session)))
@@ -192,10 +281,71 @@ revision and the time of its change stay (PWD-03, PWD-07; invariant 9)."
                 :generation (session-generation session) :issued-at (session-issued-at session)
                 :last-used-at last-used-at :revoked-at revoked-at))
 
+(defun changed-api-token (token &key (last-used-at (api-token-last-used-at token))
+                                  (revoked-at (api-token-revoked-at token)))
+  (make-api-token :id (api-token-id token) :subject (api-token-subject token)
+                  :label (api-token-label token) :permissions (api-token-permissions token)
+                  :generation (api-token-generation token) :issued-at (api-token-issued-at token)
+                  :last-used-at last-used-at :expires-at (api-token-expires-at token)
+                  :revoked-at revoked-at))
+
+(defun changed-setup-token (token &key (consumed-at (setup-token-consumed-at token))
+                                    (revoked-at (setup-token-revoked-at token)))
+  (make-setup-token :id (setup-token-id token) :subject (setup-token-subject token)
+                    :generation (setup-token-generation token)
+                    :issued-at (setup-token-issued-at token)
+                    :expires-at (setup-token-expires-at token)
+                    :consumed-at consumed-at :revoked-at revoked-at))
+
+(defun state-with-api-token (state token)
+  "STATE with TOKEN in the place of the one with its identifier."
+  (changed-state state :api-tokens (substitute token (api-token-id token) (state-api-tokens state)
+                                               :key #'api-token-id :test #'string=)))
+
 (defun state-with-session (state session)
   "STATE with SESSION in the place of the one with its identifier."
   (changed-state state :sessions (substitute session (session-id session) (state-sessions state)
                                              :key #'session-id :test #'string=)))
+
+;;; The records of keyed operations (the idempotency record machine; ADR 0003)
+
+(defun record-inside-window (state caller operation target key)
+  "The record of this name, or NIL when there is none or it has expired: \"stored 24 hours or more
+before now\". Invariant 28."
+  (find-if (lambda (record)
+             (and (equal (list caller operation target key)
+                         (list (record-caller record) (record-operation record)
+                               (record-target record) (record-key record)))
+                  (< (- (state-now state) (record-stored-at record)) 86400000)))
+           (state-records state)))
+
+(defun state-with-record (state record)
+  "STATE with RECORD: \"a success with the key of an expired record replaces it with a new one\"."
+  (changed-state state :records (append (remove (record-order record) (state-records state)
+                                                :key #'record-order :test #'string=)
+                                        (list record))))
+
+(defun call-with-key (state name request replayed function)
+  "The step of a keyed operation. NAME is a list of the caller, the operation, the target and the key,
+which is NIL for a request without one. With a record of the NAME inside the window nothing happens:
+the same REQUEST gets the record's answer, with the effects REPLAYED, and another is
+idempotency-key-reused. Otherwise it is the step of FUNCTION, which returns, after the three values of a
+step, for a success alone the answer of a replay and the subject it is about or NIL. \"Koseki stores an
+idempotency record for each keyed operation that succeeds\"."
+  (destructuring-bind (caller operation target key) name
+    (let ((found (and key (record-inside-window state caller operation target key))))
+      (cond ((null found)
+             (multiple-value-bind (next outcome effects answer about) (funcall function)
+               (if (and key answer)
+                   (values (state-with-record next (make-record :caller caller :operation operation
+                                                          :target target :key key
+                                                          :request request
+                                                          :stored-at (state-now state)
+                                                          :about about :answer answer))
+                           outcome (append effects '((:adr-0003 :record))))
+                   (values next outcome effects))))
+            ((equal request (record-request found)) (values state (record-answer found) replayed))
+            (t (values state :idempotency-key-reused '()))))))
 
 ;;; The commands
 
@@ -241,10 +391,18 @@ request. PHC may be of an obsolete profile: it stands for an account of an earli
                    :permissions '("admin") :password phc)))
 
 (defmethod apply-command ((name (eql :provision-subject)) state arguments)
-  "An account made through the API has no password."
-  (destructuring-bind (&key subject login-name display-name permissions actor request) arguments
-    (created state :subject subject :login-name login-name :display-name display-name
-                   :permissions permissions :actor actor :request request)))
+  "KAC-01: \"an account created through the API starts credentialless\", and \"the idempotency gate
+permits creation\". A replay answers the first subject, and its record is about that account."
+  (destructuring-bind (&key subject login-name display-name permissions actor key request) arguments
+    (call-with-key
+     state (list actor :provision-subject nil key) (list login-name display-name permissions)
+     '((:adr-0003))
+     (lambda ()
+       (multiple-value-bind (next outcome effects)
+           (created state :subject subject :login-name login-name :display-name display-name
+                          :permissions permissions :actor actor :request request)
+         (values next outcome effects
+                 (and (eq :created outcome) (list :replayed subject)) subject))))))
 
 (defmethod apply-command ((name (eql :read-subject)) state arguments)
   "KAC-02: \"Effects: no transition\". The outcome holds what is read. \"An absent identifier
@@ -316,37 +474,75 @@ the principal: an administrator, or the owner of the account, whose patch has a 
                 session))
           (state-sessions state)))
 
-(defun disabled (state account)
-  "KAC-05, with SES-05 when ACCOUNT has an active session."
-  (let ((sessions (sessions-revoked state (account-subject account))))
+(defun api-tokens-revoked (state subject)
+  "TOK-05: the API tokens of STATE with every active one of SUBJECT revoked now, expired or not."
+  (mapcar (lambda (token)
+            (if (and (string= subject (api-token-subject token))
+                     (null (api-token-revoked-at token)))
+                (changed-api-token token :revoked-at (state-now state))
+                token))
+          (state-api-tokens state)))
+
+(defun setup-tokens-revoked (state subject)
+  "PST-04: the setup tokens of STATE with every active one of SUBJECT, neither consumed nor revoked,
+revoked now, expired or not."
+  (mapcar (lambda (token)
+            (if (and (string= subject (setup-token-subject token))
+                     (null (setup-token-consumed-at token))
+                     (null (setup-token-revoked-at token)))
+                (changed-setup-token token :revoked-at (state-now state))
+                token))
+          (state-setup-tokens state)))
+
+(defun bulk-effect (before after effect)
+  "A list of EFFECT when the bulk revocation that made AFTER of BEFORE changed one, else none."
+  (if (equal before after) '() (list effect)))
+
+(defun disabled (state account actor request)
+  "KAC-05: \"become disabled, advance revision once, apply SES-05, TOK-05, and PST-04, and append one
+disable audit event in the same transaction\". \"Retain password hash and login claim\"."
+  (let* ((subject (account-subject account))
+         (sessions (sessions-revoked state subject))
+         (api-tokens (api-tokens-revoked state subject))
+         (setup-tokens (setup-tokens-revoked state subject)))
     (values (changed-state (state-with state
                              (changed-account state account :state-name :disabled))
-                           :sessions sessions)
+                           :sessions sessions :api-tokens api-tokens :setup-tokens setup-tokens
+                           :events (list (audit-event state :account-disabled
+                                                      :subject subject :actor actor
+                                                      :request request)))
             :disabled
-            (if (equal sessions (state-sessions state))
-                '((:kac-05 :account))
-                '((:kac-05 :account) (:ses-05 :session))))))
+            (append '((:kac-05 :account))
+                    (bulk-effect (state-sessions state) sessions '(:ses-05 :session))
+                    (bulk-effect (state-api-tokens state) api-tokens '(:tok-05 :api-token))
+                    (bulk-effect (state-setup-tokens state) setup-tokens '(:pst-04 :setup-token))
+                    (with-aud-01 1)))))
 
 (defmethod apply-command ((name (eql :disable-subject)) state arguments)
-  "KAC-05, or KAC-04 for an account that is disabled."
-  (destructuring-bind (&key subject expected-revision) arguments
+  "KAC-05, or KAC-04 for an account that is disabled. ACTOR is the subject of the administrator."
+  (destructuring-bind (&key subject expected-revision actor request) arguments
     (call-with-current-account
      state subject expected-revision
      (lambda (account)
        (cond ((eq :disabled (account-state account)) (values state :unchanged '((:kac-04))))
              ((last-administrator? state account) (values state :last-admin '()))
-             (t (disabled state account)))))))
+             (t (disabled state account actor request)))))))
 
 (defmethod apply-command ((name (eql :enable-subject)) state arguments)
-  "KAC-06, or KAC-04 for an account that is active."
-  (destructuring-bind (&key subject expected-revision) arguments
+  "KAC-06: \"become active, advance revision once, and append one audit event\"; \"do not un-revoke a
+session, API token, or setup token\". Or KAC-04 for an account that is active."
+  (destructuring-bind (&key subject expected-revision actor request) arguments
     (call-with-current-account
      state subject expected-revision
      (lambda (account)
        (if (eq :active (account-state account))
            (values state :unchanged '((:kac-04)))
-           (values (state-with state (changed-account state account :state-name :active))
-                   :enabled '((:kac-06 :account))))))))
+           (values (changed-state (state-with state
+                                    (changed-account state account :state-name :active))
+                                  :events (list (audit-event state :account-enabled
+                                                             :subject subject :actor actor
+                                                             :request request)))
+                   :enabled (cons '(:kac-06 :account) (with-aud-01 1))))))))
 
 ;;; Signing in
 
@@ -412,16 +608,16 @@ NEW-PHC the replacement of an obsolete hash, given whether it is needed or not."
   (and (< now (+ (session-issued-at session) absolute-ms))
        (< now (+ (session-last-used-at session) idle-ms))))
 
-(defun touch-due? (session now)
-  "SES-02: \"more than 60 seconds before now\"."
-  (> (- now (session-last-used-at session)) 60000))
+(defun touch-due? (last-used-at now)
+  "SES-02: \"more than 60 seconds before now\"; TOK-02: \"the same 60-second throttle\"."
+  (> (- now last-used-at) 60000))
 
 (defun authenticated (state account session)
   "SES-02: the outcome holds what the request context does, the permissions of this moment."
   (let ((now (state-now state))
         (outcome (list :authenticated :subject (account-subject account)
                                       :permissions (account-permissions account))))
-    (if (touch-due? session now)
+    (if (touch-due? (session-last-used-at session) now)
         (values (state-with-session state (changed-session session :last-used-at now))
                 outcome '((:ses-02 :session)))
         (values state outcome '((:ses-02))))))
@@ -552,6 +748,229 @@ ended session is rejected for the password."
              (values state :authentication-failed '((:pwd-05))))
             (t (values (password-changed state account new-phc request) :password-changed
                        (append '((:pwd-07 :password) (:ses-05 :session)) (with-aud-01 1))))))))
+
+;;; Setup tokens
+
+(defun setup-token-issued (state account id ttl-ms actor request)
+  "PST-01: \"apply PST-04 to the subject's outstanding tokens, create one active token with its
+verifier, key generation, issue time, and expiry, and append a safe issuance audit event, atomically\".
+\"Do not change the password, sessions, or API tokens\". Four values, as CALL-WITH-KEY wants them."
+  (assert (null (setup-token-identified state id)) () "A new setup token is never one in use.")
+  (let* ((now (state-now state))
+         (subject (account-subject account))
+         (older (setup-tokens-revoked state subject))
+         (token (make-setup-token :id id :subject subject
+                                  :generation (state-token-generation state)
+                                  :issued-at now :expires-at (+ now ttl-ms))))
+    (values (changed-state state
+                           :setup-tokens (append older (list token))
+                           :events (list (audit-event state :setup-token-issued
+                                                      :subject subject :resource id :actor actor
+                                                      :request request)))
+            (cons :setup-token-issued (setup-token-metadata token))
+            (append '((:pst-01 :setup-token))
+                    (bulk-effect (state-setup-tokens state) older '(:pst-04 :setup-token))
+                    (with-aud-01 1))
+            (list :credential-secret-not-replayable id))))
+
+(defmethod apply-command ((name (eql :issue-setup-token)) state arguments)
+  "PST-01, whose guard is \"target account active; the idempotency gate permits creation\"; \"a disabled
+... target returns account-state-conflict\". PST-06 for a repeated KEY: \"create no token, return no raw
+secret, and return safe metadata\". SETUP-TOKEN is the identifier of the new one, TTL-MS the lifetime
+that the running process gives it, and ACTOR the administrator."
+  (destructuring-bind (&key subject setup-token ttl-ms actor key request) arguments
+    (call-with-key
+     state (list actor :issue-setup-token subject key) '() '((:pst-06))
+     (lambda ()
+       (let ((account (account-named state subject)))
+         (cond ((null account) (values state :account-not-found '()))
+               ((not (eq :active (account-state account)))
+                (values state :account-state-conflict '()))
+               (t (setup-token-issued state account setup-token ttl-ms actor request))))))))
+
+(defun redemption-event (state token request)
+  "The one event of PWD-01 or PWD-04 under PST-02. ADR 0012, \"Audit and disclosure\": it records \"the
+opaque subject ID of the acting principal\", \"absent when no account acted\". Whoever holds TOKEN has
+authenticated nobody, so there is no actor, and the resource is the setup token. This function is the
+one place of the choice."
+  (audit-event state :password-changed :subject (setup-token-subject token)
+                                       :resource (setup-token-id token) :actor nil
+                                       :request request))
+
+(defun redeemed (state token account phc request)
+  "PST-02: \"mark the token consumed and apply PWD-01 when no password exists or PWD-04 when one does, in
+one transaction. PWD-04 applies SES-05\"; \"API tokens remain unchanged\"."
+  (let* ((reset? (account-password account))
+         (sessions (if reset?
+                       (sessions-revoked state (account-subject account))
+                       (state-sessions state))))
+    (values (changed-state (state-with state (account-with-hash account phc))
+                           :sessions sessions
+                           :setup-tokens (substitute (changed-setup-token
+                                                      token :consumed-at (state-now state))
+                                                     token (state-setup-tokens state))
+                           :events (list (redemption-event state token request)))
+            :redeemed
+            (append '((:pst-02 :setup-token))
+                    (if reset? '((:pwd-04 :password)) '((:pwd-01 :password)))
+                    (bulk-effect (state-sessions state) sessions '(:ses-05 :session))
+                    (with-aud-01 1)))))
+
+(defmethod apply-command ((name (eql :redeem)) state arguments)
+  "PST-02, or PST-03: \"token absent, bad verifier, unaccepted key, expired, consumed, or revoked;
+account not active; ... or password rejected by policy\", and \"no token, password, or account state
+changes\". Every token failure is the one authentication-failed. EVIDENCE is as in :AUTHENTICATE, and
+NEW-PASSWORD :ACCEPTED or :BLOCKED, by the policy, which is judged before the token is looked at.
+NEW-PHC is the hash of an accepted one."
+  (destructuring-bind (&key setup-token evidence new-password new-phc request) arguments
+    (let* ((token (ecase evidence
+                    (:right (setup-token-identified state setup-token))
+                    ((:wrong-secret :unaccepted-key) nil)))
+           (account (and token (active-account state (setup-token-subject token)))))
+      (cond ((ecase new-password (:accepted nil) (:blocked t))
+             (values state :password-policy-rejected '((:pst-03))))
+            ((and account
+                  (null (setup-token-consumed-at token))
+                  (null (setup-token-revoked-at token))
+                  (< (state-now state) (setup-token-expires-at token)))
+             (redeemed state token account new-phc request))
+            (t (values state :authentication-failed '((:pst-03))))))))
+
+;;; API tokens
+
+(defun counted? (token now)
+  "\"Counted ... when it is not revoked and not expired at now\", which is also when it is effective: \"it
+is effective while now < expires_at. A token created without expires_at never expires\"."
+  (and (null (api-token-revoked-at token))
+       (or (null (api-token-expires-at token)) (< now (api-token-expires-at token)))))
+
+(defun counted-tokens (state subject)
+  "How many API tokens of SUBJECT count toward the limit."
+  (count-if (lambda (token)
+              (and (string= subject (api-token-subject token)) (counted? token (state-now state))))
+            (state-api-tokens state)))
+
+(defun token-added (state token kind resource request)
+  "STATE with TOKEN, a new one, and the event KIND of its owner about RESOURCE."
+  (assert (null (api-token-identified state (api-token-id token))) ()
+          "A new API token is never one in use.")
+  (changed-state state :api-tokens (append (state-api-tokens state) (list token))
+                       :events (list (audit-event state kind :subject (api-token-subject token)
+                                                             :resource resource
+                                                             :actor (api-token-subject token)
+                                                             :request request))))
+
+(defun authorized? (state session subject absolute-ms idle-ms)
+  "TOK-01: \"the insert transaction also reads the authorizing session and the account. If either is no
+longer active, the outcome is authentication-failed\"."
+  (and (live-session-of state session subject absolute-ms idle-ms)
+       (active-account state subject)
+       t))
+
+(defmethod apply-command ((name (eql :create-token)) state arguments)
+  "TOK-01, or TOK-08 for a repeated KEY. TOKEN is the identifier of the new one; SUBJECT, signed in with
+SESSION, asks for PERMISSIONS, \"a subset of current membership\", and EXPIRES-AT, which \"if supplied, is
+in the future\"; \"the subject's counted tokens number fewer than\" MAXIMUM."
+  (destructuring-bind (&key token session subject label permissions expires-at maximum absolute-ms
+                         idle-ms key request)
+      arguments
+    (call-with-key
+     state (list subject :create-token nil key) (list label permissions expires-at) '((:tok-08))
+     (lambda ()
+       (cond ((not (authorized? state session subject absolute-ms idle-ms))
+              (values state :authentication-failed '()))
+             ((not (subsetp permissions (account-permissions (account-named state subject))
+                            :test #'string=))
+              (values state :permission-not-held '()))
+             ((and expires-at (<= expires-at (state-now state)))
+              (values state :expiry-not-in-future '()))
+             ((<= maximum (counted-tokens state subject))
+              (values state :api-token-limit-reached '()))
+             (t (let ((new (make-api-token :id token :subject subject :label label
+                                           :permissions (permission-set permissions)
+                                           :generation (state-token-generation state)
+                                           :issued-at (state-now state) :expires-at expires-at)))
+                  (values (token-added state new :api-token-issued token request)
+                          (cons :token-created (api-token-view new))
+                          (cons '(:tok-01 :api-token) (with-aud-01 1))
+                          (list :credential-secret-not-replayable token)))))))))
+
+(defun token-of (state id subject)
+  "The API token ID when it is SUBJECT's, else NIL: \"an absent or foreign identifier\"."
+  (let ((token (api-token-identified state id)))
+    (and token (string= subject (api-token-subject token)) token)))
+
+(defmethod apply-command ((name (eql :rotate-token)) state arguments)
+  "TOK-03, or TOK-08 for a repeated KEY: \"create one new token under the current key generation, revoke
+the old token, and append one safe token-rotated audit event\". It \"carries over the old token's label,
+fixed grant, and expires_at\", whatever the membership is by now, and \"needs no limit check\". \"A token
+that is revoked or expired returns token-not-effective\"."
+  (destructuring-bind (&key token new-token session subject absolute-ms idle-ms key request) arguments
+    (call-with-key
+     state (list subject :rotate-token token key) '() '((:tok-08))
+     (lambda ()
+       (let ((old (token-of state token subject)))
+         (cond ((not (authorized? state session subject absolute-ms idle-ms))
+                (values state :authentication-failed '()))
+               ((null old) (values state :not-found '()))
+               ((not (counted? old (state-now state))) (values state :token-not-effective '()))
+               (t (let ((new (make-api-token :id new-token :subject subject
+                                             :label (api-token-label old)
+                                             :permissions (api-token-permissions old)
+                                             :generation (state-token-generation state)
+                                             :issued-at (state-now state)
+                                             :expires-at (api-token-expires-at old))))
+                    (values (token-added (state-with-api-token
+                                          state (changed-api-token
+                                                 old :revoked-at (state-now state)))
+                                         new :api-token-rotated
+                                         (rotation-event-resource token new-token) request)
+                            (cons :token-rotated (api-token-view new))
+                            (cons '(:tok-03 :api-token) (with-aud-01 1))
+                            (list :credential-secret-not-replayable new-token))))))))))
+
+(defmethod apply-command ((name (eql :revoke-token)) state arguments)
+  "TOK-04: \"mark it revoked once and append a safe audit event. An owned token that is already revoked
+or expired returns unchanged with no write. An absent or foreign identifier returns not-found\". ACTOR is
+the owner SUBJECT or an administrator."
+  (destructuring-bind (&key token subject actor request) arguments
+    (let ((found (token-of state token subject)))
+      (cond ((null found) (values state :not-found '()))
+            ((not (counted? found (state-now state))) (values state :unchanged '()))
+            (t (values (changed-state
+                        (state-with-api-token
+                         state (changed-api-token found :revoked-at (state-now state)))
+                        :events (list (audit-event state :api-token-revoked
+                                                   :subject subject :resource token :actor actor
+                                                   :request request)))
+                       :revoked
+                       (cons '(:tok-04 :api-token) (with-aud-01 1))))))))
+
+(defmethod apply-command ((name (eql :authenticate-token)) state arguments)
+  "TOK-02, or TOK-06: \"absent record, bad verifier, unaccepted key, revoked state, expiry, non-active
+account\"; \"an expired token is not revoked here\". The permissions of the outcome are the \"fixed grant
+intersected with current membership\". What a request then needs of them is the route's. EVIDENCE is as
+in :AUTHENTICATE."
+  (destructuring-bind (&key token evidence) arguments
+    (let* ((now (state-now state))
+           (found (ecase evidence
+                    (:right (api-token-identified state token))
+                    ((:wrong-secret :unaccepted-key) nil)))
+           (account (and found (active-account state (api-token-subject found)))))
+      (if (and account (counted? found now))
+          (let ((outcome (list :token-authenticated
+                               :token token :subject (account-subject account)
+                               :permissions (remove-if-not
+                                             (lambda (permission)
+                                               (member permission (account-permissions account)
+                                                       :test #'string=))
+                                             (api-token-permissions found))))
+                (last-used-at (api-token-last-used-at found)))
+            (if (or (null last-used-at) (touch-due? last-used-at now))
+                (values (state-with-api-token state (changed-api-token found :last-used-at now))
+                        outcome '((:tok-02 :api-token)))
+                (values state outcome '((:tok-02)))))
+          (values state :authentication-failed '((:tok-06)))))))
 
 ;;; Time
 

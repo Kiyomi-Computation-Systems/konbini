@@ -41,9 +41,8 @@
 
 (defun kso-stored (path)
   "Every value of every table that Koseki writes."
-  (mapcar (lambda (table) (ks-rows path (format nil "SELECT * FROM ~A" table)))
-          '("accounts" "account_permissions" "password_credentials" "sessions" "audit_events"
-            "idempotency_records")))
+  (mapcar (lambda (table) (ks-rows path (format nil "SELECT * FROM ~A" (first table))))
+          (ks-rows path "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite~_%' ESCAPE '~' ORDER BY name")))
 
 (defun kso-kinds (path)
   "The kinds of the audit events, in the order appended."

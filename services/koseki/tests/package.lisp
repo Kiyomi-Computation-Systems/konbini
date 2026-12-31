@@ -15,8 +15,11 @@ so it cannot repeat a defect of the code it judges.")
 image: see CALL-WITH-DIRECTORY.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.idempotency
-                #:idempotency-fragment #:make-keyed-request #:make-record-name
-                #:make-stored-response #:store-response!)
+                #:+idempotency-window-ms+ #:idempotency-fragment #:make-keyed-request
+                #:make-record-name #:make-stored-response #:remove-expired-records!
+                #:store-response! #:stored-response-body #:stored-response-headers
+                #:stored-response-status)
+  (:import-from #:konbini.lib.identity.fixture #:fixture-request-context)
   (:import-from #:konbini.lib.lifecycle
                 #:drain-service! #:health-degraded? #:health-ready? #:health-reasons
                 #:ledger-held-kinds #:make-handle-ledger #:make-operation-context
@@ -28,7 +31,8 @@ image: see CALL-WITH-DIRECTORY.")
                 #:write-json)
   (:import-from #:konbini.lib.sqlite
                 #:acquire-database-lock! #:close-connection! #:compute-migration-digest
-                #:database-constraint-violation #:database-pool-exhausted
+                #:connection-misuse #:database-busy #:database-constraint-violation
+                #:database-pool-exhausted #:database-statement-failed
                 #:database-unavailable #:database-unavailable-reason #:execute!
                 #:make-migration #:make-registry
                 #:migrate-database!
@@ -86,7 +90,22 @@ image: see CALL-WITH-DIRECTORY.")
                 #:find-account #:list-accounts #:other-counted-administrators #:replace-account!
                 #:list-sessions #:find-live-session #:rotate-session! #:revoke-session!
                 #:revoke-sessions! #:%new-session-credential
-                #:find-password-candidate #:install-password! #:change-password!)
+                #:find-password-candidate #:install-password! #:change-password!
+                ;; WP28 to WP30
+                #:new-credential
+                #:look-up-keyed-request #:call-with-keyed-transaction
+                #:setup-token #:make-setup-token #:setup-token-id #:setup-token-subject
+                #:setup-token-issued-at #:setup-token-expires-at #:setup-token-generation
+                #:redemption-token #:redemption-revision #:redemption-account
+                #:revoke-setup-tokens! #:issue-setup-token! #:find-redemption-candidate #:redeem!
+                #:redeem-setup-token!
+                #:api-token-live? #:api-token-state #:effective-permissions
+                #:api-token #:make-api-token #:api-token-id #:api-token-subject #:api-token-label
+                #:api-token-permissions #:api-token-issued-at #:api-token-last-used-at
+                #:api-token-expires-at #:api-token-generation #:api-token-revoked-at
+                #:revoke-api-tokens! #:create-api-token! #:rotate-api-token! #:revoke-api-token!
+                #:find-api-token #:list-api-tokens #:authenticate-api-token!
+                #:judge-state-change #:set-account-state!)
   (:import-from #:konbini.service.koseki.http
                 #:session-cookie #:cleared-session-cookie #:koseki-manifest
                 #:koseki-authenticator #:presented-session-text #:admit-sign-in! #:sign-in-validator
@@ -96,7 +115,14 @@ image: see CALL-WITH-DIRECTORY.")
                 #:list-page-scope #:read-list-page #:list-page-after #:list-page-answer
                 #:path-identifier-issue #:presented-session?
                 #:account-body #:account-entity-tag #:account-changes-validator
-                #:password-change-validator #:admit-password-change!)
+                #:password-change-validator #:admit-password-change!
+                #:presented-bearer-text #:token-answer
+                #:koseki-gate #:stored-answer #:not-replayable-response #:replayed-answer
+                #:record-answer
+                #:setup-token-metadata #:issued-setup-token-body #:admit-redemption!
+                #:redemption-validator
+                #:api-token-metadata #:api-token-body #:api-token-creation-validator
+                #:subject-creation-validator #:subject-state-validator)
   (:import-from #:konbini.service.koseki.model.tests
                 #:+model-version+ #:account-created-at #:account-display-name
                 #:account-login-name #:account-password #:account-permissions

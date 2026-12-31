@@ -39,6 +39,45 @@ paths:
               example:
                 items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana", permissions: ["admin"], state: "active", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}]
                 page: {limit: 50, next_cursor: null}
+    post:
+      operationId: "accounts.createSubject"
+      summary: "Create an account"
+      description: "The account is active and has no password: issue a setup token for it next. An API token cannot create an account that holds admin: that takes a session. A retry with the same Idempotency-Key is answered as the first request was."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.SubjectCreation"}
+            example: {login_name: "hana", display_name: "Hana", permissions: []}
+      responses:
+        "201":
+          description: "The account, or the first answer of a repeated request."
+          headers:
+            Location: {$ref: "#/components/headers/accounts.SubjectLocation"}
+            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Account"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana", permissions: [], state: "active", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}
+        "409":
+          description: "conflict: another account holds the login name. idempotency_key_reused: the key was used for another request."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+              examples:
+                conflict:
+                  value: {type: "urn:kcs:konbini:problem:conflict", title: "Conflict", status: 409, detail: "The request conflicts with the current state.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "conflict", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+                idempotency_key_reused:
+                  value: {type: "urn:kcs:konbini:problem:idempotency-key-reused", title: "Idempotency key reused", status: 409, detail: "The idempotency key was used for a different request.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "idempotency_key_reused", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
   /subjects/{subject_id}:
     parameters:
       - name: "subject_id"
@@ -110,10 +149,206 @@ paths:
                   value: {type: "urn:kcs:konbini:problem:conflict", title: "Conflict", status: 409, detail: "The request conflicts with the current state.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "conflict", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
                 last_admin: {$ref: "#/components/examples/accounts.LastAdmin"}
         "412": {$ref: "#/components/responses/accounts.PreconditionFailed"}
+  /subjects/{subject_id}/state:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    put:
+      operationId: "accounts.replaceSubjectState"
+      summary: "Disable or enable an account"
+      description: "Disabling an account ends its sessions and revokes its API tokens and its setup token; its password stays. Enabling it brings none of them back: sign in again. An administrator who disables their own account is signed out. An API token cannot enable an account, and cannot name the state of its own: those take a session. Naming the state that the account has changes nothing."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/accounts.IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.SubjectState"}
+            example: {state: "disabled"}
+      responses:
+        "200":
+          description: "The account as it now is."
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/accounts.SignedOutCookie"}
+            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Account"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana", permissions: [], state: "disabled", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+        "409":
+          description: "conflict: the account is waiting for its deletion. last_admin: the change would leave no active administrator with a password."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+              examples:
+                conflict:
+                  value: {type: "urn:kcs:konbini:problem:conflict", title: "Conflict", status: 409, detail: "The request conflicts with the current state.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "conflict", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+                last_admin: {$ref: "#/components/examples/accounts.LastAdmin"}
+        "412": {$ref: "#/components/responses/accounts.PreconditionFailed"}
+  /subjects/{subject_id}/password-setups:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    post:
+      operationId: "accounts.createPasswordSetup"
+      summary: "Issue a setup token"
+      description: "Whoever holds the token can set the password of the account with it, once, until it expires. Hand it to the account's owner yourself: it is in this answer and is never shown again. An older setup token of the account is revoked. The present password stays good until the token is redeemed. A retry with the same Idempotency-Key makes no other token and cannot show the secret again: it is 409 credential_secret_not_replayable and says which token was made. Issue a new one."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      responses:
+        "201":
+          description: "The setup token, with its secret. It has no Location, since it cannot be read again."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.IssuedSetupToken"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", token: "konbini_setup_0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d_q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY", created_at: "2026-09-13T14:25:31.482Z", expires_at: "2026-09-14T14:25:31.482Z", key_generation: "2026-09"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+        "409":
+          description: "conflict: the account is not active. credential_secret_not_replayable: the key was used for this request, which made the token that credential describes. idempotency_key_reused: the key was used for another request."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Problem"}
+                  - {$ref: "#/components/schemas/accounts.CredentialMember"}
+              examples:
+                conflict:
+                  value: {type: "urn:kcs:konbini:problem:conflict", title: "Conflict", status: 409, detail: "The request conflicts with the current state.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "conflict", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+                credential_secret_not_replayable: {$ref: "#/components/examples/accounts.CredentialSecretNotReplayable"}
+                idempotency_key_reused:
+                  value: {type: "urn:kcs:konbini:problem:idempotency-key-reused", title: "Idempotency key reused", status: 409, detail: "The idempotency key was used for a different request.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "idempotency_key_reused", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+  /subjects/{subject_id}/sessions:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    get:
+      operationId: "accounts.listSubjectSessions"
+      summary: "List an account's sessions"
+      description: "The sessions of the account that are good now, newest first."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/PageLimit"}
+        - {$ref: "#/components/parameters/PageCursor"}
+      responses:
+        "200":
+          description: "A page of sessions."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.SessionPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", created_at: "2026-09-13T14:25:31.482Z", last_used_at: "2026-09-13T14:25:31.482Z", key_generation: "2026-09"}]
+                page: {limit: 50, next_cursor: null}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+  /subjects/{subject_id}/sessions/{session_id}:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+      - name: "session_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    delete:
+      operationId: "accounts.deleteSubjectSession"
+      summary: "End an account's session"
+      description: "Ends one session of the account. A session that has ended already is answered alike. An API token cannot end a session of its own account: that takes a session. Ending the session of the request signs you out and clears its cookie."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "204":
+          description: "The session has ended."
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/accounts.SignedOutCookie"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+  /subjects/{subject_id}/api-tokens:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    get:
+      operationId: "accounts.listSubjectApiTokens"
+      summary: "List an account's API tokens"
+      description: "The API tokens of the account that are good now, newest first. None shows its secret."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/PageLimit"}
+        - {$ref: "#/components/parameters/PageCursor"}
+      responses:
+        "200":
+          description: "A page of API tokens."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.ApiTokenPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", last_used_at: null, expires_at: null, key_generation: "2026-09", state: "active"}]
+                page: {limit: 50, next_cursor: null}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+  /subjects/{subject_id}/api-tokens/{token_id}:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+      - name: "token_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    delete:
+      operationId: "accounts.deleteSubjectApiToken"
+      summary: "Revoke an account's API token"
+      description: "Ends one API token of the account. One that has ended already is answered alike. An API token cannot revoke a token of its own account: that takes a session."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "204":
+          description: "The API token is not good any more."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
 components:
   examples:
     accounts.LastAdmin:
       value: {type: "urn:kcs:konbini:problem:last-admin", title: "Last administrator", status: 409, detail: "One active administrator must remain.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "last_admin", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+  headers:
+    accounts.SubjectLocation:
+      required: true
+      description: "The path of the account."
+      schema: {type: "string"}
   schemas:
     accounts.AccountPage:
       type: "object"
@@ -128,4 +363,29 @@ components:
         login_name: {type: "string", minLength: 1, description: "A login name: 1 to 64 characters after normalization, with no white space, control or invisible character. It is stored case-folded."}
         display_name: {type: "string", minLength: 1, description: "1 to 64 characters after Unicode normalization (NFC), not white space alone, with no control character."}
         permissions: {type: "array", uniqueItems: true, items: {$ref: "#/components/schemas/accounts.Permission"}, description: "All the permissions the account then has."}
+      additionalProperties: false
+    accounts.SubjectCreation:
+      type: "object"
+      properties:
+        login_name: {type: "string", minLength: 1, description: "A login name: 1 to 64 characters after normalization, with no white space, control or invisible character. It is stored case-folded."}
+        display_name: {type: "string", minLength: 1, description: "1 to 64 characters after Unicode normalization (NFC), not white space alone, with no control character."}
+        permissions: {type: "array", uniqueItems: true, items: {$ref: "#/components/schemas/accounts.Permission"}, description: "The permissions of the account. The array may be empty."}
+      required: ["login_name", "display_name", "permissions"]
+      additionalProperties: false
+    accounts.SubjectState:
+      type: "object"
+      properties:
+        state: {type: "string", enum: ["active", "disabled"]}
+      required: ["state"]
+      additionalProperties: false
+    accounts.IssuedSetupToken:
+      type: "object"
+      description: "A setup token as the response that creates it shows it."
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        token: {type: "string", description: "The secret, for the account's owner alone."}
+        created_at: {type: "string", format: "date-time"}
+        expires_at: {type: "string", format: "date-time"}
+        key_generation: {type: "string", description: "The name of the key its verifier was made with."}
+      required: ["id", "token", "created_at", "expires_at", "key_generation"]
       additionalProperties: false

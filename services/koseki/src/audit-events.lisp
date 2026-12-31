@@ -10,7 +10,13 @@
       (:session-rotated . "session_rotated")
       (:session-revoked . "session_revoked")
       (:password-changed . "password_changed")
-      (:account-changed . "account_changed"))
+      (:account-changed . "account_changed")
+      (:setup-token-issued . "setup_token_issued")
+      (:api-token-issued . "api_token_issued")
+      (:api-token-rotated . "api_token_rotated")
+      (:api-token-revoked . "api_token_revoked")
+      (:account-disabled . "account_disabled")
+      (:account-enabled . "account_enabled"))
   :test #'equal
   :documentation "Each kind of event and the text stored for it, which GET /audit-events will
 answer (WP32): snake_case, as every enumerated value of the wire. A stored text never changes. A
@@ -27,7 +33,7 @@ transition the event records. No value.
   session, token or operation, or NIL. Not both NIL, but for :VERIFIER-KEY-CHANGED, which is about
   no account (the owner, 2026-12-31).
 - ACTOR: the subject of the principal that acted, NIL when no account did (create-admin, a
-  worker). A sign-in that succeeds is its account's own act.
+  worker, the redemption of a setup token). A sign-in that succeeds is its account's own act.
 - REQUEST-ID: the request's identifier, NIL for a command or a worker.
 
 Every identifier must be a canonical UUIDv7, so no login name, label or secret can be stored: any

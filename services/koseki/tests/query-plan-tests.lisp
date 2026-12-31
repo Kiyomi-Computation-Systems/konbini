@@ -90,3 +90,26 @@
   (with-database (path)
     (is equal '("SEARCH audit_events USING COVERING INDEX audit_events_by_time (occurred_at_ms<?)")
         (plan-steps path "SELECT id FROM audit_events WHERE occurred_at_ms < ? ORDER BY occurred_at_ms, id LIMIT ?"))))
+
+(define-test a-setup-token-and-a-change-of-the-state-find-their-rows-by-an-index
+  ;; one step looks at every row of a table: the count of the other administrators, which a
+  ;; disablement asks for, reads the permissions, a row for each administrator. WATCHED: the
+  ;; setup tokens of a subject looked for by their time of issue
+  (with-database (path)
+    (with-connection (connection path)
+      (let ((keys (store-keys)))
+        (store-account! connection :phc (history-phc 1))
+        (dolist (function (list (lambda () (setup-issue! connection keys))
+                                (lambda ()
+                                  (setup-redeem! connection
+                                                 (setup-candidate-of connection keys :number 2)
+                                                 :event-id (invariant-uuid 7)))
+                                (lambda ()
+                                  (state-put! connection :disabled :event-id (invariant-uuid 8)))))
+          (let ((steps (plan-of path function)))
+            (true (< 2 (length steps)))
+            (is equal '()
+                (remove-if (lambda (step)
+                             (or (string= "SCAN account_permissions" step)
+                                 (alexandria:starts-with-subseq "SEARCH " step)))
+                           steps))))))))

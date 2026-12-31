@@ -44,7 +44,7 @@
                ((:subject "s-1" :login-name "hana" :display-name "hana" :permissions ("admin")
                  :state :active :revision 1 :created-at 1000 :updated-at 1000
                  :password ("$argon2id$1" 1)))
-               :sessions ()
+               :sessions () :setup-tokens () :api-tokens () :records ()
                :events
                ((:kind :account-provisioned :outcome :succeeded :subject "s-1" :resource nil
                  :actor nil :request nil :at 1000))))
@@ -60,7 +60,7 @@
               (:accounts
                ((:subject "s-1" :login-name "hana" :display-name "A name" :permissions ()
                  :state :active :revision 1 :created-at 1000 :updated-at 1000 :password nil))
-               :sessions ()
+               :sessions () :setup-tokens () :api-tokens () :records ()
                :events
                ((:kind :account-provisioned :outcome :succeeded :subject "s-1" :resource nil
                  :actor "s-0" :request "r-1" :at 1000))))
@@ -136,7 +136,7 @@
   (let* ((state (model-after (model-admin "s-1" "hana") (model-admin "s-2" "taro")
                              '(:advance-clock :by-ms 5)))
          (disabled (run-command state '(:disable-subject :subject "s-2" :expected-revision 1))))
-    (is equal '(:disabled ((:kac-05 :account)))
+    (is equal '(:disabled ((:kac-05 :account) (:aud-01 :event)))
         (subseq (model-step state :disable-subject :subject "s-2" :expected-revision 1) 0 2))
     (is equal '(:subject "s-2" :login-name "taro" :display-name "taro" :permissions ("admin")
                 :state :disabled :revision 2 :created-at 1000 :updated-at 1005
@@ -144,7 +144,7 @@
         (second (model-accounts disabled)))
     (destructuring-bind (outcome effects (&key accounts &allow-other-keys))
         (model-step disabled :enable-subject :subject "s-2" :expected-revision 2)
-      (is equal '(:enabled ((:kac-06 :account))) (list outcome effects))
+      (is equal '(:enabled ((:kac-06 :account) (:aud-01 :event))) (list outcome effects))
       (is eq :active (getf (second accounts) :state))
       (is = 3 (getf (second accounts) :revision)))))
 
@@ -206,7 +206,7 @@
 
 (define-test pwd-02-with-ses-01-issues-a-session-and-one-event
   (let ((before (model-hana)))
-    (destructuring-bind (outcome effects (&key accounts sessions events))
+    (destructuring-bind (outcome effects (&key accounts sessions events &allow-other-keys))
         (apply #'model-step before (model-sign-in "hana" "e-1"))
       (is eq :signed-in outcome)
       (is equal '((:pwd-02) (:ses-01 :session) (:aud-01 :event)) effects)
@@ -231,7 +231,7 @@
 
 (define-test pwd-03-replaces-an-obsolete-hash-once-and-moves-no-revision
   (let ((before (model-hana *model-obsolete-phc*)))
-    (destructuring-bind (outcome effects (&key accounts sessions events))
+    (destructuring-bind (outcome effects (&key accounts sessions events &allow-other-keys))
         (apply #'model-step before (model-sign-in "hana" "e-1" :new-phc *model-current-phc*))
       (is eq :signed-in outcome)
       (is equal '((:pwd-03 :password) (:aud-01 :event) (:ses-01 :session) (:aud-01 :event))
@@ -293,7 +293,7 @@ otherwise."
     (is equal (list *model-context* '((:ses-02)) (projection state))
         (apply #'model-step state (model-present))))
   (let ((state (model-later (model-in) 60001)))
-    (destructuring-bind (outcome effects (&key accounts sessions events))
+    (destructuring-bind (outcome effects (&key accounts sessions events &allow-other-keys))
         (apply #'model-step state (model-present))
       (is equal *model-context* outcome)
       (is equal '((:ses-02 :session)) effects)
@@ -332,6 +332,7 @@ otherwise."
                                                                                 state))
                                                                         6 10)
                                                                 (list :revoked-at now)))
+                                        :setup-tokens '() :api-tokens '() :records '()
                                         :events (model-events state))
                             parts)
                         :expired))))))
@@ -386,7 +387,7 @@ otherwise."
              (mapcar (lambda (session) (list (getf session :id) (getf session :revoked-at)))
                      (model-sessions state))))
       (is equal '(("e-1" 101000) ("e-2" nil) ("e-3" nil) ("e-4" nil)) (revocations state))
-      (is equal '(:disabled ((:kac-05 :account) (:ses-05 :session)))
+      (is equal '(:disabled ((:kac-05 :account) (:ses-05 :session) (:aud-01 :event)))
           (subseq (model-step state :disable-subject :subject "s-2" :expected-revision 1) 0 2))
       (is equal '(("e-1" 101000) ("e-2" 101001) ("e-3" 101001) ("e-4" nil))
           (revocations disabled))
@@ -418,7 +419,7 @@ say otherwise."
 
 (define-test ses-03-replaces-the-session-and-copies-its-issue-time
   (let ((state (model-later (model-in) 50000)))
-    (destructuring-bind (outcome effects (&key accounts sessions events))
+    (destructuring-bind (outcome effects (&key accounts sessions events &allow-other-keys))
         (apply #'model-step state (model-rotate))
       (is equal '(:rotated :permissions ("admin") :issued-at 1005) outcome)
       (is equal '((:ses-03 :session) (:aud-01 :event)) effects)
@@ -466,7 +467,7 @@ say otherwise."
 
 (define-test ses-04-revokes-one-session-once
   (let ((state (model-later (model-run (model-in) (model-sign-in "hana" "e-2")) 5)))
-    (destructuring-bind (outcome effects (&key accounts sessions events))
+    (destructuring-bind (outcome effects (&key accounts sessions events &allow-other-keys))
         (apply #'model-step state (model-revoke :actor "s-0"))
       (is eq :revoked outcome)
       (is equal '((:ses-04 :session) (:aud-01 :event)) effects)
@@ -504,7 +505,7 @@ say otherwise."
                           (model-sign-in "taro" "e-3") (model-sign-in "hana" "e-4")
                           (model-revoke :session "e-4")
                           '(:advance-clock :by-ms 5))))
-    (destructuring-bind (outcome effects (&key accounts sessions events))
+    (destructuring-bind (outcome effects (&key accounts sessions events &allow-other-keys))
         (apply #'model-step state (model-change))
       (is eq :password-changed outcome)
       (is equal '((:pwd-07 :password) (:ses-05 :session) (:aud-01 :event)) effects)
@@ -548,6 +549,323 @@ say otherwise."
     (is equal '("s-1") (mapcar #'account-subject (counted-administrators state)))
     (model-refused state :last-admin :replace-subject :subject "s-1" :expected-revision 1
                                                       :actor "s-2" :changes '(:permissions ()))))
+
+;;; Setup tokens
+
+(defun model-issue (setup-token &rest options)
+  "The issue of SETUP-TOKEN for s-2 by s-1, good for 100 ms unless OPTIONS say otherwise."
+  (append (list :issue-setup-token :setup-token setup-token) options
+          '(:subject "s-2" :ttl-ms 100 :actor "s-1" :request "r-3")))
+
+(defun model-redeem (setup-token &rest options)
+  (append (list :redeem :setup-token setup-token) options
+          '(:evidence :right :new-password :accepted :new-phc "a new hash" :request "r-4")))
+
+(defun model-with-taro ()
+  "MODEL-IN, and the account s-2, taro, without a password."
+  (model-run (model-in) (model-user "s-2" "taro")))
+
+(defun model-ends (state part)
+  "The identifier, the consumption and the revocation of each thing of PART of STATE."
+  (mapcar (lambda (thing)
+            (list (getf thing :id) (getf thing :consumed-at) (getf thing :revoked-at)))
+          (getf (projection state) part)))
+
+(define-test pst-01-issues-one-active-setup-token-and-pst-04-ends-the-others
+  (let* ((before (model-with-taro))
+         (step (apply #'model-step before (model-issue "p-1")))
+         (state (model-run before (model-issue "p-0" :subject "s-1") (model-issue "p-1")
+                           '(:advance-clock :by-ms 200) (model-issue "p-2"))))
+    (is equal '((:setup-token-issued :id "p-1" :subject "s-2" :generation "t2" :issued-at 1005
+                 :expires-at 1105)
+                ((:pst-01 :setup-token) (:aud-01 :event)))
+        (subseq step 0 2))
+    ;; "do not change the password, sessions, or API tokens"
+    (is equal (append (alexandria:remove-from-plist (projection before) :setup-tokens :events)
+                      (list :setup-tokens
+                            '((:id "p-1" :subject "s-2" :generation "t2" :issued-at 1005
+                               :expires-at 1105 :consumed-at nil :revoked-at nil))))
+        (append (alexandria:remove-from-plist (third step) :setup-tokens :events)
+                (list :setup-tokens (getf (third step) :setup-tokens))))
+    (is equal (model-event :setup-token-issued 1005 :subject "s-2" :resource "p-1" :actor "s-1"
+                                                    :request "r-3")
+        (alexandria:lastcar (getf (third step) :events)))
+    ;; the expired one too, and none of another account
+    (is equal '(("p-0" nil nil) ("p-1" nil 1205) ("p-2" nil nil)) (model-ends state :setup-tokens))
+    (is equal '((:pst-01 :setup-token) (:pst-04 :setup-token) (:aud-01 :event))
+        (second (apply #'model-step state (model-issue "p-3"))))))
+
+(define-test pst-01-asks-for-an-active-account
+  (let ((state (model-run (model-with-taro)
+                          '(:disable-subject :subject "s-2" :expected-revision 1))))
+    (apply #'model-refused state :account-state-conflict (model-issue "p-1"))
+    (apply #'model-refused state :account-not-found (model-issue "p-1" :subject "s-9"))))
+
+(define-test pst-02-with-pwd-01-gives-a-first-password
+  (let ((state (model-run (model-with-taro) (model-issue "p-1") '(:advance-clock :by-ms 99))))
+    (destructuring-bind (outcome effects (&key accounts setup-tokens sessions events
+                                           &allow-other-keys))
+        (apply #'model-step state (model-redeem "p-1"))
+      (is eq :redeemed outcome)
+      (is equal '((:pst-02 :setup-token) (:pwd-01 :password) (:aud-01 :event)) effects)
+      ;; the revision and the time of the account's change stay
+      (is equal (append (alexandria:remove-from-plist (second (model-accounts state)) :password)
+                        '(:password ("a new hash" 1)))
+          (second accounts))
+      (is equal '(1104 nil) (list (getf (first setup-tokens) :consumed-at)
+                                  (getf (first setup-tokens) :revoked-at)))
+      (is equal (model-sessions state) sessions)
+      ;; ADR 0012: no account acted
+      (is equal (model-event :password-changed 1104 :subject "s-2" :resource "p-1" :request "r-4")
+          (alexandria:lastcar events)))))
+
+(define-test pst-02-with-pwd-04-replaces-the-password-and-ends-the-sessions-only
+  (let* ((state (model-run (model-in) (model-token "a-1") (model-issue "p-1" :subject "s-1")))
+         (step (apply #'model-step state (model-redeem "p-1"))))
+    (is equal '((:pst-02 :setup-token) (:pwd-04 :password) (:ses-05 :session) (:aud-01 :event))
+        (second step))
+    (is equal '("a new hash" 2) (getf (first (getf (third step) :accounts)) :password))
+    (is equal '(1005) (mapcar (lambda (session) (getf session :revoked-at))
+                              (getf (third step) :sessions)))
+    ;; "API tokens remain unchanged"
+    (is equal (getf (projection state) :api-tokens) (getf (third step) :api-tokens))))
+
+(define-test pst-03-refuses-every-other-token-and-changes-nothing
+  (let ((state (model-run (model-with-taro) (model-issue "p-1") (model-issue "p-2"))))
+    (flet ((refused (state outcome &rest arguments)
+             (is equal (list outcome '((:pst-03)) (projection state))
+                 (apply #'model-step state (apply #'model-redeem arguments))
+                 "~S" arguments)))
+      (refused state :authentication-failed "p-9")
+      ;; replaced by a newer one
+      (refused state :authentication-failed "p-1")
+      (refused state :authentication-failed "p-2" :evidence :wrong-secret)
+      (refused state :authentication-failed "p-2" :evidence :unaccepted-key)
+      (refused state :password-policy-rejected "p-2" :new-password :blocked)
+      (refused state :password-policy-rejected "p-9" :new-password :blocked)
+      ;; at the expiry, and a second time
+      (refused (model-run state '(:advance-clock :by-ms 100)) :authentication-failed "p-2")
+      (refused (model-run state (model-redeem "p-2")) :authentication-failed "p-2")
+      (let ((disabled (model-run state '(:disable-subject :subject "s-2" :expected-revision 1))))
+        (refused disabled :authentication-failed "p-2")
+        ;; and KAC-06 brings none back
+        (refused (model-run disabled '(:enable-subject :subject "s-2" :expected-revision 2))
+                 :authentication-failed "p-2")))))
+
+;;; API tokens
+
+(defun model-token (token &rest options)
+  "The creation of TOKEN by MODEL-OWNER, with the permission admin and the maximum 2 unless OPTIONS say
+otherwise."
+  (append (list :create-token :token token)
+          (rest (apply #'model-owner :create-token options))
+          '(:permissions ("admin") :maximum 2)))
+
+(defun model-rotate-token (token new-token &rest options)
+  (list* :rotate-token :token token :new-token new-token
+         (rest (apply #'model-owner :rotate-token options))))
+
+(defun model-use (token &rest options)
+  (append (list :authenticate-token :token token) options '(:evidence :right)))
+
+(define-test tok-01-creates-a-token-of-the-owner
+  (let* ((before (model-in))
+         (view '(:id "a-1" :subject "s-1" :label "laptop" :permissions ("admin") :generation "t2"
+                 :issued-at 1005 :last-used-at nil :expires-at 1006 :revoked-at nil))
+         (step (apply #'model-step before
+                      ;; the grant is a set
+                      (model-token "a-1" :label "laptop" :expires-at 1006
+                                         :permissions '("admin" "admin")))))
+    (is equal (list (cons :token-created view) '((:tok-01 :api-token) (:aud-01 :event)))
+        (subseq step 0 2))
+    (is equal (list view) (getf (third step) :api-tokens))
+    (is equal (model-event :api-token-issued 1005 :subject "s-1" :resource "a-1" :actor "s-1"
+                                                  :request "r-2")
+        (alexandria:lastcar (getf (third step) :events)))
+    (is equal (model-accounts before) (getf (third step) :accounts))))
+
+(define-test tok-01-refuses-in-the-order-of-its-guards
+  (let* ((state (model-run (model-with-taro) (model-token "a-1") (model-token "a-2" :expires-at 1010)))
+         (demoted (model-run (model-in) '(:create-admin :subject "s-3" :login-name "ren" :phc "x")
+                             '(:replace-subject :subject "s-1" :expected-revision 1
+                               :changes (:permissions ())))))
+    (flet ((refused (state outcome &rest options)
+             (apply #'model-refused state outcome (apply #'model-token "a-3" options))))
+      ;; each has the later faults too
+      (refused state :authentication-failed :session "e-9" :permissions '("reader") :expires-at 1005)
+      (refused state :authentication-failed :subject "s-2" :permissions '("reader"))
+      (refused state :authentication-failed :idle-ms 0)
+      (refused state :permission-not-held :permissions '("reader") :expires-at 1005)
+      (refused demoted :permission-not-held)
+      (refused state :expiry-not-in-future :expires-at 1005)
+      (refused state :api-token-limit-reached)
+      (refused state :api-token-limit-reached :expires-at 1006))
+    ;; an expired and a revoked one do not count
+    (dolist (command '((:advance-clock :by-ms 5)
+                       (:revoke-token :token "a-1" :subject "s-1" :actor "s-1")))
+      (is eq :token-created
+          (first (first (apply #'model-step (model-run state command) (model-token "a-3"))))))))
+
+(define-test tok-02-gives-the-grant-that-the-account-still-holds
+  (let ((state (model-run (model-in) (model-token "a-1"))))
+    (is equal '((:token-authenticated :token "a-1" :subject "s-1" :permissions ("admin"))
+                ((:tok-02 :api-token)))
+        (subseq (apply #'model-step state (model-use "a-1")) 0 2))
+    (flet ((last-use (state) (getf (first (getf (projection state) :api-tokens)) :last-used-at)))
+      (let ((used (model-run state (model-use "a-1"))))
+        (is = 1005 (last-use used))
+        ;; as of a session: a write after more than a minute only
+        (dolist (case '((60000 1005 ((:tok-02))) (60001 61006 ((:tok-02 :api-token)))))
+          (destructuring-bind (by-ms last-used-at effects) case
+            (let ((later (model-run used (list :advance-clock :by-ms by-ms))))
+              (is equal effects (second (apply #'model-step later (model-use "a-1"))))
+              (is = last-used-at (last-use (model-run later (model-use "a-1")))))))))
+    ;; a permission gained later is not in the grant, and one that is lost gives nothing
+    (dolist (case '((("admin" "reader") ("admin")) (("reader") ())))
+      (destructuring-bind (membership effective) case
+        (is equal effective
+            (getf (rest (first (apply #'model-step
+                                      (model-run state '(:create-admin :subject "s-3" :phc "x"
+                                                         :login-name "ren")
+                                                 (list :replace-subject
+                                                       :subject "s-1" :expected-revision 1
+                                                       :changes (list :permissions membership)))
+                                      (model-use "a-1"))))
+                  :permissions))))))
+
+(define-test tok-06-refuses-and-writes-nothing
+  (let ((state (model-run (model-in) '(:create-admin :subject "s-3" :login-name "ren" :phc "x")
+                          (model-token "a-1" :expires-at 1105))))
+    (flet ((refused (state &rest arguments)
+             (is equal (list :authentication-failed '((:tok-06)) (projection state))
+                 (apply #'model-step state (apply #'model-use arguments))
+                 "~S" arguments)))
+      (refused state "a-9")
+      (refused state "a-1" :evidence :wrong-secret)
+      (refused state "a-1" :evidence :unaccepted-key)
+      ;; "an expired token is not revoked here"
+      (refused (model-run state '(:advance-clock :by-ms 100)) "a-1")
+      (is eq :token-authenticated
+          (first (first (apply #'model-step (model-run state '(:advance-clock :by-ms 99))
+                               (model-use "a-1")))))
+      (refused (model-run state '(:revoke-token :token "a-1" :subject "s-1" :actor "s-1")) "a-1")
+      (let ((disabled (model-run state '(:disable-subject :subject "s-1" :expected-revision 1))))
+        (refused disabled "a-1")
+        (refused (model-run disabled '(:enable-subject :subject "s-1" :expected-revision 2))
+                 "a-1")))))
+
+(define-test tok-03-replaces-the-token-and-carries-its-grant-over
+  (let* ((state (model-run (model-in) '(:create-admin :subject "s-3" :login-name "ren" :phc "x")
+                           (model-token "a-1" :label "laptop" :expires-at 1105)
+                           (model-token "a-2") (model-use "a-1")
+                           ;; the account holds the grant no longer, and has its two tokens
+                           '(:replace-subject :subject "s-1" :expected-revision 1
+                             :changes (:permissions ()))
+                           '(:advance-clock :by-ms 5)))
+         (view '(:id "a-3" :subject "s-1" :label "laptop" :permissions ("admin") :generation "t2"
+                 :issued-at 1010 :last-used-at nil :expires-at 1105 :revoked-at nil))
+         (step (apply #'model-step state (model-rotate-token "a-1" "a-3"))))
+    (is equal (list (cons :token-rotated view) '((:tok-03 :api-token) (:aud-01 :event)))
+        (subseq step 0 2))
+    (is equal '(("a-1" 1010) ("a-2" nil) ("a-3" nil))
+        (mapcar (lambda (token) (list (getf token :id) (getf token :revoked-at)))
+                (getf (third step) :api-tokens)))
+    (is equal view (third (getf (third step) :api-tokens)))
+    ;; the event names the new one
+    (is equal (model-event :api-token-rotated 1010 :subject "s-1" :resource "a-3" :actor "s-1"
+                                                   :request "r-2")
+        (alexandria:lastcar (getf (third step) :events)))
+    (flet ((refused (state outcome token &rest options)
+             (apply #'model-refused state outcome
+                    (apply #'model-rotate-token token "a-4" options))))
+      (refused state :authentication-failed "a-1" :session "e-9")
+      (refused state :not-found "a-9")
+      (refused (model-run state (model-sign-in "ren" "e-3")) :not-found "a-1"
+               :subject "s-3" :session "e-3")
+      (refused (model-run state '(:advance-clock :by-ms 95)) :token-not-effective "a-1")
+      (refused (model-run state (model-rotate-token "a-1" "a-3")) :token-not-effective "a-1"))))
+
+(define-test tok-04-revokes-one-token-once
+  (let* ((state (model-run (model-with-taro) (model-token "a-1") (model-token "a-2" :expires-at 1105)))
+         (revoke '(:revoke-token :token "a-1" :subject "s-1" :actor "s-3" :request "r-5"))
+         (revoked (model-run state revoke)))
+    (is equal '(:revoked ((:tok-04 :api-token) (:aud-01 :event)))
+        (subseq (apply #'model-step state revoke) 0 2))
+    (is equal '(("a-1" nil 1005) ("a-2" nil nil)) (model-ends revoked :api-tokens))
+    (is equal (model-event :api-token-revoked 1005 :subject "s-1" :resource "a-1" :actor "s-3"
+                                                   :request "r-5")
+        (alexandria:lastcar (model-events revoked)))
+    (apply #'model-refused (model-run revoked '(:advance-clock :by-ms 1)) :unchanged revoke)
+    (model-refused (model-run state '(:advance-clock :by-ms 100)) :unchanged
+                   :revoke-token :token "a-2" :subject "s-1" :actor "s-1")
+    (model-refused state :not-found :revoke-token :token "a-1" :subject "s-2" :actor "s-1")
+    (model-refused state :not-found :revoke-token :token "a-9" :subject "s-1" :actor "s-1")))
+
+(define-test kac-05-revokes-the-tokens-of-the-account-only
+  (let* ((state (model-run (model-in) '(:create-admin :subject "s-3" :login-name "ren" :phc "x")
+                           (model-token "a-1") (model-issue "p-1" :subject "s-1")
+                           (model-issue "p-3" :subject "s-3")
+                           '(:advance-clock :by-ms 200)))
+         (disable '(:disable-subject :subject "s-1" :expected-revision 1))
+         (disabled (model-run state disable)))
+    (is equal '(:disabled ((:kac-05 :account) (:ses-05 :session) (:tok-05 :api-token)
+                           (:pst-04 :setup-token) (:aud-01 :event)))
+        (subseq (apply #'model-step state disable) 0 2))
+    (is equal '(("a-1" nil 1205)) (model-ends disabled :api-tokens))
+    ;; the expired one too
+    (is equal '(("p-1" nil 1205) ("p-3" nil nil)) (model-ends disabled :setup-tokens))))
+
+;;; Idempotency keys (ADR 0003)
+
+(define-test a-keyed-success-is-stored-and-its-repetition-answers-for-it
+  (let* ((state (model-with-taro))
+         (key '(:key "k-1"))
+         (token (append (model-token "a-1") key))
+         (issue (append (model-issue "p-1") key))
+         (user (append (model-user "s-4" "ren") key '(:actor "s-1")))
+         (after (model-run state token issue user)))
+    (is equal '((:tok-01 :api-token) (:aud-01 :event) (:adr-0003 :record))
+        (second (apply #'model-step state token)))
+    ;; the three share the key, and are three operations
+    (is equal '((:caller "s-1" :operation :create-token :target nil :key "k-1" :stored-at 1005
+                 :about nil)
+                (:caller "s-1" :operation :issue-setup-token :target "s-2" :key "k-1"
+                 :stored-at 1005 :about nil)
+                (:caller "s-1" :operation :provision-subject :target nil :key "k-1"
+                 :stored-at 1005 :about "s-4"))
+        (getf (projection after) :records))
+    (flet ((repeated (outcome effects state command)
+             (is equal (list outcome effects (projection state))
+                 (apply #'model-step state command))))
+      ;; TOK-08 and PST-06: safe metadata; the created identifier of the second is used by nobody
+      (repeated '(:credential-secret-not-replayable "a-1") '((:tok-08)) after
+                (append (model-token "a-7") key))
+      (repeated '(:credential-secret-not-replayable "p-1") '((:pst-06)) after
+                (append (model-issue "p-7") key))
+      (repeated '(:replayed "s-4") '((:adr-0003)) after
+                (append (model-user "s-7" "ren") key '(:actor "s-1")))
+      (repeated :idempotency-key-reused '() after
+                (append (model-token "a-7" :label "other") key))
+      ;; the last millisecond of the window
+      (repeated '(:credential-secret-not-replayable "a-1") '((:tok-08))
+                (model-run after '(:advance-clock :by-ms 86399999))
+                (append (model-token "a-7") key)))
+    ;; and the first after it: a new request, whose record takes the place of the old one
+    (is equal '((:setup-token-issued "p-7") 3)
+        (destructuring-bind (outcome effects projection)
+            (apply #'model-step (model-run after '(:advance-clock :by-ms 86400000))
+                   (append (model-issue "p-7") key))
+          (declare (ignore effects))
+          (list (list (first outcome) (getf (rest outcome) :id))
+                (length (getf projection :records)))))))
+
+(define-test a-keyed-refusal-stores-nothing
+  (let ((state (model-with-taro)))
+    (dolist (command (list (append (model-token "a-1" :session "e-9") '(:key "k-1"))
+                           (append (model-issue "p-1" :subject "s-9") '(:key "k-1"))
+                           (append (model-user "s-4" "taro") '(:key "k-1" :actor "s-1"))
+                           (append (model-rotate-token "a-9" "a-1") '(:key "k-1"))))
+      (is eq state (run-command state command)))))
 
 (define-test no-active-administrator-is-a-condition-of-a-database-with-accounts
   (false (no-active-admin? (initial-state 0)))
