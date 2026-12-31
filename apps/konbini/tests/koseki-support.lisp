@@ -85,20 +85,42 @@ go before the defaults."
                  (cdr (assoc (konbini.lib.config:secret-reference-payload reference)
                              *ks-secrets* :test #'string=))))))
 
+(defvar *ks-maintenance?* nil
+  "True around a call of KS-CALL-WITH-APPLICATION whose maintenance is to remove and revoke rows.")
+
+(defun ks-call-without-maintenance (function)
+  "Call FUNCTION while no batch of a maintenance worker changes anything, unless *KS-MAINTENANCE?*. The
+first run comes at the start, beside the first requests, and many tests have rows of long ago. A batch
+that a test asks for on its own thread is done."
+  (if *ks-maintenance?*
+      (funcall function)
+      (progn
+        (sb-int:encapsulate
+         'konbini.service.koseki:run-maintenance-batch! 'ks-idle
+         (lambda (next &rest arguments)
+           (if (search "maintenance" (sb-thread:thread-name sb-thread:*current-thread*))
+               0
+               (apply next arguments))))
+        (unwind-protect (funcall function)
+          (sb-int:unencapsulate 'konbini.service.koseki:run-maintenance-batch! 'ks-idle)))))
+
 (defun ks-call-with-application (function &optional pairs authenticator)
   "Call FUNCTION with a started application of KS-PROFILE on a real listener, its port, the reader
 of its events and the path of Koseki's migrated database. The start makes one real hash.
-AUTHENTICATOR takes the place of Koseki's own: ST-AUTHENTICATE, whose tokens need no row.
+AUTHENTICATOR takes the place of Koseki's own: ST-AUTHENTICATE, whose tokens need no row. The
+maintenance changes nothing unless *KS-MAINTENANCE?*.
 One call at a time: they have one directory in turn."
   (call-with-spine-directory
    (lambda (directory)
      (let ((path (ctf-migrate! directory "koseki" (konbini.service.koseki:koseki-registry))))
        (multiple-value-bind (on-event events) (bz-events-recorder)
-         (ct-call-with-served-application
-          (ks-profile)
-          (lambda (port) (ks-configuration directory port pairs))
-          (lambda (application port) (funcall function application port events path))
-          :on-event on-event :authenticator authenticator))))
+         (ks-call-without-maintenance
+          (lambda ()
+            (ct-call-with-served-application
+             (ks-profile)
+             (lambda (port) (ks-configuration directory port pairs))
+             (lambda (application port) (funcall function application port events path))
+             :on-event on-event :authenticator authenticator))))))
    *ks-directory-name*))
 
 (defun ks-run (directory &rest arguments)

@@ -44,7 +44,7 @@
 
 (define-test no-operation-writes-an-audit-event-or-reads-one-alone
   ;; ADR 0014 AC 53, "No API operation edits or deletes an audit event".
-  ;; THE DEFECT TO PLANT: DELETE /audit-events in the manifest
+  ;; WATCHED: DELETE /audit-events in the manifest
   (is equal '((:get "/audit-events" (:permission :admin)))
       (alexandria:mappend
        (lambda (manifest)

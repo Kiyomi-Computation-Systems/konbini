@@ -558,6 +558,13 @@ send 403 POST /api/v1/archives/items '{"title":"no-origin"}' "$cookie" "$csrf"
 send 403 POST /api/v1/archives/items '{"title":"evil"}' "$cookie" "$csrf" \
   "Origin: https://evil.example"
 send 201 POST /api/v1/archives/items '{"title":"by-bearer"}' "$bearer"
+# a session of an account that is no administrator: ada, whose membership goes while the server runs.
+# A second account would need a password hash and a sign-in
+ask 200 GET /api/v1/admin/accounts/subjects "$cookie"
+leave_log "$koseki" "DELETE FROM account_permissions"
+ask 403 GET /api/v1/admin/accounts/subjects "$cookie"
+ask 403 GET /api/v1/admin/archives/item-count "$cookie"
+ask 200 GET /api/v1/accounts/me "$cookie"
 stop a
 check "authentication: exit 0" [ "$status" = 0 ]
 check "authentication: only events" only_json "$dir/a.out"

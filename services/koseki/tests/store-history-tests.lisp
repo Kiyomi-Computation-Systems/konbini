@@ -533,7 +533,8 @@ or one with its identifier and another secret."
                             :generation (setup-token-generation issued)
                             :issued-at (setup-token-issued-at issued)
                             :expires-at (setup-token-expires-at issued))
-                      (not-replayable-response (setup-token-metadata issued))))))))))
+                      (not-replayable-response (setup-token-metadata issued))
+                      (setup-token-subject issued)))))))))
 
 (defun store-history-redeem! (driver credential password request)
   "Redeem CREDENTIAL for the text PASSWORD, from a client address that had no attempt before."

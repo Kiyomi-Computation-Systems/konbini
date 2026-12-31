@@ -6,7 +6,8 @@
 
 (define-test the-audit-events-are-for-an-administrator-alone
   ;; ADR 0014, "Audit access and retention". A plain account is refused for its own events too.
-  ;; THE DEFECT TO PLANT: the policy (:authentication)
+  ;; WATCHED: the policy (:authentication), which the route table refuses
+  ;; at the start, with that rule taken away too
   (ksu-call
    (lambda (application port path admin)
      (let ((plain (ks-add-api-token! application path :subject +ksi-ren+)))
@@ -68,7 +69,7 @@ or, of a refusal, the list of the status and the code."
 
 (define-test an-api-token-reads-the-audit-events-when-its-grant-and-its-owner-have-admin
   ;; ADR 0014's table: the operation asks for no session. With Koseki's own authenticator.
-  ;; THE DEFECT TO PLANT: :PRINCIPAL :SESSION in the manifest
+  ;; WATCHED: :PRINCIPAL :SESSION in the manifest and in the document
   (ksu-call
    (lambda (application port path admin)
      (declare (ignore admin))
@@ -81,7 +82,8 @@ or, of a refusal, the list of the status and the code."
        (is eql 403 (status :id (kse-number 3) :subject +ksi-ren+ :permissions '("admin")))))))
 
 (define-test an-event-is-answered-as-it-was-stored-and-reading-leaves-none
-  ;; the plan's question 1, answer A. THE DEFECT TO PLANT: the time of the request shown
+  ;; the plan's question 1, answer A. WATCHED: the time of the request shown;
+  ;; an event left by the reading
   (kse-call
    (lambda (port path events admin)
      (declare (ignore events))
@@ -237,7 +239,7 @@ or, of a refusal, the list of the status and the code."
 
 (define-test no-name-and-no-secret-is-in-the-audit-events-or-in-the-event-of-a-run
   ;; AUD-01, "An event never holds a login name"; ADR 0014 AC 56. Real events: a sign-in, a changed
-  ;; account and a setup token. THE DEFECT TO PLANT: the login name in the body
+  ;; account and a setup token. WATCHED: the login name in the body
   (ksi-call
    (lambda (application port events path hasher)
      (declare (ignore application))
@@ -279,7 +281,7 @@ or, of a refusal, the list of the status and the code."
 
 (define-test every-documented-answer-of-the-audit-events-is-given-and-no-other
   ;; ADR 0008, "coverage gate": 10 pairs of a status and a media type.
-  ;; THE DEFECT TO PLANT: a status left out here
+  ;; WATCHED: a status left out here
   (let ((recorder nil)
         (token (kse-request-of :get))
         (pointers '("/paths/~1api~1v1~1admin~1accounts~1audit-events/get")))

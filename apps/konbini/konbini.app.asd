@@ -87,8 +87,6 @@ stand until Phases 4 to 6, so it is not released."
                "konbini.lib.openapi/source" "konbini.lib.random"
                "konbini.lib.test-support" "konbini.lib.uuidv7"
                "konbini.service.koseki" "konbini.service.koseki/http" "parachute"
-               ;; until every test that names it has moved to Koseki (WP27)
-               "konbini.service.fake-koseki" "konbini.service.fake-koseki/http"
                (:require "sb-bsd-sockets"))
   :pathname "tests/"
   :serial t

@@ -44,11 +44,12 @@
 (defun call-with-authentication (function &key slice)
   "Call FUNCTION with a started service, a connection to its database, which holds one account with
 the permission admin and one session of it, that session's credential, the recorder of the service's
-log and the path. SLICE is given to SLICE-FOR."
+log, empty after the start, and the path. SLICE is given to SLICE-FOR."
   (with-database (path)
     (let ((recorder (make-log-recorder)))
       (with-started-service (service ledger (service-of (apply #'slice-for path slice)
                                                         :log-event (recorder-function recorder)))
+        (setf (log-recorder-events recorder) '())
         (with-connection (connection path)
           (let ((credential (store-credential)))
             (store-account! connection :permissions '("admin"))

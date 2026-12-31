@@ -831,7 +831,7 @@ otherwise."
     (is equal '((:caller "s-1" :operation :create-token :target nil :key "k-1" :stored-at 1005
                  :about nil)
                 (:caller "s-1" :operation :issue-setup-token :target "s-2" :key "k-1"
-                 :stored-at 1005 :about nil)
+                 :stored-at 1005 :about "s-2")
                 (:caller "s-1" :operation :provision-subject :target nil :key "k-1"
                  :stored-at 1005 :about "s-4"))
         (getf (projection after) :records))

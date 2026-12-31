@@ -20,7 +20,7 @@
 
 (define-test nothing-runs-before-the-gate-opens-and-one-run-does-after
   ;; ADR 0014 AC 54, "once when Koseki starts"; the gate is the application's.
-  ;; THE DEFECT TO PLANT: the gate read once
+  ;; WATCHED: the gate read once
   (with-database (path)
     (let* ((recorder (make-log-recorder))
            (open? nil)
@@ -44,8 +44,8 @@
       (is = 1 (worker-completions recorder)))))
 
 (define-test a-stopped-service-has-no-worker-left-and-its-connection-is-closed
-  ;; ADR 0007, SVC-09 and SVC-16. THE DEFECT TO PLANT: one uncut wait, with a wait that the test
-  ;; controls and not one measured by time
+  ;; ADR 0007, SVC-09 and SVC-16. WATCHED: the connection not closed. That a wait is
+  ;; cut is for A-DRAIN-IN-A-WAIT-IS-SEEN-AT-THE-NEXT-SLICE, whose waits are its own
   (with-database (path)
     ;; the first lock of the path stays open
     (with-started-service (service ledger path))
@@ -101,10 +101,13 @@ milliseconds, the latest first, and its HEARTBEATS and FAILURES so far."
   (unwind-protect (funcall function)
     (sb-int:unencapsulate name type)))
 
-(defun worker-call-with-world (function &key (open? t) (on-nap (constantly nil)) before slice)
+(defun worker-call-with-world (function &key (open? t) (on-nap (constantly nil)) before slice
+                                      (supervised? t))
   "Call FUNCTION with the WORKER-WORLD of a started service. BEFORE is called with a connection to
 the new database first, and ON-NAP with the world in the place of every sleep of the worker, which
-then lasts a millisecond."
+then lasts a millisecond. A test that lets hours pass at once gives NIL for SUPERVISED?: the
+supervisor reads the same clock, and would find a worker without a heartbeat for hours, unless the
+worker came first."
   (with-database (path)
     (with-connection (connection path)
       (when before (funcall before connection))
@@ -133,8 +136,13 @@ then lasts a millisecond."
               (incf (worker-world-heartbeats world))
               (funcall next context))
             (lambda ()
-              (with-started-service (service ledger (worker-world-service world))
-                (funcall function world))))))))))
+              (worker-call-encapsulated
+               'konbini.lib.lifecycle:supervisor-tick! 'worker-tick
+               (lambda (next supervisor)
+                 (when supervised? (funcall next supervisor)))
+               (lambda ()
+                 (with-started-service (service ledger (worker-world-service world))
+                   (funcall function world))))))))))))
 
 (defun worker-runs (world) (worker-completions (worker-world-recorder world)))
 
@@ -188,8 +196,10 @@ then lasts a millisecond."
           (is = 2 (worker-runs world))
           (setf (worker-world-now world) (* 6 hour))
           (worker-await-runs! world 3)
-          (is = 0 (worker-world-failures world)))
+          (worker-await-looks! world)
+          (is = 3 (worker-runs world)))
         :open? nil
+        :supervised? nil
         :slice '(:settings (("maintenance.interval-hours" . 3))))))))
 
 (define-test the-worker-sleeps-in-slices-and-looks-every-30-seconds
@@ -216,7 +226,7 @@ then lasts a millisecond."
       (worker-call-with-world
        (lambda (world)
          (await! "the drain" (lambda () drained-at))
-         (stop-service! (worker-world-service world) (open-context))
+         (stop-in-time! (worker-world-service world))
          (is = drained-at (length (worker-world-naps world)))
          (is = (if open? 1 0) (worker-runs world)))
        :open? open?
@@ -227,7 +237,7 @@ then lasts a millisecond."
 
 (define-test a-backlog-goes-in-short-transactions-with-the-lock-free-between-them
   ;; the state model, "It never holds the write lock across batches"; the owner's answer 20A.
-  ;; THE DEFECT TO PLANT: one transaction for a run; no heartbeat after a batch
+  ;; WATCHED: one transaction for a run; no progress after a batch
   (let ((batches '())
         (written 0))
     (worker-call-encapsulated
@@ -269,7 +279,8 @@ then lasts a millisecond."
                   (maintenance-event! connection 1 +store-now+)))))))
 
 (define-test each-count-of-a-run-is-under-its-own-name-and-no-event-is-appended
-  ;; THE DEFECT TO PLANT: two fields exchanged; the settings of the service not taken
+  ;; WATCHED: the retention, or the lifetimes, of the service not taken; an event appended. Two fields
+  ;; exchanged are for THE-COUNT-OF-EACH-STEP-IS-IN-THE-FIELD-THAT-SAYS-WHAT-IT-DID
   (worker-call-with-world
    (lambda (world)
      (worker-await-runs! world 1)
@@ -290,6 +301,7 @@ then lasts a millisecond."
        (worker-await-runs! world 2)
        (is equal '(0) (remove-duplicates (mapcar #'cdr (worker-counts world))))
        (is equalp contents (file-contents (worker-world-path world)))))
+   :supervised? nil
    ;; those of MAINTENANCE-WORLD!
    :slice (list :settings (list (cons "audit.retention-days" 30)
                                 (cons "session.absolute-ttl-seconds"
@@ -337,7 +349,7 @@ then lasts a millisecond."
 ;; of a mutant that lived: the gate asked only before each batch
 (define-test a-run-that-waited-for-the-gate-begins-when-it-opens
   ;; the gate is asked before a run, whose time is then that of its first batch and not of the wait.
-  ;; THE DEFECT TO PLANT: the gate not asked before a run
+  ;; WATCHED: the gate not asked before a run
   (with-database (path)
     (let ((times '())
           (now +store-now+)
@@ -368,47 +380,48 @@ then lasts a millisecond."
 
 (define-test a-gate-that-closes-in-a-run-pauses-it-and-a-drain-ends-it
   ;; ADR 0014, "When the application starts to drain it starts no further batch". The gate closes in
-  ;; the first batch. THE DEFECT TO PLANT: the gate asked once for a run; the cancellation not asked
-  ;; between two batches; the run begun again from its first step
-  (dolist (then '(:open :drain))
-    (let ((batches 0)
-          (the-world nil))
-      (worker-call-encapsulated
-       'run-maintenance-batch! 'worker-closing
-       (lambda (next &rest arguments)
-         (when (= 1 (incf batches))
-           (setf (worker-world-open? the-world) nil))
-         (apply next arguments))
-       (lambda ()
-         (worker-call-with-world
-          (lambda (world)
-            (setf the-world world
-                  (worker-world-open? world) t)
-            (await! "the first batch" (lambda () (plusp batches)))
-            (worker-await-looks! world)
-            (is = 1 batches)
-            (is = 101 (worker-events-left world))
-            (ecase then
-              (:open
-               (setf (worker-world-open? world) t)
-               (worker-await-runs! world 1)
-               (is = 8 batches)
-               (is = 0 (worker-events-left world))
-               (is = 601 (cdr (assoc "audit_events_removed" (worker-counts world)
-                                     :test #'string=))))
-              (:drain
-               (drain-service! (worker-world-service world))
-               (stop-service! (worker-world-service world) (open-context))
-               (is = 1 batches)
-               (is = 0 (worker-runs world))
-               (is = 0 (worker-world-failures world)))))
-          :open? nil
-          :before (lambda (connection) (worker-add-events! connection 601))))))))
+  ;; the first batch, or in the fourth, which is of the third step. WATCHED: the gate asked once for a
+  ;; run; the cancellation not asked between two batches; the run begun again from its first step
+  (dolist (row '((:open 1 101) (:open 4 0) (:drain 1 101)))
+    (destructuring-bind (then closing left) row
+      (let ((batches 0)
+            (the-world nil))
+        (worker-call-encapsulated
+         'run-maintenance-batch! 'worker-closing
+         (lambda (next &rest arguments)
+           (when (= closing (incf batches))
+             (setf (worker-world-open? the-world) nil))
+           (apply next arguments))
+         (lambda ()
+           (worker-call-with-world
+            (lambda (world)
+              (setf the-world world
+                    (worker-world-open? world) t)
+              (await! "the batch" (lambda () (<= closing batches)))
+              (worker-await-looks! world)
+              (is = closing batches)
+              (is = left (worker-events-left world))
+              (ecase then
+                (:open
+                 (setf (worker-world-open? world) t)
+                 (worker-await-runs! world 1)
+                 (is = 8 batches)
+                 (is = 0 (worker-events-left world))
+                 (is = 601 (cdr (assoc "audit_events_removed" (worker-counts world)
+                                       :test #'string=))))
+                (:drain
+                 (drain-service! (worker-world-service world))
+                 (stop-in-time! (worker-world-service world))
+                 (is = 1 batches)
+                 (is = 0 (worker-runs world))
+                 (is = 0 (worker-world-failures world)))))
+            :open? nil
+            :before (lambda (connection) (worker-add-events! connection 601)))))))))
 
 (define-test a-drain-inside-a-batch-lets-it-commit-and-starts-no-other
   ;; the state model, "it starts no further batch. Drain does not wait for the batch in progress".
   ;; The gate stays open: the cancellation alone ends the run.
-  ;; THE DEFECT TO PLANT: the cancellation asked only between two runs
+  ;; WATCHED: the cancellation asked only between two runs
   (let ((batches 0)
         (the-world nil))
     (worker-call-encapsulated
@@ -423,7 +436,7 @@ then lasts a millisecond."
           (setf the-world world
                 (worker-world-open? world) t)
           (await! "a batch" (lambda () (plusp batches)))
-          (stop-service! (worker-world-service world) (open-context))
+          (stop-in-time! (worker-world-service world))
           (is = 1 batches)
           (is = 101 (worker-events-left world))
           (is = 0 (worker-runs world)))
@@ -553,3 +566,112 @@ then lasts a millisecond."
           (is = 1 (length connections))
           (false (eq (first connections) (worker-world-connection world))))
         :open? nil)))))
+
+;;; Beside requests
+
+(defparameter *worker-artifacts*
+  ;; the name; its identifier's hundreds; what is left of its life, in milliseconds, or :REVOKED for one
+  ;; that was revoked longer ago than the retention; what a request is told; its row after the run
+  '((:last-moment 100 1 :pass :good)
+    (:expired 200 0 :refuse :revoked)
+    (:long-revoked 300 :revoked :refuse :gone))
+  "The three sessions, and the three API tokens, of a round of the test below.")
+
+(defun worker-add-artifacts! (connection round)
+  "A session and an API token for each of *WORKER-ARTIFACTS*, in the ROUND of the test below. Both are
+due for a new time of use, so a request that passes writes too."
+  (let ((keys (store-keys))
+        (revoked-at (- +store-now+ (* 31 +maintenance-day-ms+))))
+    (dolist (artifact *worker-artifacts*)
+      (destructuring-bind (name hundreds left &rest expected) artifact
+        (declare (ignore name expected))
+        (flet ((id (kind) (invariant-uuid (+ kind hundreds round))))
+          (apply #'store-session! connection keys (store-credential (id 1000))
+                 (if (eq :revoked left)
+                     (list :issued-at (- revoked-at 5) :revoked-at revoked-at)
+                     (list :issued-at (- (+ +store-now+ left) +sessions-absolute-ms+)
+                           :last-used-at (- +store-now+ 70000))))
+          (apply #'store-api-token! connection keys
+                 (store-token-credential :api-token (id 2000))
+                 :issued-at 1 :last-used-at 2
+                 (if (eq :revoked left)
+                     (list :revoked-at revoked-at)
+                     (list :expires-at (+ +store-now+ left)))))))))
+
+(defun worker-request (path kind id)
+  "What a request with the credential ID of KIND, :SESSION or :API-TOKEN, is told, on a connection of its
+own."
+  (with-connection (connection path)
+    (values
+     (ecase kind
+       (:session (authenticate-session! connection (store-credential id)
+                                        :keys (store-keys) :now +store-now+
+                                        :absolute-ms +sessions-absolute-ms+
+                                        :idle-ms +sessions-idle-ms+ :csrf-passes? t))
+       (:api-token (authenticate-api-token! connection (store-token-credential :api-token id)
+                                            :keys (store-keys) :now +store-now+))))))
+
+(defun worker-row (connection kind id)
+  "What the row of the credential ID of KIND is: :GOOD, :REVOKED or :GONE."
+  (let ((row (first (query-rows connection
+                                (format nil "SELECT revoked_at_ms FROM ~A WHERE id = ?"
+                                        (ecase kind (:session "sessions") (:api-token "api_tokens")))
+                                id))))
+    (cond ((null row) :gone)
+          ((first row) :revoked)
+          (t :good))))
+
+(define-test a-run-beside-requests-ends-what-has-expired-and-refuses-nobody-else
+  ;; ADR 0014 AC 54; the state model, "makes no credential effective". A run and six requests are let
+  ;; go together, five times: a session and an API token in the last millisecond of their life, at its
+  ;; end, and revoked longer ago than the retention. What each request is told and what each row is
+  ;; afterwards are the same in every order of the seven, so nothing here is a matter of time.
+  ;; WATCHED: a session, or a token, ended a millisecond too soon; a session removed that is not
+  ;; revoked; a session that passes at its end
+  (worker-call-with-world
+   (lambda (world)
+     (worker-await-runs! world 1)
+     (dotimes (round 5)
+       (worker-add-artifacts! (worker-world-connection world) round)
+       (let* ((ready (sb-thread:make-semaphore))
+              (go-on (sb-thread:make-semaphore))
+              (cases (alexandria:mappend
+                      (lambda (artifact)
+                        (destructuring-bind (name hundreds left told row) artifact
+                          (declare (ignore left))
+                          (list (list name :session (invariant-uuid (+ 1000 hundreds round))
+                                      told row)
+                                (list name :api-token (invariant-uuid (+ 2000 hundreds round))
+                                      told row))))
+                      *worker-artifacts*))
+              (threads (mapcar (lambda (case)
+                                 (destructuring-bind (name kind id told row) case
+                                   (declare (ignore name told row))
+                                   (sb-thread:make-thread
+                                    (lambda ()
+                                      (sb-thread:signal-semaphore ready)
+                                      (sb-thread:wait-on-semaphore go-on)
+                                      (worker-request (worker-world-path world) kind id)))))
+                               cases)))
+         (sb-thread:wait-on-semaphore ready :n (length threads))
+         ;; the next run is due with this, and the requests go
+         (incf (worker-world-now world) 86400000)
+         (sb-thread:signal-semaphore go-on (length threads))
+         (let ((told (mapcar #'sb-thread:join-thread threads)))
+           (worker-await-runs! world (+ 2 round))
+           (is equal (mapcar #'fourth cases) told)
+           (is equal (mapcar #'fifth cases)
+               (mapcar (lambda (case)
+                         (worker-row (worker-world-connection world) (second case) (third case)))
+                       cases))
+           ;; and after the run a request is told the same
+           (is equal told
+               (mapcar (lambda (case)
+                         (worker-request (worker-world-path world) (second case) (third case)))
+                       cases))))))
+   :supervised? nil
+   :slice (list :settings (list (cons "audit.retention-days" 30)
+                                (cons "session.absolute-ttl-seconds"
+                                      (floor +sessions-absolute-ms+ 1000))
+                                (cons "session.idle-ttl-seconds" (floor +sessions-idle-ms+ 1000))))
+   :before #'store-account!))

@@ -26,7 +26,7 @@
           (apply #'list-audit-events connection (append arguments (list :limit 100)))))
 
 (define-test an-event-is-read-whole-and-what-it-lacks-is-nil
-  ;; THE DEFECT TO PLANT: two columns exchanged
+  ;; WATCHED: two columns exchanged
   (with-database (path)
     (with-connection (connection path)
       (is equal '() (list-audit-events connection :limit 1))

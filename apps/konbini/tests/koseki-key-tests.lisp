@@ -9,6 +9,10 @@
   "BODY while the references of the configuration resolve to SECRETS, (NAME . TEXT) forms, too."
   `(let ((*ks-secrets* (append (list ,@secrets) *ks-secrets*))) ,@body))
 
+(defun ksk-call-with-directory (function)
+  "CALL-WITH-SPINE-DIRECTORY with the one name that the tests of Koseki have in turn."
+  (call-with-spine-directory function *ks-directory-name*))
+
 (defun ksk-start (directory &optional pairs)
   "Start an application of KS-PROFILE on Koseki's migrated database in DIRECTORY, with PAIRS of the
 configuration, and stop it. Four values: the state after the start, what it reported as its failures,
@@ -32,7 +36,7 @@ whether its port was still free, and its events about the verifier keys, (LEVEL 
   ;; KEY-04, premature. A setup token of the generation t9 depends on a key that the configuration
   ;; does not have. ADR 0012 AC 51: "without binding the listener or disclosing a secret reference".
   ;; WATCHED: the check moved to START-SERVICE!, which reports start_failed
-  (call-with-spine-directory
+  (ksk-call-with-directory
    (lambda (directory)
      (let ((path (ksk-migrate! directory))
            (now (* 1000 (- (get-universal-time) 2208988800))))
@@ -59,7 +63,7 @@ whether its port was still free, and its events about the verifier keys, (LEVEL 
 (define-test a-start-with-keys-that-do-not-go-together-names-the-configuration-keys
   ;; ADR 0004. The final report says preflight_failed alone, so the event is all that an operator has.
   ;; WATCHED: the event left out
-  (call-with-spine-directory
+  (ksk-call-with-directory
    (lambda (directory)
      (ksk-migrate! directory)
      (with-ksk-secrets ((cons "KS_COPY" (make-string 64 :initial-element #\a)))
@@ -103,7 +107,7 @@ database at PATH, and return the headers of a request that presents it."
   ;; which is now the previous generation.
   ;; WATCHED: the previous generation not accepted
   (kc-without-hashing
-    (call-with-spine-directory
+    (ksk-call-with-directory
      (lambda (directory)
        (let* ((path (ksk-migrate! directory))
               (headers (ksk-add-old-token! path)))
@@ -127,6 +131,37 @@ database at PATH, and return the headers of a request that presents it."
            (is equal '(401 ((:warn "verifier_key_replaced" "service" "koseki" "purpose" "token"
                              "generation" "t0")))
                (answer #\d))))))))
+
+;; API tokens may have no expiry, so waiting does not help the operator: the way out is this one
+(define-test a-key-that-a-token-without-an-expiry-needs-is-let-go-once-the-token-is-revoked
+  ;; KEY-04. An administrator revokes the token while the key is configured once more. WATCHED: a
+  ;; token without an expiry not counted; a revoked one still counted
+  (kc-without-hashing
+    (ksk-call-with-directory
+     (lambda (directory)
+       (let ((path (ksk-migrate! directory)))
+         (ksk-add-old-token! path)
+         (is equal '(:stopped (("koseki" . "preflight_failed")) t
+                     ((:error "verifier_generation_in_use" "service" "koseki" "purpose" "token"
+                       "generation" "t0" "sessions" 0 "api_tokens" 1 "setup_tokens" 0
+                       "keys" "koseki.token-verifier-key-label,koseki.token-verifier-previous-key-ref,koseki.token-verifier-previous-key-label")))
+             (multiple-value-list (ksk-start directory)))
+         (with-ksk-secrets ((cons "KS_OLD_KEY" (make-string 64 :initial-element #\c)))
+           (ct-call-with-served-application
+            (ks-profile)
+            (lambda (port)
+              (ks-configuration directory port
+                                '(("koseki.token-verifier-previous-key-ref" . "env:KS_OLD_KEY")
+                                  ("koseki.token-verifier-previous-key-label" . "t0"))))
+            (lambda (application port)
+              (declare (ignore application))
+              (is eql 204 (ks-request port :delete
+                                      (format nil "~A/api-tokens/~A" (ksa-subject +ks-subject+)
+                                              +ks-session+)
+                                      :headers (ks-token-headers +ksi-ren+ :admin? t))))))
+         (multiple-value-bind (state failures) (ksk-start directory)
+           (is eq :running state)
+           (is equal '() failures)))))))
 
 ;;; audit
 
@@ -162,7 +197,7 @@ database at PATH, and return the headers of a request that presents it."
 
 (define-test audit-ends-with-0-without-a-violation-and-with-1-with-one
   ;; the plan's question 2, answer A. WATCHED: the summary logged before the checks
-  (call-with-spine-directory
+  (ksk-call-with-directory
    (lambda (directory)
      (let ((path (ksk-migrate! directory)))
        (flet ((audit ()
@@ -183,7 +218,7 @@ database at PATH, and return the headers of a request that presents it."
 
 (define-test audit-of-a-database-that-cannot-be-judged-is-one-line-and-status-1
   ;; WATCHED: the command declared :writes? t, which takes the lock first
-  (call-with-spine-directory
+  (ksk-call-with-directory
    (lambda (directory)
      (let ((registry (konbini.service.koseki:koseki-registry)))
        (flet ((check (reason)
@@ -220,7 +255,7 @@ database at PATH, and return the headers of a request that presents it."
 
 (define-test audit-of-a-damaged-database-ends-with-status-1-and-no-summary
   ;; WATCHED: a database error handled in the command
-  (call-with-spine-directory
+  (ksk-call-with-directory
    (lambda (directory)
      (let ((path (ksk-migrate! directory)))
        (kss-execute! path "INSERT INTO accounts VALUES (?, 'canary-login', 'Hana', 'active', 1, 1, 1)"

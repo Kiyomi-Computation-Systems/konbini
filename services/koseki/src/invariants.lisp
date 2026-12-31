@@ -118,17 +118,18 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; time copied; invariant 6. The sessions of one sign-in are those with its subject and issue
    ;; time, so of N sign-ins in one millisecond N sessions are active at most. Retention removes the
    ;; oldest events first, in batches that may part two of one millisecond: only while an older one
-   ;; stands are all those of the sign-in there
+   ;; stands are all those of the sign-in there. This check and the two of what came before a change
+   ;; read the events once, and not once for each session: an account may have thousands of each
    (make-invariant "sign-in-has-one-active-session"
-                   "SELECT subject FROM (SELECT subject, count(*) AS active, (SELECT count(*) FROM audit_events AS event WHERE kind = 'session_issued' AND event.subject = held.subject AND event.occurred_at_ms = held.issued_at_ms) AS issued, EXISTS (SELECT 1 FROM audit_events WHERE occurred_at_ms < held.issued_at_ms) AS older FROM sessions AS held WHERE revoked_at_ms IS NULL GROUP BY subject, issued_at_ms) WHERE older AND issued > 0 AND active > issued")
+                   "SELECT held.subject FROM (SELECT subject, issued_at_ms, count(*) AS active FROM sessions WHERE revoked_at_ms IS NULL GROUP BY subject, issued_at_ms HAVING count(*) > 1) AS held JOIN (SELECT subject, occurred_at_ms, count(*) AS issued FROM audit_events WHERE kind = 'session_issued' GROUP BY subject, occurred_at_ms) AS made ON made.subject = held.subject AND made.occurred_at_ms = held.issued_at_ms WHERE held.active > made.issued AND EXISTS (SELECT 1 FROM audit_events WHERE occurred_at_ms < held.issued_at_ms)")
    ;; PWD-07 with SES-05: every session there was has ended. The order is that in which the events
    ;; were appended, since a clock may be set back
    (make-invariant "no-active-session-from-before-a-password-change"
-                   "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events AS made JOIN audit_events AS changed ON changed.subject = held.subject AND changed.kind = 'password_changed' AND changed.rowid > made.rowid WHERE made.resource = held.id AND made.kind IN ('session_issued', 'session_rotated'))")
+                   "SELECT held.subject FROM sessions AS held JOIN (SELECT subject, max(rowid) AS latest FROM audit_events WHERE kind = 'password_changed' GROUP BY subject) AS changed ON changed.subject = held.subject JOIN (SELECT resource, min(rowid) AS earliest FROM audit_events WHERE kind IN ('session_issued', 'session_rotated') GROUP BY resource) AS made ON made.resource = held.id WHERE held.revoked_at_ms IS NULL AND made.earliest < changed.latest")
    ;; KAC-05 with SES-05, and KAC-06: "do not un-revoke a session, API token, or setup token". By the
    ;; order of the events too, so it holds of an account that was enabled again (invariant 3)
    (make-invariant "no-active-session-from-before-a-disablement"
-                   "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events AS made JOIN audit_events AS disabled ON disabled.subject = held.subject AND disabled.kind = 'account_disabled' AND disabled.rowid > made.rowid WHERE made.resource = held.id AND made.kind IN ('session_issued', 'session_rotated'))")
+                   "SELECT held.subject FROM sessions AS held JOIN (SELECT subject, max(rowid) AS latest FROM audit_events WHERE kind = 'account_disabled' GROUP BY subject) AS disabled ON disabled.subject = held.subject JOIN (SELECT resource, min(rowid) AS earliest FROM audit_events WHERE kind IN ('session_issued', 'session_rotated') GROUP BY resource) AS made ON made.resource = held.id WHERE held.revoked_at_ms IS NULL AND made.earliest < disabled.latest")
    ;; SES-04: "mark it revoked once and append a safe audit event"; invariant 4
    (make-invariant "session-with-revocation-event-is-revoked"
                    "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE resource = held.id AND kind = 'session_revoked')")
@@ -179,7 +180,7 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
                    "SELECT subject FROM password_setup_tokens AS held WHERE consumed_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE resource = held.id AND kind = 'password_changed')")
    ;; "Terminal states: consumed": it is redeemed once
    (make-invariant "one-redemption-per-setup-token"
-                   "SELECT subject FROM password_setup_tokens AS held WHERE (SELECT count(*) FROM audit_events WHERE resource = held.id AND kind = 'password_changed') > 1")
+                   "SELECT held.subject FROM password_setup_tokens AS held JOIN (SELECT resource FROM audit_events WHERE kind = 'password_changed' GROUP BY resource HAVING count(*) > 1) AS twice ON twice.resource = held.id")
    ;; PWD-01 and PWD-04 store a password, which only finalization removes (PWD-06)
    (make-invariant "consumed-setup-token-left-a-password"
                    "SELECT subject FROM password_setup_tokens AS held WHERE consumed_at_ms IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject) AND NOT EXISTS (SELECT 1 FROM password_credentials WHERE password_credentials.subject = held.subject)")
@@ -226,6 +227,9 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; about" an account that is there. The two rows are stored and removed together
    (make-invariant "record-subject-names-a-record"
                    "SELECT about_subject AS subject FROM idempotency_record_subjects AS named WHERE NOT EXISTS (SELECT 1 FROM idempotency_records AS held WHERE held.subject = named.subject AND held.method = named.method AND held.path = named.path AND held.operation = named.operation AND held.idempotency_key = named.idempotency_key AND held.stored_at_ms = named.stored_at_ms)")
+   ;; the other way round, for the two operations whose records name an account
+   (make-invariant "record-about-an-account-says-whom"
+                   "SELECT subject FROM idempotency_records AS held WHERE operation IN ('accounts.createSubject', 'accounts.createPasswordSetup') AND NOT EXISTS (SELECT 1 FROM idempotency_record_subjects AS named WHERE named.subject = held.subject AND named.method = held.method AND named.path = held.path AND named.operation = held.operation AND named.idempotency_key = held.idempotency_key AND named.stored_at_ms = held.stored_at_ms)")
    (make-invariant "record-subject-has-account"
                    "SELECT about_subject AS subject FROM idempotency_record_subjects AS named WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = named.about_subject)")
    (make-invariant "one-subject-per-record"

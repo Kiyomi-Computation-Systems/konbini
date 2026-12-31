@@ -52,7 +52,7 @@ Loading this system registers nothing: the application reads the manifests and t
                 #:find-api-token #:list-api-tokens #:authenticate-api-token!
                 #:provision-account! #:set-account-state!
                 ;; WP32
-                #:%not-built #:+audit-event-kinds+ #:audit-event #:audit-event-id #:audit-event-kind
+                #:+audit-event-kinds+ #:audit-event #:audit-event-id #:audit-event-kind
                 #:audit-event-outcome #:audit-event-subject #:audit-event-resource
                 #:audit-event-actor #:audit-event-request-id #:audit-event-created-at
                 #:list-audit-events)

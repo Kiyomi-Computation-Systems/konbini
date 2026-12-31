@@ -123,8 +123,10 @@ session of its own, and dropping them changes nothing."
                         (definition-files root))
                #'string< :key #'system-fact-name))
 
-(defconstant +probe-time-limit+ 120
-  "The seconds OBSERVE-LOAD! gives a probe process before it kills it.")
+(defconstant +probe-time-limit+ 600
+  "The seconds OBSERVE-LOAD! gives a probe process before it kills it. It guards against a probe
+that hangs and is no measure of anything: the longest probe, Koseki's suite, takes 90 seconds on
+a fast machine and the runners of the continuous integration are slower.")
 
 (defconstant +probe-killed-status+ 124
   "The status of the observation of a probe process that passed its time

@@ -728,8 +728,13 @@ What the driver of a real service must do in the two functions:
                   id permission)))))
 
 (defun history-record-operation (name)
-  "The operation of the record of the command NAME."
-  (string-downcase name))
+  "The operation of the record of the command NAME, as the API names it, since the verifier asks for two
+of them by their names."
+  (ecase name
+    (:provision-subject "accounts.createSubject")
+    (:issue-setup-token "accounts.createPasswordSetup")
+    (:create-token "accounts.createApiToken")
+    (:rotate-token "accounts.rotateApiToken")))
 
 (defun history-record-path (target)
   "The path of the record of a command that names TARGET, an identifier or NIL."

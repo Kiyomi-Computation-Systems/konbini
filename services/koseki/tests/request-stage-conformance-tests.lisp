@@ -242,6 +242,8 @@ Mio has a login name."
     ("accounts.rotateApiToken"
      (execute! connection "DELETE FROM api_tokens WHERE id = ?" (invariant-uuid 5)))
     ("accounts.createPasswordSetup"
+     (execute! connection "DELETE FROM idempotency_record_subjects WHERE about_subject = ?"
+               +store-other-subject+)
      (dolist (table '("password_setup_tokens" "sessions" "api_tokens" "accounts"))
        (execute! connection (format nil "DELETE FROM ~A WHERE subject = ?" table)
                  +store-other-subject+)))))

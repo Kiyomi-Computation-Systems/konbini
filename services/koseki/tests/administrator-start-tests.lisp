@@ -4,18 +4,20 @@
 ;;;; 0014, "First administrator", AC 18 and 44).
 
 (defun administrator-start-events (path)
-  "The codes, levels and fields of the events of a start on the database at PATH."
+  "The codes, levels and fields of the events of a start on the database at PATH, without those of the
+accepted key generations, which are of KEY-BOOT-TESTS."
   (let ((recorder (make-log-recorder)))
     (with-started-service (service ledger (service-of (slice-for path)
                                                       :log-event (recorder-function recorder)))
       (declare (ignore service))
       (mapcar (lambda (event) (list (event-code event) (event-level event) (event-fields event)))
-              (recorded-events recorder)))))
+              (remove "verifier_generations_changed" (recorded-events recorder)
+                      :key #'event-code :test #'string=)))))
 
 (define-test a-start-whose-only-administrator-has-no-password-warns-once-and-goes-on
   ;; WATCHED: count an administrator without a password
   (with-database (path)
-    (is equal '() (administrator-start-events path) "an empty database logs nothing")
+    (is equal '() (administrator-start-events path) "an empty database is not warned of")
     (with-connection (connection path) (store-account! connection :permissions '("admin")))
     (is equal '(("no_active_admin" :warn ())) (administrator-start-events path))))
 

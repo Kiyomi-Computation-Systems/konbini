@@ -40,7 +40,8 @@
 
 (define-test the-two-tables-of-idempotency-records-are-emptied-in-one-batch
   ;; IDM-01; decision 26. At every commit a row about a subject names a record.
-  ;; THE DEFECT TO PLANT: the two tables cleaned in two transactions
+  ;; WATCHED: the rows about a subject left. That both go in one transaction is for
+  ;; A-BATCH-THAT-FAILS-MIDWAY-CHANGES-NOTHING
   (with-database (path)
     (with-connection (connection path)
       (store-account! connection)
@@ -149,15 +150,17 @@
   ;; asked; <= in the place of <
   (with-database (path)
     (with-connection (connection path)
-      (store-account! connection)
       (let* ((now +store-now+)
              (keys (store-keys))
              (floor (maintenance-ago now 30))
              (old (1- floor)))
         (flet ((token! (number expires-at &rest ends)
-                 (apply #'store-setup-token! connection keys
-                        (store-token-credential :setup-token (invariant-uuid number))
-                        :issued-at 1 :expires-at expires-at ends)))
+                 ;; an account each: one holds one active token at most, an expired one included
+                 (let ((subject (invariant-uuid (+ 100 number))))
+                   (store-account! connection :subject subject :login-name subject)
+                   (apply #'store-setup-token! connection keys
+                          (store-token-credential :setup-token (invariant-uuid number))
+                          :subject subject :issued-at 1 :expires-at expires-at ends))))
           (token! 1 old)
           (token! 2 floor)
           (token! 3 now :consumed-at old)
@@ -319,7 +322,9 @@ step that still finds something in its hundredth batch."
     (maintenance-event! connection 4 (maintenance-ago now 30))
     (maintenance-record! connection "young" (- now 5) :about +store-other-subject+)
     ;; due
-    (store-session! connection keys (store-credential (invariant-uuid 11)) :issued-at 1)
+    ;; at the end of the lifetime that the tests configure, and well inside the default one
+    (store-session! connection keys (store-credential (invariant-uuid 11))
+                    :issued-at (- now +sessions-absolute-ms+) :last-used-at now)
     (store-session! connection keys (store-credential (invariant-uuid 12))
                     :issued-at 1 :revoked-at old)
     (store-api-token! connection keys (store-token-credential :api-token (invariant-uuid 13))
@@ -327,14 +332,15 @@ step that still finds something in its hundredth batch."
     (store-api-token! connection keys (store-token-credential :api-token (invariant-uuid 14))
                       :issued-at 1 :expires-at 2 :permissions '("admin"))
     (store-setup-token! connection keys (store-token-credential :setup-token (invariant-uuid 15))
-                        :issued-at 1 :expires-at 2)
+                        ;; the issue of the good one revoked it, long after it had expired
+                        :issued-at 1 :expires-at 2 :revoked-at (1- now))
     (maintenance-event! connection 16 old)
     (maintenance-record! connection "old" old :about +store-other-subject+)))
 
 (define-test a-run-removes-what-is-due-and-nothing-else-and-repeated-it-changes-nothing
   ;; ADR 0014 AC 54, "removes nothing else, and removes nothing more when repeated"; no event for any
-  ;; step (SES-10 and TOK-10, "No audit event is appended"). THE DEFECT TO PLANT: an event appended;
-  ;; a good credential, an account or a key generation touched
+  ;; step (SES-10 and TOK-10, "No audit event is appended"). WATCHED: an event appended; a good
+  ;; session, an account or a key generation touched
   (with-database (path)
     (with-connection (connection path)
       (let ((now +store-now+))
@@ -366,7 +372,7 @@ step that still finds something in its hundredth batch."
               (is equalp contents (file-contents path)))))))))
 
 (define-test a-batch-that-fails-midway-changes-nothing
-  ;; the two steps of two statements. THE DEFECT TO PLANT: each statement in a transaction of its own
+  ;; the two steps of two statements. WATCHED: each statement in a transaction of its own
   (dolist (step '(:api-tokens :idempotency-records))
     (with-database (path)
       (with-connection (connection path)
@@ -416,7 +422,7 @@ step that still finds something in its hundredth batch."
 
 (define-test a-session-that-a-run-saw-expired-is-refused-after-the-lifetime-is-raised
   ;; ADR 0014 AC 39; ADR 0012 AC 3. The reverse too: one that nobody saw is good again.
-  ;; THE DEFECT TO PLANT: the run does not revoke
+  ;; WATCHED: the run does not revoke
   (dolist (seen? '(t nil))
     (with-database (path)
       (with-connection (connection path)

@@ -81,7 +81,7 @@ GENERATION is a key, as in a SESSION."
   "The record of one keyed success. Its scope is \"subject, method, canonical path, and operation\":
 CALLER, OPERATION, the name of the command, and TARGET, the identifier that the path holds or NIL; the
 method is always the same. REQUEST is what else the request said, ANSWER the outcome of a replay, and
-ABOUT the subject of the account that the stored response speaks of, when it is not the caller's."
+ABOUT the subject of the account that the stored response or the path names, or NIL."
   (caller "" :read-only t)
   (operation nil :read-only t)
   (target nil :read-only t)
@@ -809,7 +809,7 @@ ended session is rejected for the password."
 (defun setup-token-issued (state account id ttl-ms actor request)
   "PST-01: \"apply PST-04 to the subject's outstanding tokens, create one active token with its
 verifier, key generation, issue time, and expiry, and append a safe issuance audit event, atomically\".
-\"Do not change the password, sessions, or API tokens\". Four values, as CALL-WITH-KEY wants them."
+\"Do not change the password, sessions, or API tokens\". Five values, as CALL-WITH-KEY wants them."
   (assert (null (setup-token-identified state id)) () "A new setup token is never one in use.")
   (let* ((now (state-now state))
          (subject (account-subject account))
@@ -826,13 +826,15 @@ verifier, key generation, issue time, and expiry, and append a safe issuance aud
             (append '((:pst-01 :setup-token))
                     (bulk-effect (state-setup-tokens state) older '(:pst-04 :setup-token))
                     (with-aud-01 1))
-            (list :credential-secret-not-replayable id))))
+            (list :credential-secret-not-replayable id)
+            subject)))
 
 (defmethod apply-command ((name (eql :issue-setup-token)) state arguments)
   "PST-01, whose guard is \"target account active; the idempotency gate permits creation\"; \"a disabled
 ... target returns account-state-conflict\". PST-06 for a repeated KEY: \"create no token, return no raw
 secret, and return safe metadata\". SETUP-TOKEN is the identifier of the new one, TTL-MS the lifetime
-that the running process gives it, and ACTOR the administrator."
+that the running process gives it, and ACTOR the administrator. The record is about the account that its
+path names, which may be ACTOR's own."
   (destructuring-bind (&key subject setup-token ttl-ms actor key request) arguments
     (call-with-key
      state (list actor :issue-setup-token subject key) '() '((:pst-06))

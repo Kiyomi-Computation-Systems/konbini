@@ -423,6 +423,11 @@ rows of *INVARIANT-SOUND-ROWS*.")
                       ,(format nil "UPDATE idempotency_record_subjects SET ~A" change)))
                   '("subject = 's-2'" "method = 'PUT'" "path = '/'" "operation = 'p'"
                     "idempotency_key = 'k-3'" "stored_at_ms = 2" "subject = NULL"))
+        ,@(mapcar (lambda (operation)
+                    `("record-about-an-account-says-whom" ("s-1")
+                      ,(format nil "UPDATE idempotency_records SET operation = '~A' WHERE idempotency_key = 'k'"
+                               operation)))
+                  '("accounts.createSubject" "accounts.createPasswordSetup"))
         ("record-subject-has-account" ("s-9")
          "UPDATE idempotency_record_subjects SET about_subject = 's-9'")
         ("one-subject-per-record" ,ren

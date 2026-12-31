@@ -23,7 +23,8 @@ image: see CALL-WITH-DIRECTORY.")
   (:import-from #:konbini.lib.lifecycle
                 #:drain-service! #:health-degraded? #:health-ready? #:health-reasons
                 #:ledger-held-kinds #:make-handle-ledger #:make-operation-context
-                #:operation-aborted #:operation-deadline-exceeded #:preflight-service!
+                #:operation-aborted #:operation-deadline-exceeded #:operation-remaining-ms
+                #:preflight-service!
                 #:release-handles! #:service-health #:start-service! #:stop-service!)
   (:import-from #:konbini.lib.logging #:encode-event #:event-code #:event-fields #:event-level
                 #:make-event)

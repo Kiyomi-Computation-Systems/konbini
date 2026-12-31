@@ -46,8 +46,6 @@ slot of the instance.")
            #:wiped-secret-used #:attempt-budget-inconsistent
            #:verifier-generation-in-use #:verifier-generation-in-use-uses
            #:verifier-generation-in-use-names
-           ;; the skeleton of WP27, WP31 and WP32: the integrator removes both
-           #:koseki-not-built #:%not-built
            ;; the refusal that names no argument, for the HTTP facet too
            #:%require-unprinted
            ;; password.lisp: the password policy, pure

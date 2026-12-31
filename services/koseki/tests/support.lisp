@@ -149,16 +149,42 @@ degraded until then."
   (await! "the report of the worker" (lambda () (worker-healthy? service)))
   (values))
 
+(defun stop-in-time! (service)
+  "STOP-SERVICE!, which waits for the end of the worker. One that has not ended after a minute, as
+AWAIT! waits, never will: its thread is ended here, so that the suite goes on, and the test fails. No
+value."
+  (let* ((start (get-internal-real-time))
+         (context (open-context
+                   :deadline-ms 60000
+                   :clock (lambda ()
+                            (floor (* 1000 (- (get-internal-real-time) start))
+                                   internal-time-units-per-second)))))
+    (stop-service! service context)
+    (let ((stuck (and (zerop (operation-remaining-ms context)) (worker-threads))))
+      (when stuck
+        (mapc #'sb-thread:terminate-thread stuck)
+        (await! "the end of a thread that was ended" (lambda () (null (worker-threads))))
+        (error "the worker did not end")))
+    (values)))
+
+(defun worker-threads ()
+  "The threads of the maintenance worker of every service that this process has started."
+  (remove-if-not (lambda (thread)
+                   (and (sb-thread:thread-alive-p thread)
+                        (search "maintenance" (sb-thread:thread-name thread))))
+                 (sb-thread:list-all-threads)))
+
 (defun stop-and-release! (service ledger)
   "Drain and stop SERVICE and release LEDGER, as the application does: the handle of the worker refuses
 while its thread is alive. What RELEASE-HANDLES! answers. Also for a start that failed."
   (drain-service! service)
-  ;; the context's clock stands still, so the wait ends with the thread and not with the deadline
-  (stop-service! service (open-context))
-  (multiple-value-prog1 (release-handles! ledger)
+  (let ((released '()))
+    (unwind-protect (stop-in-time! service)
+      (setf released (multiple-value-list (release-handles! ledger))))
     ;; a thread that has ended may still be listed for a moment
     (await! "the end of the worker's threads"
-            (lambda () (every #'sb-thread:thread-alive-p (sb-thread:list-all-threads))))))
+            (lambda () (every #'sb-thread:thread-alive-p (sb-thread:list-all-threads))))
+    (values-list released)))
 
 (defun open-context (&key (clock (constantly 0)) (deadline-ms 1000000)
                        (stop-requested? (constantly nil)))
