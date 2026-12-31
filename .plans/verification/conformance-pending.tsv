@@ -1,3 +1,7 @@
 service	group	adapter	package
 koseki	lease-token-expiry-drain	deletion operation	WP37
 koseki	lease-attempts-backoff	deletion operation	WP37
+<<<<<<< HEAD
+=======
+koseki	request-stage-order	service	WP27
+>>>>>>> origin/main
