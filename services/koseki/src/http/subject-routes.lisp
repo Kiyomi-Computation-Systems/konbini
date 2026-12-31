@@ -12,29 +12,6 @@
   (mapcar (lambda (name) (%body-issue "required" "The member is required." name))
           (remove-if (lambda (name) (nth-value 1 (json-object-get body name))) names)))
 
-(defun %path-issues (request names)
-  "The PATH-IDENTIFIER-ISSUE of each of the path parameters NAMES of REQUEST that has one."
-  (remove nil (mapcar (lambda (name) (path-identifier-issue request name)) names)))
-
-(defun %joined (issues outcome value)
-  "OUTCOME and VALUE, a validator's two values, when ISSUES is empty; else the refusal
-validation_error with ISSUES and then those of VALUE when it is a refusal too."
-  (if (endp issues)
-      (values outcome value)
-      (values :refuse
-              (make-refusal "validation_error"
-                            :issues (append issues
-                                            (and (eq :refuse outcome) (refusal-issues value)))))))
-
-(defun %path-validator (&rest names)
-  "The :VALIDATE of an operation that takes nothing but the identifiers NAMES in its path."
-  (lambda (context request body)
-    (declare (ignore context body))
-    (%joined (%path-issues request names) :pass nil)))
-
-(defun %path-parameter (request name)
-  (cdr (assoc name (getf request :path-parameters) :test #'string=)))
-
 ;;; Creating an account
 
 (alexandria:define-constant +creation-members+ '("login_name" "display_name" "permissions")
@@ -147,7 +124,7 @@ and no other, has Set-Cookie CLEARED-SESSION-COOKIE."
    :validate (subject-state-validator)
    :handler
    (lambda (context request target)
-     (let ((subject (%path-parameter request "subject_id"))
+     (let ((subject (path-identifier request "subject_id"))
            (actor (context-subject-id context))
            (now (service-now service)))
        (multiple-value-bind (outcome account)
@@ -192,12 +169,12 @@ an item and the time; IDENTIFIER answers an item's identifier."
        (lambda (context request body)
          (declare (ignore body))
          (read-list-page (getf request :query) cursor-key
-                         (scope context (%path-parameter request "subject_id"))
+                         (scope context (path-identifier request "subject_id"))
                          :now (funcall wall-clock)
                          :issues (%path-issues request '("subject_id"))))
        :handler
        (lambda (context request page)
-         (let ((subject (%path-parameter request "subject_id"))
+         (let ((subject (path-identifier request "subject_id"))
                (now (service-now service)))
            (multiple-value-bind (found? items)
                (with-pooled-connection (connection (koseki-pool service))
@@ -250,13 +227,13 @@ alike."
    :handler
    (lambda (context request input private)
      (declare (ignore input))
-     (let ((id (%path-parameter request "session_id")))
+     (let ((id (path-identifier request "session_id")))
        (%revocation-answer
         (%call-with-sessions
          service
          (lambda (connection now absolute-ms idle-ms)
            (with-write-transaction (connection)
-             (revoke-session! connection id (%path-parameter request "subject_id")
+             (revoke-session! connection id (path-identifier request "subject_id")
                               :actor (context-subject-id context)
                               :event-id (service-identifier service now)
                               :request-id (getf request :request-id)
@@ -286,8 +263,8 @@ DELETE-SUBJECT-SESSION-STAGES, with REVOKE-API-TOKEN!, and never a Set-Cookie."
        (%revocation-answer
         (with-pooled-connection (connection (koseki-pool service))
           (with-write-transaction (connection)
-            (revoke-api-token! connection (%path-parameter request "token_id")
-                               (%path-parameter request "subject_id")
+            (revoke-api-token! connection (path-identifier request "token_id")
+                               (path-identifier request "subject_id")
                                :actor (context-subject-id context)
                                :event-id (service-identifier service now)
                                :request-id (getf request :request-id) :now now))))))))

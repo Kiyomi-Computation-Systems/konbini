@@ -100,7 +100,7 @@ their printed form. Both have been authenticated and have passed the gate before
 ;;; Creation
 
 (define-test the-answer-that-makes-a-token-shows-it-whole-and-a-retry-its-metadata
-  ;; TOK-08; ADR 0012 AC 10. WATCH IT FAIL: a member left out of the metadata; the secret, whole or
+  ;; TOK-08; ADR 0012 AC 10. WATCHED: a member left out of the metadata; the secret, whole or
   ;; its last part, in the record
   (ksi-call
    (lambda (application port events path hasher)
@@ -143,7 +143,7 @@ their printed form. Both have been authenticated and have passed the gate before
            (is equal '("session_issued" "api_token_issued") (kso-kinds path))))))))
 
 (define-test a-retry-is-answered-by-the-record-whatever-has-changed-since
-  ;; ADR 0014, "Idempotency and retries"; ADR 0003. WATCH IT FAIL: the expiry or the permissions
+  ;; ADR 0014, "Idempotency and retries"; ADR 0003. WATCHED: the expiry or the permissions
   ;; judged by the validator, before the gate
   (ksi-call
    (lambda (application port events path hasher)
@@ -175,7 +175,7 @@ their printed form. Both have been authenticated and have passed the gate before
        (is eql 200 (ks-request port :get (kst-target id) :headers session))))))
 
 (define-test each-refusal-of-a-creation-has-its-issue-and-leaves-nothing
-  ;; ADR 0014 AC 11 and AC 13; MD-KOS-11. WATCH IT FAIL: a record stored for a refusal
+  ;; ADR 0014 AC 11 and AC 13; MD-KOS-11. WATCHED: a record stored for a refusal
   (ksi-call
    (lambda (application port events path hasher)
      (declare (ignore application events hasher))
@@ -217,8 +217,8 @@ their printed form. Both have been authenticated and have passed the gate before
 ;;; Rotation
 
 (define-test a-rotated-token-is-dead-at-once-and-its-successor-is-the-same-but-for-its-secret
-  ;; TOK-03; ADR 0014 AC 12; ADR 0012 AC 8 and AC 10. WATCH IT FAIL: a retry that is conflict; the
-  ;; Location of the old token
+  ;; TOK-03; ADR 0014 AC 12; ADR 0012 AC 8 and AC 10. WATCHED: the Location
+  ;; of no token; conflict answered as not_found; a retry that is conflict
   (ksi-call
    (lambda (application port events path hasher)
      (declare (ignore application events hasher))
@@ -255,7 +255,7 @@ their printed form. Both have been authenticated and have passed the gate before
                  (rest (ks-rows path "SELECT kind, resource FROM audit_events ORDER BY rowid"))))))))))
 
 (define-test a-rotation-takes-no-grant-from-its-request
-  ;; ADR 0014 AC 12: "accepts no grant". WATCH IT FAIL: a body that is read into the grant
+  ;; ADR 0014 AC 12: "accepts no grant". WATCHED: a body that is read into the grant
   (ksi-call
    (lambda (application port events path hasher)
      (declare (ignore application events hasher))
@@ -275,7 +275,7 @@ their printed form. Both have been authenticated and have passed the gate before
 
 (define-test a-session-that-ends-before-its-token-is-made-is-401-and-keeps-the-cookie
   ;; MD-KOS-11; the owner's answer 12A. WATCHED: the check of the session, or of the account,
-  ;; left out of the transactions; the credential not wiped. WATCH IT FAIL: the cookie cleared
+  ;; left out of the transactions; the credential not wiped. WATCHED: the cookie cleared
   (dolist (change '("UPDATE sessions SET revoked_at_ms = 1"
                     "UPDATE accounts SET state = 'disabled'"))
     (ksi-call
@@ -306,7 +306,7 @@ their printed form. Both have been authenticated and have passed the gate before
 
 (define-test the-effect-of-a-keyed-token-operation-and-its-record-are-one
   ;; ADR 0003 on keys; ADR 0012 AC 5: a failure of the record, after the record, and of the event.
-  ;; WATCH IT FAIL: a condition handled in the route; the credential left when it ends so
+  ;; WATCHED: a condition handled in the route; the credential left when it ends so
   (ksi-call
    (lambda (application port events path hasher)
      (declare (ignore events hasher))
@@ -345,7 +345,7 @@ their printed form. Both have been authenticated and have passed the gate before
 ;;; Races
 
 (define-test of-two-creations-at-one-below-the-limit-one-gives-a-token
-  ;; ADR 0014 AC 13: "including when two creations race". WATCH IT FAIL: the count read before the
+  ;; ADR 0014 AC 13: "including when two creations race". WATCHED: the count read before the
   ;; transaction
   (ksi-call
    (lambda (application port events path hasher)
@@ -370,7 +370,7 @@ their printed form. Both have been authenticated and have passed the gate before
        (is = 2 (ksi-count path "api_tokens"))))))
 
 (define-test of-two-first-uses-of-one-key-at-once-one-makes-a-token
-  ;; the second look. WATCH IT FAIL: what the second look found not asked: a condition, and 500
+  ;; the second look. WATCHED: what the second look found not asked: a condition, and 500
   (ksi-call
    (lambda (application port events path hasher)
      (declare (ignore application events hasher))
@@ -454,7 +454,7 @@ their printed form. Both have been authenticated and have passed the gate before
                      '(4 5 6))))))))
 
 (define-test another-subjects-token-and-none-are-one-404
-  ;; ADR 0004 AC 2. WATCHED: the subject left out of a statement. WATCH IT FAIL: an identifier
+  ;; ADR 0004 AC 2. WATCHED: the subject left out of a statement. WATCHED: an identifier
   ;; normalized
   (ksi-call
    (lambda (application port events path hasher)
@@ -477,7 +477,7 @@ their printed form. Both have been authenticated and have passed the gate before
 ;;; Revocation
 
 (define-test a-revoked-token-is-dead-at-once-and-revoking-it-again-changes-nothing
-  ;; TOK-04. WATCH IT FAIL: a second event; the second answer 404
+  ;; TOK-04. WATCHED: a second event; the second answer 404
   (ksi-call
    (lambda (application port events path hasher)
      (declare (ignore events hasher))
@@ -501,7 +501,7 @@ their printed form. Both have been authenticated and have passed the gate before
 ;;; A request with a token
 
 (define-test every-refused-token-is-one-401-before-any-handler-runs-and-never-429
-  ;; ADR 0004 AC 1 and AC 3; ADR 0014 AC 35; decision 23. WATCH IT FAIL: the cookie tried after a
+  ;; ADR 0004 AC 1 and AC 3; ADR 0014 AC 35; decision 23. WATCHED: the cookie tried after a
   ;; token that was refused; a budget asked
   (kss-call-counting
    (lambda (calls)
@@ -552,7 +552,7 @@ their printed form. Both have been authenticated and have passed the gate before
         ("koseki.auth.max-failures-per-login-and-client" . "3"))))))
 
 (define-test a-token-may-do-what-its-owner-may-at-the-time-and-no-more
-  ;; TOK-02; ADR 0014, "API token lifetime and limits". WATCH IT FAIL: the grant alone; the
+  ;; TOK-02; ADR 0014, "API token lifetime and limits". WATCHED: the grant alone; the
   ;; account's permissions alone
   (ks-call-with-application
    (lambda (application port events path)
@@ -583,7 +583,7 @@ their printed form. Both have been authenticated and have passed the gate before
 (define-test an-administrators-token-is-403-on-every-operation-that-needs-a-session
   ;; ADR 0014 AC 14, AC 15 and AC 16, "Operations that require a session": each row that is built,
   ;; with Koseki's own authenticator, whatever else is wrong with the request.
-  ;; WATCH IT FAIL: a rule left out of a manifest
+  ;; WATCHED: a rule left out of a manifest
   (ks-call-with-application
    (lambda (application port events path)
      (declare (ignore events))
@@ -640,7 +640,7 @@ their printed form. Both have been authenticated and have passed the gate before
                                "{\"login_name\":\"rin\"}"))))))))
 
 (define-test a-token-whose-last-use-cannot-be-written-is-good-all-the-same
-  ;; TOK-02; a session is 503 then (SES-02). WATCH IT FAIL: the condition let through
+  ;; TOK-02; a session is 503 then (SES-02). WATCHED: the condition let through
   (ks-call-with-application
    (lambda (application port events path)
      (declare (ignore events))
@@ -657,7 +657,7 @@ their printed form. Both have been authenticated and have passed the gate before
 
 (define-test the-secret-of-a-token-is-in-the-answer-that-makes-it-and-nowhere-else
   ;; ADR 0012 AC 5 and AC 9; FL-KOS-SECRET-01; the verification plan, "Secret-canary evidence
-  ;; (Koseki)". WATCH IT FAIL: the text kept in the record, or written into an event
+  ;; (Koseki)". WATCHED: the text kept in the record, or written into an event
   (ksi-call
    (lambda (application port events path hasher)
      (declare (ignore application hasher))
@@ -706,7 +706,7 @@ their printed form. Both have been authenticated and have passed the gate before
 ;;; The document
 
 (define-test every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other
-  ;; ADR 0008, "coverage gate": 59 pairs of a status and a media type, and codes. WATCH IT FAIL: a
+  ;; ADR 0008, "coverage gate": 59 pairs of a status and a media type, and codes. WATCHED: a
   ;; status left out here
   (let* ((recorder nil)
          (good "{\"permissions\":[]}")

@@ -236,7 +236,7 @@ paths:
         content:
           application/json:
             schema: {$ref: "#/components/schemas/accounts.ApiTokenCreation"}
-            example: {label: "laptop", permissions: ["admin"], expires_at: null}
+            example: {label: "laptop", permissions: ["admin"], expires_at: "2027-06-01T00:00:00.000Z"}
       responses:
         "201":
           description: "The API token, with its secret."
@@ -247,7 +247,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/accounts.IssuedApiToken"}
-              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", token: "konbini_api_0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d_q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", last_used_at: null, expires_at: null, key_generation: "2026-09", state: "active"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", token: "konbini_api_0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d_q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", last_used_at: null, expires_at: "2027-06-01T00:00:00.000Z", key_generation: "2026-09", state: "active"}
         "409":
           description: "api_token_limit_reached: the account holds as many good tokens as it may. credential_secret_not_replayable: the key was used for this request, which made the token that credential describes. idempotency_key_reused: the key was used for another request."
           headers:
@@ -309,7 +309,7 @@ paths:
     post:
       operationId: "accounts.rotateApiToken"
       summary: "Replace an API token"
-      description: "Revokes one of your API tokens and creates another in its place, with the same label, permissions and expires_at. The secret is in this answer and is never shown again. A retry with the same Idempotency-Key makes no other token and cannot show the secret again: it is 409 credential_secret_not_replayable and says which token was made."
+      description: "Revokes one of your API tokens and creates another in its place, with the same label, permissions and expires_at. The request has no body; one that is sent is not read. The secret is in this answer and is never shown again. A retry with the same Idempotency-Key makes no other token and cannot show the secret again: it is 409 credential_secret_not_replayable and says which token was made."
       tags: ["accounts"]
       security: [{sessionCookie: []}]
       parameters:
@@ -509,7 +509,7 @@ components:
       properties:
         label: {type: ["string", "null"], minLength: 1, description: "1 to 64 characters after Unicode normalization (NFC), not white space alone, with no control character. Two tokens may have one label."}
         permissions: {type: "array", uniqueItems: true, description: "Permissions that the account holds. The array may be empty.", items: {$ref: "#/components/schemas/accounts.Permission"}}
-        expires_at: {type: ["string", "null"], format: "date-time", description: "A time in the future. Null, or left out, for a token that does not expire."}
+        expires_at: {type: ["string", "null"], format: "date-time", description: "A time in the future, as RFC 3339 writes it, with Z or an offset from UTC: 2027-06-01T00:00:00Z, 2027-06-01T02:00:00+02:00 and 2027-06-01T00:00:00.000Z are one time. Each answer gives it in the last of these forms, in UTC and with three digits of the second's fraction. Null, or left out, for a token that does not expire."}
       required: ["permissions"]
       additionalProperties: false
     accounts.CredentialMember:

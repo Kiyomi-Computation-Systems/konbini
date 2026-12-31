@@ -6,9 +6,8 @@
 ;;;; koseki-sign-in-tests.lisp and koseki-setup-token-tests.lisp.
 
 (define-test a-repeated-creation-with-one-key-makes-one-account-and-one-answer
-  ;; KAC-01; ADR 0003, "Idempotency and retries"; decision 26. FAILS on the stub: 500,
-  ;; KOSEKI-NOT-BUILT. WATCHED: nothing stored; ABOUT left out of the values for
-  ;; CALL-WITH-KEYED-TRANSACTION
+  ;; KAC-01; ADR 0003, "Idempotency and retries"; decision 26. WATCHED: nothing
+  ;; stored; ABOUT left out of the values for CALL-WITH-KEYED-TRANSACTION
   (ksu-call
    (lambda (application port path session)
      (declare (ignore application))
@@ -184,7 +183,9 @@
          (is = 1 (ksi-count path "idempotency_records")))))))
 
 (define-test an-operation-that-takes-no-key-ignores-one
-  ;; ADR 0014, "Idempotency and retries". WATCH IT FAIL: an operation declared to take a key
+  ;; ADR 0014, "Idempotency and retries". No operation but a POST can be
+  ;; declared to take a key: the start of the application refuses the route table
+  ;; (idempotency-key-misplaced). WATCHED: the header judged for an operation that takes none
   (ksu-call
    (lambda (application port path hana)
      (declare (ignore application))

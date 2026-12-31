@@ -21,8 +21,8 @@
 
 (define-test nothing-from-before-a-disablement-works-after-the-account-is-enabled
   ;; The starting test of WP30. FL-KOS-LIFE-01: "a test that stops after the disabled-state
-  ;; rejection cannot detect resurrection"; ADR 0012 AC 1 and AC 2; ADR 0014 AC 4. FAILS on the
-  ;; stub: 500, KOSEKI-NOT-BUILT. WATCHED: each of the three revocations left out in turn
+  ;; rejection cannot detect resurrection"; ADR 0012 AC 1 and AC 2; ADR 0014 AC 4. WATCHED:
+  ;; each of the three revocations left out in turn
   (ksu-call
    (lambda (application port path admin)
      (kss-execute! path "INSERT INTO password_credentials (subject, phc, version) VALUES (?, ?, 1)"
@@ -41,6 +41,7 @@
            (is eql 200 (caller token))
            (is eql 200 (ksd-put-state port admin "disabled"))
            (is eql 401 (caller session))
+           (is eql 401 (caller token))
            (is eql 200 (ksd-put-state port admin "active"))
            (is eql 401 (caller session))
            (is eql 401 (caller token))
@@ -274,6 +275,67 @@
                  #'< :key #'first))
        (is = 1 (ksi-query path "SELECT count(*) FROM accounts WHERE state = 'active'"))
        (is = 1 (ksi-count path "audit_events"))))))
+
+(define-test a-disablement-that-meets-a-redemption-leaves-no-way-in
+  ;; ADR 0012 AC 1 and AC 2; ADR 0014 AC 4: the two in either order and at once, by the operations
+  ;; themselves. WATCHED: nothing read again at the redemption's commit; the sessions left
+  ;; alive by the disablement
+  (labels ((sign-in (port)
+             (values (ks-request port :post "/api/v1/accounts/sessions"
+                                 :body (format nil "{\"login_name\":\"ren\",\"password\":\"~A\"}"
+                                               *ks-password*))))
+           (shut-out! (port path)
+             (is equal "disabled"
+                 (ksi-query path "SELECT state FROM accounts WHERE login_name = 'ren'"))
+             (is = 0 (ksi-query path "SELECT count(*) FROM sessions s JOIN accounts a ON a.subject = s.subject WHERE a.login_name = 'ren' AND s.revoked_at_ms IS NULL"))
+             (is eql 401 (sign-in port)))
+           (meeting (function)
+             ;; FUNCTION gets the port, the path, one redemption and one disablement
+             (ksu-call
+              (lambda (application port path admin)
+                (declare (ignore application))
+                (let ((text (ksu-text port admin))
+                      (tag (ksd-tag port admin +ksi-ren+)))
+                  (funcall function port path
+                           (lambda () (ksd-redeem port text))
+                           (lambda ()
+                             (values (ksd-put port admin +ksi-ren+ tag
+                                              "{\"state\":\"disabled\"}"))))
+                  (shut-out! port path)
+                  ;; enabling restores the password, if there is one, and nothing issued before
+                  (is eql 200 (ksd-put-state port admin "active"))
+                  (is eql 401 (ksd-redeem port text)))))))
+    ;; the disablement commits while the redemption hashes
+    (meeting (lambda (port path redeem disable)
+               (declare (ignore port))
+               (let ((disabled nil))
+                 (is eql 401 (kso-call-before 'konbini.lib.sqlite:call-with-write-transaction
+                                              (lambda () (setf disabled (funcall disable)))
+                                              redeem))
+                 (is eql 200 disabled))
+               (is = 0 (ksi-query path "SELECT count(*) FROM password_credentials WHERE subject <> (SELECT subject FROM accounts WHERE login_name = 'hana')"))))
+    ;; the redemption commits, and signs in, while the disablement is on its way
+    (meeting (lambda (port path redeem disable)
+               (let ((session nil)
+                     (before nil))
+                 (is eql 200 (kso-call-before
+                              'konbini.lib.sqlite:call-with-write-transaction
+                              (lambda ()
+                                (let ((redeemed (funcall redeem)))
+                                  (setf session (ks-session-headers port "ren")
+                                        before (list redeemed
+                                                     (ks-request port :get "/api/v1/vault/caller"
+                                                                 :headers session)))))
+                              disable))
+                 (is equal '(204 200) before)
+                 (is = 1 (ksi-query path "SELECT count(*) FROM sessions s JOIN accounts a ON a.subject = s.subject WHERE a.login_name = 'ren'"))
+                 (is eql 401 (ks-request port :get "/api/v1/vault/caller" :headers session)))))
+    ;; and at once: whichever comes first
+    (meeting (lambda (port path redeem disable)
+               (declare (ignore port path))
+               (destructuring-bind (redeemed disabled) (ksa-at-once redeem disable)
+                 (is eql 200 disabled)
+                 (true (member redeemed '(204 401)) "~S" redeemed))))))
 
 (define-test of-two-changes-of-the-state-with-one-tag-one-succeeds
   ;; ADR 0012 AC 6. WATCHED: IF-MATCH? not asked; the revision left as it was

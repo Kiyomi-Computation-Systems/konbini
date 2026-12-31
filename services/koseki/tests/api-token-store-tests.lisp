@@ -46,8 +46,8 @@
 (define-test two-creations-at-one-below-the-limit-give-one-token
   ;; ADR 0014 AC 13 and "The count is read in the transaction that inserts".
   ;; Both creations stand before their transactions; the second is let through whole, then the
-  ;; first. WATCH IT FAIL: the count read outside the insert's transaction. A revoked and an expired
-  ;; token stand by: count them and both creations are refused
+  ;; first. WATCHED: the limit not asked; the revoked counted, which refuses both creations. (The
+  ;; count read before the transaction is watched over HTTP, in koseki-api-token-tests.lisp)
   (with-database (path)
     (with-connection (connection path)
       (with-connection (other path)
@@ -149,7 +149,7 @@ the commit does."
 ;;; TOK-01
 
 (define-test a-created-token-is-stored-with-its-grant-and-says-so-once
-  ;; TOK-01; ADR 0012 AC 5. WATCH IT FAIL: a duplicate permission inserted twice; the last use set;
+  ;; TOK-01; ADR 0012 AC 5. WATCHED: a duplicate permission inserted twice; the last use set;
   ;; the label into the event; the expiry left out
   (with-token-accounts (connection keys)
     (let* ((credential (store-token-credential :api-token (invariant-uuid 5)))
@@ -178,7 +178,7 @@ the commit does."
 
 (define-test a-creation-is-refused-by-the-first-reason-and-writes-nothing
   ;; MD-KOS-11; TOK-01's guards. Each case has every fault of those after it too. WATCHED: each
-  ;; guard left out. WATCH IT FAIL: two of them exchanged; the permissions of another account taken
+  ;; guard left out. WATCHED: two of them exchanged; the permissions of another account taken
   (flet ((outcome (&rest changes)
            (with-token-accounts (connection keys)
              (token-add! connection keys 3)
@@ -212,7 +212,7 @@ the commit does."
     (is equal '() (store-audit-rows connection))))
 
 (define-test an-expiry-is-in-the-future-or-there-is-none
-  ;; ADR 0014 AC 11. WATCHED: < for <= at the creation. WATCH IT FAIL: a default expiry
+  ;; ADR 0014 AC 11. WATCHED: < for <= at the creation. WATCHED: a default expiry
   (with-token-accounts (connection keys)
     (is eq :expiry-not-in-future (token-create! connection keys 5 :expires-at +store-now+))
     (is eq :expiry-not-in-future (token-create! connection keys 5 :expires-at 1))
@@ -230,7 +230,7 @@ the commit does."
       (is eq :pass (ask 6 253402300799999)))))
 
 (define-test the-limit-counts-the-live-tokens-of-one-account
-  ;; ADR 0014 AC 13. WATCHED: the expired counted; > for >=. WATCH IT FAIL: the
+  ;; ADR 0014 AC 13. WATCHED: the expired counted; > for >=. WATCHED: the
   ;; revoked counted; every account's
   (with-token-accounts (connection keys)
     (token-add! connection keys 10 :revoked-at 5)
@@ -256,7 +256,7 @@ the commit does."
 
 (define-test a-rotation-carries-over-what-the-token-was-made-with
   ;; TOK-03; ADR 0014 AC 12; ADR 0012 AC 8. WATCHED: the grant cut to what the account holds; the old
-  ;; one left good; the event about it. WATCH IT FAIL: the expiry, the label or the last use not as
+  ;; one left good; the event about it. WATCHED: the expiry, the label or the last use not as
   ;; said
   (with-token-accounts (connection keys)
     (let ((keys (token-keys :previous? t))
@@ -308,7 +308,7 @@ the commit does."
     (is equal (invariant-uuid 5) (fourth (first (store-audit-rows connection))))))
 
 (define-test a-rotation-is-refused-by-the-first-reason-and-writes-nothing
-  ;; TOK-03; MD-KOS-11; ADR 0004 AC 2. WATCH IT FAIL: any guard left out; a foreign token told from
+  ;; TOK-03; MD-KOS-11; ADR 0004 AC 2. WATCHED: any guard left out; a foreign token told from
   ;; an absent one; the token looked at before the session
   (flet ((outcome (number &rest changes)
            (with-token-accounts (connection keys)
@@ -352,7 +352,7 @@ the commit does."
     (is = 1 (length (store-audit-rows connection)))))
 
 (define-test a-token-that-is-rotated-and-revoked-at-once-leaves-what-the-order-says
-  ;; WATCH IT FAIL: the token read before the transaction
+  ;; WATCHED: a rotation that does not ask whether the token is live
   (flet ((left-after (first second)
            (with-token-accounts (connection keys)
              (token-add! connection keys 5)
@@ -389,7 +389,7 @@ the commit does."
 ;;; TOK-04
 
 (define-test a-token-is-revoked-once-and-what-has-ended-is-not-written
-  ;; TOK-04. WATCHED: an expired one revoked; a foreign one revoked. WATCH IT FAIL: a revoked one given
+  ;; TOK-04. WATCHED: an expired one revoked; a foreign one revoked. WATCHED: a revoked one given
   ;; a new time; the actor taken for the subject
   (with-token-accounts (connection keys)
     (token-add! connection keys 5)
@@ -427,7 +427,7 @@ the commit does."
                  (append options (list :limit limit :now now)))))
 
 (define-test a-list-shows-the-live-tokens-of-one-subject-newest-first
-  ;; the owner's answers 1A and 4A. WATCHED: expiry left out of the statement. WATCH IT FAIL: the
+  ;; the owner's answers 1A and 4A. WATCHED: expiry left out of the statement. WATCHED: the
   ;; order ascending; revocation or the subject left out; <= for < at the expiry
   (with-token-accounts (connection keys)
     ;; inserted out of order, and the one that was used last is not the newest
@@ -457,8 +457,8 @@ the commit does."
     (is equal (mapcar #'invariant-uuid '(11 6 5)) (token-listed connection :now (1+ +store-now+)))))
 
 (define-test a-token-is-found-by-its-own-subject-alone-an-ended-one-too
-  ;; ADR 0004 AC 2; the owner's answer 4A. WATCHED: the subject left out. WATCH IT
-  ;; FAIL: the live ones alone
+  ;; ADR 0004 AC 2; the owner's answer 4A. WATCHED: the subject left out. WATCHED: the live ones
+  ;; alone
   (with-token-accounts (connection keys)
     (token-add! connection keys 5 :revoked-at 7 :permissions '("admin"))
     (token-add! connection keys 6 :issued-at 1 :expires-at 2)
@@ -471,7 +471,7 @@ the commit does."
       (is equal nil (found 7)))))
 
 (define-test a-stored-permission-outside-the-vocabulary-is-an-error-wherever-it-is-read
-  ;; WATCH IT FAIL: the unknown one dropped; the token touched before it is looked at
+  ;; WATCHED: the unknown one dropped; the token touched before it is looked at
   (with-token-accounts (connection keys)
     (let ((credential (store-token-credential :api-token (invariant-uuid 5))))
       (flet ((ask () (authenticate-api-token! connection credential :keys keys :now +store-now+)))
@@ -494,7 +494,7 @@ the commit does."
 
 (define-test the-statements-on-tokens-find-their-rows-by-an-index-and-sort-none
   ;; WATCHED: the limit of the list outside the join, where it counts permissions (with one
-  ;; permission in the vocabulary no list can show it). WATCH IT FAIL: `? IS NULL OR id < ?` in the
+  ;; permission in the vocabulary no list can show it). WATCHED: `? IS NULL OR id < ?` in the
   ;; statement; the list ordered by its issue time
   (with-database (path)
     (with-connection (connection path)
@@ -520,7 +520,8 @@ the commit does."
 ;;; What is refused, and what is shown
 
 (define-test a-transition-of-a-token-needs-a-write-transaction
-  ;; WATCH IT FAIL: the check left out: the statements would commit one by one
+  ;; Each also with what it would refuse: there it writes nothing that would ask for itself.
+  ;; WATCHED: the check left out of any of the three
   (with-token-accounts (connection keys)
     (token-add! connection keys 5)
     (let ((credential (store-token-credential :api-token (invariant-uuid 6)))
@@ -529,22 +530,25 @@ the commit does."
                (fail (funcall function) 'type-error)
                (fail (with-read-transaction (connection) (funcall function)) 'type-error)
                (is equalp before (token-rows connection))))
-        (refused! (lambda ()
-                    (create-api-token! connection credential
-                                       :keys keys :session-id (invariant-uuid 1)
-                                       :subject +store-subject+ :permissions '() :maximum 9
-                                       :event-id +store-event-id+ :now +store-now+
-                                       :absolute-ms 90000000 :idle-ms 90000000)))
-        (refused! (lambda ()
-                    (rotate-api-token! connection credential
-                                       :id (invariant-uuid 5) :keys keys
-                                       :session-id (invariant-uuid 1) :subject +store-subject+
-                                       :event-id +store-event-id+ :now +store-now+
-                                       :absolute-ms 90000000 :idle-ms 90000000)))
-        (refused! (lambda ()
-                    (revoke-api-token! connection (invariant-uuid 5) +store-subject+
-                                       :actor +store-subject+ :event-id +store-event-id+
-                                       :now +store-now+)))))))
+        (dolist (session '(1 9))
+          (refused! (lambda ()
+                      (create-api-token! connection credential
+                                         :keys keys :session-id (invariant-uuid session)
+                                         :subject +store-subject+ :permissions '() :maximum 9
+                                         :event-id +store-event-id+ :now +store-now+
+                                         :absolute-ms 90000000 :idle-ms 90000000)))
+          (refused! (lambda ()
+                      (rotate-api-token! connection credential
+                                         :id (invariant-uuid 5) :keys keys
+                                         :session-id (invariant-uuid session)
+                                         :subject +store-subject+
+                                         :event-id +store-event-id+ :now +store-now+
+                                         :absolute-ms 90000000 :idle-ms 90000000))))
+        (dolist (number '(5 9))
+          (refused! (lambda ()
+                      (revoke-api-token! connection (invariant-uuid number) +store-subject+
+                                         :actor +store-subject+ :event-id +store-event-id+
+                                         :now +store-now+))))))))
 
 (define-test the-store-of-tokens-shows-no-argument-in-the-wrong-place
   ;; an identifier's place, or a label's, may hold a credential's text

@@ -15,9 +15,10 @@ so it cannot repeat a defect of the code it judges.")
 image: see CALL-WITH-DIRECTORY.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.idempotency
-                #:idempotency-fragment #:make-keyed-request #:make-record-name
-                #:make-stored-response #:store-response! #:stored-response-body
-                #:stored-response-headers #:stored-response-status)
+                #:+idempotency-window-ms+ #:idempotency-fragment #:make-keyed-request
+                #:make-record-name #:make-stored-response #:remove-expired-records!
+                #:store-response! #:stored-response-body #:stored-response-headers
+                #:stored-response-status)
   (:import-from #:konbini.lib.identity.fixture #:fixture-request-context)
   (:import-from #:konbini.lib.lifecycle
                 #:drain-service! #:health-degraded? #:health-ready? #:health-reasons
@@ -30,7 +31,8 @@ image: see CALL-WITH-DIRECTORY.")
                 #:write-json)
   (:import-from #:konbini.lib.sqlite
                 #:acquire-database-lock! #:close-connection! #:compute-migration-digest
-                #:database-constraint-violation #:database-pool-exhausted
+                #:connection-misuse #:database-busy #:database-constraint-violation
+                #:database-pool-exhausted #:database-statement-failed
                 #:database-unavailable #:database-unavailable-reason #:execute!
                 #:make-migration #:make-registry
                 #:migrate-database!
@@ -90,7 +92,7 @@ image: see CALL-WITH-DIRECTORY.")
                 #:revoke-sessions! #:%new-session-credential
                 #:find-password-candidate #:install-password! #:change-password!
                 ;; WP28 to WP30
-                #:koseki-not-built #:new-credential #:setup-token-lifetime #:api-token-maximum
+                #:new-credential
                 #:look-up-keyed-request #:call-with-keyed-transaction
                 #:setup-token #:make-setup-token #:setup-token-id #:setup-token-subject
                 #:setup-token-issued-at #:setup-token-expires-at #:setup-token-generation

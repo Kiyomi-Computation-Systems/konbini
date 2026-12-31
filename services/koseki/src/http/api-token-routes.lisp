@@ -4,16 +4,6 @@
 ;;;; TOK-08). Handler factories, as in session-routes.lisp. An ApiToken has no ETag: no operation
 ;;;; takes an If-Match for one.
 
-(defun %token-identifier-validator ()
-  "The :VALIDATE of an operation on one token: :PASS has the identifier of its path."
-  (lambda (context request body)
-    (declare (ignore context body))
-    (let ((issue (path-identifier-issue request "token_id")))
-      (if issue
-          (values :refuse (make-refusal "validation_error" :issues (list issue)))
-          (values :pass (cdr (assoc "token_id" (getf request :path-parameters)
-                                    :test #'string=)))))))
-
 (defun %issued-token-answer (service url-builder keyed issue refusal)
   "What the handler of CREATE-API-TOKEN-STAGES or ROTATE-API-TOKEN-STAGES answers. ISSUE, a function
 of a connection in the write transaction, a new credential and a property list of the arguments that
@@ -121,7 +111,7 @@ ended token too, with its state (the owner's answer 4A); not_found for one that 
 subject's."
   (declare (ignore context))
   (make-operation-stages
-   :validate (%token-identifier-validator)
+   :validate (%path-identifier-validator "token_id")
    :handler (lambda (context request id)
               (declare (ignore request))
               (let ((token (with-pooled-connection (connection (koseki-pool service))
@@ -147,7 +137,7 @@ credential_secret_not_replayable, and not conflict. The credential is wiped howe
   (let ((url-builder (getf context :url-builder)))
     (make-operation-stages
      :private-value? t
-     :validate (%token-identifier-validator)
+     :validate (%path-identifier-validator "token_id")
      :idempotency-gate (koseki-gate service "accounts.rotateApiToken")
      :handler
      (lambda (context request id keyed private)
@@ -170,7 +160,7 @@ in one write transaction, the subject as actor: :REVOKED and :UNCHANGED are NO-C
 :NOT-FOUND is not_found, the same for an absent token and for another subject's."
   (declare (ignore context))
   (make-operation-stages
-   :validate (%token-identifier-validator)
+   :validate (%path-identifier-validator "token_id")
    :handler (lambda (context request id)
               (let ((subject (context-subject-id context))
                     (now (service-now service)))

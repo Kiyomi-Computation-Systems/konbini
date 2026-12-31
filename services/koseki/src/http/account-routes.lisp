@@ -147,12 +147,7 @@ ACCOUNT-BODY."
 account in any state is RETRIEVAL-RESPONSE as in OWN-ACCOUNT-STAGES, 200 or 304; none is not_found."
   (declare (ignore context))
   (make-operation-stages
-   :validate (lambda (context request body)
-               (declare (ignore context body))
-               (let ((issue (path-identifier-issue request "subject_id")))
-                 (if issue
-                     (values :refuse (make-refusal "validation_error" :issues (list issue)))
-                     (values :pass nil))))
+   :validate (%path-validator "subject_id")
    :handler (lambda (context request input)
               (declare (ignore context input))
               (let ((account (with-pooled-connection (connection (koseki-pool service))
@@ -165,15 +160,9 @@ account in any state is RETRIEVAL-RESPONSE as in OWN-ACCOUNT-STAGES, 200 or 304;
   "The :VALIDATE of UPDATE-SUBJECT-STAGES."
   (let ((changes-of (account-changes-validator '("login_name" "display_name" "permissions"))))
     (lambda (context request body)
-      (multiple-value-bind (outcome value) (funcall changes-of context request body)
-        (let ((issue (path-identifier-issue request "subject_id")))
-          (if issue
-              (values :refuse
-                      (make-refusal "validation_error"
-                                    :issues (cons issue
-                                                  (and (eq :refuse outcome)
-                                                       (refusal-issues value)))))
-              (values outcome value)))))))
+      (multiple-value-call #'%joined
+        (%path-issues request '("subject_id"))
+        (funcall changes-of context request body)))))
 
 (defun update-subject-stages (service context)
   "PATCH /subjects/{subject_id} of the administration, with If-Match. The manifest's rules have

@@ -5,8 +5,8 @@
 ;;;; api-token-store-tests.lisp.
 
 (define-test an-api-token-passes-with-what-is-left-of-its-grant-until-it-has-expired
-  ;; ADR 0004 AC 3 and AC 5; ADR 0014 AC 11. WATCH IT FAIL: the permissions from the grant alone; <= for < at the expiry;
-  ;; an expired token revoked by the request
+  ;; ADR 0004 AC 3 and AC 5; ADR 0014 AC 11. WATCHED: the permissions from the grant alone; <= for <
+  ;; at the expiry; an expired token revoked by the request
   (call-with-authentication
    (lambda (service connection credential recorder path)
      (declare (ignore credential path))
@@ -62,7 +62,7 @@ the API-TOKEN or NIL."
   (make-credential :api-token id (credential-secret-of 5)))
 
 (define-test a-token-is-used-at-its-first-request-and-then-once-a-minute
-  ;; TOK-02: "under the same 60-second throttle". WATCHED: a write at every request. WATCH IT FAIL:
+  ;; TOK-02: "under the same 60-second throttle". WATCHED: a write at every request. WATCHED:
   ;; none at the first; >= for > at the 60 seconds
   (with-presented-token (connection keys credential)
     (execute! connection "CREATE TABLE touches (at INTEGER)")
@@ -79,21 +79,52 @@ the API-TOKEN or NIL."
       (is equal '(60006 2) (use! -900000))
       (is equal '() (store-audit-rows connection)))))
 
+(defun presented-touching (signal function)
+  "The values of FUNCTION while a write transaction calls SIGNAL, a function of no arguments, in the
+place of what it should do."
+  (sb-int:encapsulate 'konbini.lib.sqlite:call-with-write-transaction 'presented-touching
+                      (lambda (next &rest arguments)
+                        (declare (ignore next arguments))
+                        (funcall signal)))
+  (unwind-protect (funcall function)
+    (sb-int:unencapsulate 'konbini.lib.sqlite:call-with-write-transaction 'presented-touching)))
+
 (define-test a-last-use-that-cannot-be-written-refuses-nothing
   ;; TOK-02: "information only and never affects effectiveness". A session's does (SES-02). WATCHED: the
-  ;; condition let through. WATCH IT FAIL: the conditions of the read handled too
+  ;; condition let through. WATCHED: the conditions of the read handled too
   (with-presented-token (connection keys credential :account (:permissions '("admin"))
                                                     :token (:permissions '("admin")))
-    (execute! connection "CREATE TRIGGER no_touch BEFORE UPDATE ON api_tokens BEGIN SELECT RAISE(ABORT, 'no'); END")
-    (multiple-value-bind (outcome token) (presented-ask connection keys credential)
-      (is eq :pass outcome)
-      (is equal '(:admin) (api-token-permissions token)))
+    (dolist (arguments (cons (list 'database-busy)
+                             (mapcar (lambda (code) (list 'database-statement-failed :code code))
+                                     '(:locked :nomem :readonly :ioerr :corrupt :full :cantopen
+                                       :protocol :notadb))))
+      (multiple-value-bind (outcome token)
+          (presented-touching (lambda () (apply #'error arguments))
+                              (lambda () (presented-ask connection keys credential)))
+        (is eq :pass outcome "~S" arguments)
+        (is equal '(:admin) (and token (api-token-permissions token)) "~S" arguments)))
     (is equal nil (presented-last-use connection))
-    (execute! connection "DROP TRIGGER no_touch")
     (is eq :pass (presented-ask connection keys credential 1))
     (is equal 1 (presented-last-use connection))
     (execute! connection "DROP TABLE api_token_permissions")
     (fail (presented-ask connection keys credential) 'konbini.lib.sqlite:database-error)))
+
+(define-test a-defect-in-the-write-of-the-last-use-is-not-passed-over
+  ;; WATCHED: every DATABASE-ERROR of the write handled
+  (with-presented-token (connection keys credential)
+    ;; a real one: the write asked for inside a read transaction
+    (fail (with-read-transaction (connection) (presented-ask connection keys credential))
+        'connection-misuse)
+    (dolist (arguments '((connection-misuse :reason :closed) (database-constraint-violation)
+                         (database-statement-failed :code :error)
+                         (database-statement-failed :code :misuse)))
+      (is eq (first arguments)
+          (handler-case (presented-touching
+                         (lambda () (apply #'error arguments))
+                         (lambda () (presented-ask connection keys credential)))
+            (konbini.lib.sqlite:database-error (condition) (type-of condition)))
+          "~S" arguments))
+    (is eq :pass (presented-ask connection keys credential))))
 
 (define-test a-last-use-does-not-undo-what-was-written-since-the-token-was-read
   ;; the race of the touch, in both of its forms. WATCHED: either condition of the UPDATE left out
@@ -111,7 +142,7 @@ the API-TOKEN or NIL."
 
 (define-test every-refused-token-writes-nothing-and-takes-the-same-work
   ;; TOK-06; ADR 0004 AC 3; ADR 0012 on the time of an absent credential. WATCHED: the HMAC left
-  ;; out when there is no row; the account's state not asked; an expired token revoked. WATCH IT FAIL:
+  ;; out when there is no row; the account's state not asked; an expired token revoked. WATCHED:
   ;; the HMAC left out once the row has said no; another guard left out
   (dolist (case (list (list nil :pass)
                       (list nil :refuse (presented-other-secret))
@@ -140,7 +171,7 @@ the API-TOKEN or NIL."
           (is equalp before (token-rows connection) "~S" case))))))
 
 (define-test a-token-is-good-under-the-current-and-the-previous-generation
-  ;; ADR 0012, "Verifier-key generations"; ADR 0004 AC 3, "verifier-key-mismatched". WATCH IT FAIL:
+  ;; ADR 0012, "Verifier-key generations"; ADR 0004 AC 3, "verifier-key-mismatched". WATCHED:
   ;; every key tried whatever the row names
   (with-presented-token (connection keys credential)
     (flet ((ask-with (verifier generation)
@@ -161,7 +192,7 @@ the API-TOKEN or NIL."
                                  "t2"))))))
 
 (define-test a-token-may-do-what-is-in-its-grant-and-held-now
-  ;; TOK-02: "expand no stored or effective permission". WATCH IT FAIL: the grant alone; the
+  ;; TOK-02: "expand no stored or effective permission". WATCHED: the grant alone; the
   ;; account's alone; those of another account
   (dolist (case '((() () ()) (("admin") () ()) (() ("admin") ()) (("admin") ("admin") (:admin))))
     (destructuring-bind (grant held expected) case
@@ -186,7 +217,7 @@ the API-TOKEN or NIL."
 ;;; The authenticator
 
 (define-test every-refused-bearer-has-the-answer-of-every-other-and-one-event
-  ;; ADR 0004 AC 3; decisions 22 and 23. WATCH IT FAIL: a code or an event of its own for any
+  ;; ADR 0004 AC 3; decisions 22 and 23. WATCHED: a code or an event of its own for any
   ;; reason; the cookie tried after a token that was refused
   (call-with-authentication
    (lambda (service connection credential recorder path)
@@ -233,7 +264,7 @@ the API-TOKEN or NIL."
        (is equal '() (store-audit-rows connection))))))
 
 (define-test a-token-is-asked-for-no-csrf-token-and-wins-over-the-cookie
-  ;; ADR 0004 AC 5, the token half. WATCH IT FAIL: the rule of a session asked of a token
+  ;; ADR 0004 AC 5, the token half. WATCHED: the rule of a session asked of a token
   (call-with-authentication
    (lambda (service connection credential recorder path)
      (declare (ignore path))
@@ -253,7 +284,7 @@ the API-TOKEN or NIL."
        (is equal '() (authentication-events recorder))))))
 
 (define-test the-credential-of-a-token-is-wiped-and-its-connection-given-back
-  ;; however the authenticator ends. WATCH IT FAIL: a condition of the pool taken for a refusal
+  ;; however the authenticator ends. WATCHED: a condition of the pool taken for a refusal
   (call-with-authentication
    (lambda (service connection credential recorder path)
      (declare (ignore credential recorder path))

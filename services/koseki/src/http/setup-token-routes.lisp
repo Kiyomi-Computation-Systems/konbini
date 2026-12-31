@@ -79,13 +79,7 @@ A retry is 409 credential_secret_not_replayable and makes no token. The credenti
 this ends. No session is looked for again."
   (declare (ignore context))
   (make-operation-stages
-   :validate (lambda (context request body)
-               (declare (ignore context body))
-               (let ((issue (path-identifier-issue request "subject_id")))
-                 (if issue
-                     (values :refuse (make-refusal "validation_error" :issues (list issue)))
-                     (values :pass (cdr (assoc "subject_id" (getf request :path-parameters)
-                                               :test #'string=))))))
+   :validate (%path-identifier-validator "subject_id")
    :idempotency-gate (koseki-gate service "accounts.createPasswordSetup")
    :handler (lambda (context request subject keyed)
               (%issue-password-setup! service context request subject keyed))))

@@ -22,7 +22,8 @@ slot of the instance.")
                 #:close-readiness-probe! #:database-history-state #:make-migration
                 #:make-pool! #:make-registry #:migration-fragment-statements
                 #:open-connection! #:open-readiness-probe! #:pool-lost-count
-                #:connection #:database-error #:execute! #:query-rows #:query-value
+                #:connection #:database-busy #:database-error #:database-statement-failed
+                #:database-statement-failed-code #:execute! #:query-rows #:query-value
                 #:with-pooled-connection #:with-read-transaction #:with-write-transaction)
   (:import-from #:konbini.lib.uuidv7 #:make-uuidv7 #:uuidv7? #:+uuidv7-random-octet-count+)
   (:export #:koseki #:make-koseki-service #:koseki-pool
@@ -38,8 +39,6 @@ slot of the instance.")
            #:hash-capacity-unavailable
            #:verifier-keys-invalid #:verifier-keys-invalid-reason #:verifier-keys-invalid-names
            #:wiped-secret-used #:attempt-budget-inconsistent
-           ;; until the integration of WP28 to WP30
-           #:koseki-not-built #:koseki-not-built-name #:%not-built
            ;; the refusal that names no argument, for the HTTP facet too
            #:%require-unprinted
            ;; password.lisp: the password policy, pure
@@ -111,7 +110,7 @@ slot of the instance.")
            ;; setup-tokens.lisp, redemption.lisp
            #:setup-token #:make-setup-token #:setup-token-id #:setup-token-subject
            #:setup-token-issued-at #:setup-token-expires-at #:setup-token-generation
-           #:redemption-candidate #:redemption-token #:redemption-revision #:redemption-account
+           #:redemption-token #:redemption-revision #:redemption-account
            #:revoke-setup-tokens! #:issue-setup-token! #:find-redemption-candidate #:redeem!
            #:redeem-setup-token!
            ;; api-token-rules.lisp, pure

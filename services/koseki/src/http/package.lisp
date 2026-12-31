@@ -41,7 +41,7 @@ Loading this system registers nothing: the application reads the manifests and t
                 #:find-account #:list-accounts #:replace-account!
                 #:change-password! #:+stored-permissions+
                 ;; WP28 to WP30
-                #:%not-built #:new-credential #:setup-token-lifetime #:api-token-maximum
+                #:new-credential #:setup-token-lifetime #:api-token-maximum
                 #:look-up-keyed-request #:call-with-keyed-transaction
                 #:setup-token #:setup-token-id #:setup-token-issued-at #:setup-token-expires-at
                 #:setup-token-generation #:issue-setup-token! #:redeem-setup-token!

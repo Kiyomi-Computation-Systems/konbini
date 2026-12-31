@@ -3,7 +3,7 @@
 ;;;; The representation ApiToken, and the body that makes one. The helpers are prefixed TOKEN-BODY-.
 
 (define-test an-api-token-is-shown-without-its-secret-unless-that-is-given
-  ;; FL-KOS-SECRET-01; TOK-08; the owner's answer 4A. WATCH IT FAIL: the member token written as null
+  ;; FL-KOS-SECRET-01; TOK-08; the owner's answer 4A. WATCHED: the member token written as null
   ;; when it is not given; state in the metadata; a missing label left out
   (let* ((token (make-api-token :id *canary-credential-id* :subject +store-subject+ :label nil
                                 :permissions '(:admin) :issued-at +store-now+ :generation "t2"
@@ -22,7 +22,7 @@
           (write-json (api-token-body token +store-now+ :text "abc"))))))
 
 (define-test a-token-body-takes-each-member-from-its-own-slot
-  ;; WATCH IT FAIL: two times exchanged; the grant left out; the subject or the time of the
+  ;; WATCHED: two times exchanged; the grant left out; the subject or the time of the
   ;; revocation shown
   (let ((token (make-api-token :id "canary-id" :subject "canary-subject" :label "laptop"
                                :permissions '() :generation "t9" :issued-at 0 :last-used-at 1000
@@ -65,7 +65,7 @@ each issue."
                    (konbini.lib.http:refusal-issues value))))))
 
 (define-test the-body-of-a-new-token-is-read-into-its-label-grant-and-expiry
-  ;; the owner's answer 3A. WATCH IT FAIL: permissions optional; a null that is refused; the label
+  ;; the owner's answer 3A. WATCHED: permissions optional; a null that is refused; the label
   ;; not normalized
   (flet ((passed (label permissions expires-at)
            (list :label label :permissions permissions :expires-at expires-at)))
@@ -84,7 +84,7 @@ each issue."
         (token-body-read "{\"permissions\":[],\"expires_at\":\"1970-01-01T00:00:00Z\"}"))))
 
 (define-test the-body-of-a-new-token-is-refused-with-every-fault-and-no-value
-  ;; WATCHED: the first issue alone. WATCH IT FAIL: an empty label taken for none
+  ;; WATCHED: the first issue alone. WATCHED: an empty label taken for none
   (flet ((issues (&rest members)
            (token-body-read (format nil "{~{~A~^,~}}" members))))
     (let ((good "\"permissions\":[]"))

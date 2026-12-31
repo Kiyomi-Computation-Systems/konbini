@@ -341,8 +341,8 @@ of STORE-ACCOUNT!, and her setup token 1, whose verifier is of KEYS."
           (is equalp before (setup-rows connection) "~A" event))))))
 
 (define-test a-token-that-was-revoked-is-never-consumed-too
-  ;; the table's own rule stands behind the guard: 0005, password_setup_tokens_one_end. WATCH IT
-  ;; FAIL: the CHECK left out of 0005
+  ;; the table's own rule stands behind the guard: 0005, password_setup_tokens_one_end. WATCHED: the
+  ;; CHECK left out of 0005
   (with-setup-store (connection keys)
     (execute! connection "UPDATE password_setup_tokens SET revoked_at_ms = 1")
     (fail (execute! connection "UPDATE password_setup_tokens SET consumed_at_ms = 1")

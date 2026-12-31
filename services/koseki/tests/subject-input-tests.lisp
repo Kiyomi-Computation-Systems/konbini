@@ -17,7 +17,7 @@ POINTER) of each issue."
                 (konbini.lib.http:refusal-issues value)))))
 
 (define-test a-new-account-is-named-in-full-and-a-state-is-one-of-two-words
-  ;; KAC-01, KAC-05. FAILS on the stub: KOSEKI-NOT-BUILT. WATCHED: a missing member taken as it is
+  ;; KAC-01, KAC-05. WATCHED: a missing member taken as it is
   ;; by the PATCH, where each is optional
   (flet ((creation (text) (subject-judged (subject-creation-validator) text))
          (state (text) (subject-judged (subject-state-validator) text)))

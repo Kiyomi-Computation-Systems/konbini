@@ -128,12 +128,7 @@ REVOKE-SESSION! in one write transaction, the subject as actor:
   (declare (ignore context))
   (make-operation-stages
    :private-value? t
-   :validate (lambda (context request body)
-               (declare (ignore context body))
-               (let ((issue (path-identifier-issue request "session_id")))
-                 (if issue
-                     (values :refuse (make-refusal "validation_error" :issues (list issue)))
-                     (values :pass (path-identifier request "session_id")))))
+   :validate (%path-identifier-validator "session_id")
    :handler (lambda (context request id private)
               (let ((subject (context-subject-id context)))
                 (ecase (%call-with-sessions

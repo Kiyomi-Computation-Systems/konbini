@@ -3,7 +3,7 @@
 ;;;; Disabling and enabling an account (KAC-04 to KAC-06). The helpers are prefixed STATE-.
 
 (define-test a-disabled-account-has-nothing-left-that-was-good
-  ;; KAC-05, KAC-06; FL-KOS-LIFE-01. FAILS on the stub: KOSEKI-NOT-BUILT. WATCHED: each of the
+  ;; KAC-05, KAC-06; FL-KOS-LIFE-01. WATCHED: each of the
   ;; three revocations left out in turn; a revocation cleared by the enabling
   (with-database (path)
     (with-connection (connection path)

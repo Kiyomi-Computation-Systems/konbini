@@ -52,3 +52,30 @@ else NIL. It is never normalized: another spelling of an identifier is refused, 
   (unless (uuidv7? (path-identifier request name))
     (make-validation-issue :path "invalid_identifier" "Must be a UUIDv7 in lower case."
                            :parameter name)))
+
+(defun %path-issues (request names)
+  "The PATH-IDENTIFIER-ISSUE of each of the path parameters NAMES of REQUEST that has one."
+  (remove nil (mapcar (lambda (name) (path-identifier-issue request name)) names)))
+
+(defun %joined (issues outcome value)
+  "OUTCOME and VALUE, a validator's two values, when ISSUES is empty; else the refusal
+validation_error with ISSUES and then those of VALUE when it is a refusal too."
+  (if (endp issues)
+      (values outcome value)
+      (values :refuse
+              (make-refusal "validation_error"
+                            :issues (append issues
+                                            (and (eq :refuse outcome) (refusal-issues value)))))))
+
+(defun %path-validator (&rest names)
+  "The :VALIDATE of an operation that takes nothing but the identifiers NAMES in its path."
+  (lambda (context request body)
+    (declare (ignore context body))
+    (%joined (%path-issues request names) :pass nil)))
+
+(defun %path-identifier-validator (name)
+  "The :VALIDATE of an operation that takes nothing but the identifier NAME in its path: :PASS has
+it."
+  (lambda (context request body)
+    (declare (ignore context body))
+    (%joined (%path-issues request (list name)) :pass (path-identifier request name))))

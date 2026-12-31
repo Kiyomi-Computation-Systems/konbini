@@ -281,16 +281,29 @@ account, NIL where there is none."
                           :expires-at expires-at :generation generation
                           :revoked-at revoked-at))))))
 
+(defun %database-failing? (condition)
+  "True when CONDITION, a DATABASE-ERROR, says that the database was busy or that its storage
+failed: nothing that the calling code did. A misused connection, a violated constraint and a
+statement that SQLite does not take are defects of the code."
+  (typecase condition
+    (database-busy t)
+    (database-statement-failed
+     (and (member (database-statement-failed-code condition)
+                  '(:locked :nomem :readonly :ioerr :corrupt :full :cantopen :protocol :notadb))
+          t))))
+
 (defun %touch-api-token! (connection id now)
   "Set the last use of the token ID to NOW, unless it was revoked since or was used later. No value,
-also when it could not be written."
-  (handler-case
+also when the database is busy or failing (%DATABASE-FAILING?): the last use is information only,
+and the next one tries again. Every other condition passes through."
+  (block touch
+    (handler-bind ((database-error (lambda (condition)
+                                     (when (%database-failing? condition)
+                                       (return-from touch)))))
       (with-write-transaction (connection)
         (execute! connection
                   "UPDATE api_tokens SET last_used_at_ms = ? WHERE id = ? AND revoked_at_ms IS NULL AND (last_used_at_ms IS NULL OR last_used_at_ms < ?)"
-                  now id now))
-    ;; it is information only, and the next use tries again
-    (database-error () nil))
+                  now id now))))
   (values))
 
 (defun authenticate-api-token! (connection credential &key keys now)
@@ -304,9 +317,9 @@ not accepted, revoked, expired at NOW, or the account not active.
 - :REFUSE writes nothing: an expired token is not revoked here (TOK-06).
 - When the token was never used or TOUCH-DUE?, one conditional UPDATE sets last_used_at_ms to NOW where
   the row is still not revoked and its value would not move back. The API-TOKEN's LAST-USED-AT is
-  the one that was read, before this write. A DATABASE-ERROR of this write
-  alone is handled here, and the token passes all the same: its last use is information only
-  (TOK-02). Every other DATABASE-ERROR passes through.
+  the one that was read, before this write. When this write cannot be made because the database is
+  busy or failing, the token passes all the same: its last use is information only (TOK-02). Every
+  other DATABASE-ERROR passes through, of this write too.
 
 A permission in either table that is not of the vocabulary is an error, never dropped. No event, no
 audit row."

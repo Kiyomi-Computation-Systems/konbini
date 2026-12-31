@@ -84,6 +84,7 @@ database."
   :depends-on ("konbini.service.koseki" "konbini.service.koseki/http" "alexandria"
                "ironclad/digest/md5" "ironclad/digest/sha1" "ironclad/digest/sha256"
                "konbini.lib.config" "konbini.lib.http" "konbini.lib.idempotency"
+               "konbini.lib.idempotency/conformance"
                "konbini.lib.identity" "konbini.lib.identity/fixture" "konbini.lib.json"
                "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.sqlite"
                "konbini.lib.test-support"
@@ -143,9 +144,11 @@ database."
                (:file "account-input-tests")
                (:file "keyed-record-tests")
                (:file "keyed-answer-tests")
+               (:file "idempotency-conformance-tests")
                (:file "bearer-tests")
                (:file "setup-token-tests")
                (:file "redemption-tests")
+               (:file "credential-canary-tests")
                (:file "setup-token-body-tests")
                (:file "api-token-rule-tests")
                (:file "api-token-store-tests")
