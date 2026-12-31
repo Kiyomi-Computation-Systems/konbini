@@ -53,11 +53,6 @@ the handle is not used again either way."
   (with-translated-errors (path :statement)
     (with-sqlite-floats (sqlite:disconnect handle))))
 
-(defun %exists-at? (path)
-  "True when anything is at PATH, a dangling symbolic link and a directory
-included: lstat(2) does not follow a link."
-  (and (sb-unix:unix-lstat path) t))
-
 ;;; Linux values, the same on x86-64 and arm64 (see src/lock.lisp).
 (defconstant +o-wronly+ 1 "O_WRONLY on Linux.")
 (defconstant +o-creat+ #o100 "O_CREAT on Linux.")

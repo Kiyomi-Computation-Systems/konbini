@@ -594,3 +594,136 @@ by FORGING-SQL, a statement run round the library."
 (defun history-of-if-table (path)
   (and (member "schema_migrations" (table-names-of path) :test #'string=)
        (history-of path)))
+
+;;; An orphan log: a write-ahead log whose main file is absent (MD-LIF-110)
+
+(cffi:defcfun ("utime" %ol-utime) :int
+  (path :string) (times :pointer))
+
+(defun ol-backdate! (path)
+  "Give the file PATH the times of 2001-09-09, so that any write shows."
+  (cffi:with-foreign-object (times :long 2)
+    (setf (cffi:mem-aref times :long 0) 1000000000
+          (cffi:mem-aref times :long 1) 1000000000)
+    (is = 0 (%ol-utime path times))))
+
+(defun ol-state (path)
+  "The octets, the inode and the time of the last write of the file PATH, or NIL
+when it is absent."
+  (multiple-value-bind (ok device inode) (sb-unix:unix-stat path)
+    (declare (ignore device))
+    (and ok (list (read-octets path) inode (file-write-date path)))))
+
+(defun ol-files-of-a-killed-writer (directory)
+  "The octets of the main file, the log and its index of an items database whose
+writer has the row only-in-the-log in the log alone."
+  (let ((path (migrated-path (sub-directory directory "writer") (items-registry))))
+    (with-connection (writer path :worker)
+      (execute! writer "INSERT INTO items (label, qty) VALUES ('only-in-the-log', 1)")
+      (mapcar (lambda (suffix) (read-octets (concatenate 'string path suffix)))
+              '("" "-wal" "-shm")))))
+
+(defun ol-check-refused (directory path description)
+  "Check that MIGRATE-DATABASE! refuses PATH for its orphan log and that every
+file of DIRECTORY stays as it was; the lock file is the only one it may add."
+  (acquire-database-lock! path)
+  (let ((names (directory-names directory))
+        (log-file (concatenate 'string path "-wal"))
+        (index-file (concatenate 'string path "-shm")))
+    (dolist (file (list log-file index-file))
+      (when (probe-file file) (ol-backdate! file)))
+    (let* ((before (list (ol-state log-file) (ol-state index-file)))
+           (condition (condition-of (lambda () (migrate-at! path (items-registry))))))
+      (is eq 'database-unavailable (type-of condition) "~A" description)
+      (when (typep condition 'database-unavailable)
+        (is eq :orphan-log (database-unavailable-reason condition) "~A" description)
+        (is equal path (database-error-path condition) "~A" description)
+        (true (text-contains? path (report-of condition)) "~A: the report names the path"
+              description))
+      (is equal names (directory-names directory) "~A: no file came or went" description)
+      (true (equalp before (list (ol-state log-file) (ol-state index-file)))
+            "~A: the files are the ones that were there" description))))
+
+(define-test migrate-refuses-an-orphan-log-and-leaves-every-file
+  (with-temporary-directory (directory)
+    (destructuring-bind (main log-octets index-octets) (ol-files-of-a-killed-writer directory)
+      (true (plusp (length log-octets)))
+      (let* ((live (sub-directory directory "live"))
+             (path (database-path-in live "app.db"))
+             (log-file (concatenate 'string path "-wal"))
+             (index-file (concatenate 'string path "-shm")))
+        (write-octets! log-file log-octets)
+        (ol-check-refused live path "a log alone")
+        (write-octets! index-file index-octets)
+        (ol-check-refused live path "a log and its index")
+        ;; What the refusal is for: with its main file back, the commit is there
+        (write-octets! path main)
+        (is equal '() (migrate-at! path (items-registry)))
+        (is equal '("only-in-the-log") (item-labels path))))))
+
+(define-test migrate-refuses-an-orphan-log-that-is-empty-or-a-dangling-link
+  (with-temporary-directory (directory)
+    (let ((path (database-path-in directory "app.db")))
+      (write-octets! (concatenate 'string path "-wal") (octet-vector))
+      (ol-check-refused directory path "an empty log"))
+    (let* ((linked (database-path-in directory "linked.db"))
+           (log-file (concatenate 'string linked "-wal")))
+      (is = 0 (make-symlink! (database-path-in directory "nowhere") log-file))
+      (is eq :orphan-log (reason-of (lambda () (migrate-at! linked (items-registry)))))
+      (true (sb-unix:unix-lstat log-file) "the link is there")
+      (false (probe-file linked)))))
+
+(define-test migrate-still-takes-a-path-whose-files-are-no-orphan-log
+  (with-temporary-directory (directory)
+    (let* ((path (database-path-in directory "app.db"))
+           (log-file (concatenate 'string path "-wal"))
+           (index-file (concatenate 'string path "-shm")))
+      ;; an index without a log holds no commit
+      (write-octets! index-file (octet-vector))
+      (is equal '("0001-items") (migrate-at! path (items-registry)) "an index alone")
+      ;; what a preflight leaves beside a database that was closed cleanly
+      (true (verification-ok? (verify-database path (items-registry))))
+      (is equalp (octet-vector) (read-octets log-file))
+      (true (probe-file index-file))
+      (is equal '() (migrate-at! path (items-registry)) "empty companions"))))
+
+(define-test migrate-keeps-the-commits-of-a-killed-writers-log
+  (with-temporary-directory (directory)
+    (destructuring-bind (main log-octets index-octets) (ol-files-of-a-killed-writer directory)
+      (declare (ignore index-octets))
+      (let ((path (database-path-in (sub-directory directory "live") "app.db"))
+            (longer (apply #'registry-of
+                           (append (registry-migrations (items-registry))
+                                   (list (fixture-migration "0002-more"
+                                                            "CREATE TABLE more (x)"))))))
+        (write-octets! path main)
+        (write-octets! (concatenate 'string path "-wal") log-octets)
+        (is equal '("0002-more") (migrate-at! path longer))
+        (is equal '("only-in-the-log") (item-labels path))))))
+
+(define-test a-raw-migration-open-refuses-an-orphan-log-and-leaves-it
+  ;; The rule is OPEN-CONNECTION!'s, not the runner's alone.
+  (with-temporary-directory (directory)
+    (let* ((log-octets (second (ol-files-of-a-killed-writer directory)))
+           (live (sub-directory directory "live"))
+           (path (database-path-in live "app.db"))
+           (log-file (concatenate 'string path "-wal")))
+      (write-octets! log-file log-octets)
+      (is eq :orphan-log
+          (reason-of (lambda () (close-connection! (open-connection! path :migration)))))
+      (is equal '("app.db-wal") (directory-names live))
+      (true (equalp log-octets (read-octets log-file)) "the log is unchanged"))))
+
+(define-test an-orphan-log-in-a-directory-that-cannot-be-written-is-read-only
+  ;; The directory is judged first: no remedy for the log works before it is mended.
+  (if (running-as-root?)
+      (note-root! "an-orphan-log-in-a-directory-that-cannot-be-written-is-read-only")
+      (with-temporary-directory (directory)
+        (let ((path (database-path-in directory "app.db"))
+              (directory-path (string-right-trim "/" directory)))
+          (write-octets! (concatenate 'string path "-wal") (octet-vector 1))
+          (unwind-protect
+               (progn
+                 (is = 0 (%chmod directory-path #o555))
+                 (is eq :read-only (reason-of (lambda () (open-connection! path :migration)))))
+            (%chmod directory-path #o755))))))

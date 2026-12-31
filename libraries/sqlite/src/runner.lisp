@@ -177,7 +177,9 @@ as an RFC 3339 string; APPLICATION-REVISION is a non-secret string.
 Steps:
 1. Open a :MIGRATION connection, which creates a fresh file. An outside
    writer that blocks the opening for the whole busy timeout is
-   MIGRATION-LOCKED too.
+   MIGRATION-LOCKED too. A path with no main file and a -wal beside it is
+   refused, DATABASE-UNAVAILABLE :ORPHAN-LOG, and every file stays as it was
+   (MD-LIF-110).
 2. Take SQLite's write lock with BEGIN IMMEDIATE. A wait that fails is
    MIGRATION-LOCKED; nothing is retried and nothing is changed.
 3. Under that lock judge the history. A mismatch is signalled before any
