@@ -17,6 +17,14 @@
     (is equal "{\"id\":\"1\",\"name\":\"Zoë\",\"none\":[]}" (gate-text (stored-answer answer)))
     (is equal (write-json (third answer)) (write-json (third again)))))
 
+(define-test an-answer-of-another-shape-is-refused-without-being-shown
+  ;; DESTRUCTURING-BIND's condition prints the answer. WATCHED: the answer destructured unchecked
+  (dolist (answer (list (list 201 "canary-marker")
+                        (list 201 '() :null "canary-marker")
+                        (list* 201 '() "canary-marker")
+                        "canary-marker"))
+    (credential-refusal-is-silent "an answer" (lambda () (stored-answer answer)))))
+
 (define-test the-record-of-a-secret-is-a-refusal-that-says-which-credential-was-made
   ;; FL-KOS-SECRET-01; ADR 0014, "Idempotency and retries"; the owner's open question (b), whose
   ;; answer changes the one text here. WATCHED: the members at the top, beside credential

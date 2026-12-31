@@ -6,12 +6,20 @@
 
 (defstruct (setup-token (:copier nil))
   "A setup token as an administrator may see it: no verifier and no secret. GENERATION is the label
-of its verifier key. Times are Unix milliseconds."
+of its verifier key. Times are Unix milliseconds. It prints its type and its identifier only."
   (id "" :type string :read-only t)
   (subject "" :type string :read-only t)
   (issued-at 0 :type integer :read-only t)
   (expires-at 0 :type integer :read-only t)
   (generation "" :type string :read-only t))
+
+(defmethod print-object ((token setup-token) stream)
+  (print-unreadable-object (token stream)
+    (format stream "SETUP-TOKEN ~A" (setup-token-id token))))
+
+(defmethod describe-object ((token setup-token) stream)
+  "As PRINT-OBJECT."
+  (format stream "~&~S~%" token))
 
 (defstruct (redemption-candidate (:conc-name redemption-) (:copier nil)
                                  (:constructor %make-redemption-candidate

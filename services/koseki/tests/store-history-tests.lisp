@@ -1488,8 +1488,13 @@ functions that the docstrings of the product say are called.")
     (list
      (cons "a disabling that leaves the sessions" (changed 'revoke-sessions! (constantly 0)))
      (cons "a disabling that leaves the API tokens" (changed 'revoke-api-tokens! (constantly 0)))
+     ;; without the index of 0005, which would refuse the second token before the replay could
+     ;; compare
      (cons "a disabling and an issue that leave the setup tokens"
-           (changed 'revoke-setup-tokens! (constantly 0)))
+           (lambda (driver function)
+             (execute! (store-history-connection driver)
+                       "DROP INDEX password_setup_tokens_one_active")
+             (funcall (changed 'revoke-setup-tokens! (constantly 0)) driver function)))
      (cons "a disabling without its event"
            (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'account_disabled' BEGIN DELETE FROM audit_events WHERE id = new.id; END"))
      (cons "an enabling that brings the API tokens back"

@@ -1903,6 +1903,55 @@ integrator, one review.
   planted; the integrator corrected each. A comment that says =WATCHED=
   is now planted by someone other than its author before a batch merges.
 
+** From WP28 to WP30
+
+Built together: a skeleton, four builders on disjoint files, an
+integrator, one review.
+
+- Migrations =0005-password-setup-tokens=, =0006-api-tokens= (the tokens
+  and their permissions) and =0007-idempotency-record-subjects=.
+- A setup token is issued by an administrator and redeemed by its holder,
+  whom nobody authenticated: the redemption's event has no actor and names
+  the token. Nothing lists, reads or revokes a setup token: a newer one, a
+  disabling or a deletion ends it. The database holds one active setup
+  token for an account, by a partial unique index.
+- Every failed redemption answers alike. One costs a hash: the account was
+  edited while the hash ran. Only the holder of a valid token reaches it.
+- An API token's grant is stored when it is made and never exceeds its
+  owner's permissions then; each request uses the grant that the owner
+  still holds. A token without =expires_at= does not expire (ADR 0014).
+  =expires_at= is accepted in any RFC 3339 form and answered in the
+  canonical one.
+- Disabling an account ends its sessions and revokes its API tokens and
+  setup tokens in the same transaction. Enabling it brings none back.
+- An API token's state words (=active=, =expired=, =revoked=; a
+  revocation at or after expiry still reads =expired=) are in one
+  function, =api-token-state=, and the members of
+  =credential_secret_not_replayable= (a nested =credential= with =id=,
+  =created_at=, =expires_at=, =key_generation=) in one,
+  =%not-replayable-members=. The owner has not confirmed either.
+- A keyed operation whose stored record names an account other than its
+  caller writes a row of 0007 in the record's transaction: creating an
+  account, and issuing a setup token for one. Creating and rotating an
+  API token name only their caller. WP36 deletes the rows by
+  =about_subject= and the records by their caller, before the account.
+- The answer that shows a credential's secret is built after the commit.
+  If that fails, the secret is lost: the retry answers
+  =credential_secret_not_replayable= and the token is revoked and made
+  again. It needs a failure between the commit and the answer.
+- A token revoked between its reading and the writing of its last use
+  passes that one request. The last use is information only: a busy
+  database skips it, after the connection's busy timeout (only a probe
+  connection may shorten that; measured at 5 s behind a long writer).
+- A clock set back makes an expired token count as live again, so an
+  account can pass its greatest number of tokens until the clock catches
+  up. Not corrected.
+- A body sent to an operation that takes none (issuing a setup token,
+  rotating) is ignored but is part of the key's digest.
+- The idempotency library's conformance kit runs against Koseki.
+- The coverage manifest: the evidence cells of the rows built here are
+  filled; none leaves =planned=, as "From WP25 and WP26" says.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1936,3 +1985,4 @@ integrator, one review.
 | 2026-12-31 | One builder, one read-only review, the foreman | WP33 as built | The review showed two defects by runs with real processes: the deletion opening could write a database whose lock nobody held, when a directory appeared after the start; and a missing database answered "unavailable" where the records say there is no data. It found a test removed as needless that was the only guard of a keyed replay, three planted defects that survived, and that two participants of one identifier were accepted. All corrected. | MD-LIF-123 |
 | 2026-12-31 | A designer, seven builders in parallel (one on Sonnet), one read-only review, a fixer, the foreman, the owner on every permanent form | WP22 to WP24 as built | The review found no defect of the product. Eleven kinds of failed sign-in answered alike, with one hash each; 32 reservations at once never passed a limit; no secret was in any printed object, column or file. It found two main claims no test held, a ticket that a terminated thread could leave held, and that the front door bounds no header's size. Of 27 planted defects 22 were caught and 3 survived, since closed. | MD-LIF-124, FL-APP-23 to FL-APP-25. ADR 0014 amended. The owner's answers of the day are in MD-LIF-124 |
 | 2026-12-31 | A skeleton writer, three builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP25 and WP26 as built | The review found the product right on every probe and no test that used a session between the idle and the absolute lifetime: the two values could be swapped at three callers unnoticed, and at one of them a session that was ended went on working. It found the race of a password change with a sign-in untested, and two tests that depended on the machine's speed. Of 23 planted defects 6 survived, since closed. | MD-LIF-125. ADR 0014's =GET /sessions= row reworded |
+| 2026-12-31 | A skeleton writer, four builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP28 to WP30 as built | The review found no defect of the code and no fault of the schema. No secret was in any column, file, log event or printed object; no grant exceeded its owner. Nobody held that a cursor of the administrator's two lists belongs to the administrator who made it. The record of issuing a setup token kept the identifier of an account after its deletion, for up to a week. Of 30 planted defects 29 were caught; the integrator planted the 106 defects that test comments named and corrected one test. | MD-LIF-126 |

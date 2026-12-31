@@ -371,9 +371,12 @@
 
 (define-test an-administrator-reads-what-is-good-of-one-account-page-by-page
   ;; The owner's answers 1A and 4A; ADR 0014 AC 56. WATCHED: the subject of the path left out of
-  ;; the cursor's scope; the administrator's own shown; an absent account answered with a page
+  ;; the cursor's scope; the administrator's own shown; an absent account answered with a page; the
+  ;; scope of the account of the path and not of the administrator who asks (ADR 0003: "Cursors
+  ;; cannot be reused across subjects, operations, filters, or sorts")
   (ksu-call
    (lambda (application port path hana)
+     (ksa-administrator! path +ksi-yui+ "yui" :phc (ksi-hash application))
      (dolist (number '(1 2 3))
        (ksd-session! application path +ksi-ren+ number)
        (ks-add-api-token! application path :subject +ksi-ren+ :id (ksd-number number)
@@ -387,10 +390,11 @@
      (ks-add-api-token! application path :id (ksd-number 6) :octet 6)
      (kss-execute! path "UPDATE api_tokens SET issued_at_ms = 1, expires_at_ms = 2 WHERE id = ?"
                    (ksd-number 5))
-     (dolist (row '(("/sessions" "id" "created_at" "last_used_at" "key_generation")
-                    ("/api-tokens" "id" "label" "permissions" "created_at" "last_used_at"
-                     "expires_at" "key_generation" "state")))
-       (destructuring-bind (list &rest names) row
+     (dolist (row (let ((yui (ks-session-headers port "yui")))
+                    (list (list "/sessions" yui "id" "created_at" "last_used_at" "key_generation")
+                          (list "/api-tokens" yui "id" "label" "permissions" "created_at"
+                                "last_used_at" "expires_at" "key_generation" "state"))))
+       (destructuring-bind (list yui &rest names) row
          (flet ((page (subject query)
                   (ksd-page port hana (concatenate 'string (ksa-subject subject) list query))))
            (let ((all (mapcar #'ksd-number '(3 2 1))))
@@ -405,6 +409,12 @@
                    (page +ksi-ren+ (format nil "?limit=2&cursor=~A" cursor))
                  (is equal (subseq all 2) (ksd-ids items))
                  (is eq nil end))
+               ;; nor is it good for another administrator, who reads the same list
+               (let ((target (concatenate 'string (ksa-subject +ksi-ren+) list)))
+                 (is equal all (ksd-ids (ksd-page port yui target)) "~A" list)
+                 (is equal '(422 "invalid_cursor")
+                     (ksd-page port yui (format nil "~A?cursor=~A" target cursor))
+                     "~A" list))
                ;; a cursor is good for one account's list alone
                (is equal '(422 "invalid_cursor")
                    (page +ks-subject+ (format nil "?cursor=~A" cursor)))
