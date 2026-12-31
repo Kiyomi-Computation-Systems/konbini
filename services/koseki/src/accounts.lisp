@@ -24,9 +24,20 @@ it. This system does not depend on that library, so a test holds the two equal."
 written."
   (and (stringp value) (eq :current (phc-standing value))))
 
-(defun %login-name-held? (connection login-name)
-  "True when an account in any state holds LOGIN-NAME."
-  (nth-value 1 (query-value connection "SELECT 1 FROM accounts WHERE login_name = ?" login-name)))
+(defun %login-name-held? (connection login-name &optional except)
+  "True when an account in any state holds LOGIN-NAME; with EXCEPT, a subject, one other than that."
+  (nth-value 1 (if except
+                   (query-value connection
+                                "SELECT 1 FROM accounts WHERE login_name = ? AND subject <> ?"
+                                login-name except)
+                   (query-value connection "SELECT 1 FROM accounts WHERE login_name = ?"
+                                login-name))))
+
+(alexandria:define-constant +counted-administrators+
+    "FROM accounts JOIN account_permissions USING (subject) JOIN password_credentials USING (subject) WHERE state = 'active' AND permission = 'admin'"
+  :test #'string=
+  :documentation "The rows of the administrators that count: those that are active, hold admin and
+have a password, so can sign in. The one place of this rule.")
 
 (defun provision-account! (connection &key subject login-name display-name permissions phc
                                         event-id actor request-id now)
@@ -80,7 +91,7 @@ admin and has a password, else :NO-ACTIVE-ADMIN. One read transaction. WP36 adds
   (flet ((some-row? (sql) (nth-value 1 (query-value connection sql))))
     (with-read-transaction (connection)
       (cond ((not (some-row? "SELECT 1 FROM accounts LIMIT 1")) :no-accounts)
-            ((some-row? "SELECT 1 FROM accounts JOIN account_permissions USING (subject) JOIN password_credentials USING (subject) WHERE state = 'active' AND permission = 'admin' LIMIT 1")
+            ((some-row? (concatenate 'string "SELECT 1 " +counted-administrators+ " LIMIT 1"))
              :present)
             (t :no-active-admin)))))
 
@@ -107,20 +118,24 @@ own check would."
   (%require-unprinted phc '(or null string))
   (%make-sign-in-candidate subject state phc version))
 
+(defun %candidate-of-row (row)
+  "The SIGN-IN-CANDIDATE of ROW, its subject, state, hash and version, or NIL for NIL."
+  (when row
+    ;; no DESTRUCTURING-BIND: its condition would hold the hash
+    (multiple-value-bind (subject state phc version) (values-list row)
+      (make-sign-in-candidate :subject subject
+                              :state (cdr (assoc state +account-state-texts+ :test #'string=))
+                              :phc phc :version version))))
+
 (defun find-sign-in-candidate (connection login-name)
   "The SIGN-IN-CANDIDATE of the account that holds LOGIN-NAME, a normalized name, or NIL. One
 statement, and no lock is kept."
   (%require-unprinted connection 'connection)
   (%require-unprinted login-name 'string)
-  (let ((row (first (query-rows connection
-                                "SELECT subject, state, phc, version FROM accounts LEFT JOIN password_credentials USING (subject) WHERE login_name = ?"
-                                login-name))))
-    (when row
-      ;; no DESTRUCTURING-BIND: its condition would hold the hash
-      (multiple-value-bind (subject state phc version) (values-list row)
-        (make-sign-in-candidate :subject subject
-                                :state (cdr (assoc state +account-state-texts+ :test #'string=))
-                                :phc phc :version version)))))
+  (%candidate-of-row
+   (first (query-rows connection
+                      "SELECT subject, state, phc, version FROM accounts LEFT JOIN password_credentials USING (subject) WHERE login_name = ?"
+                      login-name))))
 
 (defun candidate-current? (connection candidate)
   "True when the account of CANDIDATE is active now and its password has the same PHC string and
@@ -138,9 +153,7 @@ version (PWD-02's guards 3 and 4). Ask it inside the write transaction that issu
 standing is :CURRENT, in the place of CANDIDATE's, advance the credential's version by one, and
 append :PASSWORD-REHASHED with the account as subject and actor. The account's revision and its
 updated_at_ms do not move, and no other credential is touched. No value."
-  (%require-unprinted connection 'connection)
-  (%require-unprinted connection
-                      '(satisfies konbini.lib.sqlite:connection-in-write-transaction?))
+  (%require-write-transaction connection)
   (%require-unprinted candidate 'sign-in-candidate)
   (%require-unprinted phc '(satisfies %current-phc?))
   ;; asked again here, so that no hash of an old password takes the place of a newer one

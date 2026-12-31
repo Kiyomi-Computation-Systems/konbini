@@ -31,26 +31,38 @@ database."
                (:file "attempt")
                (:file "service")
                (:file "create-admin")
-               (:file "sign-in"))
+               (:file "sign-in")
+               (:file "account-rules")
+               (:file "account-records")
+               (:file "session-operations")
+               (:file "password-change"))
   :in-order-to ((test-op (test-op "konbini.service.koseki/tests"))))
 
 (defsystem "konbini.service.koseki/http"
   :description "The HTTP facet of konbini.service.koseki."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.http" "konbini.lib.identity" "konbini.lib.json" "konbini.lib.openapi"
-               "konbini.lib.sqlite" "konbini.service.koseki")
+  :depends-on ("alexandria" "konbini.lib.http" "konbini.lib.identity" "konbini.lib.json"
+               "konbini.lib.openapi" "konbini.lib.sqlite" "konbini.lib.uuidv7"
+               "konbini.service.koseki" "serapeum")
   :pathname "src/http/"
   :serial t
   :components ((:file "package")
                (:file "cookie")
                (:file "cookie-reader")
                (:file "authentication")
+               (:file "pages")
                (:file "session-body")
                (:file "sign-in-route")
+               (:file "account-body")
+               (:file "account-input")
+               (:file "session-routes")
+               (:file "password-route")
+               (:file "account-routes")
                (:file "routes")
-               ;; The fragment is compiled into fragment.lisp.
+               ;; The fragments are compiled into fragment.lisp.
                (:static-file "openapi.yaml" :pathname "../../openapi.yaml")
-               (:file "fragment" :depends-on ("openapi.yaml"))))
+               (:static-file "administration.yaml" :pathname "../../administration.yaml")
+               (:file "fragment" :depends-on ("openapi.yaml" "administration.yaml"))))
 
 (defsystem "konbini.service.koseki/tests"
   :description "The tests of konbini.service.koseki."
@@ -107,6 +119,13 @@ database."
                (:file "sign-in-tests")
                (:file "session-body-tests")
                (:file "sign-in-route-tests")
+               (:file "page-tests")
+               (:file "session-operation-tests")
+               (:file "password-change-tests")
+               (:file "account-rule-tests")
+               (:file "account-replacement-tests")
+               (:file "account-body-tests")
+               (:file "account-input-tests")
                (:file "query-plan-tests")
                (:file "store-history-tests"))
   :perform (test-op (operation component)

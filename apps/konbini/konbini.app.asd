@@ -145,7 +145,10 @@ and fake-tenki (optional, default-enabled)."
                (:file "koseki-support")
                (:file "koseki-command-tests")
                (:file "koseki-session-tests")
-               (:file "koseki-sign-in-tests"))
+               (:file "koseki-sign-in-tests")
+               (:file "koseki-own-session-tests")
+               (:file "koseki-password-tests")
+               (:file "koseki-account-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

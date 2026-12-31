@@ -1,0 +1,131 @@
+# The administrative fragment of Koseki (ADR 0008; ADR 0014, "Administration API"): its paths are
+# relative to the group accounts of the administration capability. It refers to components of
+# openapi.yaml, the ordinary fragment. JSON-compatible YAML only.
+x-konbini-fragment: 1
+capability: "accounts"
+tags:
+  - name: "accounts administration"
+    description: "Accounts, for an administrator."
+paths:
+  /subjects:
+    get:
+      operationId: "accounts.listSubjects"
+      summary: "List accounts"
+      description: "Accounts in every state, newest first, or those that the filters name."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/PageLimit"}
+        - {$ref: "#/components/parameters/PageCursor"}
+        - name: "state"
+          in: "query"
+          required: false
+          description: "Only accounts in this state."
+          schema: {type: "string", enum: ["active", "disabled", "deletion_pending", "deleted"]}
+        - name: "login_name"
+          in: "query"
+          required: false
+          description: "Only the account that holds this login name, compared whole and without regard to case."
+          schema: {type: "string", minLength: 1}
+      responses:
+        "200":
+          description: "A page of accounts."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.AccountPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana", permissions: ["admin"], state: "active", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}]
+                page: {limit: 50, next_cursor: null}
+  /subjects/{subject_id}:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    get:
+      operationId: "accounts.getSubject"
+      summary: "Read an account"
+      description: "An account in any state."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/accounts.IfNoneMatch"}
+      responses:
+        "200":
+          description: "The account."
+          headers:
+            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Account"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana", permissions: ["admin"], state: "active", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}
+        "304":
+          description: "The client's copy is current. There is no body."
+          headers:
+            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+    patch:
+      operationId: "accounts.updateSubject"
+      summary: "Change an account"
+      description: "Changes the login name, the display name or the permissions. An API token cannot grant admin to any account, and cannot name the login name or the permissions of its own: those take a session. A patch that changes nothing leaves the entity tag as it was."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/accounts.IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: {$ref: "#/components/schemas/accounts.SubjectPatch"}
+            example: {login_name: "hana", permissions: ["admin"]}
+      responses:
+        "200":
+          description: "The account as it now is."
+          headers:
+            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Account"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana", permissions: ["admin"], state: "active", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+        "409":
+          description: "conflict: another account holds the login name, or the account is waiting for its deletion. last_admin: the change would leave no active administrator with a password."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+              examples:
+                conflict:
+                  value: {type: "urn:kcs:konbini:problem:conflict", title: "Conflict", status: 409, detail: "The request conflicts with the current state.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "conflict", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+                last_admin: {$ref: "#/components/examples/accounts.LastAdmin"}
+        "412": {$ref: "#/components/responses/accounts.PreconditionFailed"}
+components:
+  examples:
+    accounts.LastAdmin:
+      value: {type: "urn:kcs:konbini:problem:last-admin", title: "Last administrator", status: 409, detail: "One active administrator must remain.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "last_admin", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+  schemas:
+    accounts.AccountPage:
+      type: "object"
+      properties:
+        items: {type: "array", items: {$ref: "#/components/schemas/accounts.Account"}}
+        page: {$ref: "#/components/schemas/CursorPage"}
+      required: ["items", "page"]
+    accounts.SubjectPatch:
+      type: "object"
+      description: "A JSON Merge Patch. A member left out is not changed, and none can be removed."
+      properties:
+        login_name: {type: "string", minLength: 1, description: "A login name: 1 to 64 characters after normalization, with no white space, control or invisible character. It is stored case-folded."}
+        display_name: {type: "string", minLength: 1, description: "1 to 64 characters after Unicode normalization (NFC), not white space alone, with no control character."}
+        permissions: {type: "array", uniqueItems: true, items: {$ref: "#/components/schemas/accounts.Permission"}, description: "All the permissions the account then has."}
+      additionalProperties: false

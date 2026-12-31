@@ -74,12 +74,11 @@
             (plan-of path (lambda () (account-store-provision! connection))))))))
 
 (define-test a-list-of-one-subject-is-read-newest-first-without-sorting
-  ;; the owner, 2026-12-31: every list is newest first by its identifier alone. The operations come
-  ;; with WP25 and WP32, and their statements then take the place of these two
-  ;; WATCHED: each index on (subject, time, id), as it was at first
+  ;; the owner, 2026-12-31: every list is newest first by its identifier alone. The list of sessions
+  ;; is checked in session-operation-tests.lisp; that of the audit events comes with WP32, and its
+  ;; statement then takes the place of these two
+  ;; WATCHED: the index on (subject, time, id), as it was at first
   (with-database (path)
-    (is equal '("SEARCH sessions USING INDEX sessions_by_subject (subject=? AND id<?)")
-        (plan-steps path "SELECT * FROM sessions WHERE subject = ? AND id < ? ORDER BY id DESC LIMIT ?"))
     (is equal '("SEARCH audit_events USING INDEX audit_events_by_subject (subject=? AND id<?)")
         (plan-steps path "SELECT * FROM audit_events WHERE subject = ? AND id < ? ORDER BY id DESC LIMIT ?"))
     (is equal '("SEARCH audit_events USING INDEX audit_events_by_subject (subject=?)")

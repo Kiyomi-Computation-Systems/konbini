@@ -74,6 +74,7 @@ export SYSTEM NAME PROFILE REVISION
 # for it.
 OPENAPI_SOURCES := apps/konbini/openapi/base.yaml \
                    services/koseki/openapi.yaml \
+                   services/koseki/administration.yaml \
                    apps/konbini/tests/fixtures/spine-store/openapi.yaml \
                    apps/konbini/tests/fixtures/spine-echo/openapi.yaml \
                    apps/konbini/tests/fixtures/fake-koseki/openapi.yaml \

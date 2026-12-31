@@ -4,15 +4,21 @@
 ;;;; real databases (Phase 1 plan, WP7: "the store fixture on temporary
 ;;;; databases, and two instances side by side").
 
-(defun call-with-spine-directory (function)
-  "Call FUNCTION with the native namestring, ending in a slash, of a fresh
-temporary directory, and remove it afterwards."
+(defun spine-directory-name ()
+  "A new name of a directory, ending in a slash."
+  (format nil "konbini-spine-~36R-~36R/" (get-universal-time)
+          (random (expt 36 8) (make-random-state t))))
+
+(defun call-with-spine-directory (function &optional (name (spine-directory-name)))
+  "Call FUNCTION with the native namestring, ending in a slash, of an empty
+directory NAME below the temporary one, and remove it afterwards. The lock of a
+database is never given back: its file stays open for the life of the process,
+once for each path (ADR 0005). So tests that each want a new database, and no
+other path, give one NAME; two calls with it at a time would share the
+directory."
   (let ((directory (ensure-directories-exist
                     (uiop:ensure-directory-pathname
-                     (merge-pathnames (format nil "konbini-spine-~36R-~36R/"
-                                              (get-universal-time)
-                                              (random (expt 36 8) (make-random-state t)))
-                                      (uiop:temporary-directory))))))
+                     (merge-pathnames name (uiop:temporary-directory))))))
     (unwind-protect (funcall function (sb-ext:native-namestring (truename directory)))
       (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))
 

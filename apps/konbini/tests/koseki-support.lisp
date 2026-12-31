@@ -68,7 +68,11 @@
           (list (make-capability-spec
                  :id :accounts :default-mount "/api/v1/accounts"
                  :manifest #'konbini.service.koseki.http:koseki-manifest
-                 :fragment #'konbini.service.koseki.http:koseki-fragment))
+                 :fragment #'konbini.service.koseki.http:koseki-fragment
+                 :administration
+                 (make-administration-group
+                  :manifest #'konbini.service.koseki.http:koseki-administration-manifest
+                  :fragment #'konbini.service.koseki.http:koseki-administration-fragment)))
           :commands
           (list (make-operator-command
                  :id :create-admin
@@ -88,9 +92,14 @@
 
 ;;; An application, and the command line
 
-(defun ks-call-with-application (function &optional pairs)
+(defvar *ks-directory-name* (spine-directory-name)
+  "The one directory of KS-CALL-WITH-APPLICATION, empty at each call.")
+
+(defun ks-call-with-application (function &optional pairs authenticator)
   "Call FUNCTION with a started application of KS-PROFILE on a real listener, its port, the reader
-of its events and the path of Koseki's migrated database. The start makes one real hash."
+of its events and the path of Koseki's migrated database. The start makes one real hash.
+AUTHENTICATOR takes the place of Koseki's own: ST-AUTHENTICATE, until WP29 the one way to a token.
+One call at a time: they have one directory in turn."
   (call-with-spine-directory
    (lambda (directory)
      (let ((path (ctf-migrate! directory "koseki" (konbini.service.koseki:koseki-registry))))
@@ -112,7 +121,8 @@ of its events and the path of Koseki's migrated database. The start makes one re
                            (cdr (assoc (konbini.lib.config:secret-reference-payload reference)
                                        *ks-secrets* :test #'string=))))))
           (lambda (application port) (funcall function application port events path))
-          :on-event on-event :authenticator nil))))))
+          :on-event on-event :authenticator authenticator))))
+   *ks-directory-name*))
 
 (defun ks-run (directory &rest arguments)
   "SC-RUN of the command line ARGUMENTS with Koseki's database in DIRECTORY."
@@ -131,6 +141,14 @@ of its events and the path of Koseki's migrated database. The start makes one re
 
 (alexandria:define-constant +ks-subject+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c01" :test #'string=)
 (alexandria:define-constant +ks-session+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c05" :test #'string=)
+(alexandria:define-constant +ks-nobody+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1cff" :test #'string=
+  :documentation "An identifier that no row of these tests has.")
+
+(defun ks-rows (path statement)
+  "Every row of STATEMENT on the database at PATH."
+  (let ((connection (konbini.lib.sqlite:open-connection! path :worker)))
+    (unwind-protect (konbini.lib.sqlite:query-rows connection statement)
+      (konbini.lib.sqlite:close-connection! connection))))
 
 (defun ks-add-session! (application path)
   "Put an account and one session of it, issued now, into the database at PATH, and return the
@@ -158,3 +176,46 @@ session's credential."
 (defun ks-cookie-header (credential)
   (cons "Cookie" (concatenate 'string "__Host-konbini_session="
                               (konbini.service.koseki:credential-text credential))))
+
+;;; Requests of a signed-in client and of a token, for the operations on sessions and accounts
+
+(defun ks-request (port method target &key headers body (media-type "application/json"))
+  "The status, the headers and the text of the body of one request. BODY is a string or NIL, of
+MEDIA-TYPE."
+  (hc-parse-response
+   (hc-exchange port
+                (ct-request-text method target
+                                 (if body (cons (cons "Content-Type" media-type) headers) headers)
+                                 body)
+                :timeout 30)))
+
+(defun ks-session-headers (port login-name &optional (password *ks-password*))
+  "Sign LOGIN-NAME in over HTTP and return the headers that its requests carry: the cookie, the
+X-CSRF-Token of the session and the Origin."
+  (multiple-value-bind (status headers body)
+      (ks-request port :post "/api/v1/accounts/sessions"
+                  :body (format nil "{\"login_name\":\"~A\",\"password\":\"~A\"}" login-name password))
+    (is eql 201 status)
+    (let ((cookie (cdr (assoc "set-cookie" headers :test #'string=)))
+          (session (konbini.lib.json:parse-json
+                    (sb-ext:string-to-octets body :external-format :utf-8))))
+      (list (cons "Cookie" (subseq cookie 0 (position #\; cookie)))
+            (cons "X-CSRF-Token" (konbini.lib.json:json-object-get session "csrf_token"))
+            (ct-origin)))))
+
+(defun ks-token-headers (subject &key admin?)
+  "The headers of an API token of SUBJECT, for an application whose authenticator is ST-AUTHENTICATE.
+Koseki's own takes no bearer until WP29. A session of that authenticator (ST-COOKIE) has no private
+value, so its operations on the current session are not reached this way."
+  (list (cons "Authorization" (st-bearer subject :admin? admin?))))
+
+(defun ks-ledger-findings (recorder operation-pointers)
+  "What RECORDER's ledger lacks or has too much of for the operations at OPERATION-POINTERS, such as
+\"/paths/~1api~1v1~1accounts~1me/get\": a documented status, media type or code that no request was
+answered with, and the other way round."
+  (remove-if-not (lambda (finding)
+                   (some (lambda (pointer) (alexandria:starts-with-subseq pointer (second finding)))
+                         operation-pointers))
+                 (ct-findings-text (konbini.lib.openapi:ledger-findings
+                                    (ct-recorder-document recorder)
+                                    (ct-recorder-observations recorder)))))
