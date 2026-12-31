@@ -107,20 +107,24 @@ own check would."
   (%require-unprinted phc '(or null string))
   (%make-sign-in-candidate subject state phc version))
 
+(defun %candidate-of-row (row)
+  "The SIGN-IN-CANDIDATE of ROW, its subject, state, hash and version, or NIL for NIL."
+  (when row
+    ;; no DESTRUCTURING-BIND: its condition would hold the hash
+    (multiple-value-bind (subject state phc version) (values-list row)
+      (make-sign-in-candidate :subject subject
+                              :state (cdr (assoc state +account-state-texts+ :test #'string=))
+                              :phc phc :version version))))
+
 (defun find-sign-in-candidate (connection login-name)
   "The SIGN-IN-CANDIDATE of the account that holds LOGIN-NAME, a normalized name, or NIL. One
 statement, and no lock is kept."
   (%require-unprinted connection 'connection)
   (%require-unprinted login-name 'string)
-  (let ((row (first (query-rows connection
-                                "SELECT subject, state, phc, version FROM accounts LEFT JOIN password_credentials USING (subject) WHERE login_name = ?"
-                                login-name))))
-    (when row
-      ;; no DESTRUCTURING-BIND: its condition would hold the hash
-      (multiple-value-bind (subject state phc version) (values-list row)
-        (make-sign-in-candidate :subject subject
-                                :state (cdr (assoc state +account-state-texts+ :test #'string=))
-                                :phc phc :version version)))))
+  (%candidate-of-row
+   (first (query-rows connection
+                      "SELECT subject, state, phc, version FROM accounts LEFT JOIN password_credentials USING (subject) WHERE login_name = ?"
+                      login-name))))
 
 (defun candidate-current? (connection candidate)
   "True when the account of CANDIDATE is active now and its password has the same PHC string and
@@ -138,9 +142,7 @@ version (PWD-02's guards 3 and 4). Ask it inside the write transaction that issu
 standing is :CURRENT, in the place of CANDIDATE's, advance the credential's version by one, and
 append :PASSWORD-REHASHED with the account as subject and actor. The account's revision and its
 updated_at_ms do not move, and no other credential is touched. No value."
-  (%require-unprinted connection 'connection)
-  (%require-unprinted connection
-                      '(satisfies konbini.lib.sqlite:connection-in-write-transaction?))
+  (%require-write-transaction connection)
   (%require-unprinted candidate 'sign-in-candidate)
   (%require-unprinted phc '(satisfies %current-phc?))
   ;; asked again here, so that no hash of an old password takes the place of a newer one

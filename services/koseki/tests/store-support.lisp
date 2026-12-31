@@ -113,3 +113,26 @@ SLICE is given to SLICE-FOR and BEFORE to the fake."
 
 (defmacro with-sign-in-world ((world &rest options) &body body)
   `(call-with-sign-in-world (lambda (,world) ,@body) ,@options))
+
+;;; Accounts and sessions as values, for the tests of WP25 and WP26
+
+(defun store-make-account (&rest changes)
+  "Hana's ACCOUNT, an active one at revision 1 without a permission, with CHANGES to its slots."
+  (apply #'make-account
+         (append changes (list :subject +store-subject+ :login-name "hana" :display-name "Hana"
+                               :permissions '() :state :active :revision 1
+                               :created-at +store-now+ :updated-at +store-now+))))
+
+(defun store-account-slots (account)
+  "Every slot of ACCOUNT as a list, or NIL for NIL: (SUBJECT LOGIN-NAME DISPLAY-NAME PERMISSIONS STATE
+REVISION CREATED-AT UPDATED-AT). The model has accessors of the same names, so those of
+KONBINI.SERVICE.KOSEKI are not imported here."
+  (and account
+       (list (konbini.service.koseki:account-subject account)
+             (konbini.service.koseki:account-login-name account)
+             (konbini.service.koseki:account-display-name account)
+             (konbini.service.koseki:account-permissions account)
+             (konbini.service.koseki:account-state account)
+             (konbini.service.koseki:account-revision account)
+             (konbini.service.koseki:account-created-at account)
+             (konbini.service.koseki:account-updated-at account))))

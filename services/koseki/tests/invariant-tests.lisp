@@ -45,6 +45,33 @@
     "INSERT INTO idempotency_records VALUES ('s-1', 'POST', '/subjects', 'o', 'k', zeroblob(32), 1, 201, '[]', NULL, NULL)")
   "Rows that break nothing.")
 
+(defparameter *invariant-owner-rows*
+  (flet ((session (number revoked-at)
+           (format nil "INSERT INTO sessions VALUES ('~A', '~A', zeroblob(32), 's2', 5, 5, ~A)"
+                   (invariant-uuid number) (invariant-uuid 20) revoked-at)))
+    (list
+     (format nil "INSERT INTO accounts VALUES ('~A', 'sora', 'Sora', 'active', 2, 1, 5)"
+             (invariant-uuid 20))
+     (format nil "INSERT INTO password_credentials VALUES ('~A', '~A', 2)" (invariant-uuid 20)
+             (invariant-phc "m=65536,t=3,p=4"))
+     ;; signed in twice in one millisecond, before and after the password was changed in it: the
+     ;; first session was rotated and ended with the change, the second was rotated, and one more
+     ;; stands since a third sign-in
+     (session 31 5) (session 32 5) (session 33 5) (session 34 "NULL") (session 35 "NULL")
+     (session 36 9)
+     (invariant-event 41 "session_issued" :subject 20 :resource 31 :actor 20)
+     (invariant-event 42 "session_rotated" :subject 20 :resource 32 :actor 20)
+     (invariant-event 43 "password_changed" :subject 20 :actor 20)
+     (invariant-event 44 "session_issued" :subject 20 :resource 33 :actor 20)
+     (invariant-event 45 "session_rotated" :subject 20 :resource 34 :actor 20)
+     (invariant-event 46 "session_issued" :subject 20 :resource 35 :actor 20)
+     (invariant-event 47 "account_changed" :subject 20 :actor 11)
+     (invariant-event 48 "session_issued" :subject 20 :resource 36 :actor 20)
+     (invariant-event 49 "session_revoked" :subject 20 :resource 36 :actor 11)
+     "UPDATE audit_events SET occurred_at_ms = 5 WHERE id > '0199d0c5-7a10-7c3e-9f10-000000000040'"))
+  "One account with a history of the commands of a signed-in owner, that breaks nothing beside the
+rows of *INVARIANT-SOUND-ROWS*.")
+
 (defparameter *invariant-plants*
   '(("login-name-unique" ("s-1" "s-4")
      "INSERT INTO accounts VALUES ('s-4', 'hana', 'Other', 'active', 1, 1, 1)")
@@ -127,7 +154,7 @@
     ("event-is-about-something" ("0199d0c5-7a10-7c3e-9f10-000000000003")
      "UPDATE audit_events SET resource = NULL WHERE kind = 'password_rehashed'")
     ("event-is-about-something" ("0199d0c5-7a10-7c3e-9f10-000000000004")
-     "UPDATE audit_events SET kind = 'account_changed' WHERE kind = 'verifier_key_changed'")
+     "UPDATE audit_events SET kind = 'account_disabled' WHERE kind = 'verifier_key_changed'")
     ("event-kind-known" ("0199d0c5-7a10-7c3e-9f10-000000000002")
      "UPDATE audit_events SET kind = 'session-issued' WHERE kind = 'session_issued'")
     ("event-kind-known" ("0199d0c5-7a10-7c3e-9f10-000000000002")
@@ -143,18 +170,76 @@
     ("event-identifiers-opaque" ()
      "UPDATE audit_events SET id = 'hana' WHERE kind = 'session_issued'")
     ("event-identifiers-opaque" ()
-     "UPDATE audit_events SET subject = 'hana' WHERE kind = 'session_issued'")
+     "UPDATE audit_events SET subject = 'hana' WHERE kind = 'account_provisioned'")
     ("event-identifiers-opaque" ()
      "UPDATE audit_events SET resource = 'hana' WHERE kind = 'session_issued'")
     ("event-identifiers-opaque" ()
-     "UPDATE audit_events SET actor = 'hana' WHERE kind = 'session_issued'")
+     "UPDATE audit_events SET actor = 'hana' WHERE kind = 'account_provisioned'")
     ("event-identifiers-opaque" ()
      "UPDATE audit_events SET request_id = 'hana' WHERE kind = 'session_issued'")
     ("no-active-admin" () "UPDATE accounts SET state = 'disabled' WHERE subject = 's-1'")
     ("no-active-admin" () "DELETE FROM account_permissions")
-    ("no-active-admin" () "UPDATE account_permissions SET permission = 'reader'")
     ("no-active-admin" () "DELETE FROM password_credentials WHERE subject = 's-1'"))
   "Each a check, the subjects it must name and the statement that breaks it.")
+
+(defparameter *invariant-owner-plants*
+  (flet ((uuid (number) (invariant-uuid number)))
+    (let ((owner (list (uuid 20))))
+      `(("account-login-name-normalized" ,owner
+         "UPDATE accounts SET login_name = 'Sora' WHERE login_name = 'sora'")
+        ("account-login-name-normalized" ,owner
+         "UPDATE accounts SET login_name = 'so ra' WHERE login_name = 'sora'")
+        ;; an e and its accent as two code points
+        ("account-display-name-normalized" ,owner
+         "UPDATE accounts SET display_name = 'Ame' || char(769) || 'lie' WHERE login_name = 'sora'")
+        ("account-display-name-normalized" ,owner
+         "UPDATE accounts SET display_name = '  ' WHERE login_name = 'sora'")
+        ("account-permission-known" ,owner
+         ,(format nil "INSERT INTO account_permissions VALUES ('~A', 'reader')" (uuid 20)))
+        ("account-permission-known" ,owner
+         ,(format nil "INSERT INTO account_permissions VALUES ('~A', NULL)" (uuid 20)))
+        ;; a second event, or an advance that was not written
+        ("account-revision-covers-its-events" ,owner
+         ,(invariant-event 50 "account_changed" :subject 20 :actor 11))
+        ("account-revision-covers-its-events" ,owner
+         "UPDATE accounts SET revision = 1 WHERE login_name = 'sora'")
+        ("password-version-covers-its-events" ,owner
+         ,(invariant-event 50 "password_rehashed" :subject 20 :actor 20))
+        ("password-version-covers-its-events" ,owner
+         ,(format nil "UPDATE password_credentials SET version = 1 WHERE subject = '~A'"
+                  (uuid 20)))
+        ;; the predecessor of a rotation that stays active
+        ("sign-in-has-one-active-session" ,owner
+         ,(format nil "UPDATE sessions SET revoked_at_ms = NULL WHERE id = '~A'" (uuid 33))
+         ;; as many sign-ins of that millisecond as have an active session: one more would hide it
+         ,(format nil "UPDATE audit_events SET occurred_at_ms = 4 WHERE id IN ('~A', '~A')"
+                  (uuid 41) (uuid 48)))
+        ("no-active-session-from-before-a-password-change" ,owner
+         ,(format nil "UPDATE sessions SET revoked_at_ms = NULL WHERE id = '~A'" (uuid 31)))
+        ("no-active-session-from-before-a-password-change" ,owner
+         ,(format nil "UPDATE sessions SET revoked_at_ms = NULL WHERE id = '~A'" (uuid 32)))
+        ("session-with-revocation-event-is-revoked" ,owner
+         ,(format nil "UPDATE sessions SET revoked_at_ms = NULL WHERE id = '~A'" (uuid 36)))
+        ,@(mapcar (lambda (number kind)
+                    `("event-has-its-actor" (,(uuid number))
+                      ,(format nil "UPDATE audit_events SET actor = '~A' WHERE id = '~A' AND kind = '~A'"
+                               (uuid 11) (uuid number) kind)))
+                  '(41 42 43) '("session_issued" "session_rotated" "password_changed"))
+        ,@(mapcar (lambda (number)
+                    `("event-has-its-actor" (,(uuid number))
+                      ,(format nil "UPDATE audit_events SET actor = NULL WHERE id = '~A'"
+                               (uuid number))))
+                  '(42 43 47 49))
+        ("event-has-its-actor" (,(uuid 50))
+         ,(invariant-event 50 "password_rehashed" :subject 11 :actor 20))
+        ,@(mapcar (lambda (number)
+                    `("session-event-names-session-and-account" (,(uuid number))
+                      ,(format nil "UPDATE audit_events SET resource = NULL WHERE id = '~A'"
+                               (uuid number))))
+                  '(41 45 49))
+        ("session-event-names-session-and-account" (,(uuid 49))
+         ,(format nil "UPDATE audit_events SET subject = NULL WHERE id = '~A'" (uuid 49))))))
+  "As *INVARIANT-PLANTS*, over *INVARIANT-OWNER-ROWS* too, and with one statement or more.")
 
 (defun loosen! (connection)
   "Replace every table of the database by one with the same columns and rows and no
@@ -184,23 +269,41 @@ constraint, so that a row the schema refuses can be written."
     (with-connection (connection path)
       ;; the sound rows break no constraint either
       (dolist (statement *invariant-sound-rows*) (execute! connection statement)))
-    (is equal '() (verify-invariants path))))
+    (is equal '() (verify-invariants path))
+    (with-connection (connection path)
+      (dolist (statement *invariant-owner-rows*) (execute! connection statement)))
+    (is equal '() (verify-invariants path)))
+  (is equal '() (apply #'invariant-findings-after *invariant-owner-rows*)))
+
+(defun invariant-plant-is-found (rows plant)
+  "Assert that the check of PLANT alone reports the sound rows with ROWS and its statements."
+  (destructuring-bind (name subjects &rest statements) plant
+    (let ((findings (apply #'invariant-findings-after (append rows statements))))
+      (is equal (list name) (mapcar #'finding-name findings) "after ~A" statements)
+      (is equal subjects (and findings (finding-subjects (first findings))) "after ~A" statements)
+      (is = (max 1 (length subjects)) (if findings (finding-count (first findings)) 0))
+      (is eq (if (string= name "no-active-admin") :warning :violation)
+          (and findings (finding-severity (first findings)))))))
 
 (define-test each-check-reports-what-breaks-it-and-no-other-does
-  (dolist (plant *invariant-plants*)
-    (destructuring-bind (name subjects statement) plant
-      (let ((findings (invariant-findings-after statement)))
-        (is equal (list name) (mapcar #'finding-name findings) "after ~A" statement)
-        (is equal subjects (finding-subjects (first findings)) "after ~A" statement)
-        (is = (max 1 (length subjects)) (finding-count (first findings)))
-        (is eq (if (string= name "no-active-admin") :warning :violation)
-            (finding-severity (first findings)))))))
+  (dolist (plant *invariant-plants*) (invariant-plant-is-found '() plant))
+  (dolist (plant *invariant-owner-plants*)
+    (invariant-plant-is-found *invariant-owner-rows* plant)))
+
+(define-test a-sign-in-whose-event-is-gone-says-nothing-of-its-sessions
+  ;; AUD-02 may remove the event before SES-07 removes the row
+  (is equal '()
+      (mapcar #'finding-name
+              (apply #'invariant-findings-after
+                     (append *invariant-owner-rows*
+                             (list "DELETE FROM audit_events WHERE kind = 'session_issued'"))))))
 
 (define-test every-check-has-a-violation-planted
   ;; WP34 adds its check to the list and its plant here
   (is equal '()
       (set-exclusive-or (mapcar #'invariant-name *koseki-invariants*)
-                        (mapcar #'first *invariant-plants*) :test #'string=))
+                        (mapcar #'first (append *invariant-plants* *invariant-owner-plants*))
+                        :test #'string=))
   (is = (length *koseki-invariants*)
       (length (remove-duplicates *koseki-invariants* :key #'invariant-name :test #'string=))))
 
@@ -210,6 +313,11 @@ constraint, so that a row the schema refuses can be written."
               (invariant-findings-after
                "UPDATE accounts SET state = 'x' WHERE subject = 's-2'"
                "INSERT INTO account_permissions VALUES ('s-9', 'admin')")))
+  ;; an administrator is one by that permission and no other
+  (is equal '("account-permission-known" "no-active-admin")
+      (mapcar #'finding-name
+              (invariant-findings-after
+               "UPDATE account_permissions SET permission = 'reader'")))
   ;; an event without a kind is not the one that may be about nobody
   (is equal '("event-is-about-something" "event-kind-known")
       (mapcar #'finding-name
@@ -219,7 +327,7 @@ constraint, so that a row the schema refuses can be written."
 (define-test an-account-without-a-subject-hides-no-orphan
   ;; NOT IN answers NULL, not true, once the list holds a NULL
   (dolist (orphan '(("permission-has-account"
-                     "INSERT INTO account_permissions VALUES ('s-9', 'reader')")
+                     "INSERT INTO account_permissions VALUES ('s-9', 'admin')")
                     ("password-has-account"
                      "INSERT INTO password_credentials SELECT 's-9', phc, 1 FROM password_credentials WHERE subject = 's-1'")
                     ("idempotency-record-has-account"
@@ -235,7 +343,7 @@ constraint, so that a row the schema refuses can be written."
 (define-test the-verifier-names-at-most-five-subjects-and-counts-them-all
   (let ((finding (first (apply #'invariant-findings-after
                                (mapcar (lambda (number)
-                                         (format nil "INSERT INTO account_permissions VALUES ('x-~D', 'p')" number))
+                                         (format nil "INSERT INTO account_permissions VALUES ('x-~D', 'admin')" number))
                                        '(1 2 3 4 5 6 7))))))
     (is = 7 (finding-count finding))
     (is equal '("x-1" "x-2" "x-3" "x-4" "x-5") (finding-subjects finding))))
@@ -273,7 +381,9 @@ constraint, so that a row the schema refuses can be written."
       (mapc (lambda (kind number)
               (with-write-transaction (connection)
                 (append-audit-event! connection :id (invariant-uuid number) :kind (car kind)
-                                                :subject (invariant-uuid 11) :now 1)))
+                                                :subject (invariant-uuid 11)
+                                                :resource (invariant-uuid 12)
+                                                :actor (invariant-uuid 11) :now 1)))
             +audit-event-kinds+
             (alexandria:iota (length +audit-event-kinds+) :start 100))
       (is = (length +audit-event-kinds+)
@@ -284,7 +394,8 @@ constraint, so that a row the schema refuses can be written."
   ;; the owner, 2026-12-31: the words of the audit list, those that nothing writes yet included
   (is equal '()
       (apply #'invariant-findings-after
-             (mapcar (lambda (kind number) (invariant-event number kind :subject 11))
+             (mapcar (lambda (kind number)
+                       (invariant-event number kind :subject 11 :resource 12 :actor 11))
                      '("session_rotated" "session_revoked" "password_changed" "account_changed"
                        "account_disabled" "account_enabled" "setup_token_issued"
                        "api_token_issued" "api_token_rotated" "api_token_revoked"

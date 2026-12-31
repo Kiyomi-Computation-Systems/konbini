@@ -78,7 +78,11 @@
 
 (define-test kac-02-reads-and-changes-nothing
   (let ((state (model-after (model-admin "s-1" "hana"))))
-    (is equal (list :account '((:kac-02)) (projection state))
+    ;; the representation has nothing of the password
+    (is equal (list '(:account :subject "s-1" :login-name "hana" :display-name "hana"
+                      :permissions ("admin") :state :active :revision 1 :created-at 1000
+                      :updated-at 1000)
+                    '((:kac-02)) (projection state))
         (model-step state :read-subject :subject "s-1"))
     (model-refused state :account-not-found :read-subject :subject "s-2")))
 
@@ -86,18 +90,24 @@
   (let ((state (model-after (model-admin "s-1" "hana") (model-user "s-2" "taro")
                             '(:advance-clock :by-ms 5))))
     (flet ((after (&rest changes)
-             (destructuring-bind (outcome effects (&key accounts &allow-other-keys))
+             (destructuring-bind (outcome effects (&key accounts events &allow-other-keys))
                  (model-step state :replace-subject :subject "s-1" :expected-revision 1
-                                                    :changes changes)
+                                                    :changes changes :actor "s-2" :request "r-1")
                (is eq :updated outcome)
+               ;; "append one audit event": about the account, by the principal
+               (is equal (append (model-events state)
+                                 (list (model-event :account-changed 1005 :subject "s-1"
+                                                                          :actor "s-2"
+                                                                          :request "r-1")))
+                   events)
                (is equal (second (model-accounts state)) (second accounts))
                (list effects (first accounts)))))
-      (is equal '(((:kac-03 :account))
+      (is equal '(((:kac-03 :account) (:aud-01 :event))
                   (:subject "s-1" :login-name "new" :display-name "New" :permissions ("admin")
                    :state :active :revision 2 :created-at 1000 :updated-at 1005
                    :password ("$argon2id$1" 1)))
           (after :login-name "new" :display-name "New"))
-      (is equal '((:kac-03 :account :permissions))
+      (is equal '((:kac-03 :account :permissions) (:aud-01 :event))
           (first (after :permissions '("reader" "admin")))))
     ;; the old name is free again
     (is eq :created
@@ -383,6 +393,161 @@ otherwise."
       (is equal (model-sessions disabled)
           (model-sessions (run-command disabled '(:enable-subject :subject "s-2"
                                                   :expected-revision 2)))))))
+
+;;; What a signed-in owner does
+
+(defun model-run (state &rest commands)
+  (reduce (lambda (state command) (values (run-command state command)))
+          commands :initial-value state))
+
+(defun model-owner (name &rest options)
+  "The command NAME of s-1 for its session e-1, with lifetimes of 200 and 100 seconds unless OPTIONS
+say otherwise."
+  (append (list name) options
+          '(:session "e-1" :subject "s-1" :absolute-ms 200000 :idle-ms 100000 :request "r-2")))
+
+(defun model-rotate (&rest options)
+  (append (apply #'model-owner :rotate-session options) '(:new-session "e-2")))
+
+(defun model-revoke (&rest options)
+  (append (apply #'model-owner :revoke-session options) '(:actor "s-1")))
+
+(defun model-change (&rest options)
+  (append (apply #'model-owner :change-password options)
+          '(:current :right :new-phc "a new hash")))
+
+(define-test ses-03-replaces-the-session-and-copies-its-issue-time
+  (let ((state (model-later (model-in) 50000)))
+    (destructuring-bind (outcome effects (&key accounts sessions events))
+        (apply #'model-step state (model-rotate))
+      (is equal '(:rotated :permissions ("admin") :issued-at 1005) outcome)
+      (is equal '((:ses-03 :session) (:aud-01 :event)) effects)
+      (is equal (model-accounts state) accounts)
+      (is equal '((:id "e-1" :subject "s-1" :generation "s2" :issued-at 1005 :last-used-at 1005
+                   :revoked-at 51005)
+                  (:id "e-2" :subject "s-1" :generation "s2" :issued-at 1005 :last-used-at 51005
+                   :revoked-at nil))
+          sessions)
+      ;; the event names the new session (question 1 of the batch, open with the owner)
+      (is equal (append (model-events state)
+                        (list (model-event :session-rotated 51005 :subject "s-1" :resource "e-2"
+                                                                  :actor "s-1" :request "r-2")))
+          events))
+    ;; "a retry carries the old, now revoked, session"
+    (model-refused (model-run state (model-rotate)) :authentication-failed
+                   :rotate-session :session "e-1" :subject "s-1" :new-session "e-3"
+                                   :absolute-ms 200000 :idle-ms 100000)))
+
+(define-test a-chain-of-rotations-ends-at-the-absolute-lifetime-of-its-sign-in
+  ;; the state model's invariant 32: issued at 1005, absolute 200 s
+  (let ((chain (model-run (model-later (model-in) 90000) (model-rotate)
+                          '(:advance-clock :by-ms 90000)
+                          (model-rotate :session "e-2" :new-session "e-3")
+                          '(:advance-clock :by-ms 19999))))
+    (is = 201004 (state-now chain))
+    (is equal *model-context* (first (apply #'model-step chain (model-present :session "e-3"))))
+    (is eq :rotated
+        (first (first (apply #'model-step chain
+                             (model-rotate :session "e-3" :new-session "e-4")))))
+    (let ((ended (model-later chain 1)))
+      (is eq :authentication-failed
+          (first (apply #'model-step ended (model-present :session "e-3"))))
+      (apply #'model-refused ended :authentication-failed
+             (model-rotate :session "e-3" :new-session "e-4")))))
+
+(define-test ses-03-is-refused-without-a-live-session-of-the-subject
+  (dolist (refused (list (cons (model-in) '(:session "e-9"))
+                         (cons (model-in) '(:subject "s-2"))
+                         ;; idle at 101005; no write: SES-10 is the authentication's
+                         (cons (model-later (model-in) 100000) '())
+                         (cons (model-run (model-in) (model-revoke)) '())))
+    (apply #'model-refused (first refused) :authentication-failed
+           (apply #'model-rotate (rest refused)))))
+
+(define-test ses-04-revokes-one-session-once
+  (let ((state (model-later (model-run (model-in) (model-sign-in "hana" "e-2")) 5)))
+    (destructuring-bind (outcome effects (&key accounts sessions events))
+        (apply #'model-step state (model-revoke :actor "s-0"))
+      (is eq :revoked outcome)
+      (is equal '((:ses-04 :session) (:aud-01 :event)) effects)
+      (is equal (model-accounts state) accounts)
+      (is equal '(("e-1" 1010) ("e-2" nil))
+          (mapcar (lambda (session) (list (getf session :id) (getf session :revoked-at)))
+                  sessions))
+      (is equal (append (model-events state)
+                        (list (model-event :session-revoked 1010 :subject "s-1" :resource "e-1"
+                                                                 :actor "s-0" :request "r-2")))
+          events))
+    ;; sign-out is this transition: the session does not pass afterwards, the other does
+    (let ((signed-out (model-run state (model-revoke))))
+      (is eq :authentication-failed (first (apply #'model-step signed-out (model-present))))
+      (is equal *model-context*
+          (first (apply #'model-step signed-out (model-present :session "e-2"))))
+      ;; "already revoked ... returns unchanged with no write"
+      (apply #'model-refused (model-later signed-out 5) :unchanged (model-revoke)))
+    ;; "or expired": at the idle lifetime, not one millisecond before
+    (is eq :revoked (first (apply #'model-step (model-later state 99994) (model-revoke))))
+    (apply #'model-refused (model-later state 99995) :unchanged (model-revoke))
+    ;; "an absent or foreign identifier returns not-found"
+    (apply #'model-refused state :not-found (model-revoke :session "e-9"))
+    (apply #'model-refused state :not-found (model-revoke :subject "s-2"))
+    ;; a foreign one that has ended is told apart from an absent one no more
+    (apply #'model-refused (model-run state (model-revoke)) :not-found
+           (model-revoke :subject "s-2"))))
+
+(define-test pwd-07-installs-the-hash-and-ends-every-session
+  (let ((state (model-run (model-after (list :create-admin :subject "s-1" :login-name "hana"
+                                                           :phc *model-current-phc*)
+                                       (list :create-admin :subject "s-2" :login-name "taro"
+                                                           :phc *model-current-phc*))
+                          (model-sign-in "hana" "e-1") (model-sign-in "hana" "e-2")
+                          (model-sign-in "taro" "e-3") (model-sign-in "hana" "e-4")
+                          (model-revoke :session "e-4")
+                          '(:advance-clock :by-ms 5))))
+    (destructuring-bind (outcome effects (&key accounts sessions events))
+        (apply #'model-step state (model-change))
+      (is eq :password-changed outcome)
+      (is equal '((:pwd-07 :password) (:ses-05 :session) (:aud-01 :event)) effects)
+      (is equal '("a new hash" 2) (getf (first accounts) :password))
+      ;; invariant 9: neither the revision nor the time of the change
+      (is equal (alexandria:remove-from-plist (first (model-accounts state)) :password)
+          (alexandria:remove-from-plist (first accounts) :password))
+      (is equal (second (model-accounts state)) (second accounts))
+      ;; the asking session too, no other account's, and none is issued
+      (is equal '(("e-1" 1005) ("e-2" 1005) ("e-3" nil) ("e-4" 1000))
+          (mapcar (lambda (session) (list (getf session :id) (getf session :revoked-at)))
+                  sessions))
+      (is equal (append (model-events state)
+                        (list (model-event :password-changed 1005 :subject "s-1" :actor "s-1"
+                                                                  :request "r-2")))
+          events))
+    ;; "a retry after success carries a revoked session and gets authentication-failed"
+    (is equal '(:authentication-failed ((:pwd-05)))
+        (subseq (apply #'model-step (model-run state (model-change)) (model-change)) 0 2))))
+
+(define-test pwd-05-in-a-password-change-changes-nothing
+  (let ((state (model-run (model-in) (model-user "s-2" "taro"))))
+    (flet ((refused (state outcome &rest options)
+             (is equal (list outcome '((:pwd-05)) (projection state))
+                 (apply #'model-step state (apply #'model-change options)))))
+      (refused state :current-password-rejected :current :wrong)
+      (refused state :current-password-rejected :current :right-and-blocked)
+      (refused state :authentication-failed :session "e-9")
+      (refused (model-later state 100000) :authentication-failed)
+      ;; the password is judged before the transaction that finds the session ended
+      (refused (model-later state 100000) :current-password-rejected :current :wrong)
+      ;; no account, and one without a password: nothing is there to verify
+      (refused state :authentication-failed :subject "s-9" :current :wrong)
+      (refused state :authentication-failed :subject "s-2" :current :wrong))))
+
+(define-test two-administrators-who-demote-each-other-leave-one
+  ;; "Race outcomes": the second finds its target is the last administrator
+  (let ((state (model-run (model-after (model-admin "s-1" "hana") (model-admin "s-2" "taro"))
+                          '(:replace-subject :subject "s-2" :expected-revision 1 :actor "s-1"
+                            :changes (:permissions ())))))
+    (is equal '("s-1") (mapcar #'account-subject (counted-administrators state)))
+    (model-refused state :last-admin :replace-subject :subject "s-1" :expected-revision 1
+                                                      :actor "s-2" :changes '(:permissions ()))))
 
 (define-test no-active-administrator-is-a-condition-of-a-database-with-accounts
   (false (no-active-admin? (initial-state 0)))

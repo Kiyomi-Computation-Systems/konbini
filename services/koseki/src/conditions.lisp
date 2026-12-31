@@ -7,6 +7,12 @@ and the condition of CHECK-TYPE holds the value and its report prints it."
   (unless (typep value type)
     (error 'type-error :datum :redacted :expected-type type)))
 
+(defun %require-write-transaction (connection)
+  "A TYPE-ERROR unless CONNECTION is a connection in a write transaction."
+  (%require-unprinted connection 'connection)
+  (%require-unprinted connection
+                      '(satisfies konbini.lib.sqlite:connection-in-write-transaction?)))
+
 (define-condition koseki-history-not-current (error)
   ((state :initarg :state :reader koseki-history-not-current-state))
   (:report (lambda (condition stream)

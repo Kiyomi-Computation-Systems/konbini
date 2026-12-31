@@ -23,6 +23,14 @@ takes a string only."
     (declare (ignore subject))
     (not (and (stringp phc) (member (phc-standing phc) '(:current :obsolete))))))
 
+(defun name-not-normalized? (normalize)
+  "A function of a row (SUBJECT NAME): true when NAME is a string and not what NORMALIZE answers for
+it. A NAME that is no string is another check's."
+  (lambda (row)
+    (destructuring-bind (subject name) row
+      (declare (ignore subject))
+      (and (stringp name) (not (equal name (funcall normalize name)))))))
+
 (defun event-with-content? (row)
   "True for a row (NULL . IDENTIFIERS) of an audit event when one of the IDENTIFIERS that is there
 is no UUIDv7: a login name, a label or a secret may stand in its place."
@@ -49,6 +57,20 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; ADR 0014: "every account has a display name; it is never null"
    (make-invariant "account-has-display-name"
                    "SELECT subject FROM accounts WHERE display_name IS NULL")
+   ;; the shared rules on names: what is stored, claimed and compared is the normalized form
+   (make-invariant "account-login-name-normalized"
+                   "SELECT subject, login_name FROM accounts ORDER BY subject"
+                   :violation (name-not-normalized? #'normalized-login-name))
+   (make-invariant "account-display-name-normalized"
+                   "SELECT subject, display_name FROM accounts ORDER BY subject"
+                   :violation (name-not-normalized? #'normalized-display-name))
+   ;; ADR 0004's vocabulary, written out: a permission that no code knows is granted to nobody
+   (make-invariant "account-permission-known"
+                   "SELECT subject FROM account_permissions WHERE permission IS NOT 'admin'")
+   ;; KAC-03: "advance revision once, and append one audit event", KAC-05 and KAC-06 the same. So an
+   ;; account at revision N had N - 1 such events at most; retention may have removed some
+   (make-invariant "account-revision-covers-its-events"
+                   "SELECT subject FROM accounts AS held WHERE typeof(revision) = 'integer' AND revision >= 1 AND (SELECT count(*) FROM audit_events AS event WHERE event.subject = held.subject AND kind IN ('account_changed', 'account_disabled', 'account_enabled')) > revision - 1")
    ;; the plan: "a deleted account is a tombstone only: no login claim, profile, permission,
    ;; password, ... or idempotency record remains"
    (make-invariant "permission-has-account"
@@ -63,6 +85,9 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; PWD-01: "advance credential version"
    (make-invariant "password-version-positive"
                    "SELECT subject FROM password_credentials WHERE typeof(version) <> 'integer' OR version < 1")
+   ;; PWD-03 and PWD-07: each "advance credential version" and appends one event
+   (make-invariant "password-version-covers-its-events"
+                   "SELECT subject FROM password_credentials AS held WHERE typeof(version) = 'integer' AND version >= 1 AND (SELECT count(*) FROM audit_events AS event WHERE event.subject = held.subject AND kind IN ('password_changed', 'password_rehashed')) > version - 1")
    ;; ADR 0004: a password is stored as an Argon2id PHC string, of an accepted profile
    (make-invariant "password-phc-acceptable"
                    "SELECT subject, phc FROM password_credentials ORDER BY subject"
@@ -82,6 +107,19 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; sign-in needs a password", which only finalization removes (PWD-06)
    (make-invariant "session-account-has-password"
                    "SELECT subject FROM sessions AS held WHERE EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject) AND NOT EXISTS (SELECT 1 FROM password_credentials WHERE password_credentials.subject = held.subject)")
+   ;; SES-03: "create one new current-generation session, revoke the old session", with the issue
+   ;; time copied; invariant 6. The sessions of one sign-in are those with its subject and issue
+   ;; time, so of N sign-ins in one millisecond N sessions are active at most. Once retention has
+   ;; removed the events of the sign-in nothing can be said of its sessions
+   (make-invariant "sign-in-has-one-active-session"
+                   "SELECT subject FROM (SELECT subject, count(*) AS active, (SELECT count(*) FROM audit_events AS event WHERE kind = 'session_issued' AND event.subject = held.subject AND event.occurred_at_ms = held.issued_at_ms) AS issued FROM sessions AS held WHERE revoked_at_ms IS NULL GROUP BY subject, issued_at_ms) WHERE issued > 0 AND active > issued")
+   ;; PWD-07 with SES-05: every session there was has ended. The order is that in which the events
+   ;; were appended, since a clock may be set back
+   (make-invariant "no-active-session-from-before-a-password-change"
+                   "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events AS made JOIN audit_events AS changed ON changed.subject = held.subject AND changed.kind = 'password_changed' AND changed.rowid > made.rowid WHERE made.resource = held.id AND made.kind IN ('session_issued', 'session_rotated'))")
+   ;; SES-04: "mark it revoked once and append a safe audit event"; invariant 4
+   (make-invariant "session-with-revocation-event-is-revoked"
+                   "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE resource = held.id AND kind = 'session_revoked')")
    ;; SES-01: "with current key generation, verifier"; the verifier is one HMAC-SHA-256
    (make-invariant "session-verifier-is-32-octets"
                    "SELECT subject FROM sessions WHERE typeof(verifier) <> 'blob' OR length(verifier) <> 32")
@@ -110,6 +148,12 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
                    "SELECT id AS subject FROM audit_events WHERE outcome IS NOT 'succeeded'")
    (make-invariant "event-has-time"
                    "SELECT id AS subject FROM audit_events WHERE typeof(occurred_at_ms) <> 'integer'")
+   ;; who acts in SES-01, SES-03, PWD-03 and PWD-07 is the account's own person, and SES-04 and
+   ;; KAC-03 always have a principal
+   (make-invariant "event-has-its-actor"
+                   "SELECT id AS subject FROM audit_events AS event WHERE (kind IN ('session_issued', 'session_rotated', 'password_rehashed', 'password_changed') AND actor IS NOT event.subject) OR (kind IN ('session_revoked', 'account_changed') AND actor IS NULL)")
+   (make-invariant "session-event-names-session-and-account"
+                   "SELECT id AS subject FROM audit_events AS event WHERE kind IN ('session_issued', 'session_rotated', 'session_revoked') AND (resource IS NULL OR event.subject IS NULL)")
    ;; AUD-01: "an event never holds a login name". It names no event: the identifier may be what
    ;; holds one
    (make-invariant "event-identifiers-opaque"

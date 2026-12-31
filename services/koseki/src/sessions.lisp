@@ -30,6 +30,22 @@ account's as they are now. Times are Unix milliseconds."
 
 ;;; SES-01
 
+(defun %insert-session! (connection credential keys subject issued-at now)
+  "Store the row of CREDENTIAL, a new :SESSION credential, for SUBJECT: MAKE-VERIFIER's two values
+of KEYS, issued at ISSUED-AT, last used at NOW. The SESSION, with the account's permissions as they are
+now. SES-01 and SES-03 both begin a session with it."
+  (multiple-value-bind (verifier generation) (make-verifier keys credential)
+    (execute! connection
+              "INSERT INTO sessions (id, subject, verifier, generation, issued_at_ms, last_used_at_ms) VALUES (?, ?, ?, ?, ?, ?)"
+              (credential-id credential) subject verifier generation issued-at now)
+    (make-session :id (credential-id credential) :subject subject
+                  :permissions (%permissions
+                                (mapcar #'first
+                                        (query-rows connection
+                                                    "SELECT permission FROM account_permissions WHERE subject = ?"
+                                                    subject)))
+                  :generation generation :issued-at issued-at :last-used-at now)))
+
 (defun issue-session! (connection credential &key keys subject event-id request-id now)
   "SES-01, inside the caller's write transaction, which has found the account active: store the row
 of CREDENTIAL, a new :SESSION credential, for SUBJECT, with MAKE-VERIFIER's two values of KEYS, and
@@ -43,17 +59,7 @@ commit."
   (append-audit-event! connection :id event-id :kind :session-issued :subject subject
                                   :resource (credential-id credential) :actor subject
                                   :request-id request-id :now now)
-  (multiple-value-bind (verifier generation) (make-verifier keys credential)
-    (execute! connection
-              "INSERT INTO sessions (id, subject, verifier, generation, issued_at_ms, last_used_at_ms) VALUES (?, ?, ?, ?, ?, ?)"
-              (credential-id credential) subject verifier generation now now)
-    (make-session :id (credential-id credential) :subject subject
-                  :permissions (%permissions
-                                (mapcar #'first
-                                        (query-rows connection
-                                                    "SELECT permission FROM account_permissions WHERE subject = ?"
-                                                    subject)))
-                  :generation generation :issued-at now :last-used-at now)))
+  (%insert-session! connection credential keys subject now now))
 
 ;;; SES-02, SES-06 and SES-10
 

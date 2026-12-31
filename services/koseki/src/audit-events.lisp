@@ -6,7 +6,11 @@
     '((:account-provisioned . "account_provisioned")
       (:session-issued . "session_issued")
       (:password-rehashed . "password_rehashed")
-      (:verifier-key-changed . "verifier_key_changed"))
+      (:verifier-key-changed . "verifier_key_changed")
+      (:session-rotated . "session_rotated")
+      (:session-revoked . "session_revoked")
+      (:password-changed . "password_changed")
+      (:account-changed . "account_changed"))
   :test #'equal
   :documentation "Each kind of event and the text stored for it, which GET /audit-events will
 answer (WP32): snake_case, as every enumerated value of the wire. A stored text never changes. A
@@ -30,9 +34,7 @@ Every identifier must be a canonical UUIDv7, so no login name, label or secret c
 other argument is a TYPE-ERROR that does not hold it (%REQUIRE-UNPRINTED), before anything is
 written. A CONNECTION in no write transaction is one too (CONNECTION-IN-WRITE-TRANSACTION?): an
 event in a transaction of its own is the defect the package watches fail."
-  (%require-unprinted connection 'connection)
-  (%require-unprinted connection
-                      '(satisfies konbini.lib.sqlite:connection-in-write-transaction?))
+  (%require-write-transaction connection)
   (%require-unprinted id '(satisfies uuidv7?))
   (%require-unprinted kind `(member ,@(mapcar #'car +audit-event-kinds+)))
   (dolist (identifier (list subject resource actor request-id))

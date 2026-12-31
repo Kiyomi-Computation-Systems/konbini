@@ -94,22 +94,45 @@ not, drawn from SOURCE. A package that adds a command to the model adds a method
         :login-name (draw-choice source *history-login-names*)
         :display-name (draw-choice source #("One" "Two"))
         :permissions (draw-permissions source)
-        :actor (when (state-accounts state)
-                 (account-subject (draw-choice source (state-accounts state))))
+        :actor (draw-actor state source)
         :request (funcall (gen-uuid) source)))
 
 (defmethod draw-command ((name (eql :read-subject)) state source)
   (list :subject (draw-subject state source)))
 
+(defun draw-actor (state source)
+  "The subject of an account of STATE, or NIL when there is none: who acts."
+  (when (state-accounts state)
+    (account-subject (draw-choice source (state-accounts state)))))
+
+(defun draw-changes (source)
+  "The members of a patch, each there or not."
+  (append (when (zerop (draw-below source 2))
+            (list :login-name (draw-choice source *history-login-names*)))
+          (when (zerop (draw-below source 2))
+            (list :display-name (draw-choice source #("One" "Two"))))
+          (when (zerop (draw-below source 2))
+            (list :permissions (draw-permissions source)))))
+
+(defun draw-demotion (state source)
+  "The arguments by which another account with a password, or its own when there is none, takes admin
+from a counted administrator, whose revision is the right one: two administrators remove each other
+when this is drawn twice. There is such an administrator in STATE."
+  (let* ((account (draw-choice source (counted-administrators state)))
+         (others (remove account (remove nil (state-accounts state) :key #'account-password))))
+    (list :subject (account-subject account) :expected-revision (account-revision account)
+          :changes '(:permissions ())
+          :actor (account-subject (if others (draw-choice source others) account)))))
+
 (defmethod draw-command ((name (eql :replace-subject)) state source)
-  (append (draw-target state source)
-          (list :changes
-                (append (when (zerop (draw-below source 2))
-                          (list :login-name (draw-choice source *history-login-names*)))
-                        (when (zerop (draw-below source 2))
-                          (list :display-name (draw-choice source #("One" "Two"))))
-                        (when (zerop (draw-below source 2))
-                          (list :permissions (draw-permissions source)))))))
+  "Now and then the demotion of an administrator, else any patch of any account."
+  (append (if (and (counted-administrators state) (zerop (draw-below source 3)))
+              (draw-demotion state source)
+              (append (draw-target state source)
+                      (list :changes (draw-changes source)
+                            ;; there is always a principal, as a UUID
+                            :actor (draw-subject state source))))
+          (list :request (funcall (gen-uuid) source))))
 
 (defmethod draw-command ((name (eql :disable-subject)) state source)
   (draw-target state source))
@@ -125,8 +148,9 @@ of the first, since a later one passes over the rest."
          (ahead (sort (remove (state-now state) (alexandria:mappend #'session-boundaries active)
                               :test #'>=)
                       #'<)))
-    (list :by-ms (if (or (null ahead) (zerop (draw-below source 4)))
-                     (draw-choice source #(1 1000 86400000 -1000))
+    (list :by-ms (if (or (null ahead) (zerop (draw-below source 3)))
+                     ;; the longest is the default idle lifetime, which ends every session
+                     (draw-choice source #(1 1000 86400000 604800000 -1000 -1000))
                      (- (if (zerop (draw-below source 2))
                             (draw-choice source ahead)
                             (nth (draw-below source (min 6 (length ahead))) ahead))
@@ -146,6 +170,62 @@ of the first, since a later one passes over the rest."
                                             (1 . :unaccepted-key)))
           :csrf-passes? (plusp (draw-below source 6))
           :absolute-ms (first lifetimes) :idle-ms (second lifetimes))))
+
+(defun idle-sessions (state)
+  "The sessions of STATE that nobody has revoked and whose default idle lifetime is over."
+  (remove-if (lambda (session)
+               (or (getf session :revoked-at)
+                   (< (state-now state)
+                      (+ (getf session :last-used-at) (second (svref *history-lifetimes* 0))))))
+             (history-sessions state)))
+
+(defun draw-owned-session (state source)
+  "The arguments :SESSION and :SUBJECT: a session, mostly with its own account, else with another's.
+It is drawn as DRAW-SESSION does, but often one that has expired: there are few, since the next
+authentication revokes it."
+  (let* ((idle (idle-sessions state))
+         (id (if (and idle (zerop (draw-below source 3)))
+                 (getf (draw-choice source idle) :id)
+                 (draw-session state source)))
+         (session (find id (history-sessions state)
+                        :key (lambda (session) (getf session :id)) :test #'string=)))
+    (list :session id
+          :subject (cond ((null session) (draw-subject state source))
+                         ((plusp (draw-below source 6)) (getf session :subject))
+                         (t (let ((others (remove (getf session :subject)
+                                                  (mapcar #'account-subject (state-accounts state))
+                                                  :test #'string=)))
+                              (if others
+                                  (draw-choice source others)
+                                  (funcall (gen-uuid) source))))))))
+
+(defun lifetime-arguments (lifetimes)
+  (list :absolute-ms (first lifetimes) :idle-ms (second lifetimes)))
+
+(defmethod draw-command ((name (eql :rotate-session)) state source)
+  (append (draw-owned-session state source)
+          (list :new-session (funcall (gen-uuid) source))
+          (lifetime-arguments (draw-choice source *history-lifetimes*))
+          (list :request (funcall (gen-uuid) source))))
+
+(defmethod draw-command ((name (eql :revoke-session)) state source)
+  "Mostly the owner's own act, else that of any account, an administrator's."
+  (let ((owned (draw-owned-session state source)))
+    (append owned
+            (list :actor (if (plusp (draw-below source 4))
+                             (getf owned :subject)
+                             (draw-subject state source)))
+            (lifetime-arguments (draw-choice source *history-lifetimes*))
+            (list :request (funcall (gen-uuid) source)))))
+
+(defmethod draw-command ((name (eql :change-password)) state source)
+  "The lifetimes are always the defaults: production takes them from the running service."
+  (append (draw-owned-session state source)
+          (list :current (draw-weighted source '((5 . :right) (2 . :wrong)
+                                                 (1 . :right-and-blocked)))
+                :new-phc (history-phc (draw-below source 100)))
+          (lifetime-arguments (svref *history-lifetimes* 0))
+          (list :request (funcall (gen-uuid) source))))
 
 (defun gen-history (names max-length)
   "A generator of histories of 1 to MAX-LENGTH commands, each named by one of NAMES, a list of
@@ -192,29 +272,37 @@ What the driver of a real service must do in the two functions:
 - have the clock of the model: +HISTORY-START-MS+ at first, then moved by :ADVANCE-CLOCK alone,
   also backwards;
 - map identifiers. A command names accounts and sessions that the generator made up, :SUBJECT,
-  :ACTOR and :SESSION, and production makes its own: APPLY! keeps the pairs, gives production's
-  for the model's, and OBSERVE and the outcome of :AUTHENTICATE map back, in the subject, resource
-  and actor of an event too. An identifier with no pair, of an account or a session that never
-  was, is given as it is. :REQUEST is passed as it is and is not mapped;
+  :ACTOR, :SESSION and :NEW-SESSION, and production makes its own: APPLY! keeps the pairs, gives
+  production's for the model's, and OBSERVE and the outcomes of :AUTHENTICATE and :READ-SUBJECT map
+  back, in the subject, resource and actor of an event too. An identifier with no pair, of an
+  account or a session that never was, is given as it is. :REQUEST is passed as it is and is not
+  mapped;
 - sort again. :ACCOUNTS and :SESSIONS are in the order of the model's identifiers, not of
   production's. :EVENTS are in the order appended, which is that of the rowid and not of the time;
 - map the password. :PHC and :NEW-PHC are inputs of the model and outputs of production: APPLY!
   enrolls a password of the test's own for each account, and OBSERVE answers the command's text
-  for the string it finds. After a :SIGN-IN, a stored string that has no pair yet is paired with
-  that command's :NEW-PHC;
+  for the string it finds. After a :SIGN-IN and a :CHANGE-PASSWORD, a stored string that has no
+  pair yet is paired with that command's :NEW-PHC. A login name may move to another account, so the
+  password that is right is kept by the account and not by the name;
 - make the obsolete hash. When the :PHC of a :CREATE-ADMIN is of an obsolete profile, APPLY!
   replaces the string that production stored by a hash of the same password under that profile, by
   the test's own SQL: no production write makes one;
 - present the :PASSWORD of a :SIGN-IN: for :RIGHT the account's own, for :WRONG another, for
   :RIGHT-AND-BLOCKED the account's own in a service on the same database whose blocklist has it.
-  For a login name without an account or a password any will do;
+  For a login name without an account or a password any will do. The :CURRENT of a
+  :CHANGE-PASSWORD is the same three. Its lifetimes are those of the running service, which the
+  driver compares and cannot give;
 - keep the credential of each session and present it for :AUTHENTICATE: for :WRONG-SECRET one with
   the same identifier and another secret, for :UNACCEPTED-KEY the right one with verifier keys that
   lack its generation. A session that never was has a well-formed credential. The generation of the
   current key is \"s2\";
 - give the lifetimes and :CSRF-PASSES? of :AUTHENTICATE to AUTHENTICATE-SESSION! as they are;
 - answer (:AUTHENTICATED :SUBJECT S :PERMISSIONS P), with P sorted texts in lower case, or
-  :AUTHENTICATION-FAILED or :FORBIDDEN; and for :SIGN-IN :SIGNED-IN or :AUTHENTICATION-FAILED;
+  :AUTHENTICATION-FAILED or :FORBIDDEN; for :SIGN-IN :SIGNED-IN or :AUTHENTICATION-FAILED; for
+  :READ-SUBJECT :ACCOUNT and the account as PROJECTION has it, without its password; and for
+  :ROTATE-SESSION (:ROTATED :PERMISSIONS P :ISSUED-AT T), from the session that production returns;
+- carry out :ROTATE-SESSION, :REVOKE-SESSION and :CHANGE-PASSWORD without an authentication before
+  them: they are what follows it, and an authentication could write a touch or revoke;
 - keep the budget out of it: the model never refuses for it, so each sign-in comes from a client
   address of its own, or the limits are out of reach, those of the login name's entry too;
 - put no real password, secret or canary in a command. The report of a mismatch, the shrunk input

@@ -8,8 +8,17 @@
   (alexandria:mappend (lambda (entry) (make-list (cdr entry) :initial-element (car entry)))
                       '((:create-admin . 4) (:provision-subject . 2) (:sign-in . 8)
                         (:authenticate . 10) (:advance-clock . 5)))
-  "The commands of the model that production has, each as often as its weight. A package that
-builds another adds it here, with a method of STORE-HISTORY-APPLY!.")
+  "The commands that WP22 to WP24 built, each as often as its weight.")
+
+(defparameter *store-history-owner-commands*
+  (append *store-history-commands*
+          (alexandria:mappend (lambda (entry)
+                                (make-list (cdr entry) :initial-element (car entry)))
+                              '((:rotate-session . 6) (:revoke-session . 3)
+                                (:change-password . 3) (:read-subject . 1)
+                                (:replace-subject . 5) (:advance-clock . 2))))
+  "Those and the commands of WP25 and WP26: all that production has. A package that builds another
+adds it here, with a method of STORE-HISTORY-APPLY!.")
 
 (defconstant +store-history-length+ 40 "The most commands of one history.")
 
@@ -27,8 +36,9 @@ builds another adds it here, with a method of STORE-HISTORY-APPLY!.")
 it keeps of the history that runs. SERVICE signs in, BLOCKING does so with every password on its
 blocklist, and COMMAND, which is never started, is the operator command's, with its log in RECORDER.
 CLOCK is the wall clock of all three. MODEL-IDS and REAL-IDS map the identifiers of accounts and
-sessions, PHCS each stored hash to the model's. PASSWORDS is by login name, CREDENTIALS by the
-session's real identifier. OUTCOMES are of every history, the latest first. Its slots change, which is
+sessions, PHCS each stored hash to the model's. PASSWORDS is by the real subject, since a login name
+moves, and CREDENTIALS by the session's real identifier. ENROLLED counts the passwords of the history
+that runs. OUTCOMES are of every history, the latest first. Its slots change, which is
 the point of the type."
   (path "" :read-only t)
   (connection nil :read-only t)
@@ -43,6 +53,7 @@ the point of the type."
   (phcs (make-hash-table :test 'equal) :read-only t)
   (passwords (make-hash-table :test 'equal) :read-only t)
   (credentials (make-hash-table :test 'equal) :read-only t)
+  (enrolled 0)
   (attempts 0)
   (outcomes '()))
 
@@ -88,7 +99,8 @@ the point of the type."
   (mapc #'clrhash (list (store-history-model-ids driver) (store-history-real-ids driver)
                         (store-history-phcs driver) (store-history-passwords driver)
                         (store-history-credentials driver)))
-  (setf (fake-clock-now (store-history-clock driver)) +history-start-ms+)
+  (setf (fake-clock-now (store-history-clock driver)) +history-start-ms+
+        (store-history-enrolled driver) 0)
   (values))
 
 ;;; The identifiers and the hashes
@@ -130,6 +142,38 @@ production makes one."
               "UPDATE password_credentials SET phc = ? WHERE subject = ?" obsolete subject)
     (values)))
 
+(defun store-history-next-password! (driver)
+  "A password that no account of the history had, on the blocklist of the service BLOCKING."
+  (store-history-password (incf (store-history-enrolled driver))))
+
+(defun store-history-subject-named (driver login-name)
+  "The real subject of the account that has LOGIN-NAME now, or NIL."
+  (values (query-value (store-history-connection driver)
+                       "SELECT subject FROM accounts WHERE login_name = ?" login-name)))
+
+(defun store-history-presented-password (driver subject word)
+  "The PASSWORD that WORD, of a command of the model, stands for: the own one of the real SUBJECT, or
+another."
+  (make-password (ecase word
+                   ((:right :right-and-blocked)
+                    (gethash subject (store-history-passwords driver)
+                             "the password of nobody at all"))
+                   (:wrong "another password than that"))))
+
+(defun store-history-service-for (driver word)
+  "The service in which the password that WORD stands for is what WORD says."
+  (if (eq :right-and-blocked word)
+      (store-history-blocking driver)
+      (store-history-service driver)))
+
+(defun store-history-permission-texts (permissions)
+  "PERMISSIONS, keywords, as the model has them."
+  (sort (mapcar #'string-downcase permissions) #'string<))
+
+(defun store-history-permission-keywords (texts)
+  "TEXTS of the model as production takes them."
+  (mapcar (lambda (text) (alexandria:eswitch (text :test #'string=) ("admin" :admin))) texts))
+
 ;;; The commands
 
 (defgeneric store-history-apply! (name driver arguments)
@@ -143,15 +187,14 @@ outcome in the model's word. An answer that the model has no word for is returne
 
 (defmethod store-history-apply! ((name (eql :create-admin)) driver arguments)
   (destructuring-bind (&key subject login-name phc) arguments
-    (let ((password (store-history-password
-                     (1+ (hash-table-count (store-history-passwords driver))))))
+    (let ((password (store-history-next-password! driver)))
       (multiple-value-bind (outcome reason)
           (create-admin! (store-history-command driver) (store-history-connection driver)
                          :login-name login-name :password-ref (secret password))
         (cond ((eq :done outcome)
                (let ((real (store-history-created-subject driver)))
                  (store-history-pair! driver subject real)
-                 (setf (gethash login-name (store-history-passwords driver)) password)
+                 (setf (gethash real (store-history-passwords driver)) password)
                  (when (search "t=2,p=1" phc)
                    (store-history-make-obsolete! driver real password))
                  (store-history-pair-hashes! driver phc)
@@ -167,10 +210,8 @@ outcome in the model's word. An answer that the model has no word for is returne
            (outcome (provision-account! (store-history-connection driver)
                                         :subject real :login-name login-name
                                         :display-name display-name
-                                        :permissions (and permissions
-                                                          (list (alexandria:eswitch
-                                                                    (permissions :test #'equal)
-                                                                  ('("admin") :admin))))
+                                        :permissions (store-history-permission-keywords
+                                                      permissions)
                                         :event-id (service-identifier service now)
                                         :actor (and actor (store-history-real driver actor))
                                         :request-id request :now now)))
@@ -185,18 +226,13 @@ outcome in the model's word. An answer that the model has no word for is returne
 
 (defmethod store-history-apply! ((name (eql :sign-in)) driver arguments)
   (destructuring-bind (&key login-name password session new-phc request) arguments
-    (let* ((own (gethash login-name (store-history-passwords driver)
-                         "the password of nobody at all"))
-           (service (if (eq :right-and-blocked password)
-                        (store-history-blocking driver)
-                        (store-history-service driver)))
+    (let* ((service (store-history-service-for driver password))
            (ticket (reserve-attempt! (koseki-attempt-budget service) (store-history-address driver)
                                      :login-name login-name)))
       (multiple-value-bind (issued credential)
           (sign-in! service ticket login-name
-                    (make-password (ecase password
-                                     ((:right :right-and-blocked) own)
-                                     (:wrong "another password than that")))
+                    (store-history-presented-password
+                     driver (store-history-subject-named driver login-name) password)
                     request)
         (store-history-pair-hashes! driver new-phc)
         (cond (issued
@@ -228,8 +264,8 @@ outcome in the model's word. An answer that the model has no word for is returne
         (ecase outcome
           (:pass (list :authenticated
                        :subject (store-history-model driver (session-subject found))
-                       :permissions (sort (mapcar #'string-downcase (session-permissions found))
-                                          #'string<)))
+                       :permissions (store-history-permission-texts
+                                     (session-permissions found))))
           (:refuse :authentication-failed)
           (:forbid :forbidden))))))
 
@@ -238,6 +274,123 @@ outcome in the model's word. An answer that the model has no word for is returne
   (destructuring-bind (&key by-ms) arguments
     (incf (fake-clock-now (store-history-clock driver)) by-ms)
     :advanced))
+
+;;; The commands of WP25 and WP26
+
+(defmethod store-history-apply! ((name (eql :rotate-session)) driver arguments)
+  (destructuring-bind (&key session subject new-session absolute-ms idle-ms request) arguments
+    (let* ((service (store-history-service driver))
+           (connection (store-history-connection driver))
+           (now (service-now service))
+           (credential (%new-session-credential service now))
+           (rotated (with-write-transaction (connection)
+                      (rotate-session! connection credential
+                                       :keys (koseki-verifier-keys service)
+                                       :session-id (store-history-real driver session)
+                                       :subject (store-history-real driver subject)
+                                       :event-id (service-identifier service now)
+                                       :request-id request :now now :absolute-ms absolute-ms
+                                       :idle-ms idle-ms))))
+      (cond (rotated
+             (store-history-pair! driver new-session (session-id rotated))
+             (setf (gethash (session-id rotated) (store-history-credentials driver)) credential)
+             (list :rotated :permissions (store-history-permission-texts
+                                          (session-permissions rotated))
+                            :issued-at (session-issued-at rotated)))
+            (t :authentication-failed)))))
+
+(defmethod store-history-apply! ((name (eql :revoke-session)) driver arguments)
+  (destructuring-bind (&key session subject actor absolute-ms idle-ms request) arguments
+    (let* ((service (store-history-service driver))
+           (connection (store-history-connection driver))
+           (now (service-now service)))
+      (with-write-transaction (connection)
+        (revoke-session! connection (store-history-real driver session)
+                         (store-history-real driver subject)
+                         :actor (store-history-real driver actor)
+                         :event-id (service-identifier service now)
+                         :request-id request :now now :absolute-ms absolute-ms
+                         :idle-ms idle-ms)))))
+
+(defmethod store-history-apply! ((name (eql :change-password)) driver arguments)
+  (destructuring-bind (&key subject session current new-phc absolute-ms idle-ms request) arguments
+    (let* ((service (store-history-service-for driver current))
+           (real (store-history-real driver subject))
+           (login-name (query-value (store-history-connection driver)
+                                    "SELECT login_name FROM accounts WHERE subject = ?" real))
+           ;; the service BLOCKING refuses the password it is given, so no policy sees this one
+           (new (store-history-next-password! driver))
+           (ticket (if login-name
+                       (reserve-attempt! (koseki-attempt-budget service)
+                                         (store-history-address driver) :login-name login-name)
+                       (reserve-attempt! (koseki-attempt-budget service)
+                                         (store-history-address driver)))))
+      (assert (equal (list absolute-ms idle-ms) (multiple-value-list (session-lifetimes service))))
+      (let ((outcome (change-password! service ticket
+                                       :subject real
+                                       :session-id (store-history-real driver session)
+                                       :current (store-history-presented-password driver real
+                                                                                  current)
+                                       :new (make-password new) :request-id request)))
+        (store-history-pair-hashes! driver new-phc)
+        (ecase outcome
+          (:changed (setf (gethash real (store-history-passwords driver)) new)
+           :password-changed)
+          (:rejected :current-password-rejected)
+          (:unauthorized :authentication-failed))))))
+
+(defun store-history-representation (driver account)
+  "ACCOUNT, an ACCOUNT of production or NIL, as the model represents one, or NIL."
+  (when account
+    (destructuring-bind (subject login-name display-name permissions state revision created-at
+                         updated-at)
+        (store-account-slots account)
+      (list :subject (store-history-model driver subject) :login-name login-name
+            :display-name display-name
+            :permissions (store-history-permission-texts permissions)
+            :state state :revision revision :created-at created-at :updated-at updated-at))))
+
+(defmethod store-history-apply! ((name (eql :read-subject)) driver arguments)
+  (destructuring-bind (&key subject) arguments
+    (let ((found (store-history-representation
+                  driver (find-account (store-history-connection driver)
+                                       (store-history-real driver subject)))))
+      (if found (cons :account found) :account-not-found))))
+
+(defun store-history-production-changes (changes)
+  "CHANGES of the model with the permissions as production takes them."
+  (alexandria:mappend (lambda (entry)
+                        (destructuring-bind (key . value) entry
+                          (list key (if (eq :permissions key)
+                                        (store-history-permission-keywords value)
+                                        value))))
+                      (alexandria:plist-alist changes)))
+
+(defmethod store-history-apply! ((name (eql :replace-subject)) driver arguments)
+  "The ACCOUNT that production returns must be the one that a reader finds afterwards: the answer to
+the client is made of it."
+  (destructuring-bind (&key subject expected-revision changes actor request) arguments
+    (let* ((service (store-history-service driver))
+           (connection (store-history-connection driver))
+           (real (store-history-real driver subject))
+           (now (service-now service)))
+      (multiple-value-bind (outcome account)
+          (with-write-transaction (connection)
+            (replace-account! connection
+                              :subject real
+                              :changes (store-history-production-changes changes)
+                              :current? (lambda (account)
+                                          (= expected-revision
+                                             (konbini.service.koseki:account-revision account)))
+                              :actor (and actor (store-history-real driver actor))
+                              :event-id (service-identifier service now)
+                              :request-id request :now now))
+        (cond ((not (equal (store-account-slots account)
+                           (store-account-slots (find-account connection real))))
+               (list outcome :returned-another-account-than-is-stored))
+              ((eq :not-found outcome) :account-not-found)
+              ((eq :stale outcome) :revision-precondition-failed)
+              (t outcome))))))
 
 ;;; What is observed
 
@@ -292,20 +445,26 @@ HISTORY-MISMATCH."
       (true (<= minimum (funcall tally case)) "~S came ~D times, not ~D" case (funcall tally case)
             minimum))))
 
+(defun store-history-check (driver commands cases)
+  "Assert that CASES histories of COMMANDS leave the store of DRIVER as they leave the model. Those
+histories, the ones of the shrinking too."
+  (let ((histories '()))
+    (true (check-property
+           "a history leaves the real store as it leaves the model, and sound"
+           (gen-history commands +store-history-length+)
+           (lambda (history)
+             (push history histories)
+             (and (= (length history) (store-history-replay! driver history))
+                  (equal (if (no-active-admin? (history-end history)) '("no-active-admin") '())
+                         (mapcar #'finding-name
+                                 (verify-invariants (store-history-path driver))))))
+           :cases cases))
+    histories))
+
 (define-test the-store-is-what-the-model-is-after-every-command
   (call-with-store-history
    (lambda (driver)
-     (let ((histories '()))
-       (true (check-property
-              "a history leaves the real store as it leaves the model, and sound"
-              (gen-history *store-history-commands* +store-history-length+)
-              (lambda (history)
-                (push history histories)
-                (and (= (length history) (store-history-replay! driver history))
-                     (equal (if (no-active-admin? (history-end history)) '("no-active-admin") '())
-                            (mapcar #'finding-name
-                                    (verify-invariants (store-history-path driver))))))
-              :cases 300))
+     (let ((histories (store-history-check driver *store-history-commands* 500)))
        ;; what production answered, not what the model did
        (let ((outcomes (store-history-outcomes driver))
              (steps (alexandria:mappend #'history-trail histories)))
@@ -328,6 +487,156 @@ HISTORY-MISMATCH."
               :absolute-ends :absolute-almost :not-yet-touched :just-touched
               :clock-set-back))))))))
 
+;;; The commands of WP25 and WP26, each by a history of its own
+
+(defparameter *store-history-uuids*
+  (let ((source (make-random-source 11)))
+    (coerce (mapcar (lambda (number) (declare (ignore number)) (funcall (gen-uuid) source))
+                    (alexandria:iota 12))
+            'simple-vector))
+  "The model's identifiers in the histories below.")
+
+(defun store-history-example (&rest commands)
+  "A history in which two administrators, 0 \"ren\" and 1 \"sora\", sign in, with the sessions 2 and
+3, and COMMANDS follow. A number after :SUBJECT, :SESSION, :NEW-SESSION or :ACTOR is an identifier,
+and what a command lacks is added: the subject and actor 0, its session 2, the right password and the
+default lifetimes."
+  (let ((defaults '((:rotate-session :session 2 :subject 0 :new-session 4)
+                    (:revoke-session :session 2 :subject 0 :actor 0)
+                    (:change-password :session 2 :subject 0 :current :right)
+                    (:replace-subject :subject 0 :expected-revision 1 :changes () :actor 0)
+                    (:read-subject :subject 0)
+                    (:authenticate :session 2 :evidence :right :csrf-passes? t)
+                    (:sign-in :password :right)
+                    (:create-admin) (:advance-clock)))
+        (request (svref *store-history-uuids* 11)))
+    (flet ((full (command)
+             (destructuring-bind (name &rest given) command
+               (let ((arguments
+                                ;; the first of two is taken, by the model and by the driver
+                                (append given (rest (assoc name defaults)))))
+                 (cons name
+                       (append
+                        (alexandria:mappend
+                         (lambda (entry)
+                           (destructuring-bind (key . value) entry
+                             (list key (if (and (integerp value)
+                                                (member key '(:subject :session :new-session
+                                                              :actor)))
+                                           (svref *store-history-uuids* value)
+                                           value))))
+                         (alexandria:plist-alist arguments))
+                        (when (member name '(:rotate-session :revoke-session :change-password
+                                             :authenticate))
+                          '(:absolute-ms 2592000000 :idle-ms 604800000))
+                        (when (member name '(:sign-in :change-password))
+                          (list :new-phc (history-phc 9)))
+                        (when (member name '(:sign-in :rotate-session :revoke-session
+                                             :change-password :replace-subject))
+                          (list :request request))))))))
+      (mapcar #'full
+              (append `((:create-admin :subject 0 :login-name "ren" :phc ,(history-phc 1))
+                        (:create-admin :subject 1 :login-name "sora" :phc ,(history-phc 2))
+                        (:sign-in :login-name "ren" :session 2)
+                        (:sign-in :login-name "sora" :session 3))
+                      commands)))))
+
+(defun store-history-outcomes-of (outcomes history)
+  "Assert that HISTORY leaves the store as it leaves the model, and that its last commands, as many
+as OUTCOMES, ended so, in the word of each."
+  (call-with-store-history
+   (lambda (driver)
+     (is = (length history) (store-history-replay! driver history))
+     (is equal outcomes
+         (reverse (mapcar #'second (subseq (store-history-outcomes driver)
+                                           0 (min (length outcomes)
+                                                  (length (store-history-outcomes driver)))))))
+     (is equal '() (mapcar #'finding-name (verify-invariants (store-history-path driver)))))))
+
+(define-test the-store-rotates-a-session-as-the-model-does
+  (store-history-outcomes-of
+   '(:rotated :authentication-failed :authentication-failed :authenticated :rotated
+     :authentication-failed)
+   (store-history-example '(:advance-clock :by-ms 70000)
+                          '(:rotate-session)
+                          ;; the replaced session, used again
+                          '(:authenticate) '(:rotate-session :new-session 5)
+                          '(:authenticate :session 4)
+                          '(:rotate-session :session 4 :new-session 6)
+                          '(:rotate-session :session 3 :new-session 7))))
+
+(define-test the-store-revokes-a-session-as-the-model-does
+  (store-history-outcomes-of
+   '(:not-found :not-found :revoked :unchanged :authentication-failed :authenticated)
+   (store-history-example '(:revoke-session :session 8) '(:revoke-session :session 3)
+                          '(:revoke-session :actor 1) '(:revoke-session)
+                          '(:authenticate) '(:authenticate :session 3))))
+
+(define-test the-store-changes-a-password-as-the-model-does
+  (store-history-outcomes-of
+   '(:current-password-rejected :current-password-rejected :authentication-failed
+     :password-changed :authentication-failed :authentication-failed :signed-in :authenticated)
+   (store-history-example '(:change-password :current :wrong)
+                          '(:change-password :current :right-and-blocked)
+                          '(:change-password :session 3)
+                          '(:change-password) '(:change-password) '(:authenticate)
+                          '(:sign-in :login-name "ren" :session 5)
+                          '(:authenticate :session 5))))
+
+(define-test the-store-reads-an-account-as-the-model-does
+  (store-history-outcomes-of '(:account :account-not-found)
+                             (store-history-example '(:read-subject)
+                                                    '(:read-subject :subject 8))))
+
+(define-test the-store-replaces-an-account-as-the-model-does
+  (store-history-outcomes-of
+   '(:account-not-found :revision-precondition-failed :unchanged :login-name-conflict :updated
+     :revision-precondition-failed :updated :last-admin :login-name-conflict :signed-in)
+   (store-history-example
+    '(:replace-subject :subject 8)
+    '(:replace-subject :expected-revision 2 :changes (:display-name "One"))
+    '(:replace-subject :changes (:login-name "ren" :permissions ("admin")))
+    '(:replace-subject :changes (:login-name "sora"))
+    '(:replace-subject :changes (:login-name "aoi" :display-name "One"))
+    '(:replace-subject :changes (:display-name "Two"))
+    ;; each takes admin from the other; the second is the last
+    '(:replace-subject :subject 1 :changes (:permissions ()))
+    '(:replace-subject :expected-revision 2 :changes (:permissions ()) :actor 1)
+    '(:replace-subject :expected-revision 2 :changes (:login-name "sora" :permissions ()))
+    '(:sign-in :login-name "aoi" :session 5))))
+
+(define-test the-store-is-what-the-model-is-with-the-commands-of-an-owner
+  (call-with-store-history
+   (lambda (driver)
+     (let* ((histories (store-history-check driver *store-history-owner-commands* 800))
+            (outcomes (store-history-outcomes driver))
+            (steps (alexandria:mappend #'history-trail histories)))
+       (store-history-at-least
+        30 outcomes
+        '((:rotate-session :rotated) (:rotate-session :authentication-failed)
+          (:revoke-session :revoked) (:revoke-session :unchanged) (:revoke-session :not-found)
+          (:change-password :password-changed) (:change-password :current-password-rejected)
+          (:change-password :authentication-failed)
+          (:read-subject :account)
+          (:replace-subject :updated) (:replace-subject :unchanged)
+          (:replace-subject :last-admin) (:replace-subject :revision-precondition-failed)
+          (:replace-subject :account-not-found)))
+       (store-history-at-least 10 outcomes '((:read-subject :account-not-found)
+                                             (:replace-subject :login-name-conflict)))
+       (store-history-at-least
+        5 (alexandria:mappend #'history-owner-cases
+                              (remove-if-not (lambda (step)
+                                               (member (caar step)
+                                                       '(:rotate-session :revoke-session
+                                                         :change-password)))
+                                             steps))
+        '((:rotate-session :absolute-ended) (:rotate-session :idle-ended)
+          (:rotate-session :foreign) (:rotate-session :used-since)
+          (:revoke-session :idle-ended) (:revoke-session :foreign)
+          (:change-password :idle-ended) (:change-password :foreign)
+          (:change-password :right-and-blocked)))
+       (true (<= 5 (history-mutual-demotions steps)))))))
+
 ;;; The driver can fail
 
 (defun store-history-call-changed (name change function)
@@ -337,26 +646,31 @@ arguments, does."
   (unwind-protect (funcall function)
     (sb-int:unencapsulate name 'store-history-change)))
 
-(defun store-history-first-mismatch (driver)
-  "The HISTORY-MISMATCH of the first of 100 histories that has one, or NIL."
+(defun store-history-first-mismatch (driver commands)
+  "The HISTORY-MISMATCH of the first of 100 histories of COMMANDS that has one, or NIL."
   (let ((source (make-random-source 1))
-        (generator (gen-history *store-history-commands* +store-history-length+)))
+        (generator (gen-history commands +store-history-length+)))
     (some (lambda (number)
             (declare (ignore number))
             (handler-case (progn (store-history-replay! driver (funcall generator source)) nil)
               (history-mismatch (condition) condition)))
           (alexandria:iota 100))))
 
+(defun store-history-trigger (text)
+  "The fault that the trigger TEXT makes."
+  (lambda (driver function)
+    (execute! (store-history-connection driver) (concatenate 'string "CREATE TRIGGER fault " text))
+    (funcall function)))
+
+(defun store-history-changed (name change)
+  "The fault of STORE-HISTORY-CALL-CHANGED."
+  (lambda (driver function)
+    (declare (ignore driver))
+    (store-history-call-changed name change function)))
+
 (defparameter *store-history-faults*
-  (flet ((trigger (text)
-           (lambda (driver function)
-             (execute! (store-history-connection driver)
-                       (concatenate 'string "CREATE TRIGGER fault " text))
-             (funcall function)))
-         (changed (name change)
-           (lambda (driver function)
-             (declare (ignore driver))
-             (store-history-call-changed name change function))))
+  (flet ((trigger (text) (store-history-trigger text))
+         (changed (name change) (store-history-changed name change)))
     (list
      (cons "a session that moves its account's revision"
            (trigger "AFTER INSERT ON sessions BEGIN UPDATE accounts SET revision = revision + 1 WHERE subject = new.subject; END"))
@@ -383,11 +697,44 @@ arguments, does."
            (trigger "AFTER INSERT ON account_permissions BEGIN DELETE FROM account_permissions WHERE subject = new.subject; END"))))
   "Defects of a store, each a name and a function that calls another while the defect is there.")
 
-(define-test the-replay-over-the-store-finds-each-defect-planted-in-it
-  ;; WATCHED: the driver that compares nothing
-  (dolist (fault *store-history-faults*)
+(defun store-history-finds (faults commands)
+  "Assert that a replay of COMMANDS finds each of FAULTS."
+  (dolist (fault faults)
     (call-with-store-history
      (lambda (driver)
        (funcall (cdr fault) driver
                 (lambda ()
-                  (true (store-history-first-mismatch driver) "~A was not found" (car fault))))))))
+                  (true (store-history-first-mismatch driver commands) "~A was not found"
+                        (car fault))))))))
+
+(define-test the-replay-over-the-store-finds-each-defect-planted-in-it
+  ;; WATCHED: the driver that compares nothing
+  (store-history-finds *store-history-faults* *store-history-commands*))
+
+(defparameter *store-history-owner-faults*
+  (flet ((trigger (text) (store-history-trigger text))
+         (changed (name change) (store-history-changed name change)))
+    (list
+     (cons "a rotation that sets the issue time from the clock"
+           (trigger "AFTER INSERT ON sessions WHEN new.issued_at_ms <> new.last_used_at_ms BEGIN UPDATE sessions SET issued_at_ms = last_used_at_ms WHERE id = new.id; END"))
+     (cons "a rotation without its event"
+           (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'session_rotated' BEGIN DELETE FROM audit_events WHERE id = new.id; END"))
+     (cons "a revocation by nobody"
+           (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'session_revoked' BEGIN UPDATE audit_events SET actor = NULL WHERE id = new.id; END"))
+     (cons "a changed password that ends no session"
+           (changed 'revoke-sessions! (constantly 0)))
+     (cons "a changed password that moves the account's revision"
+           (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'password_changed' BEGIN UPDATE accounts SET revision = revision + 1 WHERE subject = new.subject; END"))
+     (cons "a replacement that does not move the revision"
+           (trigger "AFTER UPDATE OF revision ON accounts BEGIN UPDATE accounts SET revision = old.revision WHERE subject = new.subject; END"))
+     (cons "a precondition that is not judged"
+           (changed 'judge-replacement (lambda (next &rest arguments)
+                                         (apply next :current? t arguments))))
+     (cons "a guard that counts an administrator too many"
+           (changed 'other-counted-administrators (lambda (next &rest arguments)
+                                                    (1+ (apply next arguments)))))))
+  "Defects of the commands of WP25 and WP26, as *STORE-HISTORY-FAULTS*. Those by a name are of
+functions that the docstrings of the product say are called.")
+
+(define-test the-replay-of-an-owners-commands-finds-each-defect-planted-in-it
+  (store-history-finds *store-history-owner-faults* *store-history-owner-commands*))

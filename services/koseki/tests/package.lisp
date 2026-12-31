@@ -80,12 +80,23 @@ image: see CALL-WITH-DIRECTORY.")
                 #:issue-session! #:authenticate-session!
                 #:call-with-attempt #:with-attempt
                 #:service-now #:service-identifier #:log-service-event! #:session-lifetimes
-                #:create-admin! #:sign-in!)
+                #:create-admin! #:sign-in!
+                ;; the accessors of ACCOUNT are not imported: the model's have their names
+                #:make-account #:last-administrator? #:judge-replacement
+                #:find-account #:list-accounts #:other-counted-administrators #:replace-account!
+                #:list-sessions #:find-live-session #:rotate-session! #:revoke-session!
+                #:revoke-sessions! #:%new-session-credential
+                #:find-password-candidate #:install-password! #:change-password!)
   (:import-from #:konbini.service.koseki.http
-                #:session-cookie #:cleared-session-cookie #:koseki-manifest #:koseki-fragment
+                #:session-cookie #:cleared-session-cookie #:koseki-manifest
                 #:koseki-authenticator #:presented-session-text #:admit-sign-in! #:sign-in-validator
                 #:sign-in-stages
-                #:session-body)
+                #:session-body
+                #:koseki-administration-manifest
+                #:list-page-scope #:read-list-page #:list-page-after #:list-page-answer
+                #:path-identifier-issue
+                #:account-body #:account-entity-tag #:account-changes-validator
+                #:password-change-validator #:admit-password-change!)
   (:import-from #:konbini.service.koseki.model.tests
                 #:+model-version+ #:account-created-at #:account-display-name
                 #:account-login-name #:account-password #:account-permissions

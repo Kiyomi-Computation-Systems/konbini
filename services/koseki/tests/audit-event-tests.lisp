@@ -25,7 +25,9 @@
   ;; WATCHED: SUBJECT and ACTOR exchanged
   (is equal '((:account-provisioned . "account_provisioned") (:session-issued . "session_issued")
               (:password-rehashed . "password_rehashed")
-              (:verifier-key-changed . "verifier_key_changed"))
+              (:verifier-key-changed . "verifier_key_changed")
+              (:session-rotated . "session_rotated") (:session-revoked . "session_revoked")
+              (:password-changed . "password_changed") (:account-changed . "account_changed"))
       +audit-event-kinds+)
   (with-database (path)
     (with-connection (connection path)

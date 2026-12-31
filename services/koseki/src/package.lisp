@@ -70,7 +70,8 @@ slot of the instance.")
            #:normalized-login-name #:normalized-display-name
            ;; audit-events.lisp
            #:+audit-event-kinds+ #:append-audit-event!
-           ;; accounts.lisp: the store of accounts and passwords
+           ;; accounts.lisp: the store of accounts and passwords, and the words of the permissions
+           #:+stored-permissions+
            #:provision-account! #:active-administrator-check
            #:sign-in-candidate #:candidate-subject #:candidate-state
            #:candidate-phc #:candidate-version #:find-sign-in-candidate #:candidate-current?
@@ -86,4 +87,16 @@ slot of the instance.")
            ;; the service as its commands and its HTTP facet use it
            #:service-now #:service-identifier #:log-service-event! #:session-lifetimes
            ;; create-admin.lisp, sign-in.lisp
-           #:create-admin! #:sign-in!))
+           #:create-admin! #:sign-in!
+           ;; account-rules.lisp, pure
+           #:account #:make-account #:account-subject #:account-login-name
+           #:account-display-name #:account-permissions #:account-state #:account-revision
+           #:account-created-at #:account-updated-at
+           #:last-administrator? #:judge-replacement
+           ;; account-records.lisp: reading and replacing accounts
+           #:find-account #:list-accounts #:other-counted-administrators #:replace-account!
+           ;; session-operations.lisp: what is done to a session once it stands
+           #:list-sessions #:find-live-session #:rotate-session! #:revoke-session!
+           #:revoke-sessions! #:%new-session-credential
+           ;; password-change.lisp
+           #:find-password-candidate #:install-password! #:change-password!))

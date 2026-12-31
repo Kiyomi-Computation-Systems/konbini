@@ -1,6 +1,7 @@
 # The fragment of Koseki, the capability accounts (ADR 0008; ADR 0014, "Public
-# API"). JSON-compatible YAML only. The composer adds the 401 and the 429 of an
-# operation with a budget.
+# API"). JSON-compatible YAML only. The composer adds what a request is refused with
+# before its handler runs, the 422 and the 503 among it, and no operation here writes those. The
+# administration's operations are in administration.yaml, which refers to the components here.
 x-konbini-fragment: 1
 capability: "accounts"
 tags:
@@ -32,16 +33,203 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/accounts.IssuedSession"}
               example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", created_at: "2026-09-13T14:25:31.482Z", last_used_at: "2026-09-13T14:25:31.482Z", key_generation: "2026-09", csrf_token: "q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY"}
+    get:
+      operationId: "accounts.listSessions"
+      summary: "List your sessions"
+      description: "The sessions that are good now, newest first. A session that was ended or has expired is not listed. None carries its CSRF token."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/PageLimit"}
+        - {$ref: "#/components/parameters/PageCursor"}
+      responses:
+        "200":
+          description: "A page of sessions."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.SessionPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", created_at: "2026-09-13T14:25:31.482Z", last_used_at: "2026-09-13T14:25:31.482Z", key_generation: "2026-09"}]
+                page: {limit: 50, next_cursor: null}
+  /sessions/current:
+    get:
+      operationId: "accounts.getCurrentSession"
+      summary: "Read the current session"
+      description: "The session of the request, with its CSRF token."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}]
+      responses:
+        "200":
+          description: "The session."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.IssuedSession"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", created_at: "2026-09-13T14:25:31.482Z", last_used_at: "2026-09-13T14:25:31.482Z", key_generation: "2026-09", csrf_token: "q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY"}
+  /sessions/current/rotation:
+    post:
+      operationId: "accounts.rotateSession"
+      summary: "Replace the current session"
+      description: "Ends the session of the request and starts another in its place, which expires when the first would have: rotation does not lengthen a sign-in. An Idempotency-Key is ignored: a repeated request carries the ended session and is 401."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}]
+      responses:
+        "201":
+          description: "The new session, with its cookie."
+          headers:
+            Location: {$ref: "#/components/headers/accounts.Location"}
+            Set-Cookie: {$ref: "#/components/headers/accounts.SessionCookie"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.IssuedSession"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", created_at: "2026-09-13T14:25:31.482Z", last_used_at: "2026-09-13T14:25:31.482Z", key_generation: "2026-09", csrf_token: "q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY"}
+  /sessions/{session_id}:
+    parameters:
+      - name: "session_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    delete:
+      operationId: "accounts.deleteSession"
+      summary: "End a session"
+      description: "Ends one of your sessions. Ending the session of the request signs you out and clears its cookie. A session that has ended already is answered alike."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}]
+      responses:
+        "204":
+          description: "The session has ended."
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/accounts.SignedOutCookie"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+  /me:
+    get:
+      operationId: "accounts.getOwnAccount"
+      summary: "Read your account"
+      description: "The account of the caller."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/accounts.IfNoneMatch"}
+      responses:
+        "200":
+          description: "The account."
+          headers:
+            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Account"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana", permissions: ["admin"], state: "active", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}
+        "304":
+          description: "The client's copy is current. There is no body."
+          headers:
+            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+    patch:
+      operationId: "accounts.updateOwnAccount"
+      summary: "Change your account"
+      description: "Changes the display name. Nothing else of an account can be changed by its owner. A patch that changes nothing leaves the entity tag as it was."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/accounts.IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: {$ref: "#/components/schemas/accounts.AccountPatch"}
+            example: {display_name: "Hana S."}
+      responses:
+        "200":
+          description: "The account as it now is."
+          headers:
+            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.Account"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana S.", permissions: ["admin"], state: "active", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}
+        "412": {$ref: "#/components/responses/accounts.PreconditionFailed"}
+  /me/password:
+    put:
+      operationId: "accounts.changePassword"
+      summary: "Change your password"
+      description: "Replaces the password and ends every session of the account, that of the request too: sign in again. API tokens stay good. A wrong current password is 403 and is counted with the failed sign-ins: after some of them the answer is 429 until Retry-After has passed. A new password that is not acceptable is 422 and is not counted. An Idempotency-Key is ignored."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.PasswordChange"}
+            example: {current_password: "correct horse battery staple", new_password: "a new long enough password"}
+      responses:
+        "204":
+          description: "The password is changed."
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/accounts.ClearedSessionCookie"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
 components:
+  parameters:
+    accounts.IfMatch:
+      name: "If-Match"
+      in: "header"
+      required: true
+      description: "The entity tag of the account as last read, or a list of entity tags."
+      schema: {type: "string"}
+    accounts.IfNoneMatch:
+      name: "If-None-Match"
+      in: "header"
+      required: false
+      description: "Entity tags of the copies the client holds, or *."
+      schema: {type: "string"}
   headers:
+    accounts.ClearedSessionCookie:
+      required: true
+      description: "The cookie __Host-konbini_session, emptied and expired."
+      schema: {type: "string", const: "__Host-konbini_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"}
+    accounts.ETag:
+      required: true
+      description: "A strong validator of the account: an opaque string in double quotes."
+      schema: {type: "string"}
     accounts.Location:
       required: true
-      description: "The path of the session signed in with."
+      description: "The path of the current session."
       schema: {type: "string"}
+    accounts.PrivateNoStore:
+      required: true
+      schema: {type: "string", const: "private, no-store"}
     accounts.SessionCookie:
       required: true
       description: "The cookie __Host-konbini_session with Path=/, Secure, HttpOnly, SameSite=Lax and a Max-Age of the lifetime that remains."
       schema: {type: "string"}
+    accounts.SignedOutCookie:
+      required: false
+      description: "The cookie __Host-konbini_session, emptied and expired, when the session of the request was ended."
+      schema: {type: "string", const: "__Host-konbini_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"}
+  responses:
+    accounts.PreconditionFailed:
+      description: "precondition_failed: the entity tag is not the account's current one."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:precondition-failed", title: "Precondition failed", status: 412, detail: "The resource validator is stale.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "precondition_failed", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
   schemas:
     accounts.SignIn:
       type: "object"
@@ -60,3 +248,47 @@ components:
         key_generation: {type: "string", description: "The name of the key its verifier was made with."}
         csrf_token: {type: "string", description: "Send it as X-CSRF-Token with every unsafe request of the session."}
       required: ["id", "created_at", "last_used_at", "key_generation", "csrf_token"]
+    accounts.Session:
+      type: "object"
+      description: "A session. It does not say when it expires."
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        created_at: {type: "string", format: "date-time"}
+        last_used_at: {type: "string", format: "date-time"}
+        key_generation: {type: "string", description: "The name of the key its verifier was made with."}
+      required: ["id", "created_at", "last_used_at", "key_generation"]
+      additionalProperties: false
+    accounts.SessionPage:
+      type: "object"
+      properties:
+        items: {type: "array", items: {$ref: "#/components/schemas/accounts.Session"}}
+        page: {$ref: "#/components/schemas/CursorPage"}
+      required: ["items", "page"]
+    accounts.Permission:
+      type: "string"
+      enum: ["admin"]
+    accounts.Account:
+      type: "object"
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        login_name: {type: "string"}
+        display_name: {type: "string"}
+        permissions: {type: "array", uniqueItems: true, items: {$ref: "#/components/schemas/accounts.Permission"}}
+        state: {type: "string", enum: ["active", "disabled", "deletion_pending"]}
+        created_at: {type: "string", format: "date-time"}
+        updated_at: {type: "string", format: "date-time"}
+      required: ["id", "login_name", "display_name", "permissions", "state", "created_at", "updated_at"]
+      additionalProperties: false
+    accounts.AccountPatch:
+      type: "object"
+      description: "A JSON Merge Patch. A member left out is not changed, and none can be removed."
+      properties:
+        display_name: {type: "string", minLength: 1, description: "1 to 64 characters after Unicode normalization (NFC), not white space alone, with no control character."}
+      additionalProperties: false
+    accounts.PasswordChange:
+      type: "object"
+      properties:
+        current_password: {type: "string"}
+        new_password: {type: "string", minLength: 1, description: "15 to 256 characters after Unicode normalization (NFC), and not one of the passwords known to be common."}
+      required: ["current_password", "new_password"]
+      additionalProperties: false
