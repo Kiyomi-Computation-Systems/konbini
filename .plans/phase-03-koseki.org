@@ -1892,6 +1892,13 @@ integrator, one review.
 - =now= is read before the write lock is obtained, so a session that
   expires during that wait still passes and two events' times can be out
   of order. It needs contention at that instant. Not corrected.
+- The coverage manifest: the evidence cells of 17 Koseki rows are filled
+  (KAC-01 to KAC-04, PWD-01, PWD-02, PWD-03, PWD-05, PWD-07, SES-01 to
+  SES-06, SES-10, AUD-01) with tests that exist. None leaves =planned=:
+  each lacks a mutation identifier, which the manifest takes from the
+  ledger and no package has yet entered, and most have an arm that a
+  later package builds. WP22 to WP24 had filled none. WP41 owes the
+  identifiers and the statuses.
 - Seven tests whose comment named a defect did not fail on it when it was
   planted; the integrator corrected each. A comment that says =WATCHED=
   is now planted by someone other than its author before a batch merges.
