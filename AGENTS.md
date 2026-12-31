@@ -183,7 +183,8 @@ into the repository by `make ocicl`, and Lisp libraries come only from
     read a request body through it: its chunked reader allocates the size a
     chunk announces (FL-APP-11)
   - Ironclad: SHA-256 digests, HMAC-SHA-256 and `constant-time-equal`
-    only. Do not use its random generator or its Argon2
+    only. Do not use its random generator or its Argon2. Test code may
+    use any of it (the canary search needs SHA-1 and MD5)
   - CFFI: bindings to pinned native libraries (SQLite, `libargon2`)
   - cl-libyaml: the YAML events under `konbini.lib.openapi/source`, which
     reads the OpenAPI sources (ADR 0008). Use its event stream only, not

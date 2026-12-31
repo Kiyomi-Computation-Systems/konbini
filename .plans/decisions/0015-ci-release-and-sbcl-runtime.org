@@ -296,6 +296,10 @@ and setup-token verifiers, and =constant-time-equal= for comparing them. Both
 take simple octet vectors. An HMAC object is created for each computation and
 never shared, because Ironclad's MAC objects are not thread safe.
 
+Added on 2026-12-31 (the owner's decision, MD-LIF-120): this limit is on
+product code. Test code may use any of Ironclad; the canary search needs
+its SHA-1 and MD5.
+
 ** Randomness and encoding
 
 A saved core restarts with the =*random-state*= it was saved with, so
