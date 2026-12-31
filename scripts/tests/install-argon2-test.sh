@@ -133,6 +133,16 @@ image_stage() {
 }
 check "the toolchain's library path has the built libargon2" \
   eval 'image_stage toolchain | grep -qE "(^| )LD_LIBRARY_PATH=([^ ]*:)?/opt/argon2/lib(:| |$)"'
+# Whatever directory holds a system of the repository, the image's build needs it.
+build_stage_has_every_source() {
+  for directory in "$root"/*/; do
+    name=$(basename "$directory")
+    case $name in spikes|ocicl|build) continue ;; esac
+    [ -z "$(find "$directory" -name '*.asd' | head -n 1)" ] ||
+      image_stage build | grep -qxF "COPY $name/ /src/$name/" || return 1
+  done
+}
+check "the build stage copies every directory that holds a system" build_stage_has_every_source
 check "the build stage has the checksum file its doctor reads" \
   eval 'image_stage build | grep -qxF "COPY ci/checksums.sha256 /src/ci/checksums.sha256"'
 

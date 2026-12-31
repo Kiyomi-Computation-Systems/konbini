@@ -13,7 +13,7 @@
 ;;;   .plans/verification/conformance-pending.tsv lists as pending. That list
 ;;;   is judged too, and its absence is a finding. It starts a fresh process
 ;;;   for each service. With no service and nothing pending it says so and
-;;;   passes, as it does until Phase 3.
+;;;   passes.
 ;;;
 ;;; One argument after --end-toplevel-options, a directory, points the model
 ;;; lint at the files under that directory instead, at the same paths:

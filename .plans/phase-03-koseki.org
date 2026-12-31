@@ -1632,6 +1632,47 @@ hangs (MD-LIF-90) being a separate case.
   so a text passed in their place is printed. Neither is a place a subject
   or key is likely to land.
 
+** From WP19
+
+- =services/koseki/= exists: the primary system, =/http= with an empty
+  manifest, =/tests=. Koseki is in no profile until WP27.
+- *Decision 21* is made as recommended; *decision 30*: the command is
+  =audit=, not built. No watchdog (MD-LIF-110).
+- Migration =0001-accounts= holds =accounts=, =account_permissions= and
+  =password_credentials=; =0002= is the idempotency fragment. Every CHECK
+  is named, so a later migration can drop one. Every other table comes with
+  the package that first writes it, in a migration of its own: audit events
+  WP22, sessions WP23, setup tokens WP28, API tokens WP29, key generations
+  WP31, deletion operations WP34, tombstones WP36.
+- *The owner, 2026-12-30:* an account always has a display name
+  (=NOT NULL=; WP22's schema gives it a least length and no =null=), and
+  =create-admin= writes the login name as the display name unless one is
+  given (WP22).
+- *WP36, finalization:* foreign keys are enforced and nothing cascades.
+  Delete the permission and password rows before the account row.
+- *WP22 and WP25:* =updated_at= is in the representation that the ETag
+  governs, so it moves only with =revision=. A password change touches
+  neither.
+- *WP22, open for the owner:* the audit event's columns. ADR 0012 lists a
+  subject or resource ID, kind, outcome, request ID and time; ADR 0014
+  filters by subject. The acting administrator is not in the list.
+- *WP19a:* its starting test needs a deletion-operation table, which is
+  WP34's. Decide at its start.
+- Preflight on a cleanly closed database leaves an empty =-wal= and a
+  =-shm= beside it and changes no octet of the database. It creates nothing
+  where no database is.
+- *FL-BND-02, second look:* =make check-boundaries= sees what a load
+  leaves in the process (a file, a database, a thread). It does not see
+  what a load opened and closed again, a file left on disk, a read of the
+  environment, or a reach through =find-symbol=. Not widened.
+- =make lint= compiles the services' closures first
+  (=scripts/lint-closures.lisp=): the probe took 66 s cold on Koseki. A
+  file that does not compile stops there, before the lint's own findings.
+- Not guarded: a second =start-service!= on a started service. The
+  application's state table holds it.
+- =migrate= still accepts an orphan log; the refusal the owner decided
+  (MD-LIF-110) is a small package of its own, owed before WP27.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1655,3 +1696,4 @@ hangs (MD-LIF-90) being a separate case.
 | 2026-12-30 | One builder, a read-only review, the foreman | WP16 as built | The review walked every leased transition of the Koseki, Akaibu and Shimbun models through the library with a script of its own: each is expressible, some with a stated adaptation in the service. Two blocking findings: two planted defects in =recover= survived (the next-due time counted from the old expiry), and =release= guessed the charging mode and could be silently wrong for a lease the constructor accepted. Smaller: mixed units with no refusal, a token printed by a swapped argument, generators that could stop producing a case unseen, and no rule holding the library to depend on nothing. All corrected. | The foreman's choices are in MD-LIF-115, and ADR 0018's row for =release= gained the policy; the owner was away and reviews them. Open for the owner before Shimbun: FW-07 and FW-13 against ADR 0007 and ADR 0018 |
 | 2026-12-30 | One builder, a read-only review in two passes, the foreman | WP17 as built | The first pass built adapters in the shape of each service's leased work and ran the suite on them: Shimbun's fetch and its retention could not conform though right, and a Koseki that refuses a second lease could not either. Six blocking findings, all in the suite: a worker of one lease reported; "due at once" held equal to now; a claim whose loser overwrites the winner passing; an adapter that answers from memory passing; two surviving planted defects. Corrected with checked statements, a read of a second empty database, and forced races of recovery and of holder steps. The second pass found every shape clean with its true statements and nothing blocking; its three small gaps and the recovery beside a renewing checkpoint were then added. | The foreman's choices are in MD-LIF-116, and ADR 0018 gained one paragraph; the owner was away and reviews them. For the owner: whether ADR 0007 should word recovery's condition as token and expiry |
 | 2026-12-30 | One builder, one read-only review, the foreman | WP18 as built | The review held the receipt table against every record that names a receipt and found it sound, and no blocking point. It found the records open on who begins the purge's transaction. Six planted defects survived, four of them real gaps in the tests: a receipt overwritten inside the purge, a stored subject read as a pattern, a listing that folds case, a silent limit. A value in the connection's place was printed by both table-owning libraries, and the boundary check held neither. All corrected. | MD-LIF-117; ADR 0018 gained one paragraph and the plan's stage B line was corrected. The owner was away and reviews the choice of who begins the transaction |
+| 2026-12-30 | One builder, one read-only review, the foreman, the owner on one point | WP19 as built | The review traced every column of the three tables to a record and found them sound, with nothing blocking. It showed that an unnamed CHECK cannot be dropped later, that preflight leaves two empty files beside a database, and that six planted defects in the configuration wiring survived. All corrected; the CHECKs are named. | MD-LIF-118. The owner decided that an account always has a display name and what =create-admin= writes; ADR 0014 gained three lines. Open for the owner: the audit event's columns (WP22) |

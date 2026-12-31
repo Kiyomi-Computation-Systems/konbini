@@ -20,7 +20,7 @@ name: CI
 # reads: the model lint reads the four state models, the lifecycle tables of
 # ADR 0007, the verification plan and the files under .plans/verification,
 # a test compares one of those files with a table of ADR 0018, and others read
-# README.org and documents under apps/, libraries/ and scripts/. A later
+# README.org and documents under apps/, libraries/, scripts/ and services/. A later
 # pattern overrides an earlier one, so those are listed last.
 #
 # A push to main is filtered here. A pull request is not: a ruleset on main
@@ -49,6 +49,8 @@ on:
       - 'libraries/**/*.md'
       - 'scripts/**/*.org'
       - 'scripts/**/*.md'
+      - 'services/**/*.org'
+      - 'services/**/*.md'
   # The default events: opened, synchronize, reopened. Not `edited`: a change
   # of a title or description raises it too and would run everything again.
   # So a pull request opened against another branch and then retargeted keeps
