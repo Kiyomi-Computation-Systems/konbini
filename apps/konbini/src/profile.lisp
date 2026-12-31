@@ -241,7 +241,11 @@ Anything of another type is a TYPE-ERROR."
   (declarations '() :read-only t :type list)
   (rules '() :read-only t :type list)
   (stall-thresholds-seconds '() :read-only t :type list)
-  (commands '() :read-only t :type list))
+  (commands '() :read-only t :type list)
+  (deletion-participant nil :read-only t :type (or null string))
+  (deletion-purge nil :read-only t :type (or null function))
+  (deletion-receipts nil :read-only t :type (or null function))
+  (deletion-subjects nil :read-only t :type (or null function)))
 
 ;;; The name grammar
 
@@ -277,13 +281,18 @@ and single hyphens, begins with a letter and does not end in a hyphen."
                ((and (consp rest) (keywordp (car rest))) (scan (cdr rest)))
                (t nil)))))
 
-(defun %positive-integer-list? (object)
-  "True when OBJECT is a proper list of positive integers."
-  (and (listp object)
-       (nlet scan ((rest object))
-         (cond ((null rest) t)
-               ((and (consp rest) (typep (car rest) '(integer 1))) (scan (cdr rest)))
-               (t nil)))))
+(defun %stall-threshold-list? (object)
+  "True when OBJECT is a proper list of positive integers and of strings that have the dot
+of a configuration key."
+  (and (alexandria:proper-list-p object)
+       (every (lambda (threshold)
+                (or (typep threshold '(integer 1))
+                    (and (stringp threshold) (find #\. threshold))))
+              object)))
+
+(defun %participant-identifier? (object)
+  "True when OBJECT is a string of the grammar of a service name."
+  (and (stringp object) (%service-name? object)))
 
 (defun %capability-spec-list? (object)
   "True when OBJECT is a proper list of CAPABILITY-SPECs."
@@ -296,7 +305,9 @@ and single hyphens, begins with a letter and does not end in a hyphen."
 (defun make-service-spec (&key id required? (default-enabled? t) constructor capabilities
                             authenticator
                             database? migration-registry (depends-on '()) (declarations '()) (rules '())
-                            (stall-thresholds-seconds '()) (commands '()))
+                            (stall-thresholds-seconds '()) (commands '())
+                            deletion-participant deletion-purge deletion-receipts
+                            deletion-subjects)
   "The specification of one compiled-in service.
 
 - ID: a keyword whose name, downcased, is the service's name: lowercase
@@ -309,7 +320,8 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   (funcall constructor :name NAME :configuration SLICE :process-generation G
                        :clock CLOCK :worker-settings SETTINGS :jitter JITTER
                        :report-worker-event REPORT :wall-clock WALL-CLOCK
-                       :random-octets RANDOM-OCTETS :log-event LOG-EVENT)
+                       :random-octets RANDOM-OCTETS :log-event LOG-EVENT
+                       :claims-open? CLAIMS-OPEN?)
   where
   - NAME is the service's name, SLICE its CONFIG-SLICE and G the process
     generation;
@@ -343,7 +355,13 @@ and single hyphens, begins with a letter and does not end in a hyphen."
     line carries the log's time, not the event's. It returns no value. The
     service must never put revealed secret text in an event: only a secret
     handle is refused. An event whose code is one of the application's own
-    (+APPLICATION-EVENT-CODES+) is an EVENT-CODE-RESERVED, and is not logged.
+    (+APPLICATION-EVENT-CODES+) is an EVENT-CODE-RESERVED, and is not logged;
+  - CLAIMS-OPEN? is the work-claim gate (ADR 0007, \"Drain and leased work\"), a function
+    of no arguments, safe to call from any thread: true from the moment the application is
+    :RUNNING until its shutdown begins, and false before, after, and for an operator
+    command. A worker asks it before each claim, and before each further call that a claim
+    makes outside its service, and starts none while it is false. A claim that passed it
+    just before it closed is work in progress, which the drain waits for or fences.
   It returns the service value, on which the methods of the lifecycle
   protocol are defined, and has no side effect (ADR 0007, MAKE-SERVICE). It
   must accept other keyword arguments (&allow-other-keys): later work
@@ -413,20 +431,44 @@ and single hyphens, begins with a letter and does not end in a hyphen."
   An ordering edge only (ADR 0007, startup step 2).
 - DECLARATIONS and RULES: the key declarations and cross-key rules the
   service owns besides the database keys, as lists; both are copied.
-- STALL-THRESHOLDS-SECONDS: a list of positive integers, one for each worker
-  the service declares: the number of seconds without a heartbeat after which
-  that worker counts as stalled. The list is copied. The largest one over
-  the enabled services of a profile is what the restart-window rule takes
+- STALL-THRESHOLDS-SECONDS: a list with one element for each worker the service
+  declares: the number of seconds without a heartbeat after which that worker counts
+  as stalled, a positive integer, or the name of the configuration key that holds
+  it, a string. The key is a positive integer of whole seconds among the service's
+  DECLARATIONS, which applies while the service is enabled (ADR 0009, for
+  \"koseki.deletion.lease-seconds\"). The list is copied. The restart window must
+  hold the threshold of every worker of the enabled services
   (ASSEMBLE-PROFILE-CONFIGURATION); the default is the empty list.
 - COMMANDS: a list of OPERATOR-COMMANDs, the operator commands of the service besides
   those the application has for every database; the list is copied. The help of every
   build that compiles the service in lists them. The service needs a DATABASE? and a
   MIGRATION-REGISTRY. Their names are the profile's to judge (MAKE-PROFILE).
+- DELETION-PARTICIPANT: NIL, or the stable identifier under which the service takes
+  part in account deletion (ADR 0002, \"Deletion participants\"; ADR 0012), a string of
+  the grammar of a service name, such as \"archives\". It is the domain's name and not the
+  implementation's: Koseki stores it, so another implementation of the domain keeps it.
+  Give one for a service that holds data of a subject; it then needs a DATABASE?, a
+  MIGRATION-REGISTRY and the three functions that follow. The application takes the
+  service's database lock while it is disabled too (PLAN-LOCK-NAMES).
+- DELETION-PURGE, DELETION-RECEIPTS, DELETION-SUBJECTS: the participant's operations.
+  Each is given an open connection on the service's database, whose migration history is
+  current, on which no transaction is open, and which the application closes; and nothing
+  else of the service, since a disabled one is not constructed (CALL-WITH-DELETION-OPENING):
+    (funcall PURGE CONNECTION :subject SUBJECT :operation OPERATION) removes every row of
+      SUBJECT and writes the receipt in one write transaction of its own, and answers the
+      two values of KONBINI.LIB.DELETION:PURGE-SUBJECT!;
+    (funcall RECEIPTS CONNECTION) answers every receipt, as
+      KONBINI.LIB.DELETION:DELETION-RECEIPTS does;
+    (funcall SUBJECTS CONNECTION) answers every subject that holds a row besides a receipt,
+      as KONBINI.LIB.DELETION:DATA-SUBJECTS does.
 
 Anything of another type is a TYPE-ERROR, a DEPENDS-ON that is not a list of
 keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
 \(:OPTIONAL-AUTHENTICATOR), and so are COMMANDS without a database or a registry
-\(:COMMANDS-WITHOUT-DATABASE). The booleans are taken as generalized booleans."
+\(:COMMANDS-WITHOUT-DATABASE), and a DELETION-PARTICIPANT without DELETION-PURGE,
+DELETION-RECEIPTS or DELETION-SUBJECTS (:PARTICIPANT-WITHOUT-PURGE, -RECEIPTS and -SUBJECTS,
+the first that is missing) or without a database or a registry
+\(:PARTICIPANT-WITHOUT-DATABASE). The booleans are taken as generalized booleans."
   (check-type id (satisfies %service-id?))
   (check-type constructor function)
   (check-type capabilities (satisfies %capability-spec-list?))
@@ -435,12 +477,24 @@ keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
   (check-type depends-on (satisfies %keyword-list?))
   (check-type declarations list)
   (check-type rules list)
-  (check-type stall-thresholds-seconds (satisfies %positive-integer-list?))
+  (check-type stall-thresholds-seconds (satisfies %stall-threshold-list?))
   (check-type commands (satisfies %operator-command-list?))
+  (check-type deletion-participant (or null (satisfies %participant-identifier?)))
+  (check-type deletion-purge (or null function))
+  (check-type deletion-receipts (or null function))
+  (check-type deletion-subjects (or null function))
   (when (and authenticator (not required?))
     (error 'service-spec-invalid :reason :optional-authenticator :service id))
   (when (and commands (not (and database? migration-registry)))
     (error 'service-spec-invalid :reason :commands-without-database :service id))
+  (when deletion-participant
+    (let ((reason (cond ((not deletion-purge) :participant-without-purge)
+                        ((not deletion-receipts) :participant-without-receipts)
+                        ((not deletion-subjects) :participant-without-subjects)
+                        ((not (and database? migration-registry))
+                         :participant-without-database))))
+      (when reason
+        (error 'service-spec-invalid :reason reason :service id))))
   (%make-service-spec :id id
                       :required? (and required? t)
                       :default-enabled? (and default-enabled? t)
@@ -453,7 +507,12 @@ keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
                       :declarations (copy-list declarations)
                       :rules (copy-list rules)
                       :stall-thresholds-seconds (copy-list stall-thresholds-seconds)
-                      :commands (copy-list commands)))
+                      :commands (copy-list commands)
+                      :deletion-participant (and deletion-participant
+                                                 (copy-seq deletion-participant))
+                      :deletion-purge deletion-purge
+                      :deletion-receipts deletion-receipts
+                      :deletion-subjects deletion-subjects))
 
 (defun service-spec-name (spec)
   "The name of SPEC's service: the name of its id, downcased."
@@ -503,6 +562,16 @@ has, in the same service or an earlier one, or NIL."
                        (prog1 (gethash (operator-command-name command) seen)
                          (setf (gethash (operator-command-name command) seen) t)))
                      (service-spec-commands spec)))
+             services)))
+
+(defun %duplicate-participant-service (services)
+  "The first of SERVICES whose deletion participant identifier an earlier one has, or NIL."
+  (let ((seen (make-hash-table :test 'equal)))
+    (find-if (lambda (spec)
+               (let ((identifier (service-spec-deletion-participant spec)))
+                 (and identifier
+                      (prog1 (gethash identifier seen)
+                        (setf (gethash identifier seen) t)))))
              services)))
 
 (defun %contributing? (spec)
@@ -573,6 +642,7 @@ NIL when the profile is valid."
                                               (service-spec-commands spec))
                                       :test #'string=))
                       services))
+      (fault :duplicate-participant (%duplicate-participant-service services))
       nil)))
 
 (defun make-profile (&key id services)
@@ -602,7 +672,10 @@ when:
   (:DUPLICATE-COMMAND, at the service of the second): a command line names no
   service (ADR 0014; MD-LIF-104);
 - an operator command of a service has a name of the application's
-  (:RESERVED-COMMAND, +APPLICATION-COMMAND-NAMES+).
+  (:RESERVED-COMMAND, +APPLICATION-COMMAND-NAMES+);
+- two services have one deletion participant identifier (:DUPLICATE-PARTICIPANT, at
+  the second, with the identifier): it is what a deletion records an acknowledgement
+  under (ADR 0012, \"Participants\").
 
 The reasons are tested in that order, each over the whole profile before
 the next. A profile with no service is valid."
@@ -610,13 +683,24 @@ the next. A profile with no service is valid."
   (check-type services (satisfies %service-spec-list?))
   (multiple-value-bind (reason service) (%profile-fault services)
     (when reason
-      (error 'profile-invalid :reason reason :service service)))
+      (error 'profile-invalid
+             :reason reason :service service
+             :participant (and (eq reason :duplicate-participant)
+                               (service-spec-deletion-participant
+                                (find service services :key #'service-spec-id))))))
   (%make-profile :id id :services (copy-list services)))
 
 (defun profile-service (profile id)
   "The SERVICE-SPEC with ID in PROFILE, or NIL."
   (check-type profile profile)
   (find id (profile-services profile) :key #'service-spec-id :test #'eq))
+
+(defun profile-participants (profile)
+  "The services of PROFILE that are deletion participants (:DELETION-PARTICIPANT of
+MAKE-SERVICE-SPEC), in profile order, enabled or not: ADR 0002, \"The composition shell
+derives the deletion-participant port from the profile's compiled-in services\"."
+  (check-type profile profile)
+  (remove-if-not #'service-spec-deletion-participant (profile-services profile)))
 
 (defun profile-commands (profile)
   "The operator commands of the services of PROFILE, in profile order, each as
@@ -675,10 +759,10 @@ contributes a group. It applies while a service that does is enabled."
   "ASSEMBLE-APPLICATION-CONFIGURATION for PROFILE: its configured services,
 with the DECLARATIONS and RULES of every service spec as the service
 declarations and rules, and the mount key of every capability of the profile
-(CAPABILITY-DECLARATIONS, ADMINISTRATION-DECLARATIONS). The restart-window rule takes the largest of
-the stall thresholds that the profile's enabled services declare, 0 when
-there is none (ADR 0007). READER and RESOLVER are passed on. Signals what that function
-signals."
+(CAPABILITY-DECLARATIONS, ADMINISTRATION-DECLARATIONS). The restart window must hold
+every stall threshold that the profile's enabled services declare, those a
+configuration key holds included (ADR 0007; APPLICATION-RULES). READER and RESOLVER are
+passed on. Signals what that function signals."
   (check-type profile profile)
   (let ((services (profile-services profile)))
     (assemble-application-configuration
@@ -690,9 +774,11 @@ signals."
                                    (administration-declarations profile))
      :service-rules (mappend #'service-spec-rules services)
      :service-stall-thresholds
-     (mapcan (lambda (spec)
-               (let ((thresholds (service-spec-stall-thresholds-seconds spec)))
-                 (if thresholds
-                     (list (cons (service-spec-name spec) (reduce #'max thresholds)))
-                     '())))
-             services))))
+     (mappend (lambda (spec)
+                (multiple-value-bind (keys seconds)
+                    (partition #'stringp (service-spec-stall-thresholds-seconds spec))
+                  (mapcar (lambda (threshold) (cons (service-spec-name spec) threshold))
+                          (if seconds
+                              (cons (reduce #'max seconds) keys)
+                              keys))))
+              services))))

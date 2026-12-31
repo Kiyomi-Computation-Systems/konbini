@@ -30,10 +30,10 @@
                   connection "SELECT count(*) FROM idempotency_records"))
       (konbini.lib.sqlite:close-connection! connection))))
 
-(defun key-keyed (key body)
-  "The KEYED-REQUEST of a creation with KEY and BODY, both strings."
+(defun key-keyed (key body &optional (subject *ada*))
+  "The KEYED-REQUEST of a creation of SUBJECT with KEY and BODY, both strings."
   (konbini.lib.idempotency:make-keyed-request
-   (konbini.lib.idempotency:make-record-name :subject "s" :method :post :path "/p"
+   (konbini.lib.idempotency:make-record-name :subject subject :method :post :path "/p"
                                              :operation "o" :key key)
    :body (coerce (map 'vector #'char-code body) '(simple-array (unsigned-byte 8) (*)))))
 
@@ -120,7 +120,7 @@
   (with-temporary-directory (directory)
     (with-started-service (service (migrated-database directory))
       (flet ((save (id body)
-               (save-item! service (key-keyed "k" body) 5
+               (save-item! service *ada* (key-keyed "k" body) 5
                            (lambda (item)
                              (konbini.lib.idempotency:make-stored-response
                               201 (list :location (item-id item))))
@@ -131,15 +131,15 @@
           (is equal (list :location *id-1*)
               (konbini.lib.idempotency:stored-response-headers stored)))
         (is eq :idempotency-key-reused (save *id-3* "two"))
-        (is equal (list *id-1*) (mapcar #'item-id (list-items service nil 10)))))))
+        (is equal (list *id-1*) (mapcar #'item-id (list-items service *ada* nil 10)))))))
 
 (define-test key-a-response-that-cannot-be-stored-takes-the-item-with-it
   (with-temporary-directory (directory)
     (with-started-service (service (migrated-database directory))
-      (fail (save-item! service (key-keyed "k" "one") 5
+      (fail (save-item! service *ada* (key-keyed "k" "one") 5
                         (lambda (item)
                           (konbini.lib.idempotency:make-stored-response
                            201 (list :set-cookie (item-id item))))
                         *id-1* "a" nil *at*)
           'konbini.lib.idempotency:idempotency-value-invalid)
-      (is equal '() (list-items service nil 10)))))
+      (is equal '() (list-items service *ada* nil 10)))))

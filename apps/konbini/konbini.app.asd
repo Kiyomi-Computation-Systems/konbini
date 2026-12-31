@@ -44,6 +44,7 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
                (:file "documentation")
                (:file "manifest")
                (:file "operator")
+               (:file "deletion")
                (:file "main"))
   :in-order-to ((test-op (test-op "konbini.app/tests"))))
 
@@ -137,7 +138,8 @@ and fake-tenki (optional, default-enabled)."
                (:file "key-tests")
                (:file "readiness-tests")
                (:file "resources-tests")
-               (:file "service-command-tests"))
+               (:file "service-command-tests")
+               (:file "participant-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

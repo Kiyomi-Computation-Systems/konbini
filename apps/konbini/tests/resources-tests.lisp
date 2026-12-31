@@ -251,7 +251,8 @@ no path."
 (defun rs-check-paths (profile owners &rest pairs)
   "Start PROFILE with the database of each of its database owners in a
 directory of its own, PAIRS set besides: the files opened are those of the
-databases of OWNERS, and no other file is opened or made."
+databases of OWNERS and the lock file of each other owner that is a deletion participant
+(ADR 0005 AC 8), and no other file is opened or made."
   (call-with-spine-directory
    (lambda (directory)
      (let* ((specs (remove-if-not #'service-spec-database? (profile-services profile)))
@@ -274,23 +275,28 @@ databases of OWNERS, and no other file is opened or made."
                           :listen-function (lambda (handler settings context)
                                              (declare (ignore handler settings context))
                                              (constantly t))))
-            (expected (sort (mappend (lambda (name path)
-                                       (and (member name owners :test #'string=)
-                                            (rs-database-files path)))
-                                     names paths)
+            (locks (mapcar (lambda (spec path)
+                             (and (service-spec-deletion-participant spec)
+                                  (list (concatenate 'string path ".lock"))))
+                           specs paths))
+            (expected (sort (mappend (lambda (name path lock)
+                                       (if (member name owners :test #'string=)
+                                           (rs-database-files path)
+                                           lock))
+                                     names paths locks)
                             #'string<))
             (before (rs-hold directory)))
        (unwind-protect
             (progn
               (is eq :running (start-application! application))
               (is equal expected (rs-paths (rs-new-descriptors before)))
-              ;; an owner that is off has its database alone: no lock file,
-              ;; no companion
-              (mapc (lambda (name path)
+              ;; an owner that is off has its database alone, and a participant
+              ;; its lock file: no companion
+              (mapc (lambda (name path lock)
                       (unless (member name owners :test #'string=)
-                        (is equal (list path)
+                        (is equal (cons path lock)
                             (rs-files (ctf-directory directory name)))))
-                    names paths))
+                    names paths locks))
          (stop-application! application))))))
 
 (define-test paths-of-the-full-profile

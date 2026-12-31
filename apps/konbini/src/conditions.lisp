@@ -7,14 +7,17 @@
            :documentation "One of :DUPLICATE-SERVICE, :UNKNOWN-DEPENDENCY,
 :SELF-DEPENDENCY, :DEPENDENCY-CYCLE, :REQUIRED-NOT-DEFAULT-ENABLED,
 :REQUIRED-DEPENDS-ON-OPTIONAL, :DUPLICATE-CAPABILITY, :RESERVED-CAPABILITY,
-:DUPLICATE-COMMAND, :RESERVED-COMMAND.")
+:DUPLICATE-COMMAND, :RESERVED-COMMAND, :DUPLICATE-PARTICIPANT.")
    (service :initarg :service :initform nil :reader profile-invalid-service
             :documentation "The id of the first service in profile order that
-the reason is about."))
+the reason is about.")
+   (participant :initarg :participant :initform nil :reader profile-invalid-participant
+                :documentation "The identifier of a :DUPLICATE-PARTICIPANT, else NIL."))
   (:report (lambda (condition stream)
-             (format stream "The profile is invalid: ~(~A~) at ~(~A~)."
+             (format stream "The profile is invalid: ~(~A~) at ~(~A~)~@[ (~A)~]."
                      (profile-invalid-reason condition)
-                     (profile-invalid-service condition))))
+                     (profile-invalid-service condition)
+                     (profile-invalid-participant condition))))
   (:documentation "MAKE-PROFILE refused its services. It is a defect of the
 build, found when the profile value is made."))
 
@@ -76,6 +79,20 @@ enabled and is supplied by exactly one provider. It is the application's rule,
 and a KONBINI.LIB.HTTP:HTTP-SURFACE-ERROR like the rules of the library. The
 report names the capability and the reason, never a mount."))
 
+(define-condition participant-not-running (error)
+  ((service :initarg :service :reader participant-not-running-service
+            :documentation "The name of the service.")
+   (state :initarg :state :reader participant-not-running-state
+          :documentation "Its lifecycle state, or NIL when it was not constructed."))
+  (:report (lambda (condition stream)
+             (format stream "The participant ~A was called while it is ~:[not constructed~;~
+~:*~(~A~), not running~]."
+                     (participant-not-running-service condition)
+                     (participant-not-running-state condition))))
+  (:documentation "CALL-WITH-DELETION-OPENING was called for an enabled participant whose
+service is not :RUNNING. It is a defect of the caller, not a retryable failure (ADR 0007,
+\"Drain and leased work\")."))
+
 (define-condition admission-not-held (error)
   ()
   (:report "A request was released that the admission gate does not count.")
@@ -118,8 +135,12 @@ for the application (:AUTHENTICATOR of MAKE-SERVICE-SPEC). ADR 0004 has one."))
 (define-condition service-spec-invalid (error)
   ((reason :initarg :reason :reader service-spec-invalid-reason
            :documentation "One of :OPTIONAL-AUTHENTICATOR (the service authenticates
-and is not required) and :COMMANDS-WITHOUT-DATABASE (the service has operator
-commands and no database, or no migration registry).")
+and is not required), :COMMANDS-WITHOUT-DATABASE (the service has operator
+commands and no database, or no migration registry), :PARTICIPANT-WITHOUT-PURGE,
+:PARTICIPANT-WITHOUT-RECEIPTS and :PARTICIPANT-WITHOUT-SUBJECTS (the service has a
+deletion participant identifier and not that operation) and
+:PARTICIPANT-WITHOUT-DATABASE (it has one and no database, or no migration
+registry).")
    (service :initarg :service :reader service-spec-invalid-service
             :documentation "The id of the service."))
   (:report (lambda (condition stream)

@@ -117,6 +117,75 @@ signals, or :VALID."
   (fail (profile-configured-services nil) type-error)
   (fail (st-assemble-profile-configuration nil) type-error))
 
+;;; The deletion keys (ADR 0002, "Deletion participants"; Phase 3 plan, WP33)
+
+(defun participant-arguments (&rest without)
+  "The arguments that make a service a deletion participant, without the keys WITHOUT."
+  (apply
+   #'alexandria:remove-from-plist
+   (list :database? t :migration-registry (constantly nil)
+         :deletion-participant "archives" :deletion-purge (constantly nil)
+         :deletion-receipts (constantly nil) :deletion-subjects (constantly nil))
+   without))
+
+(defun participant-refusal (&rest without)
+  "(REASON SERVICE) of the refusal when the profile of one participant without the
+arguments WITHOUT is made, or :VALID."
+  (handler-case
+      (progn (make-profile :id :test
+                           :services (list (apply #'spec :a
+                                                  (apply #'participant-arguments without))))
+             :valid)
+    (service-spec-invalid (condition)
+      (list (service-spec-invalid-reason condition) (service-spec-invalid-service condition)))))
+
+(define-test a-participant-without-one-of-its-three-operations-is-refused-as-the-profile-is-built
+  (is eq :valid (participant-refusal))
+  (is equal '(:participant-without-purge :a) (participant-refusal :deletion-purge))
+  (is equal '(:participant-without-receipts :a) (participant-refusal :deletion-receipts))
+  (is equal '(:participant-without-subjects :a) (participant-refusal :deletion-subjects))
+  (is equal '(:participant-without-database :a) (participant-refusal :database?))
+  (is equal '(:participant-without-database :a) (participant-refusal :migration-registry))
+  ;; a service that is none needs no operation
+  (is eq :valid (participant-refusal :deletion-participant :deletion-purge :deletion-receipts
+                                     :deletion-subjects)))
+
+(define-test two-participants-of-one-identifier-are-refused-as-the-profile-is-built
+  (flet ((participant (id identifier)
+           (apply #'spec id :deletion-participant identifier
+                  (participant-arguments :deletion-participant))))
+    (is eq :valid (fault-of (participant :a "archives") (participant :b "reader")))
+    (is equal '(:duplicate-participant :c)
+        (fault-of (participant :a "archives") (spec :b) (participant :c "archives")))
+    (handler-case (progn (make-profile :id :test
+                                       :services (list (participant :a "archives")
+                                                       (participant :b "archives")))
+                         (true nil "made"))
+      (profile-invalid (condition)
+        (is equal "archives" (profile-invalid-participant condition))
+        (true (search "archives" (princ-to-string condition)))))
+    (handler-case (make-profile :id :test :services (list (spec :a) (spec :a)))
+      (profile-invalid (condition)
+        (false (profile-invalid-participant condition))))))
+
+(define-test a-participant-is-read-from-its-specification
+  (let* ((identifier (copy-seq "archives"))
+         (purge (lambda ())) (receipts (lambda ())) (subjects (lambda ()))
+         (made (spec :a :database? t :migration-registry (constantly nil)
+                        :deletion-participant identifier :deletion-purge purge
+                        :deletion-receipts receipts :deletion-subjects subjects)))
+    (setf (char identifier 0) #\x)
+    (is equal "archives" (service-spec-deletion-participant made))
+    (is eq purge (service-spec-deletion-purge made))
+    (is eq receipts (service-spec-deletion-receipts made))
+    (is eq subjects (service-spec-deletion-subjects made)))
+  (is eq nil (service-spec-deletion-participant (spec :a)))
+  (dolist (arguments '((:deletion-participant :archives) (:deletion-participant "")
+                       (:deletion-participant "Archives") (:deletion-participant "a b")
+                       (:deletion-purge purge) (:deletion-receipts "f")
+                       (:deletion-subjects 1)))
+    (fail (apply #'spec :a arguments) type-error)))
+
 ;;; The profile
 
 (define-test an-empty-profile-is-valid
@@ -511,6 +580,43 @@ string, for each capability of the profile."
     (is equal (window-conflict "b") (assembly-problems profile :reader (window-reader 851)))
     (is equal (append (window-conflict "a") (window-conflict "b"))
         (assembly-problems profile :reader (window-reader 850)))))
+
+(defun lease-profile (&rest thresholds)
+  "A profile of the service a, whose key a.lease-seconds is one of its stall thresholds and
+THRESHOLDS are the others."
+  (make-profile
+   :id :p
+   :services (list (spec :a :declarations
+                            (list (konbini.lib.config:make-declaration
+                                   "a.lease-seconds" :owner "a" :type '(:integer 60 3600)
+                                   :default 300
+                                   :applicable? (lambda (activation)
+                                                  (service-enabled? activation "a"))))
+                            :stall-thresholds-seconds (append thresholds
+                                                              '("a.lease-seconds"))))))
+
+(define-test a-stall-threshold-that-is-a-key-is-held-to-the-window-and-is-named
+  ;; ADR 0009 AC 8, ADR 0012 AC 31: 5 restarts times (3600 + 10 + 60) is 18350, and with
+  ;; the default of 300 it is 1850
+  (flet ((problems (window lease &rest pairs)
+           (assembly-problems
+            (lease-profile)
+            :reader (lambda ()
+                      (append (funcall (window-reader window))
+                              (and lease (list (cons "KONBINI_A_LEASE_SECONDS" lease)))
+                              pairs)))))
+    (let ((conflict (list (append (first (window-conflict "a")) (list "a.lease-seconds")))))
+      (is eq :assembled (problems 1851 nil))
+      (is equal conflict (problems 1850 nil))
+      (is equal conflict (problems 1851 "301"))
+      (is eq :assembled (problems 18351 "3600"))
+      (is equal conflict (problems 18350 "3600"))
+      ;; the worker of a service that is off does not run
+      (is eq :assembled (problems 351 nil '("KONBINI_APPLICATION_SERVICE_A_ENABLED" . "false")))
+      ;; a number beside it is judged by itself
+      (is equal (window-conflict "a")
+          (assembly-problems (lease-profile 3000) :reader (window-reader 15350)))
+      (is eq :assembled (assembly-problems (lease-profile 3000) :reader (window-reader 15351))))))
 
 (define-test a-malformed-enable-key-does-not-hide-another-services-window-conflict
   (let* ((profile (make-profile :id :p

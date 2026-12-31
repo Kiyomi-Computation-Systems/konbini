@@ -10,7 +10,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
                 #:context-subject-id #:context-principal-kind #:context-request-id
                 #:request-context?)
   (:import-from #:konbini.lib.json #:write-json #:json-value?)
-  (:import-from #:serapeum #:nlet)
+  (:import-from #:serapeum #:nlet #:partition)
   (:import-from #:trivia #:ematch)
   (:import-from #:konbini.lib.config
                 #:assemble-configuration #:make-declaration #:make-rule
@@ -70,6 +70,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:assemble-application-configuration
    ;; Conditions
    #:profile-invalid #:profile-invalid-reason #:profile-invalid-service
+   #:profile-invalid-participant
    #:activation-invalid #:activation-invalid-reason #:activation-invalid-name
    #:application-not-stopped #:application-not-stopped-state
    #:worker-report-invalid #:worker-report-invalid-reason
@@ -108,6 +109,11 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:service-spec-database? #:service-spec-depends-on
    #:service-spec-declarations #:service-spec-rules
    #:service-spec-stall-thresholds-seconds
+   ;; The deletion participants (ADR 0002, "Deletion participants"; ADR 0012)
+   #:service-spec-deletion-participant #:service-spec-deletion-purge
+   #:service-spec-deletion-receipts #:service-spec-deletion-subjects
+   #:profile-participants #:call-with-deletion-opening
+   #:participant-not-running #:participant-not-running-service #:participant-not-running-state
    #:profile #:make-profile #:profile-id #:profile-services #:profile-service
    #:profile-configured-services #:assemble-profile-configuration
    ;; The activation plan

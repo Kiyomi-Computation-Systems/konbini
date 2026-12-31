@@ -1,8 +1,8 @@
 (defpackage #:konbini.service.fake-akaibu.http
   (:documentation "The HTTP facet of konbini.service.fake-akaibu: the
-capability archives, one small resource, items, whose operations are public, and two
-authenticated operations: one names its caller, and one creates an item and takes an
-idempotency key.
+capability archives, one small resource, items, each of the subject that made it, a
+second creation that takes an idempotency key, and an operation that names its caller.
+Every operation is authenticated and asks the deletion fence (ADR 0012).
 Loading this system registers nothing: the application reads the manifest.")
   (:use #:common-lisp)
   (:import-from #:konbini.lib.http
@@ -21,6 +21,6 @@ Loading this system registers nothing: the application reads the manifest.")
   (:import-from #:konbini.service.fake-akaibu
                 #:item-id #:item-title #:item-note #:item-revision #:item-created-at
                 #:list-items #:item-count #:find-item #:create-item! #:replace-item!
-                #:look-up-save #:save-item!)
+                #:look-up-save #:save-item! #:subject-purged?)
   (:export #:fake-akaibu-manifest #:fake-akaibu-fragment #:save-stage-functions
            #:fake-akaibu-administration-manifest #:fake-akaibu-administration-fragment))

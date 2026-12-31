@@ -147,16 +147,18 @@ profile, in profile order, with the value of its SERVICE-ENABLED-KEY."
 (defun plan-lock-names (plan)
   "The names of the services whose database lock the application takes
 under PLAN, in profile order: every enabled service that owns a database
-(Phase 1 plan, decision 10). Compiled-in deletion participants join the list
-when the profile value learns of them, in a later phase."
+(Phase 1 plan, decision 10) and every deletion participant of the profile, enabled or
+not (ADR 0005, \"Who takes the lock\"; ADR 0007, startup step 2): its data
+can be purged while it is disabled."
   (check-type plan activation-plan)
   (let ((enabled (make-hash-table :test 'eq)))
     (mapc (lambda (spec) (setf (gethash (service-spec-id spec) enabled) t))
           (activation-plan-enabled plan))
     (mapcar #'service-spec-name
             (remove-if-not (lambda (spec)
-                             (and (gethash (service-spec-id spec) enabled)
-                                  (service-spec-database? spec)))
+                             (or (service-spec-deletion-participant spec)
+                                 (and (gethash (service-spec-id spec) enabled)
+                                      (service-spec-database? spec))))
                            (profile-services (activation-plan-profile plan))))))
 
 (defun plan-authenticating-service (plan)

@@ -5,6 +5,8 @@
 (defparameter *id-1* "0190f5a1-7c3e-7b21-9d44-000000000001")
 (defparameter *id-2* "0190f5a1-7c3e-7b21-9d44-000000000002")
 (defparameter *id-3* "0190f5a1-7c3e-7b21-9d44-000000000003")
+(defparameter *ada* +fixture-subject-id+)
+(defparameter *bob* "00000000-0000-7000-8000-000000000009")
 (defparameter *at* "2026-09-13T14:25:31.482Z")
 
 (define-test the-service-declares-no-key-of-its-own
@@ -13,13 +15,17 @@
 (define-test the-registry-names-the-service-and-is-fresh
   (false (eq (fake-akaibu-registry) (fake-akaibu-registry)))
   (is equal "fake-akaibu" (konbini.lib.sqlite:registry-service (fake-akaibu-registry)))
-  (is equal '("0001-items" "0002-idempotency-records")
+  (is equal '("0001-items" "0002-idempotency-records" "0003-deletion-receipts")
       (mapcar #'konbini.lib.sqlite:migration-id
               (konbini.lib.sqlite:registry-migrations (fake-akaibu-registry)))))
 
 (define-test the-registry-consumes-the-fragment-of-the-idempotency-library
   (is equal '() (konbini.lib.sqlite:migration-fragment-findings
                  (fake-akaibu-registry) (konbini.lib.idempotency:idempotency-fragment))))
+
+(define-test the-registry-consumes-the-fragment-of-the-deletion-library
+  (is equal '() (konbini.lib.sqlite:migration-fragment-findings
+                 (fake-akaibu-registry) (konbini.lib.deletion:deletion-receipt-fragment))))
 
 (define-test construction-has-no-side-effect
   (with-temporary-directory (directory)
@@ -66,54 +72,67 @@
       (release-handles! ledger)
       (is equal '() (ledger-held-kinds ledger))
       (is equal '(:not-started) (health-reasons (service-health service)))
-      (fail (list-items service nil 10) 'fake-akaibu-not-started))))
+      (fail (list-items service *ada* nil 10) 'fake-akaibu-not-started))))
 
 (define-test items-are-refused-when-the-service-is-not-started
   (with-temporary-directory (directory)
     (let ((service (service-at (migrated-database directory))))
-      (fail (list-items service nil 10) 'fake-akaibu-not-started)
-      (fail (create-item! service *id-1* "a" nil *at*) 'fake-akaibu-not-started))))
+      (fail (list-items service *ada* nil 10) 'fake-akaibu-not-started)
+      (fail (create-item! service *ada* *id-1* "a" nil *at*) 'fake-akaibu-not-started))))
 
 (define-test an-item-is-created-and-found
   (with-temporary-directory (directory)
     (with-started-service (service (migrated-database directory))
-      (is eq :created (create-item! service *id-1* "a" nil *at*))
-      (let ((item (find-item service *id-1*)))
+      (is eq :created (create-item! service *ada* *id-1* "a" nil *at*))
+      (let ((item (find-item service *ada* *id-1*)))
         (is equal (list *id-1* "a" nil 1 *at*)
             (list (item-id item) (item-title item) (item-note item) (item-revision item)
                   (item-created-at item))))
-      (false (find-item service *id-2*)))))
+      (false (find-item service *ada* *id-2*)))))
 
 (define-test a-second-item-of-one-title-is-not-created
   (with-temporary-directory (directory)
     (with-started-service (service (migrated-database directory))
-      (create-item! service *id-1* "a" nil *at*)
-      (is eq :title-taken (create-item! service *id-2* "a" "other" *at*))
-      (false (find-item service *id-2*)))))
+      (create-item! service *ada* *id-1* "a" nil *at*)
+      (is eq :title-taken (create-item! service *ada* *id-2* "a" "other" *at*))
+      (false (find-item service *ada* *id-2*)))))
+
+(define-test an-item-is-seen-and-changed-by-its-own-subject-only
+  (with-temporary-directory (directory)
+    (with-started-service (service (migrated-database directory))
+      (create-item! service *ada* *id-1* "a" nil *at*)
+      (false (find-item service *bob* *id-1*))
+      (is equal '() (list-items service *bob* nil 10))
+      (is eq :not-found (replace-item! service *bob* *id-1* (constantly t) "z" nil))
+      ;; and a title is taken within a subject only
+      (is eq :created (create-item! service *bob* *id-2* "a" nil *at*))
+      (is equal (list *id-2*) (mapcar #'item-id (list-items service *bob* nil 10)))
+      (is equal (list *id-1*) (mapcar #'item-id (list-items service *ada* nil 10)))
+      (is equal "a" (item-title (find-item service *ada* *id-1*))))))
 
 (define-test items-are-listed-by-identifier-after-a-position
   (with-temporary-directory (directory)
     (with-started-service (service (migrated-database directory))
-      (create-item! service *id-2* "b" nil *at*)
-      (create-item! service *id-3* "c" nil *at*)
-      (create-item! service *id-1* "a" nil *at*)
-      (is equal (list *id-1* *id-2*) (mapcar #'item-id (list-items service nil 2)))
-      (is equal (list *id-3*) (mapcar #'item-id (list-items service *id-2* 2))))))
+      (create-item! service *ada* *id-2* "b" nil *at*)
+      (create-item! service *ada* *id-3* "c" nil *at*)
+      (create-item! service *ada* *id-1* "a" nil *at*)
+      (is equal (list *id-1* *id-2*) (mapcar #'item-id (list-items service *ada* nil 2)))
+      (is equal (list *id-3*) (mapcar #'item-id (list-items service *ada* *id-2* 2))))))
 
 (define-test a-replacement-follows-the-revision
   (with-temporary-directory (directory)
     (with-started-service (service (migrated-database directory))
-      (create-item! service *id-1* "a" "n" *at*)
-      (create-item! service *id-2* "b" nil *at*)
-      (is eq :not-found (replace-item! service *id-3* (constantly t) "z" nil))
-      (is eq :stale (replace-item! service *id-1* (constantly nil) "z" nil))
-      (is eq :title-taken (replace-item! service *id-1* (constantly t) "b" nil))
-      (is equal "a" (item-title (find-item service *id-1*)))
+      (create-item! service *ada* *id-1* "a" "n" *at*)
+      (create-item! service *ada* *id-2* "b" nil *at*)
+      (is eq :not-found (replace-item! service *ada* *id-3* (constantly t) "z" nil))
+      (is eq :stale (replace-item! service *ada* *id-1* (constantly nil) "z" nil))
+      (is eq :title-taken (replace-item! service *ada* *id-1* (constantly t) "b" nil))
+      (is equal "a" (item-title (find-item service *ada* *id-1*)))
       (multiple-value-bind (outcome item)
-          (replace-item! service *id-1* (lambda (item) (= 1 (item-revision item))) "a" nil)
+          (replace-item! service *ada* *id-1* (lambda (item) (= 1 (item-revision item))) "a" nil)
         (is eq :replaced outcome)
         (is equal '("a" nil 2) (list (item-title item) (item-note item) (item-revision item))))
-      (is = 2 (item-revision (find-item service *id-1*))))))
+      (is = 2 (item-revision (find-item service *ada* *id-1*))))))
 
 ;;; Concurrent writers: a check and its write are one transaction
 
@@ -158,7 +177,7 @@ The list of the values, or the type of the error, of each."
        (dotimes (round 40)
          (let ((outcomes (together
                           (lambda (number)
-                            (create-item! service (format nil "~3,'0D-~D" round number)
+                            (create-item! service *ada* (format nil "~3,'0D-~D" round number)
                                           (format nil "title ~D" round) nil *at*)))))
            (is equal (list 1 (1- +writers+))
                (list (count :created outcomes) (count :title-taken outcomes))
@@ -169,10 +188,10 @@ The list of the values, or the type of the error, of each."
     (call-with-wide-service
      (migrated-database directory)
      (lambda (service)
-       (create-item! service *id-1* "a" nil *at*)
+       (create-item! service *ada* *id-1* "a" nil *at*)
        (let ((outcomes (together
                         (lambda (number)
-                          (replace-item! service *id-1*
+                          (replace-item! service *ada* *id-1*
                                          (lambda (item)
                                            ;; hold the check open so that the
                                            ;; writers overlap
@@ -182,15 +201,15 @@ The list of the values, or the type of the error, of each."
          (is equal (list 1 (1- +writers+))
              (list (count :replaced outcomes) (count :stale outcomes))
              "~S" outcomes)
-         (is = 2 (item-revision (find-item service *id-1*))))))))
+         (is = 2 (item-revision (find-item service *ada* *id-1*))))))))
 
 (define-test count-items-says-how-many-its-connection-reads
   (with-temporary-directory (directory)
     (let ((path (migrated-database directory))
           (events '()))
       (with-started-service (service path)
-        (create-item! service *id-1* "a" nil *at*)
-        (create-item! service *id-2* "b" nil *at*))
+        (create-item! service *ada* *id-1* "a" nil *at*)
+        (create-item! service *ada* *id-2* "b" nil *at*))
       (let ((service (make-fake-akaibu :name "fake-akaibu" :configuration (slice-for path)
                                        :process-generation "generation-1"
                                        :log-event (lambda (event) (push event events))))

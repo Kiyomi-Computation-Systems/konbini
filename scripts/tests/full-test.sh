@@ -95,10 +95,42 @@ document_has() { grep -q -F "\"$1\"" "$dir/served.json"; }
 # opened PATH: the process $pid holds an open descriptor on PATH or a file
 # beside it that begins with its name.
 opened() { ls -l "/proc/$pid/fd" 2>/dev/null | grep -q -F -- "-> $1"; }
+# opened_lock_only PATH: of PATH and the files beside it, the process $pid holds the
+# lock file alone.
+opened_lock_only() {
+  [ "$(ls -l "/proc/$pid/fd" 2>/dev/null | sed -n 's/.* -> //p' | grep -F -- "$1")" = "$1.lock" ]
+}
+# lock_only_at PATH: beside PATH there is its lock file, which is empty, and nothing else.
+lock_only_at() { [ "$(echo "$1"*)" = "$1.lock" ] && [ ! -s "$1.lock" ]; }
 nothing_at() { for leftover in "$1"*; do [ -e "$leftover" ] && return 1; done; return 0; }
 status_of() { # PATH CODE
   get "$1"
   check "GET $1 is $2 (was $code)" [ "$code" = "$2" ]
+}
+
+# The credentials of one subject, an administrator's token among them. The archives
+# take no request without one.
+subject=0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d
+session_canary=session-canary-81c4
+csrf_canary=csrf-canary-52e7
+token_canary=token-canary-39b0
+cookie="Cookie: __Host-konbini_session=$session_canary"
+bearer="Authorization: Bearer $token_canary"
+# add_credentials: put them into the case's migrated fake-koseki database.
+add_credentials() {
+  check "the credentials are stored" \
+    sh -c 'cd "$1" && shift && "$@" >/dev/null 2>&1' sh "$root" "$sealed" --non-interactive \
+    --load apps/konbini/tests/process/add-credentials.lisp --end-toplevel-options \
+    "$koseki" "$subject" "$session_canary" "$csrf_canary" "$token_canary"
+}
+# ask CODE METHOD PATH [HEADER ...]: one request with the headers.
+ask() {
+  expected=$1; method=$2; path=$3; shift 3
+  { printf '%s %s HTTP/1.1\r\nHost: h\r\n' "$method" "$path"
+    for header in "$@"; do printf '%s\r\n' "$header"; done
+    printf '\r\n'; } >"$dir/ask"
+  get "@$dir/ask"
+  check "$method $path with $# headers is $expected (was $code)" [ "$code" = "$expected" ]
 }
 
 ### 0. The facts of the artifact.
@@ -113,10 +145,12 @@ check "version: nothing on stderr" no test -s "$dir/version.err"
 ### 1. The default activation: four capabilities at their default mounts.
 full_case
 migrate_both
+add_credentials
 serve a
 check "ready within 30 seconds" wait_code /health/ready 200 30
 # The first failing test of WP21.
-status_of /api/v1/archives/items 200
+ask 200 GET /api/v1/archives/items "$bearer"
+status_of /api/v1/archives/items 401
 status_of /api/v1/accounts/status 200
 status_of /api/v1/accounts/session 401
 status_of /api/v1/accounts/audit 401
@@ -153,6 +187,8 @@ for path in /health /health/ready /openapi.json /api/v1/accounts/status /api/v1/
   check "GET $path was answered (was $code)" grep -q '^HTTP/' "$dir/reply"
   check "GET $path: no provider's name in the answer" no grep -qiE "$names" "$dir/reply"
 done
+ask 200 GET /api/v1/archives/items "$bearer"
+check "a list of items: no provider's name in the answer" no grep -qiE "$names" "$dir/reply"
 check "the executable has the koseki database open" opened "$koseki"
 check "the executable has the akaibu database open" opened "$akaibu"
 stop a
@@ -166,10 +202,11 @@ check "nothing was written in the working directory" [ -z "$(ls -A "$tmp/empty")
 ### 2. A mount moved by configuration moves the routes and the document.
 full_case
 migrate_both
+add_credentials
 serve a KONBINI_APPLICATION_CAPABILITY_ARCHIVES_MOUNT=/api/v1/library
 check "moved: ready" wait_code /health/ready 200 30
-status_of /api/v1/library/items 200
-status_of /api/v1/archives/items 404
+ask 200 GET /api/v1/library/items "$bearer"
+ask 404 GET /api/v1/archives/items "$bearer"
 status_of /openapi.json 200
 document_of "$dir/served.json"
 check "moved: the document has the new mount" document_has /api/v1/library/items
@@ -177,7 +214,9 @@ check "moved: the document has not the old mount" no grep -q '"/api/v1/archives'
 stop a
 
 ### 3. CD-06: a disabled optional service that owns a database. Its path is
-### given, as ADR 0009 has it apply while disabled, and nothing is at it.
+### given, as ADR 0009 has it apply while disabled, and nothing is at it. The
+### service is a deletion participant, so its lock is taken and its lock file
+### made (ADR 0005, "Who takes the lock", AC 8).
 full_case
 run migrate-koseki migrate fake-koseki
 check "disabled: koseki migrates" [ "$status" = 0 ]
@@ -195,11 +234,11 @@ check "disabled: the document has no archives operation" \
 check "disabled: the document has the administration of accounts" \
   document_has /api/v1/admin/accounts/session
 check "disabled: the koseki database is open" opened "$koseki"
-check "disabled: the akaibu database is not open" no opened "$akaibu"
-check "disabled: no file of the akaibu database was made" nothing_at "$akaibu"
+check "disabled: the akaibu database is locked and not open" opened_lock_only "$akaibu"
+check "disabled: the lock file alone was made" lock_only_at "$akaibu"
 stop a
 check "disabled: exit 0" [ "$status" = 0 ]
-check "disabled: no file of the akaibu database after the stop" nothing_at "$akaibu"
+check "disabled: the lock file alone after the stop" lock_only_at "$akaibu"
 
 # The same when the disabled service's database is there already: the file and
 # what is beside it keep their bytes and their times.
@@ -212,10 +251,61 @@ snapshot "$akaibu" >"$dir/before"
 serve a KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
 check "disabled, database present: ready" wait_code /health/ready 200 30
 status_of /api/v1/archives/items 404
-check "disabled, database present: it is not open" no opened "$akaibu"
+check "disabled, database present: it is locked and not open" opened_lock_only "$akaibu"
 stop a
 snapshot "$akaibu" >"$dir/after"
 check "disabled, database present: it is unchanged" cmp -s "$dir/before" "$dir/after"
+
+# The lock keeps every other writer out of the database of a disabled
+# participant: a second `serve`, whose own required database is another, and an
+# operator command (ADR 0005 AC 6 and 7).
+serve holder KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
+holder=$pid
+check "disabled, locked: ready" wait_code /health/ready 200 30
+run beside migrate fake-akaibu
+check "disabled, locked: a command that writes is refused (was $status)" [ "$status" = 1 ]
+check "disabled, locked: with operator_lock_held" \
+  grep -q '"reason":"operator_lock_held"' "$dir/beside.out"
+first_koseki=$koseki
+koseki=$dir/second-koseki.db
+run migrate-second migrate fake-koseki
+check "disabled, locked: the second required database migrates" [ "$status" = 0 ]
+first_port=$port
+port=$((port + 200))
+for enabled in false true; do
+  serve second KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=$enabled
+  wait_exit "$pid" 30
+  show second
+  check "disabled, locked: a second serve, archives enabled $enabled, ends with status 1" \
+    [ "$status" = 1 ]
+  check "disabled, locked: it names the service whose database is locked" \
+    grep -q '"failures":"fake-akaibu:database_lock_held"' "$dir/second.out"
+  check "disabled, locked: it never ran" \
+    no grep -q '"event":"application_running"' "$dir/second.out"
+done
+koseki=$first_koseki
+port=$first_port
+pid=$holder
+server=$pid
+server_port=$port
+stop holder
+
+# A disabled participant whose directory is not there does not stop the start,
+# and nothing is made; an enabled one does.
+full_case
+run migrate-koseki migrate fake-koseki
+akaibu=$dir/absent/akaibu.db
+serve a KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
+check "disabled, no directory: ready" wait_code /health/ready 200 30
+stop a
+check "disabled, no directory: none is made" no test -e "$dir/absent"
+serve b
+wait_exit "$pid" 30
+show b
+check "enabled, no directory: the start fails with status 1" [ "$status" = 1 ]
+check "enabled, no directory: for a storage reason, not a held lock" \
+  sh -c 'grep -q database_lock_unavailable "$1" && ! grep -q database_lock_held "$1"' \
+  sh "$dir/b.out"
 
 # Every legal enablement serves the document composed for it.
 (cd "$root" && "$sealed" --non-interactive --load scripts/tests/composed-digests.lisp) \
@@ -327,29 +417,11 @@ check "a service without a database has no operator command" [ "$status" = 1 ]
 
 ### 7. A real authenticator (Phase 3, WP9): fake-koseki's, which reads its own
 ### database, answers for every service.
-# ask CODE METHOD PATH [HEADER ...]: one request with the headers.
-ask() {
-  expected=$1; method=$2; path=$3; shift 3
-  { printf '%s %s HTTP/1.1\r\nHost: h\r\n' "$method" "$path"
-    for header in "$@"; do printf '%s\r\n' "$header"; done
-    printf '\r\n'; } >"$dir/ask"
-  get "@$dir/ask"
-  check "$method $path with $# headers is $expected (was $code)" [ "$code" = "$expected" ]
-}
 full_case
 migrate_both
-subject=0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d
-session_canary=session-canary-81c4
-csrf_canary=csrf-canary-52e7
-token_canary=token-canary-39b0
-check "authentication: the credentials are stored" \
-  sh -c 'cd "$1" && shift && "$@" >/dev/null 2>&1' sh "$root" "$sealed" --non-interactive \
-  --load apps/konbini/tests/process/add-credentials.lisp --end-toplevel-options \
-  "$koseki" "$subject" "$session_canary" "$csrf_canary" "$token_canary"
+add_credentials
 serve a
 check "authentication: ready" wait_code /health/ready 200 30
-cookie="Cookie: __Host-konbini_session=$session_canary"
-bearer="Authorization: Bearer $token_canary"
 csrf="X-CSRF-Token: $csrf_canary"
 origin="Origin: $KONBINI_APPLICATION_PUBLIC_ORIGIN"
 administrator=/api/v1/accounts/subjects/$subject/administrator
@@ -397,27 +469,27 @@ keyed="FULL_CURSOR_CANARY=$canary
 # post TITLE: create an item of the archives.
 post() {
   body="{\"title\":\"$1\"}"
-  printf 'POST /api/v1/archives/items HTTP/1.1\r\nHost: h\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s' \
-    "${#body}" "$body" >"$dir/post"
+  printf 'POST /api/v1/archives/items HTTP/1.1\r\nHost: h\r\n%s\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s' \
+    "$bearer" "${#body}" "$body" >"$dir/post"
   get "@$dir/post"
   check "cursor key: item $1 is created (was $code)" [ "$code" = 201 ]
 }
 canary_nowhere() { no grep -q -F "$canary" "$dir/$1.out" "$dir/$1.err"; }
 full_case
 migrate_both
+add_credentials
 # unquoted on purpose: two variables, and neither holds a space
 serve a $keyed
 check "cursor key: ready" wait_code /health/ready 200 30
 post one
 post two
-get '/api/v1/archives/items?limit=1'
+ask 200 GET '/api/v1/archives/items?limit=1' "$bearer"
 cursor=$(sed -n 's/.*"next_cursor":"\([^"]*\)".*/\1/p' "$dir/reply")
 check "cursor key: the list issues a cursor" [ -n "$cursor" ]
 stop a
 serve b $keyed
 check "cursor key: ready again" wait_code /health/ready 200 30
-get "/api/v1/archives/items?limit=1&cursor=$cursor"
-check "cursor key: the next start takes the cursor (was $code)" [ "$code" = 200 ]
+ask 200 GET "/api/v1/archives/items?limit=1&cursor=$cursor" "$bearer"
 stop b
 check "cursor key: the first start writes no secret" canary_nowhere a
 check "cursor key: the second start writes no secret" canary_nowhere b
@@ -504,7 +576,7 @@ migrate_both
 printf '%s\n' "$secret" >"$dir/secret"
 leave_log "$koseki" "INSERT INTO accounts (id) VALUES ('logged')"
 leave_log "$akaibu" \
-  "INSERT INTO items (id, title, revision, created_at) VALUES ('1', 'logged', 1, 't')"
+  "INSERT INTO items (id, subject, title, revision, created_at) VALUES ('1', 's', 'logged', 1, 't')"
 before=$(files_of "$akaibu")
 run logged count-items
 check "command, log: a reader counts what is in the log" grep -q '"item_count":1' "$dir/logged.out"

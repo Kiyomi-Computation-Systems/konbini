@@ -20,7 +20,8 @@ fakes until Phases 3 to 6, so the profile is not released. fake-koseki and
 fake-akaibu each contribute a group to the application's administration capability
 (Phase 3 plan, WP10), at /api/v1/admin/accounts and /api/v1/admin/archives. Each of
 the two has an operator command (Phase 3 plan, WP11): add-account, which writes, and
-count-items, which reads.")
+count-items, which reads. fake-akaibu is the deletion participant archives (Phase 3
+plan, WP33; ADR 0012).")
   (:use #:common-lisp)
   (:import-from #:konbini.app #:make-profile #:make-service-spec #:make-capability-spec
                 #:make-administration-group #:make-operator-command #:make-command-option)
@@ -85,6 +86,10 @@ count-items, which reads.")
                   :fragment
                   #'konbini.service.fake-akaibu.http:fake-akaibu-administration-fragment)))
           :declarations (konbini.service.fake-akaibu:fake-akaibu-declarations "fake-akaibu")
+          :deletion-participant "archives"
+          :deletion-purge #'konbini.service.fake-akaibu:purge-items!
+          :deletion-receipts #'konbini.service.fake-akaibu:item-receipts
+          :deletion-subjects #'konbini.service.fake-akaibu:item-subjects
           :commands
           (list (make-operator-command
                  :id :count-items
