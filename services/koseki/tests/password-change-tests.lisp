@@ -190,6 +190,26 @@ CHANGE-SESSIONS!, one hash slot and one pooled connection."
                                 +store-now+)
                "~A" what)))))))
 
+(define-test a-session-of-a-sign-in-that-commits-during-a-change-ends-too
+  ;; a sign-in that verified the old password and commits after the change's verification, before
+  ;; its transaction. ADR 0014, "every session is revoked and none is issued".
+  ;; WATCH IT FAIL: only the sessions read before the hash are ended
+  (with-sign-in-world (world)
+    (world-account! world)
+    (world-account! world :subject +store-other-subject+ :login-name "ren")
+    (let ((connection (world-connection world))
+          (keys (koseki-verifier-keys (world-service world))))
+      (change-sessions! connection keys)
+      (is eq :changed
+          (sessions-interposed
+           (lambda ()
+             (store-session! connection keys (store-credential (invariant-uuid 4))
+                             :subject +store-subject+))
+           (lambda () (change-attempt! world (invariant-uuid 1)))))
+      (is equal (list (list (invariant-uuid 1) +store-now+) (list (invariant-uuid 2) +store-now+)
+                      (list (invariant-uuid 3) nil) (list (invariant-uuid 4) +store-now+))
+          (query-rows connection "SELECT id, revoked_at_ms FROM sessions ORDER BY id")))))
+
 (define-test an-account-that-is-gone-changes-no-password
   (with-sign-in-world (world)
     (is eq :unauthorized (change-attempt! world (invariant-uuid 1)))
@@ -543,9 +563,25 @@ each issue as (CODE POINTER)."
       (is eq :pass (change-admitted service))
       (is = 1 (with-pooled-connection (connection pool) (query-value connection "SELECT 1"))))))
 
+(define-test no-connection-is-held-while-a-password-change-reserves
+  ;; a pool of one, which the reservation asks for itself. WATCH IT FAIL: the connection kept while
+  ;; the unit is reserved
+  (with-sign-in-world (world :slice '(:pool-size 1 :checkout-timeout-ms 50))
+    (world-account! world)
+    (let* ((service (world-service world))
+           (pool (koseki-pool service))
+           (reads '()))
+      (sb-int:encapsulate 'reserve-attempt! 'change-reserves
+                          (lambda (next &rest arguments)
+                            (with-pooled-connection (connection pool)
+                              (push (query-value connection "SELECT 1") reads))
+                            (apply next arguments)))
+      (unwind-protect (is eq :pass (change-admitted service))
+        (sb-int:unencapsulate 'reserve-attempt! 'change-reserves))
+      (is equal '(1) reads))))
+
 (define-test an-admission-that-waits-for-the-one-connection-goes-on-when-it-is-back
-  ;; WATCH IT FAIL: the connection kept while the unit is reserved does not show here; the budget's
-  ;; lock taken first would
+  ;; WATCH IT FAIL: the budget's lock taken before the connection
   (with-sign-in-world (world :slice '(:pool-size 1 :checkout-timeout-ms 20000))
     (world-account! world)
     (let* ((service (world-service world))

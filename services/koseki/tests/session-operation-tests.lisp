@@ -425,3 +425,9 @@
                             (list-sessions connection +store-subject+
                                            :after after :limit 2 :now 1
                                            :absolute-ms 2 :idle-ms 2))))))))
+
+(define-test a-principal-without-a-session-has-presented-none
+  ;; WATCH IT FAIL: the comparison by STRING=, which compares with the name of NIL
+  (false (presented-session? "NIL" '()))
+  (true (presented-session? (invariant-uuid 1) (list :session-id (invariant-uuid 1))))
+  (false (presented-session? (invariant-uuid 1) (list :session-id (invariant-uuid 2)))))

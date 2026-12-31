@@ -556,7 +556,7 @@ ADR 0003.
 | Method and path | Auth | Result |
 |-----------------+------+--------|
 | =POST /sessions= | none | Sign in with =login_name= and =password=. =201= with =Session=, the session cookie, and =csrf_token=. No =Idempotency-Key= |
-| =GET /sessions= | any | The subject's sessions, cursor envelope, safe metadata only |
+| =GET /sessions= | any | The subject's live sessions, newest first by identifier, cursor envelope, safe metadata only (worded so on 2026-12-31, the owner's decisions, MD-LIF-124: a list shows live sessions only and takes no sort parameter; a session fetched by its identifier is shown with its state after it has ended) |
 | =GET /sessions/current= | session | The current session and its =csrf_token= |
 | =POST /sessions/current/rotation= | session | =201= with a new session and cookie; the replaced session is revoked. No =Idempotency-Key= |
 | =DELETE /sessions/{session_id}= | session | Sign out or revoke one of the subject's sessions. =204= |

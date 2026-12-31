@@ -119,6 +119,18 @@ INVARIANT-UUID of NUMBER."
       (is equal '("b" "a") (replacement-listed connection :after (invariant-uuid 3)))
       (is equal '("d" "b" "a") (replacement-listed connection :after (invariant-uuid 9))))))
 
+(define-test the-order-of-a-list-is-asked-of-sqlite-and-not-left-to-its-plan
+  ;; The join keeps the order of the inner select by SQLite's present plan, so no rows show the
+  ;; outer ORDER BY left out, and the library refuses the pragma that turns unasked orders round.
+  ;; So the statement's text is held. WATCH IT FAIL: the outer ORDER BY of the list left out
+  (with-database (path)
+    (with-connection (connection path)
+      (dolist (options (list '() (list :state :active :after (invariant-uuid 9))))
+        (let ((statements (plan-statements
+                           (lambda () (apply #'list-accounts connection :limit 2 options)))))
+          (true (alexandria:ends-with-subseq "ORDER BY a.subject DESC" (first statements))
+                "~S" statements))))))
+
 (define-test the-limit-counts-accounts-and-each-filter-narrows
   ;; WATCHED: each filter left out; the limit taken before a filter
   (with-database (path)

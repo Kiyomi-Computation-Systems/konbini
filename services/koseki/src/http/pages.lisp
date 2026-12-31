@@ -42,9 +42,13 @@ is the position of the next cursor."
                 (encode-cursor key scope (list (funcall identifier (car (last shown))))
                                :now now))))))
 
+(defun path-identifier (request name)
+  "The text of the path parameter NAME of REQUEST, or NIL."
+  (cdr (assoc name (getf request :path-parameters) :test #'string=)))
+
 (defun path-identifier-issue (request name)
   "The validation issue of the path parameter NAME of REQUEST when it is not a canonical UUIDv7,
 else NIL. It is never normalized: another spelling of an identifier is refused, not looked up."
-  (unless (uuidv7? (cdr (assoc name (getf request :path-parameters) :test #'string=)))
+  (unless (uuidv7? (path-identifier request name))
     (make-validation-issue :path "invalid_identifier" "Must be a UUIDv7 in lower case."
                            :parameter name)))

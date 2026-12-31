@@ -74,21 +74,16 @@ administrators may demote each other at once. WP30 and WP34 use it too."
   (%require-write-transaction connection)
   (%require-unprinted subject '(satisfies uuidv7?))
   (values (query-value connection
-                       "SELECT count(*) FROM accounts JOIN account_permissions USING (subject) JOIN password_credentials USING (subject) WHERE state = 'active' AND permission = 'admin' AND subject <> ?"
+                       (concatenate 'string "SELECT count(*) " +counted-administrators+
+                                    " AND subject <> ?")
                        subject)))
 
 (defun %counted-administrator? (connection account)
   "True when ACCOUNT is one that OTHER-COUNTED-ADMINISTRATORS would count for another."
-  (and (eq :active (account-state account))
-       (member :admin (account-permissions account))
-       (nth-value 1 (query-value connection "SELECT 1 FROM password_credentials WHERE subject = ?"
-                                 (account-subject account)))))
-
-(defun %name-held-by-another? (connection login-name subject)
-  "True when an account in any state other than SUBJECT's holds LOGIN-NAME."
   (nth-value 1 (query-value connection
-                            "SELECT 1 FROM accounts WHERE login_name = ? AND subject <> ?"
-                            login-name subject)))
+                            (concatenate 'string "SELECT 1 " +counted-administrators+
+                                         " AND subject = ?")
+                            (account-subject account))))
 
 (defun %write-replacement! (connection account changes now)
   "Store CHANGES, which JUDGE-REPLACEMENT found to be :UPDATED, over ACCOUNT."
@@ -144,7 +139,7 @@ not hold it. A DATABASE-ERROR passes through and the caller's transaction ends w
                    :current? (and account (funcall current? account))
                    :changes changes
                    :name-held? (and login-name
-                                    (%name-held-by-another? connection login-name subject))
+                                    (%login-name-held? connection login-name subject))
                    :last-administrator?
                    (and account
                         (last-administrator?

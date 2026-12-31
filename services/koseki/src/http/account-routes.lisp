@@ -142,10 +142,6 @@ ACCOUNT-BODY."
             page key (scope context state login-name) #'account-body #'account-subject
             :now (funcall wall-clock))))))))
 
-(defun %subject-of (request)
-  "The subject that the path of REQUEST names."
-  (cdr (assoc "subject_id" (getf request :path-parameters) :test #'string=)))
-
 (defun subject-stages (service context)
   "GET /subjects/{subject_id} of the administration: a PATH-IDENTIFIER-ISSUE is validation_error; an
 account in any state is RETRIEVAL-RESPONSE as in OWN-ACCOUNT-STAGES, 200 or 304; none is not_found."
@@ -160,7 +156,7 @@ account in any state is RETRIEVAL-RESPONSE as in OWN-ACCOUNT-STAGES, 200 or 304;
    :handler (lambda (context request input)
               (declare (ignore context input))
               (let ((account (with-pooled-connection (connection (koseki-pool service))
-                               (find-account connection (%subject-of request)))))
+                               (find-account connection (path-identifier request "subject_id")))))
                 (if account
                     (%account-retrieval request account)
                     (make-refusal "not_found"))))))
@@ -201,7 +197,7 @@ one entity tag one fails:
      (multiple-value-bind (outcome account)
          (with-pooled-connection (connection (koseki-pool service))
            (with-write-transaction (connection)
-             (%replace! service connection context request (%subject-of request) changes)))
+             (%replace! service connection context request (path-identifier request "subject_id") changes)))
        (ecase outcome
          (:not-found (make-refusal "not_found"))
          (:stale (outcome-refusal :revision-precondition-failed))

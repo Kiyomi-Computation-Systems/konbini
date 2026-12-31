@@ -415,6 +415,44 @@ body without the identifier of the request."
          (dolist (value (list answers (funcall events) (kso-stored path)))
            (false (st-holds? value (token here)))))))))
 
+;;; A session older than the idle lifetime
+
+(defun kso-age! (path)
+  "Make every session eight days old: past the idle lifetime of seven and far from the absolute one
+of thirty. Each was used just now."
+  (kss-execute! path "UPDATE sessions SET issued_at_ms = issued_at_ms - 691200000"))
+
+(define-test a-session-older-than-the-idle-lifetime-is-good-until-the-absolute-one
+  ;; ADR 0014, "Session lifetime". WATCH IT FAIL: the two lifetimes swapped in the session routes,
+  ;; in the rotation, or in the change of a password
+  (ksi-call
+   (lambda (application port events path hasher)
+     (declare (ignore application events hasher))
+     (let* ((here (ks-session-headers port "hana"))
+            (there (ks-session-headers port "hana"))
+            (third (ks-session-headers port "hana"))
+            (ids (mapcar (lambda (headers) (kso-id-of port headers)) (list here there third))))
+       (kso-age! path)
+       (flet ((ended? (id)
+                (not (null (ksi-query path (format nil "SELECT revoked_at_ms FROM sessions WHERE id = '~A'"
+                                                   id))))))
+         (is equal (sort (copy-list ids) #'string>) (kso-page port here ""))
+         (is eql 200 (ks-request port :get +kso-current+ :headers here))
+         ;; another of one's sessions, then one's own
+         (is eql 204 (ks-request port :delete (kso-target (third ids)) :headers here))
+         (true (ended? (third ids)))
+         (is eql 204 (ks-request port :delete (kso-target (second ids)) :headers there))
+         (true (ended? (second ids)))
+         (is eql 401 (ks-request port :get +kso-current+ :headers there))
+         (multiple-value-bind (status answered body)
+             (ks-request port :post +kso-rotation+ :headers here)
+           (is eql 201 status)
+           (when (eql 201 status)
+             (setf here (list (ksi-cookie-of answered)
+                              (cons "X-CSRF-Token" (ksi-member body "csrf_token"))
+                              (ct-origin)))))
+         (is eql 204 (ksp-change port here *ks-password* "a new password~~~")))))))
+
 ;;; The document
 
 (defun kso-request-of (headers body)
@@ -441,6 +479,17 @@ the 403 of insecure transport and the 429, for the good HEADERS of a session."
             (true connection)
             (check! 503 target headers body)))))))
 
+(defun kso-at-one-instant (function)
+  "The values of FUNCTION while the application's limiter of requests reads one instant, the one of
+the call: no window ends meanwhile, however slow the machine."
+  (let ((now (konbini.app::monotonic-ms)))
+    (sb-int:encapsulate 'konbini.app::take-rate-slot! 'kso-instant
+                        (lambda (next limiter subject now-ms)
+                          (declare (ignore now-ms))
+                          (funcall next limiter subject now)))
+    (unwind-protect (funcall function)
+      (sb-int:unencapsulate 'konbini.app::take-rate-slot! 'kso-instant))))
+
 (defun kso-spend-window! (port headers)
   "Send requests until the window of the subject of HEADERS is full."
   (true (serapeum:nlet next ((sent 0))
@@ -449,21 +498,19 @@ the 403 of insecure transport and the 429, for the good HEADERS of a session."
         "no 429 in 80 requests of a limit of 60"))
 
 (defun kso-rate-limited! (recorder port operations headers)
-  "The 429 of every one of OPERATIONS once the window of the subject of HEADERS is full. A window
-that ended between the two, on a slow machine, is filled again."
-  (dolist (entry operations)
-    (destructuring-bind (method target id &optional body) entry
-      (multiple-value-bind (sent-headers body) (kso-request-of headers body)
-        (true (serapeum:nlet next ((windows 1))
-                (kso-spend-window! port headers)
-                (multiple-value-bind (status answered findings response-headers)
-                    (ct-send! recorder port method target :headers sent-headers :body body)
-                  (cond ((eql 429 status)
-                         (is equal id answered)
-                         (is equal '() (ct-findings-text findings))
-                         (true (ksi-header response-headers "retry-after")))
-                        ((< windows 3) (next (1+ windows))))))
-              "no 429 of ~A" id)))))
+  "The 429 of every one of OPERATIONS once the window of the subject of HEADERS is full."
+  (kso-at-one-instant
+   (lambda ()
+     (kso-spend-window! port headers)
+     (dolist (entry operations)
+       (destructuring-bind (method target id &optional body) entry
+         (multiple-value-bind (sent-headers body) (kso-request-of headers body)
+           (multiple-value-bind (status answered findings response-headers)
+               (ct-send! recorder port method target :headers sent-headers :body body)
+             (is eql 429 status "~A" id)
+             (is equal id answered)
+             (is equal '() (ct-findings-text findings))
+             (true (ksi-header response-headers "retry-after")))))))))
 
 (defun kso-insecure! (recorder operations)
   "The 403 of every one of OPERATIONS over plain HTTP, of an application that refuses it."

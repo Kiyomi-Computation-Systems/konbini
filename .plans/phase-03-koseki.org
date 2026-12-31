@@ -1852,6 +1852,50 @@ files, one review.
   library keeps for the life of a process, one for each path a test used.
   Tests of two files now share a directory: 585 at the end, from 793.
 
+** From WP25 and WP26
+
+Built together: a skeleton, three builders on disjoint files, an
+integrator, one review.
+
+- No migration. Session operations: the list (live sessions only, newest
+  first by identifier), the current session, rotation, the end of one's
+  own session, an administrator's end of another's. A password change
+  ends every session of the account, the one that asked included, in the
+  change's transaction.
+- Rotation's event =session_rotated= names the new session, through one
+  function, =%rotation-event-resource=. The owner has not yet said which
+  session it names; the other answer changes that function and the
+  model's =rotation-event-resource=.
+- A session that has gone when its rotation commits answers =401= and the
+  cookie is not cleared (the owner's answer).
+- Accounts: an administrator reads, lists and replaces; an account reads
+  and patches itself. =PATCH /me= documents no =409=: none can occur. A
+  replacement names the revision it read in =If-Match=; =*=, a weak tag
+  and another account's tag are =412=, and none is =428=.
+- The last counted administrator cannot be disabled or lose the
+  permission; of two administrators who remove each other at once, one is
+  refused. "One administrator remains" is a rule of each request and the
+  start's warning, not a stored invariant, as the model says.
+- A body for the password change that is not an object is =422=. The
+  validator passes strings on and the handler makes the passwords, so a
+  =429= leaves nothing unwiped.
+- A caller that patches its own subject, written in capitals, and names
+  =permissions= is refused =403=, where another subject's or an absent one
+  is =422=: the own-subject rule ignores case and comes first (ADR 0014
+  puts =403= before =422=). It tells a caller only its own identifier.
+- The password route's admission can wait for a pooled connection, up to
+  the checkout timeout, with interrupts held off. No product code
+  interrupts a request thread, and by a run the wait ends at the pool's
+  timeout either way.
+- No "end all my other sessions" operation exists and no record asks for
+  one. No record limits an account's live sessions.
+- =now= is read before the write lock is obtained, so a session that
+  expires during that wait still passes and two events' times can be out
+  of order. It needs contention at that instant. Not corrected.
+- Seven tests whose comment named a defect did not fail on it when it was
+  planted; the integrator corrected each. A comment that says =WATCHED=
+  is now planted by someone other than its author before a batch merges.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1884,3 +1928,4 @@ files, one review.
 | 2026-12-31 | The owner | The six questions on permanent forms of WP20 and WP21, and the audit event's actor | All six decided as built. An audit event records who performed the action. | MD-LIF-122. ADR 0004 and ADR 0009 amended for the key names and the forms; ADR 0012 gained the actor |
 | 2026-12-31 | One builder, one read-only review, the foreman | WP33 as built | The review showed two defects by runs with real processes: the deletion opening could write a database whose lock nobody held, when a directory appeared after the start; and a missing database answered "unavailable" where the records say there is no data. It found a test removed as needless that was the only guard of a keyed replay, three planted defects that survived, and that two participants of one identifier were accepted. All corrected. | MD-LIF-123 |
 | 2026-12-31 | A designer, seven builders in parallel (one on Sonnet), one read-only review, a fixer, the foreman, the owner on every permanent form | WP22 to WP24 as built | The review found no defect of the product. Eleven kinds of failed sign-in answered alike, with one hash each; 32 reservations at once never passed a limit; no secret was in any printed object, column or file. It found two main claims no test held, a ticket that a terminated thread could leave held, and that the front door bounds no header's size. Of 27 planted defects 22 were caught and 3 survived, since closed. | MD-LIF-124, FL-APP-23 to FL-APP-25. ADR 0014 amended. The owner's answers of the day are in MD-LIF-124 |
+| 2026-12-31 | A skeleton writer, three builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP25 and WP26 as built | The review found the product right on every probe and no test that used a session between the idle and the absolute lifetime: the two values could be swapped at three callers unnoticed, and at one of them a session that was ended went on working. It found the race of a password change with a sign-in untested, and two tests that depended on the machine's speed. Of 23 planted defects 6 survived, since closed. | MD-LIF-125. ADR 0014's =GET /sessions= row reworded |

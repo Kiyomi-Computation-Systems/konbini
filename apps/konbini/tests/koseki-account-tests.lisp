@@ -591,18 +591,20 @@ transactions begin only when both requests have come so far."
 
 (defun ksa-spent! (recorder port)
   "The 429 of each operation, once its subject has spent the requests of a minute."
-  (dolist (entry (ksa-operations))
-    (destructuring-bind (method target id) entry
-      (multiple-value-bind (headers body) (ksa-request-of method)
-        (true (serapeum:nlet next ((sent 0))
-                (multiple-value-bind (status answered findings)
-                    (ct-send! recorder port method target :headers headers :body body)
-                  (is equal id answered)
-                  (is equal '() (ct-findings-text findings))
-                  (cond ((eql 429 status) t)
-                        ((< sent 80) (next (1+ sent)))
-                        (t nil))))
-              "no 429 of ~A" id)))))
+  (kso-at-one-instant
+   (lambda ()
+     (dolist (entry (ksa-operations))
+       (destructuring-bind (method target id) entry
+         (multiple-value-bind (headers body) (ksa-request-of method)
+           (true (serapeum:nlet next ((sent 0))
+                   (multiple-value-bind (status answered findings)
+                       (ct-send! recorder port method target :headers headers :body body)
+                     (is equal id answered)
+                     (is equal '() (ct-findings-text findings))
+                     (cond ((eql 429 status) t)
+                           ((< sent 80) (next (1+ sent)))
+                           (t nil))))
+                 "no 429 of ~A" id)))))))
 
 (define-test every-documented-answer-on-accounts-is-given-and-no-other
   ;; ADR 0008, "coverage gate": 61 pairs of a status and a media type, and the code last_admin.
@@ -667,3 +669,32 @@ transactions begin only when both requests have come so far."
          (kss-execute! path "DROP TRIGGER no_row")
          (is equal '(200) (patch)))))
    '(("koseki.database.pool-size" . "1"))))
+
+(define-test if-match-on-an-account-takes-the-strong-tag-of-that-account-alone
+  ;; ADR 0003, "Validators". WATCH IT FAIL: the tag searched for in the header; the header compared
+  ;; whole with the tag; the validator not required
+  (ksa-call
+   (lambda (application port events path)
+     (declare (ignore application events))
+     (ksa-administrator! path +ks-subject+ "hana")
+     (ksi-add-account! path +ksi-ren+ "ren")
+     (let ((token (ks-token-headers +ks-subject+ :admin? t)))
+       (dolist (target (list +ksa-me+ (ksa-subject +ks-subject+)))
+         (let* ((tag (nth-value 1 (ksa-get port target token)))
+                (other (nth-value 1 (ksa-get port (ksa-subject +ksi-ren+) token)))
+                (before (ksa-stored path)))
+           (flet ((patch (if-match body)
+                    (multiple-value-call #'ksa-code
+                      (ksa-patch port target token if-match body))))
+             (dolist (if-match (list "*" (concatenate 'string "W/" tag)
+                                     (string-trim "\"" tag) other))
+               (is equal '(412 "precondition_failed")
+                   (patch if-match "{\"display_name\":\"Not Hana\"}")
+                   "~A ~A" target if-match))
+             (is equal '(428 "precondition_required")
+                 (patch nil "{\"display_name\":\"Not Hana\"}") "~A" target)
+             (is equal before (ksa-stored path))
+             (is equal '(200) (patch (format nil "\"a\", ~A, \"b\"" tag)
+                                     (format nil "{\"display_name\":\"Hana ~D\"}"
+                                             (length target)))
+                 "~A" target))))))))
