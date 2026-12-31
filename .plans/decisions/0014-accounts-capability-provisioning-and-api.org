@@ -392,7 +392,12 @@ failures they produce:
 | =koseki.auth.max-failures-per-login-and-client= | pair of normalized login name and client address | 10 | 3 through 100 |
 | =koseki.auth.max-failures-per-client= | client address, whatever login name was sent | 100 | 10 through 10000 |
 | =koseki.auth.window-seconds= | length of the window, in seconds | 900 | 60 through 86400 |
-| =koseki.auth.max-tracked-keys= | most budget entries held in memory, both budgets together | 100000 | 1000 through 10000000 |
+| =koseki.auth.max-tracked-keys= | most budget entries held in memory, both budgets together | 100000 | 1000 through 1000000 |
+
+Amended on 2026-12-31 (MD-LIF-121; confirmed by the owner that day): the most
+that =koseki.auth.max-tracked-keys= may be is 1000000, not 10000000. An entry
+takes about 158 octets, so the earlier maximum needed about 1.6 GB of a
+1024 MiB heap.
 
 All four are integers. The first key replaces the earlier
 =koseki.auth.max-failures-per-login=, which counted by login name alone. The

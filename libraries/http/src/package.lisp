@@ -17,6 +17,8 @@ The manifest's data form is provisional until Phase 4 (decision 8 of the
 Phase 2 plan): a provider writes plain data and needs no symbol of this
 package to do it.")
   (:use #:common-lisp)
+  (:import-from #:konbini.lib.http.base64url
+                #:base64url-text #:base64url-octets #:base64url-invalid)
   (:import-from #:konbini.lib.http.idempotency-key #:idempotency-key?)
   (:import-from #:konbini.lib.identity
                 #:allows? #:context-principal-kind #:context-subject-id #:form-policy #:policy? #:policy-form)

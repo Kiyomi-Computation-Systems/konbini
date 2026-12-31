@@ -259,3 +259,22 @@ structure accessor shows it. Only REVEAL-SECRET returns it."
 the secret is used."
   (check-type handle secret-handle)
   (copy-seq (funcall (secret-handle-reader handle))))
+
+;;; Secret keys
+
+(defun secret-key-text? (text)
+  "True when TEXT is 64 lowercase hexadecimal digits: the 32 octets of a
+secret key."
+  (and (stringp text)
+       (= 64 (length text))
+       (every (lambda (character) (find character "0123456789abcdef")) text)))
+
+(defun secret-key-octets (text)
+  "The 32 octets of TEXT, which satisfies SECRET-KEY-TEXT?. Signal
+SECRET-KEY-MALFORMED, which does not hold TEXT, when it does not."
+  (unless (secret-key-text? text)
+    (error 'secret-key-malformed))
+  (let ((octets (make-array 32 :element-type '(unsigned-byte 8))))
+    (dotimes (index 32 octets)
+      (setf (aref octets index)
+            (parse-integer text :start (* 2 index) :end (+ 2 (* 2 index)) :radix 16)))))

@@ -170,7 +170,7 @@ dropped here: Ironclad's are not thread safe."
 
 (defun %sign (key scope payload)
   "The token of PAYLOAD, a simple octet vector, in SCOPE under KEY."
-  (%base64url (concatenate '(simple-array (unsigned-byte 8) (*))
+  (base64url-text (concatenate '(simple-array (unsigned-byte 8) (*))
                            payload (%mac key scope payload))))
 
 (defun %position-item? (value)
@@ -237,7 +237,8 @@ not hold it."
   (check-type now (unsigned-byte 64))
   (check-type max-age (integer 1))
   (let ((octets (and (<= (length token) +cursor-maximum-length+)
-                     (%base64url-octets token))))
+                     (handler-case (base64url-octets token)
+                       (base64url-invalid () nil)))))
     (and octets
          (> (length octets) (+ +cursor-head-length+ +cursor-mac-length+))
          (let* ((end (- (length octets) +cursor-mac-length+))

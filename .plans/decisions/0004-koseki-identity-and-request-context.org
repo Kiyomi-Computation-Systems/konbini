@@ -31,6 +31,13 @@ hash slot is bounded and ends in =503= (ADR 0014); and an API-token
 principal cannot grant =admin=, re-enable a subject, or change its own
 subject's login name, permissions, or state (ADR 0014).
 
+Amended on 2026-12-31 (the owner's answers of that day on the Phase 3 plan's
+decisions 8 and 19; MD-LIF-87, MD-LIF-122): each verifier key has a generation
+label, and the immediately preceding key and its label have keys of their own;
+the text of a credential, what a verifier covers, the CSRF token's derivation,
+the blocklist's comparison and the accepted older Argon2id profiles are stated
+under "Identity configuration and trust boundaries".
+
 Amended on 2026-12-21: a session request that fails the CSRF or origin check
 on an unsafe request is refused in stage 1 with the existing outcome =403
 forbidden=; no new error code is added.
@@ -116,13 +123,63 @@ the next request.
 
 ** Identity configuration and trust boundaries
 
-Under ADR 0009, Koseki owns these required secret-reference declarations:
+Under ADR 0009, Koseki owns these declarations (amended on 2026-12-31;
+MD-LIF-87, MD-LIF-122):
 
-| Key | Purpose |
-|-----+---------|
-| =koseki.session-verifier-key-ref= | HMAC key for browser-session verifiers |
-| =koseki.token-verifier-key-ref= | HMAC key for API-token verifiers |
-| =koseki.password-blocklist-ref= | Password-blocklist source |
+| Key | Type | Unset | Purpose |
+|-----+------+-------+---------|
+| =koseki.session-verifier-key-ref= | secret reference | required | HMAC key of the current generation for browser-session verifiers |
+| =koseki.session-verifier-key-label= | generation label | required | Name of that generation |
+| =koseki.session-verifier-previous-key-ref= | secret reference | no previous generation | HMAC key of the immediately preceding generation |
+| =koseki.session-verifier-previous-key-label= | generation label | no previous generation | Name of that generation |
+| =koseki.token-verifier-key-ref= | secret reference | required | HMAC key of the current generation for API-token and setup-token verifiers |
+| =koseki.token-verifier-key-label= | generation label | required | Name of that generation |
+| =koseki.token-verifier-previous-key-ref= | secret reference | no previous generation | HMAC key of the immediately preceding generation |
+| =koseki.token-verifier-previous-key-label= | generation label | no previous generation | Name of that generation |
+| =koseki.password-blocklist-ref= | secret reference, at most 16777216 octets | required | Password-blocklist source |
+
+The secret of a verifier key is exactly 64 lowercase hexadecimal digits. A
+generation label is 1 to 32 lowercase letters, digits and hyphens, for example
+=2026-12=. It is not a secret: each stored verifier names it (ADR 0012), and
+token metadata shows it.
+
+A rotation moves the current reference and label to the two previous keys and
+gives the current ones a new key and a new label. Koseki refuses to start, and
+names the configuration keys and no value, when
+
+- the two current references are the same reference;
+- a previous reference is set without its label, or a label without its
+  reference;
+- one purpose gives its current and its previous generation the same label; or
+- any two of the configured keys, whatever their purpose, are the same key.
+
+A session's and a token's generation may have the same label. A key replaced
+under an unchanged label, with no previous key configured, cannot be noticed
+from the configuration alone. These checks run at preflight and start; an
+operator command that does not start the service does not run them.
+
+Decided by the owner on 2026-12-31 (MD-LIF-122):
+
+- The text of a credential is a prefix for its kind, the public UUIDv7 as it
+  is written everywhere else, and the secret of 32 octets in unpadded
+  base64url, joined by underscores: =konbini_session_<uuid>_<secret>=,
+  =konbini_api_<uuid>_<secret>= and =konbini_setup_<uuid>_<secret>=.
+- A stored verifier is HMAC-SHA-256, under the key of its generation, over a
+  label for the kind, the identifier and the secret, each after its length.
+  The labels are =konbini.koseki.session=, =konbini.koseki.api-token= and
+  =konbini.koseki.setup-token=. A verifier copied to another row does not
+  verify there.
+- The CSRF token of a session is HMAC-SHA-256, keyed by the session's secret,
+  over =konbini.koseki.csrf=, in unpadded base64url. It is not stored.
+- The blocklist is a UTF-8 text of one password to a line. A password is
+  refused when the whole of it, after NFC, case folding and NFC again, equals
+  a line treated the same way. A carriage return at a line's end is dropped;
+  nothing else is trimmed and nothing starts a comment.
+- A stored Argon2id string of version 19 whose memory, passes and lanes are
+  each no more than the current profile's is an accepted obsolete profile: it
+  is verified, and a successful sign-in replaces it. One that costs more, or
+  whose salt or tag is longer than 64 octets, is not acceptable and no hash
+  is computed for it.
 
 The verifier keys are distinct secret handles. A rotation plan must accept the
 current and immediately preceding key only for already-issued verifiers, create

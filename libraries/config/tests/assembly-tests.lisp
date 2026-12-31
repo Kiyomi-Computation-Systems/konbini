@@ -1234,3 +1234,36 @@ the list (:LEAK WHERE) when one is."
           (resolved (lambda () (error 'secret-over-limit :limit 4096))))))
   (fail (resolve-secret-reference "env:X" #'identity) type-error)
   (fail (resolve-secret-reference (parse-secret-reference "env:X") nil) type-error))
+
+;;; A secret whose end white space is its content
+
+(define-test a-secret-whose-white-space-is-kept-is-handed-over-unchanged
+  (dolist (answer (list " padded" "padded " (format nil "a~C~%~C" #\Return #\Return)
+                        (format nil "x~%") (format nil "~Cx" (code-char #xA0)) " "))
+    (let ((config (assemble-configuration
+                   (list (secret-decl "a.token" :whitespace-kept? t))
+                   :reader (reader-of '("KONBINI_A_TOKEN" . "env:X"))
+                   :resolver (constantly answer))))
+      (is string= answer (reveal-secret (config-value config "a.token")))))
+  ;; no value and an empty one are still none
+  (dolist (answer (list nil "" 42))
+    (is equal '((:unresolvable-secret "a.token"))
+        (assembly-problems (list (secret-decl "a.token" :whitespace-kept? t))
+                           :reader (reader-of '("KONBINI_A_TOKEN" . "env:X"))
+                           :resolver (constantly answer))
+        (format nil "~S" answer))))
+
+(define-test keeping-white-space-is-of-the-one-key-that-asks-for-it
+  (is equal '((:unresolvable-secret "a.other") (:unresolvable-secret "a.plain"))
+      (assembly-problems (list (secret-decl "a.kept" :whitespace-kept? t)
+                               (secret-decl "a.other" :whitespace-kept? nil)
+                               (secret-decl "a.plain"))
+                         :reader (reader-of '("KONBINI_A_KEPT" . "env:A")
+                                            '("KONBINI_A_OTHER" . "env:B")
+                                            '("KONBINI_A_PLAIN" . "env:C"))
+                         :resolver (constantly "padded "))))
+
+(define-test keeping-white-space-is-refused-off-a-secret-reference
+  (is eq :whitespace-kept-on-non-reference
+      (handler-case (progn (string-decl "a.name" :whitespace-kept? t) nil)
+        (invalid-declaration (condition) (invalid-declaration-reason condition)))))

@@ -14,7 +14,9 @@ computes the default from other keys, or NIL; its SENSITIVITY, one of
 :PUBLIC, :SENSITIVE and :SECRET; and APPLICABLE?, a function of the
 configuration's context that says whether the key applies. For a secret
 reference, MAX-OCTETS is the greatest size of the secret and SECRET-VALIDATOR a
-function of the secret, or NIL; both are NIL for any other type. An OPTIONAL?
+function of the secret, or NIL; both are NIL for any other type. A secret
+reference whose WHITESPACE-KEPT? is true takes a secret that begins or ends
+with white space. An OPTIONAL?
 key has no default and no value when its variable is unset."
   (key "" :read-only t :type string)
   (owner "" :read-only t :type string)
@@ -27,6 +29,7 @@ key has no default and no value when its variable is unset."
   (applicable? nil :read-only t :type function)
   (max-octets nil :read-only t :type (or null (integer 1)))
   (secret-validator nil :read-only t :type (or null function))
+  (whitespace-kept? nil :read-only t :type boolean)
   (optional? nil :read-only t :type boolean))
 
 (defmethod print-object ((declaration key-declaration) stream)
@@ -98,7 +101,8 @@ for the textual types. TYPE must satisfy VALID-TYPE?."
 
 (defun make-declaration (key &key owner type validator (default nil default?)
                                default-function (sensitivity :public sensitivity?) applicable?
-                               (max-octets nil max-octets?) secret-validator optional?)
+                               (max-octets nil max-octets?) secret-validator
+                               (whitespace-kept? nil whitespace-kept-given?) optional?)
   "A KEY-DECLARATION of KEY.
 
 KEY is one or more segments joined by dots; a segment is a lowercase letter
@@ -123,6 +127,10 @@ defaults to 4096: a secret that is longer is refused (:SECRET-TOO-LARGE).
 SECRET-VALIDATOR, for a secret reference only, is a function of the resolved
 secret; a false result is an :INVALID-SECRET problem. It never signals, keeps
 or prints the secret.
+WHITESPACE-KEPT?, for a secret reference only, is true when white space at the
+ends of the secret belongs to it, as in a file of lines: such a secret is not
+refused for it, and is handed over unchanged. Without it a secret that begins or
+ends with white space is :UNRESOLVABLE-SECRET.
 
 A declaration of type :SECRET-REFERENCE has sensitivity :SECRET, which is
 then also the default sensitivity, and has no default (ADR 0009: no literal
@@ -152,7 +160,8 @@ break any of this: :MISSING-APPLICABLE when APPLICABLE? is not given, and
     (when (and optional? (or default? default-function)) (refuse :optional-with-default))
     (unless (eq type :secret-reference)
       (when max-octets? (refuse :max-octets-on-non-reference))
-      (when secret-validator (refuse :secret-validator-on-non-reference)))
+      (when secret-validator (refuse :secret-validator-on-non-reference))
+      (when whitespace-kept-given? (refuse :whitespace-kept-on-non-reference)))
     (when (and max-octets? (not (typep max-octets '(integer 1)))) (refuse :invalid-max-octets))
     (unless (or (null secret-validator) (functionp secret-validator))
       (refuse :invalid-secret-validator))
@@ -177,6 +186,7 @@ break any of this: :MISSING-APPLICABLE when APPLICABLE? is not given, and
                          :max-octets (and reference?
                                           (or max-octets +default-secret-max-octets+))
                          :secret-validator secret-validator
+                         :whitespace-kept? (and whitespace-kept? t)
                          :optional? (and optional? t)))))
 
 (defun declaration-required? (declaration)

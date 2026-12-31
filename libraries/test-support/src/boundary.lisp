@@ -42,7 +42,8 @@ step after the snapshot created. THREADS names each thread that step left
 running, DESCRIPTORS describes each file descriptor it left open, and
 CHANGED-GLOBALS names, as \"PACKAGE::SYMBOL\", each global variable of a
 project package that existed at the snapshot and whose value or contents
-the step changed."
+the step changed. FOREIGN-LIBRARIES names each shared object the step
+opened."
   (system "" :read-only t :type string)
   (mode :load :read-only t :type (member :load :test))
   (status 0 :read-only t :type integer)
@@ -50,7 +51,8 @@ the step changed."
   (packages '() :read-only t :type list)
   (threads '() :read-only t :type list)
   (descriptors '() :read-only t :type list)
-  (changed-globals '() :read-only t :type list))
+  (changed-globals '() :read-only t :type list)
+  (foreign-libraries '() :read-only t :type list))
 
 (defstruct (boundary-finding (:copier nil))
   "One broken boundary rule: the RULE, a keyword; the SUBJECT, the name of
@@ -950,8 +952,8 @@ OBSERVATION, whose system has owner KIND and primary name PRIMARY."
      (load-observation-loaded-systems observation))))
 
 (defun %side-effect-findings (observation)
-  "The :STARTS-THREAD, :OPENS-DESCRIPTOR and :CHANGES-GLOBAL findings of
-OBSERVATION."
+  "The :STARTS-THREAD, :OPENS-DESCRIPTOR, :CHANGES-GLOBAL and
+:OPENS-FOREIGN-LIBRARY findings of OBSERVATION."
   (let ((system (load-observation-system observation)))
     (append
      (mapcar (lambda (thread)
@@ -964,7 +966,11 @@ OBSERVATION."
              (load-observation-descriptors observation))
      (mapcar (lambda (variable)
                (%boundary-finding :changes-global system (format nil "changed ~A" variable)))
-             (load-observation-changed-globals observation)))))
+             (load-observation-changed-globals observation))
+     (mapcar (lambda (library)
+               (%boundary-finding :opens-foreign-library system
+                                  (format nil "opened the foreign library ~A" library)))
+             (load-observation-foreign-libraries observation)))))
 
 (defun load-findings (observation)
   "The BOUNDARY-FINDINGs that OBSERVATION, a LOAD-OBSERVATION, shows."

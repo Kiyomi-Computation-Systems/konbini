@@ -22,7 +22,8 @@
 ;;;                :exports-from (NAME ...)) ...)
 ;;;    :threads (NAME ...)
 ;;;    :descriptors (TARGET ...)
-;;;    :changed-globals ("PACKAGE::SYMBOL" ...))
+;;;    :changed-globals ("PACKAGE::SYMBOL" ...)
+;;;    :foreign-libraries (NAME ...))
 ;;;
 ;;; The exit status is 0 when the step succeeded and 1 when it signalled an
 ;;; error. It is 2, and nothing is written, when the command line is wrong,
@@ -126,6 +127,13 @@ threads, such as the finalizer thread."
   "The name of THREAD, or a stand-in when it has none."
   (or (sb-thread:thread-name thread) "(an unnamed thread)"))
 
+;;; Foreign libraries
+
+(defun open-foreign-libraries ()
+  "The names, as they were asked for, of the shared objects this process has
+open through SBCL, which is how CFFI opens a library too."
+  (mapcar #'sb-alien::shared-object-namestring sb-sys:*shared-objects*))
+
 ;;; Globals
 
 (defun cheap-size (value)
@@ -208,11 +216,13 @@ home packages of the symbols it imports and of those it exports."
 
 (defstruct (snapshot (:copier nil))
   "What the process holds before the step: its PACKAGES, THREADS,
-DESCRIPTORS and the GLOBALS of the project packages."
+DESCRIPTORS, the GLOBALS of the project packages and the FOREIGN-LIBRARIES
+open."
   (packages '() :read-only t :type list)
   (threads '() :read-only t :type list)
   (descriptors '() :read-only t :type list)
-  (globals '() :read-only t :type list))
+  (globals '() :read-only t :type list)
+  (foreign-libraries '() :read-only t :type list))
 
 (defun take-snapshot ()
   "A SNAPSHOT of the process now. The descriptors are read first, before
@@ -221,7 +231,8 @@ anything else this function does could open one."
     (make-snapshot :packages (list-all-packages)
                    :threads (running-threads)
                    :descriptors descriptors
-                   :globals (project-global-states))))
+                   :globals (project-global-states)
+                   :foreign-libraries (open-foreign-libraries))))
 
 (defun observation (snapshot)
   "The plist of what changed since SNAPSHOT. The descriptors are read first,
@@ -239,7 +250,10 @@ before anything else this function does could open one."
           :descriptors (sort (mapcar #'cdr descriptors) #'string<)
           :changed-globals (distinct-names
                             (mapcar (lambda (state) (global-label (global-state-symbol state)))
-                                    (remove-if-not #'changed? (snapshot-globals snapshot)))))))
+                                    (remove-if-not #'changed? (snapshot-globals snapshot))))
+          :foreign-libraries (distinct-names
+                              (new-items (snapshot-foreign-libraries snapshot)
+                                         (open-foreign-libraries) 'equal)))))
 
 (defun write-observation! (plist output)
   "Write PLIST readably to the file OUTPUT."

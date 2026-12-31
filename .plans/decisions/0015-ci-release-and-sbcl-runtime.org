@@ -296,6 +296,13 @@ and setup-token verifiers, and =constant-time-equal= for comparing them. Both
 take simple octet vectors. An HMAC object is created for each computation and
 never shared, because Ironclad's MAC objects are not thread safe.
 
+Added on 2026-12-31 (MD-LIF-121; confirmed by the owner that day): the binding
+also calls =argon2_encodedlen=, for the length of the string it asks for.
+Product code uses Ironclad for two more things, both over simple octet
+vectors: SHA-256, for the key of a login name in the attempt budget, and
+HMAC-SHA-256 for the CSRF token of a session. =constant-time-equal= compares
+every secret. Nothing else of Ironclad is used in product code.
+
 Added on 2026-12-31 (the owner's decision, MD-LIF-120): this limit is on
 product code. Test code may use any of Ironclad; the canary search needs
 its SHA-1 and MD5.

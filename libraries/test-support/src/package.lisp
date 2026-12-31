@@ -263,6 +263,7 @@ MODEL-LINT-COMMAND!, which run them all.")
    #:load-observation-threads
    #:load-observation-descriptors
    #:load-observation-changed-globals
+   #:load-observation-foreign-libraries
    #:boundary-finding
    #:make-boundary-finding
    #:boundary-finding-rule

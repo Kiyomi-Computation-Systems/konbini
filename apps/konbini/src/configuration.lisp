@@ -97,19 +97,6 @@ form; only the lowercase is checked."
                     (%origin-host? (subseq authority 0 colon))
                     (%origin-port? (subseq authority colon))))))))
 
-(defun cursor-key-text? (text)
-  "True when TEXT is 64 lowercase hexadecimal digits: the 32 octets of a cursor
-key."
-  (and (= 64 (length text))
-       (every (lambda (character) (find character "0123456789abcdef")) text)))
-
-(defun cursor-key-octets (text)
-  "The 32 octets of TEXT, which satisfies CURSOR-KEY-TEXT?."
-  (let ((octets (make-array 32 :element-type '(unsigned-byte 8))))
-    (dotimes (index 32 octets)
-      (setf (aref octets index)
-            (parse-integer text :start (* 2 index) :end (+ 2 (* 2 index)) :radix 16)))))
-
 (defun application-declarations (services)
   "The declarations the application owns, for a profile that compiles in
 SERVICES, a list of CONFIGURED-SERVICEs. Every one has owner
@@ -122,7 +109,7 @@ readiness budget, which bounds one answer of GET /health/ready, ADR 0007):
 | application.listener.port | integer 1 to 65535 | 5000 |
 | application.log.level | debug, info, warn or error | info |
 | application.public-origin | PUBLIC-ORIGIN? | required |
-| application.cursor-key-ref | secret reference to CURSOR-KEY-TEXT? | unset |
+| application.cursor-key-ref | secret reference to SECRET-KEY-TEXT? | unset |
 | application.proxy.trusted-addresses | PARSE-TRUSTED-ADDRESSES's text | none |
 | application.transport.allow-insecure | boolean | false |
 | application.listener.max-threads | integer 4 to 512 | 64 |
@@ -175,7 +162,7 @@ whose default is the service's DEFAULT-ENABLED? flag."
     ;; Unset: each start makes its own key, and a cursor dies with it.
     (make-declaration "application.cursor-key-ref"
                       :owner "application" :type :secret-reference
-                      :optional? t :secret-validator #'cursor-key-text?
+                      :optional? t :secret-validator #'secret-key-text?
                       :applicable? (constantly t))
     ;; "none" is the empty list: a string value is never empty.
     (make-declaration "application.proxy.trusted-addresses"

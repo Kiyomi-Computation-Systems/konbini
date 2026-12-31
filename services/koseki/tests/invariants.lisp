@@ -4,13 +4,23 @@
 ;;;; verifier"). It holds a Koseki database to what must be true of the rows at rest, whatever
 ;;;; wrote them, and asks nothing of the schema's own constraints.
 
-(defstruct (invariant (:constructor make-invariant (name query &optional (severity :violation)))
+(defstruct (invariant (:constructor make-invariant
+                          (name query &optional (severity :violation) judge))
                       (:copier nil))
-  "One check. QUERY is one SELECT with a row for each violation, whose first column is the
-subject or NULL. SEVERITY is :VIOLATION or :WARNING."
+  "One check. QUERY is one SELECT whose first column is the subject or NULL. Without JUDGE it
+has a row for each violation. With JUDGE, a function of a row, it is ordered by subject and
+the violations are the rows of which JUDGE is true. SEVERITY is :VIOLATION or :WARNING."
   (name "" :read-only t :type string)
   (query "" :read-only t :type string)
-  (severity :violation :read-only t :type (member :violation :warning)))
+  (severity :violation :read-only t :type (member :violation :warning))
+  (judge nil :read-only t :type (or null function)))
+
+(defun unacceptable-password-row? (row)
+  "True for a row (SUBJECT PHC) whose PHC is not a hash of an accepted profile. PHC-STANDING
+takes a string only."
+  (destructuring-bind (subject phc) row
+    (declare (ignore subject))
+    (not (and (stringp phc) (member (phc-standing phc) '(:current :obsolete))))))
 
 (defparameter *koseki-invariants*
   (list
@@ -47,10 +57,10 @@ subject or NULL. SEVERITY is :VIOLATION or :WARNING."
    ;; PWD-01: "advance credential version"
    (make-invariant "password-version-positive"
                    "SELECT subject FROM password_credentials WHERE typeof(version) <> 'integer' OR version < 1")
-   ;; ADR 0004: a password is stored as an Argon2id PHC string. Only the prefix is looked at,
-   ;; so what follows it may be anything: WP20's parser of such a string replaces this check
-   (make-invariant "password-has-argon2id-prefix"
-                   "SELECT subject FROM password_credentials WHERE phc IS NULL OR phc NOT GLOB '$argon2id$*'")
+   ;; ADR 0004: a password is stored as an Argon2id PHC string, of an accepted profile
+   (make-invariant "password-phc-acceptable"
+                   "SELECT subject, phc FROM password_credentials ORDER BY subject"
+                   :violation #'unacceptable-password-row?)
    ;; a condition the plan reports and does not fail: accounts, and no active administrator
    ;; with a password. "At least one account" will count the tombstones too (WP36)
    (make-invariant "no-active-admin"
@@ -66,15 +76,26 @@ and to the planted violations of invariant-tests.lisp.")
   (count 0 :read-only t)
   (subjects '() :read-only t))
 
+(defun invariant-violations (connection invariant)
+  "Two values: how many rows violate INVARIANT, and the subjects of the first five that have
+one, in order."
+  (let ((query (invariant-query invariant))
+        (judge (invariant-judge invariant)))
+    (if judge
+        (let* ((rows (remove-if-not judge (query-rows connection query)))
+               (subjects (remove nil (mapcar #'first rows))))
+          (values (length rows) (subseq subjects 0 (min 5 (length subjects)))))
+        (values (query-value connection (format nil "SELECT count(*) FROM (~A)" query))
+                (remove nil (mapcar #'first
+                                    (query-rows connection
+                                                (format nil "SELECT subject FROM (~A) ORDER BY subject LIMIT 5" query))))))))
+
 (defun invariant-finding (connection invariant)
   "A list of the FINDING of INVARIANT, or the empty list."
-  (let* ((query (invariant-query invariant))
-         (count (query-value connection (format nil "SELECT count(*) FROM (~A)" query))))
+  (multiple-value-bind (count subjects) (invariant-violations connection invariant)
     (when (plusp count)
       (list (make-finding (invariant-name invariant) (invariant-severity invariant) count
-                          (remove nil (mapcar #'first
-                                              (query-rows connection
-                                                          (format nil "SELECT subject FROM (~A) ORDER BY subject LIMIT 5" query)))))))))
+                          subjects)))))
 
 (define-condition koseki-tables-missing (error)
   ((tables :initarg :tables :reader koseki-tables-missing-tables))

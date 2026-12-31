@@ -733,7 +733,7 @@ holds for application.cursor-key-ref, which assembly has judged, or of 32
 random octets."
   (let ((handle (konbini.lib.config:config-value configuration "application.cursor-key-ref")))
     (if handle
-        (make-cursor-key (cursor-key-octets (konbini.lib.config:reveal-secret handle)))
+        (make-cursor-key (secret-key-octets (konbini.lib.config:reveal-secret handle)))
         (handler-case (make-cursor-key
                        (funcall (application-runtime-random-octets application) 32))
           (error () (%fail! application tag "application" "random_source_unavailable"))))))

@@ -637,11 +637,6 @@ path, and no origin unless PAIRS gives one."
   (is equal '((:malformed "application.public-origin"))
       (org-problems-of (org-name 63 63 63 62))))
 
-(define-test cursor-key-decodes-all-32-octets
-  (is equalp (coerce (append (alexandria:iota 31) (list 255)) '(vector (unsigned-byte 8)))
-      (cursor-key-octets
-       "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1eff")))
-
 (defun ck-assemble (secret)
   "The problems of (STORE) with the cursor key reference env:K and the secret
 SECRET, or the value of the key when there is none."

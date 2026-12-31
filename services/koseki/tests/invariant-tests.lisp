@@ -2,13 +2,21 @@
 
 ;;;; Every check of the invariant verifier reports a database that breaks it.
 
+(defun invariant-phc (parameters)
+  "A well-formed hash of no password, under PARAMETERS."
+  (format nil "$argon2id$v=19$~A$MDEyMzQ1Njc4OWFiY2RlZg$~A" parameters
+          (make-string 43 :initial-element #\A)))
+
 (defparameter *invariant-sound-rows*
-  '("INSERT INTO accounts VALUES ('s-1', 'hana', 'Hana', 'active', 1, 1, 1)"
+  (list
+    "INSERT INTO accounts VALUES ('s-1', 'hana', 'Hana', 'active', 1, 1, 1)"
     "INSERT INTO accounts VALUES ('s-2', 'taro', 'Taro', 'disabled', 4, 1, 9)"
     "INSERT INTO accounts VALUES ('s-3', 'yuki', 'Yuki', 'deletion-pending', 2, 1, 9)"
     "INSERT INTO account_permissions VALUES ('s-1', 'admin')"
-    "INSERT INTO password_credentials VALUES ('s-1', '$argon2id$one', 1)"
-    "INSERT INTO password_credentials VALUES ('s-2', '$argon2id$two', 3)"
+    (format nil "INSERT INTO password_credentials VALUES ('s-1', '~A', 1)"
+            (invariant-phc "m=65536,t=3,p=4"))
+    (format nil "INSERT INTO password_credentials VALUES ('s-2', '~A', 3)"
+            (invariant-phc "m=65536,t=2,p=1"))
     "INSERT INTO idempotency_records VALUES ('s-1', 'POST', '/subjects', 'o', 'k', zeroblob(32), 1, 201, '[]', NULL, NULL)")
   "Rows that break nothing.")
 
@@ -33,17 +41,27 @@
      "UPDATE accounts SET display_name = NULL WHERE subject = 's-2'")
     ("permission-has-account" ("s-9") "INSERT INTO account_permissions VALUES ('s-9', 'admin')")
     ("password-has-account" ("s-9")
-     "INSERT INTO password_credentials VALUES ('s-9', '$argon2id$nine', 1)")
+     "INSERT INTO password_credentials SELECT 's-9', phc, 1 FROM password_credentials WHERE subject = 's-1'")
     ("one-password-per-account" ("s-2" "s-2")
-     "INSERT INTO password_credentials VALUES ('s-2', '$argon2id$other', 1)")
+     "INSERT INTO password_credentials SELECT 's-2', phc, 1 FROM password_credentials WHERE subject = 's-1'")
     ("password-version-positive" ("s-2")
      "UPDATE password_credentials SET version = 0 WHERE subject = 's-2'")
     ("password-version-positive" ("s-2")
      "UPDATE password_credentials SET version = 'abc' WHERE subject = 's-2'")
-    ("password-has-argon2id-prefix" ("s-2")
+    ("password-phc-acceptable" ("s-2")
      "UPDATE password_credentials SET phc = 'a password' WHERE subject = 's-2'")
-    ("password-has-argon2id-prefix" ("s-2")
-     "UPDATE password_credentials SET phc = '$argon2i$two' WHERE subject = 's-2'")
+    ("password-phc-acceptable" ("s-2")
+     "UPDATE password_credentials SET phc = '$argon2id$two' WHERE subject = 's-2'")
+    ("password-phc-acceptable" ("s-2")
+     "UPDATE password_credentials SET phc = replace(phc, 'argon2id', 'argon2i') WHERE subject = 's-2'")
+    ("password-phc-acceptable" ("s-2")
+     "UPDATE password_credentials SET phc = replace(phc, 'm=65536', 'm=65537') WHERE subject = 's-2'")
+    ("password-phc-acceptable" ("s-2")
+     "UPDATE password_credentials SET phc = NULL WHERE subject = 's-2'")
+    ("password-phc-acceptable" ("s-2")
+     "UPDATE password_credentials SET phc = zeroblob(8) WHERE subject = 's-2'")
+    ("password-phc-acceptable" ("s-2")
+     "UPDATE password_credentials SET phc = 7 WHERE subject = 's-2'")
     ("idempotency-record-has-account" ("s-9")
      "UPDATE idempotency_records SET subject = 's-9'")
     ("no-active-admin" () "UPDATE accounts SET state = 'disabled' WHERE subject = 's-1'")
@@ -112,7 +130,7 @@ constraint, so that a row the schema refuses can be written."
   (dolist (orphan '(("permission-has-account"
                      "INSERT INTO account_permissions VALUES ('s-9', 'reader')")
                     ("password-has-account"
-                     "INSERT INTO password_credentials VALUES ('s-9', '$argon2id$nine', 1)")
+                     "INSERT INTO password_credentials SELECT 's-9', phc, 1 FROM password_credentials WHERE subject = 's-1'")
                     ("idempotency-record-has-account"
                      "UPDATE idempotency_records SET subject = 's-9'")))
     (is equal (list "account-has-subject" (first orphan))
@@ -128,6 +146,22 @@ constraint, so that a row the schema refuses can be written."
                                        '(1 2 3 4 5 6 7))))))
     (is = 7 (finding-count finding))
     (is equal '("x-1" "x-2" "x-3" "x-4" "x-5") (finding-subjects finding))))
+
+(define-test a-check-of-each-row-counts-them-all-and-names-at-most-five
+  (let ((findings (invariant-findings-after
+                   "INSERT INTO accounts SELECT 'x-' || column1, 'n-' || column1, 'N', 'active', 1, 1, 1 FROM (VALUES (7), (6), (5), (4), (3), (2), (1))"
+                   "INSERT INTO password_credentials SELECT subject, 'canary', 1 FROM accounts WHERE subject LIKE 'x-%'")))
+    (is equal '("password-phc-acceptable") (mapcar #'finding-name findings))
+    (is = 7 (finding-count (first findings)))
+    (is equal '("x-1" "x-2" "x-3" "x-4" "x-5") (finding-subjects (first findings)))))
+
+(define-test the-command-shows-no-hash
+  (destructuring-bind (status text)
+      (invariant-report "UPDATE password_credentials SET phc = 'canary' WHERE subject = 's-2'")
+    (is = 1 status)
+    (true (search (format nil "violation password-phc-acceptable: 1 (s-2)~%") text))
+    (false (search "canary" text))
+    (false (search "argon2" text))))
 
 (define-test the-verifier-changes-nothing
   ;; a process that was killed leaves a log; any other role moves it into the main file and

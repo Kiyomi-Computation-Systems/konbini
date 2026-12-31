@@ -2,12 +2,25 @@
   :description "Koseki: the accounts service (ADR 0012, ADR 0014). It owns one SQLite
 database."
   :license "BSD-3-Clause"
-  :depends-on ("konbini.lib.idempotency" "konbini.lib.lifecycle" "konbini.lib.sqlite")
+  :depends-on ("alexandria" "cffi" "ironclad/digest/sha256" "ironclad/mac/hmac" "konbini.lib.config"
+               "konbini.lib.http/base64url"
+               "konbini.lib.idempotency" "konbini.lib.lifecycle" "konbini.lib.sqlite"
+               "konbini.lib.uuidv7" "serapeum")
   :pathname "src/"
   :serial t
   :components ((:file "package")
                (:file "conditions")
                (:file "registry")
+               (:file "password")
+               (:file "phc")
+               (:file "argon2")
+               (:file "hashing")
+               (:file "budget")
+               (:file "attempt-budget")
+               (:file "credentials")
+               (:file "verifier-keys")
+               (:file "csrf")
+               (:file "configuration")
                (:file "service"))
   :in-order-to ((test-op (test-op "konbini.service.koseki/tests"))))
 
@@ -18,6 +31,7 @@ database."
   :pathname "src/http/"
   :serial t
   :components ((:file "package")
+               (:file "cookie")
                (:file "routes")))
 
 (defsystem "konbini.service.koseki/tests"
@@ -25,7 +39,8 @@ database."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.koseki" "konbini.service.koseki/http" "alexandria"
                "ironclad/digest/md5" "ironclad/digest/sha1" "ironclad/digest/sha256"
-               "konbini.lib.http" "konbini.lib.idempotency" "konbini.lib.lifecycle"
+               "konbini.lib.config" "konbini.lib.http" "konbini.lib.idempotency"
+               "konbini.lib.lifecycle"
                "konbini.lib.logging" "konbini.lib.sqlite" "konbini.lib.test-support"
                "konbini.lib.uuidv7" "parachute" "serapeum")
   :pathname "tests/"
@@ -35,6 +50,7 @@ database."
                (:file "encodings")
                (:file "canary")
                (:file "fakes")
+               (:file "argon2-fake")
                (:file "invariants")
                (:file "model")
                (:file "histories")
@@ -45,7 +61,20 @@ database."
                (:file "canary-tests")
                (:file "invariant-tests")
                (:file "model-tests")
-               (:file "history-tests"))
+               (:file "history-tests")
+               (:file "password-tests")
+               (:file "phc-tests")
+               (:file "argon2-tests")
+               (:file "hashing-tests")
+               (:file "budget-tests")
+               (:file "attempt-budget-tests")
+               (:file "credential-tests")
+               (:file "verifier-key-tests")
+               (:file "csrf-tests")
+               (:file "cookie-tests")
+               (:file "configuration-tests")
+               (:file "start-tests")
+               (:file "redaction-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.SERVICE.KOSEKI.TESTS")))

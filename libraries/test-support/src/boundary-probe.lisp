@@ -160,13 +160,15 @@ wrote nothing must have failed: one that exited 0 is given the status
                             :status (if (zerop status) +probe-wrote-nothing-status+ status)))
     ((list :loaded-systems (and loaded (type list)) :packages (and packages (type list))
            :threads (and threads (type list)) :descriptors (and descriptors (type list))
-           :changed-globals (and globals (type list)))
+           :changed-globals (and globals (type list))
+           :foreign-libraries (and libraries (type list)))
      (make-load-observation :system name :mode mode :status status
                             :loaded-systems (probe-strings loaded)
                             :packages (mapcar #'probe-package-fact packages)
                             :threads (probe-strings threads)
                             :descriptors (probe-strings descriptors)
-                            :changed-globals (probe-strings globals)))))
+                            :changed-globals (probe-strings globals)
+                            :foreign-libraries (probe-strings libraries)))))
 
 (defun read-probe-output (file)
   "The plist the probe wrote to FILE, or NIL when it wrote nothing. Nothing
