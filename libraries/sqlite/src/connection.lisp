@@ -76,8 +76,8 @@ BEGIN, COMMIT, ROLLBACK, SAVEPOINT and RELEASE, the history table's statements
 and the internals of verification and backup. The authorizer of every
 connection reads it. It is bound with LET, around the preparation and every
 step of a statement (SQLite prepares a statement again during a step after a
-schema change), and never set. It and *MIGRATION-ALTER* are the globals of this
-file.")
+schema change), and never set. It, *MIGRATION-STATEMENT?* and *MIGRATION-ALTER* are
+the globals of this file.")
 
 (defconstant +sqlite-ok+ 0 "SQLITE_OK, the authorizer's answer to allow.")
 (defconstant +sqlite-deny+ 1 "SQLITE_DENY, the authorizer's answer to refuse.")
@@ -86,6 +86,14 @@ file.")
 (defconstant +sqlite-read+ 20 "SQLITE_READ, the action of reading a column.")
 (defconstant +sqlite-update+ 23 "SQLITE_UPDATE, the action of writing a column.")
 (defconstant +sqlite-alter-table+ 26 "SQLITE_ALTER_TABLE, the action of altering a table.")
+(defconstant +sqlite-create-vtable+ 29 "SQLITE_CREATE_VTABLE, the action of creating a virtual table.")
+(defconstant +sqlite-drop-vtable+ 30 "SQLITE_DROP_VTABLE, the action of dropping a virtual table.")
+
+(defvar *migration-statement?* nil
+  "True while a :MIGRATION connection runs a statement, and NIL while any other
+connection does. The authorizer then allows a full-text table to be created and
+dropped, see %FULL-TEXT-TABLE?. %EXEC binds it as it binds *MIGRATION-ALTER*, and
+nothing sets it.")
 
 (defvar *migration-alter* nil
   "The %ALTER-KIND of the statement that a :MIGRATION connection runs now, and
@@ -129,25 +137,49 @@ refuses a SELECT before anything runs."
                  (or (%c-string-is? detail-2 "sql")
                      (%c-string-is? detail-2 "tbl_name"))))))
 
+(defun %full-text-table? (module database)
+  "True when MODULE and DATABASE, the second detail and the database of
+SQLITE_CREATE_VTABLE and SQLITE_DROP_VTABLE, are of an FTS5 table of the main
+database. SQLite gives the module of a CREATE as the statement spells it, so it is
+written in small letters: USING FTS5 is refused."
+  (and (%c-string-is? module "fts5")
+       (%c-string-is? database "main")))
+
+(defun %data-version-read? (detail-1 detail-2 database)
+  "True when the arguments, those of SQLITE_PRAGMA, are of PRAGMA main.data_version
+with no value: a read of one counter. An FTS5 table prepares it inside a step of
+every statement that reads or writes its index, on every role (FL-APP-21)."
+  (and (%c-string-is? detail-1 "data_version")
+       (cffi:null-pointer-p detail-2)
+       (%c-string-is? database "main")))
+
 (defun %authorizer-verdict (action detail-1 detail-2 database)
   "The authorizer's answer for the SQLite action code ACTION with its details
 and the name of its database, C strings or NULL. Pure in its arguments,
-*LIBRARY-STATEMENT?* and *MIGRATION-ALTER*; it signals nothing and allocates
-nothing. When the statement is not the library's own, a caller's, it refuses what
-only the library may do: a temporary index, table, trigger or view (3 to 6), a
-pragma (19), a transaction statement (22), ATTACH (24), DETACH (25) and SAVEPOINT,
-which also stands for RELEASE and ROLLBACK TO (32). It also refuses every
+*LIBRARY-STATEMENT?*, *MIGRATION-STATEMENT?* and *MIGRATION-ALTER*; it signals
+nothing and allocates nothing. When the statement is not the library's own, a
+caller's, it refuses what only the library may do: a temporary index, table, trigger
+or view (3 to 6), a pragma (19), a transaction statement (22), ATTACH (24), DETACH
+(25) and SAVEPOINT, which also stands for RELEASE and ROLLBACK TO (32). It also refuses every
 action on the temporary schema but a read: SQLite reports CREATE TABLE temp.x
 as an ordinary CREATE TABLE whose database is temp. An ALTER TABLE names its
-database in the first detail, so that of a temporary table is refused by it. The
-one exception is %ALTER-TABLE-NEEDS?, in an ALTER TABLE of a migration."
+database in the first detail, so that of a temporary table is refused by it. A
+virtual table is created (29) and dropped (30) by a migration only, and only one of
+%FULL-TEXT-TABLE?. The exceptions are %DATA-VERSION-READ?, and in an ALTER TABLE of
+a migration %ALTER-TABLE-NEEDS?."
   (cond (*library-statement?* +sqlite-ok+)
         ((%alter-table-needs? *migration-alter* action detail-1 detail-2 database)
          +sqlite-ok+)
         ((and (/= action +sqlite-read+) (%c-string-is? database "temp")) +sqlite-deny+)
         ((and (= action +sqlite-alter-table+) (%c-string-is? detail-1 "temp")) +sqlite-deny+)
+        ((= action +sqlite-pragma+)
+         (if (%data-version-read? detail-1 detail-2 database) +sqlite-ok+ +sqlite-deny+))
+        ((or (= action +sqlite-create-vtable+) (= action +sqlite-drop-vtable+))
+         (if (and *migration-statement?* (%full-text-table? detail-2 database))
+             +sqlite-ok+
+             +sqlite-deny+))
         (t (case action
-             ((3 4 5 6 19 22 24 25 32) +sqlite-deny+)
+             ((3 4 5 6 22 24 25 32) +sqlite-deny+)
              (t +sqlite-ok+)))))
 
 (cffi:defcallback %authorizer :int
@@ -463,10 +495,12 @@ anything is never converted here, so a foreign database is refused whole."
                      (%setting-row-value connection "PRAGMA synchronous") 2))
 
 (defun close-connection! (connection)
-  "Close CONNECTION: roll back a transaction left open, finalize every
-statement, close the handle. Closing a closed connection does nothing.
+  "Close CONNECTION: roll back a transaction left open, finalize the library's own
+statements, close the handle. Closing a closed connection does nothing.
 The handle is cleared only after SQLite has closed it: a close SQLite
-refuses is DATABASE-BUSY and the connection stays open. Return no value."
+refuses is DATABASE-BUSY and the connection stays open. A close that finds a
+statement the library did not prepare is such a refusal, and can be retried.
+Return no value."
   (check-type connection connection)
   (with-connection-guard (connection)
     (when (connection-handle connection)
@@ -474,31 +508,32 @@ refuses is DATABASE-BUSY and the connection stays open. Return no value."
       (%disconnect! connection)))
   (values))
 
-(defun %finalize-orphans! (connection)
-  "Finalize every native statement of CONNECTION that the binding does not
-know: one whose preparation the binding left half done (a column name it
-could not decode) is in no list of its, and would keep the connection from
-closing."
-  (with-sqlite-floats
-    (let* ((handle (connection-handle connection))
-           (db (%db-pointer connection))
-           (known (mapcar #'sqlite::handle (sqlite::sqlite-handle-statements handle))))
-      (nlet next ((statement (%sqlite3-next-stmt db (cffi:null-pointer))))
-        (unless (cffi:null-pointer-p statement)
-          (let ((following (%sqlite3-next-stmt db statement)))
-            (unless (member statement known :test #'cffi:pointer-eq)
-              (%sqlite3-finalize statement))
-            (next following))))
-      (values))))
+(defun %forget-cached-statements! (handle)
+  "Give HANDLE, the binding's, an empty cache of statements. The binding finalizes
+the statements of its cache before it asks SQLite to close and leaves them in it, so
+a second close would finalize them again. Those that are not finalized are still in
+the binding's list, which the next close goes through."
+  (let ((cache (sqlite::cache handle)))
+    (setf (sqlite::cache handle)
+          (make-instance 'sqlite.cache:mru-cache
+                         :cache-size (sqlite.cache::cache-size cache)
+                         :destructor (sqlite.cache::destructor cache)))
+    (values)))
 
 (defun %disconnect! (connection)
-  "Finalize every statement and close the handle of CONNECTION. The handle is
-forgotten only after SQLite has closed it: a close that fails leaves the
+  "Finalize every statement the library prepared and close the handle of
+CONNECTION. No other statement is finalized: an FTS5 table keeps statements of its
+own on the connection, and SQLite has the table finalize them when it closes. The
+handle is forgotten only after SQLite has closed it: a close that fails leaves the
 connection open and the close can be tried again."
-  (let ((handle (connection-handle connection)))
-    (%finalize-orphans! connection)
-    (with-translated-errors ((connection-path connection) :statement)
-      (with-sqlite-floats (sqlite:disconnect handle)))
+  (let ((handle (connection-handle connection))
+        (closed? nil))
+    (unwind-protect
+         (progn (with-translated-errors ((connection-path connection) :statement)
+                  (with-sqlite-floats (sqlite:disconnect handle)))
+                (setf closed? t))
+      (unless closed?
+        (%forget-cached-statements! handle)))
     (setf (connection-handle connection) nil)))
 
 (defun %sqlite-in-transaction? (connection)
@@ -745,7 +780,9 @@ list, holds values."
 (defun %more-than-one-statement? (db sql)
   "True when SQL, which prepares, holds text after its first statement.
 Asked of SQLite itself, because cl-sqlite leaks the statement it prepared
-when it finds such a tail."
+when it finds such a tail. When the prepare made here fails (busy, say) and the
+binding's later one succeeds on a text of two statements, the binding signals and
+leaks its statement, and the connection's close is then DATABASE-BUSY."
   (and (find #\; sql)
        (cffi:with-foreign-string (buffer sql)
          (cffi:with-foreign-objects ((statement :pointer) (tail :pointer))
@@ -782,14 +819,31 @@ the cache of the binding."
   (handler-case (sqlite:finalize-statement statement)
     (sqlite:sqlite-error () nil)))
 
+(defun %prepare-new (handle sql)
+  "A new prepared statement for SQL on HANDLE, the binding's, in the binding's list
+of statements. What SQLITE:PREPARE-STATEMENT does for a text that is not in its
+cache, but the object is made first and filled then: when the binding fails half
+way, on a column name it cannot decode, the object names the native statement, and
+that one is finalized before the condition continues."
+  (let ((statement (allocate-instance (find-class 'sqlite:sqlite-statement)))
+        (prepared? nil))
+    (unwind-protect
+         (progn (initialize-instance statement :db handle :sql sql)
+                (push statement (sqlite::sqlite-handle-statements handle))
+                (setf prepared? t)
+                statement)
+      (when (and (not prepared?) (slot-boundp statement 'sqlite::handle))
+        (%sqlite3-finalize (sqlite::handle statement))))))
+
 (defun %prepare (connection sql)
-  "The binding's prepared statement for SQL on CONNECTION. When the binding
-cannot decode a column name, it leaves its native statement behind: that one
-is finalized before the condition continues."
-  (handler-case (sqlite:prepare-statement (connection-handle connection) sql)
-    (babel-encodings:character-coding-error (condition)
-      (%finalize-orphans! connection)
-      (error condition))))
+  "The binding's prepared statement for SQL on CONNECTION: one of its cache, with
+no parameter bound, or a new one. A preparation that fails leaves no native
+statement behind."
+  (let* ((handle (connection-handle connection))
+         (cached (sqlite.cache:get-from-cache (sqlite::cache handle) sql)))
+    (cond (cached (sqlite:clear-statement-bindings cached)
+                  cached)
+          (t (%prepare-new handle sql)))))
 
 (defun %exec (connection sql parameters collect? &key (context :statement) read-only? library?)
   "Run SQL on CONNECTION; no checks beyond the open one. Return the rows as a
@@ -800,15 +854,17 @@ has not as many parameters as PARAMETERS holds values is CONNECTION-MISUSE
 library's own: *LIBRARY-STATEMENT?* is bound true around its preparation and
 every step, and the authorizer allows what only the library may do; when not,
 the binding in force is left as it is (a caller's statement runs with it
-false). On a :MIGRATION connection *MIGRATION-ALTER* is bound to the %ALTER-KIND of the
-statement, on every other to NIL. The authorizer's refusal of a statement
-is CONNECTION-MISUSE :STATEMENT-REFUSED. The caller holds the guard."
+false). On a :MIGRATION connection *MIGRATION-STATEMENT?* is bound true and
+*MIGRATION-ALTER* to the %ALTER-KIND of the statement, on every other both to NIL.
+The authorizer's refusal of a statement is CONNECTION-MISUSE :STATEMENT-REFUSED.
+The caller holds the guard."
   (let ((handle (connection-handle connection))
         (path (connection-path connection)))
     (unless handle
       (%misuse connection :closed))
     (with-sqlite-floats
       (let ((*library-statement?* (or library? *library-statement?*))
+            (*migration-statement?* (eq (connection-role connection) :migration))
             (*migration-alter* (and (eq (connection-role connection) :migration)
                                     (%alter-kind sql))))
         (with-translated-errors (path context)
@@ -900,9 +956,11 @@ Conditions, all DATABASE-ERRORs with the connection's path:
   SQLite's authorizer, installed on every connection of the library, refuses what
   the statement does: a pragma (a table-valued pragma_x() function too), a
   transaction statement, ATTACH, DETACH, SAVEPOINT, or the creation of a
-  temporary table, index, trigger or view, however the text is spelled, and, on
-  every role but :MIGRATION, an ALTER TABLE that renames, that drops a column,
-  or that adds a column SQLite must check (to a STRICT table, or with a CHECK);
+  temporary table, index, trigger or view, however the text is spelled; the
+  creation or dropping of a virtual table, but for one USING fts5, in small
+  letters, on the role :MIGRATION; and, on every role but :MIGRATION, an ALTER
+  TABLE that renames, that drops a column, or that adds a column SQLite must
+  check (to a STRICT table, or with a CHECK);
   on :MIGRATION too when the table is not named by a bare word or in double quotes
   (%ALTER-KIND).
   Transactions go through the transaction forms only, and the settings and

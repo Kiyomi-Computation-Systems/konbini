@@ -339,6 +339,14 @@ or a drop. To add a column to a STRICT table, the table's name is written
 bare or in double quotes; the library reads the statement itself and gives
 nothing to one it cannot read.
 
+Added on 2026-12-31 (FL-APP-22). A migration, and nothing else, may create,
+rename or drop a virtual table, and only one of the module =fts5=, written in
+small letters; every other module is refused. Every role may use such a table
+under the rules for ordinary tables. The library allows the read of
+=main.data_version= that FTS5 itself makes, and finalizes only statements it
+prepared: a close that finds another statement fails as busy and may be tried
+again.
+
 =serve= never auto-migrates. Before binding the listener or constructing a
 request pool, it verifies every enabled service database has a valid history and
 no pending migration. A fresh service path is made usable only by the explicit
