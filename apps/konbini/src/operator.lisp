@@ -410,7 +410,9 @@ dropped. A constructor that signals an ERROR or returns NIL is refused with
              :wall-clock wall-clock
              :random-octets random-octets
              :on-event (lambda (level code &rest fields)
-                         (apply #'konbini.lib.logging:log-event! sink level code fields)))
+                         (apply #'konbini.lib.logging:log-event! sink level code fields))
+             ;; no worker, so nothing is claimed
+             :claims-open? (constantly nil))
           (error () nil))
         (%refuse "construction_failed"))))
 

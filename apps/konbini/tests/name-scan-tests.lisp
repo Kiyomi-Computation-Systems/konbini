@@ -81,7 +81,8 @@ answer of its list."
              (ct-send! recorder port :get (concatenate 'string "/api/v1/archives"
                                                        (or (cdr (assoc "/items" (getf plants :paths)
                                                                        :test #'string=))
-                                                           "/items")))
+                                                           "/items"))
+                       :headers (list (ct-authorization)))
            (declare (ignore operation))
            (is eql 200 status))
          (setf found (append (sw-surface-leaks application port)

@@ -1087,7 +1087,7 @@ text changes only on the owner's word (AGENTS.md).
 | 17 | WP18 | When the =deletion-participant= and =request-stage-fence= groups are written. No Phase 3 service runs either | Phase 4, with Akaibu. A suite written against a fixture alone would be fitted to a toy |
 | 18 | WP16 | A proposal (=.plans/proposals/shimbun-simplification.org=) asks whether Shimbun keeps a non-renewing checkpoint before the leases library is built | Build ADR 0018's six functions as they stand; the proposal is not a binding record. *Decided by the foreman on 2026-12-30, the owner away (MD-LIF-115):* as recommended |
 | 19 | WP4 (a key's encoding), WP20, WP21 | The wire form of the three credentials, the CSRF token's derivation, the encoding of a verifier key, the blocklist's form. Sessions and tokens outlive a release, so a form is costly to change | A type prefix, the public UUIDv7 and the secret in unpadded base64url; CSRF as HMAC-SHA-256 keyed by the session secret over a fixed label; a key as exactly 64 lowercase hexadecimal digits; the blocklist as UTF-8 lines compared after NFC and case folding. Shown to the owner as examples before WP21. *Decided by the owner on 2026-12-29, for a key's encoding only:* exactly 64 lowercase hexadecimal digits; the rest waits for WP20 and WP21. *Decided by the owner on 2026-12-31, all as recommended* and shown as worked examples first: the credential's text, a verifier over label, identifier and secret, the derived CSRF token, the blocklist's comparison, a required label for a current key, and any cheaper Argon2id profile accepted as obsolete (ADR 0004; MD-LIF-122) |
-| 20 | WP22, WP25 (lists), WP32 (filters) | Login-name normalization and limits, display-name and label limits, the sort order of the seven lists, the names of the time-range filters | Login names: NFC, case folded, 1 to 64 code points, no whitespace or control characters. Lists by =-created_at= with the identifier as tie-breaker |
+| 20 | WP22, WP25 (lists), WP32 (filters) | Login-name normalization and limits, display-name and label limits, the sort order of the seven lists, the names of the time-range filters | Login names: NFC, case folded, 1 to 64 code points, no whitespace or control characters. Lists by =-created_at= with the identifier as tie-breaker. *Decided by the owner on 2026-12-31 (MD-LIF-124):* a login name also holds no invisible format character; a display name and a token's label are 1 to 64 code points; every list is newest first by identifier alone, with no sort parameter, since a deleted account keeps no creation time; the audit list's filters are =created_after= and =created_before= |
 | 21 | WP19 | Two points of the schema: where a tombstone lives, and whether the accepted key generations are stored. ADR 0012 audits a key-generation change; the model's KEY rules name no audit event; preflight may not write | A tombstone table of its own, so finalization removes the account row; the accepted labels stored, and they and the audit event written at Koseki's start, not at preflight |
 | 22 | WP23 | Which failed authentications are audited. ADR 0012 says "selected by policy" and no policy exists | No audit row for a failed authentication, only a log event: a row for each failure lets an unauthenticated caller grow the database. *Decided by the owner on 2026-12-30 (MD-LIF-111):* as recommended, a log event and no row |
 | 23 | WP23, WP24 | Request cases no record settles: the order of the checks inside stage 1, and whether a request that fails CSRF still updates the session's last use; a foreign =Origin= on sign-in; an unsafe session request with no =Origin=; a cookie and a bearer together | Credential, then =Origin= and CSRF, then principal kind and policy, then the body rule, with no touch on a refusal; refuse sign-in when =Origin= is present and not allowed, accept it when absent; refuse the unsafe request; =Authorization= wins and a bad bearer never falls back to the cookie. *Decided by the owner on 2026-12-29, for WP9's interface only:* the authenticator checks the credential and the CSRF token, and the application checks =Origin= for a session principal on an unsafe method, after the authenticator and before the principal and policy checks; a request gets =503= when the authenticating service cannot answer (MD-LIF-100). The other cases wait for WP23. *Decided by the owner on 2026-12-30 (MD-LIF-110):* all as recommended. A request that passes the authenticator and is then refused by the application's =Origin= or policy check still counts as a use of the session; the application applies the =Origin= rule to sign-in, refusing one that is present and foreign and accepting one that is absent; an unsafe session request with no =Origin= stays refused; =Authorization= wins over a cookie with no fallback |
@@ -1768,6 +1768,90 @@ one review.
 - Built on the recommended answer of each of the six questions put to the
   owner on 2026-12-31, each kept in the functions named in MD-LIF-121.
 
+** From WP33
+
+- A service's specification has four deletion keys. A profile is refused
+  when it is built for a participant identifier without a purge, receipts
+  or subjects function, for a participant without a database
+  (=:participant-without-database=, a fourth refusal the plan did not
+  name), and for two participants of one identifier
+  (=:duplicate-participant=).
+- =fake-akaibu= is the participant =archives=. Its four operations that
+  were public are authenticated.
+- The application locks the database of every participant in the build,
+  enabled or not, before it opens any database. A disabled participant
+  whose directory is missing gets no lock at the start; the deletion
+  opening then takes the lock itself, first, and keeps it.
+- The deletion opening: =(call-with-deletion-opening application spec
+  function)= answers =:opened= with the function's values, =:absent= when
+  no database file is there (ADR 0002: acknowledged, no data), or
+  =:unavailable= with a reason for a file that is there and cannot be
+  used now. An enabled participant is opened only while it runs, and the
+  stop of the application waits for an opening in progress. Reconciliation
+  (WP38) opens before services start, through
+  =%call-with-deletion-opening=, which checks no state.
+- The functions are called as =(purge connection :subject s :operation o)=,
+  =(receipts connection)= and =(subjects connection)=. The service begins
+  the purge's transaction (MD-LIF-117).
+- The claim gate is open only while the application is =:running= and is
+  read at each use as =:claims-open?=. A claim that passed just before
+  APP-09 can still commit after it: WP35 checks again or relies on the
+  drain's release.
+- The opening is an ordinary worker connection: nothing but the role
+  keeps a purge function from another table. No record asks for less.
+- Owed by later packages: Koseki's constructor is given the participant
+  list and a port (WP34); the lease's least value of 60 seconds, ADR 0009
+  AC 8 and ADR 0012 AC 31 (WP35); a command that locks every database, for
+  =purge-unknown-subjects= (WP38); the discard of a worker's result, the
+  worker half of ADR 0012 AC 45, which needs a participant with a worker
+  (Phase 4).
+
+** From WP22 to WP24
+
+Built together: one designer's skeleton, seven builders on disjoint
+files, one review.
+
+- =create-admin= writes the account, its permission, its password and one
+  event, =account_provisioned=, in one transaction. The event has no actor.
+  It is not yet tried beside a running =serve= in two processes: no built
+  profile has Koseki. WP27 owes that test.
+- Migrations =0003-audit-events= and =0004-sessions=. An event has an
+  identifier of its own, a kind, an outcome, a subject, a resource, an
+  actor, a request identifier and a time. Every event names a subject or a
+  resource, except =verifier_key_changed=. *Another event about nobody
+  needs a migration that changes the table's rule* (the owner's answer,
+  with this note asked for).
+- The column is =occurred_at_ms=; the public field is =created_at=, as a
+  session's =issued_at_ms= is.
+- Session authentication: both lifetimes to the millisecond; a refusal
+  writes no last use; a session that has expired is revoked when it is
+  seen; a failed write of last use refuses the request (503 when busy,
+  500 otherwise); two session cookies are none.
+- Sign-in: every failure answers alike and costs one hash; an unknown name
+  is verified against the dummy in a slot; no database connection is held
+  while a slot is awaited; an obsolete profile is rehashed once, in the
+  session's transaction, and the loser of two such sign-ins at once is
+  refused and counted (the model's PWD-05), which the next try mends.
+- =call-with-attempt= settles or refunds a unit on every exit. A thread
+  terminated in the few instructions between the handler taking the
+  ticket and the protected region can still leave a unit held until
+  restart; no product code terminates a request thread.
+- The =Origin= of an unsafe operation that needs no authentication is
+  checked in the transport step, so its =403= comes before =413=, =415=
+  and =406=. The only allowed origin is =application.public-origin=: a
+  browser client on another origin is refused at sign-in until the CORS
+  package gives an allowlist.
+- Every =forbidden= now reads "The request is not permitted.": the earlier
+  text named an authenticated subject where none was.
+- The harness replays generated histories on the real store and compares
+  its state with the model's after every command.
+- SBCL 2.6.11's =sb-unicode:casefold= swaps the two cases of Cherokee
+  (FL-APP-23). =%folded-text= corrects it for login names and for the
+  blocklist, where the merged WP20 code did not block such a password.
+- Open descriptors at the end of =make test= are the database locks the
+  library keeps for the life of a process, one for each path a test used.
+  Tests of two files now share a directory: 585 at the end, from 793.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1798,3 +1882,5 @@ one review.
 | 2026-12-31 | One builder, one read-only review, a fixer, the foreman | Full-text search through the SQLite library (FL-APP-21) | The review found nothing blocking: the earlier code died at close and the corrected code closed 400 connections cleanly; no spelling of a module's name loaded another module. One test could not fail for its main claim and two planted defects survived; corrected. | FL-APP-22. ADR 0005 gained one paragraph. For Akaibu's plan: search an external-content index by rowid and join |
 | 2026-12-31 | A designer, six builders in parallel (two on Sonnet), one read-only review, a fixer, the foreman | WP20 and WP21 as built | The review found the design sound and wrote and ran the callers of WP22 to WP24, WP28 and WP29 against it. Three blocking findings, all small: an ordinary blocklist file refused the start; no test held that two login names have different budget keys; two readers of a credential printed their argument. Of its 44 planted defects 40 were caught. All corrected, with eight smaller points. | MD-LIF-121. ADR 0014 and the state model: the most tracked keys is 1000000. ADR 0015: what Ironclad is used for. For the owner: the six questions on permanent forms, and the timing of an obsolete profile |
 | 2026-12-31 | The owner | The six questions on permanent forms of WP20 and WP21, and the audit event's actor | All six decided as built. An audit event records who performed the action. | MD-LIF-122. ADR 0004 and ADR 0009 amended for the key names and the forms; ADR 0012 gained the actor |
+| 2026-12-31 | One builder, one read-only review, the foreman | WP33 as built | The review showed two defects by runs with real processes: the deletion opening could write a database whose lock nobody held, when a directory appeared after the start; and a missing database answered "unavailable" where the records say there is no data. It found a test removed as needless that was the only guard of a keyed replay, three planted defects that survived, and that two participants of one identifier were accepted. All corrected. | MD-LIF-123 |
+| 2026-12-31 | A designer, seven builders in parallel (one on Sonnet), one read-only review, a fixer, the foreman, the owner on every permanent form | WP22 to WP24 as built | The review found no defect of the product. Eleven kinds of failed sign-in answered alike, with one hash each; 32 reservations at once never passed a limit; no secret was in any printed object, column or file. It found two main claims no test held, a ticket that a terminated thread could leave held, and that the front door bounds no header's size. Of 27 planted defects 22 were caught and 3 survived, since closed. | MD-LIF-124, FL-APP-23 to FL-APP-25. ADR 0014 amended. The owner's answers of the day are in MD-LIF-124 |

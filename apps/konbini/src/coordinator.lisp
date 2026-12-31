@@ -20,8 +20,12 @@
 ;;;; in the application's life, by %STOP-LISTENER!. The event function is called
 ;;;; (through %EMIT!) only after the record mutex has been released.
 ;;;;
+;;;; The locks cover the deletion participants, enabled or not, and the workers' claim
+;;;; gate is the application's state (Phase 3 plan, WP33; %TAKE-LOCKS!, %CLAIM-GATE).
+;;;;
 ;;;; Not here yet, by the Phase 1 plan: the supervisors and workers themselves
-;;;; (a service owns them), Koseki first and deletion reconciliation (Phase 3),
+;;;; (a service owns them), Koseki first and deletion reconciliation (Phase 3).
+;;;;
 ;;;; Mounts (Phase 2, ADR 0003): startup step 2 validates the mounts of the enabled
 ;;;; capabilities and composes the route table from their manifests, before any
 ;;;; service is constructed; step 6 calls the handler factories.
@@ -149,18 +153,24 @@ one is due."
 
 (defun %take-locks! (application tag)
   "Startup step 2: take the database lock of each service of the plan's lock
-names, in order."
-  (let ((configuration (application-runtime-configuration application)))
-    (dolist (name (plan-lock-names (application-runtime-plan application)))
+names, in order. A disabled one whose database directory does not exist or cannot be
+written has none (ADR 0005, \"Who takes the lock\"): nothing can be written there, and
+its directory is not a condition of the start. When that changes while the application
+runs, the first opening of the database takes its lock (%CALL-WITH-DELETION-OPENING)."
+  (let* ((configuration (application-runtime-configuration application))
+         (plan (application-runtime-plan application))
+         (disabled (mapcar #'service-spec-name (activation-plan-disabled plan))))
+    (dolist (name (plan-lock-names plan))
       (%checkpoint! application tag)
-      (let ((path (konbini.lib.config:config-value
-                   configuration (format nil "~A.database.path" name))))
-        (push (handler-case (funcall (application-runtime-lock-function application) path)
-                (konbini.lib.sqlite:database-lock-held ()
-                  (%fail! application tag name "database_lock_held"))
-                (error ()
-                  (%fail! application tag name "database_lock_unavailable")))
-              (application-runtime-locks application))))))
+      (let ((path (konbini.lib.config:config-value configuration (database-path-key name))))
+        (when (or (not (member name disabled :test #'string=))
+                  (konbini.lib.sqlite:database-directory-writable? path))
+          (push (handler-case (funcall (application-runtime-lock-function application) path)
+                  (konbini.lib.sqlite:database-lock-held ()
+                    (%fail! application tag name "database_lock_held"))
+                  (error ()
+                    (%fail! application tag name "database_lock_unavailable")))
+                (application-runtime-locks application)))))))
 
 (defun %worker-settings (configuration)
   "A fresh property list of the three worker keys of CONFIGURATION, for a
@@ -180,6 +190,14 @@ supervisor's reason. It returns no value."
   (lambda (event worker-name critical?)
     (report-worker-event! application name event worker-name critical?
                           konbini.lib.lifecycle:*worker-event-reason*)))
+
+(defun %claim-gate (application)
+  "The work-claim gate of APPLICATION, :CLAIMS-OPEN? of a constructor: a function of no
+argument that is true while APPLICATION is :RUNNING. The state is the gate, so it opens in
+the one step that applies APP-04 and closes in the one that applies APP-09, or APP-10,
+for every worker of every service and before any service drains (ADR 0007, \"Drain and
+leased work\")."
+  (lambda () (eq :running (application-state application))))
 
 (defun %service-logger (on-event name)
   "The log function of the service NAME: a function of one argument, a
@@ -206,7 +224,7 @@ EVENT-CODE-RESERVED (MD-LIF-91). It returns no value."
 
 (defun %construct-service (spec configuration
                            &key generation clock jitter report-worker-event wall-clock
-                             random-octets on-event)
+                             random-octets on-event claims-open?)
   "The value the constructor of SPEC returns, called as MAKE-SERVICE-SPEC says, with
 its slice of CONFIGURATION. The one call of a constructor: `serve` makes it for each
 enabled service, and an operator command of a service for its own. An ERROR of the
@@ -222,7 +240,8 @@ constructor is not handled, and NIL, which is no service, is returned."
              :report-worker-event report-worker-event
              :wall-clock wall-clock
              :random-octets random-octets
-             :log-event (%service-logger on-event name))))
+             :log-event (%service-logger on-event name)
+             :claims-open? claims-open?)))
 
 (defun %construct-services! (application tag)
   "Startup step 3, after APP-01: construct each enabled service in start
@@ -240,7 +259,8 @@ order and enter it in the registry."
                            :report-worker-event (%worker-reporter application name)
                            :wall-clock (application-runtime-wall-clock application)
                            :random-octets (application-runtime-random-octets application)
-                           :on-event (application-runtime-on-event application))
+                           :on-event (application-runtime-on-event application)
+                           :claims-open? (%claim-gate application))
                         (error () (%fail! application tag name "construction_failed")))))
         ;; A constructor that returns NIL has failed, as one that signals.
         (unless service
@@ -803,11 +823,25 @@ for the service and APP-12 for the application."
   (%apply-application! application :failure)
   (%record-failure! application (service-runtime-name entry) reason))
 
+(defun %wait-for-openings! (application entry)
+  "Wait until no deletion opening is in progress on the database of the service ENTRY, or
+until the shutdown deadline: \"that participant's shutdown waits for it like any service
+operation in flight\" (ADR 0007, \"Drain and leased work\"). None begins once the service
+is not :RUNNING. One that outlasts the deadline is a handle of the service that nothing
+releases, :DELETION-OPENING, so the stop is not complete (SVC-16)."
+  (unless (wait-for-admitted-requests! (service-runtime-openings entry)
+                                       (application-runtime-clock application)
+                                       (application-runtime-shutdown-deadline-ms application))
+    (konbini.lib.lifecycle:record-handle!
+     (service-runtime-ledger entry) :deletion-opening
+     (lambda () (error 'konbini.lib.lifecycle:handle-still-held)))))
+
 (defun %teardown-service! (application entry)
-  "One service's turn of the teardown: drain, stop, then release its ledger
-under the shutdown deadline. A drain error of a service that SVC-09 moved to
-:DRAINING is recorded at once (SVC-14); for any other state the table has no
-row for it, and it is recorded once the service is stopping."
+  "One service's turn of the teardown: drain, wait for the deletion openings on
+its database, stop, then release its ledger under the shutdown deadline. A
+drain error of a service that SVC-09 moved to :DRAINING is recorded at once
+(SVC-14); for any other state the table has no row for it, and it is recorded
+once the service is stopping."
   (let* ((service (service-runtime-service entry))
          (deadline-ms (application-runtime-shutdown-deadline-ms application))
          (clock (application-runtime-clock application)))
@@ -819,6 +853,7 @@ row for it, and it is recorded once the service is stopping."
       (%apply-service! entry :stop-service)
       (unless (or drained? draining?)
         (%record-teardown-failure! application entry "drain_failed")))
+    (%wait-for-openings! application entry)
     (unless (%succeeds?
              (lambda ()
                (konbini.lib.lifecycle:stop-service!
@@ -1269,7 +1304,9 @@ The steps, with the rows they apply:
    process generation is chosen.
 2. The database lock of each of PLAN-LOCK-NAMES is taken with the lock
    function, in that order, on the path of the service's
-   <name>.database.path. Nothing has been constructed or opened before
+   <name>.database.path. A disabled deletion participant is among them, and its
+   database is neither opened nor created; one whose directory does not exist or
+   cannot be written has no lock taken. Nothing has been constructed or opened before
    this. The locks are kept on the runtime and never released. Then the
    mounts and the routes (ADR 0003): for the capabilities of the enabled
    services, rule 9 (CHECK-CAPABILITY-PROVIDERS) and VALIDATE-MOUNTS of the
@@ -1285,8 +1322,8 @@ The steps, with the rows they apply:
    with the keyword arguments MAKE-SERVICE-SPEC lists: its name, its
    CONFIG-SLICE, the generation, the application's clock, a fresh property
    list of the three application.worker keys, the jitter function, its own
-   report function (REPORT-WORKER-EVENT!), the wall clock, the random source
-   and its own log function. It is entered in the registry when
+   report function (REPORT-WORKER-EVENT!), the wall clock, the random source,
+   its own log function and the work-claim gate. It is entered in the registry when
    its constructor returned.
 4. APP-02, then each service is preflighted in the same order (SVC-02; a
    pass records SVC-03). No preflight begins before every service is
@@ -1499,14 +1536,17 @@ Shutdown from :RUNNING:
    returns true from now on), and the wait for the requests goes on until
    none is left or the shutdown deadline.
 6. For each service in the registry, in reverse order of construction:
-   DRAIN-SERVICE! (SVC-09), then STOP-SERVICE! with an OPERATION-CONTEXT
+   DRAIN-SERVICE! (SVC-09), then the wait for the deletion openings in progress
+   on its database (CALL-WITH-DELETION-OPENING), no longer than the shutdown
+   deadline, then STOP-SERVICE! with an OPERATION-CONTEXT
    whose deadline is the shutdown deadline (SVC-11), then the release of its
    ledger with the same clock and deadline. A ledger emptied in time is
    SVC-15. Handles left because the deadline passed, or because their
    release function refused with HANDLE-STILL-HELD, are SVC-16, and the
    service is listed in the report's unreleased. A refusal is
    \"release_refused\" against the service; it is not an error of the
-   release, and adds no SVC-14.
+   release, and adds no SVC-14. An opening that outlasted the deadline is a
+   handle left, :DELETION-OPENING.
 7. APP-14 when every ledger is empty, every service had its turn, no request
    is in flight and the listener stopped; APP-15 otherwise. A service whose
    turn finds the shutdown deadline passed, and every later one, is still

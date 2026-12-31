@@ -181,6 +181,11 @@ whose default is the service's DEFAULT-ENABLED? flag."
                                :applicable? (constantly t)))
            services)))
 
+(defun database-path-key (name)
+  "The key of the database path of the service NAME, a string: <name>.database.path."
+  (check-type name string)
+  (concatenate 'string name ".database.path"))
+
 (defun database-declarations (service)
   "The four database declarations of SERVICE, a CONFIGURED-SERVICE with a
 database (ADR 0005), owned by the service and keyed under its name:
@@ -213,7 +218,7 @@ applicability\"); the empty list for a service without a database."
 (defun %window-rules (stall-threshold-seconds service-stall-thresholds stall-threshold-name)
   "The restart-window rules of APPLICATION-RULES: one over
 STALL-THRESHOLD-SECONDS, which no enable key turns off, and one for each
-service of SERVICE-STALL-THRESHOLDS, which holds while the service is disabled.
+entry of SERVICE-STALL-THRESHOLDS, which holds while the service is disabled.
 So a failure names the enable key of each enabled service whose threshold the
 window cannot hold, and an enable key that does not parse leaves the other
 services' rules to be judged."
@@ -230,11 +235,18 @@ services' rules to be judged."
                                   keys))
             (mapcar (lambda (entry)
                       (destructuring-bind (name . threshold) entry
-                        (make-rule (append keys (list (service-enabled-key name)))
-                                   (lambda (window restart-max cancel-wait-ms enabled)
-                                     (or (not (eq enabled :true))
-                                         (holds? window restart-max cancel-wait-ms
-                                                 threshold))))))
+                        (if (stringp threshold)
+                            (make-rule (append keys (list (service-enabled-key name) threshold))
+                                       (lambda (window restart-max cancel-wait-ms enabled
+                                                seconds)
+                                         (or (not (eq enabled :true))
+                                             (holds? window restart-max cancel-wait-ms
+                                                     seconds))))
+                            (make-rule (append keys (list (service-enabled-key name)))
+                                       (lambda (window restart-max cancel-wait-ms enabled)
+                                         (or (not (eq enabled :true))
+                                             (holds? window restart-max cancel-wait-ms
+                                                     threshold)))))))
                     service-stall-thresholds)))))
 
 (defun application-rules (services &key (stall-threshold-seconds 0) stall-threshold-name
@@ -255,9 +267,11 @@ compiles in SERVICES:
   (ADR 0007, AC 29). The thresholds are those of the workers of the enabled
   services. STALL-THRESHOLD-SECONDS, 0 when not given, is one that no enable
   key turns off, and its failure names STALL-THRESHOLD-NAME too when that is
-  given. SERVICE-STALL-THRESHOLDS is an alist of (SERVICE-NAME . SECONDS): a
-  service that is enabled and whose SECONDS the window cannot hold is a
-  failure that names its enable key too;
+  given. SERVICE-STALL-THRESHOLDS is a list of (SERVICE-NAME . THRESHOLD), where a
+  service may have several and THRESHOLD is a number of seconds, or a string, the
+  integer key that holds it: a service that is enabled and whose threshold the
+  window cannot hold is a failure that names its enable key too, and the
+  threshold's key after it;
 - for each required service, its enable key is not false; a failure names
   that key (ADR 0002, activation rule 4)."
   (check-type services list)

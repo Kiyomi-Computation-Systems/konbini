@@ -10,10 +10,11 @@
 ;;; whose own service identifier this stands in for.
 
 (defun sw-answer! (recorder port method target expected &key headers body)
-  "Send one request of the archives, require EXPECTED and that it holds to the
+  "Send one request of the fixture subject, require EXPECTED and that it holds to the
 document; the response's headers."
   (multiple-value-bind (status operation findings response-headers)
-      (ct-send! recorder port method target :headers headers :body body)
+      (ct-send! recorder port method target :headers (cons (ct-authorization) headers)
+                                                :body body)
     (declare (ignore operation))
     (is eql expected status "~A ~A" method target)
     (is equal '() (ct-findings-text findings) "~A ~A" method target)
@@ -105,7 +106,11 @@ octets of its document, and the body of GET /api/v1/archives/items."
        (declare (ignore directory))
        (setf routes (sw-routes application)
              document (sw-served-document port))
-       (multiple-value-bind (status headers body) (hc-get port "/api/v1/archives/items")
+       (multiple-value-bind (status headers body)
+           (hc-parse-response
+            (hc-exchange port (ct-request-text :get "/api/v1/archives/items"
+                                               (list (ct-authorization)) nil)
+                         :timeout 30))
          (declare (ignore headers))
          (is eql 200 status)
          (setf list-body body))))

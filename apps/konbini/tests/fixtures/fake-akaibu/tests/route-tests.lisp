@@ -42,12 +42,10 @@
                 operations))
     (dolist (operation operations)
       (is eq :normal (getf operation :kind)))
-    (is equal '((:none :public) (:none :public) (:none :public) (:none :public)
-                (:required (:authentication)) (:required (:authentication)))
-        (mapcar (lambda (operation)
-                  (list (getf (getf operation :request) :authentication)
-                        (getf operation :policy)))
-                operations))
+    (dolist (operation operations)
+      (is equal '(:required (:authentication))
+          (list (getf (getf operation :request) :authentication) (getf operation :policy))
+          "~A" (getf operation :operation-id)))
     (konbini.lib.http:read-route-manifest data)
     (false (eq data (konbini.service.fake-akaibu.http:fake-akaibu-manifest)))))
 
@@ -163,7 +161,7 @@
     (let ((key (konbini.lib.http:make-cursor-key
                 (make-array 32 :element-type '(unsigned-byte 8) :initial-element 7))))
       (flet ((cursor (&key (operation "archives.listItems") (capability "archives")
-                           (subject "anonymous"))
+                           (subject +fixture-subject-id+))
                (konbini.lib.http:encode-cursor
                 key (konbini.lib.http:make-cursor-scope
                      :subject subject :capability capability :operation operation

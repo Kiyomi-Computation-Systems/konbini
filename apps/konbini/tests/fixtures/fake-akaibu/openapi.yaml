@@ -11,7 +11,7 @@ paths:
       summary: "List items"
       description: "Items in the order of their identifiers. An item created while a client pages may sort before the client's cursor, and is then not shown."
       tags: ["archives"]
-      security: []
+      security: [{sessionCookie: []}, {bearerToken: []}]
       parameters:
         - {$ref: "#/components/parameters/PageLimit"}
         - {$ref: "#/components/parameters/PageCursor"}
@@ -30,7 +30,7 @@ paths:
       operationId: "archives.createItem"
       summary: "Create an item"
       tags: ["archives"]
-      security: []
+      security: [{sessionCookie: []}, {bearerToken: []}]
       requestBody:
         required: true
         content:
@@ -59,7 +59,7 @@ paths:
       operationId: "archives.getItem"
       summary: "Read an item"
       tags: ["archives"]
-      security: []
+      security: [{sessionCookie: []}, {bearerToken: []}]
       parameters:
         - name: "If-None-Match"
           in: "header"
@@ -87,7 +87,7 @@ paths:
       summary: "Replace an item"
       description: "Replaces the title and the note. A note left out is removed."
       tags: ["archives"]
-      security: []
+      security: [{sessionCookie: []}, {bearerToken: []}]
       parameters:
         - name: "If-Match"
           in: "header"

@@ -654,7 +654,7 @@ once: what OPEN-CONNECTION! and the binding's own CONNECT were given."
 (defparameter *sc-logged-rows*
   '(("fake-koseki" "koseki" "INSERT INTO accounts (id) VALUES ('logged')")
     ("fake-akaibu" "akaibu"
-     "INSERT INTO items (id, title, revision, created_at) VALUES ('1', 'logged', 1, 't')"))
+     "INSERT INTO items (id, subject, title, revision, created_at) VALUES ('1', 's', 'logged', 1, 't')"))
   "A service, the name of its file and an insert into it.")
 
 (defun sc-check-refused-and-kept (directory damage reason detail)

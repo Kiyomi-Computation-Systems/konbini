@@ -66,7 +66,7 @@ that the application writes."
   (declare (ignore operation-id))
   (let ((title (format nil "~(~A~) of ~A" kind subject)))
     (when (eq :refused kind)
-      (create-item! (client-service client) *id-1* title nil *at*))
+      (create-item! (client-service client) subject *id-1* title nil *at*))
     (format nil "{\"title\":~S,\"note\":\"é\"}" title)))
 
 (defun gate-cleanup (client)

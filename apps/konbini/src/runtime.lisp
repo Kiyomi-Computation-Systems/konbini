@@ -53,6 +53,12 @@ change only inside the coordinator."
   (state :new :type keyword)
   (preflight-passed? nil :type boolean)
   (applied-rows '() :type list)
+  ;; Counts the deletion openings in progress on this service's database: always open and
+  ;; without a limit, since CALL-WITH-DELETION-OPENING asks for the state (deletion.lisp)
+  (openings (let ((gate (make-admission-gate most-positive-fixnum)))
+              (open-admission-gate! gate)
+              gate)
+   :read-only t)
   (reason nil :type (or null string)))
 
 (defun service-runtime-name (entry)

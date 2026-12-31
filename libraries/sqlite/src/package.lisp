@@ -61,7 +61,8 @@ an object or a condition of the cl-sqlite binding.")
    #:fragment-finding-versions #:fragment-finding-migration
    ;; lock
    #:database-lock #:database-lock-path #:database-lock-file-name
-   #:acquire-database-lock!
+   #:acquire-database-lock! #:database-directory-writable?
+   #:database-file-absent?
    ;; runner
    #:database-history-state #:migrate-database!
    ;; verification

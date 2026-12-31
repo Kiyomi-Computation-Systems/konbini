@@ -100,6 +100,24 @@ replacement, an If-Match that names no item's tag."
   "TARGET with the parameter text QUERY added to it."
   (concatenate 'string target (if (find #\? target) "&" "?") query))
 
+(defun ctf-items-operations ()
+  "The operations of the ordinary items, of CTF-OPERATIONS."
+  (remove-if-not (lambda (entry)
+                   (member (third entry)
+                           '("archives.listItems" "archives.createItem" "archives.getItem"
+                             "archives.replaceItem")
+                           :test #'string=))
+                 (ctf-operations)))
+
+(defun ctf-anonymous-items! (recorder port)
+  "The 401 of each operation of the ordinary items for a request with no credential."
+  (dolist (entry (ctf-items-operations))
+    (destructuring-bind (method target id) entry
+      (multiple-value-bind (headers body) (ctf-request-of method id)
+        (ct-check! recorder port method target 401 id
+                   :headers (remove "Cookie" headers :key #'car :test #'string=)
+                   :body body)))))
+
 (defun ctf-before-handler! (recorder port)
   "Every refusal made before the handler of every operation of the fakes, but
 transport's and the gate's."
@@ -143,6 +161,7 @@ transport's and the gate's."
   (ct-check! recorder port :get "/api/v1/accounts/session" 401 "accounts.getSession")
   (ct-check! recorder port :get "/api/v1/accounts/audit" 401 "accounts.getAudit")
   (ct-check! recorder port :get "/api/v1/archives/caller" 401 "archives.getCaller")
+  (ctf-anonymous-items! recorder port)
   ;; stage 1's refusals of a known caller: a token where a session is asked
   ;; for, administrator or not, and either kind without the permission
   (dolist (row (list (list "session" "getSession" (ct-authorization))
@@ -153,11 +172,20 @@ transport's and the gate's."
       (ct-check! recorder port :get (concatenate 'string "/api/v1/accounts/" path) 403
                  (concatenate 'string "accounts." id) :headers (list credential)))))
 
+(alexandria:define-constant +ct-full-owner-id+ "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5e"
+  :test #'string=
+  :documentation "The subject whose items CTF-ARCHIVES! makes: another than the fixture's,
+whose requests of a minute the rest of the suite spends.")
+
+(defun ctf-owner ()
+  "The header of an API token of +CT-FULL-OWNER-ID+."
+  (cons "Authorization" (st-bearer +ct-full-owner-id+)))
+
 (defun ctf-next-cursor (recorder port target)
   "GET TARGET, a page of the list: the number of its items and the next cursor
 or :NULL."
   (multiple-value-bind (status operation findings headers octets)
-      (ct-send! recorder port :get target)
+      (ct-send! recorder port :get target :headers (list (ctf-owner)))
     (declare (ignore headers))
     (is eql 200 status "~A" target)
     (is equal "archives.listItems" operation)
@@ -170,7 +198,7 @@ or :NULL."
   "Create the item TITLE: its path and its entity tag."
   (let ((headers (ct-check! recorder port :post "/api/v1/archives/items" 201
                             "archives.createItem"
-                            :headers (ct-post-headers)
+                            :headers (ct-post-headers (ctf-owner))
                             :body (format nil "{\"title\":~S}" title))))
     (values (cdr (assoc "location" headers :test #'string=))
             (cdr (assoc "etag" headers :test #'string=)))))
@@ -187,7 +215,7 @@ or :NULL."
       (ctf-create! recorder port "three")
       (true (and first second) "a 201 names what it made")
       (ct-check! recorder port :post "/api/v1/archives/items" 409 "archives.createItem"
-                 :headers (ct-post-headers) :body "{\"title\":\"one\"}")
+                 :headers (ct-post-headers (ctf-owner)) :body "{\"title\":\"one\"}")
       (multiple-value-bind (items next)
           (ctf-next-cursor recorder port "/api/v1/archives/items?limit=2")
         (is = 2 items)
@@ -200,23 +228,29 @@ or :NULL."
             (is eq :null after))))
       ;; any string is a cursor to the document
       (ct-check! recorder port :get "/api/v1/archives/items?cursor=nonsense" 422
-                 "archives.listItems" :expect-request :unjudged)
-      (ct-check! recorder port :get first 200 "archives.getItem")
-      (ct-check! recorder port :head first 200 "archives.getItem")
+                 "archives.listItems" :headers (list (ctf-owner)) :expect-request :unjudged)
+      (ct-check! recorder port :get first 200 "archives.getItem"
+                 :headers (list (ctf-owner)))
+      (ct-check! recorder port :head first 200 "archives.getItem"
+                 :headers (list (ctf-owner)))
       (ct-check! recorder port :get first 304 "archives.getItem"
-                 :headers (list (cons "If-None-Match" tag)))
-      (ct-check! recorder port :get absent 404 "archives.getItem")
+                 :headers (list (ctf-owner) (cons "If-None-Match" tag)))
+      (ct-check! recorder port :get absent 404 "archives.getItem"
+                 :headers (list (ctf-owner)))
       (ct-check! recorder port :put first 428 "archives.replaceItem"
-                 :headers (ct-post-headers) :body "{\"title\":\"uno\"}")
+                 :headers (ct-post-headers (ctf-owner)) :body "{\"title\":\"uno\"}")
       (ct-check! recorder port :put first 412 "archives.replaceItem"
-                 :headers (ct-post-headers (cons "If-Match" "\"stale\""))
+                 :headers (ct-post-headers (ctf-owner) (cons "If-Match" "\"stale\""))
                  :body "{\"title\":\"uno\"}")
       (ct-check! recorder port :put absent 404 "archives.replaceItem"
-                 :headers (ct-post-headers (cons "If-Match" +ct-full-tag+)) :body "{\"title\":\"uno\"}")
+                 :headers (ct-post-headers (ctf-owner) (cons "If-Match" +ct-full-tag+))
+                 :body "{\"title\":\"uno\"}")
       (ct-check! recorder port :put first 409 "archives.replaceItem"
-                 :headers (ct-post-headers (cons "If-Match" tag)) :body "{\"title\":\"two\"}")
+                 :headers (ct-post-headers (ctf-owner) (cons "If-Match" tag))
+                 :body "{\"title\":\"two\"}")
       (ct-check! recorder port :put first 200 "archives.replaceItem"
-                 :headers (ct-post-headers (cons "If-Match" tag)) :body "{\"title\":\"uno\"}")))
+                 :headers (ct-post-headers (ctf-owner) (cons "If-Match" tag))
+                 :body "{\"title\":\"uno\"}")))
   (ctf-bounds! recorder port))
 
 (defun ctf-keyed! (recorder port)
@@ -246,14 +280,15 @@ for another request, a key that is none, and no key at all."
     (save 201 "{\"title\":\"long\"}" (key (make-string 128 :initial-element #\k)))
     ;; an operation that takes none ignores the header, whatever it holds
     (ct-check! recorder port :post "/api/v1/archives/items" 201 "archives.createItem"
-               :headers (ct-post-headers (key "k 1")) :body "{\"title\":\"unkeyed\"}")))
+               :headers (ct-post-headers (ct-session) (ct-origin) (key "k 1"))
+               :body "{\"title\":\"unkeyed\"}")))
 
 (defun ctf-bounds! (recorder port)
   "The edges of what the document says is accepted: each side of the title's
 bound, a member it does not name and the member it requires."
   (flet ((create (status body)
            (ct-check! recorder port :post "/api/v1/archives/items" status "archives.createItem"
-                      :headers (ct-post-headers) :body body)))
+                      :headers (ct-post-headers (ctf-owner)) :body body)))
     (create 201 (format nil "{\"title\":\"~A\"}" (make-string 200 :initial-element #\x)))
     (create 422 (format nil "{\"title\":\"~A\"}" (make-string 201 :initial-element #\y)))
     (create 422 "{\"title\":\"u\",\"extra\":1}")
@@ -386,7 +421,7 @@ is filled by a creation whose body is yet to come."
      (lambda ()
        (ct-gate-refusals! recorder port (ctf-operations) #'ctf-request-of)
        (lambda () nil))
-     :headers (ct-post-headers (cons "Content-Length" (princ-to-string (length body))))
+     :headers (ct-post-headers (ctf-owner) (cons "Content-Length" (princ-to-string (length body))))
      :rest body
      :status 201)))
 
@@ -444,14 +479,14 @@ timeout out. The test lowers that timeout (BZ-SHORTEN!)."
      path
      (lambda ()
        (ct-check! recorder port :post "/api/v1/archives/items" 503 "archives.createItem"
-                  :headers (ct-post-headers) :body "{\"title\":\"a\"}")
+                  :headers (ct-post-headers (ctf-owner)) :body "{\"title\":\"a\"}")
        ;; the gate only reads, and passes
        (ct-check! recorder port :post "/api/v1/archives/saved-items" 503 "archives.saveItem"
                   :headers (ct-post-headers (ct-session) (ct-origin)
                                             (cons "Idempotency-Key" "k"))
                   :body "{\"title\":\"a\"}")
        (ct-check! recorder port :put item 503 "archives.replaceItem"
-                  :headers (ct-post-headers (cons "If-Match" tag))
+                  :headers (ct-post-headers (ctf-owner) (cons "If-Match" tag))
                   :body "{\"title\":\"b\"}")))))
 
 (defun ctf-migrate! (directory name registry)
@@ -555,6 +590,9 @@ ARCHIVES-NAME is NIL."
           (ctf-rate-limit! recorder port "/api/v1/accounts/session" "accounts.getSession")
           (ctf-rate-limit! recorder port "/api/v1/accounts/audit" "accounts.getAudit")
           (ctf-rate-limit! recorder port "/api/v1/archives/caller" "archives.getCaller")
+          (dolist (entry (ctf-items-operations))
+            (destructuring-bind (method target id) entry
+              (ctf-rate-limit! recorder port target id method)))
           (ctf-rate-limit! recorder port "/api/v1/archives/saved-items" "archives.saveItem"
                            :post)
           (ctf-rate-limit! recorder port +ct-full-state+ "accounts.replaceState" :put)
