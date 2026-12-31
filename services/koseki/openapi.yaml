@@ -1,0 +1,62 @@
+# The fragment of Koseki, the capability accounts (ADR 0008; ADR 0014, "Public
+# API"). JSON-compatible YAML only. The composer adds the 401 and the 429 of an
+# operation with a budget.
+x-konbini-fragment: 1
+capability: "accounts"
+tags:
+  - name: "accounts"
+    description: "Accounts, sessions and API tokens."
+paths:
+  /sessions:
+    post:
+      operationId: "accounts.createSession"
+      summary: "Sign in"
+      description: "Starts a session. Every failed attempt is answered alike, whether the login name is unknown, the password is wrong or the account cannot sign in. Failed attempts are counted: after some of them the answer is 429 until Retry-After has passed. A session cookie that is sent is not reused, and an Idempotency-Key is ignored: a repeated request starts another session."
+      tags: ["accounts"]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.SignIn"}
+            example: {login_name: "hana", password: "correct horse battery staple"}
+      responses:
+        "201":
+          description: "The session, with its cookie."
+          headers:
+            Location: {$ref: "#/components/headers/accounts.Location"}
+            Set-Cookie: {$ref: "#/components/headers/accounts.SessionCookie"}
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.IssuedSession"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", created_at: "2026-09-13T14:25:31.482Z", last_used_at: "2026-09-13T14:25:31.482Z", key_generation: "2026-09", csrf_token: "q3Jk0c2mVb1yT8sXo5wZr7uAe9LhNdKf4GiPjQxMtBY"}
+components:
+  headers:
+    accounts.Location:
+      required: true
+      description: "The path of the session signed in with."
+      schema: {type: "string"}
+    accounts.SessionCookie:
+      required: true
+      description: "The cookie __Host-konbini_session with Path=/, Secure, HttpOnly, SameSite=Lax and a Max-Age of the lifetime that remains."
+      schema: {type: "string"}
+  schemas:
+    accounts.SignIn:
+      type: "object"
+      properties:
+        login_name: {type: "string"}
+        password: {type: "string"}
+      required: ["login_name", "password"]
+      additionalProperties: false
+    accounts.IssuedSession:
+      type: "object"
+      description: "A session as the response that starts it shows it."
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        created_at: {type: "string", format: "date-time"}
+        last_used_at: {type: "string", format: "date-time"}
+        key_generation: {type: "string", description: "The name of the key its verifier was made with."}
+        csrf_token: {type: "string", description: "Send it as X-CSRF-Token with every unsafe request of the session."}
+      required: ["id", "created_at", "last_used_at", "key_generation", "csrf_token"]

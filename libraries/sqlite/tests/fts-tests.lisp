@@ -4,6 +4,10 @@
 ;;;; connection, inside the steps of a caller's statement: the authorizer must allow them, and the
 ;;;; library must leave them to the table when it finalizes its own.
 
+(defmacro with-fts-directory ((directory) &body body)
+  "BODY with DIRECTORY bound to the one directory of this file's tests, emptied of databases."
+  `(call-with-reused-directory "fts" (lambda (,directory) ,@body)))
+
 (defparameter *fts-statements*
   '("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL) STRICT"
     "CREATE VIRTUAL TABLE f USING fts5(title, body)"
@@ -61,7 +65,7 @@ it stays open."
 ;;; A migration
 
 (define-test a-migration-creates-a-full-text-table-and-the-process-lives
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let ((path (resolved-path directory "app.db")))
       ;; Before FL-APP-21 was corrected the close inside this call ended the process.
       (is equal '("0001-text") (migrate-at! path (fts-registry)))
@@ -75,7 +79,7 @@ it stays open."
       (true (verification-ok? (verify-database path (fts-registry)))))))
 
 (define-test a-migration-fills-renames-and-drops-a-full-text-table
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (second (fixture-migration "0002-more"
                                       "INSERT INTO f (title, body) VALUES ('blue', 'apple')"
@@ -99,7 +103,7 @@ it stays open."
                   (1 database-statement-failed "CREATE TABLE t_data (x)"
                    "CREATE VIRTUAL TABLE t USING fts5(x)")))
     (destructuring-bind (index cause &rest statements) case
-      (with-temporary-directory (directory)
+      (with-fts-directory (directory)
         (let* ((path (fts-path directory))
                (tables (table-names-of path))
                (second (apply #'fixture-migration "0002-fails" statements)))
@@ -111,7 +115,7 @@ it stays open."
 ;;; What each role may do
 
 (define-test every-role-searches-and-ranks
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let ((path (fts-path directory)))
       (dolist (role +connection-roles+)
         (with-connection (connection path role)
@@ -129,7 +133,7 @@ it stays open."
 
 (define-test every-role-that-writes-a-table-writes-a-full-text-table
   (dolist (role '(:request :worker :supervisor :migration))
-    (with-temporary-directory (directory)
+    (with-fts-directory (directory)
       (let ((path (fts-path directory)))
         (with-connection (connection path role)
           (execute! connection "INSERT INTO f (title, body) VALUES ('plum', 'plum plum')")
@@ -174,7 +178,7 @@ it stays open."
 modified.")
 
 (define-test a-read-transaction-writes-no-full-text-table-by-any-command
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (shadow (fts-shadow-of path)))
       (dolist (role +connection-roles+)
@@ -190,7 +194,7 @@ modified.")
       (is equalp shadow (fts-shadow-of path)))))
 
 (define-test the-verifier-searches-and-does-not-checkpoint
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (wal (concatenate 'string path "-wal")))
       ;; frames left in the log and no connection open: the verifier's close is the last one
@@ -207,7 +211,7 @@ modified.")
         (true (and (probe-file wal) (equalp log (read-octets wal))) "the log is as it was")))))
 
 (define-test only-a-migration-connection-creates-or-drops-a-full-text-table
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (schema (schema-of path)))
       (dolist (role (remove :migration +connection-roles+))
@@ -229,7 +233,7 @@ modified.")
         (is equal schema (schema-of path))))))
 
 (define-test no-other-module-makes-a-virtual-table
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let ((path (fts-path directory)))
       ;; a table of another module, made past the library, to be dropped
       (raw-run! path "CREATE VIRTUAL TABLE words USING fts5vocab(f, row)")
@@ -255,7 +259,7 @@ modified.")
 ;;; The pragma
 
 (define-test a-callers-pragma-is-refused-on-every-role-as-before
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let ((path (fts-path directory)))
       (dolist (role +connection-roles+)
         (with-connection (connection path role)
@@ -301,7 +305,7 @@ connection when MIGRATION?."
 
 (define-test a-full-text-table-asks-for-one-pragma
   ;; should another SQLite ask for more, this names it
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let ((path (fts-path directory))
           (pragmas '()))
       (with-encapsulation ('konbini.lib.sqlite::%authorizer-verdict 'record
@@ -350,7 +354,7 @@ connection when MIGRATION?."
                  (cons "a wrong count of parameters"
                        (lambda (connection) (query-rows connection "SELECT * FROM f WHERE f MATCH ?")))))
     (destructuring-bind (name . function) failure
-      (with-temporary-directory (directory)
+      (with-fts-directory (directory)
         (let* ((path (fts-path directory))
                (connection (open-connection! path :worker)))
           (fts-matches connection "apple")
@@ -371,7 +375,7 @@ connection when MIGRATION?."
           (fts-check-closes connection path))))))
 
 (define-test a-preparation-that-fails-finalizes-its-own-statement-only
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (connection (open-connection! path :worker))
            (finalized '()))
@@ -388,7 +392,7 @@ connection when MIGRATION?."
       (fts-check-closes connection path))))
 
 (define-test a-connection-closes-after-a-non-local-exit-inside-a-transaction
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (connection (open-connection! path :worker)))
       (is eq :left (catch 'leave
@@ -402,7 +406,7 @@ connection when MIGRATION?."
       (fts-check-closes connection path))))
 
 (define-test a-connection-closes-with-a-transaction-left-open
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (connection (open-connection! path :worker)))
       (raw-execute connection "BEGIN IMMEDIATE")
@@ -414,7 +418,7 @@ connection when MIGRATION?."
         (is equal '(1 2) (fts-matches next "apple"))))))
 
 (define-test a-connection-closes-after-its-thread-is-terminated-inside-a-search
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (connection (open-connection! path :worker))
            (inside (sb-thread:make-semaphore))
@@ -439,7 +443,7 @@ connection when MIGRATION?."
       (fts-check-closes connection path))))
 
 (define-test a-close-that-sqlite-refuses-can-be-retried-with-a-full-text-table-in-use
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (connection (open-connection! path :worker))
            (statement (progn (fts-matches connection "apple")
@@ -455,7 +459,7 @@ connection when MIGRATION?."
       (fts-check-closes connection path))))
 
 (define-test a-pooled-connection-that-searched-goes-back-and-the-pool-closes
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (pool (make-pool! path 1 1000)))
       (dotimes (round 3)
@@ -469,7 +473,7 @@ connection when MIGRATION?."
 
 (define-test a-large-index-is-searched-and-holds-no-snapshot-afterwards
   ;; many leaf pages, so that FTS5 reads them through its own handle
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let ((path (fts-path directory)))
       (with-connection (writer path :worker)
         (with-write-transaction (writer)
@@ -488,7 +492,7 @@ connection when MIGRATION?."
             (is eql 0 (first row))))))))
 
 (define-test a-search-prepared-again-after-a-migration-still-runs
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let ((path (fts-path directory)))
       (with-connection (reader path :request)
         (is equal '(1 2) (fts-matches reader "apple"))
@@ -503,7 +507,7 @@ connection when MIGRATION?."
 ;;; Backup and restore
 
 (define-test a-backup-of-a-full-text-table-is-searched-and-restored
-  (with-temporary-directory (directory)
+  (with-fts-directory (directory)
     (let* ((path (fts-path directory))
            (copies (resolved-directory-name (sub-directory directory "copies")))
            (copy (concatenate 'string copies "copy.db"))

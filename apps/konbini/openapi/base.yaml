@@ -254,7 +254,7 @@ components:
           schema: {$ref: "#/components/schemas/Problem"}
           example: {type: "urn:kcs:konbini:problem:unauthorized", title: "Unauthorized", status: 401, detail: "Authentication is missing or not valid.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "unauthorized", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     ForbiddenResponse:
-      description: "insecure_transport: the request must use an encrypted connection. forbidden: the authenticated subject lacks permission, or a session request failed its origin or CSRF check."
+      description: "insecure_transport: the request must use an encrypted connection. forbidden: the authenticated subject lacks permission, a session request failed its origin or CSRF check, or an unsafe request without authentication came from a foreign origin."
       headers:
         Cache-Control: {$ref: "#/components/headers/NoStore"}
         X-Request-ID: {$ref: "#/components/headers/XRequestId"}

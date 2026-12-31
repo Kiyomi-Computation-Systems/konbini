@@ -7,6 +7,8 @@
    (configuration :initarg :configuration :reader %configuration)
    (clock :initarg :clock :reader %clock)
    (random-octets :initarg :random-octets :reader %random-octets)
+   (wall-clock :initarg :wall-clock :reader %wall-clock)
+   (log-event :initarg :log-event :reader %log-event)
    (pool :initform nil :reader koseki-pool :writer %set-pool!)
    (probe :initform nil :reader %probe :writer %set-probe!)
    (password-hasher :initform nil :reader koseki-password-hasher)
@@ -14,7 +16,7 @@
    (blocklist :initform nil :reader koseki-blocklist)
    (attempt-budget :initform nil :reader koseki-attempt-budget)
    (verifier-keys :initform nil :reader koseki-verifier-keys))
-  (:documentation "The accounts service. Everything below the random source is set while it is
+  (:documentation "The accounts service. Everything below the log is set while it is
 started and NIL otherwise. CONFIGURATION is its slice, whose secrets are handles."))
 
 (defmethod describe-object ((service koseki) stream)
@@ -33,19 +35,50 @@ application declares, and those of KOSEKI-DECLARATIONS that are not optional."
           (mapcar #'declaration-key
                   (remove :optional (koseki-declarations name) :key #'declaration-default-kind))))
 
-(defun make-koseki-service (&key name configuration clock random-octets &allow-other-keys)
+(defun make-koseki-service (&key name configuration clock random-octets wall-clock log-event
+                            &allow-other-keys)
   "The service named NAME from CONFIGURATION, the slice of its keys as the application makes
 it: a list of (KEY . VALUE) pairs. CLOCK is the monotonic clock, a function that returns
-milliseconds, and RANDOM-OCTETS the random source, a function of a count. It has no side effect:
+milliseconds, RANDOM-OCTETS the random source, a function of a count, WALL-CLOCK a function that
+returns Unix milliseconds, and LOG-EVENT a function of one event of konbini.lib.logging. It has no side effect:
 no file, connection or thread, no foreign library and no secret revealed."
   (%require-unprinted name 'string)
   (%require-unprinted configuration 'list)
   (%require-unprinted clock 'function)
   (%require-unprinted random-octets 'function)
+  (%require-unprinted wall-clock 'function)
+  (%require-unprinted log-event 'function)
   (dolist (key (%needed-keys name))
     (%slice-value configuration key))
   (make-instance 'koseki :name name :configuration (copy-alist configuration)
-                         :clock clock :random-octets random-octets))
+                         :clock clock :random-octets random-octets
+                         :wall-clock wall-clock :log-event log-event))
+
+(defun service-now (service)
+  "The time of SERVICE's wall clock in Unix milliseconds: what a row and a session's lifetime are
+reckoned in."
+  (%require-unprinted service 'koseki)
+  (funcall (%wall-clock service)))
+
+(defun service-identifier (service now)
+  "A new UUIDv7 of SERVICE for the time NOW, one value of SERVICE-NOW."
+  (%require-unprinted service 'koseki)
+  (%require-unprinted now '(integer 0))
+  (make-uuidv7 now (funcall (%random-octets service) +uuidv7-random-octet-count+)))
+
+(defun log-service-event! (service level code &rest names-and-values)
+  "Write the event CODE of LEVEL to SERVICE's log, with NAMES-AND-VALUES its fields. Never give it
+a login name, a password or a credential. No value."
+  (%require-unprinted service 'koseki)
+  (funcall (%log-event service)
+           (make-event (service-now service) level code (alexandria:plist-alist names-and-values)))
+  (values))
+
+(defun session-lifetimes (service)
+  "Two values, the absolute and the idle lifetime of a session of SERVICE in milliseconds."
+  (%require-unprinted service 'koseki)
+  (values (* 1000 (%setting service "session.absolute-ttl-seconds"))
+          (* 1000 (%setting service "session.idle-ttl-seconds"))))
 
 (defmethod preflight-service! ((service koseki) context)
   "Require verifier keys that go together (KEY-04), then a database at the current migration
@@ -98,9 +131,17 @@ closes libargon2: another service of the process may be inside it."
            :window-ms (* 1000 (%setting service "auth.window-seconds"))
            :max-entries (%setting service "auth.max-tracked-keys"))))
 
+(defun %warn-without-administrator! (service)
+  "One event, \"no_active_admin\" at :WARN with no field, when SERVICE's database holds accounts and
+none is an administrator who can sign in (ADR 0014, \"First administrator\"). The start goes on:
+create-admin is what mends it."
+  (when (eq :no-active-admin (with-pooled-connection (connection (koseki-pool service))
+                               (active-administrator-check connection)))
+    (log-service-event! service :warn "no_active_admin")))
+
 (defmethod start-service! ((service koseki) context ledger)
-  "Make what signs in and what checks a credential, then open the request pool, then the
-readiness probe. The context is checked before each step."
+  "Make what signs in and what checks a credential, then open the request pool and warn when no
+administrator can sign in, then open the readiness probe. The context is checked before each step."
   (%start-hashing! service context ledger)
   (check-operation! context)
   (let ((pool (make-pool! (%setting service "database.path")
@@ -111,6 +152,8 @@ readiness probe. The context is checked before each step."
                     (lambda ()
                       (%set-pool! nil service)
                       (close-pool! pool))))
+  (check-operation! context)
+  (%warn-without-administrator! service)
   (check-operation! context)
   (let ((probe (open-readiness-probe! (%setting service "database.path"))))
     (%set-probe! probe service)

@@ -125,8 +125,12 @@ writes no participant data. It still takes the lock on Koseki's database
 The binary has an operator command:
 
 #+begin_example
-konbini create-admin --login-name NAME --password-ref REFERENCE
+konbini create-admin --login-name NAME --password-ref REFERENCE [--display-name TEXT]
 #+end_example
+
+Added on 2026-12-31 (the owner's decision, MD-LIF-124): =--display-name= is
+optional. A refused password is reported by the rule that refused it: too
+short, too long, or on the blocklist.
 
 =REFERENCE= is an ADR 0009 secret reference (=file:/absolute/path= or
 =env:NAME=). The command never accepts a literal password argument, never
@@ -440,7 +444,7 @@ admission and reserves nothing.
 | Unknown login name, credentialless account, or account not active, at sign-in | kept, under the normalized name that was sent | kept |
 | Refused by either budget (=429=) | nothing was reserved | nothing was reserved |
 | No hash slot within =koseki.auth.hash-wait-ms= (=503=) | refunded | refunded |
-| Storage failure (=503=) after a verification that matched | refunded | refunded |
+| Storage failure after a verification that matched: =503= when the database is busy or the pool is exhausted, =500= for any other database error (worded so on 2026-12-31, MD-LIF-124, as the application answers) | refunded | refunded |
 | The client disconnects | no effect: the attempt runs on and is settled by its own outcome | the same |
 | Password change or own deletion succeeds | refunded; kept failures stay | refunded |
 | Any PWD-05 guard at =PUT /me/password= or =POST /me/deletion=: a wrong current password, or an authorizing session or account that is no longer active | kept, under the subject's login name | kept |
@@ -574,6 +578,13 @@ permissions.
 Added on 2026-12-30 (the owner's decision, MD-LIF-118): every account has
 a display name; it is never =null= and cannot be cleared. =create-admin=
 writes the login name as the display name unless one is given.
+
+Added on 2026-12-31 (the owner's decisions, MD-LIF-124): a login name holds
+no white space, no control character and no invisible format character. A
+display name is 1 to 64 code points after NFC, holds no control character,
+is not white space alone, and is stored normalized. A name taken from the
+login name is the normalized login name. A login name that these rules
+refuse, sent to sign-in, is a malformed request (=400=) and reserves nothing.
 
 The CSRF token is derived from the session value, so Koseki can return it again
 at =GET /sessions/current= without storing anything recoverable.

@@ -32,7 +32,9 @@ point of the type; give it to one thread at a time, or read CALLS after the thre
                                  (base64-text (subseq (sha-256 (concatenate 'octets salt
                                                                             password-octets))
                                                       0 tag-octets))))))
-           (setf (gethash phc (fake-argon2-hashes fake)) (coerce password-octets 'octets))
+           (setf (gethash phc (fake-argon2-hashes fake)) 
+                 ;; a copy: those of a PASSWORD are zeros once it is wiped
+                 (copy-seq (coerce password-octets 'octets)))
            (values 0 phc))))
    :verify-function
    (lambda (phc password-octets)

@@ -7,7 +7,8 @@
 (defstruct (invariant (:constructor make-invariant
                           (name query &optional (severity :violation) judge))
                       (:copier nil))
-  "One check. QUERY is one SELECT whose first column is the subject or NULL. Without JUDGE it
+  "One check. QUERY is one SELECT whose first column, SUBJECT, is the subject, or the identifier
+of an audit event, or NULL. Without JUDGE it
 has a row for each violation. With JUDGE, a function of a row, it is ordered by subject and
 the violations are the rows of which JUDGE is true. SEVERITY is :VIOLATION or :WARNING."
   (name "" :read-only t :type string)
@@ -21,6 +22,11 @@ takes a string only."
   (destructuring-bind (subject phc) row
     (declare (ignore subject))
     (not (and (stringp phc) (member (phc-standing phc) '(:current :obsolete))))))
+
+(defun event-with-content? (row)
+  "True for a row (NULL . IDENTIFIERS) of an audit event when one of the IDENTIFIERS that is there
+is no UUIDv7: a login name, a label or a secret may stand in its place."
+  (notevery #'uuidv7? (remove nil (rest row))))
 
 (defparameter *koseki-invariants*
   (list
@@ -61,6 +67,54 @@ takes a string only."
    (make-invariant "password-phc-acceptable"
                    "SELECT subject, phc FROM password_credentials ORDER BY subject"
                    :violation #'unacceptable-password-row?)
+   ;; "Machine overview": a session's identity is a UUID of its own; invariant 4, "never reused"
+   (make-invariant "session-has-id" "SELECT subject FROM sessions WHERE id IS NULL")
+   (make-invariant "one-session-per-id"
+                   "SELECT subject FROM sessions WHERE id IN (SELECT id FROM sessions GROUP BY id HAVING count(*) > 1)")
+   ;; SES-09: finalization removes "every session row of the subject, in any state"
+   (make-invariant "session-has-account"
+                   "SELECT subject FROM sessions AS held WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject)")
+   ;; the plan: "no disabled, deletion-pending, or deleted account has an active session";
+   ;; invariant 2, and SES-05 in KAC-05. A session without an account is the check above
+   (make-invariant "active-session-has-active-account"
+                   "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject) AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject AND accounts.state = 'active')")
+   ;; the password machine's matrix, state absent: "only a sign-in issues a session, and a
+   ;; sign-in needs a password", which only finalization removes (PWD-06)
+   (make-invariant "session-account-has-password"
+                   "SELECT subject FROM sessions AS held WHERE EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject) AND NOT EXISTS (SELECT 1 FROM password_credentials WHERE password_credentials.subject = held.subject)")
+   ;; SES-01: "with current key generation, verifier"; the verifier is one HMAC-SHA-256
+   (make-invariant "session-verifier-is-32-octets"
+                   "SELECT subject FROM sessions WHERE typeof(verifier) <> 'blob' OR length(verifier) <> 32")
+   ;; the plan: "every verifier row names a key generation"
+   (make-invariant "session-names-its-key-generation"
+                   "SELECT subject FROM sessions WHERE typeof(generation) <> 'text' OR generation = ''")
+   ;; "A session row stores its issue time and its last-used time"; SES-10: "revocation time". No
+   ;; order between them is checked: a clock set back may break it
+   (make-invariant "session-times-are-times"
+                   "SELECT subject FROM sessions WHERE typeof(issued_at_ms) <> 'integer' OR typeof(last_used_at_ms) <> 'integer' OR typeof(revoked_at_ms) NOT IN ('integer', 'null')")
+   ;; "Machine overview": an event's identity is a UUID of its own. These checks name the event,
+   ;; whose subject may be absent
+   (make-invariant "event-has-id" "SELECT NULL AS subject FROM audit_events WHERE id IS NULL")
+   (make-invariant "one-event-per-id"
+                   "SELECT id AS subject FROM audit_events WHERE id IN (SELECT id FROM audit_events GROUP BY id HAVING count(*) > 1)")
+   ;; AUD-01: "an opaque subject or resource ID, stable kind, safe outcome, request ID, and
+   ;; timestamp". No account need exist: an event outlives the one it is about. A change of a
+   ;; verifier key is about nobody, and is the only kind that may be (the owner, 2026-12-31)
+   (make-invariant "event-is-about-something"
+                   "SELECT id AS subject FROM audit_events AS event WHERE event.subject IS NULL AND event.resource IS NULL AND kind IS NOT 'verifier_key_changed'")
+   ;; the words the owner decided on 2026-12-31, written out, so that a kind whose stored text is
+   ;; changed is found. A package that adds another word adds it here
+   (make-invariant "event-kind-known"
+                   "SELECT id AS subject FROM audit_events WHERE kind IS NULL OR kind NOT IN ('account_provisioned', 'session_issued', 'password_rehashed', 'session_rotated', 'session_revoked', 'password_changed', 'account_changed', 'account_disabled', 'account_enabled', 'setup_token_issued', 'api_token_issued', 'api_token_rotated', 'api_token_revoked', 'verifier_key_changed', 'deletion_requested', 'deletion_readmitted', 'deletion_resumed', 'deletion_finalized', 'tombstone_recorded')")
+   (make-invariant "event-outcome-known"
+                   "SELECT id AS subject FROM audit_events WHERE outcome IS NOT 'succeeded'")
+   (make-invariant "event-has-time"
+                   "SELECT id AS subject FROM audit_events WHERE typeof(occurred_at_ms) <> 'integer'")
+   ;; AUD-01: "an event never holds a login name". It names no event: the identifier may be what
+   ;; holds one
+   (make-invariant "event-identifiers-opaque"
+                   "SELECT NULL AS subject, id, event.subject, resource, actor, request_id FROM audit_events AS event ORDER BY occurred_at_ms"
+                   :violation #'event-with-content?)
    ;; a condition the plan reports and does not fail: accounts, and no active administrator
    ;; with a password. "At least one account" will count the tombstones too (WP36)
    (make-invariant "no-active-admin"
@@ -107,8 +161,8 @@ one, in order."
 (defun check-koseki-tables (connection)
   "Signal KOSEKI-TABLES-MISSING unless the tables that the checks read are there."
   (let* ((present (mapcar #'first (query-rows connection "SELECT name FROM sqlite_schema WHERE type = 'table'")))
-         (missing (set-difference '("account_permissions" "accounts" "idempotency_records"
-                                    "password_credentials")
+         (missing (set-difference '("account_permissions" "accounts" "audit_events"
+                                    "idempotency_records" "password_credentials" "sessions")
                                   present :test #'string=)))
     (when missing
       (error 'koseki-tables-missing :tables (sort (copy-list missing) #'string<)))))

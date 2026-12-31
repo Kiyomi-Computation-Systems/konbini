@@ -15,9 +15,8 @@
 as the row asks for, with interrupts off.")
 
 (defun %accepted-obsolete-profile? (memory time parallelism salt-octets tag-octets)
-  "True when a profile that is not the current one is accepted all the same (the plan's
-question 5.6, option A): it costs no more, and libargon2 reads it. Another answer changes
-this function alone."
+  "True when a profile that is not the current one is accepted all the same: it costs
+no more, and libargon2 reads it (the owner, 2026-12-31). This function alone says so."
   (and (<= 1 parallelism +argon2-parallelism+)
        (<= (* 8 parallelism) memory +argon2-memory-kib+)
        (<= 1 time +argon2-time-cost+)

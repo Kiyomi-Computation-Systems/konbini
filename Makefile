@@ -73,6 +73,7 @@ export SYSTEM NAME PROFILE REVISION
 # source that is not named here fails the compilation of the file that asks
 # for it.
 OPENAPI_SOURCES := apps/konbini/openapi/base.yaml \
+                   services/koseki/openapi.yaml \
                    apps/konbini/tests/fixtures/spine-store/openapi.yaml \
                    apps/konbini/tests/fixtures/spine-echo/openapi.yaml \
                    apps/konbini/tests/fixtures/fake-koseki/openapi.yaml \

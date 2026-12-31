@@ -1,10 +1,9 @@
 (in-package #:konbini.service.koseki)
 
 ;;;; The configuration keys Koseki owns beside its database keys (ADR 0009, ADR 0014, ADR 0004).
-;;;; Pure: declarations, two rules, and the verifier keys of a slice. The names of the six keys
-;;;; that carry generations are a WORKING ASSUMPTION: ADR 0004 names the two current references, and
-;;;; decision 8 the other six keys without a spelling. So is that a current label is required, which
-;;;; %GENERATION-DECLARATIONS alone says.
+;;;; Pure: declarations, two rules, and the verifier keys of a slice. ADR 0004 names the two current
+;;;; references. The owner decided the names of the other six keys that carry generations, and that a
+;;;; current label is required, on 2026-12-31; %GENERATION-DECLARATIONS alone says both.
 
 (defun %slice-value (slice key)
   "The value of KEY in SLICE, a list of (KEY . VALUE) pairs, which must hold it. The error
@@ -33,7 +32,7 @@ the secret itself."
   (flet ((key (end &rest options)
            (apply #'%declare name (concatenate 'string purpose "-verifier-" end) options)))
     (list (key "key-ref" :secret-reference :secret-validator #'secret-key-text?)
-          ;; required: the owner's question 5.5. The other answer adds :DEFAULT "1" to this line
+          ;; required, with no default (the owner, 2026-12-31)
           (key "key-label" :string :validator #'%label?)
           (key "previous-key-ref" :secret-reference :secret-validator #'secret-key-text?
                                                     :optional? t)

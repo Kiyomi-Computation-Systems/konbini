@@ -10,8 +10,7 @@
       (false (csrf-token-matches? (session 2) token))
       (false (csrf-token-matches? (session 1) nil)))))
 
-;;; Owner question 5.3, the recommended option A: the literal token. Another answer changes
-;;; CSRF-TOKEN and this group.
+;;; The derivation the owner decided on 2026-12-31, as a literal token.
 
 (define-test the-csrf-token-is-the-pinned-one
   (is string= "eCT3E2KbNPH_2olpWl8uMMcXnYKwxHKEPI7fweba3bE"

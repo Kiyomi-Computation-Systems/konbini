@@ -17,7 +17,7 @@ mappings of ADR 0003 and the three codes decision 11 adds."
      ("insecure_transport" 403 "Insecure transport"
       "The request must use an encrypted connection.")
      ("unauthorized" 401 "Unauthorized" "Authentication is missing or not valid.")
-     ("forbidden" 403 "Forbidden" "The authenticated subject lacks permission.")
+     ("forbidden" 403 "Forbidden" "The request is not permitted.")
      ("not_found" 404 "Not found" "The route or resource does not exist.")
      ("method_not_allowed" 405 "Method not allowed" "The path does not support the method.")
      ("not_acceptable" 406 "Not acceptable" "No supported representation is acceptable.")

@@ -2,8 +2,8 @@
 
 ;;;; The three bearer credentials and their text (ADR 0004; ADR 0014, "Password setup tokens").
 ;;;; Pure. The wire form stands in this file alone, in CREDENTIAL-TEXT and PARSE-CREDENTIAL. It
-;;;; outlives a release: see decision 19 of the Phase 3 plan. The form below is a WORKING
-;;;; ASSUMPTION until the owner decides.
+;;;; outlives a release: see decision 19 of the Phase 3 plan. The owner decided the form below on
+;;;; 2026-12-31.
 ;;;;
 ;;;;   konbini_session_0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c05_<43 characters>   a session's cookie
 ;;;;   konbini_api_...                                                       an API token

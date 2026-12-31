@@ -107,7 +107,8 @@ In order:
     head of the declared length, Content-Type, Accept, If-Match and
     Idempotency-Key, each with its lines joined by a comma, the limit
     application.request.max-body-bytes and READ-CHUNK. The application's
-    stages are transport (%TRANSPORT-STAGE, ADR 0014), authentication
+    stages are transport (%TRANSPORT-STAGE, ADR 0014, and for an unsafe operation that
+    declares authentication :NONE the Origin), authentication
     (%AUTHENTICATION-STAGE: the authenticator, a service's when the profile has
     one, then the Origin of an unsafe request of a session, then the operation's
     principal and policy; an operation that declares authentication
@@ -472,10 +473,43 @@ any case, with white space around it. The one coding the application reads."
     (or (null value)
         (string-equal "chunked" (string-trim '(#\Space #\Tab) value)))))
 
-(defun %transport-stage (application request)
+(defun %public-origin (application)
+  "The one origin that a browser's unsafe request may name (ADR 0014)."
+  (konbini.lib.config:config-value (application-runtime-configuration application)
+                                   "application.public-origin"))
+
+(defun %report-origin! (application request owner fault)
+  "Report the event \"origin_refused\" for REQUEST, to an operation of the service OWNER, with
+FAULT, why: never the header's value."
+  (%emit! application :warn "origin_refused" "service" owner
+          "request_id" (getf request :request-id) "reason" fault))
+
+(defun %anonymous-origin-fault! (application request owner route)
+  "ANONYMOUS-ORIGIN-FAULT of REQUEST, reported, when ROUTE, an operation of the service OWNER,
+declares no authentication; else NIL, since %AUTHENTICATION-STAGE looks at the Origin then."
+  (when (eq :none (operation-authentication (route-operation route)))
+    (let ((fault (anonymous-origin-fault (getf request :method)
+                                         (header-value (getf request :headers) "origin")
+                                         (%public-origin application))))
+      (when fault
+        (%report-origin! application request owner fault))
+      fault)))
+
+(defun %transport-stage (application request owner route)
   "The transport stage (ADR 0014) for REQUEST, the request value with every
-header (see %MAKE-REQUEST): the refusal
-of TRANSPORT-DECISION, or a pass whose value is the client address it found, a
+header (see %MAKE-REQUEST), at ROUTE, an operation of the service OWNER, or NIL when no
+operation was found. In this order:
+
+1. the refusal of TRANSPORT-DECISION: \"malformed_request\" or \"insecure_transport\";
+2. for an operation that declares no authentication, the Origin of an unsafe request
+   (%ANONYMOUS-ORIGIN-FAULT!; Phase 3 plan, decision 23): \"forbidden\".
+
+It is the only application's stage that such an operation reaches once it is admitted. So this
+403 comes before the framing (413, 415, 406), the body (400, 422) and the budget (429): a refused
+request has had none of its body read and counts as no attempt. The Origin of a session comes
+after the framing and the credential (413, 415, 406, 401, then 403).
+
+A pass has as its value the client address it found, a
 string in canonical form, or NIL when there is none. The request stages hand
 that value to %AUTHENTICATION-STAGE and to an operation's budget admission. The
 scheme is not kept: no later stage of
@@ -489,7 +523,9 @@ today reads it."
                             (header-value headers "x-forwarded-proto")
                             (getf request :path))
       (ecase decision
-        (:pass (values :pass answer))
+        (:pass (if (and route (%anonymous-origin-fault! application request owner route))
+                   (values :refuse (make-refusal "forbidden"))
+                   (values :pass answer)))
         (:refuse (values :refuse (make-refusal answer)))))))
 
 (defun %service-running? (application name)
@@ -577,12 +613,9 @@ for it has refused the start already (%CHECK-PRIVATE-VALUE)."
         (let ((fault (origin-fault (getf request :method)
                                    (context-principal-kind value)
                                    (header-value (getf request :headers) "origin")
-                                   (konbini.lib.config:config-value
-                                    (application-runtime-configuration application)
-                                    "application.public-origin"))))
+                                   (%public-origin application))))
           (when fault
-            (%emit! application :warn "origin_refused" "service" owner
-                    "request_id" (getf request :request-id) "reason" fault))
+            (%report-origin! application request owner fault))
           (if (or fault (not (operation-allows? (route-operation route) value)))
               (values :refuse (make-refusal "forbidden"))
               (values :pass value
@@ -600,10 +633,10 @@ seconds left of the subject's window."
         (values :refuse (make-refusal "rate_limited" :retry-after retry-after))
         (values :pass nil))))
 
-(defun %request-application-stages (application request admitted? &optional owner)
+(defun %request-application-stages (application request admitted? &optional owner route)
   "The application's four stage functions for REQUEST, as closures (ADR 0018):
-REQUEST being the request value with every header (see %MAKE-REQUEST) and OWNER
-the name of the service whose operation it asks for, or NIL:
+REQUEST being the request value with every header (see %MAKE-REQUEST), ROUTE that of the
+operation it asks for and OWNER the name of the service whose it is, or both NIL:
 admission passes when ADMITTED? and else refuses \"service_unavailable\" with
 Retry-After 1, transport is %TRANSPORT-STAGE, authentication is
 %AUTHENTICATION-STAGE, and the rate limit is %RATE-LIMIT-STAGE. The
@@ -613,7 +646,7 @@ closures hold APPLICATION and REQUEST."
             (if admitted?
                 (values :pass nil)
                 (values :refuse (make-refusal "service_unavailable" :retry-after 1))))
-   :transport (lambda () (%transport-stage application request))
+   :transport (lambda () (%transport-stage application request owner route))
    :authenticate (lambda (route head client-address)
                    (%authentication-stage application request owner route head
                                           client-address))
@@ -634,7 +667,7 @@ service that owns it, or NIL. Handles ERROR and nothing else."
           (multiple-value-bind (outcome value)
               (handler-case
                   (run-request-stages (%request-application-stages application whole-request t
-                                                                   (cdr entry))
+                                                                   (cdr entry) route)
                                       (%request-head arrived length)
                                       answer
                                       :route route

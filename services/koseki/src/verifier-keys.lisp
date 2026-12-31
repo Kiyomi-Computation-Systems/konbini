@@ -3,7 +3,7 @@
 ;;;; The verifier keys and the verifier of a credential, the only form of it that is stored (ADR
 ;;;; 0004; ADR 0012, "Verifier-key generations"; ADR 0015 on HMAC). Pure. What goes into the HMAC
 ;;;; stands in one function, %VERIFIER-OCTETS: stored verifiers outlive a
-;;;; release, so it cannot change later. WORKING ASSUMPTION until the owner decides:
+;;;; release, so it cannot change later. Decided by the owner on 2026-12-31:
 ;;;;
 ;;;;   HMAC-SHA-256(key, field(label) field(id) field(secret))
 ;;;;
@@ -105,7 +105,7 @@ WP31 counts the artifacts that name any other."
   (mapcar #'verifier-key-%label (%accepted-keys keys kind)))
 
 (defun %verifier-octets (key credential)
-  "The stored form of CREDENTIAL under KEY: owner question 5.2, the whole of it. The HMAC object
+  "The stored form of CREDENTIAL under KEY, the whole of it. The HMAC object
 is made and dropped here."
   (let ((mac (ironclad:make-mac :hmac (verifier-key-%octets key) :sha256))
         (label (ecase (credential-kind credential)

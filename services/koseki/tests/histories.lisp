@@ -1,7 +1,7 @@
 (in-package #:konbini.service.koseki.tests)
 
 ;;;; Generated histories of the reference model, their replay against a system under test, and
-;;;; the model's accounts as rows. A history is a list of commands with every input written in,
+;;;; the model's state as rows. A history is a list of commands with every input written in,
 ;;;; so the printed list is its trace (the verification plan, "Reproducible traces"): read it
 ;;;; back and give it to REPLAY-HISTORY!. CHECK-PROPERTY prints the seed and shrinks it.
 
@@ -32,11 +32,53 @@
   "ADR 0004's vocabulary has one permission so far."
   (draw-choice source '(() ("admin"))))
 
-(defun history-phc (number)
-  "A well-formed hash of the current profile that is no password's, another for each NUMBER
-under 1000."
-  (format nil "$argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$~3,'0D~A" number
+(defun history-phc (number &key obsolete?)
+  "A well-formed hash of the current profile, or of an accepted OBSOLETE? one, that is no
+password's, another for each NUMBER under 1000."
+  (format nil "$argon2id$v=19$~A$MDEyMzQ1Njc4OWFiY2RlZg$~3,'0D~A"
+          (if obsolete? "m=65536,t=2,p=1" "m=65536,t=3,p=4") number
           (make-string 40 :initial-element #\A)))
+
+(defparameter *history-lifetimes* #((2592000000 604800000) (3600000 3600000))
+  "The absolute and the idle lifetime of a running process, in milliseconds: the defaults, and
+two that are equal, so that the absolute one ends first for a session in use.")
+
+(defun history-sessions (state)
+  "The sessions of STATE as PROJECTION shows them."
+  (getf (projection state) :sessions))
+
+(defun session-boundaries (session)
+  "The times at which what becomes of SESSION changes, and the last moment before each."
+  (let ((issued-at (getf session :issued-at))
+        (last-used-at (getf session :last-used-at)))
+    (list* (+ last-used-at 60000) (+ last-used-at 60001)
+           (alexandria:mappend (lambda (lifetimes)
+                                 (destructuring-bind (absolute-ms idle-ms) lifetimes
+                                   (list (+ issued-at absolute-ms -1) (+ issued-at absolute-ms)
+                                         (+ last-used-at idle-ms -1) (+ last-used-at idle-ms))))
+                               (coerce *history-lifetimes* 'list)))))
+
+(defun draw-session (state source)
+  "The identifier of a session of STATE: mostly of one at a boundary now, else of one that is
+active, else of any; now and then, or when there is none, an unknown one."
+  (let* ((sessions (history-sessions state))
+         (active (remove-if (lambda (session) (getf session :revoked-at)) sessions))
+         (at-boundary (remove-if-not (lambda (session)
+                                       (member (state-now state) (session-boundaries session)))
+                                     active)))
+    (flet ((one-of (sessions) (getf (draw-choice source sessions) :id)))
+      (cond ((or (null sessions) (zerop (draw-below source 12))) (funcall (gen-uuid) source))
+            ((and at-boundary (plusp (draw-below source 6))) (one-of at-boundary))
+            ((and active (plusp (draw-below source 4))) (one-of active))
+            (t (one-of sessions))))))
+
+(defun draw-login-name (state source)
+  "Mostly the login name of an account of STATE that has a password, else one that may be
+nobody's."
+  (let ((accounts (remove nil (state-accounts state) :key #'account-password)))
+    (if (or (null accounts) (zerop (draw-below source 4)))
+        (draw-choice source *history-login-names*)
+        (account-login-name (draw-choice source accounts)))))
 
 (defgeneric draw-command (name state source)
   (:documentation "The arguments of a command NAME that is worth trying in STATE, legal or
@@ -45,13 +87,16 @@ not, drawn from SOURCE. A package that adds a command to the model adds a method
 (defmethod draw-command ((name (eql :create-admin)) state source)
   (list :subject (funcall (gen-uuid) source)
         :login-name (draw-choice source *history-login-names*)
-        :phc (history-phc (draw-below source 100))))
+        :phc (history-phc (draw-below source 100) :obsolete? (zerop (draw-below source 3)))))
 
 (defmethod draw-command ((name (eql :provision-subject)) state source)
   (list :subject (funcall (gen-uuid) source)
         :login-name (draw-choice source *history-login-names*)
         :display-name (draw-choice source #("One" "Two"))
-        :permissions (draw-permissions source)))
+        :permissions (draw-permissions source)
+        :actor (when (state-accounts state)
+                 (account-subject (draw-choice source (state-accounts state))))
+        :request (funcall (gen-uuid) source)))
 
 (defmethod draw-command ((name (eql :read-subject)) state source)
   (list :subject (draw-subject state source)))
@@ -73,12 +118,39 @@ not, drawn from SOURCE. A package that adds a command to the model adds a method
   (draw-target state source))
 
 (defmethod draw-command ((name (eql :advance-clock)) state source)
-  (list :by-ms (draw-choice source #(1 1000 86400000))))
+  "Mostly to a boundary of an active session that is still to come, and of those often to one
+of the first, since a later one passes over the rest."
+  (let* ((active (remove-if (lambda (session) (getf session :revoked-at))
+                            (history-sessions state)))
+         (ahead (sort (remove (state-now state) (alexandria:mappend #'session-boundaries active)
+                              :test #'>=)
+                      #'<)))
+    (list :by-ms (if (or (null ahead) (zerop (draw-below source 4)))
+                     (draw-choice source #(1 1000 86400000 -1000))
+                     (- (if (zerop (draw-below source 2))
+                            (draw-choice source ahead)
+                            (nth (draw-below source (min 6 (length ahead))) ahead))
+                        (state-now state))))))
+
+(defmethod draw-command ((name (eql :sign-in)) state source)
+  (list :login-name (draw-login-name state source)
+        :password (draw-weighted source '((6 . :right) (1 . :wrong) (1 . :right-and-blocked)))
+        :session (funcall (gen-uuid) source)
+        :new-phc (history-phc (draw-below source 100))
+        :request (funcall (gen-uuid) source)))
+
+(defmethod draw-command ((name (eql :authenticate)) state source)
+  (let ((lifetimes (draw-choice source *history-lifetimes*)))
+    (list :session (draw-session state source)
+          :evidence (draw-weighted source '((8 . :right) (1 . :wrong-secret)
+                                            (1 . :unaccepted-key)))
+          :csrf-passes? (plusp (draw-below source 6))
+          :absolute-ms (first lifetimes) :idle-ms (second lifetimes))))
 
 (defun gen-history (names max-length)
   "A generator of histories of 1 to MAX-LENGTH commands, each named by one of NAMES, a list of
-the commands that the system under test has. Each command is drawn from the state that the
-model has reached."
+the commands that the system under test has; one that is there twice is drawn twice as often.
+Each command is drawn from the state that the model has reached."
   (let ((names (coerce names 'simple-vector)))
     (lambda (source)
       (nlet next ((remaining (1+ (draw-below source max-length)))
@@ -105,26 +177,50 @@ model has reached."
                      (history-mismatch-expected condition)
                      (history-mismatch-actual condition))))
   (:documentation "The first step, counted from 1, at which the model and the system under
-test differ, in the outcome or, where that agrees, in the accounts."))
+test differ, in the outcome or, where that agrees, in the projection."))
 
 (defun replay-history! (history apply! observe)
   "Run HISTORY in the model and in a system under test that starts empty at
 +HISTORY-START-MS+, and signal HISTORY-MISMATCH at the first difference. APPLY! is a function
 of a command that carries it out through the production port and returns its outcome in the
-model's word. OBSERVE is a function of no arguments that returns the accounts as PROJECTION
-does. The whole projection is compared after every command, a refused one too, so a write that
-no effect names is found. Returns the number of steps.
+model's word. OBSERVE is a function of no arguments that returns the whole state as PROJECTION
+does. The two are compared after every command, a refused one too, so a write that no effect
+names is found, an event as well. Returns the number of steps.
 
-What the driver of a real service must do in the two functions (WP22):
-- map subjects. A command names subjects that the generator made up, and production makes its
-  own: APPLY! keeps the pairs, gives production's subject for the model's, and OBSERVE maps back;
-- sort again. PROJECTION is in the order of the model's subjects, not of production's;
-- map the password. :PHC is an input of the model and an output of production: APPLY! enrolls a
-  password of the test's own, and OBSERVE answers the command's :PHC for the string it finds;
-- put no real password and no canary in a command. The report of a mismatch, the shrunk input
+What the driver of a real service must do in the two functions:
+- name in GEN-HISTORY only the commands that production has;
+- have the clock of the model: +HISTORY-START-MS+ at first, then moved by :ADVANCE-CLOCK alone,
+  also backwards;
+- map identifiers. A command names accounts and sessions that the generator made up, :SUBJECT,
+  :ACTOR and :SESSION, and production makes its own: APPLY! keeps the pairs, gives production's
+  for the model's, and OBSERVE and the outcome of :AUTHENTICATE map back, in the subject, resource
+  and actor of an event too. An identifier with no pair, of an account or a session that never
+  was, is given as it is. :REQUEST is passed as it is and is not mapped;
+- sort again. :ACCOUNTS and :SESSIONS are in the order of the model's identifiers, not of
+  production's. :EVENTS are in the order appended, which is that of the rowid and not of the time;
+- map the password. :PHC and :NEW-PHC are inputs of the model and outputs of production: APPLY!
+  enrolls a password of the test's own for each account, and OBSERVE answers the command's text
+  for the string it finds. After a :SIGN-IN, a stored string that has no pair yet is paired with
+  that command's :NEW-PHC;
+- make the obsolete hash. When the :PHC of a :CREATE-ADMIN is of an obsolete profile, APPLY!
+  replaces the string that production stored by a hash of the same password under that profile, by
+  the test's own SQL: no production write makes one;
+- present the :PASSWORD of a :SIGN-IN: for :RIGHT the account's own, for :WRONG another, for
+  :RIGHT-AND-BLOCKED the account's own in a service on the same database whose blocklist has it.
+  For a login name without an account or a password any will do;
+- keep the credential of each session and present it for :AUTHENTICATE: for :WRONG-SECRET one with
+  the same identifier and another secret, for :UNACCEPTED-KEY the right one with verifier keys that
+  lack its generation. A session that never was has a well-formed credential. The generation of the
+  current key is \"s2\";
+- give the lifetimes and :CSRF-PASSES? of :AUTHENTICATE to AUTHENTICATE-SESSION! as they are;
+- answer (:AUTHENTICATED :SUBJECT S :PERMISSIONS P), with P sorted texts in lower case, or
+  :AUTHENTICATION-FAILED or :FORBIDDEN; and for :SIGN-IN :SIGNED-IN or :AUTHENTICATION-FAILED;
+- keep the budget out of it: the model never refuses for it, so each sign-in comes from a client
+  address of its own, or the limits are out of reach, those of the login name's entry too;
+- put no real password, secret or canary in a command. The report of a mismatch, the shrunk input
   and the trace print commands as they are;
 - judge the effects itself, where they matter. The model's effects are not compared here: they
-  say which writes were due, and only the resulting accounts are looked at."
+  say which writes were due, and only the resulting state is looked at."
   (nlet next ((rest history) (step 1) (state (initial-state +history-start-ms+)))
     (if (endp rest)
         (1- step)
@@ -157,6 +253,33 @@ What the driver of a real service must do in the two functions (WP22):
                   "INSERT INTO password_credentials (subject, phc, version) VALUES (?, ?, ?)"
                   subject (first (account-password account)) (second (account-password account)))))))
 
+(defun store-sessions! (connection state)
+  "Write the sessions of STATE as rows. The model has no verifier, so each is of zeros. No value."
+  (dolist (session (history-sessions state) (values))
+    (destructuring-bind (&key id subject generation issued-at last-used-at revoked-at) session
+      (execute! connection
+                "INSERT INTO sessions (id, subject, verifier, generation, issued_at_ms, last_used_at_ms, revoked_at_ms) VALUES (?, ?, zeroblob(32), ?, ?, ?, ?)"
+                id subject generation issued-at last-used-at revoked-at))))
+
+(defun store-events! (connection state)
+  "Write the audit events of STATE as rows. The model gives an event no identifier, so each has
+the number of its place. No value."
+  (let ((number 0))
+    (dolist (event (getf (projection state) :events) (values))
+      (destructuring-bind (&key kind outcome subject resource actor request at) event
+        (execute! connection
+                  "INSERT INTO audit_events (id, kind, outcome, subject, resource, actor, request_id, occurred_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                  (format nil "0199d0c5-7a10-7c3e-9f10-~12,'0D" (incf number))
+                  (cdr (assoc kind +audit-event-kinds+))
+                  (ecase outcome (:succeeded "succeeded"))
+                  subject resource actor request at)))))
+
+(defun store-state! (connection state)
+  "Write STATE as rows, by the test's own SQL. No value."
+  (store-accounts! connection state)
+  (store-sessions! connection state)
+  (store-events! connection state))
+
 (defun accounts-in-database (connection)
   "The accounts of the database in the form of PROJECTION."
   (mapcar (lambda (row)
@@ -171,3 +294,27 @@ What the driver of a real service must do in the two functions (WP22):
                     :revision revision :created-at created :updated-at updated
                     :password (first (query-rows connection "SELECT phc, version FROM password_credentials WHERE subject = ?" subject)))))
           (query-rows connection "SELECT subject, login_name, display_name, state, revision, created_at_ms, updated_at_ms FROM accounts ORDER BY subject")))
+
+(defun sessions-in-database (connection)
+  "The sessions of the database in the form of PROJECTION."
+  (mapcar (lambda (row)
+            (destructuring-bind (id subject generation issued-at last-used-at revoked-at) row
+              (list :id id :subject subject :generation generation :issued-at issued-at
+                    :last-used-at last-used-at :revoked-at revoked-at)))
+          (query-rows connection "SELECT id, subject, generation, issued_at_ms, last_used_at_ms, revoked_at_ms FROM sessions ORDER BY id")))
+
+(defun events-in-database (connection)
+  "The audit events of the database in the form of PROJECTION, in the order appended. A kind or
+an outcome that is not known is the text itself."
+  (mapcar (lambda (row)
+            (destructuring-bind (kind outcome subject resource actor request at) row
+              (list :kind (or (car (rassoc kind +audit-event-kinds+ :test #'equal)) kind)
+                    :outcome (if (equal "succeeded" outcome) :succeeded outcome)
+                    :subject subject :resource resource :actor actor :request request :at at)))
+          (query-rows connection "SELECT kind, outcome, subject, resource, actor, request_id, occurred_at_ms FROM audit_events ORDER BY rowid")))
+
+(defun state-in-database (connection)
+  "The whole database in the form of PROJECTION, with production's identifiers in their order."
+  (list :accounts (accounts-in-database connection)
+        :sessions (sessions-in-database connection)
+        :events (events-in-database connection)))

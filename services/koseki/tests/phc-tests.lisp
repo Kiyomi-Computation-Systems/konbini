@@ -21,7 +21,7 @@
     (is eq :obsolete (standing "m=65536,t=2,p=1"))
     (is eq :unacceptable (standing "m=4294967295,t=3,p=4"))))
 
-;;; The older profiles that are accepted (the plan's question 5.6: %ACCEPTED-OBSOLETE-PROFILE?)
+;;; The older profiles that are accepted (the owner, 2026-12-31: %ACCEPTED-OBSOLETE-PROFILE?)
 
 (define-test phc-accepts-older-profiles-that-cost-no-more
   (dolist (parameters '("m=65536,t=2,p=4" "m=65536,t=3,p=3" "m=65535,t=3,p=4" "m=32,t=1,p=4"

@@ -1,0 +1,160 @@
+(in-package #:konbini.app.tests)
+
+;;;; Koseki in a profile that the tests build (Phase 3 plan, WP22 to WP24), until WP27 puts it into
+;;;; `full`. Beside it stands VAULT, the approach plan's "small protected test service": it holds
+;;;; nothing and answers who called. The tests are here and not in services/koseki/, since a service
+;;;; may use nothing of the application (`make check-boundaries`). Helpers are prefixed KS-.
+
+(defparameter *ks-password* "canary~~~password~~~"
+  "The password of every account of these tests: no answer and no line may hold it.")
+
+(defparameter *ks-secrets*
+  (list (cons "KS_SESSION_KEY" (make-string 64 :initial-element #\a))
+        (cons "KS_TOKEN_KEY" (make-string 64 :initial-element #\b))
+        (cons "KS_BLOCKLIST" "canary~~~blocklisted~~~")
+        (cons "KS_PASSWORD" *ks-password*))
+  "What the references of the configuration and of the command line resolve to.")
+
+(defun ks-pairs (directory)
+  "The configuration of Koseki with its database in DIRECTORY, (KEY . TEXT)."
+  (list (cons "koseki.database.path" (concatenate 'string directory "koseki.db"))
+        (cons "koseki.session-verifier-key-ref" "env:KS_SESSION_KEY")
+        (cons "koseki.session-verifier-key-label" "s1")
+        (cons "koseki.token-verifier-key-ref" "env:KS_TOKEN_KEY")
+        (cons "koseki.token-verifier-key-label" "t1")
+        (cons "koseki.password-blocklist-ref" "env:KS_BLOCKLIST")))
+
+;;; The profile
+
+(defun ks-caller (context request input)
+  "VAULT's handler: the subject and the permissions it was given."
+  (declare (ignore request input))
+  (list 200 '() (konbini.lib.json:json-object-from-alist
+                 (list (cons "subject_id" (context-subject-id context))
+                       (cons "admin" (if (konbini.lib.identity:context-has-permission?
+                                          context :admin)
+                                         :true
+                                         :false))))))
+
+(defun ks-cookie (context request input)
+  "VAULT's public handler that sets the session cookie, as a sign-in does."
+  (declare (ignore context request input))
+  (list 200 (list :set-cookie (konbini.service.koseki.http:session-cookie "abc_-9" 300))
+        (konbini.lib.json:json-object-from-alist '())))
+
+(defun ks-vault-operations ()
+  (list (bd-operation "caller" :get "/caller" :kind :normal :capability "vault"
+                                              :authentication :required
+                                              :stages (list :handler #'ks-caller))
+        (bd-operation "mark" :post "/mark" :kind :normal :capability "vault"
+                                           :authentication :required
+                                           :stages (list :handler #'ks-caller))
+        (bd-operation "cookie" :get "/cookie" :kind :normal :capability "vault"
+                                              :stages (list :handler #'ks-cookie))))
+
+(defun ks-profile ()
+  "Koseki, as WP27 will compose it, and VAULT."
+  (make-profile
+   :id :koseki-test
+   :services
+   (list (make-service-spec
+          :id :koseki :required? t :database? t
+          :migration-registry #'konbini.service.koseki:koseki-registry
+          :constructor #'konbini.service.koseki:make-koseki-service
+          :authenticator #'konbini.service.koseki.http:koseki-authenticator
+          :declarations (konbini.service.koseki:koseki-declarations "koseki")
+          :rules (konbini.service.koseki:koseki-rules "koseki")
+          :capabilities
+          (list (make-capability-spec
+                 :id :accounts :default-mount "/api/v1/accounts"
+                 :manifest #'konbini.service.koseki.http:koseki-manifest
+                 :fragment #'konbini.service.koseki.http:koseki-fragment))
+          :commands
+          (list (make-operator-command
+                 :id :create-admin
+                 :options (list (make-command-option :id :login-name :placeholder "NAME"
+                                                     :required? t)
+                                (make-command-option :id :password-ref :placeholder "REFERENCE"
+                                                     :required? t :secret? t)
+                                (make-command-option :id :display-name :placeholder "TEXT"))
+                 :description "create an administrator; REFERENCE is env:NAME or file:/absolute/path"
+                 :writes? t
+                 :function #'konbini.service.koseki:create-admin!)))
+         (make-service-spec
+          :id :vault :depends-on '(:koseki) :constructor #'sw-make-vault
+          :capabilities (list (make-test-capability
+                               :id :vault :default-mount "/api/v1/vault"
+                               :manifest (lambda () (list :operations (ks-vault-operations)))))))))
+
+;;; An application, and the command line
+
+(defun ks-call-with-application (function &optional pairs)
+  "Call FUNCTION with a started application of KS-PROFILE on a real listener, its port, the reader
+of its events and the path of Koseki's migrated database. The start makes one real hash."
+  (call-with-spine-directory
+   (lambda (directory)
+     (let ((path (ctf-migrate! directory "koseki" (konbini.service.koseki:koseki-registry))))
+       (multiple-value-bind (on-event events) (bz-events-recorder)
+         (ct-call-with-served-application
+          (ks-profile)
+          (lambda (port)
+            (let ((variables (mapcar (lambda (pair)
+                                       (cons (konbini.lib.config:environment-name (car pair))
+                                             (cdr pair)))
+                                     (append (st-allowing-insecure pairs) (ks-pairs directory)
+                                             (list (cons "application.listener.port"
+                                                         (princ-to-string port)))))))
+              (st-assemble-profile-configuration
+               (ks-profile)
+               :reader (lambda () variables)
+               :resolver (lambda (reference &rest options)
+                           (declare (ignore options))
+                           (cdr (assoc (konbini.lib.config:secret-reference-payload reference)
+                                       *ks-secrets* :test #'string=))))))
+          (lambda (application port) (funcall function application port events path))
+          :on-event on-event :authenticator nil))))))
+
+(defun ks-run (directory &rest arguments)
+  "SC-RUN of the command line ARGUMENTS with Koseki's database in DIRECTORY."
+  (sc-run arguments
+          (st-entries (append (mapcar (lambda (pair)
+                                        (format nil "~A=~A"
+                                                (konbini.lib.config:environment-name (car pair))
+                                                (cdr pair)))
+                                      (ks-pairs directory))
+                              (mapcar (lambda (secret)
+                                        (format nil "~A=~A" (car secret) (cdr secret)))
+                                      *ks-secrets*)))
+          :factory #'ks-profile))
+
+;;; Rows, by the tests' own SQL
+
+(alexandria:define-constant +ks-subject+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c01" :test #'string=)
+(alexandria:define-constant +ks-session+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c05" :test #'string=)
+
+(defun ks-add-session! (application path)
+  "Put an account and one session of it, issued now, into the database at PATH, and return the
+session's credential."
+  (let ((credential (konbini.service.koseki:make-credential
+                     :session +ks-session+
+                     (make-array 32 :element-type '(unsigned-byte 8) :initial-element 9)))
+        (now (funcall (konbini.app::application-runtime-wall-clock application)))
+        (connection (konbini.lib.sqlite:open-connection! path :worker)))
+    (unwind-protect
+         (multiple-value-bind (verifier generation)
+             (konbini.service.koseki:make-verifier
+              (konbini.service.koseki:koseki-verifier-keys (spine-service application "koseki"))
+              credential)
+           (konbini.lib.sqlite:execute!
+            connection "INSERT INTO accounts VALUES (?, 'hana', 'Hana', 'active', 1, 1, 1)"
+            +ks-subject+)
+           (konbini.lib.sqlite:execute!
+            connection
+            "INSERT INTO sessions (id, subject, verifier, generation, issued_at_ms, last_used_at_ms) VALUES (?, ?, ?, ?, ?, ?)"
+            +ks-session+ +ks-subject+ verifier generation now now))
+      (konbini.lib.sqlite:close-connection! connection))
+    credential))
+
+(defun ks-cookie-header (credential)
+  (cons "Cookie" (concatenate 'string "__Host-konbini_session="
+                              (konbini.service.koseki:credential-text credential))))

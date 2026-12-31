@@ -4,6 +4,10 @@
 ;;;; quick_check of its own and updates its temporary schema. The authorizer allows a
 ;;;; migration exactly that, and a caller neither.
 
+(defmacro with-alter-directory ((directory) &body body)
+  "BODY with DIRECTORY bound to the one directory of this file's tests, emptied of databases."
+  `(call-with-reused-directory "alter" (lambda (,directory) ,@body)))
+
 (defun alter-fixture (strict? rows?)
   "The migration that creates a table with a child, an index, a view and a trigger that name its
 columns; the tables STRICT when STRICT?, with one row each when ROWS?."
@@ -30,7 +34,7 @@ condition that stopped it, and the path of the database."
 
 (defun alter-check-outcome (statement strict? rows? expected)
   "Assert that STATEMENT, in a migration, gives EXPECTED, and leaves the rows and a sound schema."
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (multiple-value-bind (outcome path) (alter-outcome directory strict? rows? statement)
       (is eq expected outcome "~A, strict ~A, rows ~A" statement strict? rows?)
       (is = (if (eq expected :works) 2 1) (length (history-of path)) "~A" statement)
@@ -70,7 +74,7 @@ works where nothing is named. Never modified.")
         (alter-check-outcome statement strict? nil empty)))))
 
 (define-test a-rename-reaches-the-child-the-view-and-the-trigger
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (multiple-value-bind (outcome path)
         (alter-outcome directory t t "ALTER TABLE a RENAME TO b")
       (is eq :works outcome)
@@ -82,10 +86,10 @@ works where nothing is named. Never modified.")
 
 (define-test an-alter-is-known-however-its-start-is-spelled
   (dolist (start '("ALTER" "alter" "Alter" " ;; ALTER" "/* c */ ALTER"))
-    (with-temporary-directory (directory)
+    (with-alter-directory (directory)
       (is eq :works (alter-outcome directory t t (format nil "~A TABLE a RENAME TO b" start))
           "~S" start)))
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (is eq :works (alter-outcome directory t t (format nil "-- c~%ALTER TABLE a RENAME TO b")))))
 
 (defparameter *alters-that-need-the-allowance*
@@ -97,7 +101,7 @@ modified.")
 (define-test only-a-migration-connection-may-rename-or-drop-or-alter-a-strict-table
   (dolist (statement *alters-that-need-the-allowance*)
     (dolist (role +connection-roles+)
-      (with-temporary-directory (directory)
+      (with-alter-directory (directory)
         (let ((path (migrated-path directory (registry-of (alter-fixture t t)))))
           (with-connection (connection path role)
             (let ((expected (if (eq role :migration) nil :statement-refused)))
@@ -129,7 +133,7 @@ modified.")
   "Statements the authorizer refuses to a caller, a migration too. Never modified.")
 
 (define-test the-authorizer-alone-refuses-a-caller-on-a-migration-connection-too
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (let ((path (migrated-path directory (registry-of (alter-fixture t t)))))
       (dolist (role '(:migration :worker))
         (with-connection (connection path role)
@@ -143,7 +147,7 @@ modified.")
 
 (define-test a-migration-of-what-only-the-library-may-do-is-a-misuse
   (dolist (sql *alter-callers-refusals*)
-    (with-temporary-directory (directory)
+    (with-alter-directory (directory)
       (is eq 'connection-misuse (alter-outcome directory t t sql) "~A" sql))))
 
 (define-test the-schema-tables-are-written-by-nobody
@@ -152,14 +156,14 @@ modified.")
                    "temp.sqlite_schema"))
     (dolist (format '("UPDATE ~A SET sql = 'x'" "UPDATE ~A SET tbl_name = 'x'" "DELETE FROM ~A"
                       "INSERT INTO ~A VALUES (1, 2, 3, 4, 5)"))
-      (with-temporary-directory (directory)
+      (with-alter-directory (directory)
         (let ((sql (format nil format table)))
           (true (member (alter-outcome directory t t sql)
                         '(connection-misuse database-statement-failed))
                 "~A" sql))))))
 
 (define-test an-alter-lends-its-allowance-to-no-other-statement
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (let ((path (migrated-path directory (registry-of (alter-fixture t t))))
           (check "SELECT * FROM pragma_quick_check('a', 'main')"))
       (with-connection (connection path :migration)
@@ -176,7 +180,7 @@ modified.")
 (define-test a-check-that-a-migration-adds-runs-no-pragma
   ;; SQLite runs the expression of ADD CONSTRAINT over the rows as a query, before it refuses the
   ;; SELECT in it: a quick_check would run once for each row, on whatever its argument names
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (let ((path (migrated-path directory (registry-of (alter-fixture t t)))))
       (with-connection (connection path :migration)
         (let ((schema (schema-of path)))
@@ -201,7 +205,7 @@ check"))
                    ("\"t ADD x\"" "t ADD x")))
     (destructuring-bind (spelled name) names
       (dolist (add '("ADD COLUMN x TEXT" "ADD x TEXT" "add \"check\" TEXT" "ADD/**/COLUMN x TEXT"))
-        (with-temporary-directory (directory)
+        (with-alter-directory (directory)
           (let* ((create (format nil "CREATE TABLE ~A (y TEXT) STRICT" spelled))
                  (alter (format nil "ALTER TABLE ~A ~A" spelled add))
                  (check (format nil "ALTER TABLE ~A ADD CHECK ((SELECT 1 FROM pragma_quick_check('a', 'main')))"
@@ -252,7 +256,7 @@ check"))
                         (format nil "[a~CADD]" (code-char #xFEFF))))))
 
 (define-test no-spelling-makes-a-check-pass-for-a-column
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (let ((path (make-database directory "tricky.db" (alter-tricky-tables)))
           (tab (code-char 11))
           (nbsp (code-char #xA0)))
@@ -321,7 +325,7 @@ strings."
            (format nil *alter-hidden-select* (any "d" "100" "'a'"))))))
 
 (define-test no-check-however-it-is-written-is-given-a-quick-check
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (let ((path (make-database directory "fuzz.db" (alter-tricky-tables)))
           (parsed 0)
           (allowed? nil)
@@ -349,7 +353,7 @@ strings."
 
 (define-test a-column-that-a-migration-adds-runs-no-select-of-its-author
   ;; the reason why ADD COLUMN alone may have the pragma: SQLite refuses these before it runs one
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (let ((path (migrated-path directory (registry-of (alter-fixture t t))))
           (asked '()))
       (with-connection (connection path :migration)
@@ -380,14 +384,14 @@ strings."
 
 (define-test no-other-statement-of-a-migration-runs-a-quick-check
   (dolist (sql *alter-hidden-checks*)
-    (with-temporary-directory (directory)
+    (with-alter-directory (directory)
       (let ((path (migrated-path directory (registry-of (alter-fixture t t)))))
         (with-connection (connection path :migration)
           (is eq :statement-refused (reason-of (lambda () (execute! connection sql))) "~A" sql))))))
 
 (define-test an-alter-in-a-migration-lends-nothing-to-the-next-statement
   (dolist (sql *alter-hidden-checks*)
-    (with-temporary-directory (directory)
+    (with-alter-directory (directory)
       (let ((path (database-path-in directory "app.db"))
             (first (alter-fixture t t)))
         (check-failed-at
@@ -397,7 +401,7 @@ strings."
         (is equal '("0001-tables") (mapcar #'first (history-of path)))))))
 
 (define-test a-temporary-table-of-the-librarys-is-altered-by-no-caller
-  (with-temporary-directory (directory)
+  (with-alter-directory (directory)
     (let ((path (make-database directory)))
       (with-connection (connection path :migration)
         (let ((konbini.lib.sqlite::*library-statement?* t))

@@ -384,7 +384,9 @@ MAKE-APPLICATION-STAGES.
                     keyed by, for which it counts nothing. A body that cannot
                     be parsed never reaches it. When it refuses, or signals, it
                     has reserved nothing: there is no ticket then, and
-                    BUDGET-RELEASE is not called.
+                    BUDGET-RELEASE is not called. It runs with interrupts
+                    held off, so that nothing ends the thread between its
+                    reservation and the release: it must not wait for long.
   BUDGET-RELEASE    given with BUDGET-ADMISSION and never alone. Called with
                     the ticket, once, when the request ends after its
                     admission without the handler being called: a later check
@@ -1032,12 +1034,17 @@ or the handler signals is not handled here."
                (call-admitted (context parsed function)
                  ;; FUNCTION is given the ticket and a function to call when the
                  ;; ticket becomes the handler's
-                 (let ((ticket (run-stage :body #'admission context parsed))
-                       (handed? nil))
-                   (unwind-protect
-                        (funcall function ticket (lambda () (setf handed? t)))
-                     (unless handed?
-                       (funcall (operation-stages-%budget-release operation-stages) ticket)))))
+                 (let ((handed? nil))
+                   ;; No interrupt, such as the end of this thread, comes between what the
+                   ;; admission reserves and the cleanup that gives it back.
+                   (sb-sys:without-interrupts
+                     (let ((ticket (run-stage :body #'admission context parsed)))
+                       (unwind-protect
+                            (sb-sys:with-local-interrupts
+                              (funcall function ticket (lambda () (setf handed? t))))
+                         (unless handed?
+                           (funcall (operation-stages-%budget-release operation-stages)
+                                    ticket)))))))
                (finish (context private input hand-over! &rest ticket)
                  (let ((passed (and keyed? (list (gate-value context input)))))
                    (funcall hand-over!)

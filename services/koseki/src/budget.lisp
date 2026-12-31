@@ -170,6 +170,7 @@ the client's, each as SETTLE-UNIT takes it:
                                            (decision 25), an error before any result
 
 Another OUTCOME is a TYPE-ERROR."
+  (%require-unprinted outcome '(member :signed-in :failed :refunded))
   (ecase outcome
     (:signed-in (values :refund-and-clear :refund))
     (:failed (values :keep :keep))

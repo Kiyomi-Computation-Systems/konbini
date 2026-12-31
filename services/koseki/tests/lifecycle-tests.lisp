@@ -161,7 +161,7 @@ connection open, as a killed process leaves it. The name of the log."
     (let ((service (service-at path))
           (ledger (make-handle-ledger))
           (descriptors (open-descriptors)))
-      (fail (start! service (aborted-at-check 8) ledger) 'operation-aborted)
+      (fail (start! service (aborted-at-check 9) ledger) 'operation-aborted)
       (is equal (butlast *start-kinds*) (ledger-held-kinds ledger))
       (false (health-ready? (service-health service)))
       (let ((pool (koseki-pool service)))

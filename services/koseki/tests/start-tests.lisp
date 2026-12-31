@@ -90,16 +90,17 @@
            (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
            (is equal '(nil nil nil nil nil nil) (start-held service))
            (is equal resources (start-resources) "stopped at check ~D" check))))
-      ;; and there is no ninth check
+      ;; and there is no tenth check
       (let ((ledger (make-handle-ledger)))
-        (start! service (aborted-at-check 9) ledger)
+        (start! service (aborted-at-check 10) ledger)
         (is equal *start-kinds* (ledger-held-kinds ledger))
         (release-handles! ledger)))))
 
 (defun start-each-check (function)
-  "Call FUNCTION with the number of each check of a start, one before each of its eight steps, and
-the kinds of what the start holds there. The second step, libargon2, holds nothing."
-  (dolist (row '((1 0) (2 1) (3 1) (4 2) (5 3) (6 4) (7 5) (8 6)))
+  "Call FUNCTION with the number of each check of a start, one before each of its nine steps, and
+the kinds of what the start holds there. Two steps hold nothing: the second, libargon2, and the
+eighth, the question for the administrators."
+  (dolist (row '((1 0) (2 1) (3 1) (4 2) (5 3) (6 4) (7 5) (8 6) (9 6)))
     (funcall function (first row) (subseq *start-kinds* 0 (second row)))))
 
 (defun start-failure (service &rest options)

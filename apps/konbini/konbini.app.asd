@@ -85,7 +85,8 @@ and fake-tenki (optional, default-enabled)."
                "konbini.lib.identity" "konbini.lib.identity/fixture"
                "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.openapi"
                "konbini.lib.openapi/source" "konbini.lib.random"
-               "konbini.lib.test-support" "konbini.lib.uuidv7" "parachute"
+               "konbini.lib.test-support" "konbini.lib.uuidv7"
+               "konbini.service.koseki" "konbini.service.koseki/http" "parachute"
                (:require "sb-bsd-sockets"))
   :pathname "tests/"
   :serial t
@@ -139,7 +140,12 @@ and fake-tenki (optional, default-enabled)."
                (:file "readiness-tests")
                (:file "resources-tests")
                (:file "service-command-tests")
-               (:file "participant-tests"))
+               (:file "participant-tests")
+               (:file "anonymous-origin-tests")
+               (:file "koseki-support")
+               (:file "koseki-command-tests")
+               (:file "koseki-session-tests")
+               (:file "koseki-sign-in-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

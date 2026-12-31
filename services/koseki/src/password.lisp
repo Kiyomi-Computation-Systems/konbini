@@ -2,9 +2,8 @@
 
 ;;;; The password policy (ADR 0004; ADR 0014, "Password length"). Pure.
 ;;;;
-;;;; The one place that says how two passwords are compared with the blocklist is %BLOCKED-FORM:
-;;;; NFC, then case folding, then NFC (the Phase 3 plan, decision 19: a working assumption
-;;;; until the owner decides).
+;;;; The one place that says how two passwords are compared with the blocklist is %BLOCKED-FORM
+;;;; (the Phase 3 plan, decision 19).
 
 (defconstant +password-minimum-length+ 15
   "The fewest code points of a password after NFC (ADR 0014).")
@@ -51,11 +50,8 @@ No value."
   (sb-ext:string-to-octets string :external-format :utf-8))
 
 (defun %blocked-form (text)
-  "The form in which a password and a blocklist line are compared (the plan's question 5.4):
-NFC, case folding, NFC again. Another answer changes this function alone."
-  (sb-unicode:normalize-string
-   (sb-unicode:casefold (sb-unicode:normalize-string text :nfc))
-   :nfc))
+  "The form in which a password and a blocklist line are compared: NFC, case folding, NFC again."
+  (%folded-text text))
 
 (defun make-password (text)
   "The PASSWORD of TEXT, a string as a client sent it, whatever its length: the policy is
@@ -94,8 +90,7 @@ password on a line, lines ended by a line feed.
 - A line is taken whole. One carriage return at its end is dropped, and one U+FEFF at the
   start of TEXT; nothing else is trimmed, and there is no comment syntax. An empty line says
   nothing.
-- A line is kept in its blocked form: NFC, case folded (SB-UNICODE:CASEFOLD), NFC again,
-  since folding can leave a text that is not NFC (26 code points do).
+- A line is kept in its blocked form: NFC, case folded, NFC again (%FOLDED-TEXT).
 - A line whose blocked form has fewer than +PASSWORD-MINIMUM-LENGTH+ code points is dropped:
   the length already refuses it. Most published lists are nearly all such lines.
 - The forms are kept as base strings where they can be, in one EQUAL table. TEXT may have 16
