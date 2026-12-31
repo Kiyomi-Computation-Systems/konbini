@@ -37,6 +37,21 @@ wiped afterwards; :REFUSE when it spells none."
           (wipe-credential! credential))
         :refuse)))
 
+(defun %bearer-answer (service header request-id)
+  "The answer for the API token that HEADER, an Authorization header, holds as its bearer:
+TOKEN-ANSWER of it, with a private value that says there is no session. :REFUSE when it holds none.
+The credential is wiped afterwards."
+  (let* ((text (presented-bearer-text header))
+         (credential (and text (parse-credential :api-token text))))
+    (if credential
+        (unwind-protect
+             (multiple-value-bind (outcome context) (token-answer service credential request-id)
+               (if (eq :pass outcome)
+                   (values :pass context (list :session-id nil))
+                   outcome))
+          (wipe-credential! credential))
+        :refuse)))
+
 (defun %refused! (service request-id code)
   "The refusal CODE of a credential that was sent, and its event, which says no reason."
   (log-service-event! service :info "authentication_refused" "request_id" request-id)
@@ -46,16 +61,20 @@ wiped afterwards; :REFUSE when it spells none."
   "The authenticator of SERVICE, a started KOSEKI: a function of the property list :METHOD,
 :AUTHORIZATION, :COOKIE, :X-CSRF-TOKEN, :REQUEST-ID and :CLIENT-ADDRESS. It answers
 
-- (values :PASS CONTEXT PRIVATE): CONTEXT a request context of the session's subject, :SESSION, the
-  account's permissions now and the REQUEST-ID; PRIVATE (:SESSION-ID ID :CSRF-TOKEN TEXT);
+- (values :PASS CONTEXT PRIVATE): for a session CONTEXT is a request context of its subject,
+  :SESSION, the account's permissions now and the REQUEST-ID, and PRIVATE (:SESSION-ID ID
+  :CSRF-TOKEN TEXT); for an API token CONTEXT is TOKEN-ANSWER's and PRIVATE (:SESSION-ID NIL), so
+  a comparison of a :SESSION-ID with an identifier is EQUAL and never STRING=;
 - (values :REFUSE REFUSAL) with a bare MAKE-REFUSAL of \"unauthorized\", the same for every reason,
   or of \"forbidden\" for a good session on a method other than :GET and :HEAD whose X-CSRF-Token is
   absent or not its own.
 
-An Authorization header that is there decides alone, whatever it holds: \"unauthorized\", and the
-cookie is not looked at. Until WP29 no bearer is good. Else PRESENTED-SESSION-TEXT and
-PARSE-CREDENTIAL: a text that is no credential is refused without a connection. Else
-AUTHENTICATE-SESSION! on a pooled connection with SERVICE-NOW and SESSION-LIFETIMES.
+An Authorization header that is there decides alone, whatever it holds, and the cookie is not looked
+at: PRESENTED-BEARER-TEXT and PARSE-CREDENTIAL of :API-TOKEN, then TOKEN-ANSWER; a header that holds
+no such credential, one of a session or a setup token too, is \"unauthorized\". Without one,
+PRESENTED-SESSION-TEXT and PARSE-CREDENTIAL of :SESSION: a text that is no credential is refused
+without a connection. Else AUTHENTICATE-SESSION! on a pooled connection with SERVICE-NOW and
+SESSION-LIFETIMES.
 
 A credential that was sent and refused writes one event, \"authentication_refused\" at :INFO, with
 request_id alone; a request without one writes none, and nothing writes an audit row. A condition of
@@ -65,10 +84,11 @@ the database passes through: the application answers 503. The credential is wipe
                          &allow-other-keys)
         credentials
       (let ((text (and (null authorization) (presented-session-text cookie))))
-        (cond (authorization (%refused! service request-id "unauthorized"))
-              ((null text) (values :refuse (make-refusal "unauthorized")))
+        (cond ((not (or authorization text)) (values :refuse (make-refusal "unauthorized")))
               (t (multiple-value-bind (outcome context private)
-                     (%cookie-answer service text method x-csrf-token request-id)
+                     (if authorization
+                         (%bearer-answer service authorization request-id)
+                         (%cookie-answer service text method x-csrf-token request-id))
                    (ecase outcome
                      (:pass (values :pass context private))
                      (:refuse (%refused! service request-id "unauthorized"))

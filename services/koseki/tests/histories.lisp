@@ -58,19 +58,64 @@ two that are equal, so that the absolute one ends first for a session in use.")
                                          (+ last-used-at idle-ms -1) (+ last-used-at idle-ms))))
                                (coerce *history-lifetimes* 'list)))))
 
-(defun draw-session (state source)
-  "The identifier of a session of STATE: mostly of one at a boundary now, else of one that is
-active, else of any; now and then, or when there is none, an unknown one."
-  (let* ((sessions (history-sessions state))
-         (active (remove-if (lambda (session) (getf session :revoked-at)) sessions))
-         (at-boundary (remove-if-not (lambda (session)
-                                       (member (state-now state) (session-boundaries session)))
-                                     active)))
-    (flet ((one-of (sessions) (getf (draw-choice source sessions) :id)))
-      (cond ((or (null sessions) (zerop (draw-below source 12))) (funcall (gen-uuid) source))
+(defun history-setup-tokens (state)
+  "The setup tokens of STATE as PROJECTION shows them."
+  (getf (projection state) :setup-tokens))
+
+(defun history-api-tokens (state)
+  "The API tokens of STATE as PROJECTION shows them."
+  (getf (projection state) :api-tokens))
+
+(defun setup-token-boundaries (token)
+  "As SESSION-BOUNDARIES: its expiry."
+  (let ((expires-at (getf token :expires-at)))
+    (list (1- expires-at) expires-at)))
+
+(defun api-token-boundaries (token)
+  "As SESSION-BOUNDARIES: its expiry and the next write of its last use, of those that it has."
+  (let ((expires-at (getf token :expires-at))
+        (last-used-at (getf token :last-used-at)))
+    (append (when expires-at (list (1- expires-at) expires-at))
+            (when last-used-at (list (+ last-used-at 60000) (+ last-used-at 60001))))))
+
+(defun record-boundaries (record)
+  "The last moment of a record inside its window, and the first outside."
+  (list (+ (getf record :stored-at) 86399999) (+ (getf record :stored-at) 86400000)))
+
+(defun history-active (artifacts)
+  "Those of ARTIFACTS, sessions or tokens as PROJECTION shows them, that have not been ended."
+  (remove-if (lambda (artifact) (or (getf artifact :revoked-at) (getf artifact :consumed-at)))
+             artifacts))
+
+(defun history-disabled-artifacts (state artifacts)
+  "Those of ARTIFACTS, sessions or tokens of STATE, that the disabling of their account ended."
+  (let ((disablings (mapcar (lambda (event) (list (getf event :subject) (getf event :at)))
+                            (remove :account-disabled (getf (projection state) :events)
+                                    :key (lambda (event) (getf event :kind)) :test-not #'eq))))
+    (remove-if-not (lambda (artifact)
+                     (member (list (getf artifact :subject) (getf artifact :revoked-at)) disablings
+                             :test #'equal))
+                   artifacts)))
+
+(defun draw-artifact (state source artifacts boundaries)
+  "The identifier of one of ARTIFACTS, sessions or tokens of STATE: mostly of one at one of its
+BOUNDARIES now, else of one that is active, else of any; now and then of one that a disabling ended; and
+now and then, or when there is none, an unknown one."
+  (let* ((active (history-active artifacts))
+         (at-boundary (remove-if-not (lambda (artifact)
+                                       (member (state-now state) (funcall boundaries artifact)))
+                                     active))
+         (disabled (history-disabled-artifacts state artifacts)))
+    (flet ((one-of (artifacts) (getf (draw-choice source artifacts) :id)))
+      (cond ((or (null artifacts) (zerop (draw-below source 12))) (funcall (gen-uuid) source))
+            ((and disabled (zerop (draw-below source 4))) (one-of disabled))
             ((and at-boundary (plusp (draw-below source 6))) (one-of at-boundary))
             ((and active (plusp (draw-below source 4))) (one-of active))
-            (t (one-of sessions))))))
+            (t (one-of artifacts))))))
+
+(defun draw-session (state source)
+  "The identifier of a session of STATE, by DRAW-ARTIFACT."
+  (draw-artifact state source (history-sessions state) #'session-boundaries))
 
 (defun draw-login-name (state source)
   "Mostly the login name of an account of STATE that has a password, else one that may be
@@ -95,15 +140,24 @@ not, drawn from SOURCE. A package that adds a command to the model adds a method
         :display-name (draw-choice source #("One" "Two"))
         :permissions (draw-permissions source)
         :actor (draw-actor state source)
+        :key (draw-key state source)
         :request (funcall (gen-uuid) source)))
 
 (defmethod draw-command ((name (eql :read-subject)) state source)
   (list :subject (draw-subject state source)))
 
 (defun draw-actor (state source)
-  "The subject of an account of STATE, or NIL when there is none: who acts."
-  (when (state-accounts state)
-    (account-subject (draw-choice source (state-accounts state)))))
+  "The subject of an account of STATE, or an unknown one when there is none: who acts. There is always
+a principal in a request."
+  (if (state-accounts state)
+      (account-subject (draw-choice source (state-accounts state)))
+      (funcall (gen-uuid) source)))
+
+(defun draw-key (state source)
+  "The key of a request, one of few, or NIL for a request without one. None when STATE has no account:
+a record belongs to the account that asked."
+  (when (and (state-accounts state) (plusp (draw-below source 3)))
+    (draw-choice source #("k-1" "k-2"))))
 
 (defun draw-changes (source)
   "The members of a patch, each there or not."
@@ -117,8 +171,16 @@ not, drawn from SOURCE. A package that adds a command to the model adds a method
 (defun draw-demotion (state source)
   "The arguments by which another account with a password, or its own when there is none, takes admin
 from a counted administrator, whose revision is the right one: two administrators remove each other
-when this is drawn twice. There is such an administrator in STATE."
-  (let* ((account (draw-choice source (counted-administrators state)))
+when this is drawn twice. There is such an administrator in STATE. One that has an API token is
+preferred, whose grant then holds more than its account."
+  (let* ((holders (mapcar (lambda (token) (getf token :subject))
+                          (history-active (history-api-tokens state))))
+         (account (draw-choice source
+                               (or (remove-if-not (lambda (account)
+                                                    (member (account-subject account) holders
+                                                            :test #'string=))
+                                                  (counted-administrators state))
+                                   (counted-administrators state))))
          (others (remove account (remove nil (state-accounts state) :key #'account-password))))
     (list :subject (account-subject account) :expected-revision (account-revision account)
           :changes '(:permissions ())
@@ -134,20 +196,47 @@ when this is drawn twice. There is such an administrator in STATE."
                             :actor (draw-subject state source))))
           (list :request (funcall (gen-uuid) source))))
 
+(defun draw-state-change (state source wanted)
+  "The arguments that ask for a change of an account's state: often of one whose state is WANTED, when
+there is one, at its own revision."
+  (let ((candidates (remove wanted (state-accounts state) :key #'account-state :test-not #'eq)))
+    (append (if (and candidates (plusp (draw-below source 3)))
+                (let ((account (draw-choice source candidates)))
+                  (list :subject (account-subject account)
+                        :expected-revision (account-revision account)))
+                (draw-target state source))
+            (list :actor (draw-actor state source) :request (funcall (gen-uuid) source)))))
+
 (defmethod draw-command ((name (eql :disable-subject)) state source)
-  (draw-target state source))
+  (draw-state-change state source :active))
 
 (defmethod draw-command ((name (eql :enable-subject)) state source)
-  (draw-target state source))
+  (draw-state-change state source :disabled))
+
+(defun draw-times-ahead (state source)
+  "The boundaries still to come, in their order, of the active sessions of STATE, of its active setup
+tokens, of its active API tokens or, seldom, of its records: of one of the kinds that have any."
+  (let ((kinds (remove nil
+                       (mapcar (lambda (artifacts boundaries)
+                                 (sort (remove (state-now state)
+                                               (alexandria:mappend boundaries
+                                                                   (history-active artifacts))
+                                               :test #'>=)
+                                       #'<))
+                               (list (history-sessions state) (history-setup-tokens state)
+                                     (history-api-tokens state) (history-api-tokens state)
+                                     (when (zerop (draw-below source 5))
+                                       (getf (projection state) :records)))
+                               ;; twice, since only a token that is in use has the most of them
+                               (list #'session-boundaries #'setup-token-boundaries
+                                     #'api-token-boundaries #'api-token-boundaries
+                                     #'record-boundaries)))))
+    (if kinds (draw-choice source kinds) '())))
 
 (defmethod draw-command ((name (eql :advance-clock)) state source)
-  "Mostly to a boundary of an active session that is still to come, and of those often to one
-of the first, since a later one passes over the rest."
-  (let* ((active (remove-if (lambda (session) (getf session :revoked-at))
-                            (history-sessions state)))
-         (ahead (sort (remove (state-now state) (alexandria:mappend #'session-boundaries active)
-                              :test #'>=)
-                      #'<)))
+  "Mostly to a boundary that is still to come, and of those often to one of the first, since a later one
+passes over the rest."
+  (let ((ahead (draw-times-ahead state source)))
     (list :by-ms (if (or (null ahead) (zerop (draw-below source 3)))
                      ;; the longest is the default idle lifetime, which ends every session
                      (draw-choice source #(1 1000 86400000 604800000 -1000 -1000))
@@ -227,10 +316,134 @@ authentication revokes it."
           (lifetime-arguments (svref *history-lifetimes* 0))
           (list :request (funcall (gen-uuid) source))))
 
+;;; The commands of tokens
+
+(defmethod draw-command ((name (eql :issue-setup-token)) state source)
+  (list :subject (draw-subject state source)
+        :setup-token (funcall (gen-uuid) source)
+        :ttl-ms (draw-choice source #(86400000 60000))
+        :actor (draw-actor state source)
+        :key (draw-key state source)
+        :request (funcall (gen-uuid) source)))
+
+(defun draw-evidence (source)
+  (draw-weighted source '((8 . :right) (1 . :wrong-secret) (1 . :unaccepted-key))))
+
+(defmethod draw-command ((name (eql :redeem)) state source)
+  (list :setup-token (draw-artifact state source (history-setup-tokens state)
+                                    #'setup-token-boundaries)
+        :evidence (draw-evidence source)
+        :new-password (draw-weighted source '((6 . :accepted) (1 . :blocked)))
+        :new-phc (history-phc (draw-below source 100))
+        :request (funcall (gen-uuid) source)))
+
+(defun history-cut-tokens (state)
+  "The active API tokens of STATE whose account no longer holds all of their grant."
+  (remove-if (lambda (token)
+               (let ((account (find (getf token :subject) (state-accounts state)
+                                    :key #'account-subject :test #'string=)))
+                 (subsetp (getf token :permissions) (account-permissions account)
+                          :test #'string=)))
+             (history-active (history-api-tokens state))))
+
+(defun draw-api-token (state source)
+  "The arguments :TOKEN and :SUBJECT: a token by DRAW-ARTIFACT, or now and then one whose grant holds more
+than its account, mostly with its own account."
+  (let* ((cut (history-cut-tokens state))
+         (id (if (and cut (zerop (draw-below source 3)))
+                 (getf (draw-choice source cut) :id)
+                 (draw-artifact state source (history-api-tokens state) #'api-token-boundaries)))
+         (token (find id (history-api-tokens state)
+                      :key (lambda (token) (getf token :id)) :test #'string=)))
+    (list :token id
+          :subject (if (and token (plusp (draw-below source 8)))
+                       (getf token :subject)
+                       (draw-subject state source)))))
+
+(defun draw-session-of (state source subject)
+  "The identifier of a session: mostly of an active one of SUBJECT, when there is one."
+  (let ((own (remove subject (history-active (history-sessions state))
+                     :key (lambda (session) (getf session :subject)) :test-not #'string=)))
+    (if (and own (plusp (draw-below source 8)))
+        (getf (draw-choice source own) :id)
+        (draw-session state source))))
+
+(defun draw-grant (state source subject)
+  "The permissions that SUBJECT asks a token for: mostly some that it holds."
+  (let ((account (find subject (state-accounts state) :key #'account-subject :test #'string=)))
+    (if (and account (plusp (draw-below source 3)))
+        (draw-choice source (list '() (account-permissions account) (account-permissions account)))
+        (draw-permissions source))))
+
+(defconstant +history-token-maximum+ 2 "The most API tokens of an account: few, so that it is met.")
+
+(defun draw-owner (state source)
+  "The arguments :SESSION and :SUBJECT of an owner who asks for something: mostly an active session, when
+there is one, with its own account, else as DRAW-OWNED-SESSION has them."
+  (let ((active (history-active (history-sessions state))))
+    (if (and active (plusp (draw-below source 5)))
+        (let ((session (draw-choice source active)))
+          (list :session (getf session :id) :subject (getf session :subject)))
+        (draw-owned-session state source))))
+
+(defmethod draw-command ((name (eql :create-token)) state source)
+  (let* ((owned (draw-owner state source))
+         (subject (getf owned :subject)))
+    (append (list :token (funcall (gen-uuid) source))
+            owned
+            (list :label (draw-choice source #(nil "laptop" "phone"))
+                  :permissions (draw-grant state source subject)
+                  :expires-at (let ((after (draw-weighted source '((4 . nil) (3 . 3600000)
+                                                                   (2 . 60000) (1 . 0) (1 . -1)))))
+                                (and after (+ (state-now state) after)))
+                  :maximum +history-token-maximum+)
+            (lifetime-arguments (svref *history-lifetimes* (if (zerop (draw-below source 4)) 1 0)))
+            (list :key (draw-key state source) :request (funcall (gen-uuid) source)))))
+
+(defmethod draw-command ((name (eql :rotate-token)) state source)
+  (let ((chosen (draw-api-token state source)))
+    (append chosen
+            (list :new-token (funcall (gen-uuid) source)
+                  :session (draw-session-of state source (getf chosen :subject)))
+            (lifetime-arguments (svref *history-lifetimes* (if (zerop (draw-below source 4)) 1 0)))
+            (list :key (draw-key state source) :request (funcall (gen-uuid) source)))))
+
+(defmethod draw-command ((name (eql :revoke-token)) state source)
+  "As :REVOKE-SESSION: mostly the owner's own act."
+  (let ((chosen (draw-api-token state source)))
+    (append chosen
+            (list :actor (if (plusp (draw-below source 4))
+                             (getf chosen :subject)
+                             (draw-subject state source))
+                  :request (funcall (gen-uuid) source)))))
+
+(defmethod draw-command ((name (eql :authenticate-token)) state source)
+  (list :token (getf (draw-api-token state source) :token) :evidence (draw-evidence source)))
+
+;;; The histories
+
+(defparameter *history-created*
+  '((:provision-subject . :subject) (:issue-setup-token . :setup-token) (:create-token . :token)
+    (:rotate-token . :new-token))
+  "The keyed commands, each with the argument that names what it creates.")
+
+(defun draw-repetition (name history source)
+  "The arguments of a command NAME of HISTORY that had a key, sent once more; or NIL, always when there is
+none and two times in three when there is. What it would create has another identifier, and the request is
+another."
+  (let* ((created (cdr (assoc name *history-created*)))
+         (earlier (and created
+                       (remove-if-not (lambda (command)
+                                        (and (eq name (first command)) (getf (rest command) :key)))
+                                      history))))
+    (when (and earlier (zerop (draw-below source 3)))
+      (list* created (funcall (gen-uuid) source) :request (funcall (gen-uuid) source)
+             (alexandria:remove-from-plist (rest (draw-choice source earlier)) created :request)))))
+
 (defun gen-history (names max-length)
   "A generator of histories of 1 to MAX-LENGTH commands, each named by one of NAMES, a list of
 the commands that the system under test has; one that is there twice is drawn twice as often.
-Each command is drawn from the state that the model has reached."
+Each command is drawn from the state that the model has reached, or repeats a keyed one."
   (let ((names (coerce names 'simple-vector)))
     (lambda (source)
       (nlet next ((remaining (1+ (draw-below source max-length)))
@@ -239,7 +452,8 @@ Each command is drawn from the state that the model has reached."
         (if (zerop remaining)
             (nreverse history)
             (let* ((name (draw-choice source names))
-                   (command (cons name (draw-command name state source))))
+                   (command (cons name (or (draw-repetition name history source)
+                                       (draw-command name state source)))))
               (next (1- remaining) (values (run-command state command))
                     (cons command history))))))))
 
@@ -271,17 +485,21 @@ What the driver of a real service must do in the two functions:
 - name in GEN-HISTORY only the commands that production has;
 - have the clock of the model: +HISTORY-START-MS+ at first, then moved by :ADVANCE-CLOCK alone,
   also backwards;
-- map identifiers. A command names accounts and sessions that the generator made up, :SUBJECT,
-  :ACTOR, :SESSION and :NEW-SESSION, and production makes its own: APPLY! keeps the pairs, gives
-  production's for the model's, and OBSERVE and the outcomes of :AUTHENTICATE and :READ-SUBJECT map
-  back, in the subject, resource and actor of an event too. An identifier with no pair, of an
-  account or a session that never was, is given as it is. :REQUEST is passed as it is and is not
-  mapped;
-- sort again. :ACCOUNTS and :SESSIONS are in the order of the model's identifiers, not of
-  production's. :EVENTS are in the order appended, which is that of the rowid and not of the time;
+- map identifiers. A command names accounts, sessions and tokens that the generator made up, :SUBJECT,
+  :ACTOR, :SESSION, :NEW-SESSION, :SETUP-TOKEN, :TOKEN and :NEW-TOKEN, and production makes its own:
+  APPLY! keeps the pairs, gives production's for the model's, and OBSERVE and the outcomes that hold an
+  identifier map back, in the subject, resource and actor of an event and in the caller, target and
+  subject of a record too. An identifier with no pair, of something that never was, is given as it is.
+  :REQUEST is passed as it is and is not mapped;
+- run a command that takes a :KEY as one keyed transaction, also when that is NIL. Its record is named
+  by the caller (:ACTOR, or :SUBJECT for a token), HISTORY-RECORD-OPERATION, HISTORY-RECORD-PATH of what
+  the command names, and the key; its digest is of the rest of the request: what a first request and its
+  repetition have in common. A replay answers (:REPLAYED SUBJECT) or
+  (:CREDENTIAL-SECRET-NOT-REPLAYABLE ID), read from what was stored;
+- sort again. All but :EVENTS are in the order of the model's identifiers, not of production's. :EVENTS are in the order appended, which is that of the rowid and not of the time;
 - map the password. :PHC and :NEW-PHC are inputs of the model and outputs of production: APPLY!
   enrolls a password of the test's own for each account, and OBSERVE answers the command's text
-  for the string it finds. After a :SIGN-IN and a :CHANGE-PASSWORD, a stored string that has no
+  for the string it finds. After a :SIGN-IN, a :CHANGE-PASSWORD and a :REDEEM, a stored string that has no
   pair yet is paired with that command's :NEW-PHC. A login name may move to another account, so the
   password that is right is kept by the account and not by the name;
 - make the obsolete hash. When the :PHC of a :CREATE-ADMIN is of an obsolete profile, APPLY!
@@ -292,10 +510,16 @@ What the driver of a real service must do in the two functions:
   For a login name without an account or a password any will do. The :CURRENT of a
   :CHANGE-PASSWORD is the same three. Its lifetimes are those of the running service, which the
   driver compares and cannot give;
-- keep the credential of each session and present it for :AUTHENTICATE: for :WRONG-SECRET one with
+- keep the credential of each session and token and present it for :AUTHENTICATE,
+  :AUTHENTICATE-TOKEN and :REDEEM: for :WRONG-SECRET one with
   the same identifier and another secret, for :UNACCEPTED-KEY the right one with verifier keys that
-  lack its generation. A session that never was has a well-formed credential. The generation of the
-  current key is \"s2\";
+  lack its generation. One that never was has a well-formed credential. The generation of the
+  current session key is \"s2\" and that of the token key \"t2\";
+- judge the :NEW-PASSWORD of a :REDEEM by the policy before the redemption, as the validation of the
+  request does: a :BLOCKED one is :PASSWORD-POLICY-REJECTED whatever the token is;
+- answer with what production returned for a new token, (:SETUP-TOKEN-ISSUED ...), (:TOKEN-CREATED ...)
+  and (:TOKEN-ROTATED ...), and for :AUTHENTICATE-TOKEN with the token, its account and the permissions
+  that are left;
 - give the lifetimes and :CSRF-PASSES? of :AUTHENTICATE to AUTHENTICATE-SESSION! as they are;
 - answer (:AUTHENTICATED :SUBJECT S :PERMISSIONS P), with P sorted texts in lower case, or
   :AUTHENTICATION-FAILED or :FORBIDDEN; for :SIGN-IN :SIGNED-IN or :AUTHENTICATION-FAILED; for
@@ -349,6 +573,56 @@ What the driver of a real service must do in the two functions:
                 "INSERT INTO sessions (id, subject, verifier, generation, issued_at_ms, last_used_at_ms, revoked_at_ms) VALUES (?, ?, zeroblob(32), ?, ?, ?, ?)"
                 id subject generation issued-at last-used-at revoked-at))))
 
+(defun store-setup-tokens! (connection state)
+  "Write the setup tokens of STATE as rows, as STORE-SESSIONS! does. No value."
+  (dolist (token (history-setup-tokens state) (values))
+    (destructuring-bind (&key id subject generation issued-at expires-at consumed-at revoked-at)
+        token
+      (execute! connection
+                "INSERT INTO password_setup_tokens (id, subject, verifier, generation, issued_at_ms, expires_at_ms, consumed_at_ms, revoked_at_ms) VALUES (?, ?, zeroblob(32), ?, ?, ?, ?, ?)"
+                id subject generation issued-at expires-at consumed-at revoked-at))))
+
+(defun store-api-tokens! (connection state)
+  "Write the API tokens of STATE and their grants as rows, as STORE-SESSIONS! does. No value."
+  (dolist (token (history-api-tokens state) (values))
+    (destructuring-bind (&key id subject label permissions generation issued-at last-used-at
+                           expires-at revoked-at)
+        token
+      (execute! connection
+                "INSERT INTO api_tokens (id, subject, label, verifier, generation, issued_at_ms, last_used_at_ms, expires_at_ms, revoked_at_ms) VALUES (?, ?, ?, zeroblob(32), ?, ?, ?, ?, ?)"
+                id subject label generation issued-at last-used-at expires-at revoked-at)
+      (dolist (permission permissions)
+        (execute! connection "INSERT INTO api_token_permissions (token, permission) VALUES (?, ?)"
+                  id permission)))))
+
+(defun history-record-operation (name)
+  "The operation of the record of the command NAME."
+  (string-downcase name))
+
+(defun history-record-path (target)
+  "The path of the record of a command that names TARGET, an identifier or NIL."
+  (format nil "/~@[~A~]" target))
+
+(defun history-record-order (record)
+  "The order of the records in PROJECTION, from RECORD as it is there."
+  (destructuring-bind (&key caller operation target key &allow-other-keys) record
+    (format nil "~A ~A ~A ~A" caller operation target key)))
+
+(defun store-records! (connection state)
+  "Write the records of STATE as rows, and which account each is about. The model has no digest and
+no response, so the one is of zeros and the other empty. No value."
+  (dolist (record (getf (projection state) :records) (values))
+    (destructuring-bind (&key caller operation target key stored-at about) record
+      (let ((name (list caller (history-record-path target) (history-record-operation operation)
+                        key)))
+        (apply #'execute! connection
+               "INSERT INTO idempotency_records (subject, method, path, operation, idempotency_key, request_digest, stored_at_ms, status, headers, media_type, body) VALUES (?, 'POST', ?, ?, ?, zeroblob(32), ?, 201, '[]', NULL, NULL)"
+               (append name (list stored-at)))
+        (when about
+          (apply #'execute! connection
+                 "INSERT INTO idempotency_record_subjects (subject, method, path, operation, idempotency_key, stored_at_ms, about_subject) VALUES (?, 'POST', ?, ?, ?, ?, ?)"
+                 (append name (list stored-at about))))))))
+
 (defun store-events! (connection state)
   "Write the audit events of STATE as rows. The model gives an event no identifier, so each has
 the number of its place. No value."
@@ -366,6 +640,9 @@ the number of its place. No value."
   "Write STATE as rows, by the test's own SQL. No value."
   (store-accounts! connection state)
   (store-sessions! connection state)
+  (store-setup-tokens! connection state)
+  (store-api-tokens! connection state)
+  (store-records! connection state)
   (store-events! connection state))
 
 (defun accounts-in-database (connection)
@@ -391,6 +668,38 @@ the number of its place. No value."
                     :last-used-at last-used-at :revoked-at revoked-at)))
           (query-rows connection "SELECT id, subject, generation, issued_at_ms, last_used_at_ms, revoked_at_ms FROM sessions ORDER BY id")))
 
+(defun setup-tokens-in-database (connection)
+  "The setup tokens of the database in the form of PROJECTION."
+  (mapcar (lambda (row)
+            (mapcan #'list '(:id :subject :generation :issued-at :expires-at :consumed-at :revoked-at)
+                    row))
+          (query-rows connection "SELECT id, subject, generation, issued_at_ms, expires_at_ms, consumed_at_ms, revoked_at_ms FROM password_setup_tokens ORDER BY id")))
+
+(defun api-tokens-in-database (connection)
+  "The API tokens of the database in the form of PROJECTION."
+  (mapcar (lambda (row)
+            (destructuring-bind (id subject label . others) row
+              (list* :id id :subject subject :label label
+                     :permissions (mapcar #'first
+                                          (query-rows connection "SELECT permission FROM api_token_permissions WHERE token = ? ORDER BY permission" id))
+                     (mapcan #'list '(:generation :issued-at :last-used-at :expires-at :revoked-at)
+                             others))))
+          (query-rows connection "SELECT id, subject, label, generation, issued_at_ms, last_used_at_ms, expires_at_ms, revoked_at_ms FROM api_tokens ORDER BY id")))
+
+(defun records-in-database (connection)
+  "The records of the database in the form of PROJECTION. An operation of no command is the text
+itself."
+  (sort (mapcar (lambda (row)
+                  (destructuring-bind (caller path operation key stored-at about) row
+                    (list :caller caller
+                          :operation (or (find operation (mapcar #'car *history-created*)
+                                               :key #'history-record-operation :test #'equal)
+                                         operation)
+                          :target (and (< 1 (length path)) (subseq path 1))
+                          :key key :stored-at stored-at :about about)))
+                (query-rows connection "SELECT held.subject, held.path, held.operation, held.idempotency_key, held.stored_at_ms, about_subject FROM idempotency_records AS held LEFT JOIN idempotency_record_subjects AS named ON named.subject = held.subject AND named.method = held.method AND named.path = held.path AND named.operation = held.operation AND named.idempotency_key = held.idempotency_key"))
+        #'string< :key #'history-record-order))
+
 (defun events-in-database (connection)
   "The audit events of the database in the form of PROJECTION, in the order appended. A kind or
 an outcome that is not known is the text itself."
@@ -405,4 +714,7 @@ an outcome that is not known is the text itself."
   "The whole database in the form of PROJECTION, with production's identifiers in their order."
   (list :accounts (accounts-in-database connection)
         :sessions (sessions-in-database connection)
+        :setup-tokens (setup-tokens-in-database connection)
+        :api-tokens (api-tokens-in-database connection)
+        :records (records-in-database connection)
         :events (events-in-database connection)))

@@ -8,7 +8,10 @@ slot of the instance.")
                 #:declaration-default-kind #:declaration-key #:make-declaration #:make-rule
                 #:reveal-secret #:secret-handle #:secret-key-octets #:secret-key-text?
                 #:secret-reference-payload)
-  (:import-from #:konbini.lib.idempotency #:idempotency-fragment)
+  (:import-from #:konbini.lib.idempotency
+                #:idempotency-fragment #:keyed-request #:keyed-request-name #:look-up-request
+                #:recheck-request #:record-name-key #:record-name-method #:record-name-operation
+                #:record-name-path #:record-name-subject #:store-response!)
   (:import-from #:konbini.lib.lifecycle
                 #:check-operation! #:drain-service! #:make-health #:operation-remaining-ms
                 #:preflight-service! #:record-handle! #:service-health #:start-service!
@@ -35,6 +38,8 @@ slot of the instance.")
            #:hash-capacity-unavailable
            #:verifier-keys-invalid #:verifier-keys-invalid-reason #:verifier-keys-invalid-names
            #:wiped-secret-used #:attempt-budget-inconsistent
+           ;; until the integration of WP28 to WP30
+           #:koseki-not-built #:koseki-not-built-name #:%not-built
            ;; the refusal that names no argument, for the HTTP facet too
            #:%require-unprinted
            ;; password.lisp: the password policy, pure
@@ -86,6 +91,7 @@ slot of the instance.")
            #:call-with-attempt #:with-attempt
            ;; the service as its commands and its HTTP facet use it
            #:service-now #:service-identifier #:log-service-event! #:session-lifetimes
+           #:new-credential #:setup-token-lifetime #:api-token-maximum
            ;; create-admin.lisp, sign-in.lisp
            #:create-admin! #:sign-in!
            ;; account-rules.lisp, pure
@@ -99,4 +105,22 @@ slot of the instance.")
            #:list-sessions #:find-live-session #:rotate-session! #:revoke-session!
            #:revoke-sessions! #:%new-session-credential
            ;; password-change.lisp
-           #:find-password-candidate #:install-password! #:change-password!))
+           #:find-password-candidate #:install-password! #:change-password!
+           ;; keyed-records.lisp: the transaction of an operation that takes an idempotency key
+           #:look-up-keyed-request #:call-with-keyed-transaction
+           ;; setup-tokens.lisp, redemption.lisp
+           #:setup-token #:make-setup-token #:setup-token-id #:setup-token-subject
+           #:setup-token-issued-at #:setup-token-expires-at #:setup-token-generation
+           #:redemption-candidate #:redemption-token #:redemption-revision #:redemption-account
+           #:revoke-setup-tokens! #:issue-setup-token! #:find-redemption-candidate #:redeem!
+           #:redeem-setup-token!
+           ;; api-token-rules.lisp, pure
+           #:api-token-live? #:api-token-state #:effective-permissions
+           ;; api-tokens.lisp: the store of API tokens
+           #:api-token #:make-api-token #:api-token-id #:api-token-subject #:api-token-label
+           #:api-token-permissions #:api-token-issued-at #:api-token-last-used-at
+           #:api-token-expires-at #:api-token-generation #:api-token-revoked-at
+           #:revoke-api-tokens! #:create-api-token! #:rotate-api-token! #:revoke-api-token!
+           #:find-api-token #:list-api-tokens #:authenticate-api-token!
+           ;; account-state.lisp
+           #:judge-state-change #:set-account-state!))

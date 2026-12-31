@@ -7,13 +7,17 @@ Loading this system registers nothing: the application reads the manifests and t
                 #:collection-envelope #:created-response #:encode-cursor #:if-match?
                 #:make-body-validator #:make-cursor-scope #:make-entity-tag #:make-operation-stages
                 #:make-refusal #:make-validation-issue #:no-content-response #:outcome-refusal
-                #:page-request-after #:page-request-limit #:read-page-request #:refusal-issues
-                #:retrieval-response)
+                #:page-request-after #:page-request-limit #:read-page-request #:refusal?
+                #:refusal-issues #:retrieval-response)
+  (:import-from #:konbini.lib.idempotency
+                #:make-keyed-request #:make-record-name #:make-stored-response
+                #:stored-response-body #:stored-response-headers #:stored-response-status)
   (:import-from #:konbini.lib.identity #:context-subject-id)
   (:import-from #:konbini.lib.identity.constructor #:make-request-context)
   (:import-from #:konbini.lib.json
                 #:format-wire-timestamp #:json-array? #:json-array-from-list
-                #:json-object-from-alist #:json-object-get #:json-object?)
+                #:json-object-from-alist #:json-object-get #:json-object-members #:json-object?
+                #:parse-json #:parse-wire-timestamp #:wire-timestamp-malformed #:write-json)
   (:import-from #:konbini.lib.sqlite
                 #:query-value #:with-pooled-connection #:with-write-transaction)
   (:import-from #:konbini.lib.uuidv7 #:uuidv7?)
@@ -35,10 +39,26 @@ Loading this system registers nothing: the application reads the manifests and t
                 #:account-permissions #:account-state #:account-revision #:account-created-at
                 #:account-updated-at
                 #:find-account #:list-accounts #:replace-account!
-                #:change-password! #:+stored-permissions+)
+                #:change-password! #:+stored-permissions+
+                ;; WP28 to WP30
+                #:%not-built #:new-credential #:setup-token-lifetime #:api-token-maximum
+                #:look-up-keyed-request #:call-with-keyed-transaction
+                #:setup-token #:setup-token-id #:setup-token-issued-at #:setup-token-expires-at
+                #:setup-token-generation #:issue-setup-token! #:redeem-setup-token!
+                #:api-token #:api-token-id #:api-token-subject #:api-token-label
+                #:api-token-permissions #:api-token-issued-at #:api-token-last-used-at
+                #:api-token-expires-at #:api-token-generation #:api-token-revoked-at
+                #:api-token-state #:create-api-token! #:rotate-api-token! #:revoke-api-token!
+                #:find-api-token #:list-api-tokens #:authenticate-api-token!
+                #:provision-account! #:set-account-state!)
   (:export #:koseki-manifest #:koseki-fragment
            ;; authentication.lisp
            #:koseki-authenticator #:presented-session-text
+           ;; bearer.lisp, token-authentication.lisp
+           #:presented-bearer-text #:token-answer
+           ;; keyed.lisp, for every operation that takes an idempotency key
+           #:koseki-gate #:stored-answer #:not-replayable-response #:replayed-answer
+           #:record-answer
            ;; sign-in-route.lisp and what it answers
            #:admit-sign-in! #:sign-in-validator #:sign-in-stages #:session-body
            ;; cookie.lisp
@@ -51,4 +71,11 @@ Loading this system registers nothing: the application reads the manifests and t
            ;; account-body.lisp and account-input.lisp
            #:account-body #:account-entity-tag #:account-changes-validator
            ;; password-route.lisp
-           #:password-change-validator #:admit-password-change!))
+           #:password-change-validator #:admit-password-change!
+           ;; setup-token-routes.lisp
+           #:setup-token-metadata #:issued-setup-token-body #:admit-redemption!
+           #:redemption-validator
+           ;; api-token-body.lisp
+           #:api-token-metadata #:api-token-body #:api-token-creation-validator
+           ;; subject-routes.lisp
+           #:subject-creation-validator #:subject-state-validator))

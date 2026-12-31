@@ -32,7 +32,29 @@ indexes of 0003 and 0004 by subject end in ID. AUDIT_EVENTS_BY_TIME is for the r
 (ADR 0014, \"Audit access and retention\").
 
 0004-sessions creates sessions: a row is active while REVOKED_AT_MS is NULL. VERIFIER is what
-MAKE-VERIFIER makes and GENERATION the label of its key. No column holds an expiry."
+MAKE-VERIFIER makes and GENERATION the label of its key. No column holds an expiry.
+
+0005-password-setup-tokens creates password_setup_tokens (ADR 0014, \"Password setup tokens\";
+PST-01 to PST-05). VERIFIER and GENERATION are as a session's, of the token key. EXPIRES_AT_MS is
+stored, unlike a session's: a changed setting does not move the end of a token that somebody was
+handed. A row is active while CONSUMED_AT_MS and REVOKED_AT_MS are both NULL, and never has both;
+each is a time and not a mark, since the retention floor counts from it.
+
+0006-api-tokens creates two tables (ADR 0014, \"API token lifetime and limits\"; TOK-01 to TOK-10):
+- api_tokens: LABEL is NULL for a token without one, and two tokens may have the same (the owner's
+  answer 3A). LAST_USED_AT_MS is NULL for a token that was never used, EXPIRES_AT_MS for one that
+  does not expire, and its CHECK then holds, as SQLite takes a CHECK that is NULL. REVOKED_AT_MS is
+  NULL while nobody has revoked it.
+- api_token_permissions: the fixed grant, which no change of the account's own permissions touches.
+
+0007-idempotency-record-subjects creates the table of the same name (decision 26 of the Phase 3
+plan; the owner's answer 21): one row for each keyed record whose stored response speaks of another
+account than its caller's, which today is the creation of an account. ABOUT_SUBJECT is that account.
+The primary key is the five parts of the record's name, which DELETE-RECORD! takes, and SUBJECT is
+the caller, as in the library's table. No key refers to that table: its rows are the library's own
+to replace and to remove. STORED_AT_MS is the record's, so that the two are removed at one age.
+The finalization of a deletion removes the rows about its account before the account (WP36): the
+foreign key refuses the other order."
   (make-registry
    "koseki"
    (list (make-migration
@@ -93,4 +115,58 @@ MAKE-VERIFIER makes and GENERATION the label of its key. No column holds an expi
   revoked_at_ms INTEGER
 ) STRICT"
             "CREATE INDEX sessions_by_subject ON sessions (subject, id)")
-          "b77ae5e3a16d5f300aa63c501c80a69ec49985fd125aa67ad64a3af9c8cfd9ef"))))
+          "b77ae5e3a16d5f300aa63c501c80a69ec49985fd125aa67ad64a3af9c8cfd9ef")
+         (make-migration
+          "0005-password-setup-tokens"
+          '("CREATE TABLE password_setup_tokens (
+  id TEXT NOT NULL PRIMARY KEY,
+  subject TEXT NOT NULL REFERENCES accounts (subject),
+  verifier BLOB NOT NULL
+    CONSTRAINT password_setup_tokens_verifier_length CHECK (length(verifier) = 32),
+  generation TEXT NOT NULL,
+  issued_at_ms INTEGER NOT NULL,
+  expires_at_ms INTEGER NOT NULL,
+  consumed_at_ms INTEGER,
+  revoked_at_ms INTEGER,
+  CONSTRAINT password_setup_tokens_expiry_after_issue CHECK (expires_at_ms > issued_at_ms),
+  CONSTRAINT password_setup_tokens_one_end CHECK (consumed_at_ms IS NULL OR revoked_at_ms IS NULL)
+) STRICT"
+            "CREATE INDEX password_setup_tokens_by_subject ON password_setup_tokens (subject, id)")
+          "0a63ff0e7f9b75e86c2379911dd22599b70b2965fef50c34842589d9e4ac555b")
+         (make-migration
+          "0006-api-tokens"
+          '("CREATE TABLE api_tokens (
+  id TEXT NOT NULL PRIMARY KEY,
+  subject TEXT NOT NULL REFERENCES accounts (subject),
+  label TEXT,
+  verifier BLOB NOT NULL
+    CONSTRAINT api_tokens_verifier_length CHECK (length(verifier) = 32),
+  generation TEXT NOT NULL,
+  issued_at_ms INTEGER NOT NULL,
+  last_used_at_ms INTEGER,
+  expires_at_ms INTEGER,
+  revoked_at_ms INTEGER,
+  CONSTRAINT api_tokens_expiry_after_issue CHECK (expires_at_ms > issued_at_ms)
+) STRICT"
+            "CREATE INDEX api_tokens_by_subject ON api_tokens (subject, id)"
+            "CREATE TABLE api_token_permissions (
+  token TEXT NOT NULL REFERENCES api_tokens (id),
+  permission TEXT NOT NULL,
+  PRIMARY KEY (token, permission)
+) STRICT")
+          "7bfca4198705a6b409c287aac2121b340b981e388cf1daf1276989ed8ac375bb")
+         (make-migration
+          "0007-idempotency-record-subjects"
+          '("CREATE TABLE idempotency_record_subjects (
+  about_subject TEXT NOT NULL REFERENCES accounts (subject),
+  subject TEXT NOT NULL,
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  stored_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (subject, method, path, operation, idempotency_key)
+) STRICT"
+            "CREATE INDEX idempotency_record_subjects_by_about ON idempotency_record_subjects (about_subject)"
+            "CREATE INDEX idempotency_record_subjects_by_stored_at ON idempotency_record_subjects (stored_at_ms)")
+          "5b4f8255206dddfc7e9450880abd545ed5a8345153d22eb0688aae073a3377e7"))))

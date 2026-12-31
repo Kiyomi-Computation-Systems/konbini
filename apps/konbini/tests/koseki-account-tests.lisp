@@ -609,7 +609,8 @@ transactions begin only when both requests have come so far."
   ;; WATCHED: a status left out here
   (let ((recorder nil)
         (pointers '("/paths/~1api~1v1~1accounts~1me/get" "/paths/~1api~1v1~1accounts~1me/patch"
-                    "/paths/~1api~1v1~1admin~1accounts~1subjects")))
+                    "/paths/~1api~1v1~1admin~1accounts~1subjects/get"
+                    "/paths/~1api~1v1~1admin~1accounts~1subjects~1{subject_id}/")))
     (ksa-call
      (lambda (application port events path)
        (declare (ignore application events))

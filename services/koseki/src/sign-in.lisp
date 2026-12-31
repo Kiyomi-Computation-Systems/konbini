@@ -19,10 +19,8 @@ NIL. When it may not, SETTLE has been called with :FAILED."
                  (values nil nil)))))))
 
 (defun %new-session-credential (service now)
-  "A new :SESSION credential of SERVICE. The octets of its secret are left in it alone."
-  (let ((secret (funcall (%random-octets service) +credential-secret-octets+)))
-    (unwind-protect (make-credential :session (service-identifier service now) secret)
-      (fill secret 0))))
+  "NEW-CREDENTIAL of a session."
+  (new-credential service :session now))
 
 (defun %store-sign-in! (service candidate replacement credential request-id now)
   "Step 4 of SIGN-IN!: the SESSION of CREDENTIAL, or NIL when CANDIDATE is no longer what was

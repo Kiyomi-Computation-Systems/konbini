@@ -35,13 +35,20 @@ database."
                (:file "account-rules")
                (:file "account-records")
                (:file "session-operations")
-               (:file "password-change"))
+               (:file "password-change")
+               (:file "keyed-records")
+               (:file "setup-tokens")
+               (:file "redemption")
+               (:file "api-token-rules")
+               (:file "api-tokens")
+               (:file "account-state"))
   :in-order-to ((test-op (test-op "konbini.service.koseki/tests"))))
 
 (defsystem "konbini.service.koseki/http"
   :description "The HTTP facet of konbini.service.koseki."
   :license "BSD-3-Clause"
-  :depends-on ("alexandria" "konbini.lib.http" "konbini.lib.identity" "konbini.lib.json"
+  :depends-on ("alexandria" "konbini.lib.http" "konbini.lib.idempotency"
+               "konbini.lib.identity" "konbini.lib.json"
                "konbini.lib.openapi" "konbini.lib.sqlite" "konbini.lib.uuidv7"
                "konbini.service.koseki" "serapeum")
   :pathname "src/http/"
@@ -49,7 +56,10 @@ database."
   :components ((:file "package")
                (:file "cookie")
                (:file "cookie-reader")
+               (:file "bearer")
+               (:file "token-authentication")
                (:file "authentication")
+               (:file "keyed")
                (:file "pages")
                (:file "session-body")
                (:file "sign-in-route")
@@ -58,6 +68,10 @@ database."
                (:file "session-routes")
                (:file "password-route")
                (:file "account-routes")
+               (:file "setup-token-routes")
+               (:file "api-token-body")
+               (:file "api-token-routes")
+               (:file "subject-routes")
                (:file "routes")
                ;; The fragments are compiled into fragment.lisp.
                (:static-file "openapi.yaml" :pathname "../../openapi.yaml")
@@ -70,8 +84,9 @@ database."
   :depends-on ("konbini.service.koseki" "konbini.service.koseki/http" "alexandria"
                "ironclad/digest/md5" "ironclad/digest/sha1" "ironclad/digest/sha256"
                "konbini.lib.config" "konbini.lib.http" "konbini.lib.idempotency"
-               "konbini.lib.identity" "konbini.lib.json" "konbini.lib.lifecycle"
-               "konbini.lib.logging" "konbini.lib.sqlite" "konbini.lib.test-support"
+               "konbini.lib.identity" "konbini.lib.identity/fixture" "konbini.lib.json"
+               "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.sqlite"
+               "konbini.lib.test-support"
                "konbini.lib.uuidv7" "parachute" "serapeum" "sqlite")
   :pathname "tests/"
   :serial t
@@ -126,6 +141,18 @@ database."
                (:file "account-replacement-tests")
                (:file "account-body-tests")
                (:file "account-input-tests")
+               (:file "keyed-record-tests")
+               (:file "keyed-answer-tests")
+               (:file "bearer-tests")
+               (:file "setup-token-tests")
+               (:file "redemption-tests")
+               (:file "setup-token-body-tests")
+               (:file "api-token-rule-tests")
+               (:file "api-token-store-tests")
+               (:file "api-token-body-tests")
+               (:file "token-authentication-tests")
+               (:file "account-state-tests")
+               (:file "subject-input-tests")
                (:file "query-plan-tests")
                (:file "store-history-tests"))
   :perform (test-op (operation component)
