@@ -205,6 +205,59 @@
      ("koseki.database.checkout-timeout-ms" . "100")
      ("koseki.database.readiness-timeout-ms" . "100"))))
 
+(define-test a-change-that-ends-before-its-handler-gives-its-unit-back
+  ;; the thread is interrupted as its admission answers, as the library's
+  ;; BUDGET-A-THREAD-THAT-LEAVES-AS-ITS-ADMISSION-ANSWERS does: the release has the ticket.
+  ;; WATCH IT FAIL: the release settles :FAILED
+  (ksi-call
+   (lambda (application port events path hasher)
+     (declare (ignore events hasher))
+     (let ((headers (ks-session-headers port "hana"))
+           (budget (konbini.service.koseki:koseki-attempt-budget
+                    (spine-service application "koseki"))))
+       (sb-int:encapsulate 'konbini.service.koseki.http:admit-password-change! 'ksp-released
+                           (lambda (next &rest arguments)
+                             (multiple-value-prog1 (apply next arguments)
+                               (sb-thread:interrupt-thread
+                                sb-thread:*current-thread*
+                                (lambda ()
+                                  (error 'konbini.lib.lifecycle:operation-aborted))))))
+       (unwind-protect
+            (let ((made (kso-call-made 'konbini.service.koseki:make-password
+                                       (lambda ()
+                                         (ksp-refused! 500 "internal_error" port headers)))))
+              ;; the validator's alone: the handler was not reached
+              (is = 1 (length made)))
+         (sb-int:unencapsulate 'konbini.service.koseki.http:admit-password-change! 'ksp-released))
+       (is = 0 (konbini.service.koseki:tracked-entry-count budget))
+       (is = 1 (ksp-version path))))))
+
+(define-test the-first-password-is-wiped-when-the-second-cannot-be-made
+  ;; WATCH IT FAIL: both made as arguments of CHANGE-PASSWORD!, outside every cleanup
+  (ksi-call
+   (lambda (application port events path hasher)
+     (declare (ignore application events hasher))
+     (let ((headers (ks-session-headers port "hana"))
+           (calls 0)
+           (made '()))
+       ;; the validator's, then the handler's of the current password and of the new one
+       (sb-int:encapsulate 'konbini.service.koseki:make-password 'ksp-second
+                           (lambda (next text)
+                             (when (= 3 (incf calls))
+                               (error 'konbini.lib.lifecycle:operation-aborted))
+                             (let ((password (funcall next text)))
+                               (push password made)
+                               password)))
+       (unwind-protect (ksp-refused! 500 "internal_error" port headers)
+         (sb-int:unencapsulate 'konbini.service.koseki:make-password 'ksp-second))
+       (is = 3 calls)
+       (is = 2 (length made))
+       (dolist (password made)
+         (true (kso-wiped? (lambda ()
+                             (konbini.service.koseki:password-problem
+                              password (konbini.service.koseki:make-blocklist ""))))))
+       (is = 1 (ksp-version path))))))
+
 (define-test nothing-of-a-password-change-shows-or-keeps-a-password
   ;; WATCH IT FAIL: a value in an issue; a PASSWORD left on a refusal
   (ksi-call

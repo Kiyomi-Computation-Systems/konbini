@@ -112,6 +112,11 @@ leaves no record: a retry presents the replaced session and is 401."
                     (make-refusal "unauthorized")))
            (wipe-credential! credential)))))))
 
+(defun presented-session? (id private)
+  "True when ID names the session of the private value PRIVATE: false for a principal that has
+none."
+  (equal id (getf private :session-id)))
+
 (defun delete-session-stages (service context)
   "DELETE /sessions/{session_id}, for a session: sign out, or end another of one's sessions.
 :VALIDATE refuses a PATH-IDENTIFIER-ISSUE of \"session_id\" with validation_error. The handler calls
@@ -128,8 +133,7 @@ REVOKE-SESSION! in one write transaction, the subject as actor:
                (let ((issue (path-identifier-issue request "session_id")))
                  (if issue
                      (values :refuse (make-refusal "validation_error" :issues (list issue)))
-                     (values :pass (cdr (assoc "session_id" (getf request :path-parameters)
-                                               :test #'string=))))))
+                     (values :pass (path-identifier request "session_id")))))
    :handler (lambda (context request id private)
               (let ((subject (context-subject-id context)))
                 (ecase (%call-with-sessions
@@ -144,6 +148,6 @@ REVOKE-SESSION! in one write transaction, the subject as actor:
                                              :idle-ms idle-ms))))
                   ((:revoked :unchanged)
                    (no-content-response
-                    :headers (and (string= id (getf private :session-id))
+                    :headers (and (presented-session? id private)
                                   (list :set-cookie (cleared-session-cookie)))))
                   (:not-found (make-refusal "not_found")))))))

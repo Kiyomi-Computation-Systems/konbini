@@ -111,7 +111,7 @@ image: see CALL-WITH-DIRECTORY.")
                 #:session-body
                 #:koseki-administration-manifest
                 #:list-page-scope #:read-list-page #:list-page-after #:list-page-answer
-                #:path-identifier-issue
+                #:path-identifier-issue #:presented-session?
                 #:account-body #:account-entity-tag #:account-changes-validator
                 #:password-change-validator #:admit-password-change!
                 #:presented-bearer-text #:token-answer

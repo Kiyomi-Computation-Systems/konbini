@@ -68,6 +68,8 @@ Loading this system registers nothing: the application reads the manifests and t
            ;; pages.lisp, for every list of this service
            #:list-page-scope #:read-list-page #:list-page-after #:list-page-answer
            #:path-identifier-issue
+           ;; session-routes.lisp
+           #:presented-session?
            ;; account-body.lisp and account-input.lisp
            #:account-body #:account-entity-tag #:account-changes-validator
            ;; password-route.lisp

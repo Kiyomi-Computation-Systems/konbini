@@ -46,7 +46,8 @@ reads the login name of the account SUBJECT on a pooled connection and calls RES
 it and CLIENT-ADDRESS, the two keys of a sign-in. For an account that is gone it reserves the
 client's unit alone and passes: the handler answers unauthorized. At a limit: rate_limited with its
 seconds as RETRY-AFTER, and nothing is reserved. It runs with interrupts held off: one statement, no
-transaction."
+transaction. So it can wait for a pooled connection, up to the checkout timeout, with interrupts
+held off; no product code interrupts a request thread."
   (let ((login-name (with-pooled-connection (connection (koseki-pool service))
                       (values (query-value
                                connection "SELECT login_name FROM accounts WHERE subject = ?"
@@ -57,6 +58,16 @@ transaction."
       (if ticket
           (values :pass ticket)
           (values :refuse (make-refusal "rate_limited" :retry-after seconds))))))
+
+(defun %call-with-passwords (current new function)
+  "The values of FUNCTION, called with the PASSWORDs of the strings CURRENT and NEW. Each one that
+was made is wiped on every exit, also when making the second signals."
+  (let ((first (make-password current)))
+    (unwind-protect
+         (let ((second (make-password new)))
+           (unwind-protect (funcall function first second)
+             (wipe-password! second)))
+      (wipe-password! first))))
 
 (defun change-password-stages (service context)
   "The operation stages of PUT /me/password, of SERVICE, for a session, with the budget after the
@@ -85,12 +96,15 @@ An Idempotency-Key that is sent changes nothing and leaves no record or digest."
                      (settle-attempt! (koseki-attempt-budget service) ticket :refunded))
    :handler (lambda (context request input ticket private)
               (destructuring-bind (current new) input
-                (handler-case (change-password! service ticket
-                                                :subject (context-subject-id context)
-                                                :session-id (getf private :session-id)
-                                                :current (make-password current)
-                                                :new (make-password new)
-                                                :request-id (getf request :request-id))
+                (handler-case
+                    (%call-with-passwords
+                     current new
+                     (lambda (current new)
+                       (change-password! service ticket
+                                         :subject (context-subject-id context)
+                                         :session-id (getf private :session-id)
+                                         :current current :new new
+                                         :request-id (getf request :request-id))))
                   (hash-capacity-unavailable ()
                     (make-refusal "service_unavailable" :retry-after 1))
                   (:no-error (outcome)
