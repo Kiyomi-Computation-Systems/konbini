@@ -116,7 +116,7 @@ image: see CALL-WITH-DIRECTORY.")
                 #:lost-generations #:generation-digest #:accepted-generation-rows
                 #:judge-generations #:count-dependent-artifacts #:record-accepted-generations!
                 #:*koseki-invariants* #:invariant #:make-invariant #:invariant-name
-                #:invariant-severity #:invariant-findings
+                #:invariant-severity #:invariant-query #:invariant-findings
                 #:finding #:make-finding #:finding-name #:finding-severity #:finding-count
                 #:finding-subjects
                 #:audit-database!

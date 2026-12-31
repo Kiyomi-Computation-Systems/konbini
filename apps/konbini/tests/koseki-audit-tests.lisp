@@ -185,12 +185,14 @@ or, of a refusal, the list of the status and the code."
 
 (define-test a-cursor-of-the-audit-events-is-good-for-its-administrator-and-its-filters-alone
   ;; ADR 0003: a cursor "cannot be reused across subjects". WATCHED: the filters left out of the
-  ;; scope; one subject for every administrator
+  ;; scope; one subject for every administrator; the operation of the subjects' list for the audit's
   (kse-call
    (lambda (port path events admin)
      (declare (ignore events))
      (dolist (number '(1 2 3)) (kse-add! path number))
      (ksa-administrator! path +ksi-ren+ "ren")
+     ;; a second account, so that the first page of the subjects has a next one
+     (ksi-add-account! path (ksa-number 1) "n1")
      (let ((refused '(422 "invalid_cursor"))
            (ren (ks-token-headers +ksi-ren+ :admin? t))
            (time "2023-11-14T22:13:20Z"))
@@ -207,10 +209,12 @@ or, of a refusal, the list of the status and the code."
              (let ((filtered (cursor-of (format nil "?limit=1&~A" filter))))
                (is equal '(2) (page (format nil "?limit=1&~A&cursor=~A" filter filtered)) "~A" filter)
                (is equal refused (page (format nil "?limit=1&cursor=~A" filtered)) "~A" filter)))
-           ;; another list's cursor
-           (is equal refused
-               (page (format nil "?limit=1&cursor=~A"
-                             (nth-value 1 (ksa-page port "?limit=1" admin)))))
+           ;; another list's cursor, and this one for another list
+           (let ((subjects (nth-value 1 (ksa-page port "?limit=1" admin))))
+             (true subjects "the subjects have no next page")
+             (is equal refused (page (format nil "?limit=1&cursor=~A" subjects)))
+             (is equal refused
+                 (ksa-page port (format nil "?limit=1&cursor=~A" cursor) admin)))
            ;; each character changed in turn
            (dotimes (index (length cursor))
              (let ((changed (copy-seq cursor)))

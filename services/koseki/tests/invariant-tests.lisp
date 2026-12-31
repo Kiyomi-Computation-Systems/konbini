@@ -250,6 +250,25 @@ rows of *INVARIANT-SOUND-ROWS*.")
          ,(format nil "UPDATE sessions SET revoked_at_ms = NULL WHERE id = '~A'" (uuid 31)))
         ("no-active-session-from-before-a-password-change" ,owner
          ,(format nil "UPDATE sessions SET revoked_at_ms = NULL WHERE id = '~A'" (uuid 32)))
+        ;; a session issued between two changes of the password is from before the later one
+        ("no-active-session-from-before-a-password-change" (,(uuid 20) ,(uuid 20))
+         ,(invariant-event 50 "password_changed" :subject 20 :actor 20)
+         ,(format nil "UPDATE password_credentials SET version = 3 WHERE subject = '~A'" (uuid 20)))
+        ;; and so of two disablements: the one session that stands was signed in between them
+        ("no-active-session-from-before-a-disablement" ,owner
+         ,(format nil "UPDATE sessions SET revoked_at_ms = 9 WHERE id IN ('~A', '~A')"
+                  (uuid 34) (uuid 35))
+         ,(invariant-event 50 "account_disabled" :subject 20 :actor 11)
+         ,(format nil "INSERT INTO sessions VALUES ('~A', '~A', zeroblob(32), 's2', 5, 5, NULL)"
+                  (uuid 37) (uuid 20))
+         ,(invariant-event 51 "session_issued" :subject 20 :resource 37 :actor 20)
+         ,(invariant-event 52 "account_disabled" :subject 20 :actor 11)
+         ,(format nil "UPDATE accounts SET revision = 4 WHERE subject = '~A'" (uuid 20)))
+        ;; the successor of a rotation, whose one event is of the rotation
+        ("no-active-session-from-before-a-disablement" ,owner
+         ,(format nil "UPDATE sessions SET revoked_at_ms = 9 WHERE id = '~A'" (uuid 35))
+         ,(invariant-event 50 "account_disabled" :subject 20 :actor 11)
+         ,(format nil "UPDATE accounts SET revision = 3 WHERE subject = '~A'" (uuid 20)))
         ("session-with-revocation-event-is-revoked" ,owner
          ,(format nil "UPDATE sessions SET revoked_at_ms = NULL WHERE id = '~A'" (uuid 36)))
         ,@(mapcar (lambda (number kind)
@@ -579,6 +598,77 @@ constraint, so that a row the schema refuses can be written."
                                 (list (format nil "UPDATE audit_events SET occurred_at_ms = 5 WHERE id >= '~A'"
                                               (invariant-uuid 72))))
                         72))))
+
+;;; A check that was rewritten for its cost, beside the query it replaced
+
+(defparameter *invariant-old-revocation-query*
+  "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE resource = held.id AND kind = 'session_revoked')")
+
+(defun invariant-revocation-rows (connection)
+  "Two values: the sorted rows of the old query and of the check that is there now."
+  (flet ((rows (query)
+           (sort (mapcar (lambda (row) (or (first row) "")) (query-rows connection query))
+                 #'string<)))
+    (values (rows *invariant-old-revocation-query*)
+            (rows (invariant-query (find "session-with-revocation-event-is-revoked"
+                                         *koseki-invariants*
+                                         :key #'invariant-name :test #'string=))))))
+
+(defun invariant-map-plants (function)
+  "Call FUNCTION with the rows under each planted violation and with its statements."
+  (flet ((each (rows plants)
+           (dolist (plant plants) (funcall function rows (cddr plant)))))
+    (each '() *invariant-plants*)
+    (each *invariant-owner-rows* *invariant-owner-plants*)
+    (each *invariant-token-rows* *invariant-token-plants*)))
+
+(define-test the-check-of-revoked-sessions-reports-what-the-query-it-replaced-did
+  ;; WATCHED: the events not grouped, so that a session with two is counted twice
+  (with-database (path)
+    (with-connection (connection path)
+      (loosen! connection)
+      (dolist (statement (append *invariant-sound-rows* *invariant-owner-rows*
+                                 (list (format nil "UPDATE sessions SET revoked_at_ms = NULL WHERE id = '~A'"
+                                               (invariant-uuid 36))
+                                       ;; two revocations of one session
+                                       (invariant-event 90 "session_revoked" :subject 20
+                                                                             :resource 36 :actor 11)
+                                       (invariant-event 91 "session_revoked" :subject 20 :actor 11))))
+        (execute! connection statement))
+      (multiple-value-bind (old new) (invariant-revocation-rows connection)
+        (is equal (list (invariant-uuid 20)) old)
+        (is equal old new))))
+  ;; every planted violation of every check
+  (invariant-map-plants
+   (lambda (rows statements)
+     (with-database (path)
+       (with-connection (connection path)
+         (loosen! connection)
+         (dolist (statement (append *invariant-sound-rows* rows statements))
+           (execute! connection statement))
+         (multiple-value-bind (old new) (invariant-revocation-rows connection)
+           (is equal old new "after ~A" statements))))))
+  ;; and the rows of 200 histories, as they are and with every session made to stand
+  (let ((reported 0))
+    (with-database (path)
+      (true (history-property
+             "the old query and the new report the same sessions"
+             (lambda (history)
+               (with-connection (connection path)
+                 (with-write-transaction (connection)
+                   (dolist (table *history-tables*)
+                     (execute! connection (format nil "DELETE FROM ~A" table)))
+                   (store-state! connection (history-end history)))
+                 (flet ((same? ()
+                          (multiple-value-bind (old new) (invariant-revocation-rows connection)
+                            (incf reported (length old))
+                            (equal old new))))
+                   (and (same?)
+                        (progn (execute! connection "UPDATE sessions SET revoked_at_ms = NULL")
+                               (same?))))))
+             :cases 200)))
+    ;; or nothing was compared
+    (true (< 50 reported))))
 
 (define-test every-check-has-a-violation-planted
   ;; WP34 adds its check to the list and its plant here

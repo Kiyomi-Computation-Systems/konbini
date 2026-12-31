@@ -13,6 +13,17 @@
         (list outcome (konbini.lib.http:refusal-code value))
         (list outcome (konbini.lib.identity:context-subject-id value) private))))
 
+(define-test the-authenticator-of-what-is-no-service-is-refused-at-once-and-says-no-value
+  ;; the application takes the authenticator at the start, not at the first request. WATCHED: the
+  ;; argument not checked
+  (dolist (other (list nil "canary-argument"))
+    (let ((condition (handler-case (progn (koseki-authenticator other) nil)
+                       (type-error (condition) condition))))
+      (true condition)
+      (when condition
+        (is eq :redacted (type-error-datum condition))
+        (false (search "canary" (princ-to-string condition)))))))
+
 (define-test an-unsafe-request-without-its-csrf-token-is-forbidden-and-touches-nothing
   ;; WATCHED: skip the check when the header is absent (the plan's second watched failure of WP23)
   (with-database (path)

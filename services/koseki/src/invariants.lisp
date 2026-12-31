@@ -118,8 +118,9 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; time copied; invariant 6. The sessions of one sign-in are those with its subject and issue
    ;; time, so of N sign-ins in one millisecond N sessions are active at most. Retention removes the
    ;; oldest events first, in batches that may part two of one millisecond: only while an older one
-   ;; stands are all those of the sign-in there. This check and the two of what came before a change
-   ;; read the events once, and not once for each session: an account may have thousands of each
+   ;; stands are all those of the sign-in there. This check, the two of what came before a change and the
+   ;; one of a revocation read the events once, and not once for each session: an account may have
+   ;; thousands of each
    (make-invariant "sign-in-has-one-active-session"
                    "SELECT held.subject FROM (SELECT subject, issued_at_ms, count(*) AS active FROM sessions WHERE revoked_at_ms IS NULL GROUP BY subject, issued_at_ms HAVING count(*) > 1) AS held JOIN (SELECT subject, occurred_at_ms, count(*) AS issued FROM audit_events WHERE kind = 'session_issued' GROUP BY subject, occurred_at_ms) AS made ON made.subject = held.subject AND made.occurred_at_ms = held.issued_at_ms WHERE held.active > made.issued AND EXISTS (SELECT 1 FROM audit_events WHERE occurred_at_ms < held.issued_at_ms)")
    ;; PWD-07 with SES-05: every session there was has ended. The order is that in which the events
@@ -132,7 +133,7 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
                    "SELECT held.subject FROM sessions AS held JOIN (SELECT subject, max(rowid) AS latest FROM audit_events WHERE kind = 'account_disabled' GROUP BY subject) AS disabled ON disabled.subject = held.subject JOIN (SELECT resource, min(rowid) AS earliest FROM audit_events WHERE kind IN ('session_issued', 'session_rotated') GROUP BY resource) AS made ON made.resource = held.id WHERE held.revoked_at_ms IS NULL AND made.earliest < disabled.latest")
    ;; SES-04: "mark it revoked once and append a safe audit event"; invariant 4
    (make-invariant "session-with-revocation-event-is-revoked"
-                   "SELECT subject FROM sessions AS held WHERE revoked_at_ms IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE resource = held.id AND kind = 'session_revoked')")
+                   "SELECT held.subject FROM sessions AS held JOIN (SELECT resource FROM audit_events WHERE kind = 'session_revoked' GROUP BY resource) AS ended ON ended.resource = held.id WHERE held.revoked_at_ms IS NULL")
    ;; SES-01: "with current key generation, verifier"; the verifier is one HMAC-SHA-256
    (make-invariant "session-verifier-is-32-octets"
                    "SELECT subject FROM sessions WHERE typeof(verifier) <> 'blob' OR length(verifier) <> 32")

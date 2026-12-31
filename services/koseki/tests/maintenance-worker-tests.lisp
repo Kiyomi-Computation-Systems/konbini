@@ -567,6 +567,172 @@ worker came first."
           (false (eq (first connections) (worker-world-connection world))))
         :open? nil)))))
 
+;;; What the supervisor is made with, and a replacement
+
+(defun worker-observation (service)
+  (first (konbini.lib.lifecycle:supervisor-observations
+          (konbini.service.koseki::%supervisor service))))
+
+(defun worker-state (service)
+  (konbini.lib.lifecycle:worker-observation-state (worker-observation service)))
+
+(defun worker-tick! (service)
+  "One pass of the supervisor of SERVICE, on this thread, at its clock now."
+  (konbini.lib.lifecycle:supervisor-tick! (konbini.service.koseki::%supervisor service)))
+
+(defun worker-await-state! (service state generation)
+  (await! (format nil "generation ~D ~(~A~)" generation state)
+          (lambda ()
+            (let ((observation (worker-observation service)))
+              (and (eq state (konbini.lib.lifecycle:worker-observation-state observation))
+                   (= generation
+                      (konbini.lib.lifecycle:worker-observation-generation observation)))))))
+
+(define-test a-stalled-worker-is-given-the-configured-wait-to-end
+  ;; application.worker.cancel-wait-ms. WATCHED: a fixed number in the place of the setting
+  (with-database (path)
+    (let ((now 0)
+          (entered (sb-thread:make-semaphore))
+          (go-on (sb-thread:make-semaphore)))
+      (worker-call-encapsulated
+       'run-maintenance-batch! 'worker-held-batch
+       (lambda (next &rest arguments)
+         (sb-thread:signal-semaphore entered)
+         (sb-thread:wait-on-semaphore go-on)
+         (apply next arguments))
+       (lambda ()
+         (with-started-service (service ledger (service-of
+                                                (slice-for path)
+                                                :clock (lambda () now)
+                                                :claims-open? (constantly t)
+                                                :worker-settings '(:restart-max 5
+                                                                   :restart-window-seconds 3600
+                                                                   :cancel-wait-ms 7000)))
+           (unwind-protect
+                (progn
+                  (true (sb-thread:wait-on-semaphore entered :timeout 60))
+                  (setf now 300001)
+                  (worker-tick! service)
+                  (is eq :stalled (worker-state service))
+                  (setf now (+ 300001 6999))
+                  (worker-tick! service)
+                  (is eq :stalled (worker-state service))
+                  (setf now (+ 300001 7000))
+                  (worker-tick! service)
+                  (is eq :terminal (worker-state service)))
+             (sb-thread:signal-semaphore go-on 1000))))))))
+
+(define-test a-failing-worker-is-restarted-as-often-as-configured
+  ;; application.worker.restart-max. WATCHED: a fixed number in the place of the setting
+  (with-database (path)
+    (let ((now 0)
+          (open? nil))
+      (worker-call-encapsulated
+       'run-maintenance-batch! 'worker-ever-failing
+       (lambda (next &rest arguments)
+         (declare (ignore next arguments))
+         (error 'database-statement-failed))
+       (lambda ()
+         (with-started-service (service ledger (service-of
+                                                (slice-for path)
+                                                :clock (lambda () now)
+                                                :claims-open? (lambda () open?)
+                                                :worker-settings '(:restart-max 2
+                                                                   :restart-window-seconds 3600
+                                                                   :cancel-wait-ms 10000)))
+           (setf open? t)
+           (dolist (generation '(1 2))
+             (worker-await-state! service :failed generation)
+             ;; the restart is scheduled, then due
+             (worker-tick! service)
+             (incf now 60000)
+             (worker-tick! service))
+           (await! "the third failure"
+                   (lambda ()
+                     (and (= 3 (konbini.lib.lifecycle:worker-observation-generation
+                                (worker-observation service)))
+                          (member (worker-state service) '(:failed :terminal)))))
+           (worker-tick! service)
+           (is eq :terminal (worker-state service))
+           (is eq :restart-budget-exhausted
+               (konbini.lib.lifecycle:worker-observation-reason (worker-observation service)))))))))
+
+(define-test a-worker-reports-only-once-its-connection-is-open
+  ;; ADR 0007, the initial-report rule. The open is held, and then fails. WATCHED: the report made
+  ;; before the connection is opened
+  (with-database (path)
+    (let ((service (service-at path))
+          (ledger (make-handle-ledger))
+          (entered (sb-thread:make-semaphore))
+          (go-on (sb-thread:make-semaphore)))
+      (worker-call-encapsulated
+       'konbini.lib.sqlite:open-connection! 'worker-unopened
+       (lambda (next path role)
+         (cond ((search "maintenance" (sb-thread:thread-name sb-thread:*current-thread*))
+                (sb-thread:signal-semaphore entered)
+                (sb-thread:wait-on-semaphore go-on)
+                (error 'database-statement-failed))
+               (t (funcall next path role))))
+       (lambda ()
+         (unwind-protect
+              (progn
+                (call-with-opening #'open-and-fake
+                                   (lambda () (start-service! service (open-context) ledger)))
+                (true (sb-thread:wait-on-semaphore entered :timeout 60))
+                (is eq :starting (worker-state service))
+                (true (health-degraded? (service-health service)))
+                (sb-thread:signal-semaphore go-on)
+                (worker-await-state! service :failed 1))
+           (sb-thread:signal-semaphore go-on 1000)
+           (stop-and-release! service ledger)))))))
+
+(define-test the-replacement-of-a-stalled-worker-starts-a-new-run
+  ;; the state model, "after a stall, the replacement starts a new run": from the first step, at its
+  ;; own time. WATCHED: the replacement goes on at the step where the old run stood
+  (with-database (path)
+    (let ((now 0)
+          (time +store-now+)
+          (batches '())
+          (recorder (make-log-recorder))
+          (entered (sb-thread:make-semaphore))
+          (go-on (sb-thread:make-semaphore))
+          (held? nil))
+      (worker-call-encapsulated
+       'run-maintenance-batch! 'worker-stalling
+       (lambda (next connection step &rest arguments)
+         (push (list step (getf arguments :now)) batches)
+         (when (and (eq step :expired-api-tokens) (not held?))
+           (setf held? t)
+           (sb-thread:signal-semaphore entered)
+           (sb-thread:wait-on-semaphore go-on))
+         (apply next connection step arguments))
+       (lambda ()
+         (with-started-service (service ledger (service-of
+                                                (slice-for path)
+                                                :log-event (recorder-function recorder)
+                                                :clock (lambda () now)
+                                                :wall-clock (lambda () time)
+                                                :claims-open? (constantly t)))
+           (unwind-protect
+                (progn
+                  (true (sb-thread:wait-on-semaphore entered :timeout 60))
+                  (setf now 300001)
+                  (worker-tick! service)
+                  (is eq :stalled (worker-state service))
+                  (setf batches '()
+                        time (+ +store-now+ 5000))
+                  (sb-thread:signal-semaphore go-on)
+                  (await! "the end of the stalled thread" (lambda () (null (worker-threads))))
+                  (is = 0 (worker-completions recorder))
+                  (worker-tick! service)
+                  (incf now 60000)
+                  (worker-tick! service)
+                  (await! "the new run" (lambda () (plusp (worker-completions recorder))))
+                  (is equal (mapcar (lambda (step) (list step (+ +store-now+ 5000)))
+                                    +maintenance-steps+)
+                      (reverse batches)))
+             (sb-thread:signal-semaphore go-on 1000))))))))
+
 ;;; Beside requests
 
 (defparameter *worker-artifacts*

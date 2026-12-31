@@ -54,10 +54,11 @@ konbini.koseki.key-digest, the word of PURPOSE (session or token) and KEY's labe
 length, as %VERIFIER-OCTETS frames its parts. It says whether two starts gave one label the same key,
 and nothing of the key.
 
-It is safe to store (the owner's answer 8A, \"one stored one-way digest per label\"). The key is the
-secret of the HMAC, and everything the HMAC covers is public. Whoever reads the database can only try
-keys one after another, and a key is 256 random bits (ADR 0004); the verifiers stored beside it allow
-no less. The first field is a text that begins no verifier, so a digest is never the verifier of a
+It is stored (the owner's answer 8A, \"one stored one-way digest per label\"). It is HMAC-SHA-256
+under the key over public text: the fixed label, the purpose and the generation's label. So it lets
+someone who reads the database confirm a GUESS of the key. That is infeasible for a random 256-bit
+key (ADR 0004) and feasible for a weak hand-typed one. A stored verifier does not allow it, since it
+also covers the credential's own 256-bit secret. The first field is a text that begins no verifier, so a digest is never the verifier of a
 credential. The purpose and the label are covered too: the digests of two rows do not tell that one
 key is behind both."
   (%require-unprinted key 'verifier-key)

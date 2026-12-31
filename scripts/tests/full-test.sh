@@ -27,6 +27,13 @@ mkdir "$tmp/empty"
 # one administrator. Each is written by a builtin, so no command line holds one.
 secrets=$tmp/secrets
 mkdir "$secrets"
+# secret_patterns FILE VALUE...: the values, one a line, into FILE of mode 600, for grep -f: a
+# secret is no argument of grep.
+secret_patterns() {
+  patterns=$1
+  shift
+  (umask 077 && printf '%s\n' "$@" >"$patterns")
+}
 # random_hex N: N random octets as hexadecimal text.
 random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 session_key=$(random_hex 32)
@@ -530,13 +537,15 @@ csrf=$admin_csrf
 ask 200 GET /api/v1/archives/caller "$cookie"
 check "authentication: another service names the session's subject" \
   grep -q -F "{\"subject_id\":\"$subject\",\"principal_kind\":\"session\"}" "$dir/reply"
-check "authentication: and shows no CSRF token" no grep -q -F "$admin_csrf_text" "$dir/reply"
+secret_patterns "$tmp/csrf-pattern" "$admin_csrf_text"
+check "authentication: and shows no CSRF token" no grep -q -F -f "$tmp/csrf-pattern" "$dir/reply"
 ask 200 GET /api/v1/archives/caller "$bearer"
 ask 401 GET /api/v1/archives/caller "Authorization: Bearer nobody"
 ask 401 GET /api/v1/archives/caller "Authorization: Bearer nobody" "$cookie"
 ask 200 GET /api/v1/accounts/sessions/current "$cookie"
+secret_patterns "$tmp/csrf-member" "\"csrf_token\":\"$admin_csrf_text\""
 check "authentication: the authenticating service shows the CSRF token" \
-  grep -q -F "\"csrf_token\":\"$admin_csrf_text\"" "$dir/reply"
+  grep -q -F -f "$tmp/csrf-member" "$dir/reply"
 # the principal and the policy
 ask 403 GET /api/v1/accounts/sessions/current "$bearer"
 ask 403 GET /api/v1/admin/accounts/audit-events "$plain"
@@ -570,9 +579,9 @@ check "authentication: exit 0" [ "$status" = 0 ]
 check "authentication: only events" only_json "$dir/a.out"
 check "authentication: two Origins were refused" \
   [ "$(grep -c '"event":"origin_refused","service":"fake-akaibu"' "$dir/a.out")" = 2 ]
+secret_patterns "$tmp/credentials" "$admin_session" "$admin_csrf_text" "$admin_token" "$plain_token"
 check "authentication: no credential is logged" \
-  no grep -q -e "$admin_session" -e "$admin_csrf_text" -e "$admin_token" -e "$plain_token" \
-  -e evil.example "$dir/a.out" "$dir/a.err"
+  no grep -q -F -f "$tmp/credentials" -e evil.example "$dir/a.out" "$dir/a.err"
 
 ### A cursor key given by reference (WP4): a cursor outlives the process, and
 ### the secret is in nothing the executable writes.
@@ -587,7 +596,8 @@ post() {
   get "@$dir/post"
   check "cursor key: item $1 is created (was $code)" [ "$code" = 201 ]
 }
-canary_nowhere() { no grep -q -F "$canary" "$dir/$1.out" "$dir/$1.err"; }
+secret_patterns "$tmp/cursor-pattern" "$canary"
+canary_nowhere() { no grep -q -F -f "$tmp/cursor-pattern" "$dir/$1.out" "$dir/$1.err"; }
 seeded_case
 migrate_both
 # unquoted on purpose: two variables, and neither holds a space
@@ -687,8 +697,9 @@ run after create-admin --login-name eve --password-ref "file:$secrets/password"
 check "command, after the stop: the same command succeeds (was $status)" [ "$status" = 0 ]
 rows "$dir/later-rows" "$koseki"
 check "command, after the stop: eve is there" [ "$(counted "$dir/later-rows" accounts)" = 2 ]
+secret_patterns "$tmp/password-pattern" "$password"
 check "command: no output holds the password or the login name" \
-  no grep -qw -e "$password" -e ada -e eve "$dir/add.out" "$dir/again.out" "$dir/usage.err" \
+  no grep -qw -F -f "$tmp/password-pattern" -e ada -e eve "$dir/add.out" "$dir/again.out" "$dir/usage.err" \
   "$dir/held.out" "$dir/after.out" "$dir/audit-beside.out" "$dir/a.out"
 # A database that is not migrated is refused and not made.
 full_case
@@ -748,12 +759,13 @@ check "premature retirement: it is named" \
   grep -q '"event":"verifier_generation_in_use".*"generation":"t1"' "$dir/a.out"
 check "premature retirement: nothing listened" [ "$answered" != 0 ]
 check "premature retirement: it never ran" no grep -q '"event":"application_running"' "$dir/a.out"
+secret_patterns "$tmp/key-pattern" "$token_key"
 check "premature retirement: no reference and no key is written" \
-  no grep -q -e "file:" -e "$secrets" -e "$token_key" "$dir/a.out" "$dir/a.err"
+  no grep -q -F -f "$tmp/key-pattern" -e "file:" -e "$secrets" "$dir/a.out" "$dir/a.err"
 
 # Nothing the run wrote holds the password, a verifier key or a credential.
-printf '%s\n' "$password" "$session_key" "$token_key" "$admin_session" "$admin_csrf_text" \
-  "$admin_token" "$plain_token" >"$tmp/canaries"
+secret_patterns "$tmp/canaries" "$password" "$session_key" "$token_key" "$admin_session" \
+  "$admin_csrf_text" "$admin_token" "$plain_token"
 check "no output of the executable holds a secret" \
   no grep -q -F -f "$tmp/canaries" "$tmp"/case*/*.out "$tmp"/case*/*.err
 
