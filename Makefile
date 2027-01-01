@@ -266,10 +266,10 @@ check: doctor lint check-scripts check-openapi-sources check-openapi-command che
 
 # Docker runs on the host, not in the Guix container, so this is not part of
 # `make check`. CI runs both (ADR 0015, "Continuous integration").
-docker-smoke: ## Build a profile's image and test it with Docker, on the host (make docker-smoke [PROFILE=spine])
+docker-smoke: ## Build a profile's image and test it with Docker, on the host (make docker-smoke [PROFILE=spine|full])
 	@sh scripts/checked-name.sh image-profile "$${PROFILE:-spine}"
 	@sh scripts/docker-image.sh build "$${PROFILE:-spine}"
-	@sh scripts/tests/docker-smoke.sh "konbini-$${PROFILE:-spine}:smoke" "$$(sh scripts/docker-image.sh revision)"
+	@sh scripts/tests/docker-smoke.sh "$${PROFILE:-spine}" "konbini-$${PROFILE:-spine}:smoke" "$$(sh scripts/docker-image.sh revision)"
 
 check-guix: ## Test scripts/guix-env on the host, then run the checks inside the container
 	@sh scripts/tests/guix-env-launcher.sh

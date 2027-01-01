@@ -50,6 +50,8 @@ full_case() {
   akaibu=$dir/akaibu.db
   port=$((base + case))
 }
+# settings: one variable more for one case, or nothing.
+settings=
 in_empty() {
   cd "$tmp/empty" || exit 99
   exec env -i "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
@@ -63,7 +65,7 @@ in_empty() {
     KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_LABEL=t1 \
     KONBINI_KOSEKI_PASSWORD_BLOCKLIST_REF="file:$secrets/blocklist" \
     KONBINI_KOSEKI_DELETION_RETRY_BASE_SECONDS=1 \
-    "$exe" "$@"
+    ${settings:+"$settings"} "$exe" "$@"
 }
 run() {
   name=$1; shift
@@ -71,7 +73,8 @@ run() {
   status=$?
   show "$name"
 }
-serve() {
+# launch NAME: `serve` in the background, whatever becomes of it. serve NAME: the same, and it gets ready.
+launch() {
   name=$1
   (in_empty serve) <"$tmp/stdin" >"$dir/$name.out" 2>"$dir/$name.err" &
   pid=$!
@@ -79,7 +82,10 @@ serve() {
   server=$pid
   server_port=$port
   cp /dev/null "$dir/out"; cp /dev/null "$dir/err"
-  check "$case, $name: ready" wait_code /health/ready 200 30
+}
+serve() {
+  launch "$1"
+  check "$case, $1: ready" wait_code /health/ready 200 30
 }
 stop() {
   kill -TERM "$pid"
@@ -218,6 +224,9 @@ serve a
 sign_in ada 201
 ada_cookie=$cookie
 ada_csrf=$csrf
+# case 7 signs ada in to another database
+seed_cookie=$cookie
+seed_csrf=$csrf
 send 201 POST /api/v1/admin/accounts/subjects \
   "{\"login_name\":\"$login\",\"display_name\":\"$display\",\"permissions\":[]}" \
   "$ada_cookie" "$ada_csrf" "$origin"
@@ -462,6 +471,56 @@ for confirm in '' --confirm; do
 done
 stop b
 check "$case: nothing is purged" [ "$(counted items "$akaibu")" = 2 ]
+
+### 9. A start that the reconciliation itself refuses (ADR 0012, "Tombstone authority and reconciliation";
+### ADR 0007, "Deletion reconciliation at startup"; MD-LIF-129): a receipt of the archives that is none, as
+### damage leaves one. The one line names the service to mend and why, and nothing of the row; no account is
+### touched; and once the row is gone the next start runs. WATCHED: an executable that leaves such a receipt
+### out instead.
+seeded_case
+leave_log "$akaibu" "INSERT INTO deletion_receipts VALUES ('no-subject-at-all', 'no-operation-at-all')"
+launch a
+wait_code /health 200 30 2>/dev/null
+answered=$?
+wait_exit "$pid" 30
+show a
+check "$case: the start fails with status 1 (was $status)" [ "$status" = 1 ]
+check "$case: one line refuses it" [ "$(grep -c '"event":"startup_refused"' "$dir/a.out")" = 1 ]
+check "$case: the line names the database to mend, and why" \
+  grep -q '"event":"startup_refused","component":"fake-akaibu","reason":"deletion_reconciliation_failed",.*"participant":"[a-z-]*","detail":"receipt_invalid"' \
+    "$dir/a.out"
+check "$case: no line shows the row" no grep -q -e no-subject -e no-operation "$dir/a.out" "$dir/a.err"
+check "$case: only events on standard output" only_json "$dir/a.out"
+check "$case: nothing on standard error" no test -s "$dir/a.err"
+check "$case: it never ran" no grep -q '"event":"application_running"' "$dir/a.out"
+check "$case: and was never answered" [ "$answered" != 0 ]
+get /health 3
+check "$case: nothing listens afterwards (was $code)" [ "$code" = refused ]
+check "$case: both accounts are there" [ "$(counted accounts "$koseki")" = 2 ]
+check "$case: and no tombstone" [ "$(counted tombstones "$koseki")" = 0 ]
+leave_log "$akaibu" "DELETE FROM deletion_receipts WHERE subject = 'no-subject-at-all'"
+serve b
+send 200 GET /api/v1/accounts/me '' "$ren_cookie"
+stop b
+
+### 10. "a request of a purged subject over the rate limit gets 401" (ADR 0003, EV 36, the second half): the
+### person asks until the limit refuses, and is deleted by ada. WATCHED: an executable that takes the slot
+### before it authenticates.
+seeded_case
+settings=KONBINI_APPLICATION_RATE_LIMIT_REQUESTS_PER_MINUTE=60
+serve a
+settings=
+printf '%s\r\n' 'GET /api/v1/accounts/me HTTP/1.1' 'Host: h' "$ren_cookie" '' >"$dir/again"
+# past_the_limit: the person's request until it is refused; 6000 guards against a server that refuses none
+past_the_limit() { tool "$dir/answers" http-repeat "$port" "$dir/again" 6000 429; }
+check "$case: the person's requests pass the limit" past_the_limit
+send 202 POST "/api/v1/admin/accounts/subjects/$person/deletion" '' "$seed_cookie" "$seed_csrf" "$origin"
+send 401 GET /api/v1/accounts/me '' "$ren_cookie"
+check "$case: the deletion is completed" wait_event a deletion_completed 30
+send 401 GET /api/v1/accounts/me '' "$ren_cookie"
+send 401 GET /api/v1/archives/items '' "$ren_cookie"
+stop a
+finished a
 
 printf 'deletion-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

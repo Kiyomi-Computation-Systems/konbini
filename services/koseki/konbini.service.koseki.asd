@@ -102,7 +102,6 @@ database."
   :description "The tests of konbini.service.koseki."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.koseki" "konbini.service.koseki/http" "alexandria"
-               "ironclad/digest/md5" "ironclad/digest/sha1" "ironclad/digest/sha256"
                "konbini.lib.config" "konbini.lib.deletion"
                "konbini.lib.http" "konbini.lib.http/conformance"
                "konbini.lib.idempotency"
@@ -110,13 +109,12 @@ database."
                "konbini.lib.identity" "konbini.lib.identity/fixture" "konbini.lib.json"
                "konbini.lib.leases" "konbini.lib.leases/conformance"
                "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.sqlite"
-               "konbini.lib.test-support"
+               "konbini.lib.test-support" "konbini.lib.test-support/canary"
                "konbini.lib.uuidv7" "parachute" "serapeum" "sqlite")
   :pathname "tests/"
   :serial t
   :components ((:file "package")
                (:file "support")
-               (:file "encodings")
                (:file "canary")
                (:file "fakes")
                (:file "argon2-fake")

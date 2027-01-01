@@ -90,6 +90,16 @@ check "the decision is the output of the decide step" \
   holds_line changes '      run: ${{ steps.decide.outputs.run }}'
 check "make check is run" holds_line check '        run: make check'
 check "make docker-smoke is run" holds_line docker-smoke '        run: make docker-smoke'
+# The image of `full` is smoked once, by a step of its own on one architecture
+# (Phase 3 plan, decision 29).
+cat >"$tmp/full" <<'FULL'
+      - name: make docker-smoke PROFILE=full
+        if: matrix.arch == 'x86-64'
+        run: make docker-smoke PROFILE=full
+FULL
+job docker-smoke | grep -A2 -F -- '- name: make docker-smoke PROFILE=full' >"$tmp/full.found"
+check "the image of full is smoked on x86-64 alone" cmp -s "$tmp/full" "$tmp/full.found"
+check "no other step names that image" [ "$(grep -c 'run:.*PROFILE=' "$workflow")" = 1 ]
 check "no failure is passed over" eval '! grep -q continue-on-error "$workflow"'
 # A job that runs the doctor or the tests on the runner needs the pinned
 # libargon2: built before that step, and on the library path (ADR 0015).

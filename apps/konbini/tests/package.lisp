@@ -20,4 +20,7 @@
   (:import-from #:konbini.lib.sqlite #:database-lock-held)
   (:import-from #:konbini.lib.test-support
                 #:check-property #:gen-choice #:gen-integer #:gen-tuple)
+  (:import-from #:konbini.lib.test-support.canary
+                #:base64url-text #:canary-octets #:hex-text #:make-canary #:make-canary-search
+                #:search-answer #:search-content #:search-database #:sha-256 #:utf-8)
   (:import-from #:parachute #:define-test #:is #:true #:false #:fail #:of-type))

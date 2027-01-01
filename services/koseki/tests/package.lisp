@@ -51,6 +51,13 @@ image: see CALL-WITH-DIRECTORY.")
   (:import-from #:konbini.lib.test-support
                 #:check-property #:draw-below #:draw-choice #:draw-weighted #:gen-uuid
                 #:make-random-source)
+  (:import-from #:konbini.lib.test-support.canary
+                #:octets #:utf-8 #:hex-text #:base64-text #:base64url-text #:sha-256 #:sha-1 #:md5 #:word-32
+                #:*encodings*
+                #:canary #:make-canary #:canary-name #:canary-octets #:canary-refused
+                #:canary-refused-reason #:make-canary-search #:canary-search-forms
+                #:refuse-content #:content-unsearchable #:content-unsearchable-place
+                #:search-content #:search-answer #:search-condition #:search-database)
   (:import-from #:konbini.lib.uuidv7 #:make-uuidv7 #:uuidv7?)
   (:import-from #:konbini.service.koseki
                 #:koseki-history-not-current #:koseki-history-not-current-state #:koseki-pool

@@ -40,12 +40,14 @@ refuses profile 'spine"; touch pwned; echo "'
 refuses profile 'konbini.app/spine'
 refuses profile '../spine'
 
-# Only spine has an image (Phase 2 plan, decision 23): docker-smoke takes
-# its profile through this kind.
+# Both profiles have an image, that of full unreleased (Phase 3 plan, decision
+# 29): docker-smoke takes its profile through this kind.
 accepts image-profile spine
-refuses image-profile full
+accepts image-profile full
 refuses image-profile ''
 refuses image-profile nope
+refuses image-profile 'spine|full'
+refuses image-profile "full${newline}"
 accepts revision ''
 accepts revision unknown
 accepts revision abcdef0

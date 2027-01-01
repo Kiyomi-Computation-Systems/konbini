@@ -89,7 +89,8 @@ stand until Phases 4 to 6, so it is not released."
                "konbini.lib.identity" "konbini.lib.identity/fixture"
                "konbini.lib.json" "konbini.lib.lifecycle" "konbini.lib.openapi"
                "konbini.lib.openapi/source" "konbini.lib.random"
-               "konbini.lib.test-support" "konbini.lib.uuidv7"
+               "konbini.lib.test-support" "konbini.lib.test-support/canary"
+               "konbini.lib.uuidv7"
                "konbini.service.koseki" "konbini.service.koseki/http" "parachute"
                (:require "sb-bsd-sockets"))
   :pathname "tests/"
@@ -166,7 +167,10 @@ stand until Phases 4 to 6, so it is not released."
                (:file "reconciliation-tests")
                (:file "unknown-subjects-tests")
                (:file "reconciliation-history-tests")
-               (:file "ledger-owner-tests"))
+               (:file "ledger-owner-tests")
+               (:file "accounts-document-tests")
+               (:file "leak-support")
+               (:file "leak-sweep-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

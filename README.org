@@ -319,9 +319,9 @@ disagree, the start stops.
 
 ** The container image
 
-No image is released yet: Phase 1 builds one of the test-only =spine=
-profile, to prove the build. =make docker-smoke= builds it and tests it with
-Docker, on the host. The rules below hold for every image.
+No image is released yet. There is one of each profile, to prove the
+build: =make docker-smoke [PROFILE=spine|full]= builds it and tests it with
+Docker, on the host. CI tests that of =full= on x86-64 only. The rules below hold for every image.
 
 - The process runs as user and group 10001, not root.
 - Everything is under =/app=. Mount a volume at =/app/data= and point each

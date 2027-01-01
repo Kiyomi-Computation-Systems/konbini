@@ -3,7 +3,12 @@
 # rules" and "Heap size", and the acceptance criteria that name the image).
 # `make docker-smoke` builds the image and runs this.
 #
-#   docker-smoke.sh IMAGE [REVISION]
+#   docker-smoke.sh PROFILE IMAGE [REVISION]
+#
+# The image of `spine` has every check. That of `full`, which is not released
+# (Phase 3 plan, decision 29), has the checks of an image's files, user and
+# configuration, and of a run what only it can show: libargon2 in the final
+# stage, which one sign-in needs.
 #
 # With REVISION, the binary and the image label must both report it
 # (scripts/docker-image.sh revision prints what the build used).
@@ -16,12 +21,14 @@
 # the image does not exist or the usage is wrong.
 set -u
 
-image=${1:-}
-revision_arg=${2:-}
-if [ -z "$image" ] || [ $# -gt 2 ]; then
-  echo "usage: docker-smoke.sh IMAGE [REVISION]" >&2
+profile=${1:-}
+image=${2:-}
+revision_arg=${3:-}
+if [ -z "$image" ] || [ $# -gt 3 ]; then
+  echo "usage: docker-smoke.sh PROFILE IMAGE [REVISION]" >&2
   exit 2
 fi
+sh "$(dirname -- "$0")/../checked-name.sh" image-profile "$profile" || exit 2
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   echo "docker-smoke: no image named $image" >&2
   exit 2
@@ -56,6 +63,27 @@ ready_wait=60
 health_wait=90
 stop_wait=30
 dbvar=KONBINI_SPINE_STORE_DATABASE_PATH=/app/data/spine-store.db
+# Of the profile: the native libraries its image holds, the services that own
+# a database, and the `-e` options of a run (used unquoted: no value holds a
+# space). Koseki's secrets are files of the volume, named here and written by
+# put_secret.
+case $profile in
+  spine)
+    libraries=libsqlite3.so.0
+    owners=spine-store
+    settings="-e $dbvar" ;;
+  full)
+    libraries='libargon2.so.1 libsqlite3.so.0'
+    owners='koseki fake-akaibu'
+    settings="-e KONBINI_KOSEKI_DATABASE_PATH=/app/data/koseki.db
+      -e KONBINI_FAKE_AKAIBU_DATABASE_PATH=/app/data/fake-akaibu.db
+      -e KONBINI_KOSEKI_SESSION_VERIFIER_KEY_REF=file:/app/data/session-key
+      -e KONBINI_KOSEKI_SESSION_VERIFIER_KEY_LABEL=s1
+      -e KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_REF=file:/app/data/token-key
+      -e KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_LABEL=t1
+      -e KONBINI_KOSEKI_PASSWORD_BLOCKLIST_REF=file:/app/data/blocklist
+      -e KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true" ;;
+esac
 # Every configuration names its public origin (ADR 0014): given to every run.
 originvar=KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example
 
@@ -235,12 +263,12 @@ app/bin/healthcheck
 app/bin/konbini
 app/data/
 app/lib/
-app/lib/libsqlite3.so.0
 app/libexec/
 app/libexec/konbini
 etc/gshadow-
 etc/shadow-
 LIST
+for library in $libraries; do echo "app/lib/$library" >>"$tmp/expected-added"; done
 fs_adds_only_the_app() {
   base_listed || return 1
   LC_ALL=C sort -u "$tmp/files" >"$tmp/files.sorted"
@@ -290,8 +318,11 @@ check "image: no .lisp, .asd or .fasl file" no_source_files
 check "image: no ocicl, apps, libraries, services or source tree" no_vendor_trees
 check "image: no sbcl, gcc, cc, make, git, curl or ocicl executable" no_tools
 check "image: /app holds only bin, libexec, lib and data" app_has_only
-for path in app/libexec/konbini app/bin/konbini app/bin/healthcheck app/lib/libsqlite3.so.0; do
+for path in app/libexec/konbini app/bin/konbini app/bin/healthcheck; do
   check "image: /$path exists" grep -q -x "$path" "$tmp/files"
+done
+for library in $libraries; do
+  check "image: /app/lib/$library exists" grep -q -x "app/lib/$library" "$tmp/files"
 done
 
 ### 3. Not root.
@@ -340,6 +371,7 @@ check "launcher: --help exits 0" [ "$status" = 0 ]
 check "launcher: --help prints Konbini's help" sh -c 'grep -q -i "konbini" "$1" && grep -q "serve" "$1" && grep -q "migrate" "$1"' _ "$tmp/help.out"
 run_to version "$image" --version
 check "launcher: --version exits 0 and prints something" sh -c '[ "$1" = 0 ] && [ -s "$2" ]' _ "$status" "$tmp/version.out"
+check "version: the binary is of the profile $profile" grep -qx "profile: $profile" "$tmp/version.out"
 label_value() { docker image inspect -f "{{index .Config.Labels \"$1\"}}" "$image" 2>&1; }
 # The binary's revision: line is the revision the image's label names.
 revision_matches_label() {
@@ -367,10 +399,46 @@ if [ -n "$revision_arg" ]; then
 fi
 
 ### 6. A full run.
-run_to migrate -v "$volume:/app/data" -e "$dbvar" "$image" migrate spine-store
-check "run: migrate spine-store in a container succeeds" [ "$status" = 0 ]
+# random_hex N: N random octets as hexadecimal text.
+random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+# put_secret NAME: standard input into the file NAME of the volume, of mode 600 and of the image's user. A
+# file of the host would be the host user's, and the application could not read it.
+put_secret() {
+  new_name "put-$1"
+  docker run -i --name "$cname" -v "$volume:/app/data" --entrypoint sh "$image" \
+    -c 'umask 077 && cat >"/app/data/$0"' "$1"
+}
+if [ "$profile" = full ]; then
+  # Each is in no argument and no environment; on the host it is in a file of mode 600.
+  umask_before=$(umask)
+  umask 077
+  random_hex 32 >"$tmp/session-key"
+  random_hex 32 >"$tmp/token-key"
+  echo blocklisted-password >"$tmp/blocklist"
+  password=smoke-$(random_hex 16)
+  printf '%s\n' "$password" >"$tmp/password"
+  umask "$umask_before"
+  for secret in session-key token-key blocklist password; do
+    # eval, so that the redirection is of put_secret and not of check
+    check "secrets: the file $secret is written" eval 'put_secret "$secret" <"$tmp/$secret"'
+  done
+fi
+for owner in $owners; do
+  run_to "migrate-$owner" -v "$volume:/app/data" $settings "$image" migrate "$owner"
+  check "run: migrate $owner in a container succeeds" [ "$status" = 0 ]
+done
+if [ "$profile" = full ]; then
+  # The first hash: libargon2 is found where the image has it, or this fails.
+  run_to create-admin -v "$volume:/app/data" $settings "$image" \
+    create-admin --login-name ada --password-ref file:/app/data/password
+  create_admin_ok() { cat "$tmp/create-admin.out" "$tmp/create-admin.err"; [ "$status" = 0 ]; }
+  check "run: create-admin in a container succeeds" create_admin_ok
+  run_to remove-password -v "$volume:/app/data" --entrypoint sh "$image" -c \
+    '[ "$(stat -c "%a %u" /app/data/password)" = "600 10001" ] && rm /app/data/password && [ ! -e /app/data/password ]'
+  check "run: the password's file was of mode 600, and is removed" [ "$status" = 0 ]
+fi
 # -i: with the launcher's redirect missing, process 1 would read a pipe.
-start main -i -v "$volume:/app/data" -e "$dbvar" -p 127.0.0.1::5000 \
+start main -i -v "$volume:/app/data" $settings -p 127.0.0.1::5000 \
   --health-interval 1s --health-timeout 3s --health-retries 3 "$image"
 main=$cname
 check "run: ready on /health/ready from the host" wait_code "$main" 5000 /health/ready 200 "$ready_wait"
@@ -379,6 +447,7 @@ check "run: Docker's health status becomes healthy" wait_health "$main" healthy 
 check "run: process 1 is the binary, not a shell" sh -c '[ "$(docker exec "$1" readlink /proc/1/exe)" = /app/libexec/konbini ]' _ "$main"
 check "run: process 1 reads standard input from /dev/null" sh -c '[ "$(docker exec "$1" readlink /proc/1/fd/0)" = /dev/null ]' _ "$main"
 check "run: standard output holds only JSON events" only_json "$main"
+if [ "$profile" = spine ]; then
 backup_beside() { docker exec "$main" /app/bin/konbini backup spine-store /app/data/b.db </dev/null; }
 check "run: backup beside the running serve succeeds" backup_beside
 manifest_names_sqlite() {
@@ -386,11 +455,52 @@ manifest_names_sqlite() {
   grep -q "\"sqlite_version\" *: *\"$sqlite_version\"" "$tmp/manifest"
 }
 check "run: the manifest names SQLite $sqlite_version" manifest_names_sqlite
+else
+# One sign-in, which is one hash, and one call that needs it. What is secret goes to curl in files.
+main_url=http://127.0.0.1:$(host_port "$main" 5000)
+printf '{"login_name":"ada","password":"%s"}' "$password" >"$tmp/sign-in"
+sign_in() {
+  got=$(curl -s -o "$tmp/session" -D "$tmp/session-headers" -w '%{http_code}' --max-time 30 \
+          -H 'Content-Type: application/json' --data-binary "@$tmp/sign-in" \
+          "$main_url/api/v1/accounts/sessions")
+  echo "the sign-in answered $got"
+  [ "$got" = 201 ]
+}
+check "run: the administrator signs in" sign_in
+session=$(tr -d '\r' <"$tmp/session-headers" |
+  sed -n 's/^[Ss]et-[Cc]ookie: __Host-konbini_session=\([^;]*\);.*/\1/p')
+check "run: the sign-in gives a session" [ -n "$session" ]
+printf 'Cookie: __Host-konbini_session=%s\n' "$session" >"$tmp/cookie"
+# called CODE [CURL-OPTION ...]: GET /me answers CODE; its body is $tmp/me.
+called() {
+  wanted=$1; shift
+  got=$(curl -s -o "$tmp/me" -w '%{http_code}' --max-time 30 "$@" "$main_url/api/v1/accounts/me")
+  echo "GET /me answered $got"
+  [ "$got" = "$wanted" ]
+}
+check "run: a protected call without the session is 401" called 401
+check "run: a protected call with the session is 200" called 200 -H "@$tmp/cookie"
+check "run: it names the administrator" grep -q '"login_name":"ada"' "$tmp/me"
+maps_argon2() { docker exec "$main" cat /proc/1/maps | grep -F /app/lib/libargon2.so.1; }
+check "run: the libargon2 in use is the image's" maps_argon2
+printf '%s\n' "$password" "${session:-no-session}" >"$tmp/canaries"
+no_secret_logged() { docker logs "$main" >"$tmp/logged" 2>&1; [ -s "$tmp/logged" ] && ! grep -q -F -f "$tmp/canaries" "$tmp/logged"; }
+check "run: no secret is logged" no_secret_logged
+check "run: still ready" wait_code "$main" 5000 /health/ready 200 5
+fi
 stop_and_wait "$main"
 check "run: it was running when docker stop sent SIGTERM" [ "$stopped_before" = 0 ]
 check "run: docker stop ends it within the stop timeout" [ "$stop_seconds" -lt "$stop_wait" ]
 check "run: it exits 0 on SIGTERM" equals "$exit_code" 0
 check "run: the log holds the stopped event" logs_have "$main" '"event":"application_stopped"'
+
+# What follows is of the launcher and the probe, the same files in every image: spine's shows it.
+if [ "$profile" = full ]; then
+  ctx=
+  printf 'docker-smoke: %s passed, %s failed\n' "$pass" "$fail"
+  [ "$fail" = 0 ]
+  exit
+fi
 
 ### 7. The launcher passes the heap size.
 start heap -v "$volume:/app/data" -e "$dbvar" -e KONBINI_APPLICATION_RUNTIME_HEAP_MB=512 -p 127.0.0.1::5000 "$image"

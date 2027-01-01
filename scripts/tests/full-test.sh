@@ -763,9 +763,321 @@ secret_patterns "$tmp/key-pattern" "$token_key"
 check "premature retirement: no reference and no key is written" \
   no grep -q -F -f "$tmp/key-pattern" -e "file:" -e "$secrets" "$dir/a.out" "$dir/a.err"
 
+### 11. The stages of a request with Koseki's stage 1 (the process test of the request stages that the
+### Phase 2 plan left to Phase 3; ADR 0018, "Request stages in konbini.lib.http"; ADR 0003, "Request
+### limits": "then the rate limit. The body is read only after all of these"). One request that breaks
+### every rule, mended one rule at a time: each answer is that of a stage whose next stage would refuse
+### the same request too. Case 12 has the pairs of the rate limit and of the fence.
+# lines LINE...: the request of these lines and of the octets $sent, sent as they are.
+sent=
+lines() {
+  { printf '%s\r\n' "$@" ''; printf '%s' "$sent"; } >"$dir/ask"
+  get "@$dir/ask"
+}
+# problem STATUS CODE: the reply is that Problem, with one identifier in its header and its body.
+problem() {
+  identifier=$(sed -n 's/^[Xx]-[Rr]equest-[Ii][Dd]: //p' "$dir/reply")
+  [ "$code" = "$1" ] && [ -n "$identifier" ] &&
+    grep -qi '^content-type: application/problem+json$' "$dir/reply" &&
+    grep -q "\"code\":\"$2\"" "$dir/reply" &&
+    grep -q "\"request_id\":\"$identifier\"" "$dir/reply"
+}
+# is NAME STATUS CODE: a check that the reply is that Problem.
+is() { check "$1: $2 $3 (was $code)" problem "$2" "$3"; }
+seeded_case
+migrate_both
+serve a KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=false \
+  KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES=127.0.0.1 \
+  KONBINI_APPLICATION_REQUEST_MAX_IN_FLIGHT=1 \
+  KONBINI_APPLICATION_REQUEST_MAX_BODY_BYTES=1024 \
+  KONBINI_APPLICATION_LISTENER_IO_TIMEOUT_SECONDS=300
+check "stages: ready" wait_code /health/ready 200 30
+client_address='X-Forwarded-For: 203.0.113.9'
+secure='X-Forwarded-Proto: https'
+json='Content-Type: application/json'
+sent='{"title":"ladder"}'
+lines 'POST /api/v1/archives/items HTTP/1.1' 'Host: h' "$client_address" "$secure" "$json" \
+  "Content-Length: ${#sent}" "$admin_cookie" "$admin_csrf" "$origin"
+check "stages: an item is made (was $code)" [ "$code" = 201 ]
+item=$(member id)
+tag=$(sed -n 's/^[Ee][Tt][Aa][Gg]: //p' "$dir/reply")
+check "stages: it has an identifier and a tag" [ -n "$item" -a -n "$tag" ]
+# A signed-in request whose body does not come holds the one place in flight (ADR 0007 AC 43 with real
+# authentication): past its authentication, in the stage that reads the body, until its client goes.
+{ printf '%s\r\n' 'POST /api/v1/archives/items HTTP/1.1' 'Host: h' "$client_address" "$secure" "$json" \
+    'Content-Length: 20' "$admin_cookie" "$admin_csrf" "$origin" ''; printf '{'; } >"$dir/held-request"
+hold_place() {
+  (cd "$root" && exec "$sealed" --non-interactive --load "$client" \
+     --end-toplevel-options "$port" "@$dir/held-request" 600) </dev/null >"$dir/held" 2>/dev/null &
+  held=$!
+  pids="$pids $held"
+}
+nowhere='PUT /api/v1/archives/nothing HTTP/1.1'
+somewhere="PUT /api/v1/archives/items/$item HTTP/1.1"
+sent=
+worst() { lines "$nowhere" 'Host: h' 'Accept: text/html' 'Content-Type: text/plain' 'Content-Length: 2000'; }
+hold_place
+tries=0
+while [ "$tries" -lt 240 ]; do
+  worst
+  [ "$code" = 503 ] && break
+  # a held request that came while this one was answered was itself refused: once more
+  kill -0 "$held" 2>/dev/null || hold_place
+  sleep 0.25; tries=$((tries + 1))
+done
+# "a further /api request gets 503 service_unavailable with Retry-After before it is authenticated, its
+# body is read, or a service is touched"
+is "stages: the place in flight, before the client's address" 503 service_unavailable
+check "stages: the 503 says when to come back" grep -qi '^retry-after: 1$' "$dir/reply"
+lines 'GET /api/v1/accounts/me HTTP/1.1' 'Host: h' "$client_address" "$secure" 'Authorization: Bearer nobody'
+is "stages: the place in flight, before a credential that is none" 503 service_unavailable
+# "while GET /health, GET /health/ready, and GET /openapi.json are still answered"; and ADR 0014 AC 36
+# and AC 58: they are answered without a forwarding header, over plain HTTP
+for path in /health /health/ready /openapi.json; do status_of "$path" 200; done
+check "stages: the held request had no answer meanwhile" no test -s "$dir/held"
+kill "$held"
+wait "$held" 2>/dev/null
+tries=0
+while worst; [ "$code" = 503 ] && [ "$tries" -lt 240 ]; do sleep 0.25; tries=$((tries + 1)); done
+# ADR 0014 AC 36: "An /api/v1 request from a trusted peer with an absent ... X-Forwarded-For is 400
+# malformed_request before authentication"
+is "stages: the client's address, before the scheme" 400 malformed_request
+lines "$nowhere" 'Host: h' "$client_address" 'Accept: text/html' 'Content-Type: text/plain' 'Content-Length: 2000'
+# ADR 0014 AC 58: "A non-HTTPS /api/v1 request is 403 insecure_transport before authentication"
+is "stages: the scheme, before the route" 403 insecure_transport
+lines "$nowhere" 'Host: h' "$client_address" "$secure" 'Accept: text/html' 'Content-Type: text/plain' \
+  'Content-Length: 2000'
+is "stages: the route, before the length" 404 not_found
+lines "$somewhere" 'Host: h' "$client_address" "$secure" 'Accept: text/html' 'Content-Type: text/plain' \
+  'Content-Length: 2000'
+is "stages: the length, before the media type" 413 payload_too_large
+sent='{'
+lines "$somewhere" 'Host: h' "$client_address" "$secure" 'Accept: text/html' 'Content-Type: text/plain' \
+  'Content-Length: 1'
+is "stages: the media type, before what the client accepts" 415 unsupported_media_type
+lines "$somewhere" 'Host: h' "$client_address" "$secure" 'Accept: text/html' "$json" 'Content-Length: 1'
+is "stages: what the client accepts, before the credential" 406 not_acceptable
+# mended METHOD-LINE HEADER...: a request that is right up to stage 1, with the octets $sent.
+mended() {
+  mended_line=$1; shift
+  lines "$mended_line" 'Host: h' "$client_address" "$secure" "$json" "Content-Length: ${#sent}" "$@"
+}
+mended "$somewhere"
+is "stages: the credential, before If-Match" 401 unauthorized
+check "stages: the 401 has its challenge" grep -qi '^www-authenticate: Bearer$' "$dir/reply"
+mended "$somewhere" "$admin_cookie"
+is "stages: the CSRF token, before If-Match" 403 forbidden
+mended "$somewhere" "$admin_cookie" "$admin_csrf"
+is "stages: the Origin, before If-Match" 403 forbidden
+signed_in() { mended_line=$1; shift; mended "$mended_line" "$admin_cookie" "$admin_csrf" "$origin" "$@"; }
+signed_in "$somewhere"
+is "stages: If-Match, before the body" 428 precondition_required
+signed_in "$somewhere" 'If-Match: "another"'
+is "stages: the body, before the revision" 400 malformed_request
+sent='{"title":""}'
+signed_in "$somewhere" 'If-Match: "another"'
+is "stages: what the body says, before the revision" 422 validation_error
+sent='{"title":"ladder, mended"}'
+signed_in "$somewhere" 'If-Match: "another"'
+is "stages: the revision" 412 precondition_failed
+signed_in "$somewhere" "If-Match: $tag"
+check "stages: nothing is left to refuse (was $code)" [ "$code" = 200 ]
+# the body, before the idempotency gate; and the gate, before the handler
+saved='POST /api/v1/archives/saved-items HTTP/1.1'
+key='Idempotency-Key: full-test-1'
+sent='{"title":"saved"}'
+signed_in "$saved" "$key"
+check "stages: a keyed item is made (was $code)" [ "$code" = 201 ]
+first_saved=$(member id)
+sent='{"title":""}'
+signed_in "$saved" "$key"
+is "stages: what the body says, before the key" 422 validation_error
+sent='{"title":"ladder, mended"}'
+signed_in "$saved" "$key"
+# the title is taken too, which the handler would answer
+is "stages: the key, before the handler" 409 idempotency_key_reused
+signed_in "$saved"
+is "stages: the handler" 409 conflict
+sent='{"title":"saved"}'
+signed_in "$saved" "$key"
+check "stages: the same request is answered again, before the handler (was $code)" \
+  [ "$code" = 201 -a -n "$first_saved" -a "$(member id)" = "$first_saved" ]
+# A 406 of an operation of Koseki's, for a request with nothing else to refuse.
+sent=
+lines 'GET /api/v1/accounts/me HTTP/1.1' 'Host: h' "$client_address" "$secure" "$admin_cookie" 'Accept: text/html'
+is "406: an Accept that Koseki's operation cannot satisfy" 406 not_acceptable
+lines 'GET /api/v1/accounts/me HTTP/1.1' 'Host: h' "$client_address" "$secure" "$admin_cookie" \
+  'Accept: application/json;q=0, */*'
+is "406: JSON refused by name" 406 not_acceptable
+lines 'GET /api/v1/accounts/me HTTP/1.1' 'Host: h' "$client_address" "$secure" "$admin_cookie" \
+  'Accept: text/html, application/*;q=0.1'
+check "406: an Accept that admits JSON is answered (was $code)" [ "$code" = 200 ]
+# ADR 0014 AC 59: "No response derives an origin or Location from Host or a forwarding header."
+sent='{"login_name":"dee","display_name":"Dee","permissions":[]}'
+lines 'POST /api/v1/admin/accounts/subjects HTTP/1.1' 'Host: evil.example' "$client_address" "$secure" \
+  'X-Forwarded-Host: evil.example' "$json" "Content-Length: ${#sent}" "$bearer"
+check "location: an account is made (was $code)" [ "$code" = 201 ]
+made=$(member id)
+check "location: it is a path of the configured mount" \
+  [ -n "$made" -a "$(sed -n 's/^[Ll]ocation: //p' "$dir/reply")" = "/api/v1/admin/accounts/subjects/$made" ]
+check "location: nothing of the answer names the sent host" no grep -q evil "$dir/reply"
+sent=
+stop a
+check "stages: exit 0" [ "$status" = 0 ]
+check "stages: only events" only_json "$dir/a.out"
+# ADR 0014 AC 57: "Forwarding headers from an untrusted peer change neither the client address nor the
+# scheme." The address, which only a service's budget reads, is stage-tests.lisp's.
+serve b KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=false
+check "untrusted: ready" wait_code /health/ready 200 30
+lines 'GET /api/v1/accounts/me HTTP/1.1' 'Host: h' "$client_address" "$secure" "$admin_cookie"
+is "untrusted: a claim of HTTPS is not believed" 403 insecure_transport
+stop b
+
+### 12. The rate limit of a signed-in client (ADR 0003, "Request limits": it "applies after
+### authentication, after request-only authorization, and after the entry check of the deletion fence
+### ..., and before the request's validator, body, and idempotency key are looked at"). WATCHED: an
+### executable that takes the slot before it authenticates.
+#
+# The least limit that can be configured is 60 in a window of 60 seconds, which no test makes shorter or
+# waits for. No verdict here depends on the window: a request that must be refused by an earlier stage is
+# so in any window; before a first 429 at least 60 requests were counted in any case; and where a 429
+# itself is asked, limited() asks again unless the window was certainly open.
+seeded_case
+migrate_both
+serve a KONBINI_APPLICATION_RATE_LIMIT_REQUESTS_PER_MINUTE=60
+check "rate limit: ready" wait_code /health/ready 200 30
+# again TIMES CODE METHOD PATH [HEADER ...]: one request until it is answered CODE, or TIMES times;
+# $dir/reply and $code are the last answer, and $dir/counts the number of each status.
+again() {
+  again_times=$1; again_code=$2
+  { printf '%s %s HTTP/1.1\r\nHost: h\r\n' "$3" "$4"; shift 4
+    for header in "$@"; do printf '%s\r\n' "$header"; done
+    printf '\r\n'; } >"$dir/again"
+  (cd "$root" && "$sealed" --non-interactive --load apps/konbini/tests/process/http-repeat.lisp \
+     --end-toplevel-options "$port" "$dir/again" "$again_times" $again_code) \
+    </dev/null 2>"$dir/again.err" | tr -d '\r' >"$dir/answers"
+  sed '/^$/,$d' "$dir/answers" >"$dir/counts"
+  sed '1,/^$/d' "$dir/answers" >"$dir/reply"
+  code=$(sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' "$dir/reply")
+}
+answers() { sed -n "s/^count $1 //p" "$dir/counts"; }
+# only TIMES CODE: all the answers had the status CODE.
+only() { [ "$(cat "$dir/counts")" = "count $2 $1" ]; }
+now_s() { sed 's/[. ].*//' /proc/uptime; }
+# over_the_limit: requests of ada's session until one is refused; $retry_after is its Retry-After and
+# $asked_at a second before it. 6000 is a guard against a server that refuses none.
+over_the_limit() {
+  asked_at=$(now_s)
+  again 6000 429 GET /api/v1/accounts/me "$admin_cookie"
+  retry_after=$(sed -n 's/^[Rr]etry-[Aa]fter: \([0-9]*\)$/\1/p' "$dir/reply")
+  [ "$code" = 429 ] && [ -n "$retry_after" ]
+}
+# limited NAME METHOD PATH [HEADER ...]: this request too is over the limit. Retry-After is rounded up and
+# both seconds are rounded down, so the window was open when the answer came if fewer seconds than
+# Retry-After less two had passed. If more had, another answer than 429 says nothing: again.
+limited() {
+  limited_name=$1; shift
+  limited_method=$1; limited_path=$2; shift 2
+  limited_tries=0
+  while [ "$limited_tries" -lt 20 ]; do
+    over_the_limit || break
+    request "$limited_method" "$limited_path" '' "$@"
+    [ "$code" = 429 ] && break
+    [ $(($(now_s) - asked_at)) -lt $((retry_after - 2)) ] && break
+    limited_tries=$((limited_tries + 1))
+  done
+  is "$limited_name" 429 rate_limited
+}
+# "A request that authentication, authorization, or the fence refuses is not counted."
+again 61 '' GET /api/v1/accounts/me
+check "rate limit: without a credential every request is 401" only 61 401
+again 61 '' GET /api/v1/accounts/me 'Authorization: Bearer nobody'
+check "rate limit: with a credential that is none every request is 401" only 61 401
+again 61 '' GET /api/v1/admin/accounts/audit-events "$plain"
+check "rate limit: without the permission every request is 403" only 61 403
+# The first failing test of WP40: a signed-in client of the built executable reaches 429.
+check "rate limit: a signed-in client reaches 429" over_the_limit
+check "rate limit: at least 60 requests were answered before, none of the refused ones counted" \
+  [ "$(answers 200)" -ge 60 ]
+is "rate limit: the refusal" 429 rate_limited
+# "a Retry-After the limiter computes from its own state"
+check "rate limit: Retry-After is within the window (was $retry_after)" \
+  [ "$retry_after" -ge 1 -a "$retry_after" -le 60 ]
+check "rate limit: the refusal is stored by nobody" grep -qi '^cache-control:.*no-store' "$dir/reply"
+check "rate limit: the refusal names no provider" no grep -qiE "$names" "$dir/reply"
+# "It is keyed by subject-id": a token of ada is refused for what ada's session asked, by every service
+limited "rate limit: the same subject with a token" GET /api/v1/archives/items "$bearer"
+# the rate limit, before If-Match (ADR 0003, EV 36: "A request over the rate limit that also lacks a
+# required validator gets 429")
+limited "rate limit: before If-Match" PUT /api/v1/archives/items/0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d \
+  "$json" 'Content-Length: 0' "$bearer"
+# authentication and request-only authorization, before the rate limit
+over_the_limit
+ask 401 GET /api/v1/accounts/me 'Authorization: Bearer nobody'
+ask 401 GET /api/v1/accounts/me
+ask 403 GET /api/v1/admin/accounts/audit-events "$plain"
+ask 403 POST /api/v1/accounts/sessions/current/rotation "$admin_cookie" "$origin"
+# "/health, /health/ready, and /openapi.json are exempt"
+for path in /health /health/ready /openapi.json; do status_of "$path" 200; done
+# The fence: the archives are told that ada's data was purged, while the accounts still know ada. Its
+# answer comes after stage 1's and before the rate limit's.
+leave_log "$akaibu" \
+  "INSERT INTO deletion_receipts VALUES ('$subject', '0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d')"
+over_the_limit
+ask 401 GET /api/v1/archives/items "$admin_cookie"
+send 403 POST /api/v1/archives/items '{"title":"no-csrf"}' "$admin_cookie" "$origin"
+stop a
+check "rate limit: exit 0" [ "$status" = 0 ]
+check "rate limit: only events" only_json "$dir/a.out"
+
+### 13. Two starts of one executable on one database share no random value (ADR 0015 AC 13: "Two starts of
+### the same binary produce different session secrets and different UUIDv7 random bits"). WATCHED: an
+### executable whose random octets are read when it is built. Case 2 of runtime-test.sh holds the
+### identifiers of the requests and the process generation on spine.
+seeded_case
+migrate_both
+# last_of N TEXT: its last N characters. The text is a secret: no argument of a program.
+last_of() { printf '%s' "$2" | tail -c "$1"; }
+for start in a b; do
+  serve "$start"
+  check "two starts: $start is ready" wait_code /health/ready 200 30
+  sign_in ada 201
+  # a credential is its kind, its identifier, which holds the time, and 43 characters of secret
+  secret=$(last_of 43 "$session_text")
+  identifier=$(sed -n 's/^[Xx]-[Rr]equest-[Ii][Dd]: //p' "$dir/reply" | cut -c15-)
+  check "two starts: $start gives a secret and an identifier" [ ${#secret} = 43 -a ${#identifier} = 22 ]
+  check "two starts: $start says its generation" wait_event "$start" application_running 5
+  generation=$(sed -n 's/.*"event":"application_running".*"generation":"\([0-9a-f]*\)".*/\1/p' "$dir/$start.out")
+  check "two starts: $start has a generation" [ ${#generation} = 32 ]
+  if [ "$start" = a ]; then
+    first_session=$session_text
+    first_csrf=$csrf_text
+    first_secret=$secret
+    first_identifier=$identifier
+    first_generation=$generation
+    for title in one two; do
+      send 201 POST /api/v1/archives/items "{\"title\":\"$title\"}" "$bearer"
+    done
+    ask 200 GET '/api/v1/archives/items?limit=1' "$bearer"
+    cursor=$(sed -n 's/.*"next_cursor":"\([^"]*\)".*/\1/p' "$dir/reply")
+    check "two starts: the list issues a cursor" [ -n "$cursor" ]
+    ask 200 GET "/api/v1/archives/items?limit=1&cursor=$cursor" "$bearer"
+  fi
+  [ "$start" = b ] || stop "$start"
+done
+check "two starts: the session secrets differ" [ "$first_secret" != "$secret" ]
+check "two starts: the CSRF tokens differ" [ "$first_csrf" != "$csrf_text" ]
+check "two starts: the random bits of the identifiers differ" [ "$first_identifier" != "$identifier" ]
+check "two starts: the generations differ" [ "$first_generation" != "$generation" ]
+# With no application.cursor-key-ref each start makes the key that signs cursors (the other half, a key that
+# is given, is the case of the cursor key above).
+request GET "/api/v1/archives/items?limit=1&cursor=$cursor" '' "$bearer"
+is "two starts: the keys of the cursors differ" 422 invalid_cursor
+stop b
+
 # Nothing the run wrote holds the password, a verifier key or a credential.
 secret_patterns "$tmp/canaries" "$password" "$session_key" "$token_key" "$admin_session" \
-  "$admin_csrf_text" "$admin_token" "$plain_token"
+  "$admin_csrf_text" "$admin_token" "$plain_token" "$first_session" "$first_csrf" "$session_text" "$csrf_text"
 check "no output of the executable holds a secret" \
   no grep -q -F -f "$tmp/canaries" "$tmp"/case*/*.out "$tmp"/case*/*.err
 
