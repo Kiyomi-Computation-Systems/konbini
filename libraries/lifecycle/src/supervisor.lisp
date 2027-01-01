@@ -96,17 +96,29 @@ alone: a replacement gets a fresh one, with a fresh cancellation cell."
   (cell nil :read-only t)
   (record nil :read-only t))
 
+(defun worker-cancellation (context)
+  "Why the cancellation of this generation was first requested: NIL while it was not,
+:DRAIN for a drain or a stop of the supervisor, :STALL for a missed heartbeat. The first
+reason stands: a generation that was cancelled for a stall and is then drained answers
+:STALL, so that its worker does not release a lease as at a drain (ADR 0007, \"Drain and
+leased work\"). A later generation's start does not change it. Safe from any thread."
+  (check-type context worker-context)
+  (sb-thread:barrier (:read))
+  (values (car (worker-context-cell context))))
+
 (defun worker-cancelled? (context)
   "True once the cancellation of this generation was requested: by a drain,
 a stop, or the supervisor after a stall. It never becomes false again, and
-a later generation's start does not change it. Safe from any thread."
-  (check-type context worker-context)
-  (sb-thread:barrier (:read))
-  (car (worker-context-cell context)))
+a later generation's start does not change it. Safe from any thread.
+WORKER-CANCELLATION says which of them it was."
+  (and (worker-cancellation context) t))
 
-(defun %request-cancel! (cell)
-  "Set the cancellation CELL; it never becomes false again."
-  (setf (car cell) t)
+(defun %request-cancel! (cell reason)
+  "Set the cancellation CELL to REASON, :DRAIN or :STALL, unless a reason stands there; it
+never becomes NIL again. The caller holds the supervisor's lock, so of two requests one is
+the first."
+  (unless (car cell)
+    (setf (car cell) reason))
   (sb-thread:barrier (:write))
   (values))
 
@@ -438,7 +450,7 @@ CRITICAL?). The caller holds the supervisor's lock."
           (ecase (first answer)
             (:none '())
             (:request-cancel
-             (%request-cancel! (%generation-cell generation))
+             (%request-cancel! (%generation-cell generation) :stall)
              (setf (%generation-cancel-requested-ms generation) now)
              (list (list :stalled :worker-failure name critical?)))
             (:start-generation
@@ -478,7 +490,7 @@ reported for it. Safe before START-SUPERVISOR!, and more than once."
     (dolist (slot (supervisor-slots supervisor))
       (let ((generation (%slot-generation slot)))
         (when (%generation-alive? generation)
-          (%request-cancel! (%generation-cell generation))))))
+          (%request-cancel! (%generation-cell generation) :drain)))))
   (values))
 
 (defun stop-supervisor! (supervisor context)

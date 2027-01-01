@@ -45,6 +45,7 @@
                  :state :active :revision 1 :created-at 1000 :updated-at 1000
                  :password ("$argon2id$1" 1)))
                :sessions () :setup-tokens () :api-tokens () :records () :generations ()
+               :deletions () :tombstones () :receipts ()
                :events
                ((:kind :account-provisioned :outcome :succeeded :subject "s-1" :resource nil
                  :actor nil :request nil :at 1000))))
@@ -61,6 +62,7 @@
                ((:subject "s-1" :login-name "hana" :display-name "A name" :permissions ()
                  :state :active :revision 1 :created-at 1000 :updated-at 1000 :password nil))
                :sessions () :setup-tokens () :api-tokens () :records () :generations ()
+               :deletions () :tombstones () :receipts ()
                :events
                ((:kind :account-provisioned :outcome :succeeded :subject "s-1" :resource nil
                  :actor "s-0" :request "r-1" :at 1000))))
@@ -333,7 +335,8 @@ otherwise."
                                                                         6 10)
                                                                 (list :revoked-at now)))
                                         :setup-tokens '() :api-tokens '() :records '()
-                                        :generations '()
+                                        :generations '() :deletions '() :tombstones '()
+                                        :receipts '()
                                         :events (model-events state))
                             parts)
                         :expired))))))
@@ -971,18 +974,135 @@ otherwise."
   (true (no-active-admin? (model-after (model-user "s-1" "hana" "admin"))))
   (false (no-active-admin? (model-after (model-admin "s-1" "hana")))))
 
+;;; Deletion
+
+(defun model-delete (&rest options)
+  "The request of s-1 to delete s-2, by the operation d-1, unless OPTIONS say otherwise."
+  (append (list :request-deletion) options
+          '(:subject "s-2" :operation "d-1" :actor "s-1" :key nil :request "r-5")))
+
+(defun model-look (&rest options)
+  (append (list :run-deletion) options '(:answer :purged :commits? t :dies? nil)))
+
+(defun model-pair (&rest commands)
+  "hana, who is signed in, and taro, who is too with a token, and COMMANDS after that."
+  (apply #'model-run (model-in) '(:create-admin :subject "s-2" :login-name "taro" :phc "x")
+         (model-sign-in "taro" "e-2") commands))
+
+(defun model-deletion (state)
+  "The one deletion of STATE as (STATE PROCESS-RECOVERIES FINALIZATION-FAILURES)."
+  (let ((deletion (first (getf (projection state) :deletions))))
+    (mapcar (lambda (key) (getf deletion key))
+            '(:state :process-recoveries :finalization-failures))))
+
+(define-test kac-07-ends-what-gives-access-and-keeps-the-name
+  (let ((state (model-pair)))
+    (destructuring-bind (outcome effects (&key accounts sessions deletions events &allow-other-keys))
+        (apply #'model-step state (model-delete))
+      (is equal '(:deletion-accepted "d-1") outcome)
+      (is equal '((:kac-07 :account :permissions) (:del-01 :deletion) (:ses-05 :session)
+                  (:aud-01 :event))
+          effects)
+      (is equal '("taro" :deletion-pending () 2)
+          (mapcar (lambda (key) (getf (second accounts) key))
+                  '(:login-name :state :permissions :revision)))
+      (is equal '(nil 1005) (mapcar (lambda (each) (getf each :revoked-at)) sessions))
+      (is = 1 (length deletions))
+      (is equal (model-event :deletion-requested 1005 :subject "s-2" :resource "d-1" :actor "s-1"
+                                                      :request "r-5")
+          (alexandria:lastcar events)))
+    (let ((pending (model-run state (model-delete))))
+      (apply #'model-refused pending :account-state-conflict
+             '(:disable-subject :subject "s-2" :expected-revision 2))
+      (is eq :login-name-conflict (first (apply #'model-step pending (model-user "s-3" "taro"))))
+      (is eq :authentication-failed
+          (first (apply #'model-step pending (model-sign-in "taro" "e-3"))))
+      ;; KAC-10
+      (is equal '(:existing-operation "d-1")
+          (first (apply #'model-step pending (model-delete :operation "d-2")))))))
+
+(define-test kac-07-leaves-the-last-administrator
+  (let ((state (model-run (model-in) (model-user "s-2" "taro"))))
+    (is eq :last-admin (first (apply #'model-step state (model-delete :subject "s-1"))))
+    (is eq :account-not-found (first (apply #'model-step state (model-delete :subject "s-9"))))))
+
+(define-test a-deletion-goes-from-its-claim-to-the-tombstone
+  (let ((finalized (model-pair (model-delete) (model-look) (model-look) (model-look))))
+    (destructuring-bind (&key accounts sessions tombstones receipts events &allow-other-keys)
+        (projection finalized)
+      (is equal '("s-1") (mapcar (lambda (each) (getf each :subject)) accounts))
+      (is equal '("s-1") (mapcar (lambda (each) (getf each :subject)) sessions))
+      (is equal '((:subject "s-2" :operation "d-1" :deleted-at 1005)) tombstones)
+      (is = 1 (length receipts))
+      (is equal (model-event :deletion-finalized 1005 :subject "s-2" :resource "d-1")
+          (alexandria:lastcar events)))
+    (is equal '(:completed 0 0) (model-deletion finalized))
+    ;; the name is free, the subject is not one again
+    (is eq :created (first (apply #'model-step finalized (model-user "s-3" "taro"))))
+    (is equal '(:deleted-account :subject "s-2" :deleted-at 1005)
+        (first (model-step finalized :read-subject :subject "s-2")))))
+
+(define-test a-process-that-dies-with-a-deletion-is-recovered-when-its-lease-ends
+  ;; DEL-07: free for a process that ended, and nothing before the expiry
+  (let* ((died (model-pair (model-delete) (model-look) (model-look :dies? t)))
+         (expires-at (getf (first (getf (projection died) :deletions)) :expires-at)))
+    (is equal '(:leased 0 0) (model-deletion died))
+    (is equal '(:worked () nil)
+        (first (apply #'model-step (model-later died (- expires-at 1006)) (model-look))))
+    (let ((after (model-later died (- expires-at 1005))))
+      (is equal '(:retry 1 0) (model-deletion (model-run after '(:recover-deletions))))
+      ;; the purge is repeated and its receipt is not
+      (let ((end (model-run after (model-look) (model-look) (model-look))))
+        (is eq :completed (first (model-deletion end)))
+        (is = 1 (length (getf (projection end) :receipts)))))))
+
+(define-test a-drained-deletion-is-released-and-nothing-is-counted
+  (is equal '(:retry 0 0)
+      (model-deletion (model-pair (model-delete) (model-look) '(:end-worker :by :drain)))))
+
+(define-test a-deletion-that-cannot-be-finalized-is-blocked-and-resumed
+  ;; two tries are all there are here
+  (let* ((fails (model-look :commits? nil))
+         (once (model-pair (model-delete) (model-look) (model-look) fails))
+         (blocked (model-run once '(:advance-clock :by-ms 3600000) (model-look) fails)))
+    (is equal '(:retry 0 1) (model-deletion once))
+    (is equal '(:blocked 0 2) (model-deletion blocked))
+    (is = 2 (length (model-accounts blocked)))
+    (destructuring-bind (outcome effects (&key events &allow-other-keys))
+        (model-step blocked :resume-deletion :operation "d-1" :actor "s-1" :key nil :request "r-6")
+      (is equal '(:deletion-accepted "d-1") outcome)
+      (is equal '((:del-06 :deletion) (:aud-01 :event)) effects)
+      (is eq :deletion-resumed (getf (alexandria:lastcar events) :kind)))
+    (is eq :operation-not-blocked
+        (first (model-step once :resume-deletion :operation "d-1" :actor "s-1" :key nil
+                                                 :request "r-6")))))
+
 (define-test the-model-uses-nothing-of-konbini
-  ;; the verification plan: "must be independently implemented"
-  (let ((package (find-package '#:konbini.service.koseki.model.tests)))
-    (is equal (list (find-package '#:common-lisp)) (package-use-list package))
-    (do-symbols (symbol package)
-      (let ((home (package-name (symbol-package symbol))))
-        (when (and (search "KONBINI" home) (not (string= home (package-name package))))
-          (true nil "~S comes from ~A" symbol home)))))
-  ;; nor by a qualified name or a string
-  (let ((text (alexandria:read-file-into-string
-               (asdf:system-relative-pathname "konbini.service.koseki" "tests/model.lisp"))))
-    (is = 1 (nlet next ((start 0) (count 0))
-              (let ((found (search "konbini" text :start2 start :test #'char-equal)))
-                (if found (next (1+ found) (1+ count)) count))))
-    (is eql (length "(in-package #:") (search "konbini.service.koseki.model.tests)" text))))
+  ;; the verification plan: "must be independently implemented". The model is two packages, and the first
+  ;; names the second
+  (flet ((home (symbol) (package-name (symbol-package symbol)))
+         (text (file)
+           (alexandria:read-file-into-string
+            (asdf:system-relative-pathname "konbini.service.koseki" file)))
+         (named (word text)
+           (nlet next ((start 0) (count 0))
+             (let ((found (search word text :start2 start :test #'char-equal)))
+               (if found (next (1+ found) (1+ count)) count)))))
+    (dolist (name '(#:konbini.service.koseki.model.tests #:konbini.service.koseki.deletion-model.tests))
+      (let ((package (find-package name)))
+        (is equal (list (find-package '#:common-lisp)) (package-use-list package))
+        (do-symbols (symbol package)
+          (when (and (search "KONBINI" (home symbol))
+                     (not (member (home symbol)
+                                  '("KONBINI.SERVICE.KOSEKI.MODEL.TESTS"
+                                    "KONBINI.SERVICE.KOSEKI.DELETION-MODEL.TESTS")
+                                  :test #'string=)))
+            (true nil "~S comes from ~A" symbol (home symbol))))))
+    ;; nor by a qualified name or a string
+    (let ((model (text "tests/model.lisp"))
+          (work (text "tests/deletion-model.lisp")))
+      (is = (1+ (named "konbini.service.koseki.deletion-model.tests:" model)) (named "konbini" model))
+      (is = 1 (named "konbini" work))
+      (is eql (length "(in-package #:") (search "konbini.service.koseki.model.tests)" model))
+      (true (search "(in-package #:konbini.service.koseki.deletion-model.tests)" work)))))
+

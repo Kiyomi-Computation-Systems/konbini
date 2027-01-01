@@ -90,7 +90,7 @@ gives one, its databases under DIRECTORY, and CLOCK for its clock and jitter."
              :process-generation "generation-1"
              :clock clock
              :worker-settings '(:restart-max 5 :restart-window-seconds 3600
-                                :cancel-wait-ms 10000)
+                                :cancel-wait-ms 10000 :max-free-recoveries 2)
              :jitter clock
              :report-worker-event (constantly nil)
              :random-octets (lambda (count)
@@ -98,7 +98,9 @@ gives one, its databases under DIRECTORY, and CLOCK for its clock and jitter."
                                                 :initial-element 1))
              :wall-clock (constantly 0)
              :log-event (constantly nil)
-             :claims-open? (constantly nil))))
+             :claims-open? (constantly nil)
+             :deletion-participants (participant-identifiers profile)
+             :purge-participant (constantly :not-running))))
 
 ;;; What a constructor calls (ADR 0001: construction has no side effect). What
 ;;; it opens and closes again, or starts and joins, leaves nothing to find, so
@@ -189,7 +191,12 @@ and closes the pool, which POOL, a function of the started service, reads."
              (held nil))
          (konbini.lib.lifecycle:start-service! service (rs-context) ledger)
          (unwind-protect
-              (let ((opened (rs-new-descriptors before)))
+              (let ((opened (progn
+                              ;; a worker opens its connection in its own thread, and the start does not
+                              ;; wait for one that is not readiness-critical
+                              (fk-wait-until (lambda ()
+                                               (<= connections (rs-count path (rs-new-descriptors before)))))
+                              (rs-new-descriptors before))))
                 (is = connections (rs-count path opened) "connections: ~S" opened)
                 (is equal '()
                     (remove-if (lambda (target)
@@ -212,10 +219,10 @@ and closes the pool, which POOL, a function of the started service, reads."
                'konbini.lib.sqlite:database-pool-closed))))))))
 
 (define-test resources-of-koseki
-  ;; the two pooled connections and the probe, and the worker's own; the supervisor's thread and
-  ;; the worker's
+  ;; the two pooled connections and the probe, and each worker's own; the supervisor's thread and
+  ;; those of the two workers
   (rs-check-service (konbini.app.full:make-full-profile) "koseki"
-                    :connections 4 :threads 2 :pool #'konbini.service.koseki:koseki-pool))
+                    :connections 5 :threads 3 :pool #'konbini.service.koseki:koseki-pool))
 
 (define-test resources-of-fake-akaibu
   (rs-check-service (konbini.app.full:make-full-profile) "fake-akaibu"

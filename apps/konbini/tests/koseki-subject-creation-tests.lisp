@@ -289,16 +289,32 @@ sorted."
                 (push id ids)))))))
     (sort ids #'string<)))
 
+(alexandria:define-constant +ksc-blocked+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1d02" :test #'string=
+  :documentation "An account whose deletion is blocked, and its operation.")
+
+(defun ksc-call-without-deletions (function)
+  "Call FUNCTION while no deletion worker takes an operation, as if its claim gate were closed: what a
+request leaves is there until the test has looked at it."
+  (sb-int:encapsulate 'konbini.service.koseki:claim-deletion! 'ksc-idle (constantly nil))
+  (unwind-protect (funcall function)
+    (sb-int:unencapsulate 'konbini.service.koseki:claim-deletion! 'ksc-idle)))
+
 (defparameter *ksc-keyed*
   (list
-   ;; the operation, its path, a body, whether its 201 shows a secret, and the account other than
+   ;; the operation, its path, a body, what it answers (:SECRET, a 201 that shows one; :SAME, a 201;
+   ;; :ACCEPTED, a 202, and the last two are what a retry gets), and the account other than
    ;; the caller's that its record names, for which it has a row: :MADE, the one that the answer
-   ;; makes; that of a setup token, which the path names; or NIL
+   ;; makes; that of a setup token or of a deletion, which the path names; or NIL
    (list "accounts.createApiToken" "/api/v1/accounts/api-tokens"
          "{\"label\":\"canary-label\",\"permissions\":[]}" :secret nil)
    (list "accounts.createPasswordSetup" (format nil "~A/~A/password-setups" +ksc-subjects+ +ksi-ren+)
          nil :secret +ksi-ren+)
    (list "accounts.createSubject" +ksc-subjects+ (ksc-body "yui") :same :made)
+   (list "accounts.requestDeletion" (format nil "~A/~A/deletion" +ksc-subjects+ +ksi-ren+)
+         nil :accepted +ksi-ren+)
+   (list "accounts.resumeDeletion"
+         (format nil "/api/v1/admin/accounts/deletion-operations/~A/resumption" +ksc-blocked+)
+         nil :accepted +ksc-blocked+)
    (list "accounts.rotateApiToken" (format nil "/api/v1/accounts/api-tokens/~A/rotation" +ksi-aki+)
          nil :secret nil)))
 
@@ -316,56 +332,64 @@ sorted."
   ;; Decision 26, PST-06, TOK-08, FL-KOS-SECRET-01, ADR 0014 AC 47. The operations are those of the
   ;; document: a new one fails here until it is judged. WATCHED: the row about the account left
   ;; out; the body of a 201 with a secret stored; no record of a setup token
-  (ksu-call
-   (lambda (application port path hana)
-     (is equal (mapcar #'first *ksc-keyed*) (ksc-keyed-operations (ct-document port)))
-     (ks-add-api-token! application path :id +ksi-aki+)
-     (let ((secrets (list* *ks-password* (cdr (second hana))
-                           (let ((cookie (cdr (first hana)))) (subseq cookie (- (length cookie) 43)))
-                           (mapcar #'first
-                                   (ks-rows path "SELECT phc FROM password_credentials"))))
-           (count 0))
-       (dolist (row *ksc-keyed*)
-         (destructuring-bind (id target body kind about) row
-           (flet ((ask () (ks-request port :post target :headers (ks-keyed "one" hana) :body body)))
-             (multiple-value-bind (status headers body) (ask)
-               (declare (ignore headers))
-               (is eql 201 status "~A" id)
-               (when (eql 201 status)
-                 (incf count)
-                 (is equal (list (list "one" 1))
-                     (ks-rows path (format nil "SELECT idempotency_key, count(*) FROM idempotency_records WHERE operation = '~A'" id)))
-                 (is equal (and about (list (list (if (eq :made about) (ksi-member body "id") about)
-                                                  +ks-subject+ target)))
-                     (ks-rows path (format nil "SELECT about_subject, subject, path FROM idempotency_record_subjects WHERE operation = '~A'" id))
-                     "~A" id)
-                 (multiple-value-bind (status headers again) (ask)
-                   (declare (ignore headers))
-                   (ecase kind
-                     (:same (is eql 201 status)
-                      (is equal body again))
-                     (:secret
-                      (let ((text (ksi-member body "token")))
-                        (push text secrets)
-                        (push (subseq text (- (length text) 43)) secrets))
-                      (is eql 409 status "~A" id)
-                      (is equal "credential_secret_not_replayable" (ksi-member again "code"))
-                      ;; the one shape of the metadata, whichever operation: each member as the 201
-                      ;; showed it
-                      (let ((credential (ksi-member again "credential")))
-                        (dolist (name '("id" "created_at" "expires_at" "key_generation"))
-                          (is equal (ksi-member body name)
-                              (konbini.lib.json:json-object-get credential name) "~A ~A" id name))
-                        (is eq nil (konbini.lib.json:json-object-get credential "token")))))
-                   (dolist (secret secrets)
-                     (false (st-holds? again secret) "~A" id))))))
-           ;; after each of them
-           (is = count (ksi-count path "idempotency_records") "~A" id)
-           (dolist (secret (append (ksc-verifiers path) secrets))
-             (false (st-holds? (ksc-records path) secret) "~A" id))
-           (dolist (secret (remove-if (lambda (secret) (alexandria:starts-with #\$ secret)) secrets))
-             (false (ks-database-holds? path secret) "~A" id))))
-       ;; two tokens made, two of one account's rows and no other
-       (is = 4 count)
-       (is = 3 (ksi-count path "api_tokens"))
-       (is = 1 (ksi-count path "password_setup_tokens"))))))
+  (ksc-call-without-deletions
+   (lambda ()
+     (ksu-call #'ksc-each-key))))
+
+(defun ksc-each-key (application port path hana)
+  "The body of the test above, for KSU-CALL."
+  (is equal (mapcar #'first *ksc-keyed*) (ksc-keyed-operations (ct-document port)))
+  (ks-add-api-token! application path :id +ksi-aki+)
+  (ksi-add-account! path +ksc-blocked+ "blocked" :state "deletion-pending")
+  (kss-execute! path "INSERT INTO deletion_operations (id, subject, requested_by, state, attempts, finalization_failures, process_recoveries, reason, created_at_ms) VALUES (?, ?, 'owner', 'blocked', 1, 0, 0, 'database_unavailable', 1)"
+                +ksc-blocked+ +ksc-blocked+)
+  (let ((secrets (list* *ks-password* (cdr (second hana))
+                        (let ((cookie (cdr (first hana)))) (subseq cookie (- (length cookie) 43)))
+                        (mapcar #'first
+                                (ks-rows path "SELECT phc FROM password_credentials"))))
+        (count 0))
+    (dolist (row *ksc-keyed*)
+      (destructuring-bind (id target body kind about) row
+        (flet ((ask () (ks-request port :post target :headers (ks-keyed "one" hana) :body body)))
+          (multiple-value-bind (status headers body) (ask)
+            (declare (ignore headers))
+            (is eql (if (eq :accepted kind) 202 201) status "~A" id)
+            (when (<= 201 status 202)
+              (incf count)
+              (is equal (list (list "one" 1))
+                  (ks-rows path (format nil "SELECT idempotency_key, count(*) FROM idempotency_records WHERE operation = '~A'" id)))
+              (is equal (and about (list (list (if (eq :made about) (ksi-member body "id") about)
+                                               +ks-subject+ target)))
+                  (ks-rows path (format nil "SELECT about_subject, subject, path FROM idempotency_record_subjects WHERE operation = '~A'" id))
+                  "~A" id)
+              (multiple-value-bind (status headers again) (ask)
+                (declare (ignore headers))
+                (ecase kind
+                  ((:same :accepted)
+                   (is eql (if (eq :same kind) 201 202) status)
+                   (is equal body again))
+                  (:secret
+                   (let ((text (ksi-member body "token")))
+                     (push text secrets)
+                     (push (subseq text (- (length text) 43)) secrets))
+                   (is eql 409 status "~A" id)
+                   (is equal "credential_secret_not_replayable" (ksi-member again "code"))
+                   ;; the one shape of the metadata, whichever operation: each member as the 201
+                   ;; showed it
+                   (let ((credential (ksi-member again "credential")))
+                     (dolist (name '("id" "created_at" "expires_at" "key_generation"))
+                       (is equal (ksi-member body name)
+                           (konbini.lib.json:json-object-get credential name) "~A ~A" id name))
+                     (is eq nil (konbini.lib.json:json-object-get credential "token")))))
+                (dolist (secret secrets)
+                  (false (st-holds? again secret) "~A" id))))))
+        ;; after each of them
+        (is = count (ksi-count path "idempotency_records") "~A" id)
+        (dolist (secret (append (ksc-verifiers path) secrets))
+          (false (st-holds? (ksc-records path) secret) "~A" id))
+        (dolist (secret (remove-if (lambda (secret) (alexandria:starts-with #\$ secret)) secrets))
+          (false (ks-database-holds? path secret) "~A" id))))
+    ;; two tokens made, two of one account's rows and no other
+    (is = (length *ksc-keyed*) count)
+    (is = 3 (ksi-count path "api_tokens"))
+    (is = 1 (ksi-count path "password_setup_tokens"))))

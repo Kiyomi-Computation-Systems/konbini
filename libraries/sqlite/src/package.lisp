@@ -40,6 +40,8 @@ an object or a condition of the cl-sqlite binding.")
    #:connection-in-transaction? #:connection-in-write-transaction?
    #:connection-busy-statement-count
    #:execute! #:query-rows #:query-value
+   ;; the write-ahead log
+   #:truncate-log!
    ;; transactions
    #:call-with-read-transaction #:call-with-write-transaction
    #:with-read-transaction #:with-write-transaction

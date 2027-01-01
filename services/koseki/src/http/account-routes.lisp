@@ -16,6 +16,13 @@
   "True when ACCOUNT, an ACCOUNT or NIL, is there and active."
   (and account (eq :active (account-state account))))
 
+(defun %known-outcome (connection subject outcome deleted)
+  "OUTCOME of a change of the account SUBJECT, read in the change's transaction; DELETED in the place of
+:NOT-FOUND when SUBJECT has a tombstone. A deleted account has no stored revision, so that a change of its
+profile or its state is :STALE, while a setup token for it is a conflict of its state (ADR 0014,
+\"Accounts in every state\")."
+  (if (and (eq :not-found outcome) (find-tombstone connection subject)) deleted outcome))
+
 (defun %replace! (service connection context request subject changes)
   "REPLACE-ACCOUNT! of SUBJECT on CONNECTION, in the caller's write transaction, for the principal of
 CONTEXT. The If-Match of REQUEST is held to the account as it stands in that transaction."
@@ -96,12 +103,14 @@ their issues, in the LIST-PAGE-SCOPE of the administrator, \"accounts.listSubjec
 that were given, normalized: a cursor of another filter is invalid_cursor.
 
 - state: \"active\", \"disabled\", \"deletion_pending\" or \"deleted\"; another text is a query
-  issue unknown_state. \"deleted\" answers an empty page until WP36.
-- login_name: normalized and compared whole; a text that is no login name is invalid_login_name.
+  issue unknown_state. \"deleted\" answers what is left of deleted accounts, which are in the list
+  without a state too.
+- login_name: normalized and compared whole; a text that is no login name is invalid_login_name. It
+  never finds a deleted account.
 - one given twice: repeated_parameter. An empty one is no state and no login name.
 
 The handler asks LIST-ACCOUNTS for one more than the limit and answers LIST-PAGE-ANSWER of
-ACCOUNT-BODY."
+LISTED-ACCOUNT-BODY."
   (let ((key (getf context :cursor-key))
         (wall-clock (getf context :wall-clock)))
     (flet ((scope (context state login-name)
@@ -132,29 +141,36 @@ ACCOUNT-BODY."
          (declare (ignore request))
          (destructuring-bind (page state login-name) input
            (list-page-answer
-            ;; until WP36 there is no tombstone to list
-            (if (eq :deleted state)
-                '()
-                (with-pooled-connection (connection (koseki-pool service))
-                  (list-accounts connection :after (list-page-after page) :state state
-                                            :login-name login-name
-                                            :limit (1+ (page-request-limit page)))))
-            page key (scope context state login-name) #'account-body #'account-subject
+            (with-pooled-connection (connection (koseki-pool service))
+              (list-accounts connection :after (list-page-after page) :state state
+                                        :login-name login-name
+                                        :limit (1+ (page-request-limit page))))
+            page key (scope context state login-name)
+            #'listed-account-body #'listed-account-subject
             :now (funcall wall-clock))))))))
 
 (defun subject-stages (service context)
   "GET /subjects/{subject_id} of the administration: a PATH-IDENTIFIER-ISSUE is validation_error; an
-account in any state is RETRIEVAL-RESPONSE as in OWN-ACCOUNT-STAGES, 200 or 304; none is not_found."
+account in any state is RETRIEVAL-RESPONSE as in OWN-ACCOUNT-STAGES, 200 or 304; a deleted one is 200
+with DELETED-ACCOUNT-BODY and no ETag, whatever the If-None-Match; a subject that Koseki never had is
+not_found."
   (declare (ignore context))
   (make-operation-stages
    :validate (%path-validator "subject_id")
    :handler (lambda (context request input)
               (declare (ignore context input))
-              (let ((account (with-pooled-connection (connection (koseki-pool service))
-                               (find-account connection (path-identifier request "subject_id")))))
-                (if account
-                    (%account-retrieval request account)
-                    (make-refusal "not_found"))))))
+              (let ((subject (path-identifier request "subject_id")))
+                (multiple-value-bind (account deleted-at)
+                    (with-pooled-connection (connection (koseki-pool service))
+                      ;; the account first: one that is finalized between the two reads has its
+                      ;; tombstone by the second
+                      (let ((account (find-account connection subject)))
+                        (values account
+                                (and (null account)
+                                     (values (find-tombstone connection subject))))))
+                  (cond (account (%account-retrieval request account))
+                        (deleted-at (list 200 '() (deleted-account-body subject deleted-at)))
+                        (t (make-refusal "not_found"))))))))
 
 (defun %subject-changes-validator ()
   "The :VALIDATE of UPDATE-SUBJECT-STAGES."
@@ -173,7 +189,7 @@ CURRENT? as in UPDATE-OWN-ACCOUNT-STAGES, asked INSIDE the transaction, so that 
 one entity tag one fails:
 
   :NOT-FOUND            not_found
-  :STALE                OUTCOME-REFUSAL :REVISION-PRECONDITION-FAILED
+  :STALE                OUTCOME-REFUSAL :REVISION-PRECONDITION-FAILED, a deleted account too
   :STATE-CONFLICT       conflict
   :UNCHANGED, :UPDATED  200 with the ETag and ACCOUNT-BODY as they now are
   :LOGIN-NAME-CONFLICT  conflict
@@ -184,9 +200,12 @@ one entity tag one fails:
    :handler
    (lambda (context request changes)
      (multiple-value-bind (outcome account)
-         (with-pooled-connection (connection (koseki-pool service))
-           (with-write-transaction (connection)
-             (%replace! service connection context request (path-identifier request "subject_id") changes)))
+         (let ((subject (path-identifier request "subject_id")))
+           (with-pooled-connection (connection (koseki-pool service))
+             (with-write-transaction (connection)
+               (multiple-value-bind (outcome account)
+                   (%replace! service connection context request subject changes)
+                 (values (%known-outcome connection subject outcome :stale) account)))))
        (ecase outcome
          (:not-found (make-refusal "not_found"))
          (:stale (outcome-refusal :revision-precondition-failed))

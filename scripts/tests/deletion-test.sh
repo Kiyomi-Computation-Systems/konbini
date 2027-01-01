@@ -1,0 +1,316 @@
+#!/bin/sh
+# The deletion of an account by the built `full` executable, over the end of its process (Phase 3 plan, WP34
+# to WP37; ADR 0012, "Execution protocol" and "Leases, retries, and blocking"; DEL-02, DEL-07 to DEL-09,
+# KAC-08, KAC-09). `make check-full` runs it after full-test.sh, inside the container:
+#
+#   deletion-test.sh build/konbini-full
+#
+# The executable runs alone in an empty directory, as in full-test.sh. The fixture archives is the one
+# participant. A purge is in progress for as long as another process holds the write lock of its database.
+#
+# What no test here waits for: a lease ends 60 seconds after its claim at the soonest (ADR 0012). Where a
+# killed process left one, age-lease.lisp sets its end to a moment that is over, while no process runs.
+PORT_BASE=18000
+. "$(dirname -- "$0")/serve-lib.sh"
+
+if [ ! -x "$exe" ]; then
+  echo "deletion-test: no executable at $exe (make build PROFILE=full)" >&2
+  exit 1
+fi
+cp "$exe" "$tmp/konbini"
+exe=$tmp/konbini
+mkdir "$tmp/empty"
+
+### The helpers of full-test.sh that this needs.
+secrets=$tmp/secrets
+mkdir "$secrets"
+secret_patterns() {
+  patterns=$1
+  shift
+  (umask 077 && printf '%s\n' "$@" >"$patterns")
+}
+random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+password=pw-canary-$(random_hex 12)
+printf '%s' "$(random_hex 32)" >"$secrets/session-key"
+printf '%s' "$(random_hex 32)" >"$secrets/token-key"
+printf 'blocklisted-canary\n' >"$secrets/blocklist"
+printf '%s\n' "$password" >"$secrets/password"
+# The person who is deleted: each text is in no other word of a database or a log.
+login=rencanaryq
+display='Ren Canaryq'
+title=canaryq-item
+secret_patterns "$tmp/person" "$login" "$display" "$title" "$password"
+
+full_case() {
+  case=$((case + 1))
+  dir=$tmp/case$case
+  mkdir "$dir"
+  koseki=$dir/koseki.db
+  akaibu=$dir/akaibu.db
+  port=$((base + case))
+}
+in_empty() {
+  cd "$tmp/empty" || exit 99
+  exec env -i "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
+    KONBINI_APPLICATION_PUBLIC_ORIGIN="$KONBINI_APPLICATION_PUBLIC_ORIGIN" \
+    KONBINI_APPLICATION_LISTENER_PORT="$port" \
+    KONBINI_APPLICATION_TRANSPORT_ALLOW_INSECURE=true \
+    KONBINI_KOSEKI_DATABASE_PATH="$koseki" KONBINI_FAKE_AKAIBU_DATABASE_PATH="$akaibu" \
+    KONBINI_KOSEKI_SESSION_VERIFIER_KEY_REF="file:$secrets/session-key" \
+    KONBINI_KOSEKI_SESSION_VERIFIER_KEY_LABEL=s1 \
+    KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_REF="file:$secrets/token-key" \
+    KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_LABEL=t1 \
+    KONBINI_KOSEKI_PASSWORD_BLOCKLIST_REF="file:$secrets/blocklist" \
+    KONBINI_KOSEKI_DELETION_RETRY_BASE_SECONDS=1 \
+    "$exe" "$@"
+}
+run() {
+  name=$1; shift
+  (in_empty "$@") </dev/null >"$dir/$name.out" 2>"$dir/$name.err"
+  status=$?
+  show "$name"
+}
+serve() {
+  name=$1
+  (in_empty serve) <"$tmp/stdin" >"$dir/$name.out" 2>"$dir/$name.err" &
+  pid=$!
+  pids="$pids $pid"
+  server=$pid
+  server_port=$port
+  cp /dev/null "$dir/out"; cp /dev/null "$dir/err"
+  check "$case, $name: ready" wait_code /health/ready 200 30
+}
+stop() {
+  kill -TERM "$pid"
+  wait_exit "$pid" 30
+  show "$1"
+  check "$case, $1: SIGTERM ends with status 0 (was $status)" [ "$status" = 0 ]
+  check "$case, $1: only events on standard output" only_json "$dir/$1.out"
+}
+request() {
+  method=$1; path=$2; body=$3; shift 3
+  { printf '%s %s HTTP/1.1\r\nHost: h\r\n' "$method" "$path"
+    for header in "$@"; do printf '%s\r\n' "$header"; done
+    [ -z "$body" ] ||
+      printf 'Content-Type: application/json\r\nContent-Length: %s\r\n' "${#body}"
+    printf '\r\n%s' "$body"; } >"$dir/ask"
+  get "@$dir/ask"
+}
+send() {
+  expected=$1; method=$2; path=$3; body=$4; shift 4
+  request "$method" "$path" "$body" "$@"
+  check "$case: $method $path is $expected (was $code)" [ "$code" = "$expected" ]
+}
+member() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$dir/reply" | head -1; }
+origin="Origin: $KONBINI_APPLICATION_PUBLIC_ORIGIN"
+# sign_in NAME CODE: a 201 sets $cookie and $csrf, two header lines.
+sign_in() {
+  send "$2" POST /api/v1/accounts/sessions "{\"login_name\":\"$1\",\"password\":\"$password\"}"
+  [ "$code" = 201 ] || return 0
+  cookie="Cookie: __Host-konbini_session=$(sed -n 's/^[Ss]et-[Cc]ookie: __Host-konbini_session=\([^;]*\);.*/\1/p' "$dir/reply")"
+  csrf="X-CSRF-Token: $(member csrf_token)"
+}
+copy_database() {
+  for suffix in '' -wal; do
+    [ -e "$1$suffix" ] && cp "$1$suffix" "$2$suffix"
+  done
+  return 0
+}
+
+### What a deletion leaves.
+# tool FILE PROGRAM ARGUMENT...: a program of the process tests; its output in FILE.
+tool() {
+  output=$1; program=$2; shift 2
+  (cd "$root" && "$sealed" --non-interactive --load "apps/konbini/tests/process/$program.lisp" \
+     --end-toplevel-options "$@") </dev/null >"$output" 2>"$dir/tool.err"
+}
+# counted TABLE DATABASE: the number of the rows of TABLE.
+counted() {
+  tool "$dir/rows" count-rows "$2"
+  sed -n "s/^count $1 //p" "$dir/rows"
+}
+# row [age]: $row is "STATE ATTEMPTS RECOVERIES" of the one operation, its lease aged first.
+row() {
+  tool "$dir/row" age-lease "$koseki" "$@"
+  row=$(sed -n "s/^deletion //p" "$dir/row")
+}
+# nothing_of_ren: no value of a row of the two databases is of the person, and no octet of a log beside one.
+# The octets of the main files are not searched: a deleted text can rarely stand in their unused space, which
+# no SQL reaches (about 1 in 1,200 deletions; failure ledger FL-APP-26). The log is emptied after a deletion,
+# and gone with the last connection.
+nothing_of_ren() {
+  for database in "$koseki" "$akaibu"; do
+    name=$(basename "$database")
+    check "$case: the rows of $name are read" tool "$dir/dump" dump-rows "$database"
+    check "$case: $name has rows to search" [ -s "$dir/dump" ]
+    check "$case: $name holds no name, password or item of the person" \
+      no grep -q -a -i -F -f "$tmp/person" "$dir/dump"
+    [ ! -e "$database-wal" ] ||
+      check "$case: the log of $name holds nothing of the person" \
+        no grep -q -a -i -F -f "$tmp/person" "$database-wal"
+  done
+}
+# finished NAME: what is true once the server NAME, stopped now, has completed the deletion.
+finished() {
+  check "$case, $1: one deletion_completed event" \
+    [ "$(cat "$dir"/*.out | grep -c '"event":"deletion_completed"')" = 1 ]
+  check "$case: one tombstone" [ "$(counted tombstones "$koseki")" = 1 ]
+  check "$case: one account is left" [ "$(counted accounts "$koseki")" = 1 ]
+  check "$case: no item is left" [ "$(counted items "$akaibu")" = 0 ]
+  check "$case: one receipt" [ "$(counted deletion_receipts "$akaibu")" = 1 ]
+  nothing_of_ren
+  check "$case: no output holds a text of the person" \
+    no grep -q -i -F -f "$tmp/person" "$dir"/*.out "$dir"/*.err
+  run audit audit
+  check "$case: the audit finds nothing (was $status)" [ "$status" = 0 ]
+  check "$case: and no warning" no grep -q '"event":"invariant_' "$dir/audit.out"
+}
+# operation STATE LIMIT: true when the operation $operation is in STATE within LIMIT seconds, as ada reads it.
+operation() {
+  deadline=$(($(date +%s) + $2))
+  while :; do
+    request GET "/api/v1/admin/accounts/deletion-operations/$operation" '' "$ada_cookie"
+    [ "$(member state)" = "$1" ] && return 0
+    [ "$(date +%s)" -gt "$deadline" ] && return 1
+    sleep 0.1
+  done
+}
+# hold, release: the write lock of the archives, from another process.
+hold() {
+  mkfifo "$dir/held-open-$1"
+  (cd "$root" && exec "$sealed" --non-interactive --load apps/konbini/tests/process/hold-database.lisp \
+     --end-toplevel-options "$akaibu") <"$dir/held-open-$1" >"$dir/held-$1" 2>"$dir/held.err" &
+  keeper=$!
+  pids="$pids $keeper"
+  exec 7>"$dir/held-open-$1"
+  check "$case: the archives are held" wait_file "$dir/held-$1" 30
+}
+release() { exec 7>&-; wait "$keeper"; }
+
+# refused_like_any_other: the person's sign-in and that of a name that never was get one answer.
+refused_like_any_other() {
+  sign_in "$login" 401
+  sed -n '/^$/,$p' "$dir/reply" | sed 's/"request_id":"[^"]*"//; s/"instance":"[^"]*"//' >"$dir/deleted"
+  sign_in nobodyatall 401
+  sed -n '/^$/,$p' "$dir/reply" | sed 's/"request_id":"[^"]*"//; s/"instance":"[^"]*"//' >"$dir/unknown"
+  check "$case: the sign-in of the deleted account fails like any other" cmp -s "$dir/deleted" "$dir/unknown"
+}
+
+### 1. The seed: ada, the administrator, and the person, who signed in and has an item.
+full_case
+run migrate-koseki migrate koseki
+check "seed: koseki migrates" [ "$status" = 0 ]
+run migrate-akaibu migrate fake-akaibu
+check "seed: the archives migrate" [ "$status" = 0 ]
+run admin create-admin --login-name ada --password-ref "file:$secrets/password"
+check "seed: create-admin exits 0 (was $status)" [ "$status" = 0 ]
+serve a
+sign_in ada 201
+ada_cookie=$cookie
+ada_csrf=$csrf
+send 201 POST /api/v1/admin/accounts/subjects \
+  "{\"login_name\":\"$login\",\"display_name\":\"$display\",\"permissions\":[]}" \
+  "$ada_cookie" "$ada_csrf" "$origin"
+person=$(member id)
+send 201 POST "/api/v1/admin/accounts/subjects/$person/password-setups" '' \
+  "$ada_cookie" "$ada_csrf" "$origin"
+send 204 POST /api/v1/accounts/password-setups/redemption \
+  "{\"token\":\"$(member token)\",\"new_password\":\"$password\"}"
+sign_in "$login" 201
+ren_cookie=$cookie
+ren_csrf=$csrf
+send 201 POST /api/v1/archives/items "{\"title\":\"$title\"}" "$ren_cookie" "$ren_csrf" "$origin"
+stop a
+for database in "$koseki" "$akaibu"; do
+  # or the searches after a deletion would show nothing
+  tool "$dir/dump" dump-rows "$database"
+  check "seed: the search finds the person in the rows of $(basename "$database")" \
+    grep -q -a -i -F -f "$tmp/person" "$dir/dump"
+done
+check "seed: there is one item" [ "$(counted items "$akaibu")" = 1 ]
+template=$dir
+seeded_case() {
+  full_case
+  copy_database "$template/koseki.db" "$koseki"
+  copy_database "$template/akaibu.db" "$akaibu"
+}
+# ren_asks: the person asks for the deletion of the account; $operation is its identifier.
+ren_asks() {
+  send 202 POST /api/v1/accounts/me/deletion "{\"current_password\":\"$password\"}" \
+    "$ren_cookie" "$ren_csrf" "$origin"
+  operation=$(member operation_id)
+  check "$case: the operation is named" [ -n "$operation" ]
+}
+
+### 2. An owner's deletion, from the request to the tombstone, in one process.
+seeded_case
+serve a
+ren_asks
+send 401 GET /api/v1/accounts/me '' "$ren_cookie"
+check "$case: the deletion is completed" operation completed 30
+refused_like_any_other
+stop a
+finished a
+
+### 3. SIGTERM while the deletion is pending: its purge waits for the archives. The stopped process leaves no
+### lease, so the next one goes on without waiting for its end. The held purge mostly fails before the worker
+### sees the stop, so this does not show that a drain gives a lease back: deletion-worker-tests.lisp does.
+seeded_case
+serve a
+hold 1
+ren_asks
+check "$case: the worker has it" operation leased 10
+stop a
+row
+check "$case: the deletion is not completed and not leased (was $row)" \
+  [ "${row%% *}" = retry ]
+check "$case: the account is still there" [ "$(counted accounts "$koseki")" = 2 ]
+release
+serve b
+check "$case: the next process completes the deletion" operation completed 30
+refused_like_any_other
+stop b
+check "$case: no lease was recovered" no grep -q '"event":"deletion_recovered"' "$dir/b.out"
+finished b
+
+### 4. kill -9 in the purge. The operation stays leased by a process that is gone, and the next one goes on
+### when that lease has ended. WATCHED: an executable that recovers no lease.
+seeded_case
+tries=0
+row=
+while [ "${row%% *}" != leased ] && [ "$tries" -lt 5 ]; do
+  tries=$((tries + 1))
+  # The first time the request needs the archives free until the server is up. Later the deletion is already
+  # waiting, and a server that found them free could complete it: they are held before it starts.
+  if [ "$tries" = 1 ]; then
+    serve "a$tries"
+    hold "a$tries"
+    ren_asks
+  else
+    hold "a$tries"
+    serve "a$tries"
+  fi
+  operation leased 30
+  kill -9 "$pid"
+  wait "$pid" 2>/dev/null
+  # a purge that gave up on the held archives before the kill is a failure and no lease: once more
+  row
+  release
+done
+check "$case: the killed process left its lease (was $row)" [ "${row%% *}" = leased ]
+check "$case: the purge was undone" [ "$(counted items "$akaibu")" = 1 ]
+serve b
+operation leased 1
+check "$case: nothing is done before the lease has ended" [ "$(member state)" = leased ]
+stop b
+row age
+serve c
+check "$case: the next process completes the deletion" operation completed 30
+check "$case: it recovered the lease once" \
+  [ "$(grep -c '"event":"deletion_recovered"' "$dir/c.out")" = 1 ]
+refused_like_any_other
+stop c
+finished c
+
+printf 'deletion-test: %d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

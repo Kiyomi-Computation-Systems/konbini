@@ -3,7 +3,7 @@
 ;;;; Reading and replacing accounts (KAC-02, KAC-03, KAC-04). Shell; as accounts.lisp, every
 ;;;; function takes a connection its caller opened, reads no clock and makes no identifier. An
 ;;;; argument that a client could have given is checked with %REQUIRE-UNPRINTED: no condition holds
-;;;; a login name.
+;;;; a login name. What is left of a deleted account is a DELETED-ACCOUNT, in the list alone (WP36).
 
 (defun %account-state-text? (value)
   (and (stringp value) (assoc value +account-state-texts+ :test #'string=) t))
@@ -23,7 +23,8 @@ LOGIN-NAME DISPLAY-NAME STATE REVISION CREATED-AT UPDATED-AT PERMISSION)."
 (defun find-account (connection subject)
   "The ACCOUNT of SUBJECT, a UUIDv7, in any state, or NIL. One statement, and no lock is kept. A
 stored permission or state outside the vocabulary (+STORED-PERMISSIONS+, +ACCOUNT-STATE-TEXTS+) is a
-TYPE-ERROR that does not hold it, and is never dropped. (WP36 adds the reading of a tombstone.)"
+TYPE-ERROR that does not hold it, and is never dropped. A deleted account has no ACCOUNT, so it is NIL
+here: FIND-TOMBSTONE reads what is left of it."
   (%require-unprinted connection 'connection)
   (%require-unprinted subject '(satisfies uuidv7?))
   (let ((rows (query-rows connection
@@ -31,40 +32,72 @@ TYPE-ERROR that does not hold it, and is never dropped. (WP36 adds the reading o
                           subject)))
     (and rows (%account-of-rows rows))))
 
-(defun %list-statement (conditions)
-  "The statement of LIST-ACCOUNTS whose accounts meet CONDITIONS, texts of this file. The limit is
-inside, so that it counts accounts and not their permissions."
-  (format nil "SELECT a.subject, login_name, display_name, state, revision, created_at_ms, updated_at_ms, permission FROM (SELECT * FROM accounts~@[ WHERE ~{~A~^ AND ~}~] ORDER BY subject DESC LIMIT ?) a LEFT JOIN account_permissions p ON p.subject = a.subject ORDER BY a.subject DESC"
-          conditions))
+(alexandria:define-constant +listed-accounts+
+    "SELECT subject, login_name, display_name, state, revision, created_at_ms, updated_at_ms FROM accounts"
+  :test #'string=
+  :documentation "The accounts as LIST-ACCOUNTS reads them.")
+
+(alexandria:define-constant +listed-tombstones+
+    "SELECT subject, NULL AS login_name, NULL AS display_name, 'deleted' AS state, NULL AS revision, deleted_at_ms AS created_at_ms, NULL AS updated_at_ms FROM tombstones"
+  :test #'string=
+  :documentation "The tombstones in the columns of +LISTED-ACCOUNTS+, which are named, since this may stand
+alone. No account has the state deleted: the table's own CHECK refuses it.")
+
+(defun %list-statement (halves)
+  "The statement of LIST-ACCOUNTS over HALVES, each (SELECT . CONDITIONS), texts of this file. The limit
+is inside, so that it counts accounts and not their permissions, and over both halves, so that the newest
+of the two together are taken."
+  (format nil "SELECT a.subject, login_name, display_name, state, revision, created_at_ms, updated_at_ms, permission FROM (~{~A~^ UNION ALL ~} ORDER BY subject DESC LIMIT ?) a LEFT JOIN account_permissions p ON p.subject = a.subject ORDER BY a.subject DESC"
+          (mapcar (lambda (half) (format nil "~A~@[ WHERE ~{~A~^ AND ~}~]" (car half) (cdr half)))
+                  halves)))
+
+(defun %listed-of-rows (rows)
+  "The ACCOUNT of ROWS, as %ACCOUNT-OF-ROWS makes it, or the DELETED-ACCOUNT of a tombstone's one row."
+  (let ((row (first rows)))
+    (if (equal "deleted" (fourth row))
+        (make-deleted-account :subject (first row) :deleted-at (sixth row))
+        (%account-of-rows rows))))
 
 (defun list-accounts (connection &key after state login-name
                                    (limit (alexandria:required-argument :limit)))
-  "The accounts as a list of ACCOUNT, newest first: by subject, descending (the owner's answer 1A).
+  "The accounts as a list of ACCOUNT, and the deleted ones among them as DELETED-ACCOUNT, newest first: by
+subject, descending, in one order (the owner's answer 1A; ADR 0014, \"Accounts in every state\").
 
 - AFTER: a subject, or NIL; only accounts whose subject is below it.
-- STATE: a value of +ACCOUNT-STATE-TEXTS+, or NIL for every state.
-- LOGIN-NAME: a normalized name that is compared whole, or NIL.
-- LIMIT: the most accounts to answer, a positive integer. The caller asks for one more than its
-  page shows, to know whether there is another.
+- STATE: a value of +ACCOUNT-STATE-TEXTS+, :DELETED for the deleted alone, or NIL for every state.
+- LOGIN-NAME: a normalized name that is compared whole, or NIL. No deleted account has one, so none is
+  answered with it.
+- LIMIT: the most accounts to answer, deleted ones counted, a positive integer. The caller asks for one
+  more than its page shows, to know whether there is another.
 
-The permissions of the accounts come by one join or one second statement, never one statement for
-each account. A stored text outside the vocabulary is an error as in FIND-ACCOUNT. Outside a
-transaction the two statements would see two states, so with a second one it opens a read
-transaction."
+One statement, whatever the number of accounts. A stored text outside the vocabulary is an error as in
+FIND-ACCOUNT."
   (%require-unprinted connection 'connection)
   (%require-unprinted after '(or null (satisfies uuidv7?)))
-  (%require-unprinted state `(member nil ,@(mapcar #'cdr +account-state-texts+)))
+  (%require-unprinted state `(member nil :deleted ,@(mapcar #'cdr +account-state-texts+)))
   (%require-unprinted login-name '(or null string))
   (%require-unprinted limit '(integer 1))
   ;; only the conditions that were asked for: one that may be NULL would keep SQLite from the index
-  (let ((filters (append (and after (list (cons "subject < ?" after)))
-                         (and state
-                              (list (cons "state = ?" (car (rassoc state +account-state-texts+)))))
-                         (and login-name (list (cons "login_name = ?" login-name))))))
-    (let ((rows (apply #'query-rows connection (%list-statement (mapcar #'car filters))
-                       (append (mapcar #'cdr filters) (list limit)))))
-      ;; RUNS makes one empty run of no rows
-      (and rows (mapcar #'%account-of-rows (serapeum:runs rows :key #'first :test #'equal))))))
+  (let* ((position (and after (list (cons "subject < ?" after))))
+         (filters (append position
+                          (and state
+                               (list (cons "state = ?" (car (rassoc state +account-state-texts+)))))
+                          (and login-name (list (cons "login_name = ?" login-name)))))
+         (halves (append (and (not (eq :deleted state)) (list (cons +listed-accounts+ filters)))
+                         (and (member state '(nil :deleted)) (null login-name)
+                              (list (cons +listed-tombstones+ position))))))
+    ;; the deleted accounts of a login name: nothing to ask for
+    (when halves
+      (let ((rows (apply #'query-rows connection
+                         (%list-statement (mapcar (lambda (half)
+                                                    (cons (car half) (mapcar #'car (cdr half))))
+                                                  halves))
+                         (append (alexandria:mappend (lambda (half) (mapcar #'cdr (cdr half)))
+                                                     halves)
+                                 (list limit)))))
+        ;; RUNS makes one empty run of no rows
+        (and rows
+             (mapcar #'%listed-of-rows (serapeum:runs rows :key #'first :test #'equal)))))))
 
 (defun other-counted-administrators (connection subject)
   "How many accounts other than SUBJECT's are active, hold admin and have a password: the OTHERS of

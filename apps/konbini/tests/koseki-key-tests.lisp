@@ -236,9 +236,9 @@ database at PATH, and return the headers of a request that presents it."
          (let ((statements '("CREATE TABLE later (id TEXT) STRICT")))
            (migrate! (append (konbini.lib.sqlite:registry-migrations registry)
                              (list (konbini.lib.sqlite:make-migration
-                                    "0009-later" statements
+                                    "0011-later" statements
                                     (konbini.lib.sqlite:compute-migration-digest
-                                     "0009-later" statements))))))
+                                     "0011-later" statements))))))
          (check "\"migration_history_mismatch\",\"detail\":\"unknown_id\""))))))
 
 (defun ksk-damage-page! (path text)

@@ -87,7 +87,10 @@ required key and the default, or a small number, of every other that has one. SE
                                ("auth.max-concurrent-hashes" . 2)
                                ("auth.hash-wait-ms" . 2000)
                                ("maintenance.interval-hours" . 24)
-                               ("audit.retention-days" . 365))))
+                               ("audit.retention-days" . 365)
+                               ("deletion.lease-seconds" . 300)
+                               ("deletion.retry-base-seconds" . 60)
+                               ("deletion.max-attempts" . 10))))
                  :key #'car :test #'string= :from-end t))
         #'string< :key #'car))
 
@@ -95,17 +98,21 @@ required key and the default, or a small number, of every other that has one. SE
                            (random-octets (make-fake-entropy 1))
                            (wall-clock (constantly 1789309531482)) (log-event (constantly nil))
                            (worker-settings '(:restart-max 5 :restart-window-seconds 3600
-                                              :cancel-wait-ms 10000))
+                                              :cancel-wait-ms 10000 :max-free-recoveries 2))
                            (jitter (constantly 0)) (report-worker-event (constantly nil))
-                           (claims-open? (constantly nil)))
+                           (claims-open? (constantly nil)) (process-generation "generation-1")
+                           (deletion-participants '())
+                           (purge-participant (constantly :not-running)))
   "A service with the configuration SLICE, constructed as the application constructs one, but that its
-claim gate is closed: the maintenance worker runs and changes nothing, unless a test is about it and
-gives a CLAIMS-OPEN? of its own."
-  (make-koseki-service :name name :process-generation "generation-1" :configuration slice
+claim gate is closed: the two workers run and claim and change nothing, unless a test is about one of
+them and gives a CLAIMS-OPEN? of its own. The build has no participant, and the port calls nobody."
+  (make-koseki-service :name name :process-generation process-generation :configuration slice
                        :wall-clock wall-clock :clock clock
                        :random-octets random-octets :log-event log-event
                        :worker-settings worker-settings :jitter jitter
-                       :report-worker-event report-worker-event :claims-open? claims-open?))
+                       :report-worker-event report-worker-event :claims-open? claims-open?
+                       :deletion-participants deletion-participants
+                       :purge-participant purge-participant))
 
 (defun service-at (path &key (name "koseki"))
   "A service on the database at PATH."
@@ -137,7 +144,7 @@ test that would never end, not one that a slow machine meets."
   (or (await-or-nil! function) (error "it never came: ~A" what)))
 
 (defun worker-healthy? (service)
-  "True when the worker of SERVICE, which is started, has reported and is well."
+  "True when both workers of SERVICE, which is started, have reported and are well."
   (null (health-reasons (konbini.lib.lifecycle:supervisor-health
                          (konbini.service.koseki::%supervisor service)))))
 
@@ -167,11 +174,14 @@ value."
         (error "the worker did not end")))
     (values)))
 
-(defun worker-threads ()
-  "The threads of the maintenance worker of every service that this process has started."
+(defun worker-threads (&optional (names '("maintenance" "deletion")))
+  "The threads of the workers called NAMES of every service that this process has started."
   (remove-if-not (lambda (thread)
                    (and (sb-thread:thread-alive-p thread)
-                        (search "maintenance" (sb-thread:thread-name thread))))
+                        (some (lambda (name)
+                                (search (format nil "worker ~A generation" name)
+                                        (sb-thread:thread-name thread)))
+                              names)))
                  (sb-thread:list-all-threads)))
 
 (defun stop-and-release! (service ledger)

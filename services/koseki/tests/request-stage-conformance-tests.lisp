@@ -24,6 +24,7 @@
       ("accounts.deleteSession" :missing-target)
       ("accounts.updateOwnAccount" :no-validator :invalid-body :stale-validator)
       ("accounts.changePassword" :invalid-body :handler-refuses :unparsable-body :budget-spent)
+      ("accounts.deleteOwnAccount" :invalid-body :handler-refuses :unparsable-body :budget-spent)
       ("accounts.redeemPasswordSetup" :invalid-body :handler-refuses :unparsable-body
        :budget-spent :unkeyed-body)
       ("accounts.createApiToken" :invalid-body :handler-refuses :key-reused :repeated)
@@ -37,7 +38,9 @@
        :stale-validator :handler-refuses :refused-by-rule :unparsable-body)
       ("accounts.createPasswordSetup" :missing-target :handler-refuses :repeated :unknown-query)
       ("accounts.deleteSubjectSession" :missing-target :refused-by-rule)
-      ("accounts.deleteSubjectApiToken" :missing-target :refused-by-rule))
+      ("accounts.deleteSubjectApiToken" :missing-target :refused-by-rule)
+      ("accounts.requestDeletion" :missing-target :handler-refuses :repeated :unknown-query)
+      ("accounts.resumeDeletion" :missing-target :handler-refuses :repeated :unknown-query))
   :test #'equal
   :documentation "(OPERATION-ID DEFECT ...) of each mutating operation of the two manifests, in
 their order.")
@@ -83,6 +86,7 @@ is missing after a request that succeeded is the good one, which goes meanwhile 
                                           (cons "session_id" (one 3))))
         ("accounts.updateOwnAccount" (answer "/api/v1/accounts/me"))
         ("accounts.changePassword" (answer "/api/v1/accounts/me/password"))
+        ("accounts.deleteOwnAccount" (answer "/api/v1/accounts/me/deletion"))
         ("accounts.redeemPasswordSetup" (answer "/api/v1/accounts/password-setups/redemption"))
         ("accounts.createApiToken" (answer "/api/v1/accounts/api-tokens"))
         ("accounts.rotateApiToken"
@@ -94,6 +98,10 @@ is missing after a request that succeeded is the good one, which goes meanwhile 
         ("accounts.updateSubject" (about-ren ""))
         ("accounts.replaceSubjectState" (about-ren "/state"))
         ("accounts.createPasswordSetup" (about-ren "/password-setups"))
+        ("accounts.requestDeletion" (about-ren "/deletion"))
+        ("accounts.resumeDeletion"
+         (answer (format nil "/api/v1/admin/accounts/deletion-operations/~A/resumption" (one 9))
+                 (cons "operation_id" (one 9))))
         ("accounts.deleteSubjectSession"
          (let ((subject (if own? +store-subject+ ren)) (session (one (if own? 3 4))))
            (answer (format nil "/api/v1/admin/accounts/subjects/~A/sessions/~A" subject session)
@@ -126,6 +134,10 @@ member of the budget's key is left out for :UNKEYED-BODY."
                                             "another password~~~"
                                             *store-password*))
                (cons "new_password" *staged-new-password*)))
+        ("accounts.deleteOwnAccount"
+         (list (cons "current_password" (if (has? :handler-refuses)
+                                            "another password~~~"
+                                            *store-password*))))
         ("accounts.redeemPasswordSetup"
          (append (unless (has? :unkeyed-body)
                    (list (cons "token" (if (has? :handler-refuses)
@@ -197,13 +209,16 @@ one goes to the same service.")
 (defun staged-rows! (service connection)
   "What every request finds. Hana asks: an administrator with a password, the session 1 that she
 asks by, the session 3 and the token 5. Ren has the session 4, the token 6 and the setup token 7.
-Mio has a login name."
+Mio has a login name and the blocked deletion operation 9."
   (let ((keys (koseki-verifier-keys service))
         (phc (with-hash-slot (slot (koseki-password-hasher service))
                (hash-password slot (make-password *store-password*)))))
     (store-account! connection :permissions '("admin") :phc phc)
     (store-account! connection :subject +store-other-subject+ :login-name "ren")
-    (store-account! connection :subject (invariant-uuid 8) :login-name "mio")
+    (store-account! connection :subject (invariant-uuid 8) :login-name "mio"
+                               :state "deletion-pending")
+    (deletion-add! connection :id (invariant-uuid 9) :subject (invariant-uuid 8) :state "blocked"
+                              :participants '())
     (dolist (row (list (list 1 +store-subject+) (list 3 +store-subject+)
                        (list 4 +store-other-subject+)))
       (store-session! connection keys (store-credential (invariant-uuid (first row)))
@@ -215,6 +230,12 @@ Mio has a login name."
 (defun staged-token! (connection keys number subject)
   (store-api-token! connection keys (store-token-credential :api-token (invariant-uuid number))
                     :subject subject))
+
+(defun staged-administrator! (connection)
+  "Make Ren an administrator with a password."
+  (execute! connection "INSERT INTO account_permissions VALUES (?, 'admin')" +store-other-subject+)
+  (execute! connection "INSERT INTO password_credentials SELECT ?, phc, 1 FROM password_credentials"
+            +store-other-subject+))
 
 (defun staged-refuse! (service connection id)
   "Make the handler of ID refuse, where the request itself does not make it."
@@ -234,13 +255,23 @@ Mio has a login name."
                +store-other-subject+))
     ("accounts.replaceSubjectState"
      (execute! connection "UPDATE accounts SET state = 'deletion-pending' WHERE subject = ?"
-               +store-other-subject+))))
+               +store-other-subject+))
+    ;; Ren is the last administrator
+    ("accounts.requestDeletion"
+     (execute! connection "UPDATE accounts SET state = 'disabled' WHERE subject = ?" +store-subject+)
+     (staged-administrator! connection))
+    ;; Mio's operation is not blocked
+    ("accounts.resumeDeletion"
+     (execute! connection "UPDATE deletion_operations SET state = 'pending', reason = NULL, next_due_ms = 1"))))
 
 (defun staged-remove-target! (connection id)
-  "Take away what the request that succeeded acted on."
-  (alexandria:eswitch (id :test #'string=)
+  "Take away what the request that succeeded acted on: for two operations it is Ren's account."
+  (alexandria:eswitch ((if (string= id "accounts.requestDeletion") "accounts.createPasswordSetup" id)
+                       :test #'string=)
     ("accounts.rotateApiToken"
      (execute! connection "DELETE FROM api_tokens WHERE id = ?" (invariant-uuid 5)))
+    ("accounts.resumeDeletion"
+     (execute! connection "DELETE FROM deletion_operations WHERE id = ?" (invariant-uuid 9)))
     ("accounts.createPasswordSetup"
      (execute! connection "DELETE FROM idempotency_record_subjects WHERE about_subject = ?"
                +store-other-subject+)
@@ -279,6 +310,8 @@ address, which counts as one client."
     (flet ((has? (defect) (member defect defects)))
       (with-connection (connection (staged-path-of service))
         (staged-rows! service connection)
+        ;; or Hana, the last administrator, could not delete her own account
+        (when (string= id "accounts.deleteOwnAccount") (staged-administrator! connection))
         (when (has? :handler-refuses) (staged-refuse! service connection id))
         (when (has? :key-reused)
           (staged-send-first! service send request
@@ -344,8 +377,8 @@ session that asks would find no session."
     (values (query-value connection "SELECT count(*) FROM idempotency_records"))))
 
 (defun staged-start! (service ledger)
-  "START-SERVICE! without the maintenance worker, which has nothing to do here: a stop waits for its
-thread, and that would be most of the run."
+  "START-SERVICE! without the two workers, which have nothing to do here: a stop waits for their
+threads, and that would be most of the run."
   (sb-int:encapsulate 'konbini.service.koseki::%start-worker! 'staged (constantly nil))
   (unwind-protect (start-service! service (open-context) ledger)
     (sb-int:unencapsulate 'konbini.service.koseki::%start-worker! 'staged)))
@@ -427,7 +460,10 @@ the suite looks at the difference that one request makes."
        :budget-units (lambda (id) (declare (ignore id)) units)
        :run-with-gate #'run
        :replay-code (lambda (id)
-                      (and (string/= id "accounts.createSubject") +conforming-secret+))
+                      (and (not (member id '("accounts.createSubject" "accounts.requestDeletion"
+                                          "accounts.resumeDeletion")
+                                     :test #'string=))
+                           +conforming-secret+))
        :record-count (lambda () records)))))
 
 ;;; The run
@@ -447,7 +483,8 @@ the suite looks at the difference that one request makes."
 ;; WATCHED: a defect that the adapter no longer makes; the rule for tokens of createSubject gone
 (define-test what-the-run-of-the-order-of-the-stages-leaves-out
   ;; neither has a body, a validator or a query name: two good requests on one path are the same one
-  (is equal '(("accounts.rotateApiToken" :key-reused) ("accounts.createPasswordSetup" :key-reused))
+  (is equal '(("accounts.rotateApiToken" :key-reused) ("accounts.createPasswordSetup" :key-reused)
+              ("accounts.requestDeletion" :key-reused) ("accounts.resumeDeletion" :key-reused))
       (konbini.lib.http.conformance:request-stage-order-waivers (staged-adapter)))
   ;; the reasons are at +STAGED-DEFECTS+
   (is equal '("accounts.deleteSession" "accounts.updateOwnAccount" "accounts.deleteApiToken"
@@ -458,7 +495,7 @@ the suite looks at the difference that one request makes."
                     (remove :get (konbini.lib.http:manifest-operations (staged-manifest))
                             :key #'konbini.lib.http:operation-method))
       (mapcar #'first +staged-defects+))
-  (is = 15 (length +staged-defects+))
+  (is = 18 (length +staged-defects+))
   ;; the run follows the manifest: a rule for tokens or a budget that is gone asks for less
   (flet ((having (defect)
            (mapcar #'first (remove defect +staged-defects+ :key #'rest :test-not #'member)))
@@ -494,7 +531,7 @@ the suite looks at the difference that one request makes."
       (list nil)
       (lambda (service)
         (dolist (id '("accounts.createSession" "accounts.changePassword"
-                      "accounts.redeemPasswordSetup"))
+                      "accounts.deleteOwnAccount" "accounts.redeemPasswordSetup"))
           (let ((ticket (reserve-attempt! (koseki-attempt-budget service) nil
                                           :login-name "hana")))
             (is = 2 (staged-units service) "~A" id)

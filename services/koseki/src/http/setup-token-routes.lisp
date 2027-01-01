@@ -39,14 +39,17 @@ the gate passed, or NIL for a request with no key."
              (call-with-keyed-transaction
               service keyed now
               (lambda (connection)
-                (let ((issued (issue-setup-token! connection credential
-                                                  :keys (koseki-verifier-keys service)
-                                                  :subject subject
-                                                  :actor (context-subject-id context)
-                                                  :event-id (service-identifier service now)
-                                                  :request-id (getf request :request-id)
-                                                  :now now
-                                                  :ttl-ms (setup-token-lifetime service))))
+                (let ((issued (%known-outcome
+                               connection subject
+                               (issue-setup-token! connection credential
+                                                   :keys (koseki-verifier-keys service)
+                                                   :subject subject
+                                                   :actor (context-subject-id context)
+                                                   :event-id (service-identifier service now)
+                                                   :request-id (getf request :request-id)
+                                                   :now now
+                                                   :ttl-ms (setup-token-lifetime service))
+                               :state-conflict)))
                   ;; the metadata alone: the body of the 201 is made after the commit
                   (values issued
                           (and (typep issued 'setup-token)
@@ -73,7 +76,7 @@ CALL-WITH-KEYED-TRANSACTION at the same time:
   the token cannot be read again. What is stored for the key is NOT-REPLAYABLE-RESPONSE of
   SETUP-TOKEN-METADATA, about the account SUBJECT, which the record's path names;
 - :NOT-FOUND: not_found;
-- :STATE-CONFLICT: conflict;
+- :STATE-CONFLICT, a deleted account too: conflict;
 - what the second look found: RECORD-ANSWER.
 
 A retry is 409 credential_secret_not_replayable and makes no token. The credential is wiped however

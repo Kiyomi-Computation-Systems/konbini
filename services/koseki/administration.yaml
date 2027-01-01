@@ -87,7 +87,7 @@ paths:
     get:
       operationId: "accounts.getSubject"
       summary: "Read an account"
-      description: "An account in any state."
+      description: "An account in any state. Of a deleted one only the identifier, the state and the time are left, and it has no ETag."
       tags: ["accounts administration"]
       security: [{sessionCookie: []}, {bearerToken: []}]
       parameters:
@@ -96,12 +96,12 @@ paths:
         "200":
           description: "The account."
           headers:
-            ETag: {$ref: "#/components/headers/accounts.ETag"}
+            ETag: {$ref: "#/components/headers/accounts.ETagUnlessDeleted"}
             Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
             X-Request-ID: {$ref: "#/components/headers/XRequestId"}
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/accounts.Account"}
+              schema: {$ref: "#/components/schemas/accounts.AnyAccount"}
               example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", login_name: "hana", display_name: "Hana", permissions: ["admin"], state: "active", created_at: "2026-09-13T14:25:31.482Z", updated_at: "2026-09-13T14:25:31.482Z"}
         "304":
           description: "The client's copy is current. There is no body."
@@ -340,6 +340,134 @@ paths:
             Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
             X-Request-ID: {$ref: "#/components/headers/XRequestId"}
         "404": {$ref: "#/components/responses/NotFoundResponse"}
+  /subjects/{subject_id}/deletion:
+    parameters:
+      - name: "subject_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    post:
+      operationId: "accounts.requestDeletion"
+      summary: "Delete an account"
+      description: "Asks for the deletion of an active or disabled account and of everything that Konbini holds for it. It cannot be taken back. Every session, API token and setup token of the account ends at once. An account has one deletion operation: for one that is waiting for its deletion or is deleted the answer is the operation that exists. A retry with the same Idempotency-Key is answered as the first request was."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      responses:
+        "202":
+          description: "The deletion operation of the account, new or existing. The cookie is cleared when the account is the caller's own."
+          headers:
+            Location: {$ref: "#/components/headers/accounts.DeletionLocation"}
+            Set-Cookie: {$ref: "#/components/headers/accounts.SignedOutCookie"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.DeletionAccepted"}
+              example: {operation_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+        "409":
+          description: "last_admin: no other active administrator has a password. idempotency_key_reused: the key was used for another request."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+              examples:
+                last_admin: {$ref: "#/components/examples/accounts.LastAdmin"}
+                idempotency_key_reused:
+                  value: {type: "urn:kcs:konbini:problem:idempotency-key-reused", title: "Idempotency key reused", status: 409, detail: "The idempotency key was used for a different request.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "idempotency_key_reused", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+  /deletion-operations:
+    get:
+      operationId: "accounts.listDeletionOperations"
+      summary: "List deletion operations"
+      description: "The deletions of accounts, newest first, or those in the state that the filter names. A completed one is never removed."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/PageLimit"}
+        - {$ref: "#/components/parameters/PageCursor"}
+        - name: "state"
+          in: "query"
+          required: false
+          description: "Only operations in this state."
+          schema: {type: "string", enum: ["pending", "leased", "retry", "blocked", "completed"]}
+      responses:
+        "200":
+          description: "A page of deletion operations."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.DeletionOperationPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", subject_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5e", state: "retry", trigger: "owner", reason: "database_unavailable", participants: [{id: "archives", status: "acknowledged"}, {id: "reader", status: "unacknowledged"}], created_at: "2026-09-13T14:25:31.482Z", completed_at: null}]
+                page: {limit: 50, next_cursor: null}
+  /deletion-operations/{operation_id}:
+    parameters:
+      - name: "operation_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    get:
+      operationId: "accounts.getDeletionOperation"
+      summary: "Read a deletion operation"
+      description: "How far the deletion of an account has come."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      responses:
+        "200":
+          description: "The deletion operation."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.DeletionOperation"}
+              example: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", subject_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5e", state: "retry", trigger: "owner", reason: "database_unavailable", participants: [{id: "archives", status: "acknowledged"}, {id: "reader", status: "unacknowledged"}], created_at: "2026-09-13T14:25:31.482Z", completed_at: null}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+  /deletion-operations/{operation_id}/resumption:
+    parameters:
+      - name: "operation_id"
+        in: "path"
+        required: true
+        schema: {$ref: "#/components/schemas/Uuid"}
+    post:
+      operationId: "accounts.resumeDeletion"
+      summary: "Resume a blocked deletion"
+      description: "Tries a blocked deletion again, at once and with every failure forgotten. What was removed stays removed. Mend what the reason names first. A retry with the same Idempotency-Key is answered as the first request was."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      responses:
+        "202":
+          description: "The operation is resumed, or the first answer of a repeated request."
+          headers:
+            Location: {$ref: "#/components/headers/accounts.DeletionLocation"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.DeletionAccepted"}
+              example: {operation_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+        "404": {$ref: "#/components/responses/NotFoundResponse"}
+        "409":
+          description: "conflict: the operation is not blocked. idempotency_key_reused: the key was used for another request."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+              examples:
+                conflict:
+                  value: {type: "urn:kcs:konbini:problem:conflict", title: "Conflict", status: 409, detail: "The request conflicts with the current state.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "conflict", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+                idempotency_key_reused:
+                  value: {type: "urn:kcs:konbini:problem:idempotency-key-reused", title: "Idempotency key reused", status: 409, detail: "The idempotency key was used for a different request.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "idempotency_key_reused", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
   /audit-events:
     get:
       operationId: "accounts.listAuditEvents"
@@ -383,24 +511,72 @@ paths:
                 items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", kind: "account_disabled", outcome: "succeeded", subject_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5e", resource_id: null, actor_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5f", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e60", created_at: "2026-09-13T14:25:31.482Z"}]
                 page: {limit: 50, next_cursor: null}
 components:
-  examples:
-    accounts.LastAdmin:
-      value: {type: "urn:kcs:konbini:problem:last-admin", title: "Last administrator", status: 409, detail: "One active administrator must remain.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "last_admin", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
   headers:
     accounts.SubjectLocation:
       required: true
       description: "The path of the account."
       schema: {type: "string"}
+    accounts.DeletionLocation:
+      required: true
+      description: "The path of the deletion operation."
+      schema: {type: "string"}
+    accounts.ETagUnlessDeleted:
+      required: false
+      description: "A strong validator of the account: an opaque string in double quotes. A deleted account has none."
+      schema: {type: "string"}
   schemas:
+    accounts.DeletedAccount:
+      type: "object"
+      description: "What is left of a deleted account."
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        state: {type: "string", enum: ["deleted"]}
+        deleted_at: {type: "string", format: "date-time"}
+      required: ["id", "state", "deleted_at"]
+      additionalProperties: false
+    accounts.AnyAccount:
+      description: "An account, or what is left of a deleted one: the member state tells which."
+      oneOf:
+        - {$ref: "#/components/schemas/accounts.Account"}
+        - {$ref: "#/components/schemas/accounts.DeletedAccount"}
+    accounts.DeletionOperation:
+      type: "object"
+      description: "The deletion of one account."
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        subject_id: {$ref: "#/components/schemas/Uuid"}
+        state: {type: "string", enum: ["pending", "leased", "retry", "blocked", "completed"], description: "leased: it is being worked on now. retry: something failed and it is tried again by itself. blocked: it failed too often and waits for a resumption."}
+        trigger: {type: "string", enum: ["administrator", "owner", "reconciliation"], description: "Who asked for it. reconciliation: a start found that the account had been deleted before, as after a restored backup."}
+        reason: {type: ["string", "null"], description: "Why the last try failed: a short word in snake_case, such as lease_expired. Null when none has, or when it is being tried again."}
+        participants:
+          type: "array"
+          description: "The parts of Konbini that hold data of accounts, by their identifiers in ascending order."
+          items:
+            type: "object"
+            properties:
+              id: {type: "string"}
+              status: {type: "string", enum: ["unacknowledged", "acknowledged", "not_in_build"], description: "acknowledged: its data of the account is gone. not_in_build: the running Konbini does not have it."}
+            required: ["id", "status"]
+            additionalProperties: false
+        created_at: {type: "string", format: "date-time"}
+        completed_at: {type: ["string", "null"], format: "date-time", description: "Null until the account and all its data are gone."}
+      required: ["id", "subject_id", "state", "trigger", "reason", "participants", "created_at", "completed_at"]
+      additionalProperties: false
+    accounts.DeletionOperationPage:
+      type: "object"
+      properties:
+        items: {type: "array", items: {$ref: "#/components/schemas/accounts.DeletionOperation"}}
+        page: {$ref: "#/components/schemas/CursorPage"}
+      required: ["items", "page"]
     accounts.AccountPage:
       type: "object"
       properties:
-        items: {type: "array", items: {$ref: "#/components/schemas/accounts.Account"}}
+        items: {type: "array", items: {$ref: "#/components/schemas/accounts.AnyAccount"}}
         page: {$ref: "#/components/schemas/CursorPage"}
       required: ["items", "page"]
     accounts.AuditEventKind:
       type: "string"
-      enum: ["account_provisioned", "session_issued", "password_rehashed", "verifier_key_changed", "session_rotated", "session_revoked", "password_changed", "account_changed", "setup_token_issued", "api_token_issued", "api_token_rotated", "api_token_revoked", "account_disabled", "account_enabled"]
+      enum: ["account_provisioned", "session_issued", "password_rehashed", "verifier_key_changed", "session_rotated", "session_revoked", "password_changed", "account_changed", "setup_token_issued", "api_token_issued", "api_token_rotated", "api_token_revoked", "account_disabled", "account_enabled", "deletion_requested", "deletion_readmitted", "deletion_resumed", "deletion_finalized", "tombstone_recorded"]
     accounts.AuditEvent:
       type: "object"
       description: "One audit event. A member that does not apply is null."
@@ -409,7 +585,7 @@ components:
         kind: {$ref: "#/components/schemas/accounts.AuditEventKind"}
         outcome: {type: "string", enum: ["succeeded"]}
         subject_id: {type: ["string", "null"], description: "The account that the event is about."}
-        resource_id: {type: ["string", "null"], description: "The session or the token that the event is about."}
+        resource_id: {type: ["string", "null"], description: "The session, the token or the deletion operation that the event is about."}
         actor_id: {type: ["string", "null"], description: "The account that acted. Null when none did, as for an operator command."}
         request_id: {type: ["string", "null"], description: "The request that caused the event."}
         created_at: {type: "string", format: "date-time"}

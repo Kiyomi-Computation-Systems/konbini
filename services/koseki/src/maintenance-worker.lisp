@@ -1,7 +1,7 @@
 (in-package #:konbini.service.koseki)
 
-;;;; The one worker of Koseki, maintenance (ADR 0007, "Workers and supervision"; ADR 0014,
-;;;; "Maintenance work"). Shell.
+;;;; The maintenance worker (ADR 0007, "Workers and supervision"; ADR 0014, "Maintenance work"). Shell.
+;;;; The supervisor of both workers of Koseki is in deletion-worker.lisp.
 
 (alexandria:define-constant +maintenance-worker-name+ "maintenance" :test #'string=
   :documentation "The name of the worker.")
@@ -25,15 +25,51 @@ shutdown until its deadline.")
 (defconstant +maintenance-pause-ms+ 1000
   "The wait while the claim gate is closed, and after a batch that found the database busy.")
 
-(defun koseki-stall-thresholds-seconds ()
-  "The stall thresholds of Koseki's workers in seconds, a fresh list, for its service specification:
-one worker."
-  (list +maintenance-stall-seconds+))
+(alexandria:define-constant +recovery-outcome-texts+
+    '((:free . "free") (:charged-retry . "charged_retry") (:charged-terminal . "charged_terminal"))
+  :test #'equal
+  :documentation "Each outcome of RECOVER-DELETIONS! and its text in the event deletion_recovered.")
+
+(defun %log-recovery! (service operation outcome participant)
+  "Tell that the expired lease of OPERATION was recovered with OUTCOME. One that is blocked by it is told as
+every blocked one is, with PARTICIPANT, or the finalization when that is NIL."
+  (log-service-event! service :warn "deletion_recovered"
+                      "operation_id" operation
+                      "outcome" (cdr (assoc outcome +recovery-outcome-texts+)))
+  (when (eq :charged-terminal outcome)
+    (log-service-event! service :error "deletion_blocked"
+                        "operation_id" operation
+                        "participant" (or participant "finalization")
+                        "reason" "lease_expired")))
+
+(defun %recover-leases! (service connection)
+  "RECOVER-DELETIONS! of SERVICE's database on CONNECTION, a worker's own, and the events of what it did.
+Both workers call it at every look. Each is told once it is committed, so that one whose database is busy,
+which is left for the next look, loses no event of those before it. No value."
+  (handler-case
+      (recover-deletions! connection (service-deletion-policy service)
+                          :build (service-deletion-participants service)
+                          :generation (%process-generation service)
+                          :now (service-now service)
+                          :on-recovery (lambda (operation outcome participant)
+                                         (%log-recovery! service operation outcome participant)))
+    (database-busy () nil))
+  (values))
+
+(defun %empty-log! (connection)
+  "TRUNCATE-LOG! on CONNECTION, a worker's own and in no transaction, so that what has been deleted does not
+stay in the log (FL-APP-26). A log that is busy, and a database that fails, are left for the next time: the
+maintenance worker calls it at the end of each run. No value."
+  (handler-case (truncate-log! connection)
+    (database-error () nil))
+  (values))
 
 (defun %maintenance-look! (service connection)
-  "What the worker does at every look and at the start of a run besides its own steps: nothing. WP37
-puts the recovery of the leases of SERVICE's database here, on the worker's own CONNECTION."
-  (declare (ignore service connection))
+  "What the worker does at every look besides its own steps, with the claim gate open or closed:
+RECOVER-DELETIONS! of SERVICE's database on the worker's own CONNECTION (DEL-07; ADR 0014, \"Maintenance
+work\"), so that an expired lease is recovered also while the deletion worker is stalled or out of restarts.
+Each recovery is logged as that worker logs it. DATABASE-BUSY is left for the next look, at most 30 s away."
+  (%recover-leases! service connection)
   (values))
 
 (defun %maintenance-nap! (milliseconds)
@@ -81,7 +117,9 @@ nothing happened."
   (let ((now (service-now service)))
     (nlet next ((step (first +maintenance-steps+))
                 (counts (mapcar (lambda (step) (cons step 0)) +maintenance-steps+)))
-      (cond ((null step) (%log-maintenance! service counts))
+      (cond ((null step)
+             (%empty-log! connection)
+             (%log-maintenance! service counts))
             ((worker-cancelled? context) (values))
             ((not (funcall (%claims-open? service)))
              (%maintenance-pause! service context connection)
@@ -112,7 +150,7 @@ own CONNECTION. The first run is due at once, and a new generation begins a run.
    closed the run pauses, and goes on or is cancelled. NEXT-MAINTENANCE-STEP says what follows.
 3. DATABASE-BUSY: the batch did not happen, nothing is counted and no error leaves the worker (the
    owner's answer 14A). One wait of 1 s with a heartbeat, then the same batch again.
-4. The end of a run: one :INFO \"maintenance_completed\" with a count for each step: the fields
+4. The end of a run: %EMPTY-LOG!, then one :INFO \"maintenance_completed\" with a count for each step: the fields
    audit_events_removed, sessions_revoked, api_tokens_revoked, setup_tokens_removed, sessions_removed,
    api_tokens_removed and idempotency_records_removed. Also with nothing to do.
 5. Any other error leaves the body: the supervisor restarts it.
@@ -146,19 +184,3 @@ of role :WORKER of its own, closes it however it leaves, and reports :IDLE befor
              (worker-report! context :idle)
              (%maintain! service context connection))
         (close-connection! connection)))))
-
-(defun make-maintenance-supervisor (service)
-  "A supervisor of one worker, \"maintenance\", not readiness-critical, with the settings that the
-application gave the constructor of SERVICE. It starts nothing."
-  (%require-unprinted service 'koseki)
-  (let ((settings (%worker-settings service)))
-    (make-supervisor (list (make-worker-declaration
-                            :name +maintenance-worker-name+ :critical? nil
-                            :stall-threshold-ms (* 1000 +maintenance-stall-seconds+)
-                            :function (%maintenance-body service)))
-                     :clock (%clock service)
-                     :restart-max (getf settings :restart-max)
-                     :restart-window-seconds (getf settings :restart-window-seconds)
-                     :cancel-wait-ms (getf settings :cancel-wait-ms)
-                     :jitter (%jitter service)
-                     :on-event (%report-worker-event service))))

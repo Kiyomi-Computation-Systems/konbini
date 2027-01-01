@@ -101,7 +101,7 @@ connection open, as a killed process leaves it. The name of the log."
                                                    :readiness-timeout-ms 777003))
         (canaries (make-canary-search (cons (make-canary "blocklist-line" *blocklist-line*)
                                             (koseki-canaries)))))
-    (is = 21 (length slice))
+    (is = 24 (length slice))
     (true (service-of slice))
     (dolist (missing slice)
       (let ((report (handler-case (progn (service-of (remove missing slice)) "accepted")

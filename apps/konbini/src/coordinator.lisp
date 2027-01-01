@@ -173,14 +173,16 @@ runs, the first opening of the database takes its lock (%CALL-WITH-DELETION-OPEN
                 (application-runtime-locks application)))))))
 
 (defun %worker-settings (configuration)
-  "A fresh property list of the three worker keys of CONFIGURATION, for a
-service's supervisor."
+  "A fresh property list of the four worker keys of CONFIGURATION: three for a
+service's supervisor and the limit of its free lease recoveries."
   (list :restart-max (konbini.lib.config:config-value
                       configuration "application.worker.restart-max")
         :restart-window-seconds (konbini.lib.config:config-value
                                  configuration "application.worker.restart-window-seconds")
         :cancel-wait-ms (konbini.lib.config:config-value
-                         configuration "application.worker.cancel-wait-ms")))
+                         configuration "application.worker.cancel-wait-ms")
+        :max-free-recoveries (konbini.lib.config:config-value
+                              configuration "application.worker.max-free-recoveries")))
 
 (defun %worker-reporter (application name)
   "The report function of the service NAME: a function of three arguments, an
@@ -224,7 +226,8 @@ EVENT-CODE-RESERVED (MD-LIF-91). It returns no value."
 
 (defun %construct-service (spec configuration
                            &key generation clock jitter report-worker-event wall-clock
-                             random-octets on-event claims-open?)
+                             random-octets on-event claims-open? deletion-participants
+                             purge-participant)
   "The value the constructor of SPEC returns, called as MAKE-SERVICE-SPEC says, with
 its slice of CONFIGURATION. The one call of a constructor: `serve` makes it for each
 enabled service, and an operator command of a service for its own. An ERROR of the
@@ -241,7 +244,9 @@ constructor is not handled, and NIL, which is no service, is returned."
              :wall-clock wall-clock
              :random-octets random-octets
              :log-event (%service-logger on-event name)
-             :claims-open? claims-open?)))
+             :claims-open? claims-open?
+             :deletion-participants deletion-participants
+             :purge-participant purge-participant)))
 
 (defun %construct-services! (application tag)
   "Startup step 3, after APP-01: construct each enabled service in start
@@ -260,7 +265,10 @@ order and enter it in the registry."
                            :wall-clock (application-runtime-wall-clock application)
                            :random-octets (application-runtime-random-octets application)
                            :on-event (application-runtime-on-event application)
-                           :claims-open? (%claim-gate application))
+                           :claims-open? (%claim-gate application)
+                           :deletion-participants (participant-identifiers
+                                                   (application-runtime-profile application))
+                           :purge-participant (make-participant-port application))
                         (error () (%fail! application tag name "construction_failed")))))
         ;; A constructor that returns NIL has failed, as one that signals.
         (unless service

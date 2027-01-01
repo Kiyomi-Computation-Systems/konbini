@@ -105,6 +105,7 @@ shell that calls it:
    #:worker-context-name
    #:worker-context-generation
    #:worker-cancelled?
+   #:worker-cancellation
    #:worker-report!
    #:*worker-event-reason*
    #:worker-heartbeat!

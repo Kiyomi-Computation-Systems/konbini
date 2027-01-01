@@ -502,7 +502,7 @@ gates said in each operation so far, as (OPERATION OPEN?), oldest first."
                                        :service))
      (st-assemble-profile-configuration
       (make-profile :id :p :services (list (spec :a))) :reader (constantly '()))
-     (constantly 0) nil)
+     (constantly 0) nil '())
     (true (functionp gate))
     (false (funcall gate))))
 

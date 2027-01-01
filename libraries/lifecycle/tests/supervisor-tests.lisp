@@ -395,6 +395,46 @@
                "failures only: never a terminal condition"))
       (finish! supervisor))))
 
+;;; The reason of a cancellation
+
+(define-test the-first-reason-of-a-cancellation-stands
+  ;; ADR 0007, "Drain and leased work": a worker releases its lease at a drain and not after a stall, so
+  ;; one that was cancelled for a stall and is then drained must be able to tell. Beside it stands a
+  ;; worker that a drain alone has cancelled, whose reason a second drain does not change.
+  ;; WATCHED: the last reason stored in the place of the first; :DRAIN given by both callers
+  (let* ((clock (make-test-clock))
+         (stalled (make-recorder))
+         (drained (make-recorder))
+         (gate (sb-thread:make-semaphore))
+         (supervisor (make-test-supervisor
+                      (list (declare-worker "s" (deaf-body gate stalled))
+                            (declare-worker "d" (cooperative-body drained)))
+                      clock (make-recorder) :cancel-wait-ms 5000)))
+    (flet ((reasons ()
+             (mapcar (lambda (recorder) (worker-cancellation (first (recorded recorder))))
+                     (list stalled drained))))
+      (unwind-protect
+           (progn
+             (start-supervisor! supervisor (real-context 10000))
+             (is equal '(nil nil) (reasons))
+             (false (worker-cancelled? (first (recorded stalled))))
+             (clock-set! clock 1001)
+             ;; the cooperative worker's next heartbeat is at the new time
+             (true (wait-until (lambda ()
+                                 (eq :idle (worker-observation-state
+                                            (observation-of supervisor "d"))))))
+             (supervisor-tick! supervisor)
+             (is equal '(:stall nil) (reasons))
+             (drain-supervisor! supervisor)
+             (is equal '(:stall :drain) (reasons))
+             (drain-supervisor! supervisor)
+             (is equal '(:stall :drain) (reasons))
+             ;; a boolean still, whatever the reason
+             (is eq t (worker-cancelled? (first (recorded stalled))))
+             (is eq t (worker-cancelled? (first (recorded drained)))))
+        (sb-thread:signal-semaphore gate 1000)
+        (finish! supervisor)))))
+
 ;;; Stalls
 
 (define-test a-silent-worker-is-cancelled-and-restarted-once-its-heartbeat-is-stale

@@ -121,11 +121,16 @@ string would be accepted."
                                           :wall-clock (constantly 0) :log-event #'identity
                                           :worker-settings '(:restart-max 1) :jitter (constantly 0)
                                           :report-worker-event #'list
-                                          :claims-open? (constantly nil))))
+                                          :claims-open? (constantly nil)
+                                          :process-generation "generation-1"
+                                          :deletion-participants '()
+                                          :purge-participant #'list)))
     (redaction-each (make :name w) (make :configuration m) (make :clock m)
                     (make :random-octets m) (make :wall-clock m) (make :log-event m)
                     (make :worker-settings m) (make :jitter m) (make :report-worker-event m)
-                    (make :claims-open? m))))
+                    (make :claims-open? m) (make :process-generation m)
+                    (make :deletion-participants m) (make :deletion-participants (list w 5))
+                    (make :purge-participant m))))
 
 (define-test nothing-of-a-sign-in-or-an-authentication-shows-an-argument-in-the-wrong-place
   ;; every exported function of WP22 to WP24 that a password, a hash or a credential can reach. What

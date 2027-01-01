@@ -79,8 +79,9 @@ sessions and tokens, PHCS each stored hash to the model's. PASSWORDS is by the r
 moves, and CREDENTIALS by the real identifier of the session or token. ENROLLED counts the passwords of the history
 that runs. OUTCOMES are of every history, the latest first. SERVICE writes its log to NOTICES; FIRST-KEYS
 are the verifier keys with which every history begins, and DIGESTS the stored digest of each key and
-purpose. Its slots change, which is
-the point of the type."
+purpose. ARCHIVES is a connection to the database of the participant, and the rest is what the process that
+runs the deletion worker knows: its GENERATION, a number, and HELD, NIL or the operation and the token of its
+lease; TOKENS has the model's number of each token. Its slots change, which is the point of the type."
   (path "" :read-only t)
   (connection nil :read-only t)
   (service nil :read-only t)
@@ -97,9 +98,21 @@ the point of the type."
   (phcs (make-hash-table :test 'equal) :read-only t)
   (passwords (make-hash-table :test 'equal) :read-only t)
   (credentials (make-hash-table :test 'equal) :read-only t)
+  (archives nil :read-only t)
+  (tokens (make-hash-table :test 'equal) :read-only t)
+  (generation 1)
+  (held nil)
   (enrolled 0)
   (attempts 0)
   (outcomes '()))
+
+(defun store-history-archives-registry ()
+  "The history of the participant's database: what konbini.lib.deletion has in it and nothing else."
+  (let ((statements (konbini.lib.sqlite:migration-fragment-statements
+                     (konbini.lib.deletion:deletion-receipt-fragment) 1)))
+    (make-registry "archives"
+                   (list (make-migration "0001-receipts" statements
+                                         (compute-migration-digest "0001-receipts" statements))))))
 
 (defun call-with-store-history (function)
   "Call FUNCTION with a STORE-HISTORY over a new database."
@@ -111,11 +124,15 @@ the point of the type."
                                (store-history-key-settings :token '("t2"))))
            (clock (make-fake-clock +history-start-ms+))
            (ledgers (list (make-handle-ledger) (make-handle-ledger)))
-           (opening (lambda (open) (declare (ignore open)) (fake-argon2-value fake))))
+           (opening (lambda (open) (declare (ignore open)) (fake-argon2-value fake)))
+           (archives (concatenate 'string path "-archives")))
+      (uiop:delete-file-if-exists archives)
+      (migrate! archives (store-history-archives-registry))
       (flet ((service (seed &rest settings)
                (service-of (slice-for path :settings (append settings first-keys))
                            :random-octets (make-fake-entropy seed)
                            :wall-clock (clock-function clock)
+                           :deletion-participants '("archives")
                            :log-event (ecase seed
                                         (1 (recorder-function notices))
                                         (2 (constantly nil))
@@ -126,19 +143,25 @@ the point of the type."
           (unwind-protect
                (progn
                  (mapc (lambda (service ledger)
-                         (start! service (open-context) ledger :opening opening))
+                         (start! service (open-context) ledger :opening opening)
+                         ;; its workers recover leases whatever the claim gate is: the one worker of a
+                         ;; history is the driver
+                         (konbini.lib.lifecycle:stop-supervisor!
+                          (konbini.service.koseki::%supervisor service) (open-context)))
                        (list service blocking) ledgers)
                  (with-connection (connection path)
-                   (call-with-opening
-                    opening
-                    (lambda ()
-                      (funcall function
-                               (make-store-history :path path :connection connection
-                                                   :service service :blocking blocking
-                                                   :command (service 3) :fake fake
-                                                   :recorder recorder :notices notices
-                                                   :first-keys (koseki-verifier-keys service)
-                                                   :clock clock))))))
+                   (with-connection (archives archives)
+                     (call-with-opening
+                      opening
+                      (lambda ()
+                        (funcall function
+                                 (make-store-history :path path :connection connection
+                                                     :archives archives
+                                                     :service service :blocking blocking
+                                                     :command (service 3) :fake fake
+                                                     :recorder recorder :notices notices
+                                                     :first-keys (koseki-verifier-keys service)
+                                                     :clock clock)))))))
             (mapc #'stop-and-release! (list service blocking) ledgers)))))))
 
 (defun store-history-accept! (driver keys)
@@ -155,7 +178,10 @@ generation is stored: a start with which a history begins is the first."
       (execute! (store-history-connection driver) (format nil "DELETE FROM ~A" table))))
   (mapc #'clrhash (list (store-history-model-ids driver) (store-history-real-ids driver)
                         (store-history-phcs driver) (store-history-passwords driver)
-                        (store-history-credentials driver)))
+                        (store-history-credentials driver) (store-history-tokens driver)))
+  (execute! (store-history-archives driver) "DELETE FROM deletion_receipts")
+  (setf (store-history-generation driver) 1
+        (store-history-held driver) nil)
   (setf (fake-clock-now (store-history-clock driver)) +history-start-ms+
         (store-history-enrolled driver) 0)
   (values))
@@ -269,7 +295,7 @@ model's again."
   (let ((body (store-history-json (stored-response-body stored))))
     (flet ((model-id (object) (store-history-model driver (values (json-object-get object "id")))))
       (ecase (stored-response-status stored)
-        (201 (list :replayed (model-id body)))
+        ((201 202) (list :replayed (model-id body)))
         (409 (list :credential-secret-not-replayable
                    (model-id (json-object-get body "credential"))))))))
 
@@ -452,10 +478,24 @@ subject it is about."
 
 (defmethod store-history-apply! ((name (eql :read-subject)) driver arguments)
   (destructuring-bind (&key subject) arguments
-    (let ((found (store-history-representation
-                  driver (find-account (store-history-connection driver)
-                                       (store-history-real driver subject)))))
-      (if found (cons :account found) :account-not-found))))
+    (let* ((connection (store-history-connection driver))
+           (real (store-history-real driver subject))
+           (found (store-history-representation driver (find-account connection real)))
+           (deleted-at (values (find-tombstone connection real))))
+      (cond (found (cons :account found))
+            (deleted-at (list :deleted-account :subject subject :deleted-at deleted-at))
+            (t :account-not-found)))))
+
+(defun store-history-change-outcome (driver subject outcome)
+  "OUTCOME of a change of the account SUBJECT, production's identifier, in the model's word. As the HTTP layer
+does, an account that is not there is looked for among the deleted ones, whose tag nobody has."
+  (case outcome
+    (:not-found (if (find-tombstone (store-history-connection driver) subject)
+                    :revision-precondition-failed
+                    :account-not-found))
+    (:stale :revision-precondition-failed)
+    (:state-conflict :account-state-conflict)
+    (t outcome)))
 
 (defun store-history-production-changes (changes)
   "CHANGES of the model with the permissions as production takes them."
@@ -488,9 +528,7 @@ the client is made of it."
         (cond ((not (equal (store-account-slots account)
                            (store-account-slots (find-account connection real))))
                (list outcome :returned-another-account-than-is-stored))
-              ((eq :not-found outcome) :account-not-found)
-              ((eq :stale outcome) :revision-precondition-failed)
-              (t outcome))))))
+              (t (store-history-change-outcome driver real outcome)))))))
 
 ;;; The commands of WP28 to WP30
 
@@ -524,7 +562,9 @@ or one with its identifier and another secret."
                                           :event-id (service-identifier service now)
                                           :request-id request :now now :ttl-ms ttl-ms)))
          (case issued
-           (:not-found :account-not-found)
+           (:not-found (if (find-tombstone connection (store-history-real driver subject))
+                           :account-state-conflict
+                           :account-not-found))
            (:state-conflict :account-state-conflict)
            (t (store-history-keep! driver setup-token credential)
               (values (list :setup-token-issued
@@ -681,9 +721,7 @@ returned must be the one that a reader finds."
         (cond ((not (equal (store-account-slots account)
                            (store-account-slots (find-account connection real))))
                (list outcome :returned-another-account-than-is-stored))
-              ((eq :not-found outcome) :account-not-found)
-              ((eq :stale outcome) :revision-precondition-failed)
-              (t outcome))))))
+              (t (store-history-change-outcome driver real outcome)))))))
 
 (defmethod store-history-apply! ((name (eql :disable-subject)) driver arguments)
   (store-history-set-state! driver :disabled arguments))
@@ -757,7 +795,253 @@ of key-boot-tests.lisp, and too slow for some hundred of them."
             (setf (log-recorder-events (store-history-notices driver)) '())
             (record-accepted-generations! (store-history-service driver) keys)
             (store-history-accept! driver keys)
+            (store-history-next-process! driver)
             (cons :booted (store-history-replaced-keys driver))))))))
+
+;;; The commands of a deletion
+
+(defun store-history-next-process! (driver)
+  "The process of DRIVER's worker is over and another runs: what it knew is gone."
+  (incf (store-history-generation driver))
+  (setf (store-history-held driver) nil)
+  (values))
+
+(defun store-history-policy ()
+  "The limits with which every history of the model begins."
+  (deletion-test-policy :limit 2 :free-recovery-limit 1))
+
+(defun store-history-generation-text (driver)
+  (format nil "generation-~D" (store-history-generation driver)))
+
+(defun store-history-accepted-response (operation)
+  "What a keyed request for OPERATION stores."
+  (make-stored-response 202 '() :media-type "application/json"
+                                :body (utf-8 (write-json (json-object-from-alist
+                                                          (list (cons "id" operation)))))))
+
+(defmethod store-history-apply! ((name (eql :request-deletion)) driver arguments)
+  (destructuring-bind (&key subject operation actor key request) arguments
+    (store-history-keyed!
+     driver (list actor name subject key) '()
+     (lambda (connection now)
+       (let* ((service (store-history-service driver))
+              (real (store-history-real driver subject)))
+         (multiple-value-bind (outcome id)
+             (request-deletion! connection
+                                :subject real
+                                :participants (service-deletion-participants service)
+                                :actor (store-history-real driver actor) :operation operation
+                                :event-id (service-identifier service now)
+                                :request-id request :now now)
+           (ecase outcome
+             (:not-found :account-not-found)
+             (:last-admin :last-admin)
+             ((:accepted :existing-operation)
+              (values (list (if (eq :accepted outcome) :deletion-accepted outcome) id)
+                      (store-history-accepted-response id)
+                      (and (find-account connection real) real))))))))))
+
+(defun store-history-rename-operation! (driver real model)
+  "The operation REAL, whose identifier production made, is MODEL from now on, in its event too."
+  (let ((connection (store-history-connection driver)))
+    (with-write-transaction (connection)
+      (let ((participants (query-rows connection
+                                      "SELECT participant, status, failures, settled_at_ms FROM deletion_participants WHERE operation = ?"
+                                      real)))
+        ;; the participants name the operation by a foreign key, so they are away while it changes
+        (execute! connection "DELETE FROM deletion_participants WHERE operation = ?" real)
+        (execute! connection "UPDATE deletion_operations SET id = ? WHERE id = ?" model real)
+        (dolist (participant participants)
+          (apply #'execute! connection
+                 "INSERT INTO deletion_participants (operation, participant, status, failures, settled_at_ms) VALUES (?, ?, ?, ?, ?)"
+                 model participant))
+        (execute! connection "UPDATE audit_events SET resource = ? WHERE resource = ?" model real)))
+    (values)))
+
+(defmethod store-history-apply! ((name (eql :request-own-deletion)) driver arguments)
+  (destructuring-bind (&key subject session operation current absolute-ms idle-ms request) arguments
+    (let* ((service (store-history-service-for driver current))
+           (real (store-history-real driver subject))
+           (budget (koseki-attempt-budget service)))
+      (assert (equal (list absolute-ms idle-ms) (multiple-value-list (session-lifetimes service))))
+      (multiple-value-bind (outcome id)
+          (delete-own-account! service
+                               (reserve-attempt! budget (store-history-address driver))
+                               :subject real :session-id (store-history-real driver session)
+                               :current (store-history-presented-password driver real current)
+                               :request-id request)
+        (ecase outcome
+          (:accepted (store-history-rename-operation! driver id operation)
+           (list :deletion-accepted operation))
+          (:rejected :current-password-rejected)
+          (:unauthorized :authentication-failed)
+          (:last-admin :last-admin))))))
+
+(defmethod store-history-apply! ((name (eql :read-deletion)) driver arguments)
+  "The row as the representation that an administrator gets is made of."
+  (destructuring-bind (&key operation) arguments
+    (let ((found (find-deletion-operation (store-history-connection driver) operation)))
+      (if found
+          (list :deletion
+                :id (deletion-operation-id found)
+                :subject (store-history-model driver (deletion-operation-subject found))
+                :trigger (deletion-operation-trigger found)
+                :created-at (deletion-operation-created-at found)
+                :state (deletion-operation-state found)
+                :attempts (deletion-operation-attempts found)
+                :finalization-failures (deletion-operation-finalization-failures found)
+                :process-recoveries (deletion-operation-process-recoveries found)
+                :next-due (deletion-operation-next-due found)
+                :reason (car (rassoc (deletion-operation-reason found) *history-deletion-reasons*
+                                     :test #'equal))
+                :completed-at (deletion-operation-completed-at found)
+                :participants (enumeration-participant-rows
+                               (deletion-operation-participants found)))
+          :operation-not-found))))
+
+(defmethod store-history-apply! ((name (eql :resume-deletion)) driver arguments)
+  (destructuring-bind (&key operation actor key request) arguments
+    (store-history-keyed!
+     driver (list actor name operation key) '()
+     (lambda (connection now)
+       (ecase (resume-deletion! connection
+                                :operation operation :actor (store-history-real driver actor)
+                                :event-id (service-identifier (store-history-service driver) now)
+                                :request-id request :now now)
+         (:not-found :operation-not-found)
+         (:not-blocked :operation-not-blocked)
+         (:resumed (values (list :deletion-accepted operation)
+                           (store-history-accepted-response operation)
+                           (deletion-operation-subject
+                            (find-deletion-operation connection operation)))))))))
+
+(defun store-history-recover! (driver)
+  "The leases that have expired, by the store: a list as the model has one."
+  (let ((recovered (recover-deletions! (store-history-connection driver) (store-history-policy)
+                                       :build '("archives")
+                                       :generation (store-history-generation-text driver)
+                                       :now (service-now (store-history-service driver)))))
+    (sort (mapcar (lambda (entry) (list (first entry) (second entry))) recovered)
+          #'string< :key #'first)))
+
+(defmethod store-history-apply! ((name (eql :recover-deletions)) driver arguments)
+  (declare (ignore arguments))
+  (list :recovered (store-history-recover! driver)))
+
+(defun store-history-held! (driver function &rest arguments)
+  "FUNCTION of the store, which a holder of a lease calls, for the lease that DRIVER holds and ARGUMENTS, in
+a transaction of its own."
+  (let ((connection (store-history-connection driver)))
+    (destructuring-bind (operation . token) (store-history-held driver)
+      (with-write-transaction (connection)
+        (values (apply function connection (store-history-policy)
+                       :operation operation :token token
+                       :now (service-now (store-history-service driver)) arguments))))))
+
+(defun store-history-fail-held! (driver reason)
+  (prog1 (store-history-held! driver 'fail-deletion! :build '("archives") :reason reason)
+    (setf (store-history-held driver) nil)))
+
+(defun store-history-purged! (driver subject operation answer)
+  "What the port returns for ANSWER of the model, a list. The participant is called for :PURGED alone."
+  (let ((archives (store-history-archives driver)))
+    (ecase answer
+      (:purged (multiple-value-list
+                (with-write-transaction (archives)
+                  (konbini.lib.deletion:purge-subject! archives (constantly nil)
+                                                       :subject subject :operation operation))))
+      (:no-data '(:acknowledged-no-data))
+      (:receipt-of-another `(:purged ("0199d0c5-7a10-7c3e-9f10-00000000ffff" . ,operation)))
+      (:unavailable '(:unavailable "database_unavailable")))))
+
+(defun store-history-claim! (driver)
+  "The claim of the store: the step as the model has one, or NIL."
+  (let* ((connection (store-history-connection driver))
+         (token (format nil "token-~D" (hash-table-count (store-history-tokens driver))))
+         (id (with-write-transaction (connection)
+               (claim-deletion! connection (store-history-policy)
+                                :build '("archives") :token token
+                                :generation (store-history-generation-text driver)
+                                :now (service-now (store-history-service driver))
+                                :claims-open? (constantly t)))))
+    (when id
+      (setf (gethash token (store-history-tokens driver))
+            (deletion-operation-attempts (find-deletion-operation connection id))
+            (store-history-held driver) (cons id token))
+      (list :claim id :leased))))
+
+(defun store-history-finalize! (driver commits?)
+  "The finalization, or without COMMITS? one whose transaction does all of it and is then undone."
+  (let ((connection (store-history-connection driver))
+        (event (service-identifier (store-history-service driver)
+                                   (service-now (store-history-service driver)))))
+    (destructuring-bind (operation . token) (store-history-held driver)
+      (flet ((finalize! ()
+               (finalize-deletion! connection (store-history-policy)
+                                   :operation operation :build '("archives") :token token
+                                   :event-id event
+                                   :now (service-now (store-history-service driver)))))
+        (if commits?
+            (prog1 (with-write-transaction (connection) (finalize!))
+              (setf (store-history-held driver) nil))
+            (block undone
+              (handler-case (with-write-transaction (connection)
+                              (let ((outcome (finalize!)))
+                                (unless (eq :completed outcome) (return-from undone outcome))
+                                (error "a transaction that cannot commit")))
+                (simple-error () (store-history-fail-held! driver "finalization_failed")))))))))
+
+(defun store-history-look! (driver answer commits? dies?)
+  "One step of the worker that DRIVER is, as the model has one: NEXT-DELETION-STEP decides, and the functions
+of the store carry it out."
+  (let* ((held (store-history-held driver))
+         (operation (and held
+                         (find-deletion-operation (store-history-connection driver) (car held))))
+         (step (next-deletion-step :cancellation nil :gate-open? t :operation operation
+                                   :token (cdr held))))
+    (ecase (first step)
+      (:claim (store-history-claim! driver))
+      (:forget (setf (store-history-held driver) nil)
+       (list :forget (car held)))
+      (:call
+       (let ((said (store-history-purged! driver (deletion-operation-subject operation) (car held)
+                                          answer)))
+         (if dies?
+             (list :call (car held) :died)
+             (destructuring-bind (verdict &optional reason)
+                 (judge-purge-answer said (deletion-operation-subject operation))
+               (list :call (car held)
+                     (ecase verdict
+                       (:acknowledged
+                        (if (eq :checkpointed (store-history-held! driver 'acknowledge-participant!
+                                                                   :participant (second step)))
+                            :acknowledged
+                            :stale-lease))
+                       (:failed (store-history-fail-held! driver reason))))))))
+      (:finalize (list :finalize (car held) (store-history-finalize! driver commits?))))))
+
+(defmethod store-history-apply! ((name (eql :run-deletion)) driver arguments)
+  (destructuring-bind (&key answer commits? dies?) arguments
+    (let* ((recovered (store-history-recover! driver))
+           (step (store-history-look! driver answer commits? dies?)))
+      (when dies? (store-history-next-process! driver))
+      (list :worked recovered step))))
+
+(defmethod store-history-apply! ((name (eql :end-worker)) driver arguments)
+  (destructuring-bind (&key by) arguments
+    (when (and (eq :drain by) (store-history-held driver))
+      (store-history-held! driver 'release-deletion!))
+    (if (eq :stall by)
+        (setf (store-history-held driver) nil)
+        (store-history-next-process! driver))
+    :ended))
+
+(defun store-history-receipts (driver)
+  "What the participant holds, as PROJECTION has it."
+  (mapcar (lambda (receipt)
+            (list "archives" (store-history-model driver (car receipt))
+                  (store-history-model driver (cdr receipt))))
+          (konbini.lib.deletion:deletion-receipts (store-history-archives driver))))
 
 (defun store-history-listed (driver filters limit)
   "Every AUDIT-EVENT for FILTERS, read in pages of LIMIT, or a word for what a page must not be: longer
@@ -809,7 +1093,8 @@ than its limit, or not in the descending order of the identifiers, over the end 
      (destructuring-bind (key . value) entry
        (list key
              (case key
-               ((:id :subject :resource :actor :caller :target :about) (store-history-model driver value))
+               ((:id :subject :resource :actor :caller :target :about :operation)
+                (store-history-model driver value))
                (:password (and value
                                (list (gethash (first value) (store-history-phcs driver) (first value))
                                      (second value))))
@@ -818,10 +1103,17 @@ than its limit, or not in the descending order of the identifiers, over the end 
 
 (defun store-history-observed (driver)
   "The whole database as PROJECTION shows the model."
-  (destructuring-bind (&key accounts sessions setup-tokens api-tokens records generations events)
+  (destructuring-bind (&key accounts sessions setup-tokens api-tokens records generations deletions
+                         tombstones receipts events)
       (state-in-database (store-history-connection driver)
                          :digest (lambda (key purpose)
-                                   (gethash (list key purpose) (store-history-digests driver))))
+                                   (gethash (list key purpose) (store-history-digests driver)))
+                         :number (lambda (text key)
+                                   (ecase key
+                                     (:token (gethash text (store-history-tokens driver) text))
+                                     (:lease-generation
+                                      (parse-integer text :start (length "generation-")))))
+                         :receipts (store-history-receipts driver))
     (flet ((words (rows) (mapcar (lambda (row) (store-history-in-model-words driver row)) rows))
            (sorted (rows key) (sort rows #'string< :key (lambda (row) (getf row key)))))
       (append (list :accounts (sorted (words accounts) :subject)
@@ -830,6 +1122,9 @@ than its limit, or not in the descending order of the identifiers, over the end 
                     :api-tokens (sorted (words api-tokens) :id)
                     :records (sort (words records) #'string< :key #'history-record-order)
                     :generations generations
+                    :deletions (sorted (words deletions) :id)
+                    :tombstones (sorted (words tombstones) :subject)
+                    :receipts (sort receipts #'string< :key #'second)
                     :events (words events))
               ;; The model's events have no identifier, so the replay can say only this of them:
               ;; each has one of its own. A key that the model lacks is a mismatch.
@@ -918,9 +1213,10 @@ histories, the ones of the shrinking too."
 (defun store-history-example (&rest commands)
   "A history in which two administrators, 0 \"ren\" and 1 \"sora\", sign in, with the sessions 2 and
 3, and COMMANDS follow. A number after :SUBJECT, :SESSION, :NEW-SESSION, :SETUP-TOKEN, :TOKEN, :NEW-TOKEN
-or :ACTOR is an identifier, and what a command lacks is added: the subject and actor 0, its session 2,
+:OPERATION or :ACTOR is an identifier, and what a command lacks is added: the subject and actor 0, its session 2,
 the right password and the default lifetimes; and for a token the number 5, the maximum 2 and no key; for
-a run the retention of 30 days, for a start the keys of the beginning and for a list pages of 2."
+a run the retention of 30 days, for a start the keys of the beginning and for a list pages of 2. A deletion is the operation 10, of the
+account 1 by the administrator 0 or of the account 0 by itself, and its worker meets no failure."
   (let ((defaults '((:rotate-session :session 2 :subject 0 :new-session 4)
                     (:revoke-session :session 2 :subject 0 :actor 0)
                     (:change-password :session 2 :subject 0 :current :right)
@@ -938,7 +1234,11 @@ a run the retention of 30 days, for a start the keys of the beginning and for a 
                     (:disable-subject :subject 0 :expected-revision 1 :actor 1)
                     (:enable-subject :subject 0 :expected-revision 2 :actor 1)
                     (:create-admin) (:advance-clock) (:maintain :retention-days 30)
-                    (:boot :session-keys ("s2") :token-keys ("t2")) (:list-events :limit 2)))
+                    (:boot :session-keys ("s2") :token-keys ("t2")) (:list-events :limit 2)
+                    (:request-deletion :subject 1 :operation 10 :actor 0)
+                    (:request-own-deletion :subject 0 :session 2 :operation 10 :current :right)
+                    (:read-deletion :operation 10) (:resume-deletion :operation 10 :actor 0)
+                    (:run-deletion :answer :purged :commits? t)))
         (request (svref *store-history-uuids* 11)))
     (flet ((full (command)
              (destructuring-bind (name &rest given) command
@@ -953,19 +1253,20 @@ a run the retention of 30 days, for a start the keys of the beginning and for a 
                              (list key (if (and (integerp value)
                                                 (member key '(:subject :session :new-session
                                                               :setup-token :token :new-token
-                                                              :actor)))
+                                                              :actor :operation)))
                                            (svref *store-history-uuids* value)
                                            value))))
                          (alexandria:plist-alist arguments))
                         (when (member name '(:rotate-session :revoke-session :change-password
                                              :authenticate :create-token :rotate-token :maintain
-                                             :boot))
+                                             :boot :request-own-deletion))
                           '(:absolute-ms 2592000000 :idle-ms 604800000))
                         (when (member name '(:sign-in :change-password :redeem))
                           (list :new-phc (history-phc 9)))
                         (unless (member name '(:create-admin :read-subject :authenticate
                                                :authenticate-token :advance-clock :maintain
-                                               :boot :list-events))
+                                               :boot :list-events :read-deletion :run-deletion
+                                               :recover-deletions :end-worker))
                           (list :request request))))))))
       (mapcar #'full
               (append `((:create-admin :subject 0 :login-name "ren" :phc ,(history-phc 1))
@@ -1318,6 +1619,86 @@ then, the second under a shorter idle lifetime than the sessions were made with.
     `(:list-events :subject 0 :kind :session-issued :from ,+history-start-ms+
                    :until ,(+ +history-start-ms+ 1000) :limit 1))))
 
+(define-test the-store-deletes-an-account-as-the-model-does
+  ;; KAC-07 to KAC-10 with DEL-01, DEL-02, DEL-03, DEL-08, and what is said of the account at each state
+  (store-history-outcomes-of
+   '(:token-created :setup-token-issued :deletion-accepted :existing-operation :account
+     :authentication-failed :authentication-failed :authentication-failed :authentication-failed
+     :account-state-conflict :revision-precondition-failed :account-state-conflict
+     :login-name-conflict :deletion :worked :worked :deletion :worked :deletion :worked
+     :deleted-account :revision-precondition-failed :account-state-conflict :existing-operation
+     :authentication-failed :created :signed-in :signed-in :operation-not-blocked)
+   (store-history-example
+    '(:create-token :session 3 :subject 1) '(:issue-setup-token :setup-token 7)
+    '(:request-deletion) '(:request-deletion :operation 9) '(:read-subject :subject 1)
+    '(:sign-in :login-name "sora" :session 8) '(:authenticate :session 3) '(:authenticate-token)
+    '(:redeem :setup-token 7)
+    '(:disable-subject :subject 1 :actor 0 :expected-revision 2)
+    '(:replace-subject :subject 1) '(:issue-setup-token :setup-token 8)
+    '(:provision-subject :subject 4 :login-name "sora")
+    '(:read-deletion) '(:run-deletion) '(:run-deletion) '(:read-deletion) '(:run-deletion)
+    '(:read-deletion) '(:run-deletion)
+    '(:read-subject :subject 1) '(:replace-subject :subject 1 :expected-revision 2)
+    '(:issue-setup-token :setup-token 8) '(:request-deletion :operation 9)
+    '(:sign-in :login-name "sora" :session 8)
+    ;; "provisioning a released login later applies KAC-01 with a new subject ID and revision 1"
+    `(:create-admin :subject 4 :login-name "sora" :phc ,(history-phc 3))
+    '(:sign-in :login-name "sora" :session 8) '(:sign-in :login-name "ren" :session 5)
+    '(:resume-deletion))))
+
+(define-test the-store-deletes-the-account-of-its-owner-as-the-model-does
+  ;; KAC-09: its guards in their order, and a retry
+  (store-history-outcomes-of
+   '(:current-password-rejected :current-password-rejected :authentication-failed
+     :deletion-accepted :authentication-failed :last-admin :worked :worked :worked :deleted-account)
+   (store-history-example
+    '(:request-own-deletion :current :wrong)
+    '(:request-own-deletion :current :wrong :session 3)
+    '(:request-own-deletion :session 3) '(:request-own-deletion) '(:request-own-deletion)
+    '(:request-own-deletion :subject 1 :session 3 :operation 9)
+    '(:run-deletion) '(:run-deletion) '(:run-deletion) '(:read-subject))))
+
+(define-test the-store-goes-on-with-a-deletion-after-a-crash-as-the-model-does
+  ;; DEL-07: the participant has purged, the process dies, and the lease is recovered when it ends; then a
+  ;; lease that its own process let run out, which is charged, twice, and DEL-06
+  (store-history-outcomes-of
+   '(:deletion-accepted :worked :worked :worked :advanced :worked :worked :advanced :worked :ended
+     :advanced :recovered :deletion :ended :advanced :worked :ended :advanced :recovered
+     :deletion :deletion-accepted :worked :worked :worked :deletion)
+   (store-history-example
+    '(:request-deletion) '(:run-deletion) '(:run-deletion :dies? t) '(:run-deletion)
+    '(:advance-clock :by-ms 299999) '(:run-deletion) '(:run-deletion :answer :unavailable)
+    '(:advance-clock :by-ms 1) '(:run-deletion) '(:end-worker :by :stall)
+    '(:advance-clock :by-ms 300000) '(:recover-deletions) '(:read-deletion) '(:end-worker :by :drain)
+    '(:advance-clock :by-ms 60000) '(:run-deletion) '(:end-worker :by :stall)
+    '(:advance-clock :by-ms 300000) '(:recover-deletions) '(:read-deletion) '(:resume-deletion)
+    '(:run-deletion) '(:run-deletion) '(:run-deletion) '(:read-deletion))))
+
+(define-test the-store-is-what-the-model-is-with-deletions
+  (call-with-store-history
+   (lambda (driver)
+     (let* ((histories (store-history-check driver *history-deletion-commands* 300
+                                            +store-history-token-length+))
+            (outcomes (store-history-outcomes driver))
+            (steps (alexandria:mappend #'history-trail histories)))
+       (store-history-at-least
+        20 outcomes
+        '((:request-deletion :deletion-accepted) (:request-deletion :existing-operation)
+          (:request-own-deletion :deletion-accepted) (:request-own-deletion :authentication-failed)
+          (:read-deletion :deletion)))
+       (store-history-at-least
+        3 outcomes
+        '((:request-deletion :replayed) (:request-deletion :last-admin)
+          (:request-own-deletion :last-admin) (:request-own-deletion :current-password-rejected)
+          (:resume-deletion :deletion-accepted) (:resume-deletion :operation-not-blocked)
+          (:replace-subject :account-state-conflict) (:read-subject :deleted-account)))
+       (store-history-at-least 1 outcomes '((:disable-subject :account-state-conflict)))
+       (store-history-at-least 1 (alexandria:mappend #'history-deletion-cases steps)
+                               *history-deletion-cases*)
+       (store-history-at-least 5 (alexandria:mappend #'history-deletion-cases steps)
+                               (set-difference *history-deletion-cases*
+                                               '(:charged-terminal :a-token-goes)))))))
+
 (define-test every-batch-of-a-run-leaves-a-sound-database
   ;; a process may die after any batch, and the command audit may look between two
   (call-with-store-history
@@ -1605,3 +1986,49 @@ functions that the docstrings of the product say are called.")
       (true (found? expiry (shifted 'count-dependent-artifacts :now #'1+)))
       ;; the lifetimes of the process that ends
       (true (found? expiry (shifted 'count-dependent-artifacts :idle-ms (constantly 604800000)))))))
+
+(defparameter *store-history-deletion-faults*
+  (flet ((trigger (text) (store-history-trigger text))
+         (changed (name change) (store-history-changed name change)))
+    (list
+     (cons "an admission that leaves the sessions" (changed 'revoke-sessions! (constantly 0)))
+     (cons "an admission that leaves the API tokens" (changed 'revoke-api-tokens! (constantly 0)))
+     (cons "an admission that leaves the setup token"
+           (lambda (driver function)
+             (execute! (store-history-connection driver)
+                       "DROP INDEX password_setup_tokens_one_active")
+             (funcall (changed 'revoke-setup-tokens! (constantly 0)) driver function)))
+     (cons "an admission that leaves a permission"
+           (trigger "AFTER INSERT ON deletion_operations BEGIN INSERT INTO account_permissions VALUES (new.subject, 'admin'); END"))
+     (cons "an admission that moves no revision"
+           (trigger "AFTER UPDATE OF state ON accounts WHEN new.state = 'deletion-pending' BEGIN UPDATE accounts SET revision = old.revision WHERE subject = new.subject; END"))
+     (cons "an admission that names nobody in its event"
+           (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'deletion_requested' BEGIN UPDATE audit_events SET actor = NULL WHERE id = new.id; END"))
+     (cons "a last administrator who may go" (changed 'last-administrator? (constantly nil)))
+     (cons "a lease that ends a millisecond early"
+           (trigger "AFTER UPDATE OF state ON deletion_operations WHEN new.state = 'leased' BEGIN UPDATE deletion_operations SET lease_expires_at_ms = new.lease_expires_at_ms - 1 WHERE id = new.id; END"))
+     (cons "a claim that is not counted"
+           (trigger "AFTER UPDATE OF state ON deletion_operations WHEN new.state = 'leased' BEGIN UPDATE deletion_operations SET attempts = 1 WHERE id = new.id; END"))
+     (cons "a recovery that spends nothing"
+           (trigger "AFTER UPDATE OF process_recoveries ON deletion_operations WHEN new.process_recoveries > old.process_recoveries BEGIN UPDATE deletion_operations SET process_recoveries = old.process_recoveries WHERE id = new.id; END"))
+     (cons "a backoff that is a millisecond longer"
+           (trigger "AFTER UPDATE OF next_due_ms ON deletion_operations WHEN new.state = 'retry' AND new.next_due_ms > old.created_at_ms BEGIN UPDATE deletion_operations SET next_due_ms = new.next_due_ms + 1 WHERE id = new.id; END"))
+     (cons "a resume that keeps the finalization's failures"
+           (trigger "AFTER UPDATE OF state ON deletion_operations WHEN old.state = 'blocked' AND new.state = 'pending' BEGIN UPDATE deletion_operations SET finalization_failures = old.finalization_failures WHERE id = new.id; END"))
+     (cons "a resume that keeps a participant's failures"
+           (trigger "AFTER UPDATE OF failures ON deletion_participants WHEN new.failures = 0 AND old.failures > 0 BEGIN UPDATE deletion_participants SET failures = old.failures WHERE operation = new.operation AND participant = new.participant; END"))
+     (cons "a resume without its event"
+           (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'deletion_resumed' BEGIN DELETE FROM audit_events WHERE id = new.id; END"))
+     (cons "a finalization that leaves the records about the account"
+           ;; those of another caller: its own go with their owner
+           (trigger "BEFORE DELETE ON idempotency_records WHEN EXISTS (SELECT 1 FROM idempotency_record_subjects AS about JOIN deletion_operations AS operation ON operation.subject = about.about_subject WHERE operation.state = 'leased' AND about.subject = old.subject AND about.subject <> about.about_subject AND about.operation = old.operation AND about.path = old.path AND about.idempotency_key = old.idempotency_key) BEGIN SELECT RAISE(IGNORE); END"))
+     (cons "a finalization with an actor"
+           (trigger "AFTER INSERT ON audit_events WHEN new.kind = 'deletion_finalized' BEGIN UPDATE audit_events SET actor = subject WHERE id = new.id; END"))
+     (cons "a tombstone of another moment"
+           (trigger "AFTER INSERT ON tombstones BEGIN UPDATE tombstones SET deleted_at_ms = new.deleted_at_ms - 1 WHERE subject = new.subject; END"))))
+  "Defects of the deletion of an account, as *STORE-HISTORY-OWNER-FAULTS*. One that leaves a session, a token
+or the password is not among them: the foreign keys refuse the removal of the account.")
+
+(define-test the-replay-with-deletions-finds-each-defect-planted-in-it
+  (store-history-finds *store-history-deletion-faults* *history-deletion-commands*
+                       +store-history-token-length+))

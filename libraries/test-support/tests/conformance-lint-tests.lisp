@@ -957,12 +957,11 @@ SERVICE it prints, in order, as two values."
     (true (search "conformance-pending/no-service" err))))
 
 (define-test lint-the-real-repository-has-one-service-to-judge
-  ;; Koseki, with the runs of its suites that are still pending. Each package that runs one changes the
-  ;; count.
+  ;; Koseki, whose suites all run: none is pending. A package that adds a pending one changes the line.
   (let ((out (make-string-output-stream)))
     (is = 0 (let ((*standard-output* out))
               (conformance-lint-command! (repository-root))))
-    (is string= (format nil "conformance lint: no finding in 1 service, 2 runs pending~%")
+    (is string= (format nil "conformance lint: no finding in 1 service~%")
         (get-output-stream-string out))))
 
 (define-test lint-a-probe-that-gave-no-plist-is-explained-with-its-status-or-its-time-limit

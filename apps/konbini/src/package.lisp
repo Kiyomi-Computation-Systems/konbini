@@ -113,6 +113,7 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:service-spec-deletion-participant #:service-spec-deletion-purge
    #:service-spec-deletion-receipts #:service-spec-deletion-subjects
    #:profile-participants #:call-with-deletion-opening
+   #:participant-identifiers #:make-participant-port
    #:participant-not-running #:participant-not-running-service #:participant-not-running-state
    #:profile #:make-profile #:profile-id #:profile-services #:profile-service
    #:profile-configured-services #:assemble-profile-configuration

@@ -66,12 +66,16 @@ service, since it authenticates, and cannot be disabled.
 | auth.hash-wait-ms | integer 100 to 10000 | 2000 |
 | maintenance.interval-hours | integer 1 to 168 | 24 |
 | audit.retention-days | integer 30 to 3650 | 365 |
+| deletion.lease-seconds | integer 60 to 3600 | 300 |
+| deletion.retry-base-seconds | integer 1 to 3600 | 60 |
+| deletion.max-attempts | integer 1 to 100 | 10 |
 
 A key is exactly 64 lowercase hexadecimal digits (decided 2026-12-29), checked by the
 SECRET-VALIDATOR of each of the four references with the library's predicate. A generation label
-is 1 to 32 lowercase letters, digits and hyphens. The last two are ADR 0014's (\"Maintenance work\",
-\"Audit access and retention\"). The keys koseki.deletion.* come with the package that reads them
-(WP35)."
+is 1 to 32 lowercase letters, digits and hyphens. maintenance.interval-hours and audit.retention-days
+are ADR 0014's (\"Maintenance work\", \"Audit access and retention\"), and the three deletion.* keys ADR
+0012's (\"Leases, retries, and blocking\"). The limits of deletion.lease-seconds keep a lease longer than
+the deadline of one participant call, which is half of it."
   (%require-unprinted name 'string)
   (flet ((number (suffix minimum maximum default)
            (%declare name suffix (list :integer minimum maximum) :default default)))
@@ -93,7 +97,10 @@ is 1 to 32 lowercase letters, digits and hyphens. The last two are ADR 0014's (\
            (number "auth.max-concurrent-hashes" 1 16 2)
            (number "auth.hash-wait-ms" 100 10000 2000)
            (number "maintenance.interval-hours" 1 168 24)
-           (number "audit.retention-days" 30 3650 365)))))
+           (number "audit.retention-days" 30 3650 365)
+           (number "deletion.lease-seconds" 60 3600 300)
+           (number "deletion.retry-base-seconds" 1 3600 60)
+           (number "deletion.max-attempts" 1 100 10)))))
 
 (defun koseki-rules (name)
   "The cross-key rules of KOSEKI-DECLARATIONS for NAME:

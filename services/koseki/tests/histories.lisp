@@ -144,7 +144,7 @@ not, drawn from SOURCE. A package that adds a command to the model adds a method
         :request (funcall (gen-uuid) source)))
 
 (defmethod draw-command ((name (eql :read-subject)) state source)
-  (list :subject (draw-subject state source)))
+  (list :subject (or (draw-deleted-subject state source) (draw-subject state source))))
 
 (defun draw-actor (state source)
   "The subject of an account of STATE, or an unknown one when there is none: who acts. There is always
@@ -213,9 +213,19 @@ there is one, at its own revision."
 (defmethod draw-command ((name (eql :enable-subject)) state source)
   (draw-state-change state source :disabled))
 
+(defun history-deletions (state)
+  "The deletion operations of STATE as PROJECTION shows them."
+  (getf (projection state) :deletions))
+
+(defun deletion-boundaries (deletion)
+  "As SESSION-BOUNDARIES: the end of its lease, or when it is due."
+  (let ((time (or (getf deletion :expires-at) (getf deletion :next-due))))
+    (and time (list (1- time) time))))
+
 (defun draw-times-ahead (state source)
   "The boundaries still to come, in their order, of the active sessions of STATE, of its active setup
-tokens, of its active API tokens or, seldom, of its records: of one of the kinds that have any."
+tokens, of its active API tokens, of its deletions or, seldom, of its records: of one of the kinds that
+have any."
   (let ((kinds (remove nil
                        (mapcar (lambda (artifacts boundaries)
                                  (sort (remove (state-now state)
@@ -225,11 +235,13 @@ tokens, of its active API tokens or, seldom, of its records: of one of the kinds
                                        #'<))
                                (list (history-sessions state) (history-setup-tokens state)
                                      (history-api-tokens state) (history-api-tokens state)
+                                     (history-deletions state)
                                      (when (zerop (draw-below source 5))
                                        (getf (projection state) :records)))
                                ;; twice, since only a token that is in use has the most of them
                                (list #'session-boundaries #'setup-token-boundaries
                                      #'api-token-boundaries #'api-token-boundaries
+                                     #'deletion-boundaries
                                      #'record-boundaries)))))
     (if kinds (draw-choice source kinds) '())))
 
@@ -530,25 +542,110 @@ what one may get wrong."
               :from (maybe #'time-near) :until (maybe #'time-near)
               :limit (1+ (draw-below source 4)))))))
 
+;;; The commands of a deletion
+
+(defun draw-deleted-subject (state source)
+  "A subject that is being deleted or is deleted; or NIL, always when there is none and half the time when
+there is."
+  (let ((deletions (history-deletions state)))
+    (when (and deletions (zerop (draw-below source 2)))
+      (getf (draw-choice source deletions) :subject))))
+
+(defun draw-subject-with-access (state source)
+  "As DRAW-SUBJECT, but in half of the cases the owner of a session or a token, when there is one: what a
+finalization removes."
+  (let ((artifacts (append (history-sessions state) (history-api-tokens state)
+                           (history-setup-tokens state))))
+    (if (and artifacts (zerop (draw-below source 2)))
+        (getf (draw-choice source artifacts) :subject)
+        (draw-subject state source))))
+
+(defmethod draw-command ((name (eql :request-deletion)) state source)
+  (list :subject (or (draw-deleted-subject state source) (draw-subject-with-access state source))
+        :operation (funcall (gen-uuid) source)
+        :actor (draw-actor state source)
+        :key (draw-key state source)
+        :request (funcall (gen-uuid) source)))
+
+(defmethod draw-command ((name (eql :request-own-deletion)) state source)
+  "The lifetimes are always the defaults, as in :CHANGE-PASSWORD."
+  (append (draw-owner state source)
+          (list :operation (funcall (gen-uuid) source)
+                :current (draw-weighted source '((8 . :right) (1 . :wrong)
+                                                 (1 . :right-and-blocked))))
+          (lifetime-arguments (svref *history-lifetimes* 0))
+          (list :request (funcall (gen-uuid) source))))
+
+(defun draw-operation (state source &optional wanted)
+  "The identifier of a deletion operation of STATE, mostly of one in the state WANTED when there is one; now
+and then, or when there is none, an unknown one."
+  (let* ((deletions (history-deletions state))
+         (fitting (remove wanted deletions :key (lambda (each) (getf each :state)) :test-not #'eq)))
+    (cond ((or (null deletions) (zerop (draw-below source 12))) (funcall (gen-uuid) source))
+          ((and fitting (plusp (draw-below source 5))) (getf (draw-choice source fitting) :id))
+          (t (getf (draw-choice source deletions) :id)))))
+
+(defmethod draw-command ((name (eql :read-deletion)) state source)
+  (list :operation (draw-operation state source)))
+
+(defmethod draw-command ((name (eql :resume-deletion)) state source)
+  (list :operation (draw-operation state source :blocked)
+        :actor (draw-actor state source)
+        :key (draw-key state source)
+        :request (funcall (gen-uuid) source)))
+
+(defmethod draw-command ((name (eql :run-deletion)) state source)
+  "What refuses again and again is what blocks a deletion: by the first digits of its identifier, the
+participant answers one deletion in two badly six times in seven, and the finalization of one in four fails
+five times in six."
+  (let* ((open (find :completed (history-deletions state)
+                     :key (lambda (each) (getf each :state)) :test-not #'eq))
+         (bad? (and open (evenp (digit-char-p (char (getf open :id) 0) 16))))
+         (stuck? (and open (< (digit-char-p (char (getf open :id) 1) 16) 4))))
+    (list :answer (draw-weighted source (if bad?
+                                            '((4 . :unavailable) (2 . :receipt-of-another)
+                                              (1 . :purged))
+                                            '((6 . :purged) (1 . :no-data) (1 . :unavailable))))
+          :commits? (if stuck? (zerop (draw-below source 6)) (plusp (draw-below source 6)))
+          :dies? (zerop (draw-below source 6)))))
+
+(defmethod draw-command ((name (eql :recover-deletions)) state source)
+  (declare (ignore state source))
+  '())
+
+(defmethod draw-command ((name (eql :end-worker)) state source)
+  (declare (ignore state))
+  (list :by (draw-choice source #(:crash :drain :stall))))
+
 ;;; The histories
 
 (defparameter *history-created*
   '((:provision-subject . :subject) (:issue-setup-token . :setup-token) (:create-token . :token)
-    (:rotate-token . :new-token))
-  "The keyed commands, each with the argument that names what it creates.")
+    (:rotate-token . :new-token) (:request-deletion . :operation) (:resume-deletion))
+  "The keyed commands, each with the argument that names what it creates, or NIL.")
 
-(defun draw-repetition (name history source)
-  "The arguments of a command NAME of HISTORY that had a key, sent once more; or NIL, always when there is
-none and two times in three when there is. What it would create has another identifier, and the request is
-another."
-  (let* ((created (cdr (assoc name *history-created*)))
-         (earlier (and created
+(defun history-caller-there? (state command)
+  "True unless the account that sent COMMAND, a keyed one, is deleted: nobody then gets as far as a key."
+  (destructuring-bind (name &key subject actor &allow-other-keys) command
+    (not (find (if (member name '(:create-token :rotate-token)) subject actor)
+               (getf (projection state) :tombstones)
+               :key (lambda (tombstone) (getf tombstone :subject)) :test #'equal))))
+
+(defun draw-repetition (name history state source)
+  "The arguments of a command NAME of HISTORY that had a key, sent once more in STATE; or NIL, always when
+there is none and two times in three when there is. What it would create has another identifier, and the
+request is another."
+  (let* ((entry (assoc name *history-created*))
+         (created (cdr entry))
+         (earlier (and entry
                        (remove-if-not (lambda (command)
-                                        (and (eq name (first command)) (getf (rest command) :key)))
+                                        (and (eq name (first command)) (getf (rest command) :key)
+                                             (history-caller-there? state command)))
                                       history))))
     (when (and earlier (zerop (draw-below source 3)))
-      (list* created (funcall (gen-uuid) source) :request (funcall (gen-uuid) source)
-             (alexandria:remove-from-plist (rest (draw-choice source earlier)) created :request)))))
+      (append (and created (list created (funcall (gen-uuid) source)))
+              (list :request (funcall (gen-uuid) source))
+              (alexandria:remove-from-plist (rest (draw-choice source earlier)) created :request)))))
 
 (defun draw-sequel (history state source)
   "Now and then, right after a run that revoked a session, that session presented under the default
@@ -574,7 +671,7 @@ run; so with :MAINTAIN among NAMES there is an :AUTHENTICATE too."
             (nreverse history)
             (let* ((name (draw-choice source names))
                    (command (or (draw-sequel history state source)
-                                (cons name (or (draw-repetition name history source)
+                                (cons name (or (draw-repetition name history state source)
                                                (draw-command name state source))))))
               (next (1- remaining) (values (run-command state command))
                     (cons command history))))))))
@@ -628,7 +725,8 @@ What the driver of a real service must do in the two functions:
   a key again by its digest;
 - read :LIST-EVENTS in pages of :LIMIT to the end, hold each to what a page must be, and answer
   (:EVENTS ...) with all of them in the order appended, each as PROJECTION has it;
-- sort again. All but :EVENTS are in the order of the model's identifiers, not of production's. :EVENTS are in the order appended, which is that of the rowid and not of the time;
+- sort again. All but :EVENTS are in the order of the model's identifiers, not of production's. :EVENTS are
+  in the order appended, which is that of the rowid and not of the time;
 - map the password. :PHC and :NEW-PHC are inputs of the model and outputs of production: APPLY!
   enrolls a password of the test's own for each account, and OBSERVE answers the command's text
   for the string it finds. After a :SIGN-IN, a :CHANGE-PASSWORD and a :REDEEM, a stored string that has no
@@ -661,6 +759,18 @@ What the driver of a real service must do in the two functions:
   them: they are what follows it, and an authentication could write a touch or revoke;
 - keep the budget out of it: the model never refuses for it, so each sign-in comes from a client
   address of its own, or the limits are out of reach, those of the login name's entry too;
+- give a deletion the identifier that its command has, :OPERATION, which is not mapped: two operations that are
+  due in the same moment are claimed in the order of their identifiers. Production makes the one of a
+  :REQUEST-OWN-DELETION itself, so the driver gives the row the model's afterwards, by the test's own SQL;
+- run one look of the deletion worker for a :RUN-DELETION, by the functions of the store and the pure step,
+  and keep what a process knows, its generation and the lease it holds. The participant archives is a
+  database of its own with the fence of konbini.lib.deletion, and it is called for the answer :PURGED alone.
+  With :DIES? the lease is forgotten after the call and the generation is another. The limits are 2 failures
+  and one free recovery. A :BOOT that is not refused and an :END-WORKER but for a stall are another
+  generation too;
+- consult the tombstone where a store function finds no account, as the HTTP layer does: a :READ-SUBJECT is
+  (:DELETED-ACCOUNT :SUBJECT S :DELETED-AT T), a changed account is refused for its revision, and a setup
+  token for the account's state;
 - put no real password, secret or canary in a command. The report of a mismatch, the shrunk input
   and the trace print commands as they are;
 - judge the effects itself, where they matter. The model's effects are not compared here: they
@@ -686,7 +796,8 @@ What the driver of a real service must do in the two functions:
       (execute! connection
                 "INSERT INTO accounts (subject, login_name, display_name, state, revision, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)"
                 subject (account-login-name account) (account-display-name account)
-                (ecase (account-state account) (:active "active") (:disabled "disabled"))
+                (ecase (account-state account)
+                  (:active "active") (:disabled "disabled") (:deletion-pending "deletion-pending"))
                 (account-revision account) (account-created-at account)
                 (account-updated-at account))
       (dolist (permission (account-permissions account))
@@ -734,7 +845,9 @@ of them by their names."
     (:provision-subject "accounts.createSubject")
     (:issue-setup-token "accounts.createPasswordSetup")
     (:create-token "accounts.createApiToken")
-    (:rotate-token "accounts.rotateApiToken")))
+    (:rotate-token "accounts.rotateApiToken")
+    (:request-deletion "accounts.requestDeletion")
+    (:resume-deletion "accounts.resumeDeletion")))
 
 (defun history-record-path (target)
   "The path of the record of a command that names TARGET, an identifier or NIL."
@@ -759,6 +872,51 @@ no response, so the one is of zeros and the other empty. No value."
           (apply #'execute! connection
                  "INSERT INTO idempotency_record_subjects (subject, method, path, operation, idempotency_key, stored_at_ms, about_subject) VALUES (?, 'POST', ?, ?, ?, ?, ?)"
                  (append name (list stored-at about))))))))
+
+(defparameter *history-deletion-reasons*
+  '((:receipt-invalid . "receipt_invalid") (:participant-unavailable . "database_unavailable")
+    (:finalization-failed . "finalization_failed") (:lease-expired . "lease_expired"))
+  "The stored text of each reason of the model. That of a participant is the one that the driver's gives.")
+
+(defparameter *history-deletion-columns*
+  '((:attempts . "attempts") (:finalization-failures . "finalization_failures")
+    (:process-recoveries . "process_recoveries") (:next-due . "next_due_ms")
+    (:completed-at . "completed_at_ms") (:expires-at . "lease_expires_at_ms"))
+  "The columns of an operation that are as the model has them.")
+
+(defun history-underscored (keyword)
+  "The stored word of KEYWORD."
+  (substitute #\_ #\- (string-downcase (symbol-name keyword))))
+
+(defun history-keyword (text)
+  (alexandria:make-keyword (string-upcase (substitute #\- #\_ text))))
+
+(defun store-deletions! (connection state)
+  "Write the deletion operations, their participants and the tombstones of STATE as rows. A token and a
+generation are the text of their number. What the participants hold is in no table of Koseki. No value."
+  (dolist (row (history-deletions state))
+    (destructuring-bind (&key id subject trigger created-at ((:state word)) reason token
+                           lease-generation participants &allow-other-keys)
+        row
+      (apply #'execute! connection
+             (format nil "INSERT INTO deletion_operations (id, subject, requested_by, state, reason, lease_token, lease_generation, created_at_ms~{, ~A~}) VALUES (?, ?, ?, ?, ?, ?, ?, ?~{, ?~*~})"
+                     (mapcar #'cdr *history-deletion-columns*)
+                     (mapcar #'cdr *history-deletion-columns*))
+             id subject (history-underscored trigger) (history-underscored word)
+             (cdr (assoc reason *history-deletion-reasons*))
+             (and token (princ-to-string token))
+             (and lease-generation (princ-to-string lease-generation)) created-at
+             (mapcar (lambda (column) (getf row (car column))) *history-deletion-columns*))
+      (dolist (participant participants)
+        (destructuring-bind (name status failures settled-at) participant
+          (execute! connection
+                    "INSERT INTO deletion_participants (operation, participant, status, failures, settled_at_ms) VALUES (?, ?, ?, ?, ?)"
+                    id name (history-underscored status) failures settled-at)))))
+  (dolist (row (getf (projection state) :tombstones) (values))
+    (destructuring-bind (&key subject operation deleted-at) row
+      (execute! connection
+                "INSERT INTO tombstones (subject, operation, deleted_at_ms) VALUES (?, ?, ?)"
+                subject operation deleted-at))))
 
 (defun history-key-digest (key)
   "What stands for the digest of KEY in the rows of STORE-STATE!."
@@ -793,6 +951,7 @@ the number of its place. No value."
   (store-api-tokens! connection state)
   (store-records! connection state)
   (store-generations! connection state)
+  (store-deletions! connection state)
   (store-events! connection state))
 
 (defun accounts-in-database (connection)
@@ -805,6 +964,7 @@ the number of its place. No value."
                                          (query-rows connection "SELECT permission FROM account_permissions WHERE subject = ? ORDER BY permission" subject))
                     :state (cond ((string= state "active") :active)
                                  ((string= state "disabled") :disabled)
+                                 ((string= state "deletion-pending") :deletion-pending)
                                  (t state))
                     :revision revision :created-at created :updated-at updated
                     :password (first (query-rows connection "SELECT phc, version FROM password_credentials WHERE subject = ?" subject)))))
@@ -850,6 +1010,39 @@ itself."
                 (query-rows connection "SELECT held.subject, held.path, held.operation, held.idempotency_key, held.stored_at_ms, about_subject FROM idempotency_records AS held LEFT JOIN idempotency_record_subjects AS named ON named.subject = held.subject AND named.method = held.method AND named.path = held.path AND named.operation = held.operation AND named.idempotency_key = held.idempotency_key"))
         #'string< :key #'history-record-order))
 
+(defun deletions-in-database (connection number)
+  "The deletion operations of the database in the form of PROJECTION. NUMBER is a function of the text of a
+token or of a generation, and of the key of it, that answers the model's number of it."
+  (mapcar (lambda (row)
+            (destructuring-bind (id subject trigger created-at state reason token generation . others) row
+              (let ((values (mapcan #'list (mapcar #'car *history-deletion-columns*) others)))
+                (append
+                 (list :id id :subject subject :trigger (history-keyword trigger)
+                       :created-at created-at :state (history-keyword state))
+                 (mapcan (lambda (key) (list key (getf values key)))
+                         '(:attempts :finalization-failures :process-recoveries :next-due))
+                 (list :reason (and reason (or (car (rassoc reason *history-deletion-reasons*
+                                                            :test #'equal))
+                                               reason))
+                       :completed-at (getf values :completed-at)
+                       :participants
+                       (mapcar (lambda (participant)
+                                 (destructuring-bind (name status failures settled-at) participant
+                                   (list name (history-keyword status) failures settled-at)))
+                               (query-rows connection "SELECT participant, status, failures, settled_at_ms FROM deletion_participants WHERE operation = ? ORDER BY participant" id))
+                       :token (and token (funcall number token :token))
+                       :expires-at (getf values :expires-at)
+                       :lease-generation (and generation
+                                              (funcall number generation :lease-generation)))))))
+          (query-rows connection
+                      (format nil "SELECT id, subject, requested_by, created_at_ms, state, reason, lease_token, lease_generation~{, ~A~} FROM deletion_operations ORDER BY id"
+                              (mapcar #'cdr *history-deletion-columns*)))))
+
+(defun tombstones-in-database (connection)
+  "The tombstones of the database in the form of PROJECTION."
+  (mapcar (lambda (row) (mapcan #'list '(:subject :operation :deleted-at) row))
+          (query-rows connection "SELECT subject, operation, deleted_at_ms FROM tombstones ORDER BY subject")))
+
 (defun generations-in-database (connection digest)
   "The accepted generations of the database in the form of PROJECTION. DIGEST is a function of a key and
 its purpose; a stored digest that it answers for none of *HISTORY-KEYS* is shown as it is."
@@ -878,13 +1071,21 @@ an outcome that is not known is the text itself."
 
 (defun state-in-database (connection &key (digest (lambda (key purpose)
                                                     (declare (ignore purpose))
-                                                    (history-key-digest key))))
+                                                    (history-key-digest key)))
+                                 (number (lambda (text key)
+                                           (declare (ignore key))
+                                           (parse-integer text)))
+                                 (receipts '()))
   "The whole database in the form of PROJECTION, with production's identifiers in their order. DIGEST is
-as in GENERATIONS-IN-DATABASE; the default knows the rows of STORE-STATE!."
+as in GENERATIONS-IN-DATABASE and NUMBER as in DELETIONS-IN-DATABASE; the defaults know the rows of
+STORE-STATE!. RECEIPTS is what the participants hold, which no table of Koseki says."
   (list :accounts (accounts-in-database connection)
         :sessions (sessions-in-database connection)
         :setup-tokens (setup-tokens-in-database connection)
         :api-tokens (api-tokens-in-database connection)
         :records (records-in-database connection)
         :generations (generations-in-database connection digest)
+        :deletions (deletions-in-database connection number)
+        :tombstones (tombstones-in-database connection)
+        :receipts receipts
         :events (events-in-database connection)))

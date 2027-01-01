@@ -9,7 +9,7 @@
 
 0001-accounts creates three tables:
 - accounts: one row for each account that is active, disabled or deletion-pending. A
-  deleted account has none: its tombstone will be a row of a table of its own. LOGIN_NAME
+  deleted account has none: its tombstone is a row of a table of its own (0010). LOGIN_NAME
   holds the normalized name, and its uniqueness is the claim on it (ADR 0012). Times are
   Unix milliseconds.
 - account_permissions: the permissions an account holds.
@@ -67,7 +67,50 @@ verifier key that the last start accepted, so four at most (KEY-01 to KEY-04).
 - DIGEST: GENERATION-DIGEST of the key under that label, which tells that a key was replaced under
   its old name and nothing of the key (the owner's answer 8A, \"one stored one-way digest per
   label\").
-- ACCEPTED_AT_MS: when a start stored the row (decision 21). An operator reads it; no code does."
+- ACCEPTED_AT_MS: when a start stored the row (decision 21). An operator reads it; no code does.
+
+0009-deletion-operations creates two tables (ADR 0012, \"Admission\", \"Participants\" and \"Leases,
+retries, and blocking\"; ADR 0014, \"Deletion operations\"; the state model, DEL-01 to DEL-10). They are
+Koseki's own: konbini.lib.leases decides about a lease and has no table, and konbini.lib.deletion's
+receipts are a participant's, which Koseki is not.
+- deletion_operations: one row for each deletion, for ever.
+  - ID: a UUIDv7, so that a list by it is newest first (the owner's answer 1A). DEL-01; in KAC-12 it is
+    that of the receipt.
+  - SUBJECT: the account's (DEL-01, \"with subject ID\"). UNIQUE in every state, a completed one too: \"a
+    subject can have only one deletion operation\" (ADR 0014, \"Repeated deletion\"), so there is never a
+    second one in progress. NO foreign key to ACCOUNTS: the row outlives the account, which the
+    finalization deletes.
+  - REQUESTED_BY: the trigger, a closed list (ADR 0014, GET /deletion-operations/{operation_id}; the
+    owner's answer 6A). TRIGGER is a word of SQL.
+  - STATE: the machine's five, a closed list (the state model, \"Deletion transition inventory\"; 6A).
+  - ATTEMPTS: DEL-02, \"increment the total attempt count once\"; information only. A leased row has one at
+    least.
+  - FINALIZATION_FAILURES: ADR 0012, the operation's own finalization failure count.
+  - PROCESS_RECOVERIES: ADR 0007 and ADR 0012; \"stored on the deletion operation\" (the state model).
+  - NEXT_DUE_MS: the next-eligible time of DEL-01, DEL-04, DEL-06, DEL-07 and DEL-09. A row has one exactly
+    while it waits to be claimed.
+  - REASON: ADR 0012, \"with a safe reason\"; DEL-04 the same for a retry. A short word and never an error
+    text (6A). No CHECK lists the words, so that a new one needs no migration.
+  - LEASE_TOKEN, LEASE_EXPIRES_AT_MS, LEASE_GENERATION: DEL-02. All three exactly while it is leased.
+  - CREATED_AT_MS and COMPLETED_AT_MS: DEL-01, \"safe timestamps\"; DEL-08 and KAC-12, \"the same completion
+    time\". A row has the second exactly when it is completed.
+  The two partial indexes hold open work alone, for the worker's look each second; completed rows stay
+  for ever. DELETION_OPERATIONS_BY_STATE is for ?state= of the administration.
+- deletion_participants: one row for each participant of the operation's snapshot.
+  - PARTICIPANT: the build's identifier of it (ADR 0012, \"Participants\").
+  - STATUS: a closed list (ADR 0014, \"per-participant status\"; 6A).
+  - FAILURES: DEL-04, \"that participant's failure count\".
+  - SETTLED_AT_MS: DEL-03, \"safe completion metadata\", and DEL-05, \"with a safe time\". A row has one
+    exactly when it is not unacknowledged.
+No CHECK compares two times: a clock can be set back.
+
+0010-tombstones creates the table of the same name. ADR 0012, \"Finalization\": \"leaves a minimal
+non-authenticating tombstone containing the subject ID, deletion operation ID, completion time, and
+permitted audit linkage\". It has the first three and nothing more: no name, no permission, no hash, no
+trigger. The linkage is SUBJECT itself, by which AUDIT_EVENTS are found. SUBJECT is the primary key, so a
+subject is never used again, and has no foreign key, since its account is gone. OPERATION names a row that
+is there, which is what makes the identifier of KAC-10 readable, and one operation has one tombstone.
+A row is never changed or removed: a restored participant is held against it."
   (make-registry
    "koseki"
    (list (make-migration
@@ -197,4 +240,60 @@ verifier key that the last start accepted, so four at most (KEY-01 to KEY-04).
     CONSTRAINT verifier_key_generations_accepted_at CHECK (accepted_at_ms >= 0),
   PRIMARY KEY (purpose, generation)
 ) STRICT")
-          "df63b3a776486b4eb1ee6ba1549b2f952b7afde2a9e187f5e781db91c7db93ec"))))
+          "df63b3a776486b4eb1ee6ba1549b2f952b7afde2a9e187f5e781db91c7db93ec")
+         (make-migration
+          "0009-deletion-operations"
+          '("CREATE TABLE deletion_operations (
+  id TEXT NOT NULL PRIMARY KEY,
+  subject TEXT NOT NULL
+    CONSTRAINT deletion_operations_one_per_subject UNIQUE,
+  requested_by TEXT NOT NULL
+    CONSTRAINT deletion_operations_requested_by_known CHECK (requested_by IN ('administrator', 'owner', 'reconciliation')),
+  state TEXT NOT NULL
+    CONSTRAINT deletion_operations_state_known CHECK (state IN ('pending', 'leased', 'retry', 'blocked', 'completed')),
+  attempts INTEGER NOT NULL
+    CONSTRAINT deletion_operations_attempts_counted CHECK (attempts >= 0),
+  finalization_failures INTEGER NOT NULL
+    CONSTRAINT deletion_operations_finalization_failures_counted CHECK (finalization_failures >= 0),
+  process_recoveries INTEGER NOT NULL
+    CONSTRAINT deletion_operations_process_recoveries_counted CHECK (process_recoveries >= 0),
+  next_due_ms INTEGER,
+  reason TEXT,
+  lease_token TEXT,
+  lease_expires_at_ms INTEGER,
+  lease_generation TEXT,
+  created_at_ms INTEGER NOT NULL,
+  completed_at_ms INTEGER,
+  CONSTRAINT deletion_operations_waits_until CHECK ((state IN ('pending', 'retry')) = (next_due_ms IS NOT NULL)),
+  CONSTRAINT deletion_operations_leased_by_token CHECK ((state = 'leased') = (lease_token IS NOT NULL)),
+  CONSTRAINT deletion_operations_lease_whole CHECK ((lease_token IS NULL) = (lease_expires_at_ms IS NULL) AND (lease_token IS NULL) = (lease_generation IS NULL)),
+  CONSTRAINT deletion_operations_leased_was_attempted CHECK (state <> 'leased' OR attempts >= 1),
+  CONSTRAINT deletion_operations_blocked_for_a_reason CHECK (state <> 'blocked' OR reason IS NOT NULL),
+  CONSTRAINT deletion_operations_reason_of_a_failure CHECK (reason IS NULL OR state IN ('retry', 'blocked')),
+  CONSTRAINT deletion_operations_completed_at CHECK ((state = 'completed') = (completed_at_ms IS NOT NULL))
+) STRICT"
+            "CREATE INDEX deletion_operations_by_state ON deletion_operations (state, id)"
+            "CREATE INDEX deletion_operations_due ON deletion_operations (next_due_ms, id) WHERE next_due_ms IS NOT NULL"
+            "CREATE INDEX deletion_operations_expiring ON deletion_operations (lease_expires_at_ms) WHERE lease_expires_at_ms IS NOT NULL"
+            "CREATE TABLE deletion_participants (
+  operation TEXT NOT NULL REFERENCES deletion_operations (id),
+  participant TEXT NOT NULL,
+  status TEXT NOT NULL
+    CONSTRAINT deletion_participants_status_known CHECK (status IN ('unacknowledged', 'acknowledged', 'not_in_build')),
+  failures INTEGER NOT NULL
+    CONSTRAINT deletion_participants_failures_counted CHECK (failures >= 0),
+  settled_at_ms INTEGER,
+  PRIMARY KEY (operation, participant),
+  CONSTRAINT deletion_participants_settled_at CHECK ((status = 'unacknowledged') = (settled_at_ms IS NULL))
+) STRICT")
+          "6eb19854f37bb6446c32a10622c336015ce797cac9ab97439b4c8375df0e4796")
+         (make-migration
+          "0010-tombstones"
+          '("CREATE TABLE tombstones (
+  subject TEXT NOT NULL PRIMARY KEY,
+  operation TEXT NOT NULL
+    CONSTRAINT tombstones_one_per_operation UNIQUE
+    REFERENCES deletion_operations (id),
+  deleted_at_ms INTEGER NOT NULL
+) STRICT")
+          "ba97eae13a1f196832db46e005b4c59c0da3a905e8526e36961ba55b28456f8d"))))

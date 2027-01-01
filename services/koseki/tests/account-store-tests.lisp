@@ -141,6 +141,17 @@
       (with-connection (connection path :verifier)
         (is eq (first row) (active-administrator-check connection) "~S" row)))))
 
+(define-test a-tombstone-alone-is-an-instance-that-has-had-accounts
+  ;; ADR 0014: "at least one account in any state, deleted included". An instance whose every account was
+  ;; deleted is no new one. WATCHED: the tombstones left out
+  (with-database (path)
+    (with-connection (connection path)
+      (is eq :no-accounts (active-administrator-check connection))
+      (deletion-add! connection :state "completed" :participants '())
+      (execute! connection "INSERT INTO tombstones (subject, operation, deleted_at_ms) VALUES (?, ?, 5)"
+                +store-subject+ +deletion-id+)
+      (is eq :no-active-admin (active-administrator-check connection)))))
+
 ;;; What a sign-in reads
 
 (defun account-store-candidate (connection &optional (login-name "hana"))

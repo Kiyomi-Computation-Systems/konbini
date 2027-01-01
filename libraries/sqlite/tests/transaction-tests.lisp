@@ -464,3 +464,54 @@
           (close-connection! connection)
           (is eq :closed (reason-of #'write?))))))
   (fail (connection-in-write-transaction? nil) type-error))
+
+;;; The write-ahead log, emptied
+
+(defun log-octets-of (path)
+  "The length of the -wal of the database at PATH, 0 when there is none."
+  (let ((log (concatenate 'string path "-wal")))
+    (if (probe-file log)
+        (with-open-file (stream log :element-type '(unsigned-byte 8)) (file-length stream))
+        0)))
+
+(define-test truncate-log-empties-the-log
+  ;; FL-APP-26. WATCHED: PASSIVE in the place of TRUNCATE
+  (with-temporary-directory (directory)
+    (let ((path (filled-items-database directory :rows 5)))
+      (with-connection (connection path :worker)
+        (execute! connection "DELETE FROM items")
+        (true (plusp (log-octets-of path)))
+        (is eq :truncated (truncate-log! connection))
+        (is = 0 (log-octets-of path))
+        ;; and an empty one stays so
+        (is eq :truncated (truncate-log! connection))))))
+
+(define-test a-reader-in-a-transaction-leaves-the-log-busy-and-nothing-lost
+  ;; It waits as long as the connection's busy timeout. WATCHED: :BUSY signalled
+  (with-temporary-directory (directory)
+    (let ((path (filled-items-database directory :rows 5)))
+      (with-connection (connection path :worker)
+        (with-connection (reader path :worker)
+          (with-read-transaction (reader)
+            (is = 5 (query-value reader "SELECT count(*) FROM items"))
+            (execute! connection "DELETE FROM items WHERE id = 1")
+            (is eq :busy (truncate-log! connection))
+            (true (plusp (log-octets-of path)))
+            (is = 5 (query-value reader "SELECT count(*) FROM items"))))
+        (is = 4 (query-value connection "SELECT count(*) FROM items"))
+        (is eq :truncated (truncate-log! connection))
+        (is = 0 (log-octets-of path))
+        (is = 4 (query-value connection "SELECT count(*) FROM items"))))))
+
+(define-test truncate-log-is-refused-in-a-transaction-and-to-what-does-not-write
+  ;; WATCHED: no look at the transaction; no look at the role
+  (with-temporary-directory (directory)
+    (let ((path (filled-items-database directory :rows 1)))
+      (with-connection (connection path :worker)
+        (with-write-transaction (connection)
+          (is eq :in-transaction (reason-of (lambda () (truncate-log! connection)))))
+        (with-read-transaction (connection)
+          (is eq :in-transaction (reason-of (lambda () (truncate-log! connection))))))
+      (dolist (role '(:verifier :backup :probe))
+        (with-connection (connection path role)
+          (is eq :role (reason-of (lambda () (truncate-log! connection))) "~A" role))))))

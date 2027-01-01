@@ -13,19 +13,25 @@ slot of the instance.")
                 #:recheck-request #:record-name-key #:record-name-method #:record-name-operation
                 #:record-name-path #:record-name-subject #:remove-expired-records!
                 #:store-response!)
+  ;; the functions of the events are called by name, KONBINI.LIB.LEASES:CLAIM and so on: their names
+  ;; say too little here
+  (:import-from #:konbini.lib.leases
+                #:lease-attempt #:lease-expires-at-ms #:lease-failure-count #:lease-generation
+                #:lease-next-due-ms #:lease-policy #:lease-process-recoveries #:lease-state
+                #:lease-token #:make-lease #:make-lease-policy)
   (:import-from #:konbini.lib.lifecycle
                 #:check-operation! #:drain-service! #:drain-supervisor! #:handle-still-held
                 #:health-ready? #:health-reasons #:make-health #:make-operation-context
                 #:make-supervisor #:make-worker-declaration #:operation-remaining-ms
                 #:preflight-service! #:record-handle! #:service-health #:start-service!
                 #:start-supervisor! #:stop-service! #:stop-supervisor! #:supervisor-health
-                #:worker-cancelled? #:worker-heartbeat! #:worker-progress! #:worker-report!)
-  (:import-from #:konbini.lib.logging #:make-event)
+                #:worker-cancellation #:worker-cancelled? #:worker-heartbeat! #:worker-progress! #:worker-report!)
+  (:import-from #:konbini.lib.logging #:event-code? #:make-event)
   (:import-from #:konbini.lib.sqlite
                 #:check-database-readiness #:close-connection! #:close-pool!
                 #:close-readiness-probe! #:database-history-state #:make-migration
                 #:make-pool! #:make-registry #:migration-fragment-statements
-                #:open-connection! #:open-readiness-probe! #:pool-lost-count
+                #:open-connection! #:truncate-log! #:open-readiness-probe! #:pool-lost-count
                 #:connection #:database-busy #:database-error #:database-statement-failed
                 #:database-statement-failed-code #:execute! #:query-rows #:query-value
                 #:with-pooled-connection #:with-read-transaction #:with-write-transaction)
@@ -149,8 +155,36 @@ slot of the instance.")
            #:+maintenance-stall-seconds+ #:next-maintenance-step #:maintenance-wait-ms
            #:retention-cut-off
            ;; maintenance.lisp, maintenance-worker.lisp
-           #:run-maintenance-batch! #:koseki-stall-thresholds-seconds
-           #:make-maintenance-supervisor
+           #:run-maintenance-batch!
+           ;; deletion-rules.lisp, pure (WP34 to WP37)
+           #:+deletion-trigger-texts+ #:+deletion-state-texts+ #:+participant-status-texts+
+           #:deletion-participant #:make-deletion-participant #:deletion-participant-id
+           #:deletion-participant-status #:deletion-participant-failures
+           #:deletion-participant-settled-at
+           #:deletion-operation #:make-deletion-operation #:deletion-operation-id
+           #:deletion-operation-subject #:deletion-operation-trigger #:deletion-operation-state
+           #:deletion-operation-attempts #:deletion-operation-finalization-failures
+           #:deletion-operation-process-recoveries #:deletion-operation-next-due
+           #:deletion-operation-reason #:deletion-operation-lease-token
+           #:deletion-operation-lease-expires-at #:deletion-operation-lease-generation
+           #:deletion-operation-created-at #:deletion-operation-completed-at
+           #:deletion-operation-participants
+           #:deletion-policy #:judge-deletion-request #:snapshot-at-claim #:charge-target
+           #:finalization-permitted? #:judge-purge-answer
+           ;; deletion-records.lisp, deletion-admission.lisp
+           #:find-deletion-operation #:find-subject-deletion #:list-deletion-operations
+           #:find-tombstone
+           #:admit-deletion! #:request-deletion! #:delete-own-account! #:resume-deletion!
+           ;; deletion-leases.lisp, deletion-finalization.lisp
+           #:deletion-due? #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
+           #:release-deletion! #:recover-deletions! #:finalize-deletion!
+           ;; deletion-step.lisp, pure, and deletion-worker.lisp
+           #:next-deletion-step #:deletion-wait-over? #:koseki-stall-thresholds-seconds #:make-koseki-supervisor
+           ;; the participants of the build and the policy, as the service was given them
+           #:service-deletion-participants #:service-deletion-policy
+           ;; the value of a tombstone (account-rules.lisp)
+           #:deleted-account #:make-deleted-account #:deleted-account-subject
+           #:deleted-account-deleted-at
            ;; audit-records.lisp: reading the audit events
            #:audit-event #:make-audit-event #:audit-event-id #:audit-event-kind
            #:audit-event-outcome #:audit-event-subject #:audit-event-resource

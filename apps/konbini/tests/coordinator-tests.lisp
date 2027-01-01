@@ -1509,8 +1509,9 @@ the condition arises in STOP-APPLICATION!."
 (defparameter +fk-worker-pairs+
   '(("KONBINI_APPLICATION_WORKER_RESTART_MAX" . "7")
     ("KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS" . "7777")
-    ("KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS" . "12345"))
-  "Distinctive values for the three worker keys.")
+    ("KONBINI_APPLICATION_WORKER_CANCEL_WAIT_MS" . "12345")
+    ("KONBINI_APPLICATION_WORKER_MAX_FREE_RECOVERIES" . "4"))
+  "Distinctive values for the four worker keys.")
 
 (defun fk-terminal-report (name &optional (critical? t))
   "The script action: report a terminal condition for the service NAME."
@@ -1536,16 +1537,20 @@ the condition arises in STOP-APPLICATION!."
       (mapc (lambda (call name)
               (is equal '(:name :configuration :process-generation :clock :worker-settings
                           :jitter :report-worker-event :wall-clock :random-octets :log-event
-                          :claims-open?)
+                          :claims-open? :deletion-participants :purge-participant)
                   (mapcar #'car (alexandria:plist-alist call)))
               (is string= name (getf call :name))
               (is eq clock (getf call :clock))
               (is eq jitter (getf call :jitter))
-              (is equal '(:restart-max 7 :restart-window-seconds 7777 :cancel-wait-ms 12345)
+              (is equal '(:restart-max 7 :restart-window-seconds 7777 :cancel-wait-ms 12345
+                          :max-free-recoveries 4)
                   (getf call :worker-settings))
               (is eq (cdr (assoc name (fk-world-reporters world) :test #'string=))
                   (getf call :report-worker-event))
-              (true (functionp (getf call :report-worker-event))))
+              (true (functionp (getf call :report-worker-event)))
+              ;; this profile has no participant
+              (is equal '() (getf call :deletion-participants))
+              (true (functionp (getf call :purge-participant))))
             calls +fk-names+)
       ;; each service gets a fresh property list of its own
       (let ((first (getf (first calls) :worker-settings))
@@ -1559,7 +1564,8 @@ the condition arises in STOP-APPLICATION!."
   (multiple-value-bind (world profile application) (fk-setup)
     (declare (ignore profile))
     (start-application! application)
-    (is equal '(:restart-max 5 :restart-window-seconds 3600 :cancel-wait-ms 10000)
+    (is equal '(:restart-max 5 :restart-window-seconds 3600 :cancel-wait-ms 10000
+                :max-free-recoveries 2)
         (getf (first (fk-world-constructor-calls world)) :worker-settings))
     (stop-application! application)))
 

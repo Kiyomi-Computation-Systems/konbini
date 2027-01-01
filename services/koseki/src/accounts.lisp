@@ -84,13 +84,13 @@ the text of a constraint's condition. A DATABASE-ERROR passes through with nothi
 
 (defun active-administrator-check (connection)
   "What a start says of the administrators (ADR 0014, \"First administrator\"): :NO-ACCOUNTS when
-the database holds no account in any state, :PRESENT when one account at least is active, holds
-admin and has a password, else :NO-ACTIVE-ADMIN. One read transaction. WP36 adds the tombstones to
-\"any state\"."
+the database holds no account in any state and no tombstone, :PRESENT when one account at least is
+active, holds admin and has a password, else :NO-ACTIVE-ADMIN. One read transaction."
   (%require-unprinted connection 'connection)
   (flet ((some-row? (sql) (nth-value 1 (query-value connection sql))))
     (with-read-transaction (connection)
-      (cond ((not (some-row? "SELECT 1 FROM accounts LIMIT 1")) :no-accounts)
+      (cond ((not (some-row? "SELECT 1 FROM accounts UNION ALL SELECT 1 FROM tombstones LIMIT 1"))
+             :no-accounts)
             ((some-row? (concatenate 'string "SELECT 1 " +counted-administrators+ " LIMIT 1"))
              :present)
             (t :no-active-admin)))))

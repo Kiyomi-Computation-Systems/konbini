@@ -1,7 +1,7 @@
 (in-package #:konbini.service.koseki.tests)
 
 ;;;; The run of the group IDEMPOTENCY-GATE of konbini.lib.idempotency/conformance (ADR 0018, "Which
-;;;; service runs which group": one run for the service) for the four operations that take a key. The
+;;;; service runs which group": one run for the service) for the six operations that take a key. The
 ;;;; helpers are prefixed CONFORMING-; those with GATE- are of keyed-answer-tests.lisp.
 
 (alexandria:define-constant +conforming-secret+ "credential_secret_not_replayable" :test #'string=)
@@ -143,11 +143,77 @@ token as the rotation left it."
             (when (<= +idempotency-window-ms+ (- (service-now service) built-at))
               (conforming-token-good! service id subject))))))
 
+(defun conforming-deletion! (service target state)
+  "Give the account TARGET, which is made when it is not there, the deletion operation of STATE, \"pending\" or
+\"blocked\", in the place of any it has; or none and an active account when STATE is NIL."
+  (flet ((run! (statement &rest parameters)
+           (apply #'conforming-execute! service statement parameters)))
+    (run! "INSERT OR IGNORE INTO accounts VALUES (?, ?, 'x', 'active', 1, 1, 1)" target target)
+    (run! "UPDATE accounts SET state = ? WHERE subject = ?" (if state "deletion-pending" "active") target)
+    (run! "DELETE FROM deletion_participants WHERE operation IN (SELECT id FROM deletion_operations WHERE subject = ?)"
+          target)
+    (run! "DELETE FROM deletion_operations WHERE subject = ?" target)
+    (when state
+      ;; its identifier is that of its subject
+      (run! "INSERT INTO deletion_operations (id, subject, requested_by, state, attempts, finalization_failures, process_recoveries, next_due_ms, reason, created_at_ms) VALUES (?, ?, 'owner', ?, 1, 0, 0, ?, ?, 1)"
+            target target state
+            (if (string= "blocked" state) nil 1)
+            (if (string= "blocked" state) "database_unavailable" nil)))))
+
+(defun conforming-target (subject kind first)
+  "The account that a request of SUBJECT and KIND is about: FIRST or the next one, and one beside those for
+a request that changes nothing."
+  (invariant-uuid (+ first (if (string= subject +store-subject+) 0 1) (if (eq :no-op kind) 2 0))))
+
+(defun conforming-again (service target state)
+  "The BEFORE of a request that ends the state it needs: a whole window after it was built, TARGET is made
+as it was, as CONFORMING-ROTATION does with a token."
+  (let ((built-at (service-now service)))
+    (lambda ()
+      (when (<= +idempotency-window-ms+ (- (service-now service) built-at))
+        (conforming-deletion! service target state)))))
+
+(defun conforming-deleted! (service target)
+  "Make TARGET a deleted account: a completed operation, whose identifier is that of its subject, and a
+tombstone."
+  (conforming-execute! service "INSERT OR IGNORE INTO deletion_operations (id, subject, requested_by, state, attempts, finalization_failures, process_recoveries, created_at_ms, completed_at_ms) VALUES (?, ?, 'owner', 'completed', 1, 0, 0, 1, 2)"
+                       target target)
+  (conforming-execute! service "INSERT OR IGNORE INTO tombstones (subject, operation, deleted_at_ms) VALUES (?, ?, 2)"
+                       target target))
+
+(defun conforming-deletion-request (service subject kind)
+  "The request of accounts.requestDeletion. The one that changes nothing is for a deleted account: for one
+that still waits the record has its row about the account, and the suite takes that table for an effect
+\(A-KEYED-REQUEST-MAKES-ONE-OPERATION-AND-KEEPS-ITS-FIRST-ANSWER has that case). The refused one is for a
+subject that nobody has."
+  (let ((target (if (eq :refused kind) (invariant-uuid 99) (conforming-target subject kind 11))))
+    (ecase kind
+      ((:first :second) (conforming-deletion! service target nil))
+      (:no-op (conforming-deleted! service target))
+      (:refused))
+    (list (format nil "/api/v1/admin/accounts/subjects/~A/deletion" target)
+          (list (cons "subject_id" target)) nil
+          (if (member kind '(:first :second))
+              (conforming-again service target nil)
+              (constantly nil)))))
+
+(defun conforming-resumption (service subject kind)
+  "The request of accounts.resumeDeletion. The refused one is for an operation that is not blocked."
+  (let ((target (conforming-target subject kind 15)))
+    (conforming-deletion! service target (if (eq :refused kind) "pending" "blocked"))
+    (list (format nil "/api/v1/admin/accounts/deletion-operations/~A/resumption" target)
+          (list (cons "operation_id" target)) nil
+          (if (eq :refused kind)
+              (constantly nil)
+              (conforming-again service target "blocked")))))
+
 (defun conforming-build-request (service operation-id subject kind)
   (funcall (cond ((string= operation-id "accounts.createSubject") #'conforming-creation)
                  ((string= operation-id "accounts.createPasswordSetup") #'conforming-issue)
                  ((string= operation-id "accounts.createApiToken") #'conforming-token)
-                 ((string= operation-id "accounts.rotateApiToken") #'conforming-rotation))
+                 ((string= operation-id "accounts.rotateApiToken") #'conforming-rotation)
+                 ((string= operation-id "accounts.requestDeletion") #'conforming-deletion-request)
+                 ((string= operation-id "accounts.resumeDeletion") #'conforming-resumption))
            service subject kind))
 
 (defun conforming-cleanup (service)
@@ -170,12 +236,17 @@ token as the rotation left it."
     (konbini.lib.idempotency.conformance:make-idempotency-adapter
      :manifests (list (koseki-manifest) (koseki-administration-manifest))
      :registry (koseki-registry)
-     ;; each makes a row whenever it succeeds, so none has a success that changes nothing
+     ;; each but the request of a deletion changes a row whenever it succeeds, so none of them has a
+     ;; success that changes nothing
      :operations (list (konbini.lib.idempotency.conformance:make-keyed-operation
                         "accounts.createSubject" :replay :first-answer :without '(:no-op))
                        (secret "accounts.createPasswordSetup" '(:no-op :second))
                        (secret "accounts.createApiToken" '(:no-op))
-                       (secret "accounts.rotateApiToken" '(:no-op :second)))
+                       (secret "accounts.rotateApiToken" '(:no-op :second))
+                       (konbini.lib.idempotency.conformance:make-keyed-operation
+                        "accounts.requestDeletion" :replay :first-answer :without '(:second))
+                       (konbini.lib.idempotency.conformance:make-keyed-operation
+                        "accounts.resumeDeletion" :replay :first-answer :without '(:no-op :second)))
      :call-with-service #'conforming-call-with-service
      :subjects (constantly (list +store-subject+ +store-other-subject+))
      :build-request #'conforming-build-request
@@ -191,7 +262,9 @@ token as the rotation left it."
   (is equal '(("accounts.createSubject" :no-op)
               ("accounts.createPasswordSetup" :no-op :second)
               ("accounts.createApiToken" :no-op)
-              ("accounts.rotateApiToken" :no-op :second))
+              ("accounts.rotateApiToken" :no-op :second)
+              ("accounts.requestDeletion" :second)
+              ("accounts.resumeDeletion" :no-op :second))
       (konbini.lib.idempotency.conformance:idempotency-waivers (conforming-adapter))))
 
 (defun conforming-runs (group)

@@ -55,7 +55,7 @@ plan, WP33; ADR 0012).")
                   :fragment #'konbini.service.koseki.http:koseki-administration-fragment)))
           :declarations (konbini.service.koseki:koseki-declarations "koseki")
           :rules (konbini.service.koseki:koseki-rules "koseki")
-          :stall-thresholds-seconds (konbini.service.koseki:koseki-stall-thresholds-seconds)
+          :stall-thresholds-seconds (konbini.service.koseki:koseki-stall-thresholds-seconds "koseki")
           :commands
           (list (make-operator-command
                  :id :create-admin

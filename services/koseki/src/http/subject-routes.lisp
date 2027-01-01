@@ -112,7 +112,8 @@ SET-ACCOUNT-STATE! runs in one write transaction with the administrator as actor
 CURRENT?, asked inside the transaction, as in UPDATE-SUBJECT-STAGES:
 
   :NOT-FOUND                         not_found
-  :STALE                             OUTCOME-REFUSAL :REVISION-PRECONDITION-FAILED
+  :STALE                             OUTCOME-REFUSAL :REVISION-PRECONDITION-FAILED, a deleted
+                                     account too
   :STATE-CONFLICT                    conflict
   :UNCHANGED, :DISABLED, :ENABLED    200 with the ETag and ACCOUNT-BODY as they now are
   :LAST-ADMIN                        last_admin
@@ -130,14 +131,16 @@ and no other, has Set-Cookie CLEARED-SESSION-COOKIE."
        (multiple-value-bind (outcome account)
            (with-pooled-connection (connection (koseki-pool service))
              (with-write-transaction (connection)
-               (set-account-state! connection
-                                   :subject subject :target target
-                                   :current? (lambda (account)
-                                               (if-match? (getf request :headers)
-                                                          (account-entity-tag account)))
-                                   :actor actor
-                                   :event-id (service-identifier service now)
-                                   :request-id (getf request :request-id) :now now)))
+               (multiple-value-bind (outcome account)
+                   (set-account-state! connection
+                                       :subject subject :target target
+                                       :current? (lambda (account)
+                                                   (if-match? (getf request :headers)
+                                                              (account-entity-tag account)))
+                                       :actor actor
+                                       :event-id (service-identifier service now)
+                                       :request-id (getf request :request-id) :now now)
+                 (values (%known-outcome connection subject outcome :stale) account))))
          (ecase outcome
            (:not-found (make-refusal "not_found"))
            (:stale (outcome-refusal :revision-precondition-failed))
@@ -193,8 +196,8 @@ an item and the time; IDENTIFIER answers an item's identifier."
   "GET /subjects/{subject_id}/sessions of the administration. As LIST-SESSIONS-STAGES for the
 subject of the path: a PATH-IDENTIFIER-ISSUE is validation_error, joined with the page's; the
 LIST-PAGE-SCOPE is of the ADMINISTRATOR's subject, \"accounts.listSubjectSessions\" and the filter
-subject_id, so that a cursor is good for one account's list; and an account that is not there is
-not_found, asked on the connection of the list. A disabled account's list is empty."
+subject_id, so that a cursor is good for one account's list; and an account that is not there, a
+deleted one too, is not_found, asked on the connection of the list. A disabled account's list is empty."
   (%subject-list-stages
    service context "accounts.listSubjectSessions"
    (lambda (connection subject after limit now)

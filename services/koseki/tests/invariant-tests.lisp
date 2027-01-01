@@ -24,6 +24,23 @@
     "INSERT INTO accounts VALUES ('s-2', 'taro', 'Taro', 'disabled', 4, 1, 9)"
     "INSERT INTO accounts VALUES ('s-3', 'yuki', 'Yuki', 'deletion-pending', 2, 1, 9)"
     "INSERT INTO accounts VALUES ('s-5', 'ume', 'Ume', 'active', 1, 1, 1)"
+    ;; an account that is being deleted at each point of the work, and one that is deleted
+    "INSERT INTO accounts VALUES ('s-7', 'kei', 'Kei', 'deletion-pending', 2, 1, 9)"
+    "INSERT INTO accounts VALUES ('s-8', 'rui', 'Rui', 'deletion-pending', 2, 1, 9)"
+    "INSERT INTO deletion_operations VALUES ('d-3', 's-3', 'owner', 'leased', 2, 0, 1, NULL, NULL, 'a token', 300000, 'a generation', 1, NULL)"
+    "INSERT INTO deletion_operations VALUES ('d-7', 's-7', 'administrator', 'retry', 1, 0, 0, 60000, 'database_unavailable', NULL, NULL, NULL, 1, NULL)"
+    "INSERT INTO deletion_operations VALUES ('d-8', 's-8', 'administrator', 'blocked', 5, 5, 0, NULL, 'finalization_failed', NULL, NULL, NULL, 1, NULL)"
+    "INSERT INTO deletion_participants VALUES ('d-3', 'archives', 'acknowledged', 0, 1)"
+    "INSERT INTO deletion_participants VALUES ('d-3', 'reader', 'not_in_build', 1, 1)"
+    "INSERT INTO deletion_participants VALUES ('d-7', 'archives', 'unacknowledged', 1, NULL)"
+    (format nil "INSERT INTO deletion_operations VALUES ('~A', '~A', 'administrator', 'completed', 1, 0, 0, NULL, NULL, NULL, NULL, NULL, 1, 9)"
+            (invariant-uuid 14) (invariant-uuid 13))
+    (format nil "INSERT INTO deletion_participants VALUES ('~A', 'archives', 'acknowledged', 0, 9)"
+            (invariant-uuid 14))
+    (format nil "INSERT INTO tombstones VALUES ('~A', '~A', 9)" (invariant-uuid 13)
+            (invariant-uuid 14))
+    (format nil "INSERT INTO audit_events VALUES ('~A', 'deletion_finalized', 'succeeded', '~A', '~A', NULL, NULL, 9)"
+            (invariant-uuid 15) (invariant-uuid 13) (invariant-uuid 14))
     "INSERT INTO account_permissions VALUES ('s-1', 'admin')"
     (format nil "INSERT INTO password_credentials VALUES ('s-1', '~A', 1)"
             (invariant-phc "m=65536,t=3,p=4"))
@@ -495,6 +512,100 @@ rows of *INVARIANT-SOUND-ROWS*.")
          ,(change "audit_events" 82 "subject = NULL")))))
   "As *INVARIANT-OWNER-PLANTS*, over *INVARIANT-TOKEN-ROWS*.")
 
+(defparameter *invariant-deletion-plants*
+  (let* ((gone (invariant-uuid 13))
+         (done (invariant-uuid 14))
+         (event (invariant-uuid 15)))
+    (labels ((operation (id change)
+               (format nil "UPDATE deletion_operations SET ~A WHERE id = '~A'" change id))
+             (participant (change)
+               (format nil "UPDATE deletion_participants SET ~A WHERE participant = 'reader'" change))
+             (each (name subjects function changes)
+               (mapcar (lambda (change) (list name subjects (funcall function change))) changes))
+             (of (id) (lambda (change) (operation id change))))
+      `(("one-deletion-for-a-subject" ("s-7")
+         "INSERT INTO deletion_operations SELECT 'd-9', subject, requested_by, state, attempts, 0, 0, next_due_ms, NULL, NULL, NULL, NULL, 1, NULL FROM deletion_operations WHERE id = 'd-7'")
+        ("one-deletion-per-id" ("s-7" "s-8") ,(operation "d-8" "id = 'd-7'"))
+        ("deletion-has-id-and-subject" ("s-8") ,(operation "d-8" "id = NULL"))
+        ,@(each "deletion-state-known" '("s-8") (of "d-8") '("state = 'done'" "state = NULL"))
+        ,@(each "deletion-trigger-known" '("s-8") (of "d-8")
+                '("requested_by = 'hana'" "requested_by = NULL"))
+        ,@(each "deletion-counts-are-counts" '("s-8") (of "d-8")
+                '("attempts = -1" "attempts = NULL" "finalization_failures = -1"
+                  "finalization_failures = 'abc'" "process_recoveries = -1"
+                  "process_recoveries = NULL"))
+        ,@(each "deletion-times-are-times" '("s-7") (of "d-7")
+                '("created_at_ms = NULL" "next_due_ms = NULL" "next_due_ms = 'abc'"
+                  "completed_at_ms = 5"))
+        ("deletion-times-are-times" ("s-3") ,(operation "d-3" "next_due_ms = 5"))
+        ("deletion-times-are-times" (,gone) ,(operation done "completed_at_ms = NULL"))
+        ,@(each "lease-is-whole" '("s-3") (of "d-3")
+                '("lease_token = NULL" "lease_token = ''" "lease_expires_at_ms = NULL"
+                  "lease_generation = NULL" "attempts = 0"))
+        ,@(each "lease-is-whole" '("s-7") (of "d-7")
+                '("lease_token = 'a token'" "lease_expires_at_ms = 5" "lease_generation = 'another'"))
+        ("one-lease-at-most" ("s-3")
+         ,(operation "d-7" "state = 'leased', next_due_ms = NULL, reason = NULL, lease_token = 'another', lease_expires_at_ms = 5, lease_generation = 'a generation'"))
+        ,@(each "deletion-reason-is-a-word" '("s-8") (of "d-8")
+                '("reason = NULL" "reason = ''" "reason = 'Rui'" "reason = 'no such table: x'"
+                  "reason = '1st'" "reason = zeroblob(4)"))
+        ("deletion-reason-is-a-word" ("s-3") ,(operation "d-3" "reason = 'lease_expired'"))
+        ("pending-account-has-an-open-deletion" ("s-2")
+         "UPDATE accounts SET state = 'deletion-pending' WHERE subject = 's-2'")
+        ("pending-account-has-an-open-deletion" ("s-8")
+         "DELETE FROM deletion_operations WHERE id = 'd-8'")
+        ("open-deletion-has-a-pending-account" ("s-8")
+         "UPDATE accounts SET state = 'disabled' WHERE subject = 's-8'")
+        ("open-deletion-has-a-pending-account" ("s-8") "DELETE FROM accounts WHERE subject = 's-8'")
+        ("pending-account-has-no-permission" ("s-7")
+         "INSERT INTO account_permissions VALUES ('s-7', 'admin')")
+        ("participant-has-its-deletion" ("d-9")
+         "INSERT INTO deletion_participants VALUES ('d-9', 'archives', 'unacknowledged', 0, NULL)")
+        ("one-row-per-participant" ("d-7")
+         "INSERT INTO deletion_participants VALUES ('d-7', 'archives', 'acknowledged', 0, 5)")
+        ,@(each "participant-is-settled-with-its-time" '("d-3") #'participant
+                '("participant = ''" "participant = NULL" "failures = -1" "failures = NULL"
+                  "status = 'purged'" "status = NULL" "status = 'unacknowledged'"
+                  "settled_at_ms = NULL" "settled_at_ms = 'abc'"))
+        ("completed-deletion-is-settled" (,gone)
+         ,(format nil "INSERT INTO deletion_participants VALUES ('~A', 'reader', 'unacknowledged', 0, NULL)"
+                  done))
+        ("completed-deletion-has-a-tombstone" (,gone) "DELETE FROM tombstones")
+        ("tombstone-names-a-completed-deletion" (,gone) "UPDATE tombstones SET operation = 'd-9'")
+        ("tombstone-names-a-completed-deletion" (,gone) "UPDATE tombstones SET operation = 'd-8'")
+        ("tombstone-names-a-completed-deletion" (,gone) "UPDATE tombstones SET deleted_at_ms = NULL")
+        ("tombstone-names-a-completed-deletion" ("s-9")
+         ,(format nil "INSERT INTO tombstones VALUES ('s-9', '~A', 9)" done))
+        ("one-tombstone-for-a-subject" (,gone)
+         "INSERT INTO tombstones SELECT * FROM tombstones")
+        ("tombstone-has-no-account" (,gone)
+         ,(format nil "INSERT INTO accounts VALUES ('~A', 'nao', 'Nao', 'active', 1, 1, 1)" gone))
+        ("completed-deletion-has-its-event" (,gone)
+         "DELETE FROM audit_events WHERE kind = 'deletion_finalized'")
+        ("completed-deletion-has-its-event" (,gone)
+         ,(format nil "UPDATE audit_events SET resource = '~A' WHERE id = '~A'" gone event))
+        ("deletion-event-names-deletion-and-account" (,(invariant-uuid 50))
+         ,(invariant-event 50 "deletion_requested" :subject 11 :actor 11))
+        ("deletion-event-names-deletion-and-account" (,(invariant-uuid 50))
+         ,(invariant-event 50 "deletion_resumed" :resource 11 :actor 11))
+        ,@(mapcar (lambda (kind)
+                    `("event-has-its-actor" (,(invariant-uuid 50))
+                      ,(invariant-event 50 kind :subject 11 :resource 12)))
+                  '("deletion_requested" "deletion_resumed"))
+        ,@(each "finalization-has-no-actor-and-no-request" (list event)
+                (lambda (column)
+                  (format nil "UPDATE audit_events SET ~A = '~A' WHERE id = '~A'" column gone event))
+                '("actor" "request_id"))
+        ;; KAC-07: "advance revision once"
+        ("account-revision-covers-its-events" (,(invariant-uuid 21))
+         ,(format nil "INSERT INTO accounts VALUES ('~A', 'yu', 'Yu', 'deletion-pending', 1, 1, 1)"
+                  (invariant-uuid 21))
+         ,(format nil "INSERT INTO deletion_operations VALUES ('~A', '~A', 'owner', 'pending', 0, 0, 0, 1, NULL, NULL, NULL, NULL, 1, NULL)"
+                  (invariant-uuid 22) (invariant-uuid 21))
+         ,(invariant-event 50 "deletion_requested" :subject 21 :resource 22 :actor 21)))))
+  "As *INVARIANT-PLANTS*, of the rows of deletions in *INVARIANT-SOUND-ROWS*, and with one statement or
+more.")
+
 (defun loosen! (connection)
   "Replace every table of the database by one with the same columns and rows and no
 constraint, so that a row the schema refuses can be written."
@@ -538,11 +649,14 @@ constraint, so that a row the schema refuses can be written."
       (is equal (list name) (mapcar #'finding-name findings) "after ~A" statements)
       (is equal subjects (and findings (finding-subjects (first findings))) "after ~A" statements)
       (is = (max 1 (length subjects)) (if findings (finding-count (first findings)) 0))
-      (is eq (if (string= name "no-active-admin") :warning :violation)
+      (is eq (if (member name '("no-active-admin" "one-lease-at-most") :test #'string=)
+                 :warning
+                 :violation)
           (and findings (finding-severity (first findings)))))))
 
 (define-test each-check-reports-what-breaks-it-and-no-other-does
-  (dolist (plant *invariant-plants*) (invariant-plant-is-found '() plant))
+  (dolist (plant (append *invariant-plants* *invariant-deletion-plants*))
+    (invariant-plant-is-found '() plant))
   (dolist (plant *invariant-owner-plants*)
     (invariant-plant-is-found *invariant-owner-rows* plant))
   (dolist (plant *invariant-token-plants*)
@@ -618,7 +732,7 @@ constraint, so that a row the schema refuses can be written."
   "Call FUNCTION with the rows under each planted violation and with its statements."
   (flet ((each (rows plants)
            (dolist (plant plants) (funcall function rows (cddr plant)))))
-    (each '() *invariant-plants*)
+    (each '() (append *invariant-plants* *invariant-deletion-plants*))
     (each *invariant-owner-rows* *invariant-owner-plants*)
     (each *invariant-token-rows* *invariant-token-plants*)))
 
@@ -671,11 +785,11 @@ constraint, so that a row the schema refuses can be written."
     (true (< 50 reported))))
 
 (define-test every-check-has-a-violation-planted
-  ;; WP34 adds its check to the list and its plant here
   (is equal '()
       (set-exclusive-or (mapcar #'invariant-name *koseki-invariants*)
                         (mapcar #'first (append *invariant-plants* *invariant-owner-plants*
-                                                *invariant-token-plants*))
+                                                *invariant-token-plants*
+                                                *invariant-deletion-plants*))
                         :test #'string=))
   (is = (length *koseki-invariants*)
       (length (remove-duplicates *koseki-invariants* :key #'invariant-name :test #'string=))))
@@ -697,6 +811,29 @@ constraint, so that a row the schema refuses can be written."
               (invariant-findings-after
                "UPDATE audit_events SET kind = NULL WHERE kind = 'verifier_key_changed'"))))
 
+(define-test a-tombstone-without-a-subject-hides-nothing
+  ;; as below, of the checks of deletions
+  (is equal '("completed-deletion-has-a-tombstone" "tombstone-names-a-completed-deletion")
+      (mapcar #'finding-name (invariant-findings-after "UPDATE tombstones SET subject = NULL")))
+  (is equal '("account-has-subject" "open-deletion-has-a-pending-account")
+      (mapcar #'finding-name
+              (invariant-findings-after
+               "INSERT INTO accounts VALUES (NULL, 'other', 'Other', 'active', 1, 1, 1)"
+               "DELETE FROM accounts WHERE subject = 's-8'"))))
+
+(define-test a-completed-deletion-is-no-open-one
+  ;; WATCHED: PENDING-ACCOUNT-HAS-AN-OPEN-DELETION content with an operation in any state
+  (is equal '("pending-account-has-an-open-deletion" "tombstone-has-no-account")
+      (mapcar #'finding-name
+              (invariant-findings-after
+               (format nil "INSERT INTO accounts VALUES ('~A', 'nao', 'Nao', 'deletion-pending', 2, 1, 1)"
+                       (invariant-uuid 13))))))
+
+(define-test a-completed-deletion-outlives-its-events
+  ;; AUD-02 removes the event of a completion, and the operation stays for good. WATCHED: the event asked for
+  ;; when no older one is left
+  (is equal '() (mapcar #'finding-name (invariant-findings-after "DELETE FROM audit_events"))))
+
 (define-test an-account-without-a-subject-hides-no-orphan
   ;; NOT IN answers NULL, not true, once the list holds a NULL
   (dolist (orphan '(("permission-has-account"
@@ -716,6 +853,39 @@ constraint, so that a row the schema refuses can be written."
                 (invariant-findings-after
                  "INSERT INTO accounts VALUES (NULL, 'other', 'Other', 'active', 1, 1, 1)"
                  (second orphan))))))
+
+(defun invariant-person-columns (path)
+  "Each (TABLE COLUMN) of the schema at PATH that can hold a subject, but for the tables where a deleted
+one stays: read from the schema, so that a table of a later migration is among them."
+  (mapcar (lambda (row) (subseq row 0 2))
+          (remove-if-not (lambda (row)
+                           (and (search "subject" (second row))
+                                (not (member (first row)
+                                             '("accounts" "audit_events" "deletion_operations" "tombstones")
+                                             :test #'string=))))
+                         (finalization-schema path))))
+
+(define-test nothing-that-a-deleted-account-left-goes-unseen
+  ;; "A deleted account is a tombstone only": a row with its subject in any table of the schema. A record
+  ;; that it is the caller of and one that is about it are two columns of one table
+  (with-database (path)
+    (let ((columns (invariant-person-columns path)))
+      (true (<= 5 (length columns)) "~S" columns)
+      (dolist (place columns)
+        (destructuring-bind (table column) place
+          (true (invariant-findings-after
+                 (format nil "INSERT INTO ~A (~A) VALUES ('~A')" table column (invariant-uuid 13)))
+                "~A" place))))))
+
+(define-test an-installation-whose-accounts-are-all-deleted-has-no-administrator
+  (is equal '("no-active-admin")
+      (mapcar #'finding-name
+              (apply #'invariant-findings-after
+                     (append (mapcar (lambda (table) (format nil "DELETE FROM ~A" table))
+                                     '("accounts" "account_permissions" "password_credentials" "sessions"
+                                       "idempotency_records"))
+                             (list "DELETE FROM deletion_participants WHERE operation LIKE 'd-%'"
+                                   "DELETE FROM deletion_operations WHERE id LIKE 'd-%'"))))))
 
 (define-test the-verifier-names-at-most-five-subjects-and-counts-them-all
   (let ((finding (first (apply #'invariant-findings-after
@@ -763,7 +933,9 @@ constraint, so that a row the schema refuses can be written."
                                                 :resource (unless (eq :password-changed (car kind))
                                                             (invariant-uuid 12))
                                                 ;; at a start nobody acts
-                                                :actor (unless (eq :verifier-key-changed (car kind))
+                                                :actor (unless (member (car kind)
+                                                                       '(:verifier-key-changed
+                                                                         :deletion-finalized))
                                                          (invariant-uuid 11))
                                                 :now 1)))
             +audit-event-kinds+
@@ -779,7 +951,10 @@ constraint, so that a row the schema refuses can be written."
              (mapcar (lambda (kind number)
                        (invariant-event number kind
                                         :subject 11
-                                        :actor (unless (string= "verifier_key_changed" kind) 11)
+                                        :actor (unless (member kind '("verifier_key_changed"
+                                                                      "deletion_finalized")
+                                                               :test #'string=)
+                                                 11)
                                         :resource (unless (string= "password_changed" kind) 12)))
                      '("session_rotated" "session_revoked" "password_changed" "account_changed"
                        "account_disabled" "account_enabled" "setup_token_issued"

@@ -1,6 +1,7 @@
 (in-package #:konbini.service.koseki)
 
-;;;; The service value and its lifecycle (ADR 0007). Its one worker is in maintenance-worker.lisp.
+;;;; The service value and its lifecycle (ADR 0007). Its two workers are in maintenance-worker.lisp and
+;;;; deletion-worker.lisp.
 
 (defclass koseki ()
   ((name :initarg :name :reader %name)
@@ -13,6 +14,9 @@
    (jitter :initarg :jitter :reader %jitter)
    (report-worker-event :initarg :report-worker-event :reader %report-worker-event)
    (claims-open? :initarg :claims-open? :reader %claims-open?)
+   (process-generation :initarg :process-generation :reader %process-generation)
+   (deletion-participants :initarg :deletion-participants :reader service-deletion-participants)
+   (purge-participant :initarg :purge-participant :reader %purge-participant)
    (pool :initform nil :reader koseki-pool :writer %set-pool!)
    (probe :initform nil :reader %probe :writer %set-probe!)
    (password-hasher :initform nil :reader koseki-password-hasher)
@@ -24,7 +28,8 @@
   (:documentation "The accounts service. Everything below the claim gate is set while it is
 started and NIL otherwise. CONFIGURATION is its slice, whose secrets are handles. CLAIMS-OPEN? is the
 application's claim gate, a function of no arguments: a worker begins a unit of work only while it
-answers true (ADR 0007)."))
+answers true (ADR 0007). DELETION-PARTICIPANTS are the identifiers of the running build's participants and
+PURGE-PARTICIPANT the port to them."))
 
 (defmethod describe-object ((service koseki) stream)
   "As PRINT-OBJECT: the default description would show the dummy hash."
@@ -42,17 +47,40 @@ application declares, and those of KOSEKI-DECLARATIONS that are not optional."
           (mapcar #'declaration-key
                   (remove :optional (koseki-declarations name) :key #'declaration-default-kind))))
 
+(defun %participant-list? (value)
+  "True when VALUE is a proper list of strings, each below the next one."
+  (and (alexandria:proper-list-p value)
+       (every #'stringp value)
+       (every #'string< value (rest value))))
+
 (defun make-koseki-service (&key name configuration clock random-octets wall-clock log-event
                               worker-settings jitter report-worker-event claims-open?
+                              process-generation deletion-participants purge-participant
                             &allow-other-keys)
   "The service named NAME from CONFIGURATION, the slice of its keys as the application makes
 it: a list of (KEY . VALUE) pairs. CLOCK is the monotonic clock, a function that returns
 milliseconds, RANDOM-OCTETS the random source, a function of a count, WALL-CLOCK a function that
 returns Unix milliseconds, and LOG-EVENT a function of one event of konbini.lib.logging. WORKER-SETTINGS
-is a property list of :RESTART-MAX, :RESTART-WINDOW-SECONDS and :CANCEL-WAIT-MS, JITTER and
-REPORT-WORKER-EVENT are what MAKE-SUPERVISOR takes as :JITTER and :ON-EVENT, and CLAIMS-OPEN? is the
-application's claim gate. It has no side effect: no file, connection or thread, no foreign library and
-no secret revealed."
+is a property list of :RESTART-MAX, :RESTART-WINDOW-SECONDS, :CANCEL-WAIT-MS and :MAX-FREE-RECOVERIES,
+JITTER and REPORT-WORKER-EVENT are what MAKE-SUPERVISOR takes as :JITTER and :ON-EVENT, and CLAIMS-OPEN? is
+the application's claim gate. PROCESS-GENERATION is a text that no other process has had.
+
+DELETION-PARTICIPANTS is a list of strings, ascending: the identifiers of the deletion participants that
+are compiled into the running build, enabled or not. PURGE-PARTICIPANT is the port to them, a function that
+is called as (funcall port PARTICIPANT :subject SUBJECT :operation OPERATION) from the deletion worker's
+thread only and in no transaction of Koseki's. It signals no ERROR, and its values are one of
+
+  :PURGED (SUBJECT . OPERATION)          the purge has committed
+  :ALREADY-PURGED (SUBJECT . OPERATION)  a receipt was there; its operation may be an earlier one
+  :ACKNOWLEDGED-NO-DATA                  there is no database file
+  :UNAVAILABLE REASON                    the database cannot be used, or the purge failed
+  :NOT-IN-BUILD                          the build has no such participant
+  :NOT-RUNNING                           an enabled participant that is not running: nothing was called
+
+Koseki knows a participant by its identifier and in no other way (ADR 0001).
+
+The constructor has no side effect: no file, connection or thread, no foreign library and no secret
+revealed."
   (%require-unprinted name 'string)
   (%require-unprinted configuration 'list)
   (%require-unprinted clock 'function)
@@ -63,13 +91,28 @@ no secret revealed."
   (%require-unprinted jitter 'function)
   (%require-unprinted report-worker-event 'function)
   (%require-unprinted claims-open? 'function)
+  (%require-unprinted process-generation 'string)
+  (%require-unprinted deletion-participants '(satisfies %participant-list?))
+  (%require-unprinted purge-participant 'function)
   (dolist (key (%needed-keys name))
     (%slice-value configuration key))
   (make-instance 'koseki :name name :configuration (copy-alist configuration)
                          :clock clock :random-octets random-octets
                          :wall-clock wall-clock :log-event log-event
                          :worker-settings (copy-list worker-settings) :jitter jitter
-                         :report-worker-event report-worker-event :claims-open? claims-open?))
+                         :report-worker-event report-worker-event :claims-open? claims-open?
+                         :process-generation process-generation
+                         :deletion-participants (copy-list deletion-participants)
+                         :purge-participant purge-participant))
+
+(defun service-deletion-policy (service)
+  "The DELETION-POLICY of the configuration of SERVICE: its three deletion.* keys and
+application.worker.max-free-recoveries."
+  (%require-unprinted service 'koseki)
+  (deletion-policy (%setting service "deletion.lease-seconds")
+                   (%setting service "deletion.retry-base-seconds")
+                   (%setting service "deletion.max-attempts")
+                   (getf (%worker-settings service) :max-free-recoveries)))
 
 (defun service-now (service)
   "The time of SERVICE's wall clock in Unix milliseconds: what a row and a session's lifetime are
@@ -185,9 +228,9 @@ its supervisor: nothing is closed beneath a live worker."
   (%set-supervisor! nil service))
 
 (defun %start-worker! (service context ledger)
-  "Start the maintenance worker. Its handle is recorded before the start, so a start that fails after
-the thread began still leaves it to be released."
-  (let ((supervisor (make-maintenance-supervisor service)))
+  "Start the two workers under one supervisor, which has one handle. It is recorded before the
+start, so a start that fails after a thread began still leaves it to be released."
+  (let ((supervisor (make-koseki-supervisor service)))
     (%set-supervisor! supervisor service)
     (record-handle! ledger :worker (lambda () (%release-worker! service supervisor)))
     (start-supervisor! supervisor context)))
@@ -195,7 +238,7 @@ the thread began still leaves it to be released."
 (defmethod start-service! ((service koseki) context ledger)
   "Make what signs in and what checks a credential, then open the request pool, record the accepted
 key generations and warn when no administrator can sign in, then open the readiness probe, and start
-the worker last (SVC-04). The context is checked before each step."
+the workers last (SVC-04). The context is checked before each step."
   (%start-hashing! service context ledger)
   (check-operation! context)
   (let ((pool (make-pool! (%setting service "database.path")
@@ -250,13 +293,13 @@ stalled or has ended is degraded, and so is one whose pool lost a connection."
         (make-health :reasons '(:not-started)))))
 
 (defmethod drain-service! ((service koseki))
-  "Cancel the worker and let no other start. It does not wait."
+  "Cancel the workers and let no other start. It does not wait."
   (when (%supervisor service)
     (drain-supervisor! (%supervisor service)))
   (values))
 
 (defmethod stop-service! ((service koseki) context)
-  "Wait for the worker, at most to CONTEXT's deadline. The caller releases the recorded handles; that
+  "Wait for the workers, at most to CONTEXT's deadline. The caller releases the recorded handles; that
 of a worker whose thread is still alive refuses."
   (when (%supervisor service)
     (stop-supervisor! (%supervisor service) context))

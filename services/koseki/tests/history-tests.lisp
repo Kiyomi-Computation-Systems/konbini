@@ -32,6 +32,18 @@ be issued and time to pass before most cases of :AUTHENTICATE exist.")
   "Those and a maintenance run, a start and the reading of the audit events. Days pass and whatever there
 is ends, so more is made than without them.")
 
+(defparameter *history-deletion-commands*
+  (alexandria:mappend (lambda (entry) (make-list (cdr entry) :initial-element (car entry)))
+                      '((:create-admin . 6) (:provision-subject . 4) (:read-subject . 4)
+                        (:replace-subject . 3) (:disable-subject . 1) (:enable-subject . 1)
+                        (:sign-in . 14) (:authenticate . 4) (:advance-clock . 8)
+                        (:change-password . 1) (:issue-setup-token . 4) (:redeem . 2)
+                        (:create-token . 14) (:authenticate-token . 4) (:maintain . 2) (:boot . 1)
+                        (:request-deletion . 9) (:request-own-deletion . 5) (:read-deletion . 2)
+                        (:resume-deletion . 9) (:run-deletion . 34) (:recover-deletions . 2)
+                        (:end-worker . 5)))
+  "Deletions among everything else: a worker takes five looks at least for one of them.")
+
 (defun history-trail (history)
   "For each command of HISTORY: the command, the state before, the state after, the outcome
 and the effects."
@@ -71,11 +83,14 @@ and be enabled before the last case exists.")
     (lambda (key) (gethash key counts 0))))
 
 (defun history-property (name predicate &rest options)
-  "CHECK-PROPERTY over histories: without tokens, with them, and with maintenance and starts too."
+  "CHECK-PROPERTY over histories: without tokens, with them, with maintenance and starts too, and with
+deletions."
   (and (apply #'check-property name (gen-history *history-commands* 60) predicate options)
        (apply #'check-property name (gen-history *history-token-commands* +history-token-length+)
               predicate options)
        (apply #'check-property name (gen-history *history-maintenance-commands* +history-token-length+)
+              predicate options)
+       (apply #'check-property name (gen-history *history-deletion-commands* +history-token-length+)
               predicate options)))
 
 (define-test the-histories-reach-every-outcome-and-transition
@@ -312,7 +327,8 @@ command: told from the rows and the times, whatever the model answered."
                                           (t (when (minusp unused) :clock-set-back)))))))))))))
 
 (defun history-ended-by-disabling (steps)
-  "For each step of STEPS, one history, that presents a session or token which a disabling ended: the
+  "For each step of STEPS, one history, that presents a session or token which a disabling or the admission of
+a deletion ended: the
 word of the command and the state of its account now. Two values: the list, and the words of those that
 passed."
   (let ((ended (make-hash-table :test 'equal))
@@ -322,7 +338,7 @@ passed."
       (destructuring-bind ((name &key subject session token setup-token &allow-other-keys)
                            before after outcome effects)
           step
-        (declare (ignore outcome effects))
+        (declare (ignore outcome))
         (dolist (id (remove nil (case name
                                   ((:authenticate :rotate-session) (list session))
                                   (:create-token (list session))
@@ -336,7 +352,7 @@ passed."
                             '(:authenticated :rotated :token-created :token-rotated
                               :token-authenticated :redeemed))
                 (push name passed)))))
-        (when (eq :disabled (history-outcome step))
+        (when (or (eq :disabled (history-outcome step)) (assoc :kac-07 effects))
           (dolist (part '(:sessions :api-tokens :setup-tokens))
             (dolist (artifact (getf (projection after) part))
               (when (string= subject (getf artifact :subject))
@@ -470,6 +486,10 @@ passed."
 (defun history-run? (step)
   "True when STEP is a maintenance run, which HISTORY-RUN-SOUND? judges."
   (eq :maintain (caar step)))
+
+(defun history-finalization? (step)
+  "True when STEP ended a deletion, which HISTORY-FINALIZATION-SOUND? judges."
+  (and (assoc :kac-08 (fifth step)) t))
 
 (defun history-appended (step)
   "The events that STEP appended."
@@ -644,14 +664,68 @@ changes any."
            (every (lambda (event) (= (state-now (second step)) (getf event :at)))
                   (nthcdr (length before) after))))))
 
+(defun history-deletions-sound? (step)
+  "The operations change when an effect says so, and no tombstone but by a finalization. A receipt is made by
+a call only, one, and none is ever removed."
+  (let ((name (caar step)))
+    (flet ((kept? (part)
+             (multiple-value-bind (before after) (history-parts step part)
+               (null (set-difference before after :test #'equal))))
+           (same? (part) (multiple-value-bind (before after) (history-parts step part)
+                           (equal before after))))
+      (and (or (member :deletion (history-written step)) (same? :deletions))
+           (or (history-finalization? step) (same? :tombstones))
+           (kept? :tombstones)
+           (if (and (eq :run-deletion name) (eq :call (first (third (fourth step)))))
+               (kept? :receipts)
+               (same? :receipts))))))
+
+(defun history-finalization-sound? (step)
+  "KAC-08: of the subject of the deletion that STEP finalized nothing is left but its tombstone, its events and
+the operation, and of anybody else everything is as it was."
+  (let* ((state (second step))
+         (operation (second (third (fourth step))))
+         (subject (getf (find operation (history-deletions state)
+                              :key (lambda (each) (getf each :id)) :test #'string=)
+                        :subject)))
+    (flet ((without-the-subject? (part &rest keys)
+             (multiple-value-bind (before after) (history-parts step part)
+               (equal after (remove-if (lambda (row)
+                                         (some (lambda (key) (equal subject (getf row key))) keys))
+                                       before)))))
+      (and subject
+           (eq :deletion-pending (history-account-state state subject))
+           (without-the-subject? :accounts :subject)
+           (without-the-subject? :sessions :subject)
+           (without-the-subject? :setup-tokens :subject)
+           (without-the-subject? :api-tokens :subject)
+           (without-the-subject? :records :caller :about)
+           (multiple-value-bind (before after) (history-parts step :tombstones)
+             (equal (set-difference after before :test #'equal)
+                    (list (list :subject subject :operation operation :deleted-at (state-now state)))))
+           (history-events-sound? step)
+           (history-generations-sound? step)
+           (history-deletions-sound? step)))))
+
+(define-test a-finalization-removes-the-account-and-nothing-of-another
+  ;; KAC-08 with PWD-06, SES-09, TOK-09, PST-05 and IDM-02, told from the rows
+  (true (history-property
+         "what a finalization leaves"
+         (lambda (history)
+           (every #'history-finalization-sound?
+                  (remove-if-not #'history-finalization? (history-trail history)))))))
+
 (define-test a-step-changes-only-what-its-effects-name
   (dolist (part (list #'history-accounts-sound? #'history-sessions-sound?
                       #'history-tokens-sound? #'history-records-sound?
-                      #'history-events-sound? #'history-generations-sound?))
+                      #'history-events-sound? #'history-generations-sound?
+                      #'history-deletions-sound?))
     (true (history-property
            "a refusal and a read change nothing; what changes is what the effects name"
            (lambda (history)
-             (every part (remove-if #'history-run? (history-trail history))))))))
+             (every part (remove-if (lambda (step)
+                                      (or (history-run? step) (history-finalization? step)))
+                                    (history-trail history))))))))
 
 (define-test a-run-leaves-what-each-row-says-it-must
   ;; AUD-02, SES-07, SES-10, TOK-07, TOK-10, PST-05, IDM-01. WATCHED: an event kept that is one
@@ -679,12 +753,14 @@ changes any."
                   (history-trail history))))))
 
 (defun history-ended-stay? (step ended after)
-  "True when each of ENDED, sessions or tokens from before STEP, is in AFTER as it was. A run may have
-removed it, but not changed it."
+  "True when each of ENDED, sessions or tokens from before STEP, is in AFTER as it was. A run or a
+finalization may have removed it, but not changed it."
   (every (lambda (artifact)
            (let ((now (find (getf artifact :id) after :key (lambda (each) (getf each :id))
                                                       :test #'string=)))
-             (if now (equal artifact now) (history-run? step))))
+             (if now
+                 (equal artifact now)
+                 (or (history-run? step) (history-finalization? step)))))
          ended))
 
 (define-test a-revoked-session-never-changes-and-never-passes
@@ -708,18 +784,19 @@ removed it, but not changed it."
   (some (lambda (effect)
           (member (first effect) '(:kac-01 :kac-03 :kac-05 :kac-06 :pwd-01 :pwd-03 :pwd-04 :pwd-07
                                    :ses-01 :ses-03 :ses-04 :pst-01 :tok-01 :tok-03 :tok-04
-                                   :key-02 :key-03 :replaced-key)))
+                                   :key-02 :key-03 :replaced-key
+                                   :kac-07 :kac-08 :del-06)))
         (fifth step)))
 
 (defun history-actor (step)
   "Who acted in STEP: the principal that the command names, else the owner of what it presents."
   (destructuring-bind (name &key subject actor login-name &allow-other-keys) (first step)
     (ecase name
-      ((:create-admin :redeem :boot) nil)
+      ((:create-admin :redeem :boot :run-deletion) nil)
       ((:provision-subject :replace-subject :revoke-session :disable-subject :enable-subject
-        :issue-setup-token :revoke-token)
+        :issue-setup-token :revoke-token :request-deletion :resume-deletion)
        actor)
-      ((:rotate-session :change-password :create-token :rotate-token) subject)
+      ((:rotate-session :change-password :create-token :rotate-token :request-own-deletion) subject)
       (:sign-in (account-subject (find login-name (state-accounts (second step))
                                        :key #'account-login-name :test #'string=))))))
 
@@ -846,11 +923,37 @@ removed it, but not changed it."
                         (counted-administrators (third step))))
                   (history-trail history))))))
 
+(define-test nobody-signs-in-to-an-account-that-is-being-deleted-or-is-deleted
+  ;; "a deletion-pending account accepts no credential", and the state model's invariant 39: a subject that is
+  ;; deleted is never one of an account again. Which subjects are being deleted is told from the commands
+  (true (history-property
+         "no credential from the admission on, and one operation for a subject"
+         (lambda (history)
+           (let ((admitted (make-hash-table :test 'equal)))
+             (every (lambda (step)
+                      (destructuring-bind (name &key subject login-name &allow-other-keys) (first step)
+                        (prog1
+                            (case (history-outcome step)
+                              (:signed-in
+                               (not (gethash (account-subject
+                                              (find login-name (state-accounts (second step))
+                                                    :key #'account-login-name :test #'string=))
+                                             admitted)))
+                              ((:authenticated :token-authenticated)
+                               (not (gethash (getf (rest (fourth step)) :subject) admitted)))
+                              (:created (not (gethash subject admitted)))
+                              (:deletion-accepted
+                               (or (eq :resume-deletion name) (not (gethash subject admitted))))
+                              (t t))
+                          (when (assoc :kac-07 (fifth step))
+                            (setf (gethash subject admitted) t)))))
+                    (history-trail history)))))))
+
 (define-test nothing-from-before-a-disabling-ever-passes-again
   ;; FL-KOS-LIFE-01, and the state model's invariants 2 and 3. Which artifacts there were is taken from
   ;; the state after the disabling and not from their revocation
   (true (history-property
-         "no session, API token or setup token of a disabled account works, then or later"
+         "no session, API token or setup token works that a disabling or an admission ended, then or later"
          (lambda (history)
            (null (nth-value 1 (history-ended-by-disabling (history-trail history))))))))
 
@@ -981,31 +1084,63 @@ removed it, but not changed it."
                                         '(:subject :label :permissions :expires-at)))))))
                   (history-trail history))))))
 
-(defun history-request-name (name subject actor token key)
+(defun history-request-name (name subject actor token key operation)
   "What a KEY is scoped to in the command NAME: who asks, for what, and of what. NIL for a command that
 takes no key."
   (case name
     (:provision-subject (list actor name key))
     (:issue-setup-token (list actor name subject key))
     (:create-token (list subject name key))
-    (:rotate-token (list subject name token key))))
+    (:rotate-token (list subject name token key))
+    (:request-deletion (list actor name subject key))
+    (:resume-deletion (list actor name operation key))))
+
+(defun history-request-about (step)
+  "The accounts that a record of STEP goes with (IDM-02): the caller's and the one that it is about."
+  (destructuring-bind (name &key subject actor operation &allow-other-keys) (first step)
+    (ecase name
+      ((:provision-subject :issue-setup-token) (list actor subject))
+      ((:create-token :rotate-token) (list subject))
+      ;; a deleted account has a record about nobody
+      (:request-deletion (list actor (and (history-account-state (second step) subject) subject)))
+      (:resume-deletion (list actor
+                              (getf (find operation (history-deletions (second step))
+                                          :key (lambda (each) (getf each :id)) :test #'string=)
+                                    :subject))))))
+
+(defun history-forget-deleted! (step made-at about)
+  "The keys of MADE-AT that the finalization STEP took with the account are free again."
+  (when (history-finalization? step)
+    (let ((gone (set-difference (getf (projection (third step)) :tombstones)
+                                (getf (projection (second step)) :tombstones) :test #'equal)))
+      (maphash (lambda (id subjects)
+                 (when (member (getf (first gone) :subject) subjects :test #'equal)
+                   (remhash id made-at)))
+               about))))
 
 (define-test one-key-makes-one-thing-inside-its-window
-  ;; ADR 0003, and the state model's invariant 28. The name of a request is taken from the command
+  ;; ADR 0003, and the state model's invariant 28. The name of a request is taken from the command. The
+  ;; identifier of an operation that is a command's own argument names nothing: it is what would be made
   (true (history-property
          "no second success under a key within 24 hours, and none refused after"
          (lambda (history)
-           (let ((made-at (make-hash-table :test 'equal)))
+           (let ((made-at (make-hash-table :test 'equal))
+                 (about (make-hash-table :test 'equal)))
              (every (lambda (step)
-                      (destructuring-bind (name &key key subject actor token &allow-other-keys)
+                      (history-forget-deleted! step made-at about)
+                      (destructuring-bind (name &key key subject actor token operation
+                                           &allow-other-keys)
                           (first step)
-                        (let* ((id (history-request-name name subject actor token key))
+                        (let* ((id (history-request-name name subject actor token key operation))
                                (now (state-now (second step)))
                                (last (and key id (gethash id made-at)))
                                (inside? (and last (< (- now last) 86400000))))
                           (case (history-outcome step)
-                            ((:created :setup-token-issued :token-created :token-rotated)
-                             (when (and key id) (setf (gethash id made-at) now))
+                            ((:created :setup-token-issued :token-created :token-rotated
+                              :deletion-accepted :existing-operation)
+                             (when (and key id)
+                               (setf (gethash id made-at) now
+                                     (gethash id about) (history-request-about step)))
                              (not inside?))
                             ((:replayed :credential-secret-not-replayable :idempotency-key-reused)
                              inside?)
@@ -1029,7 +1164,8 @@ takes no key."
                   (history-trail history))))))
 
 (defparameter *history-tables*
-  '("audit_events" "sessions" "password_setup_tokens" "api_token_permissions" "api_tokens"
+  '("tombstones" "deletion_participants" "deletion_operations" "audit_events" "sessions"
+    "password_setup_tokens" "api_token_permissions" "api_tokens"
     "idempotency_record_subjects" "idempotency_records" "account_permissions" "password_credentials"
     "accounts" "verifier_key_generations")
   "Every table of Koseki, in an order in which they can be emptied.")
@@ -1040,13 +1176,14 @@ takes no key."
     (true (history-property
            "the state of a history is stored, read back and sound"
            (lambda (history)
-             (let ((state (history-end history)))
+             (let* ((state (history-end history))
+                    (receipts (getf (projection state) :receipts)))
                (with-connection (connection path)
                  (with-write-transaction (connection)
                    (dolist (table *history-tables*)
                      (execute! connection (format nil "DELETE FROM ~A" table)))
                    (store-state! connection state))
-                 (and (equal (projection state) (state-in-database connection))
+                 (and (equal (projection state) (state-in-database connection :receipts receipts))
                       (equal (if (no-active-admin? state) '("no-active-admin") '())
                              (mapcar #'finding-name (verify-invariants path)))))))
            :cases 60))))
@@ -1306,6 +1443,89 @@ is within the lifetimes of the command."
                     (and then (history-live? then (state-now before) absolute-ms idle-ms)))))
               steps)))
 
+(defparameter *history-deletion-cases*
+  '(:del-02 :del-03 :del-04 :del-06 :del-07 :del-08 :del-09 :del-10 :died-after-a-purge :died-at-rest
+    :free :charged-retry :charged-terminal :unavailable-twice :two-at-once :lease-almost-over
+    :stalled-with-a-lease :a-finalization-failed :a-released-name-again :sign-in-while-pending :sign-in-when-deleted
+    :a-record-goes :a-session-goes :a-token-goes :a-setup-token-goes)
+  "What a history of deletions may meet, each in the words of HISTORY-DELETION-CASES.")
+
+(defun history-deletion-cases (step)
+  "What is true of the deletions at STEP, as a list of words."
+  (destructuring-bind ((name &key login-name by &allow-other-keys) before after outcome effects) step
+    (let* ((recoveries (and (member name '(:run-deletion :recover-deletions)) (second outcome)))
+           (work (and (eq :run-deletion name) (third outcome)))
+           (deletions (history-deletions before))
+           (open (remove :completed deletions :key (lambda (each) (getf each :state))))
+           (kinds (mapcar #'first effects)))
+      (flet ((event-of? (kind subject)
+               (some (lambda (event)
+                       (and (eq kind (getf event :kind)) (equal subject (getf event :subject))))
+                     (getf (projection before) :events))))
+        (remove nil
+                (append
+                 (mapcar (lambda (kind) (find kind '(:del-02 :del-03 :del-04 :del-06 :del-07 :del-08
+                                                     :del-09 :del-10)))
+                         kinds)
+                 (mapcar #'second recoveries)
+                 (list
+                  (and (eq :died (third work)) :died-after-a-purge)
+                  (and (eq :end-worker name) (assoc :crash effects) :died-at-rest)
+                  (and (eq :call (first work)) (eq :blocked (third work)) :unavailable-twice)
+                  (and work (rest open) :two-at-once)
+                  (and work (some (lambda (each)
+                                    (eql (1+ (state-now before)) (getf each :expires-at)))
+                                  deletions)
+                       :lease-almost-over)
+                  (and (eq :stall by) (find :leased open :key (lambda (each) (getf each :state)))
+                       :stalled-with-a-lease)
+                  (and (eq :finalize (first work)) (member (third work) '(:retry :blocked))
+                       :a-finalization-failed)
+                  (and (eq :created (history-outcome step))
+                       (some (lambda (deletion) (eq :completed (getf deletion :state))) deletions)
+                       :a-released-name-again)
+                  (and (eq :sign-in name)
+                       (eq :deletion-pending
+                           (let ((account (find login-name (state-accounts before)
+                                                :key #'account-login-name :test #'string=)))
+                             (and account (account-state account))))
+                       :sign-in-while-pending)
+                  (and (eq :sign-in name) (eq :authentication-failed outcome)
+                       (some (lambda (tombstone)
+                               (event-of? :session-issued (getf tombstone :subject)))
+                             (getf (projection before) :tombstones))
+                       :sign-in-when-deleted)
+                  (and (assoc :idm-02 effects) :a-record-goes)
+                  (and (assoc :ses-09 effects) :a-session-goes)
+                  (and (assoc :tok-09 effects) :a-token-goes)
+                  (and (assoc :kac-08 effects) (assoc :pst-05 effects) after
+                       :a-setup-token-goes))))))))
+
+(define-test the-histories-try-each-case-of-a-deletion-often-enough
+  (let* ((steps (history-steps 1 *history-deletion-commands* +history-token-length+))
+         (cases (history-tally (alexandria:mappend #'history-deletion-cases steps)))
+         (outcomes (history-tally (mapcar (lambda (step) (list (caar step) (history-outcome step)))
+                                          steps))))
+    (dolist (case *history-deletion-cases*)
+      ;; a deletion that a process has died with again and again, and one that lasts longer than a token
+      (true (<= (if (member case '(:charged-terminal :a-token-goes)) 3 10) (funcall cases case))
+            "~S came ~D times" case (funcall cases case)))
+    (dolist (case (append
+                   (alexandria:map-product #'list '(:replace-subject :issue-setup-token)
+                                           '(:account-state-conflict))
+                   '((:request-deletion :deletion-accepted) (:request-deletion :existing-operation)
+                     (:request-deletion :replayed) (:request-deletion :account-not-found)
+                     (:request-deletion :last-admin)
+                     (:request-own-deletion :deletion-accepted) (:request-own-deletion :last-admin)
+                     (:request-own-deletion :authentication-failed)
+                     (:request-own-deletion :current-password-rejected)
+                     (:read-deletion :deletion) (:read-deletion :operation-not-found)
+                     (:read-subject :deleted-account)
+                     (:resume-deletion :deletion-accepted) (:resume-deletion :operation-not-blocked)
+                     (:resume-deletion :operation-not-found))))
+      (true (<= 10 (funcall outcomes case)) "~S came ~D times" case (funcall outcomes case)))
+    (true (<= 3 (funcall outcomes '(:resume-deletion :replayed))))))
+
 (define-test the-histories-try-each-case-of-maintenance-and-of-a-start-often-enough
   (let* ((steps (history-steps 1 *history-maintenance-commands* +history-token-length+))
          (runs (remove-if-not #'history-run? steps))
@@ -1492,6 +1712,39 @@ number of steps."
       (let ((shrunk (konbini.lib.test-support:property-failure-shrunk failure)))
         ;; an account with a password, its session and the run
         (is equal '(:create-admin :sign-in :maintain) (mapcar #'first shrunk) "~S" shrunk)))))
+
+(define-test a-finalization-that-leaves-a-session-is-shrunk-to-the-commands-that-show-it
+  ;; the planted fault: the sessions of a system outlive their account (SES-09 left out)
+  (flet ((agrees? (history)
+           (let ((state (initial-state +history-start-ms+))
+                 (left '()))
+             (every (lambda (command)
+                      (multiple-value-bind (next outcome effects) (run-command state command)
+                        (declare (ignore outcome))
+                        (when (assoc :kac-08 effects)
+                          (setf left (append left (set-difference (history-sessions state)
+                                                                  (history-sessions next)
+                                                                  :test #'equal))))
+                        (setf state next)
+                        ;; what the system shows beside the model
+                        (null left)))
+                    history))))
+    (multiple-value-bind (passed? failure)
+        (let ((*error-output* (make-broadcast-stream)))
+          (check-property "a finalization that leaves a session"
+                          (gen-history *history-deletion-commands* +history-token-length+)
+                          #'agrees? :seed 1))
+      (false passed?)
+      (let ((shrunk (konbini.lib.test-support:property-failure-shrunk failure)))
+        ;; an account that signed in, another administrator, the request, a claim, a purge and the
+        ;; finalization; a passing of time when a first try failed
+        (true (<= 6 (length shrunk) 9) "~S" shrunk)
+        (dotimes (index (length shrunk))
+          (true (agrees? (append (subseq shrunk 0 index) (nthcdr (1+ index) shrunk)))
+                "~S is not needed" (nth index shrunk)))
+        (is eq :run-deletion (first (alexandria:lastcar shrunk)))
+        (true (find :sign-in shrunk :key #'first))
+        (true (intersection '(:request-deletion :request-own-deletion) (mapcar #'first shrunk)))))))
 
 (define-test a-mismatch-says-what-is-needed-to-run-it-again
   (let ((report (handler-case (multiple-value-bind (apply! observe)

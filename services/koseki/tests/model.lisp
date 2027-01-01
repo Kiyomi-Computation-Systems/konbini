@@ -1,14 +1,17 @@
 (in-package #:konbini.service.koseki.model.tests)
 
-;;;; The reference model: accounts, passwords, setup tokens, sessions, API tokens, audit events and the
-;;;; records of keyed operations. A package that adds a
-;;;; transition adds a method of APPLY-COMMAND, and a slot of STATE for a machine that is not
-;;;; here yet. Each rule names its transition of the Koseki state model.
+;;;; The reference model: accounts, passwords, setup tokens, sessions, API tokens, audit events, the
+;;;; records of keyed operations, and deletions with their tombstones and what the participants hold. A
+;;;; package that adds a transition adds a method of APPLY-COMMAND, and a slot of STATE for a machine that
+;;;; is not here yet. Each rule names its transition of the Koseki state model.
 ;;;;
 ;;;; Not here, each with the package that adds it: principals and what is refused to an API
-;;;; token, the validation and normalization of names, and
-;;;; deletion with the states deletion-pending and deleted. PST-04 and TOK-05 have no command: a
-;;;; setup token is revoked by a newer one or by the disabling of its account, and by nothing else.
+;;;; token, the validation and normalization of names, and the reconciliation of KAC-11 and KAC-12. PST-04
+;;;; and TOK-05 have no command: a setup token is revoked by a newer one, by the disabling of its account or
+;;;; by its deletion, and by nothing else.
+;;;;
+;;;; The work on one deletion, DEL-02 to DEL-10, is the machine of deletion-model.lisp; here are its
+;;;; admission, its finalization, several of them side by side with one worker, and the end of a process.
 ;;;; A maintenance run is one step, so its batches and what happens between two of them are tests of
 ;;;; the store and of the worker. So is when a run is due: a command says that one happens now.
 ;;;;
@@ -18,7 +21,7 @@
 ;;;; authentication of its request, which is an :AUTHENTICATE of its own: so it writes no touch and
 ;;;; no SES-10, and it can still find that the session has ended in between.
 
-(alexandria:define-constant +model-version+ "koseki-reference-model/5" :test #'equal
+(alexandria:define-constant +model-version+ "koseki-reference-model/6" :test #'equal
   :documentation "Named in the report of a replay that fails. A change of a rule raises it.")
 
 (defstruct (account (:copier nil))
@@ -98,12 +101,33 @@ when."
   (key "" :read-only t)
   (accepted-at 0 :read-only t))
 
+(defstruct (deletion (:copier nil))
+  "One deletion operation: its identifier, the SUBJECT, its TRIGGER, :ADMINISTRATOR or :OWNER, when it was
+admitted, and WORK, its state as RUN-WORK-COMMAND has it. What WORK says of the process is made up to date
+by WORK-NOW."
+  (id "" :read-only t)
+  (subject "" :read-only t)
+  (trigger nil :read-only t)
+  (created-at 0 :read-only t)
+  (work '() :read-only t))
+
+(defstruct (tombstone (:copier nil))
+  "\"The minimal tombstone (subject ID, deletion operation ID, completion time)\"."
+  (subject "" :read-only t)
+  (operation "" :read-only t)
+  (deleted-at 0 :read-only t))
+
 (defstruct (state (:copier nil))
   "NOW in milliseconds; SESSION-KEYS and TOKEN-KEYS the keys that the running process accepts, the
 current one first and at most one before it; ACCEPTED the ACCEPTANCEs that the last start stored, none
 for a database that no start of this release has seen; ACCOUNTS, SESSIONS, SETUP-TOKENS, API-TOKENS and
 RECORDS in the order of their creation;
-EVENTS, as AUDIT-EVENT makes them, in the order appended."
+EVENTS, as AUDIT-EVENT makes them, in the order appended; DELETIONS and TOMBSTONES in the order of their
+creation; RECEIPTS, what the participants' databases hold, a list of (PARTICIPANT SUBJECT OPERATION) for
+each purge that one committed; and WORKER, what the running process knows and no row tells: a property list
+of its :GENERATION, a number, its :BUILD, the participants it contains, its :LIMIT of the failures, its
+:FREE-RECOVERY-LIMIT, and :HELD, NIL or a list of the operation whose lease its worker holds and the
+token."
   (now 0 :read-only t)
   (session-keys '() :read-only t)
   (token-keys '() :read-only t)
@@ -113,12 +137,19 @@ EVENTS, as AUDIT-EVENT makes them, in the order appended."
   (setup-tokens '() :read-only t)
   (api-tokens '() :read-only t)
   (records '() :read-only t)
-  (events '() :read-only t))
+  (events '() :read-only t)
+  (deletions '() :read-only t)
+  (tombstones '() :read-only t)
+  (receipts '() :read-only t)
+  (worker '() :read-only t))
 
-(defun initial-state (now &key (session-keys '("s2")) (token-keys '("t2")))
+(defun initial-state (now &key (session-keys '("s2")) (token-keys '("t2")) (build '("archives"))
+                            (limit 2) (free-recovery-limit 1))
   "No account, at the time NOW, in a process that accepts SESSION-KEYS and TOKEN-KEYS and has stored
-nothing of them."
-  (make-state :now now :session-keys session-keys :token-keys token-keys))
+nothing of them, with the participants BUILD and the limits of a deletion LIMIT and FREE-RECOVERY-LIMIT."
+  (make-state :now now :session-keys session-keys :token-keys token-keys
+              :worker (list :generation 1 :build build :limit limit
+                            :free-recovery-limit free-recovery-limit :held nil)))
 
 (defun state-keys (state purpose)
   "The keys that STATE accepts for PURPOSE, the current one first."
@@ -175,6 +206,25 @@ which is made of the revision. It has nothing of the password."
         :target (record-target record) :key (record-key record)
         :stored-at (record-stored-at record) :about (record-about record)))
 
+(defun deletion-representation (deletion)
+  "What an administrator reads of DELETION: \"safe timestamps, and no participant secret\", and neither the
+token nor the generation of a lease."
+  (let ((work (deletion-work deletion)))
+    (list* :id (deletion-id deletion) :subject (deletion-subject deletion)
+           :trigger (deletion-trigger deletion) :created-at (deletion-created-at deletion)
+           (mapcan (lambda (key) (list key (getf work key)))
+                   '(:state :attempts :finalization-failures :process-recoveries :next-due :reason
+                     :completed-at :participants)))))
+
+(defun deletion-view (deletion)
+  (append (deletion-representation deletion)
+          (mapcan (lambda (key) (list key (getf (deletion-work deletion) key)))
+                  '(:token :expires-at :lease-generation))))
+
+(defun tombstone-view (tombstone)
+  (list :subject (tombstone-subject tombstone) :operation (tombstone-operation tombstone)
+        :deleted-at (tombstone-deleted-at tombstone)))
+
 (defun acceptance-view (acceptance)
   "The label, and the key itself: a stored digest tells one key from another under the same label."
   (list :purpose (acceptance-purpose acceptance) :generation (key-label (acceptance-key acceptance))
@@ -193,8 +243,9 @@ which is made of the revision. It has nothing of the password."
   "What is compared with a system under test, a property list: :ACCOUNTS, a property list for
 each in the order of the subject; :SESSIONS, :SETUP-TOKENS and :API-TOKENS, the same in the order of the
 identifier; :RECORDS, the same in the order of RECORD-ORDER, without the request and the answer;
-:GENERATIONS, the accepted ones that are stored, in the order of ACCEPTANCE-ORDER; and :EVENTS, in
-the order in which they were appended."
+:GENERATIONS, the accepted ones that are stored, in the order of ACCEPTANCE-ORDER; :DELETIONS in the order
+of the identifier, :TOMBSTONES and :RECEIPTS in that of the subject; and :EVENTS, in the order in which they
+were appended."
   (flet ((views (view list key)
            (mapcar view (sort (copy-list list) #'string< :key key))))
     (list :accounts (views #'account-view (state-accounts state) #'account-subject)
@@ -203,6 +254,9 @@ the order in which they were appended."
           :api-tokens (views #'api-token-view (state-api-tokens state) #'api-token-id)
           :records (views #'record-view (state-records state) #'record-order)
           :generations (views #'acceptance-view (state-accepted state) #'acceptance-order)
+          :deletions (views #'deletion-view (state-deletions state) #'deletion-id)
+          :tombstones (views #'tombstone-view (state-tombstones state) #'tombstone-subject)
+          :receipts (views #'identity (state-receipts state) #'second)
           :events (state-events state))))
 
 (defun account-named (state subject)
@@ -220,6 +274,18 @@ the order in which they were appended."
 (defun api-token-identified (state id)
   "The API token ID, or NIL."
   (find id (state-api-tokens state) :key #'api-token-id :test #'string=))
+
+(defun deletion-identified (state id)
+  "The deletion operation ID, or NIL."
+  (find id (state-deletions state) :key #'deletion-id :test #'string=))
+
+(defun deletion-of (state subject)
+  "The deletion operation of SUBJECT, or NIL: \"a subject has at most one deletion operation\"."
+  (find subject (state-deletions state) :key #'deletion-subject :test #'string=))
+
+(defun tombstone-of (state subject)
+  "The tombstone of SUBJECT, or NIL. Its account is then in the state deleted, and has no row."
+  (find subject (state-tombstones state) :key #'tombstone-subject :test #'string=))
 
 (defun permission-set (permissions)
   (sort (remove-duplicates permissions :test #'string=) #'string<))
@@ -249,8 +315,9 @@ the order in which they were appended."
        (null (rest (counted-administrators state)))))
 
 (defun no-active-admin? (state)
-  "The condition of the warning no_active_admin: an account, and no counted administrator."
-  (and (state-accounts state) (null (counted-administrators state))))
+  "The condition of the warning no_active_admin: an account, a deleted one too, and no counted
+administrator."
+  (and (or (state-accounts state) (state-tombstones state)) (null (counted-administrators state))))
 
 ;;; Audit events
 
@@ -289,11 +356,15 @@ one place of the choice, for both."
                               (session-keys (state-session-keys state))
                               (token-keys (state-token-keys state))
                               (accepted (state-accepted state))
+                              (deletions (state-deletions state))
+                              (tombstones (state-tombstones state))
+                              (receipts (state-receipts state)) (worker (state-worker state))
                               (kept-events (state-events state)) (events '()))
   "STATE with the values given, and EVENTS appended to KEPT-EVENTS, those that it has."
   (make-state :now now :session-keys session-keys :token-keys token-keys :accepted accepted
               :accounts accounts :sessions sessions :setup-tokens setup-tokens
-              :api-tokens api-tokens :records records :events (append kept-events events)))
+              :api-tokens api-tokens :records records :deletions deletions :tombstones tombstones
+              :receipts receipts :worker worker :events (append kept-events events)))
 
 (defun state-with (state account)
   "STATE with ACCOUNT in the place of the one with its subject, or added."
@@ -413,7 +484,8 @@ name and what it wrote. They commit together. What no effect names must not chan
 
 (defun created (state &key subject login-name display-name permissions password actor request)
   "KAC-01, with PWD-01 when there is a PASSWORD. ACTOR is the subject of the administrator."
-  (assert (null (account-named state subject)) () "A new subject is never one in use.")
+  (assert (not (or (account-named state subject) (tombstone-of state subject))) ()
+          "A new subject is never one in use, nor one that was deleted.")
   (if (login-name-held? state login-name subject)
       (values state :login-name-conflict '())
       (let ((permissions (permission-set permissions))
@@ -459,20 +531,28 @@ permits creation\". A replay answers the first subject, and its record is about 
 
 (defmethod apply-command ((name (eql :read-subject)) state arguments)
   "KAC-02: \"Effects: no transition\". The outcome holds what is read. \"An absent identifier
-receives account-not-found\"."
+receives account-not-found\". A deleted one is what its tombstone has of it: no name, no permission and no
+revision."
   (destructuring-bind (&key subject) arguments
-    (let ((account (account-named state subject)))
-      (if account
-          (values state (cons :account (account-representation account)) '((:kac-02)))
-          (values state :account-not-found '())))))
+    (let ((account (account-named state subject))
+          (tombstone (tombstone-of state subject)))
+      (cond (account (values state (cons :account (account-representation account)) '((:kac-02))))
+            (tombstone (values state
+                               (list :deleted-account
+                                     :subject subject :deleted-at (tombstone-deleted-at tombstone))
+                               '((:kac-02))))
+            (t (values state :account-not-found '()))))))
 
 (defun call-with-current-account (state subject expected-revision function)
   "Call FUNCTION with the account of SUBJECT once it is found and EXPECTED-REVISION is its
-own; otherwise the refusal. An account deletion-pending would be refused next."
+own; otherwise the refusal. \"No command can return deletion-pending to active/disabled\", nor change such
+an account: account-state-conflict. A deleted one has no revision that a client could match."
   (let ((account (account-named state subject)))
-    (cond ((null account) (values state :account-not-found '()))
+    (cond ((tombstone-of state subject) (values state :revision-precondition-failed '()))
+          ((null account) (values state :account-not-found '()))
           ((/= expected-revision (account-revision account))
            (values state :revision-precondition-failed '()))
+          ((eq :deletion-pending (account-state account)) (values state :account-state-conflict '()))
           (t (funcall function account)))))
 
 (defun replaced (state account login-name display-name permissions actor request)
@@ -830,17 +910,18 @@ verifier, key generation, issue time, and expiry, and append a safe issuance aud
             subject)))
 
 (defmethod apply-command ((name (eql :issue-setup-token)) state arguments)
-  "PST-01, whose guard is \"target account active; the idempotency gate permits creation\"; \"a disabled
-... target returns account-state-conflict\". PST-06 for a repeated KEY: \"create no token, return no raw
-secret, and return safe metadata\". SETUP-TOKEN is the identifier of the new one, TTL-MS the lifetime
-that the running process gives it, and ACTOR the administrator. The record is about the account that its
-path names, which may be ACTOR's own."
+  "PST-01, whose guard is \"target account active; the idempotency gate permits creation\"; \"a disabled,
+deletion-pending, or deleted target returns account-state-conflict\". PST-06 for a repeated KEY: \"create
+no token, return no raw secret, and return safe metadata\". SETUP-TOKEN is the identifier of the new one,
+TTL-MS the lifetime that the running process gives it, and ACTOR the administrator. The record is about the
+account that its path names, which may be ACTOR's own."
   (destructuring-bind (&key subject setup-token ttl-ms actor key request) arguments
     (call-with-key
      state (list actor :issue-setup-token subject key) '() '((:pst-06))
      (lambda ()
        (let ((account (account-named state subject)))
-         (cond ((null account) (values state :account-not-found '()))
+         (cond ((tombstone-of state subject) (values state :account-state-conflict '()))
+               ((null account) (values state :account-not-found '()))
                ((not (eq :active (account-state account)))
                 (values state :account-state-conflict '()))
                (t (setup-token-issued state account setup-token ttl-ms actor request))))))))
@@ -1127,6 +1208,307 @@ part changed.
                                        (:pst-05 :setup-token) (:ses-07 :session)
                                        (:tok-07 :api-token) (:idm-01 :record))))))))))
 
+;;; Deletion: the request
+
+(defun altered (plist &rest changes)
+  "PLIST with the values of CHANGES, whose keys it has, in its own order."
+  (alexandria:mappend (lambda (entry) (list (car entry) (getf changes (car entry) (cdr entry))))
+                      (alexandria:plist-alist plist)))
+
+(defun deletion-admitted (state account id trigger actor request)
+  "KAC-07, which KAC-09 shares: \"become deletion-pending, advance revision once, clear effective permission
+membership, apply SES-05, TOK-05, and PST-04, retain the login claim, create DEL-01, and append one
+deletion-requested audit event atomically\". DEL-01: \"create pending work, due immediately, with subject ID,
+participant snapshot, every participant unacknowledged, zero failure counts, ... its trigger, safe
+timestamps\". The snapshot is the participant list of the running build."
+  (assert (null (deletion-identified state id)) () "A new operation is never one in use.")
+  (let* ((subject (account-subject account))
+         (now (state-now state))
+         (worker (state-worker state))
+         (sessions (sessions-revoked state subject))
+         (api-tokens (api-tokens-revoked state subject))
+         (setup-tokens (setup-tokens-revoked state subject))
+         (work (konbini.service.koseki.deletion-model.tests:initial-work
+                :participants (getf worker :build) :build (getf worker :build)
+                :limit (getf worker :limit)
+                :free-recovery-limit (getf worker :free-recovery-limit))))
+    (values (changed-state (state-with state
+                             (changed-account state account :state-name :deletion-pending
+                                                            :permissions '()))
+                           :sessions sessions :api-tokens api-tokens :setup-tokens setup-tokens
+                           :deletions (append (state-deletions state)
+                                              (list (make-deletion
+                                                     :id id :subject subject :trigger trigger
+                                                     :created-at now
+                                                     :work (altered work :now now :next-due now))))
+                           :events (list (audit-event state :deletion-requested
+                                                      :subject subject :resource id :actor actor
+                                                      :request request)))
+            (list :deletion-accepted id)
+            (append (list (if (account-permissions account)
+                              '(:kac-07 :account :permissions)
+                              '(:kac-07 :account))
+                          '(:del-01 :deletion))
+                    (bulk-effect (state-sessions state) sessions '(:ses-05 :session))
+                    (bulk-effect (state-api-tokens state) api-tokens '(:tok-05 :api-token))
+                    (bulk-effect (state-setup-tokens state) setup-tokens '(:pst-04 :setup-token))
+                    (with-aud-01 1)))))
+
+(defmethod apply-command ((name (eql :request-deletion)) state arguments)
+  "KAC-07 by the administrator ACTOR, for an account that is active or disabled, or KAC-10: \"no account or
+operation write. Return existing-operation with the identifier of the one deletion operation ... When the
+request carries a key, its idempotency record is stored with this response\". \"No ordering creates a second
+operation\". OPERATION is the identifier of a new one. A record is about the account while there is one."
+  (destructuring-bind (&key subject operation actor key request) arguments
+    (call-with-key
+     state (list actor :request-deletion subject key) '() '((:adr-0003))
+     (lambda ()
+       (let ((account (account-named state subject))
+             (existing (deletion-of state subject)))
+         (flet ((answered (id) (list :replayed id))
+                (about () (and account subject)))
+           (cond (existing (values state (list :existing-operation (deletion-id existing)) '((:kac-10))
+                                   (answered (deletion-id existing)) (about)))
+                 ((null account) (values state :account-not-found '()))
+                 ((last-administrator? state account) (values state :last-admin '()))
+                 (t (multiple-value-bind (next outcome effects)
+                        (deletion-admitted state account operation :administrator actor request)
+                      (values next outcome effects (answered operation) (about)))))))))))
+
+(defmethod apply-command ((name (eql :request-own-deletion)) state arguments)
+  "KAC-09 for the owner SUBJECT, signed in with SESSION: \"Effects: exactly those of KAC-07\". CURRENT is as
+in :CHANGE-PASSWORD, and so is the order of the guards, with the last-administrator guard at the end. It
+\"takes no Idempotency-Key\"; \"a retry after success carries a revoked session and gets
+authentication-failed\"."
+  (destructuring-bind (&key subject session operation current absolute-ms idle-ms request) arguments
+    (let ((account (active-account state subject)))
+      (cond ((not (and account (account-password account)))
+             (values state :authentication-failed '((:pwd-05))))
+            ((not (password-accepted? account current))
+             (values state :current-password-rejected '((:pwd-05))))
+            ((not (live-session-of state session subject absolute-ms idle-ms))
+             (values state :authentication-failed '((:pwd-05))))
+            ((last-administrator? state account) (values state :last-admin '()))
+            (t (multiple-value-bind (next outcome effects)
+                   (deletion-admitted state account operation :owner subject request)
+                 (values next outcome (cons '(:kac-09) effects))))))))
+
+(defmethod apply-command ((name (eql :read-deletion)) state arguments)
+  "An administrator reads OPERATION, in whatever state it is: no transition."
+  (destructuring-bind (&key operation) arguments
+    (let ((deletion (deletion-identified state operation)))
+      (values state
+              (if deletion
+                  (cons :deletion (deletion-representation deletion))
+                  :operation-not-found)
+              '()))))
+
+;;; Deletion: the work
+
+(defun work-now (state deletion)
+  "The work of DELETION with what the running process of STATE and its clock say beside the row. The gate is
+open: a close is the end of a process here."
+  (destructuring-bind (&key generation build limit free-recovery-limit held) (state-worker state)
+    (altered (deletion-work deletion)
+             :now (state-now state) :gate-open? t :generation generation :build build :limit limit
+             :free-recovery-limit free-recovery-limit
+             :held (and (equal (deletion-id deletion) (first held)) (second held)))))
+
+(defun work-step (state deletion command)
+  "The step of COMMAND of the work on DELETION: the next STATE, in which its worker holds what the work says,
+and the outcome."
+  (let ((id (deletion-id deletion))
+        (worker (state-worker state)))
+    (multiple-value-bind (work outcome)
+        (konbini.service.koseki.deletion-model.tests:run-work-command (work-now state deletion) command)
+      (values (changed-state
+               state
+               :deletions (substitute (make-deletion :id id :subject (deletion-subject deletion)
+                                                     :trigger (deletion-trigger deletion)
+                                                     :created-at (deletion-created-at deletion)
+                                                     :work work)
+                                      deletion (state-deletions state))
+               :worker (cond ((getf work :held) (altered worker :held (list id (getf work :held))))
+                             ((equal id (first (getf worker :held))) (altered worker :held nil))
+                             (t worker)))
+              outcome))))
+
+(defun next-worker (state)
+  "The worker of the process that starts after the one of STATE."
+  (let ((worker (state-worker state)))
+    (altered worker :generation (1+ (getf worker :generation)) :held nil)))
+
+(defun leases-recovered (state)
+  "DEL-07 for every lease that has expired. The next state, and a list of (OPERATION OUTCOME) in the order of
+the identifiers."
+  (let ((recoveries '()))
+    (dolist (deletion (sort (copy-list (state-deletions state)) #'string< :key #'deletion-id)
+                      (values state (nreverse recoveries)))
+      (multiple-value-bind (next outcome) (work-step state deletion '(:recover :deletion-worker))
+        (unless (eq :nothing outcome)
+          (push (list (deletion-id deletion) outcome) recoveries)
+          (setf state next))))))
+
+(defun due-deletion (state)
+  "The operation that a claim takes, or NIL: of those that are due one whose process-recoveries are above 0
+before the others, since \"nothing else is leased beside it\", then the one due for the longest, then by the
+identifier. NIL too while a lease of this process stands that has not expired, one that a stalled worker left:
+\"the worker holds at most one lease at a time\"."
+  (let ((now (state-now state)))
+    (flet ((order (deletion)
+             (let ((work (deletion-work deletion)))
+               (format nil "~D ~20,'0D ~A" (if (plusp (getf work :process-recoveries)) 0 1)
+                       (getf work :next-due) (deletion-id deletion))))
+           (due? (deletion)
+             (let ((work (deletion-work deletion)))
+               (and (member (getf work :state) '(:pending :retry)) (<= (getf work :next-due) now))))
+           (stands? (deletion)
+             (let ((work (deletion-work deletion)))
+               (and (eq :leased (getf work :state))
+                    (eql (getf work :lease-generation) (getf (state-worker state) :generation))
+                    (< now (getf work :expires-at))))))
+      (unless (some #'stands? (state-deletions state))
+        (first (sort (remove-if-not #'due? (state-deletions state)) #'string< :key #'order))))))
+
+(defun account-finalized (state deletion)
+  "KAC-08: \"become deleted; remove login, profile, and permission data; apply PWD-06, PST-05, SES-09, TOK-09,
+and IDM-02 ...; release the login claim; retain the minimal tombstone ...; append one safe completion audit
+event, all in one transaction\". PWD-06: \"remove the PHC string, if any\"; SES-09: \"remove every session
+row of the subject, in any state\"; TOK-09 and PST-05 the same of its tokens; IDM-02: \"delete every
+idempotency record of the finalized subject, whatever its age\", of which it is the caller or which are about
+it. \"Audit events are not removed\". Nobody acts and there is no request."
+  (let ((subject (deletion-subject deletion)))
+    (flet ((others (list key) (remove subject list :key key :test #'equal)))
+      (let* ((account (account-named state subject))
+             (sessions (others (state-sessions state) #'session-subject))
+             (api-tokens (others (state-api-tokens state) #'api-token-subject))
+             (setup-tokens (others (state-setup-tokens state) #'setup-token-subject))
+             (records (others (others (state-records state) #'record-caller) #'record-about)))
+        (values (changed-state state
+                               :accounts (others (state-accounts state) #'account-subject)
+                               :sessions sessions :api-tokens api-tokens :setup-tokens setup-tokens
+                               :records records
+                               :tombstones (append (state-tombstones state)
+                                                   (list (make-tombstone
+                                                          :subject subject
+                                                          :operation (deletion-id deletion)
+                                                          :deleted-at (state-now state))))
+                               :events (list (audit-event state :deletion-finalized
+                                                          :subject subject
+                                                          :resource (deletion-id deletion))))
+                (append '((:kac-08 :account) (:del-08 :deletion))
+                        (and (account-password account) '((:pwd-06 :password)))
+                        (bulk-effect (state-sessions state) sessions '(:ses-09 :session))
+                        (bulk-effect (state-api-tokens state) api-tokens '(:tok-09 :api-token))
+                        (bulk-effect (state-setup-tokens state) setup-tokens '(:pst-05 :setup-token))
+                        (bulk-effect (state-records state) records '(:idm-02 :record))
+                        (with-aud-01 1)))))))
+
+(defun participant-purged (state participant deletion)
+  "PARTICIPANT has removed what it had of the subject of DELETION and keeps a receipt, once."
+  (let ((receipt (list participant (deletion-subject deletion) (deletion-id deletion))))
+    (if (member receipt (state-receipts state) :test #'equal)
+        state
+        (changed-state state :receipts (append (state-receipts state) (list receipt))))))
+
+(defun held-work-done (state deletion answer commits? dies?)
+  "The next step on DELETION, whose lease the worker holds, as RUN-DELETION's step has it: the next state, the
+step and the effects."
+  (let ((step (nth-value 1 (work-step state deletion '(:look))))
+        (id (deletion-id deletion)))
+    (ecase (first step)
+      (:forget (values (work-step state deletion '(:stall)) (list :forget id) '()))
+      (:call
+       (let* ((participant (second step))
+              (reached (if (eq :purged answer)
+                           (participant-purged state participant deletion)
+                           state)))
+         (if dies?
+             (values reached (list :call id :died) '((:crash)))
+             (multiple-value-bind (next outcome) (work-step reached deletion (list :answer answer))
+               (values next (list :call id outcome)
+                       (ecase outcome
+                         (:acknowledged '((:del-03 :deletion)))
+                         (:not-in-build '((:del-05 :deletion)))
+                         (:retry '((:del-04 :deletion)))
+                         (:blocked '((:del-10 :deletion)))
+                         (:stale-lease '())))))))
+      (:finalize
+       (multiple-value-bind (next outcome)
+           (work-step state deletion (list :finalize (if commits? :commits :fails)))
+         (ecase outcome
+           (:completed (multiple-value-bind (finalized effects) (account-finalized next deletion)
+                         (values finalized (list :finalize id :completed) effects)))
+           (:retry (values next (list :finalize id :retry) '((:del-04 :deletion))))
+           (:blocked (values next (list :finalize id :blocked) '((:del-10 :deletion))))
+           ((:stale-lease :not-permitted) (values next (list :finalize id outcome) '()))))))))
+
+(defmethod apply-command ((name (eql :run-deletion)) state arguments)
+  "One look of the deletion worker. \"On each wake the worker first applies DEL-07 to expired leases, then
+claims due work\"; \"the worker holds at most one lease at a time\". Of an operation that it holds it does the
+next step: a call of a participant, which is told to ANSWER :PURGED, :NO-DATA, :RECEIPT-OF-ANOTHER or
+:UNAVAILABLE, or the finalization, whose transaction commits or, without COMMITS?, cannot. With DIES? the
+process ends after the participant has answered and before the worker has recorded it, \"the next call of that
+participant answers\" as it did, and the next process runs. The outcome is (:WORKED RECOVERIES STEP), with the
+RECOVERIES of LEASES-RECOVERED and STEP a list of the word, the operation and what came of it, or NIL."
+  (destructuring-bind (&key answer commits? dies?) arguments
+    (multiple-value-bind (state recoveries) (leases-recovered state)
+      (let ((held (deletion-identified state (or (first (getf (state-worker state) :held)) "")))
+            (due (due-deletion state)))
+        (multiple-value-bind (next step effects)
+            (cond (held (held-work-done state held answer commits? dies?))
+                  (due (values (work-step state due '(:claim)) (list :claim (deletion-id due) :leased)
+                               '((:del-02 :deletion))))
+                  (t (values state nil '())))
+          (values (if dies? (changed-state next :worker (next-worker next)) next)
+                  (list :worked recoveries step)
+                  (append (mapcar (constantly '(:del-07 :deletion)) recoveries) effects)))))))
+
+(defmethod apply-command ((name (eql :recover-deletions)) state arguments)
+  "\"The maintenance worker applies DEL-07 too\", whatever the deletion worker does."
+  (destructuring-bind () arguments
+    (multiple-value-bind (next recoveries) (leases-recovered state)
+      (values next (list :recovered recoveries)
+              (mapcar (constantly '(:del-07 :deletion)) recoveries)))))
+
+(defmethod apply-command ((name (eql :end-worker)) state arguments)
+  "The worker ends and another runs. BY :CRASH \"the process dies here\": what was in memory is gone and what
+was stored stays. BY :DRAIN is DEL-09 of a lease that it holds, and then another process. BY :STALL \"the worker
+keeps its lease\", and the process stays, so that its expiry is charged."
+  (destructuring-bind (&key by) arguments
+    (let ((held (deletion-identified state (or (first (getf (state-worker state) :held)) ""))))
+      (ecase by
+        (:crash (values (changed-state state :worker (next-worker state)) :ended '((:crash))))
+        (:stall (values (if held (values (work-step state held '(:stall))) state) :ended '((:stall))))
+        (:drain
+         (multiple-value-bind (next outcome) (if held (work-step state held '(:drain)) (values state nil))
+           (values (changed-state next :worker (next-worker next))
+                   :ended
+                   (if (eq :released outcome) '((:del-09 :deletion)) '((:drain))))))))))
+
+(defmethod apply-command ((name (eql :resume-deletion)) state arguments)
+  "DEL-06 by the administrator ACTOR: \"become pending, due immediately; set every participant's failure count
+and the finalization failure count to zero\", and one event. A record is about the operation's account."
+  (destructuring-bind (&key operation actor key request) arguments
+    (call-with-key
+     state (list actor :resume-deletion operation key) '() '((:adr-0003))
+     (lambda ()
+       (let ((deletion (deletion-identified state operation)))
+         (if (null deletion)
+             (values state :operation-not-found '())
+             (multiple-value-bind (next outcome) (work-step state deletion '(:resume))
+               (if (eq :resumed outcome)
+                   (values (changed-state next
+                                          :events (list (audit-event
+                                                         state :deletion-resumed
+                                                         :subject (deletion-subject deletion)
+                                                         :resource operation :actor actor
+                                                         :request request)))
+                           (list :deletion-accepted operation)
+                           (cons '(:del-06 :deletion) (with-aud-01 1))
+                           (list :replayed operation) (deletion-subject deletion))
+                   (values state :operation-not-blocked '())))))))))
+
 ;;; The start of a process with its verifier keys
 
 (defun dependents (state purpose absolute-ms idle-ms)
@@ -1205,6 +1587,7 @@ configuration changes nothing that was."
                            (audit-event state :verifier-key-changed))
                          (remove :key-01 transitions))))
     (values (changed-state state :session-keys session-keys :token-keys token-keys
+                                 :worker (next-worker state)
                                  :accepted (mapcan (lambda (change)
                                                      (copy-list (getf change :accepted)))
                                                    changes)
@@ -1221,9 +1604,9 @@ configuration changes nothing that was."
 not, one before it. KEY-01, KEY-02 and KEY-03, or KEY-04: \"a generation is missing, ambiguous, unknown, or
 duplicate, or one is retired prematurely\"; \"reject the boot before Koseki starts\", which here leaves the
 former process as it was. \"The dependency counts are taken at preflight, with the configuration and clock
-of the starting process\": ABSOLUTE-MS and IDLE-MS are its lifetimes. \"A configuration that names the
-generations already in use, and retires none of them early, is valid and changes nothing\". \"No key
-transition rewrites stored verifiers\"."
+of the starting process\": ABSOLUTE-MS and IDLE-MS are its lifetimes. The former ends as by a crash: a lease
+that it held stays. \"A configuration that names the generations already in use, and retires none of them
+early, is valid and changes nothing\". \"No key transition rewrites stored verifiers\"."
   (destructuring-bind (&key session-keys token-keys absolute-ms idle-ms) arguments
     (flet ((ambiguous? (keys)
              (let ((generations (mapcar #'key-label keys)))

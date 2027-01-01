@@ -143,3 +143,58 @@
                              (or (string= "SCAN account_permissions" step)
                                  (alexandria:starts-with-subseq "SEARCH " step)))
                            steps))))))))
+
+(define-test the-worker-of-the-deletions-reads-open-work-by-an-index
+  ;; Completed operations stay for ever, and it looks each second. The two partial indexes hold open work
+  ;; only. WATCHED: the two states named in the statement of the claim too: SQLite read by the index
+  ;; of the states
+  (with-database (path)
+    (with-connection (connection path)
+      ;; a look that finds nothing: first for what has expired, then for what is due and what is leased
+      ;; both ends of each by the index: what is over, and what a wrong clock put far ahead
+      (is equal '("MULTI-INDEX OR"
+                  "INDEX 1"
+                  "SEARCH deletion_operations USING INDEX deletion_operations_expiring (lease_expires_at_ms<?)"
+                  "INDEX 2"
+                  "SEARCH deletion_operations USING INDEX deletion_operations_expiring (lease_expires_at_ms>?)"
+                  "USE TEMP B-TREE FOR ORDER BY")
+          (plan-of path (lambda () (leased-recover! connection +store-now+))))
+      (is equal '("MULTI-INDEX OR"
+                  "INDEX 1"
+                  "SEARCH o USING INDEX deletion_operations_due (next_due_ms<?)"
+                  "INDEX 2"
+                  "SEARCH o USING INDEX deletion_operations_due (next_due_ms>?)"
+                  "SEARCH a USING INDEX sqlite_autoindex_accounts_1 (subject=?)"
+                  "USE TEMP B-TREE FOR ORDER BY"
+                  "SEARCH deletion_operations USING INDEX deletion_operations_expiring (lease_expires_at_ms>?)")
+          (plan-of path (lambda () (leased-claim! connection +store-now+))))
+      ;; and every step of one that it finds
+      (store-account! connection :state "deletion-pending")
+      (deletion-add! connection)
+      (let ((steps (plan-of path (lambda ()
+                                   (leased-claim! connection +store-now+
+                                                  :build '("archives" "reader" "weather"))
+                                   (leased-acknowledge! connection +store-now+)
+                                   (leased-fail! connection +store-now+)))))
+        (is equal '() (remove-if-not (lambda (step)
+                                       (and (search "SCAN deletion_" step)
+                                            (not (search "USING INDEX" step))))
+                                     steps))))))
+
+(define-test the-operations-of-a-list-are-read-by-an-index-without-sorting-them
+  ;; GET /deletion-operations, with a state and without one. WATCHED: the order by the time of making
+  (with-database (path)
+    (with-connection (connection path)
+      (flet ((inner (&rest arguments)
+               ;; the plan of the page itself, before its participants are joined
+               (remove-if-not (lambda (step) (search " deletion_operations " step))
+                              (plan-of path (lambda ()
+                                              (apply #'list-deletion-operations connection :limit 9
+                                                     arguments))))))
+        (is equal '("SCAN deletion_operations USING INDEX sqlite_autoindex_deletion_operations_1") (inner))
+        (is equal '("SEARCH deletion_operations USING INDEX sqlite_autoindex_deletion_operations_1 (id<?)")
+            (inner :after +deletion-id+))
+        (is equal '("SEARCH deletion_operations USING INDEX deletion_operations_by_state (state=?)")
+            (inner :state :blocked))
+        (is equal '("SEARCH deletion_operations USING INDEX deletion_operations_by_state (state=? AND id<?)")
+            (inner :state :blocked :after +deletion-id+))))))

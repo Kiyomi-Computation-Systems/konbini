@@ -74,9 +74,9 @@ name of the DATABASE-ERROR that stopped the checkpoint."
         ;; only checkpoint here, and it says when it was not whole.
         (let ((connection (%open-reader! path :verifier)))
           (unwind-protect
-               (ematch (%query-internal connection "PRAGMA wal_checkpoint(TRUNCATE)")
-                 ((list (list 0 _ _)) nil)
-                 ((list (list _ _ _)) 'database-busy))
+               (ecase (%checkpoint-truncate connection)
+                 (:truncated nil)
+                 (:busy 'database-busy))
             (close-connection! connection))))
     (database-unavailable (condition)
       (if (eq (database-unavailable-reason condition) :not-a-database)
