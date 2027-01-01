@@ -210,13 +210,17 @@ closes libargon2: another service of the process may be inside it."
            :window-ms (* 1000 (%setting service "auth.window-seconds"))
            :max-entries (%setting service "auth.max-tracked-keys"))))
 
-(defun %warn-without-administrator! (service)
-  "One event, \"no_active_admin\" at :WARN with no field, when SERVICE's database holds accounts and
-none is an administrator who can sign in (ADR 0014, \"First administrator\"). The start goes on:
-create-admin is what mends it."
-  (when (eq :no-active-admin (with-pooled-connection (connection (koseki-pool service))
-                               (active-administrator-check connection)))
-    (log-service-event! service :warn "no_active_admin")))
+(defun warn-without-administrator! (service connection)
+  "One event, \"no_active_admin\" at :WARN with no field, when the database of SERVICE, which CONNECTION is
+on, holds accounts or tombstones and no administrator who can sign in (ADR 0014, \"First administrator\").
+The application calls it once in a start, after the reconciliation of deletions and not before, \"so that a
+deletion re-admitted in step 1 of the same start is seen\" (ADR 0007). The start goes on: create-admin is
+what mends it. No value."
+  (%require-unprinted service 'koseki)
+  (%require-unprinted connection 'connection)
+  (when (eq :no-active-admin (active-administrator-check connection))
+    (log-service-event! service :warn "no_active_admin"))
+  (values))
 
 (defun %release-worker! (service supervisor)
   "The release of the :WORKER handle: stop SUPERVISOR without waiting, so that no replacement starts
@@ -237,8 +241,9 @@ start, so a start that fails after a thread began still leaves it to be released
 
 (defmethod start-service! ((service koseki) context ledger)
   "Make what signs in and what checks a credential, then open the request pool, record the accepted
-key generations and warn when no administrator can sign in, then open the readiness probe, and start
-the workers last (SVC-04). The context is checked before each step."
+key generations, then open the readiness probe, and start the workers last (SVC-04). The context is
+checked before each step. That no administrator can sign in is WARN-WITHOUT-ADMINISTRATOR!'s to say, which
+the application calls after the reconciliation."
   (%start-hashing! service context ledger)
   (check-operation! context)
   (let ((pool (make-pool! (%setting service "database.path")
@@ -251,8 +256,6 @@ the workers last (SVC-04). The context is checked before each step."
                       (close-pool! pool))))
   (check-operation! context)
   (record-accepted-generations! service (koseki-verifier-keys service))
-  (check-operation! context)
-  (%warn-without-administrator! service)
   (check-operation! context)
   (let ((probe (open-readiness-probe! (%setting service "database.path"))))
     (%set-probe! probe service)

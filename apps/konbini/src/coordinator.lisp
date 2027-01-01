@@ -377,9 +377,43 @@ it signalled and nothing else of it."
           (setf (application-runtime-service-authenticator application) function)))))
   (values))
 
+(defun %report-unknown-subjects! (application counts)
+  "The event \"unknown_subject_data\" when a participant of COUNTS, (PARTICIPANT . NUMBER), holds data of
+subjects that the service with the tombstones does not know: the number for each, and no subject (ADR 0012)."
+  (when (some (lambda (count) (plusp (cdr count))) counts)
+    (%emit! application :warn "unknown_subject_data"
+            "subjects" (%joined (mapcar (lambda (count) (format nil "~A=~D" (car count) (cdr count)))
+                                        counts)))))
+
+(defun %reconcile-deletions! (application tag entry)
+  "Startup step 5, when the service of ENTRY has the reconciliation port: RECONCILE-AT-START!, after it has
+started and before any other service does (ADR 0007, \"Deletion reconciliation at startup\"). A failure
+ends the startup with \"deletion_reconciliation_failed\" against the service whose database could not be
+reconciled, a participant's or that of ENTRY; the event says the participant's identifier and the word of the
+cause."
+  (let ((spec (service-runtime-spec entry))
+        (participants (profile-participants (application-runtime-profile application))))
+    (when (service-spec-reconciliation spec)
+      (multiple-value-bind (outcome participant reason)
+          (reconcile-at-start! spec (service-runtime-service entry)
+                               :participants participants
+                               :configuration (application-runtime-configuration application)
+                               :checkpoint (lambda () (%checkpoint! application tag))
+                               :on-unknown (lambda (counts)
+                                             (%report-unknown-subjects! application counts)))
+        (when (eq :failed outcome)
+          (let ((failed (find participant participants
+                              :key #'service-spec-deletion-participant :test #'equal)))
+            (apply #'%refuse-start! application tag "deletion_reconciliation_failed"
+                   (service-spec-name (or failed spec))
+                   "The reconciliation of deletions did not finish."
+                   (append (and participant (list "participant" participant))
+                           (list "detail" reason)))))))))
+
 (defun %start-services! (application tag)
-  "Startup step 5, after APP-03: start each service in order, and take the
-authenticator of the one that has it."
+  "Startup step 5, after APP-03: start each service in order, take the
+authenticator of the one that has it, and reconcile the deletions right after the
+one that has the tombstones."
   (dolist (entry (reverse (application-runtime-registry application)))
     (%checkpoint! application tag)
     (%apply-service! entry :start-service)
@@ -389,7 +423,8 @@ authenticator of the one that has it."
                    (service-runtime-service entry) (%startup-context application)
                    (service-runtime-ledger entry))))
     (%apply-service! entry :start-completes)
-    (%take-authenticator! application tag entry)))
+    (%take-authenticator! application tag entry)
+    (%reconcile-deletions! application tag entry)))
 
 (defun %collect-readiness! (application tag)
   "Startup step 6, the initial readiness report: ask each service for its
@@ -407,13 +442,14 @@ whose health signals, ends the startup."
 
 (defun %refuse-start! (application tag reason component report &rest fields)
   "End the startup with REASON, \"mounts_invalid\", \"routes_invalid\",
-\"openapi_invalid\", \"problems_invalid\", \"authenticators_invalid\" or
-\"authenticator_failed\", recorded against COMPONENT, \"application\" or a service's name. The log gets the event
+\"openapi_invalid\", \"problems_invalid\", \"authenticators_invalid\",
+\"authenticator_failed\" or \"deletion_reconciliation_failed\", recorded against COMPONENT, \"application\" or a service's name. The log gets the event
 \"startup_refused\" with the component, the reason and REPORT, a string that
 names a capability or an operation and never a mount's text. FIELDS, a property
 list, are added to it: \"key\", the name of the configuration key the refusal is
 about (ADR 0009: a validation error names the key), never the key's value, or
-\"condition\", the type of a condition, never its report."
+\"condition\", the type of a condition, never its report; or \"participant\", a
+deletion participant's identifier, and \"detail\", a fixed word."
   (apply #'%emit! application :error "startup_refused"
          "component" component "reason" reason "report" report
          fields)

@@ -106,7 +106,7 @@ check "help: lists backup" grep -q 'backup' "$dir/e.out" "$dir/e.err"
 check "help: lists restore" grep -q 'restore' "$dir/e.out" "$dir/e.err"
 # The commands of services (ADR 0014) are the profile's, and spine has none.
 check "help: lists no command of a service" [ "$(sed -n 's/^  \([a-z][a-z-]*\).*/\1/p' "$dir/e.out" | tr '\n' ' ')" = \
-  "serve migrate verify-db backup restore effective-config " ]
+  "serve migrate verify-db backup restore purge-unknown-subjects effective-config " ]
 run_usage f add-account --login-name ada --password-ref env:HOME
 check "a command of a service the build has not: exit 2" [ "$status" = 2 ]
 check "a command of a service the build has not: stdout empty" no test -s "$dir/f.out"

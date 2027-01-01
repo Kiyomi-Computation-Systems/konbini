@@ -118,7 +118,8 @@ made from the constant keyword can fail its type check in an executable (FL-OAS-
 ;;; 0005, "Operator command lock")
 
 (alexandria:define-constant +application-command-names+
-    '("serve" "migrate" "verify-db" "backup" "restore" "effective-config" "help" "version")
+    '("serve" "migrate" "verify-db" "backup" "restore"
+      "purge-unknown-subjects" "effective-config" "help" "version")
   :test #'equal
   :documentation "The names no command of a service may have: the application's own
 commands, and the two words of its options --help and --version.")
@@ -227,6 +228,21 @@ Anything of another type is a TYPE-ERROR."
   "True when OBJECT is a proper list of OPERATOR-COMMANDs."
   (and (alexandria:proper-list-p object) (every #'operator-command? object)))
 
+(alexandria:define-constant +reconciliation-operations+
+    '(:list-tombstones :list-pending-deletions :readmit-account-deletion :record-tombstone
+      :unknown-subjects)
+  :test #'equal
+  :documentation "The keys of :RECONCILIATION of MAKE-SERVICE-SPEC: the five operations of the
+reconciliation port and no other (ADR 0002; ADR 0012, \"Tombstone authority and reconciliation\"), in
+the order of ADR 0012.")
+
+(defun %reconciliation-port? (object)
+  "True when OBJECT is a property list of a function for each of +RECONCILIATION-OPERATIONS+, each
+once, and of nothing else."
+  (and (alexandria:proper-list-p object)
+       (= (* 2 (length +reconciliation-operations+)) (length object))
+       (every (lambda (key) (functionp (getf object key))) +reconciliation-operations+)))
+
 (defstruct (service-spec (:constructor %make-service-spec) (:copier nil))
   "One compiled-in service of a profile. See MAKE-SERVICE-SPEC."
   (id nil :read-only t :type keyword)
@@ -245,7 +261,9 @@ Anything of another type is a TYPE-ERROR."
   (deletion-participant nil :read-only t :type (or null string))
   (deletion-purge nil :read-only t :type (or null function))
   (deletion-receipts nil :read-only t :type (or null function))
-  (deletion-subjects nil :read-only t :type (or null function)))
+  (deletion-subjects nil :read-only t :type (or null function))
+  (reconciliation '() :read-only t :type list)
+  (after-reconciliation nil :read-only t :type (or null function)))
 
 ;;; The name grammar
 
@@ -307,7 +325,7 @@ of a configuration key."
                             database? migration-registry (depends-on '()) (declarations '()) (rules '())
                             (stall-thresholds-seconds '()) (commands '())
                             deletion-participant deletion-purge deletion-receipts
-                            deletion-subjects)
+                            deletion-subjects (reconciliation '()) after-reconciliation)
   "The specification of one compiled-in service.
 
 - ID: a keyword whose name, downcased, is the service's name: lowercase
@@ -467,6 +485,30 @@ of a configuration key."
       KONBINI.LIB.DELETION:DELETION-RECEIPTS does;
     (funcall SUBJECTS CONNECTION) answers every subject that holds a row besides a receipt,
       as KONBINI.LIB.DELETION:DATA-SUBJECTS does.
+- RECONCILIATION: the empty list, or the reconciliation port of the service that holds the
+  tombstones (ADR 0012, \"Tombstone authority and reconciliation\"): a property list of exactly
+  +RECONCILIATION-OPERATIONS+, each a function called as (funcall F SERVICE CONNECTION ...),
+  where SERVICE is the value the CONSTRUCTOR returned, started or not, and CONNECTION an open
+  connection on its database, whose history is current, with no transaction open, which the
+  application closes:
+    (funcall LIST-TOMBSTONES SERVICE CONNECTION) answers every (SUBJECT . OPERATION);
+    (funcall LIST-PENDING-DELETIONS SERVICE CONNECTION) answers every deletion that is not
+      completed as (SUBJECT OPERATION PARTICIPANT...), with the participants whose
+      acknowledgement it records;
+    (funcall READMIT-ACCOUNT-DELETION SERVICE CONNECTION :subject SUBJECT) answers :READMITTED,
+      :ALREADY-DELETING or :NO-ACCOUNT;
+    (funcall RECORD-TOMBSTONE SERVICE CONNECTION :subject SUBJECT :operation OPERATION), OPERATION
+      NIL for a new one, answers :RECORDED, :ALREADY-RECORDED or :HAS-ACCOUNT, and the operation;
+    (funcall UNKNOWN-SUBJECTS SERVICE CONNECTION SUBJECTS) answers those without an account and
+      without a tombstone.
+  Each that writes does it in one transaction of its own. The application runs the pass
+  (RECONCILE-DELETIONS!) at a start, right after this service has started and before any other
+  starts, and in `purge-unknown-subjects`. The service must be REQUIRED? and needs a DATABASE? and a
+  MIGRATION-REGISTRY, and every other service of the profile must depend on it (MAKE-PROFILE).
+- AFTER-RECONCILIATION: NIL, or a function that a start calls once as (funcall F SERVICE CONNECTION)
+  when the pass went through, before any other service starts: for what the service looks at only when
+  a deletion re-admitted by the pass is seen (ADR 0007). Its answer is not read, and an ERROR of it fails
+  the start as one of the pass does. Only with RECONCILIATION.
 
 Anything of another type is a TYPE-ERROR, a DEPENDS-ON that is not a list of
 keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
@@ -474,7 +516,9 @@ keywords included; an AUTHENTICATOR without REQUIRED? is a SERVICE-SPEC-INVALID
 \(:COMMANDS-WITHOUT-DATABASE), and a DELETION-PARTICIPANT without DELETION-PURGE,
 DELETION-RECEIPTS or DELETION-SUBJECTS (:PARTICIPANT-WITHOUT-PURGE, -RECEIPTS and -SUBJECTS,
 the first that is missing) or without a database or a registry
-\(:PARTICIPANT-WITHOUT-DATABASE). The booleans are taken as generalized booleans."
+\(:PARTICIPANT-WITHOUT-DATABASE), a RECONCILIATION without REQUIRED? (:OPTIONAL-RECONCILIATION)
+or without a database or a registry (:RECONCILIATION-WITHOUT-DATABASE), and an
+AFTER-RECONCILIATION without one (:AFTER-RECONCILIATION-WITHOUT-PORT). The booleans are taken as generalized booleans."
   (check-type id (satisfies %service-id?))
   (check-type constructor function)
   (check-type capabilities (satisfies %capability-spec-list?))
@@ -489,6 +533,8 @@ the first that is missing) or without a database or a registry
   (check-type deletion-purge (or null function))
   (check-type deletion-receipts (or null function))
   (check-type deletion-subjects (or null function))
+  (check-type reconciliation (or null (satisfies %reconciliation-port?)))
+  (check-type after-reconciliation (or null function))
   (when (and authenticator (not required?))
     (error 'service-spec-invalid :reason :optional-authenticator :service id))
   (when (and commands (not (and database? migration-registry)))
@@ -501,6 +547,13 @@ the first that is missing) or without a database or a registry
                          :participant-without-database))))
       (when reason
         (error 'service-spec-invalid :reason reason :service id))))
+  (let ((reason (cond ((and after-reconciliation (not reconciliation))
+                       :after-reconciliation-without-port)
+                      ((not reconciliation) nil)
+                      ((not required?) :optional-reconciliation)
+                      ((not (and database? migration-registry)) :reconciliation-without-database))))
+    (when reason
+      (error 'service-spec-invalid :reason reason :service id)))
   (%make-service-spec :id id
                       :required? (and required? t)
                       :default-enabled? (and default-enabled? t)
@@ -518,7 +571,9 @@ the first that is missing) or without a database or a registry
                                                  (copy-seq deletion-participant))
                       :deletion-purge deletion-purge
                       :deletion-receipts deletion-receipts
-                      :deletion-subjects deletion-subjects))
+                      :deletion-subjects deletion-subjects
+                      :reconciliation (copy-list reconciliation)
+                      :after-reconciliation after-reconciliation))
 
 (defun service-spec-name (spec)
   "The name of SPEC's service: the name of its id, downcased."
@@ -585,11 +640,10 @@ has, in the same service or an earlier one, or NIL."
 administration capability."
   (and (some #'capability-spec-administration (service-spec-capabilities spec)) t))
 
-(defun %on-cycle? (spec by-id)
-  "True when SPEC can reach itself through the dependencies in BY-ID, a table
+(defun %depends-on? (spec id by-id)
+  "True when SPEC can reach the service ID through the dependencies in BY-ID, a table
 from id to spec of every service of the profile."
-  (let ((visited (make-hash-table :test 'eq))
-        (id (service-spec-id spec)))
+  (let ((visited (make-hash-table :test 'eq)))
     (nlet walk ((stack (service-spec-depends-on spec)))
       (cond ((endp stack) nil)
             ((eq (car stack) id) t)
@@ -597,6 +651,19 @@ from id to spec of every service of the profile."
             (t (setf (gethash (car stack) visited) t)
                (walk (append (service-spec-depends-on (gethash (car stack) by-id))
                              (cdr stack))))))))
+
+(defun %on-cycle? (spec by-id)
+  "True when SPEC can reach itself, as %DEPENDS-ON? does."
+  (%depends-on? spec (service-spec-id spec) by-id))
+
+(defun %started-before-reconciliation (services by-id)
+  "The first of SERVICES that could start before the one that has a reconciliation port, or NIL."
+  (let ((reconciler (find-if #'service-spec-reconciliation services)))
+    (and reconciler
+         (find-if-not (lambda (spec)
+                        (or (eq spec reconciler)
+                            (%depends-on? spec (service-spec-id reconciler) by-id)))
+                      services))))
 
 (defun %profile-fault (services)
   "Two values, the reason and the id of the first service at fault, of the
@@ -649,6 +716,9 @@ NIL when the profile is valid."
                                       :test #'string=))
                       services))
       (fault :duplicate-participant (%duplicate-participant-service services))
+      (fault :duplicate-reconciliation
+             (second (remove-if-not #'service-spec-reconciliation services)))
+      (fault :started-before-reconciliation (%started-before-reconciliation services by-id))
       nil)))
 
 (defun make-profile (&key id services)
@@ -681,7 +751,12 @@ when:
   (:RESERVED-COMMAND, +APPLICATION-COMMAND-NAMES+);
 - two services have one deletion participant identifier (:DUPLICATE-PARTICIPANT, at
   the second, with the identifier): it is what a deletion records an acknowledgement
-  under (ADR 0012, \"Participants\").
+  under (ADR 0012, \"Participants\");
+- two services have a reconciliation port (:DUPLICATE-RECONCILIATION, at the second): one
+  service holds the tombstones;
+- a service does not depend, directly or through others, on the one that has the port
+  (:STARTED-BEFORE-RECONCILIATION): it could start before the pass (ADR 0007, \"Koseki is
+  always first\").
 
 The reasons are tested in that order, each over the whole profile before
 the next. A profile with no service is valid."
@@ -707,6 +782,12 @@ MAKE-SERVICE-SPEC), in profile order, enabled or not: ADR 0002, \"The compositio
 derives the deletion-participant port from the profile's compiled-in services\"."
   (check-type profile profile)
   (remove-if-not #'service-spec-deletion-participant (profile-services profile)))
+
+(defun profile-reconciler (profile)
+  "The one SERVICE-SPEC of PROFILE that has a reconciliation port (:RECONCILIATION of
+MAKE-SERVICE-SPEC), or NIL."
+  (check-type profile profile)
+  (find-if #'service-spec-reconciliation (profile-services profile)))
 
 (defun profile-commands (profile)
   "The operator commands of the services of PROFILE, in profile order, each as

@@ -114,6 +114,9 @@ the listener, the health routes and the `serve` command (ADR 0007, ADR
    #:service-spec-deletion-receipts #:service-spec-deletion-subjects
    #:profile-participants #:call-with-deletion-opening
    #:participant-identifiers #:make-participant-port
+   ;; The reconciliation of deletions (ADR 0012, "Tombstone authority and reconciliation")
+   #:+reconciliation-operations+ #:service-spec-reconciliation
+   #:service-spec-after-reconciliation #:profile-reconciler
    #:participant-not-running #:participant-not-running-service #:participant-not-running-state
    #:profile #:make-profile #:profile-id #:profile-services #:profile-service
    #:profile-configured-services #:assemble-profile-configuration

@@ -22,7 +22,7 @@ Koseki and fake-akaibu each contribute a group to the application's administrati
 (Phase 3 plan, WP10), at /api/v1/admin/accounts and /api/v1/admin/archives. The
 operator commands are Koseki's create-admin, which writes, and audit, which reads, and
 fake-akaibu's count-items, which reads. fake-akaibu is the deletion participant archives (Phase 3
-plan, WP33; ADR 0012).")
+plan, WP33; ADR 0012), and Koseki has the reconciliation port (WP38).")
   (:use #:common-lisp)
   (:import-from #:konbini.app #:make-profile #:make-service-spec #:make-capability-spec
                 #:make-administration-group #:make-operator-command #:make-command-option)
@@ -70,7 +70,14 @@ plan, WP33; ADR 0012).")
                 (make-operator-command
                  :id :audit
                  :description "check the accounts database and change nothing"
-                 :function #'konbini.service.koseki:audit-database!)))
+                 :function #'konbini.service.koseki:audit-database!))
+          :reconciliation
+          (list :list-tombstones #'konbini.service.koseki:list-tombstones
+                :list-pending-deletions #'konbini.service.koseki:list-pending-deletions
+                :readmit-account-deletion #'konbini.service.koseki:readmit-account-deletion!
+                :record-tombstone #'konbini.service.koseki:record-tombstone!
+                :unknown-subjects #'konbini.service.koseki:unknown-subjects)
+          :after-reconciliation #'konbini.service.koseki:warn-without-administrator!)
          (make-service-spec
           :id :fake-akaibu
           :required? nil

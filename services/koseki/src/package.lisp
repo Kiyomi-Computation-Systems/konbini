@@ -178,6 +178,9 @@ slot of the instance.")
            ;; deletion-leases.lisp, deletion-finalization.lisp
            #:deletion-due? #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
            #:release-deletion! #:recover-deletions! #:finalize-deletion!
+           ;; reconciliation.lisp: the port of five, and what a start asks after the pass (WP38)
+           #:list-tombstones #:list-pending-deletions #:readmit-account-deletion!
+           #:record-tombstone! #:unknown-subjects #:warn-without-administrator!
            ;; deletion-step.lisp, pure, and deletion-worker.lisp
            #:next-deletion-step #:deletion-wait-over? #:koseki-stall-thresholds-seconds #:make-koseki-supervisor
            ;; the participants of the build and the policy, as the service was given them

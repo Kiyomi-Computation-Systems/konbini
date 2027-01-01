@@ -58,6 +58,7 @@ directly. =make help= lists them all.
 | =verify-db SERVICE= | Checks one service's database and changes nothing. |
 | =backup SERVICE DESTINATION= | Copies one service's database to a new file, with a manifest beside it. |
 | =restore SERVICE SOURCE --backup DESTINATION [--confirm]= | Replaces one service's database with the backup =SOURCE=. Without =--confirm= it says what it would do and changes nothing. |
+| =purge-unknown-subjects [--confirm]= | Purges, from every service's database, the data of subjects that the accounts database does not know: no account and no tombstone. Without =--confirm= it counts them and changes nothing. |
 | =effective-config= | Prints every configuration key with its owner, whether it applies, where its value came from and the value. Secret and sensitive values are printed as =<redacted>=. It opens no database. |
 | =--version= | Prints the version, the build profile and the heap size. |
 | =--help= | Prints the help text. |
@@ -103,6 +104,16 @@ went through, 1 when it did not, and 2 for a command line it cannot read.
   while the signal waits, after the 5 s wait for a busy database for one,
   logs only =command_interrupted=: run =verify-db= to see the database. The
   status is 143 or 130 in both cases.
+- =restore= of the accounts database ends with =deletions_to_repeat=: repeat
+  every deletion made since the backup was taken.
+- =purge-unknown-subjects= takes the lock of the accounts database and of every
+  service that holds data of a subject, with =--confirm= or without, so it does
+  not run beside =serve=: then it fails with =operator_lock_held= and names the
+  service. It prints the number of subjects for each service and no identifier.
+  The status is 0 also when it found someone. With =--confirm= it cannot be
+  undone: restore a newer backup of the accounts instead when they are wanted
+  back. =serve= logs the same counts at each start as =unknown_subject_data=. In
+  a build without accounts it is refused with =unknown_command=.
 
 SBCL's runtime takes five options anywhere on the command line:
 =--dynamic-space-size=, =--control-stack-size=, =--tls-limit=,

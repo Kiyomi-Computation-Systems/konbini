@@ -1,7 +1,8 @@
 ;;;; The operator commands (ADR 0005, "Verification, backup, and recovery",
 ;;;; "Upgrade, rollback, and restore" and "Operator command lock"): migrate,
-;;;; verify-db, backup and restore; and the operator commands of the services
-;;;; (ADR 0014, "First administrator"). Shell code: command.lisp reads the
+;;;; verify-db, backup and restore; the operator commands of the services
+;;;; (ADR 0014, "First administrator"); and the call of purge-unknown-subjects,
+;;;; which is in unknown-subjects.lisp. Shell code: command.lisp reads the
 ;;;; command line, konbini.lib.sqlite does the work on the files.
 
 (in-package #:konbini.app)
@@ -32,7 +33,7 @@ path does not take a signal for a failure of its own."))
       "backup_fingerprint_mismatch" "backup_modified" "backup_of_another_service"
       "backup_required" "backup_verification_failed" "command_error" "construction_failed"
       "database_busy" "database_error" "database_not_migrated" "database_setting_rejected"
-      "database_unavailable" "lock_unavailable" "manifest_invalid" "manifest_missing"
+      "database_unavailable" "deletion_reconciliation_failed" "lock_unavailable" "manifest_invalid" "manifest_missing"
       "migration_failed" "migration_history_mismatch" "migration_locked"
       "migration_registry_invalid" "operator_lock_held" "path_belongs_to_database"
       "restore_failed" "secret_too_large" "secret_unresolvable" "service_disabled"
@@ -160,6 +161,8 @@ not UTF-8."
   (version "" :type string :read-only t)
   (clock #'get-universal-time :type function :read-only t)
   (lock-function #'identity :type function :read-only t)
+  ;; the service has the reconciliation port: its database holds the accounts
+  (reconciler? nil :type boolean :read-only t)
   (sink nil :read-only t))
 
 (defun %context-time (context)
@@ -338,6 +341,14 @@ VERIFICATION-SOUND?: a history this build does not know is refused."
       (apply #'%refuse "backup_verification_failed" (%report-fields report)))
     report))
 
+(defun %say-what-to-repeat! (context)
+  "The event \"deletions_to_repeat\" after the database of the service with the reconciliation port was
+replaced: an account deleted since the backup can be back, and no receipt need be left that says so (ADR
+0005, `restore`; ADR 0012, \"Limits after restoring Koseki\"). Nothing for another service."
+  (when (operator-context-reconciler? context)
+    (%log! context :warn "deletions_to_repeat"
+           "instruction" "Repeat every deletion made since this backup was taken.")))
+
 (defun %restore! (context source backup confirm?)
   "The `restore` command (ADR 0005, the six steps). Without CONFIRM? it does
 steps 1 and 2, which change nothing, logs \"restore_planned\" and returns 0.
@@ -348,6 +359,9 @@ The copy of the present database (step 4) must be made whole, but need not
 verify: a database this build cannot judge, one with a later history or with
 damage, is what a restore is for (owner decision, 2026-12-23). The event and
 the copy's manifest say whether it verified.
+
+A \"restore_completed\" of the service with the reconciliation port is followed by
+\"deletions_to_repeat\" (%SAY-WHAT-TO-REPEAT!).
 
 From the replacement to its event, interrupts are deferred: a signal that
 arrives once the replacement began waits for it, and a replacement that goes
@@ -390,6 +404,7 @@ signal waits, after the busy timeout for one, logs only
                                       "previous_backup_verified"
                                       (if previous-verified? :true :false)
                                       "completed_at" (%context-time context))))
+                 (%say-what-to-repeat! context)
                  (if sound? 0 1))))))))
 
 ;;; The command of a service
@@ -538,9 +553,12 @@ fields that go with it, as a list: the reason first."
   "True when OBJECT has the form of an action of COMMAND-OUTCOME for an
 operator command."
   (and (alexandria:proper-list-p object)
-       (member (first object) '(:migrate :verify-db :backup :restore :service-command))
+       (member (first object) '(:migrate :verify-db :backup :restore :service-command
+                                :purge-unknown-subjects))
        (evenp (length (rest object)))
-       (stringp (getf (rest object) :service))
+       ;; the one command that works on the databases of several services
+       (or (eq :purge-unknown-subjects (first object))
+           (stringp (getf (rest object) :service)))
        (or (not (eq :service-command (first object)))
            (stringp (getf (rest object) :command)))))
 
@@ -551,6 +569,7 @@ operator command."
     (:verify-db "verify-db")
     (:backup "backup")
     (:restore "restore")
+    (:purge-unknown-subjects "purge-unknown-subjects")
     (:service-command (getf (rest action) :command))))
 
 (defun %service-context (action profile configuration facts clock lock-function sink)
@@ -571,6 +590,7 @@ in PROFILE and have a database and a registry function."
                       :version (build-facts-version facts)
                       :clock clock
                       :lock-function lock-function
+                      :reconciler? (and (service-spec-reconciliation spec) t)
                       :sink sink)
                      spec)))))
 
@@ -621,7 +641,10 @@ database of a disabled service too.
 | verify-db | VERIFY-DATABASE; takes no lock | database_verified, with the report |
 | backup | BACKUP-DATABASE! to DESTINATION, then the manifest beside it; takes no lock | backup_completed |
 | migrate | the lock; a backup to --backup first when the database has a history and something is pending; MIGRATE-DATABASE! | migration_completed |
-| restore | the manifest and the backup are checked; with --confirm: the lock, a backup of the present database to --backup when there is one, REPLACE-DATABASE! | restore_planned, or restore_completed |
+| restore | the manifest and the backup are checked; with --confirm: the lock, a backup of the present database to --backup when there is one, REPLACE-DATABASE! | restore_planned, or restore_completed; then deletions_to_repeat for the database with the accounts |
+
+`purge-unknown-subjects` names no service: it is PURGE-UNKNOWN-SUBJECTS!, on the databases of the service with
+the reconciliation port and of every deletion participant, enabled or not, and takes all their locks.
 
 For :SERVICE-COMMAND, a command of a service itself (MAKE-OPERATOR-COMMAND), the
 steps of %SERVICE-COMMAND! follow. Nothing listens, no worker runs, and no database but
@@ -633,7 +656,8 @@ without --confirm; 1 when `verify-db` or a restore found the database not
 VERIFICATION-SOUND?. Every other end is one event at :ERROR and a nonzero
 status:
 
-- \"command_failed\" with the fields \"command\", \"service\" and
+- \"command_failed\" with the fields \"command\", \"service\" (not for
+  `purge-unknown-subjects`, unless the refusal is about one service) and
   \"reason\", status 1, for a refusal: \"unknown_service\",
   \"service_has_no_database\", \"path_belongs_to_database\" (a SOURCE or
   DESTINATION that begins with the database's path),
@@ -649,7 +673,9 @@ status:
   \"construction_failed\", \"database_not_migrated\", \"secret_unresolvable\" and
   \"secret_too_large\" with the \"option\", the reason its function answered, and
   \"command_error\" for any other ERROR of the function, with the \"condition\", or for
-  an answer that is none. No value of an option is in any of them;
+  an answer that is none. No value of an option is in any of them.
+  `purge-unknown-subjects` has \"deletion_reconciliation_failed\" with the \"detail\" and the
+  \"participant\" (ADR 0012);
 - \"command_interrupted\" with \"command\" and \"signal\", status 128 plus
   the signal's number, for COMMAND-INTERRUPTED;
 - for any other ERROR, no event: the line \"process_failed\" of FAILURE-LINE
@@ -671,11 +697,13 @@ owner decisions). A storage condition is not handled here."
          (sink (%make-sink writer :info))
          (command (%action-command action))
          (resolver (make-secret-resolver environment))
-         (service (%safe-argument (getf (rest action) :service)))
+         (service (getf (rest action) :service))
+         (named (append (list "command" command)
+                        (and service (list "service" (%safe-argument service)))))
          (failure nil))
     (flet ((failed (reason &rest fields)
              (apply #'konbini.lib.logging:log-event! sink :error "command_failed"
-                    "command" command "service" service "reason" reason fields)
+                    (append named (list* "reason" reason fields)))
              1))
       (handler-case
           (handler-bind
@@ -691,18 +719,25 @@ owner decisions). A storage condition is not handled here."
             (let ((configuration (assemble-profile-configuration
                                   profile :reader (make-environment-reader environment)
                                           :resolver resolver)))
-              (multiple-value-bind (context spec)
-                  (%service-context action profile configuration facts clock lock-function sink)
-                (ematch action
-                  ((list :service-command :service _ :command name :options options)
-                   (%service-command! context spec configuration name options resolver
-                                      wall-clock (participant-identifiers profile)))
-                  (_ (%run-action! action context))))))
+              (ematch action
+                ((list :purge-unknown-subjects :confirm? confirm?)
+                 (purge-unknown-subjects! profile configuration sink
+                                          :confirm? confirm? :lock-function lock-function
+                                          :wall-clock wall-clock))
+                (_
+                 (multiple-value-bind (context spec)
+                     (%service-context action profile configuration facts clock lock-function
+                                       sink)
+                   (ematch action
+                     ((list :service-command :service _ :command name :options options)
+                      (%service-command! context spec configuration name options resolver
+                                         wall-clock (participant-identifiers profile)))
+                     (_ (%run-action! action context))))))))
         (command-interrupted (condition)
-          (konbini.lib.logging:log-event!
-           sink :error "command_interrupted"
-           "command" command "service" service
-           "signal" (command-interrupted-signal-number condition))
+          (apply #'konbini.lib.logging:log-event!
+                 sink :error "command_interrupted"
+                 (append named
+                         (list "signal" (command-interrupted-signal-number condition))))
           (+ 128 (command-interrupted-signal-number condition)))
         (konbini.lib.config:invalid-configuration (condition)
           (%log-configuration-problems!

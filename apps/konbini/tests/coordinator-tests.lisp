@@ -249,11 +249,14 @@ from a name, have an entry for it; else the empty list."
     (and (or factory manifest)
          (list (fk-capability name factory manifest)))))
 
-(defun fk-spec (world name &key depends scripts (default-enabled? t) required? capabilities)
-  "A service spec for the fake NAME. SCRIPTS is an alist from name to script."
+(defun fk-spec (world name &key depends scripts (default-enabled? t) required? capabilities
+                             (reconciliation '()))
+  "A service spec for the fake NAME. SCRIPTS is an alist from name to script. With
+RECONCILIATION, a reconciliation port, it is a required service."
   (let ((script (cdr (assoc name scripts :test #'string=))))
     (make-service-spec
-     :id (fk-id name) :database? t :required? required?
+     :id (fk-id name) :database? t :required? (or required? (and reconciliation t))
+     :reconciliation reconciliation :migration-registry (and reconciliation (constantly nil))
      :capabilities capabilities
      :default-enabled? default-enabled?
      :depends-on (mapcar #'fk-id depends)
@@ -3821,3 +3824,64 @@ that releases it and the thread that starts it, as three values."
           '(:error :exited :stalled :restart-budget-exhausted :stall-outlasted-cancel-wait)
           '("error" "exited" "stalled" "restart_budget_exhausted" "stall_outlasted_cancel_wait"))
     (stop-application! application)))
+
+;;; The reconciliation of deletions (WP38; ADR 0007, "Deletion reconciliation at startup"). Every ending of it
+;;; is in the generated histories; here is what is logged.
+
+(defun fk-reconciled (pass)
+  "Start and stop an application of two fakes, alpha, which has a port, and beta, while PASS, a function of
+what RECONCILE-AT-START! is given, is called in its place. The state the start reached, the failures of
+the report, the events of a reconciliation and the operations of beta."
+  (let* ((world (make-fk-world))
+         (port (mappend (lambda (key) (list key (constantly nil))) +reconciliation-operations+))
+         (application (fk-application
+                       world
+                       (make-profile :id :fake
+                                     :services (list (fk-spec world "alpha" :reconciliation port)
+                                                     (fk-spec world "beta" :depends '("alpha"))))
+                       nil nil nil nil (fk-recording-on-event world))))
+    (sb-int:encapsulate 'konbini.app::reconcile-at-start! 'fk-pass
+                        (lambda (next &rest arguments)
+                          (declare (ignore next))
+                          (apply pass arguments)))
+    (let ((state (unwind-protect (start-application! application)
+                   (sb-int:unencapsulate 'konbini.app::reconcile-at-start! 'fk-pass))))
+      (stop-application! application)
+      (values state
+              (final-report-failures (application-final-report application))
+              (remove-if-not (lambda (event)
+                               (member (second event) '("startup_refused" "unknown_subject_data")
+                                       :test #'string=))
+                             (fk-reported world))
+              (mapcar #'second (remove "beta" (fk-events world) :key #'first :test-not #'string=))))))
+
+(define-test coordinator-a-failed-reconciliation-refuses-the-start-and-says-whose
+  ;; ADR 0007 AC 40; ADR 0012, "Rules". WATCHED: the answer of the pass not read
+  (multiple-value-bind (state failures events operations)
+      (fk-reconciled (lambda (&rest arguments)
+                       (declare (ignore arguments))
+                       (values :failed nil "database_busy")))
+    (is eq :stopped state)
+    (is equal '(("alpha" . "deletion_reconciliation_failed")) failures)
+    (is equal '((:error "startup_refused" "component" "alpha"
+                 "reason" "deletion_reconciliation_failed"
+                 "report" "The reconciliation of deletions did not finish."
+                 "detail" "database_busy"))
+        events)
+    (false (member :start operations))))
+
+(define-test coordinator-data-of-unknown-subjects-is-one-warning-with-the-counts
+  ;; ADR 0012 AC 36. WATCHED: the event without an unknown subject
+  (flet ((events (counts)
+           (multiple-value-bind (state failures events)
+               (fk-reconciled (lambda (spec service &key on-unknown &allow-other-keys)
+                                (declare (ignore spec service))
+                                (funcall on-unknown counts)
+                                :reconciled))
+             (is eq :running state)
+             (is equal '() failures)
+             events)))
+    (is equal '((:warn "unknown_subject_data" "subjects" "archives=2,reader=0"))
+        (events '(("archives" . 2) ("reader" . 0))))
+    (is equal '() (events '(("archives" . 0))))
+    (is equal '() (events '()))))
