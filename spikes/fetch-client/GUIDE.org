@@ -1,0 +1,167 @@
+#+title: Spike 7: how to write a probe
+
+* Rules
+
+- You own exactly one new file, =probes/<name>.lisp=, and change nothing else.
+  The runner finds it by itself. A file the probe starts as a process of its
+  own is =probes/<name>-child.lisp=, which the runner does not run.
+- If the core lacks something, say so in your report and work around it in your
+  own file.
+- Print what you observed, not only the verdict. =RESULT.org= quotes it.
+- Watch the verdict fail once before you believe it passes.
+- No case touches the public network. Use names under =.test=.
+- =AGENTS.md= holds here but for test-first: no keyword =loop=, =nlet= calls
+  itself in tail position only, no handler for =t= or =serious-condition=.
+
+* Running
+
+From the root of the checkout. =spikes/fetch-client/env= is =scripts/guix-env=
+with Guix's =curl= and =gzip= added.
+
+#+begin_example
+spikes/fetch-client/env make spike NAME=fetch-client                                  all probes, then the table
+spikes/fetch-client/env sh -c 'PROBE=close-delimited make spike NAME=fetch-client'    one probe, printed, not saved
+#+end_example
+
+The full run saves =out/<probe>.<machine>.txt= for each probe and fails unless
+all fourteen cases pass and every probe exits with 0; under the table it names
+those that did not, whatever verdicts they printed. A probe gets 180 seconds. A pass printed by a probe
+that then hung or died counts as a failure, and a case nobody gave a verdict on
+is listed as =NO VERDICT=.
+
+* The words of a probe
+
+=probes/close-delimited.lisp= is the worked example; start from it.
+
+| =(section "title")=                     | a heading                                                      |
+| =(observe "label" value)=               | prints the value and returns it                                |
+| =(observe-outcome outcome)=             | prints everything an answer or a failure holds, and returns it |
+| =(verdict 5 :pass "why")=               | the line the runner counts; =:pass= or =:fail=                 |
+| =(timed form...)=                       | two values: the value, and the seconds it took                 |
+| =(wait-until (lambda () ...) :timeout 10)= | polls; returns the value, or =NIL= when the time is up      |
+| =(open-descriptors)=                    | this process's open file descriptors                           |
+| =(peak-memory)=                         | VmHWM in KiB                                                   |
+| =(reset-peak-memory!)=                  | sets the peak to what is resident now and returns it           |
+| =(status-field "VmRSS")=                | any KiB field of =/proc/self/status=                           |
+| =(malloc-in-use)=                       | the octets malloc has handed out: foreign memory, exactly      |
+
+A case may have several verdict lines; one =:fail= fails it. SBCL itself is
+about 220 MiB resident, so report the growth of the peak, not the peak alone.
+
+* fetch-one-hop
+
+#+begin_src lisp
+(fetch-one-hop "https://site.test/feed" "127.0.0.2" 8443
+               :limit 1048576            ; octets, after decompression
+               :deadline 10              ; seconds, any positive real
+               :flag flag                ; (make-cancel-flag); (cancel! flag) from any thread
+               :accept-encoding "gzip, deflate"   ; any other coding is refused; NIL: as it was sent
+               :ca-file (certificate-file authority)
+               :on-chunk (lambda (octets) ...)    ; runs inside the write callback
+               :trace? t                 ; curl's own account of the transfer
+               :early-size-check? t      ; NIL: only the write callback enforces LIMIT
+               :way :multi)              ; :easy: curl_easy_perform, for comparison
+#+end_src
+
+The address is numeric text; anything else signals =not-a-numeric-address=. The
+port is where it connects, whatever port the URL names.
+
+It returns an =answer= (=answer-status=, =answer-headers=, =answer-body=,
+=answer-address=, =answer-port=, =answer-octets=, =answer-used-proxy?=,
+=answer-trace=; =(answer-header answer "location")=) or a =failure=
+(=failure-kind=, =failure-code=, =failure-message=, =failure-condition=, and
+=address=, =port=, =octets=, =used-proxy?=, =trace= as above):
+
+| =:deadline=         | the time for the whole hop ran out                                 |
+| =:cancelled=        | the flag was set                                                   |
+| =:too-large=        | code 63: curl's own check stopped it; code 23: a callback did, for the body or for over 16 KiB of trailers |
+| =:refused-encoding= | a =Content-Encoding= that was not asked for; no body was delivered |
+| =:refused-scheme=   | curl's protocol list refused the URL; no connection was made       |
+| =:refused-url=      | curl could not read the URL                                        |
+| =:connect-failure=  | no connection; code 6 would mean that a name was looked up         |
+| =:tls-failure=      | the handshake or the certificate                                   |
+| =:callback-failure= | a Lisp error in a callback, kept in =failure-condition=            |
+| =:transfer-failure= | anything else: a body shorter than its Content-Length, an HTTP/0.9 response |
+
+Things to know:
+
+- After a =:tls-failure= or =:connect-failure= the address is =NIL=: curl
+  reports an address only once the connection, TLS included, is made. The
+  trace still has the =Trying ADDRESS:PORT= line.
+- curl 8.20.0 enforces =MAXFILESIZE= on decompressed octets too, so with
+  =:early-size-check? t= it usually stops the transfer before the write callback
+  would. Older releases do not. Cases 6 and 7 need =NIL= as well, to show that
+  the callback is enough alone.
+- The hop drives the transfer itself, through a multi handle, and reads the flag
+  and the clock at least every 50 ms (=*turn-milliseconds*=), in every phase:
+  connecting, the TLS handshake, waiting, receiving. So cancelling takes up to
+  about 50 ms, and whatever a callback in progress takes. When the hop itself
+  stops the transfer there is no code: =failure-code= is =NIL= and the message
+  says why.
+- With =:way :easy= only curl's progress callback reads the flag: about once a
+  second while nothing arrives, and never before the connection, TLS included,
+  is made, where the hop runs on to its deadline.
+- Interrupts (=terminate-thread=, =with-timeout=, SIGINT) are taken once a turn,
+  between two calls of curl, and then free everything. With =:way :easy= they
+  unwind through C and leak.
+- =:on-chunk= runs with C on the stack and interrupts held back. An =error= in it
+  ends the hop as =:callback-failure=. Nothing else is caught: a caller's handler
+  that exits for =sb-ext:timeout=, =sb-sys:deadline-timeout= or a =warning=
+  signalled in it unwinds through C, and each time leaks two descriptors and about
+  35 KB. Do not wait in it, and do not set a deadline around it.
+- =SSL_CERT_FILE= and =SSL_CERT_DIR= are removed from the environment as the
+  binding is loaded: Guix's libcurl would use them in place of =:ca-file=.
+
+For a probe that needs another transfer than this one, =binding.lisp= has
+=easy-init!=, =set-option!=, =perform!=, =easy-cleanup!= and =slist-of-one=, and
+for the other way =multi-init!=, =multi-add!=, =multi-perform!=, =multi-poll!=,
+=multi-finished-code=, =multi-remove!= and =multi-cleanup!=.
+
+* Servers
+
+Each is a process of its own on a port it chose, and ends with the probe.
+=(server-address s)= and =(server-port s)= say where; =(server-log s)= is the
+list of lines it logged.
+
+#+begin_src lisp
+(with-server (s (start-scripted-server!
+                 `((:await-request)
+                   (:send ,(http-head "HTTP/1.1 200 OK" "Content-Length: 5"))
+                   (:send "hello"))
+                 :address "127.0.0.2"))     ; any 127.x.y.z; also :port N
+  (fetch-one-hop "http://site.test/" (server-address s) (server-port s))
+  (server-connections s)                    ; how many it accepted
+  (server-lines s "REQUEST"))               ; also ACCEPT HEADER GONE DONE
+#+end_src
+
+Every connection runs the steps from the start, on its own thread, and is then
+closed:
+
+| =(:await-request)=     | read to the end of the request's head, and log it   |
+| =(:send "text" ...)=   | one octet a character                               |
+| =(:fill count octet)=  | =count= octets, 0 unless given                      |
+| =(:send-file "path")=  | the file's octets; give a string, not a pathname    |
+| =(:pause seconds)=     |                                                     |
+| =(:repeat n step...)=  | the steps, =n= times                                |
+| =(:hold)=              | say nothing more until the peer closes              |
+
+#+begin_src lisp
+(let* ((authority (make-authority!))               ; (make-authority! "other") for a second
+       (certificate (issue-certificate! authority "site.test"))) ; :san "IP:127.0.0.2" to replace the name
+  (with-server (s (start-tls-server! certificate :mode :silent)) ...)  ; handshake, then nothing
+  (with-server (s (start-tls-server! certificate :mode :www)) ...)     ; answers every request
+  (write-octets-file! "page" (http-head "HTTP/1.1 200 OK") "hello")    ; the whole response
+  (with-server (s (start-tls-server! certificate :mode :files          ; answers GET /page with it
+                                                 :directory (scratch-directory))) ...))
+#+end_src
+
+=start-tls-server!= also takes =:address=, =:port=, and =:extra=, more arguments
+for =openssl s_server=. To show SNI, start it with a certificate for another
+name and =:extra (list "-servername" "site.test" "-cert2" CERT "-key2" KEY)=
+(paths as strings): the right certificate is served only to a client that sent
+the name. It serves one connection at a time, and its log has no =ACCEPT n=
+lines, so =server-connections= is for scripted servers.
+
+Files: =(scratch-file "name")=, =(write-octets-file! "name" part...)=, and
+=(gzip-zeros-file! "bomb.gz" 50000000)=, a gzip body that inflates to that many
+zeros. All of it is deleted when the probe exits.

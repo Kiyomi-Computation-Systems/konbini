@@ -1,0 +1,78 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/two-workers.lisp
+
+== plain HTTP, 2 workers, 1,000 requests each
+   a run to warm up, requests a worker: 20
+   requests 40, malloc 1635286, rss-kib 58788, peak-kib 217876, descriptors 9, threads 4
+   how the threads ended: (:FINISHED :FINISHED)
+   before: (:REQUESTS 0 :MALLOC 1618802 :RSS-KIB 58228 :PEAK-KIB 217876
+            :DESCRIPTORS 9 :THREADS 2)
+   requests 200, malloc 1635254, rss-kib 58648, peak-kib 217876, descriptors 9, threads 4
+   requests 400, malloc 1635644, rss-kib 58680, peak-kib 217876, descriptors 9, threads 4
+   requests 600, malloc 1635638, rss-kib 58728, peak-kib 217876, descriptors 9, threads 4
+   requests 800, malloc 1635638, rss-kib 58716, peak-kib 217876, descriptors 9, threads 4
+   requests 1000, malloc 1635636, rss-kib 58740, peak-kib 217876, descriptors 9, threads 4
+   requests 1200, malloc 1635638, rss-kib 58728, peak-kib 217876, descriptors 9, threads 4
+   requests 1400, malloc 1635638, rss-kib 58728, peak-kib 217876, descriptors 9, threads 4
+   requests 1600, malloc 1635638, rss-kib 58708, peak-kib 217876, descriptors 9, threads 4
+   requests 1800, malloc 1635640, rss-kib 58732, peak-kib 217876, descriptors 9, threads 4
+   requests 2000, malloc 1635638, rss-kib 58716, peak-kib 217876, descriptors 9, threads 4
+   how the threads ended: (:FINISHED :FINISHED)
+   after, the threads gone: (:REQUESTS 2000 :MALLOC 1618836 :RSS-KIB 58208
+                             :PEAK-KIB 217876 :DESCRIPTORS 9 :THREADS 2)
+   malloc's growth from before to after, octets: 34
+   the same, octets a request: 0.017
+   malloc's growth from the first pause to the last, octets: 384
+   resident memory's growth over the second half, KiB: -24
+   created less cleaned up: (:HANDLES 0 :MULTIS 0 :LISTS 0)
+   endings of one: ((:ANSWER . 772) (:DEADLINE . 142)
+                    (:TOO-LARGE-BY-CALLBACK . 43) (:TOO-LARGE-BY-CURL . 43))
+   endings not planned, the first five: NIL
+   endings of two: ((:ANSWER . 772) (:DEADLINE . 142)
+                    (:TOO-LARGE-BY-CALLBACK . 43) (:TOO-LARGE-BY-CURL . 43))
+   endings not planned, the first five: NIL
+   checks: (("descriptors" . T) ("threads" . T) ("handles and lists" . T)
+            ("foreign memory" . T) ("endings" . T))
+   one: connections, requests, its own requests, planned: (876 876 876 876)
+   two: connections, requests, its own requests, planned: (876 876 876 876)
+
+== TLS, 2 workers, 200 requests each
+   a run to warm up, requests a worker: 20
+   requests 40, malloc 1677751, rss-kib 60132, peak-kib 217876, descriptors 9, threads 4
+   how the threads ended: (:FINISHED :FINISHED)
+   before: (:REQUESTS 0 :MALLOC 1619067 :RSS-KIB 59616 :PEAK-KIB 217876
+            :DESCRIPTORS 9 :THREADS 2)
+   requests 40, malloc 1678465, rss-kib 60044, peak-kib 217876, descriptors 9, threads 4
+   requests 80, malloc 1679308, rss-kib 60144, peak-kib 217876, descriptors 9, threads 4
+   requests 120, malloc 1679865, rss-kib 60100, peak-kib 217876, descriptors 9, threads 4
+   requests 160, malloc 1682012, rss-kib 60132, peak-kib 217876, descriptors 9, threads 4
+   requests 200, malloc 1684633, rss-kib 60084, peak-kib 217876, descriptors 9, threads 4
+   requests 240, malloc 1684623, rss-kib 60124, peak-kib 217876, descriptors 9, threads 4
+   requests 280, malloc 1684627, rss-kib 60080, peak-kib 217876, descriptors 9, threads 4
+   requests 320, malloc 1684854, rss-kib 60164, peak-kib 217876, descriptors 9, threads 4
+   requests 360, malloc 1686247, rss-kib 60116, peak-kib 217876, descriptors 9, threads 4
+   requests 400, malloc 1686257, rss-kib 60064, peak-kib 217876, descriptors 9, threads 4
+   how the threads ended: (:FINISHED :FINISHED)
+   after, the threads gone: (:REQUESTS 400 :MALLOC 1619212 :RSS-KIB 59648
+                             :PEAK-KIB 217876 :DESCRIPTORS 9 :THREADS 2)
+   malloc's growth from before to after, octets: 145
+   the same, octets a request: 0.3625
+   malloc's growth from the first pause to the last, octets: 7792
+   resident memory's growth over the second half, KiB: -20
+   created less cleaned up: (:HANDLES 0 :MULTIS 0 :LISTS 0)
+   endings of one: ((:ANSWER . 154) (:DEADLINE . 28)
+                    (:TOO-LARGE-BY-CALLBACK . 9) (:TOO-LARGE-BY-CURL . 9))
+   endings not planned, the first five: NIL
+   endings of two: ((:ANSWER . 154) (:DEADLINE . 28)
+                    (:TOO-LARGE-BY-CALLBACK . 9) (:TOO-LARGE-BY-CURL . 9))
+   endings not planned, the first five: NIL
+   checks: (("descriptors" . T) ("threads" . T) ("handles and lists" . T)
+            ("foreign memory" . T) ("endings" . T))
+
+== what is global in this library
+   curl_version_info has CURL_VERSION_THREADSAFE (curl_global_init may race): T
+   codes of 2 x 1,000 more calls of curl_global_init, from two threads: ((0)
+                                                                         (0))
+   malloc's growth over them, octets: 0
+   a hop after 2,000 calls of curl_global_cleanup returns an answer: T
+VERDICT 13 | pass | 2 x 1,000 plain: nothing left, nothing crossed; 2 x 200 TLS: nothing left, nothing crossed; 2481 easy handles created, 2481 cleaned up; 2481 multi handles created, 2481 cleaned up
+[exit status 0]

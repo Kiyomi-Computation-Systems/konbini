@@ -1,0 +1,17 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/close-delimited.lisp
+
+== a body that ends when the peer closes
+   answer, status: 200
+   headers: (("content-type" . "text/plain"))
+   body octets: 200032
+   connected to: ("127.0.0.1" 45623)
+   used a proxy: NIL
+   octets sent: 200032
+   the body's last octets: "the last octets before the close"
+   the server's log: ("LISTEN 127.0.0.1:45623" "ACCEPT 1 from 127.0.0.1:55986"
+                      "REQUEST 1 GET /feed HTTP/1.1" "HEADER 1 Host: site.test"
+                      "HEADER 1 Accept: */*"
+                      "HEADER 1 Accept-Encoding: gzip, deflate"
+                      "DONE 1 sent 200077 octets")
+VERDICT 5 | pass | 200032 octets returned, the first 200032 of the 200032 sent are intact
+[exit status 0]

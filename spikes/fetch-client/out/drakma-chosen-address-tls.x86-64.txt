@@ -1,0 +1,68 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/drakma-chosen-address-tls.lisp
+
+== versions
+   directories added to the registry: ("drakma-2.0.10" "puri-20260406-4bbab89"
+                                       "chipz-20261226-4e2d5f7")
+   cl+ssl, usocket: ("cl-plus-ssl-20261219-7e2df33" "usocket-0.9.0")
+   OpenSSL: "OpenSSL 3.5.7 9 Jun 2026"
+
+== a certificate for the name
+   way A, :real-host: (:STATUS 200 :OCTETS 5567 :URI "https://site.test:42129/")
+     the resolver was asked: ("127.0.0.2")
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5567 :CONNECTED-TO
+                                    "127.0.0.2:42129")
+
+== the right certificate only for a client that sends the name site.test
+   way A, :real-host: (:STATUS 200 :OCTETS 5832 :URI "https://site.test:44103/")
+     the resolver was asked: ("127.0.0.2")
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5832 :CONNECTED-TO
+                                    "127.0.0.2:44103")
+
+== a certificate for other.test
+   way A, :real-host: (:ERROR CL+SSL::UNABLE-TO-MATCH-COMMON-NAME :TEXT
+                       "Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled."
+                       :IS-AN-ERROR? T)
+     the resolver was asked: ("127.0.0.2")
+   way B, the caller's own stream: (:ERROR CL+SSL::UNABLE-TO-MATCH-COMMON-NAME
+                                    :TEXT
+                                    "Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled."
+                                    :IS-AN-ERROR? T)
+
+== a certificate for the address, not the name
+   way A, :real-host: (:ERROR CL+SSL::UNABLE-TO-MATCH-COMMON-NAME :TEXT
+                       "Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled."
+                       :IS-AN-ERROR? T)
+     the resolver was asked: ("127.0.0.2")
+   way B, the caller's own stream: (:ERROR CL+SSL::UNABLE-TO-MATCH-COMMON-NAME
+                                    :TEXT
+                                    "Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled."
+                                    :IS-AN-ERROR? T)
+
+== a certificate for the name, from an authority not in :ca-file
+   way A, :real-host: (:ERROR CL+SSL:SSL-ERROR-VERIFY :TEXT
+                       "SSL verify error: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
+                       :IS-AN-ERROR? T)
+     the resolver was asked: ("127.0.0.2")
+   way B, the caller's own stream: (:ERROR CL+SSL:SSL-ERROR-VERIFY :TEXT
+                                    "SSL verify error: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
+                                    :IS-AN-ERROR? T)
+
+== common name site.test, alternative name other.test
+   way A, :real-host: (:STATUS 200 :OCTETS 5571 :URI "https://site.test:44481/")
+     the resolver was asked: ("127.0.0.2")
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5571 :CONNECTED-TO
+                                    "127.0.0.2:44481")
+   both ways accepted the common name although there is an alternative name: (T
+                                                                              T)
+   libcurl against the same certificate: (:TLS-FAILURE
+                                          "SSL: certificate subject name (site.test) does not match target hostname 'site.test'")
+
+== Drakma's default, :verify not given
+   a certificate from a stranger: (:STATUS 200 :OCTETS 5577 :URI
+                                   "https://site.test:41529/")
+   a certificate for other.test: (:STATUS 200 :OCTETS 5569 :URI
+                                  "https://site.test:34437/")
+
+== conclusion
+   drakma case 2: "pass: five checks hold; :verify :required must be given, the default checks nothing"
+[exit status 0]

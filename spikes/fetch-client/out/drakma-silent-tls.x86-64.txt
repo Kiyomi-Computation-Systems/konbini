@@ -1,0 +1,79 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/drakma-silent-tls.lisp
+
+== versions
+   directories added to the registry: ("drakma-2.0.10" "puri-20260406-4bbab89"
+                                       "chipz-20261226-4e2d5f7")
+   cl+ssl, usocket: ("cl-plus-ssl-20261219-7e2df33" "usocket-0.9.0")
+   OpenSSL: "OpenSSL 3.5.7 9 Jun 2026"
+
+== an answering peer, as a control
+   outcome: (:STATUS 200 :OCTETS 5567 :URI "https://site.test:35797/")
+
+== Drakma's only limit: :connection-timeout 2
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("still blocked after 30 s")
+   how the first one ended: NIL
+   ended within a second of the limit every time: NIL
+
+== Drakma's only limit: :connection-timeout 5
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("still blocked after 30 s")
+   how the first one ended: NIL
+   ended within a second of the limit every time: NIL
+
+== a read timeout of 2 s on a socket the caller made (way B)
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("still blocked after 30 s")
+   how the first one ended: NIL
+   ended within a second of the limit every time: NIL
+
+== :connection-timeout 2 with cl+ssl:*default-unwrap-stream-p* NIL
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("2.042" "2.016" "2.017" "2.011" "2.008")
+   how the first one ended: (:ERROR CL+SSL::SSL-ERROR-SSL :TEXT
+                             "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X7E0CA800D040) (SSL_get_error: 1). ERR_print_errors(): C06632CE0C7E0000:error:40000044:lib(128)::reason(68):cl+ssl/src/bio.lisp:0:Unexpected serious-condition IO-TIMEOUT in the Lisp BIO: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:38716, peer: 127.0.0.2:32961\" {12020A0763}>. "
+                             :IS-AN-ERROR? T)
+   ended within a second of the limit every time: T
+
+== sb-sys:with-deadline of 2 s around the call
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("2.002" "2.009" "2.010" "2.010" "2.002")
+   how the first one ended: (:ERROR SB-SYS:DEADLINE-TIMEOUT :TEXT
+                             "A deadline was reached after 2 seconds."
+                             :IS-AN-ERROR? NIL)
+   ended within a second of the limit every time: T
+
+== sb-sys:with-deadline of 5 s around the call
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("5.005" "5.009" "5.004" "5.005" "5.005")
+   how the first one ended: (:ERROR SB-SYS:DEADLINE-TIMEOUT :TEXT
+                             "A deadline was reached after 5 seconds."
+                             :IS-AN-ERROR? NIL)
+   ended within a second of the limit every time: T
+
+== sb-ext:with-timeout of 2 s around the call
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("2.001" "2.001" "2.001" "2.001" "2.001")
+   how the first one ended: (:ERROR SB-EXT:TIMEOUT :TEXT
+                             "Timeout occurred after 2 seconds." :IS-AN-ERROR?
+                             NIL)
+   ended within a second of the limit every time: T
+
+== sb-ext:with-timeout of 5 s around the call
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("5.001" "5.001" "5.001" "5.001" "5.001")
+   how the first one ended: (:ERROR SB-EXT:TIMEOUT :TEXT
+                             "Timeout occurred after 5 seconds." :IS-AN-ERROR?
+                             NIL)
+   ended within a second of the limit every time: T
+
+== the threads and the descriptors
+   threads still blocked: ("Drakma's only limit: :connection-timeout 2"
+                           "Drakma's only limit: :connection-timeout 5"
+                           "a read timeout of 2 s on a socket the caller made (way B)")
+   descriptors before, and now with the blocked ones open: (13 16)
+   blocked threads that ended once their peer was killed: 3
+
+== conclusion
+   drakma case 3: "pass: one check holds; the caller's with-deadline ends it, Drakma's own limits: none does"
+[exit status 0]

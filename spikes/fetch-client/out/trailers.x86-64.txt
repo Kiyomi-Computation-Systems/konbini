@@ -1,0 +1,59 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/trailers.lisp
+   SPIKE_BREAK: NIL
+   the cap, octets: 16384
+
+== no trailers
+   answer, status: 200
+   headers: (("transfer-encoding" . "chunked"))
+   body octets: 5
+   connected to: ("127.0.0.1" 37639)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 0
+   trailer lines the hop was given: 0
+   VmHWM growth, KiB: 448
+   malloc's growth at a trailer line, most, KiB (curl's own): 0
+   octets Lisp allocated, KiB: 35
+
+== 16 MB of trailers: 4,000 lines of 4,000 octets
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "more than 16384 octets of trailers"
+   condition: NIL
+   body octets delivered: 5
+   connected to: ("127.0.0.1" 46467)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16000000
+   trailer lines the hop was given: 5
+   VmHWM growth, KiB: 52
+   malloc's growth at a trailer line, most, KiB (curl's own): 44
+   octets Lisp allocated, KiB: 30
+
+== trailers of exactly the cap
+   answer, status: 200
+   headers: (("transfer-encoding" . "chunked"))
+   body octets: 5
+   connected to: ("127.0.0.1" 43249)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16384
+   trailer lines the hop was given: 16
+   VmHWM growth, KiB: 48
+   malloc's growth at a trailer line, most, KiB (curl's own): 39
+   octets Lisp allocated, KiB: 30
+
+== one octet more than the cap
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "more than 16384 octets of trailers"
+   condition: NIL
+   body octets delivered: 5
+   connected to: ("127.0.0.1" 41413)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16385
+   trailer lines the hop was given: 16
+   VmHWM growth, KiB: 52
+   malloc's growth at a trailer line, most, KiB (curl's own): 42
+   octets Lisp allocated, KiB: 30
+
+== conclusion
+   trailers: "pass: 16 MB of them stopped at 16384 octets, the peak grew by 52 KiB; exactly the cap passes, one octet more does not"
+[exit status 0]

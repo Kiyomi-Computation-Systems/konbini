@@ -1,0 +1,135 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/chosen-address.lisp
+   SPIKE_BREAK: ""
+   getaddrinfo slots of libcurl now recorded: 1
+
+== what this process's system resolver says
+   site.test: "Name service error in \"getaddrinfo\": -11 (System error)"
+   localhost: (127 0 0 1)
+
+== control, nothing forced: answers-b.test
+   answered by: "from B"
+   the transport reports: ("127.0.0.1" 37053)
+   libcurl asked getaddrinfo for: ("answers-b.test" "answers-b.test")
+   new connections at B: 1
+
+== control, nothing forced: localhost
+   answered by: "from B"
+   the transport reports: ("127.0.0.1" 37053)
+   libcurl asked getaddrinfo for: NIL
+   new connections at B: 1
+
+== a .test name nothing can answer
+   URL: "http://site.test:37053/"
+   the caller's resolver was asked: ("site.test")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 1 Host: site.test:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== a name the system resolver answers B
+   URL: "http://answers-b.test:37053/"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 2 Host: answers-b.test:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== localhost
+   URL: "http://localhost:37053/"
+   the caller's resolver was asked: ("localhost")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 3 Host: localhost:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== trailing dot
+   URL: "http://site.test.:37053/"
+   the caller's resolver was asked: ("site.test")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 4 Host: site.test.:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== trailing dot on localhost
+   URL: "http://localhost.:37053/"
+   the caller's resolver was asked: ("localhost")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 5 Host: localhost.:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== upper case
+   URL: "http://ANSWERS-B.TEST:37053/"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 6 Host: ANSWERS-B.TEST:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== no port in the URL
+   URL: "http://answers-b.test/"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 7 Host: answers-b.test"
+   libcurl asked getaddrinfo for: NIL
+
+== another port in the URL
+   URL: "http://answers-b.test:1/"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 8 Host: answers-b.test:1"
+   libcurl asked getaddrinfo for: NIL
+
+== userinfo that looks like a host
+   URL: "http://site.test@localhost:37053/"
+   the caller's resolver was asked: ("localhost")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 9 Host: localhost:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== IPv6 literal
+   URL: "http://[::1]:37053/"
+   the caller's resolver was asked: ("::1")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 10 Host: [::1]:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== numeric address B in the URL
+   URL: "http://127.0.0.1:37053/"
+   the caller's resolver was asked: ("127.0.0.1")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 11 Host: 127.0.0.1:37053"
+   libcurl asked getaddrinfo for: NIL
+
+== numeric address B as one number
+   URL: "http://2130706433:37053/"
+   the caller's resolver was asked: ("127.0.0.1")
+   the transport reports: ("127.0.0.2" 37053)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 12 Host: 127.0.0.1:37053"
+   libcurl asked getaddrinfo for: NIL
+VERDICT 1 | pass | 12 of 12 URL shapes reached only A with no name looked up; controls without a forced address reached B
+
+== not part of the verdict: a resolver that never returns
+   hop deadline, seconds: 1
+   after 3 seconds the call has: :NOT-RETURNED
+   its thread is alive: T
+   what this shows: "the hop's deadline starts in the hop; nothing here bounds the resolver"
+[exit status 0]

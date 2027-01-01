@@ -1,0 +1,76 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/drakma-chosen-address.lisp
+
+== versions
+   directories added to the registry: ("drakma-2.0.10" "puri-20260406-4bbab89"
+                                       "chipz-20261226-4e2d5f7")
+   cl+ssl, usocket: ("cl-plus-ssl-20261219-7e2df33" "usocket-0.9.0")
+   OpenSSL: "OpenSSL 3.5.7 9 Jun 2026"
+
+== controls: no address is forced
+   site.test: (:ERROR USOCKET:NS-HOST-NOT-FOUND-ERROR :TEXT
+               "Condition USOCKET:NS-HOST-NOT-FOUND-ERROR was signalled."
+               :IS-AN-ERROR? T)
+     the resolver was asked: ("site.test")
+     connections that reached the server: 0
+   localhost (served on 127.0.0.2 only): (:ERROR USOCKET:TIMEOUT-ERROR :TEXT
+                                          "Condition USOCKET:TIMEOUT-ERROR was signalled."
+                                          :IS-AN-ERROR? T)
+     the resolver was asked: ("localhost")
+     connections that reached the server: 0
+
+== way A: :real-host, the address as text
+   site.test: (:STATUS 200 :OCTETS 5 :URI "http://site.test:43603/feed")
+     the resolver was asked: ("127.0.0.2")
+     connections that reached the server: 1
+   localhost: (:STATUS 200 :OCTETS 5 :URI "http://localhost:43603/feed")
+     the resolver was asked: ("127.0.0.2")
+     connections that reached the server: 1
+   what http-request returns about the address (:uri is all): "http://site.test:43603/feed"
+
+== way A with :want-stream t, and the socket dug out of the stream
+   connected to, by getpeername: "127.0.0.2:43603"
+
+== way B: :stream, a socket the caller connected
+   site.test: (:STATUS 200 :OCTETS 5 :CONNECTED-TO "127.0.0.2:43603")
+     the resolver was asked: ("127.0.0.2")
+     connections that reached the server: 1
+   localhost: (:STATUS 200 :OCTETS 5 :CONNECTED-TO "127.0.0.2:43603")
+     the resolver was asked: ("127.0.0.2")
+     connections that reached the server: 1
+
+== way A when *no-proxy-domains* holds the URL's host
+   site.test: (:ERROR USOCKET:NS-HOST-NOT-FOUND-ERROR :TEXT
+               "Condition USOCKET:NS-HOST-NOT-FOUND-ERROR was signalled."
+               :IS-AN-ERROR? T)
+     the resolver was asked: ("site.test")
+     connections that reached the server: 0
+   :real-host was silently ignored: T
+
+== the server's log
+   Host headers received: ("HEADER 1 Host: site.test:43603"
+                           "HEADER 1 User-Agent: Drakma/2.0.10 (SBCL 2.7.0; Linux; 7.2.15-76070215-generic; http://weitz.de/drakma/)"
+                           "HEADER 1 Accept: */*" "HEADER 1 Connection: close"
+                           "HEADER 2 Host: localhost:43603"
+                           "HEADER 2 User-Agent: Drakma/2.0.10 (SBCL 2.7.0; Linux; 7.2.15-76070215-generic; http://weitz.de/drakma/)"
+                           "HEADER 2 Accept: */*" "HEADER 2 Connection: close"
+                           "HEADER 3 Host: site.test:43603"
+                           "HEADER 3 User-Agent: Drakma/2.0.10 (SBCL 2.7.0; Linux; 7.2.15-76070215-generic; http://weitz.de/drakma/)"
+                           "HEADER 3 Accept: */*" "HEADER 3 Connection: close"
+                           "HEADER 4 Host: site.test:43603"
+                           "HEADER 4 User-Agent: Drakma/2.0.10 (SBCL 2.7.0; Linux; 7.2.15-76070215-generic; http://weitz.de/drakma/)"
+                           "HEADER 4 Accept: */*" "HEADER 4 Connection: close"
+                           "HEADER 5 Host: localhost:43603"
+                           "HEADER 5 User-Agent: Drakma/2.0.10 (SBCL 2.7.0; Linux; 7.2.15-76070215-generic; http://weitz.de/drakma/)"
+                           "HEADER 5 Accept: */*" "HEADER 5 Connection: close")
+
+== a refused connection, with :connection-timeout 3
+   outcome: (:ERROR USOCKET:TIMEOUT-ERROR :TEXT
+             "Condition USOCKET:TIMEOUT-ERROR was signalled." :IS-AN-ERROR? T)
+   seconds until Drakma said so: "3.001"
+
+== can the resolver be given?
+   special variables of usocket that name a resolver or a host: (USOCKET:*WILDCARD-HOST*)
+
+== conclusion
+   drakma case 1: "pass: six checks hold; but only way B reports the address, and there the caller connects, not Drakma"
+[exit status 0]

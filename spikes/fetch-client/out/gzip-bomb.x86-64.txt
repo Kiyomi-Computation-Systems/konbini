@@ -1,0 +1,284 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/gzip-bomb.lisp
+
+== versions
+   curl: "libcurl/8.20.0 GnuTLS/3.8.13 zlib/1.3.1 zstd/1.5.6 libidn2/2.3.8 libpsl/0.21.5 nghttp2/1.69.0 mit-krb5/1.21"
+
+== the bodies
+   octets it inflates to: 1073741824
+   gzip body octets: 1042069
+   the limit: 1048576
+   the limit given to the hop: 1048576
+
+== gzip bomb, early size check on, no Content-Length
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Would have exceeded max file size"
+   condition: NIL
+   body octets delivered: 1048576
+   connected to: ("127.0.0.1" 38303)
+   used a proxy: NIL
+   octets handed to the caller: 1048576
+   octets the server had written (head included): 8261
+   VmHWM before and after, KiB: (57828 59356)
+   VmHWM growth, KiB: 1528
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== gzip bomb, write callback alone
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 16384 bytes"
+   condition: NIL
+   body octets delivered: 1064960
+   connected to: ("127.0.0.1" 34127)
+   used a proxy: NIL
+   octets handed to the caller: 1048576
+   octets the server had written (head included): 8261
+   VmHWM before and after, KiB: (57584 58944)
+   VmHWM growth, KiB: 1360
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: Content-Encoding: gzip, gzip, early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Would have exceeded max file size"
+   condition: NIL
+   body octets delivered: 1048576
+   connected to: ("127.0.0.1" 36557)
+   used a proxy: NIL
+   octets handed to the caller: 1048576
+   octets the server had written (head included): 2713
+   VmHWM before and after, KiB: (57640 58992)
+   VmHWM growth, KiB: 1352
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: Content-Encoding: gzip, gzip, early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 16384 bytes"
+   condition: NIL
+   body octets delivered: 1064960
+   connected to: ("127.0.0.1" 36379)
+   used a proxy: NIL
+   octets handed to the caller: 1048576
+   octets the server had written (head included): 2713
+   VmHWM before and after, KiB: (57620 58964)
+   VmHWM growth, KiB: 1344
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: deflate (zlib wrapper), early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Would have exceeded max file size"
+   condition: NIL
+   body octets delivered: 1048576
+   connected to: ("127.0.0.1" 46023)
+   used a proxy: NIL
+   octets handed to the caller: 1048576
+   octets the server had written (head included): 1042129
+   VmHWM before and after, KiB: (57772 59096)
+   VmHWM growth, KiB: 1324
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: deflate (zlib wrapper), early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 16384 bytes"
+   condition: NIL
+   body octets delivered: 1064960
+   connected to: ("127.0.0.1" 44857)
+   used a proxy: NIL
+   octets handed to the caller: 1048576
+   octets the server had written (head included): 1042129
+   VmHWM before and after, KiB: (57676 59020)
+   VmHWM growth, KiB: 1344
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: deflate (raw), early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Would have exceeded max file size"
+   condition: NIL
+   body octets delivered: 1048576
+   connected to: ("127.0.0.1" 39971)
+   used a proxy: NIL
+   octets handed to the caller: 1048576
+   octets the server had written (head included): 1042123
+   VmHWM before and after, KiB: (57724 59048)
+   VmHWM growth, KiB: 1324
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: deflate (raw), early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 16384 bytes"
+   condition: NIL
+   body octets delivered: 1064960
+   connected to: ("127.0.0.1" 42539)
+   used a proxy: NIL
+   octets handed to the caller: 1048576
+   octets the server had written (head included): 1042123
+   VmHWM before and after, KiB: (57692 59036)
+   VmHWM growth, KiB: 1344
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: zstd, not asked for, early size check on
+   failure: :REFUSED-ENCODING
+   curl's code: 23
+   curl's message: "Content-Encoding \"zstd\" was not asked for"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 36681)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 32843
+   VmHWM before and after, KiB: (57668 57780)
+   VmHWM growth, KiB: 112
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: zstd, not asked for, early size check off
+   failure: :REFUSED-ENCODING
+   curl's code: 23
+   curl's message: "Content-Encoding \"zstd\" was not asked for"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 38293)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 32843
+   VmHWM before and after, KiB: (57644 57692)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: br, not asked for, a body of "hello"
+   failure: :REFUSED-ENCODING
+   curl's code: 23
+   curl's message: "Content-Encoding \"br\" was not asked for"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 42205)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 76
+   VmHWM before and after, KiB: (57568 57616)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: an encoding curl does not know
+   failure: :REFUSED-ENCODING
+   curl's code: 23
+   curl's message: "Content-Encoding \"x-odd\" was not asked for"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 33849)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 75
+   VmHWM before and after, KiB: (57568 57616)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: zstd under a second Content-Encoding line
+   failure: :REFUSED-ENCODING
+   curl's code: 23
+   curl's message: "Content-Encoding \"ZSTD\" was not asked for"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 43297)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 76
+   VmHWM before and after, KiB: (57584 57632)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: zstd named in an interim head only
+   failure: :REFUSED-ENCODING
+   curl's code: 23
+   curl's message: "Content-Encoding \"zstd\" was not asked for"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 46519)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 107
+   VmHWM before and after, KiB: (57604 57652)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: zstd on a folded line
+   failure: :REFUSED-ENCODING
+   curl's code: 23
+   curl's message: "Content-Encoding \"zstd\" was not asked for"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 40217)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 55
+   VmHWM before and after, KiB: (57624 57672)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: zstd as a transfer coding
+   failure: :TRANSFER-FAILURE
+   curl's code: 61
+   curl's message: "Unsolicited Transfer-Encoding (zstd) found"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 33371)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 54
+   VmHWM before and after, KiB: (57632 57680)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: Content-Encoding: identity
+   answer, status: 200
+   headers: (("content-encoding" . "identity"))
+   body octets: 10
+   connected to: ("127.0.0.1" 41293)
+   used a proxy: NIL
+   octets handed to the caller: 10
+   octets the server had written (head included): 57
+   VmHWM before and after, KiB: (57624 57672)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: x-gzip, another name of gzip
+   answer, status: 200
+   headers: (("content-type" . "text/plain") ("content-encoding" . "x-gzip"))
+   body octets: 1000
+   connected to: ("127.0.0.1" 38837)
+   used a proxy: NIL
+   octets handed to the caller: 1000
+   octets the server had written (head included): 100
+   VmHWM before and after, KiB: (57568 57616)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
+
+== observation: zstd when nothing is asked for (:accept-encoding nil)
+   answer, status: 200
+   headers: (("content-type" . "text/plain") ("content-encoding" . "zstd"))
+   body octets: 10
+   connected to: ("127.0.0.1" 45295)
+   used a proxy: NIL
+   octets handed to the caller: 10
+   octets the server had written (head included): 79
+   VmHWM before and after, KiB: (57540 57588)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: NIL
+
+== observation: what curl sends when asked for all it has (:accept-encoding "")
+   answer, status: 200
+   headers: (("content-type" . "text/plain") ("content-encoding" . "identity"))
+   body octets: 0
+   connected to: ("127.0.0.1" 43223)
+   used a proxy: NIL
+   octets handed to the caller: 0
+   octets the server had written (head included): 73
+   VmHWM before and after, KiB: (57576 57624)
+   VmHWM growth, KiB: 48
+   Accept-Encoding as received: ("HEADER 1 Accept-Encoding: deflate, gzip, zstd")
+VERDICT 6 | pass | 1042069 octets inflating to 1073741824 stopped both ways; caller got 1048576 and 1048576; peak grew 1528 and 1360 KiB
+[exit status 0]
