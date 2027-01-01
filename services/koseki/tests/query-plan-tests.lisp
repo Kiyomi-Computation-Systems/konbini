@@ -151,9 +151,19 @@
   (with-database (path)
     (with-connection (connection path)
       ;; a look that finds nothing: first for what has expired, then for what is due and what is leased
-      (is equal '("SEARCH deletion_operations USING INDEX deletion_operations_expiring (lease_expires_at_ms<?)")
+      ;; both ends of each by the index: what is over, and what a wrong clock put far ahead
+      (is equal '("MULTI-INDEX OR"
+                  "INDEX 1"
+                  "SEARCH deletion_operations USING INDEX deletion_operations_expiring (lease_expires_at_ms<?)"
+                  "INDEX 2"
+                  "SEARCH deletion_operations USING INDEX deletion_operations_expiring (lease_expires_at_ms>?)"
+                  "USE TEMP B-TREE FOR ORDER BY")
           (plan-of path (lambda () (leased-recover! connection +store-now+))))
-      (is equal '("SEARCH o USING INDEX deletion_operations_due (next_due_ms<?)"
+      (is equal '("MULTI-INDEX OR"
+                  "INDEX 1"
+                  "SEARCH o USING INDEX deletion_operations_due (next_due_ms<?)"
+                  "INDEX 2"
+                  "SEARCH o USING INDEX deletion_operations_due (next_due_ms>?)"
                   "SEARCH a USING INDEX sqlite_autoindex_accounts_1 (subject=?)"
                   "USE TEMP B-TREE FOR ORDER BY"
                   "SEARCH deletion_operations USING INDEX deletion_operations_expiring (lease_expires_at_ms>?)")

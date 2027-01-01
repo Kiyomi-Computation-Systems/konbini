@@ -68,6 +68,17 @@ identifier only, since it holds the token of a lease."
 (defconstant +deletion-retry-cap-seconds+ 3600
   "The longest pause after a failure (ADR 0012, \"Leases, retries, and blocking\").")
 
+(defconstant +longest-legitimate-wait-ms+ 3600000
+  "The longest that anything of deletion work can have to wait: the largest pause after a failure and the
+largest lease (ADR 0012's limits) are both 3600 s. A stored instant further ahead than this can only
+come from a clock that was wrong ahead when it was written, and is taken for passed (MD-LIF-128).")
+
+(defun deletion-wait-over? (instant now)
+  "True when INSTANT, the due time of an operation or the expiry of its lease, is no longer waited for at
+NOW, both Unix milliseconds: it is NOW or before, or more than +LONGEST-LEGITIMATE-WAIT-MS+ after it."
+  (or (<= instant now)
+      (< +longest-legitimate-wait-ms+ (- instant now))))
+
 ;;; What the rules take. PARTICIPANTS may come in any order: a rule that speaks of the first one sorts.
 
 (defun %participants? (value)

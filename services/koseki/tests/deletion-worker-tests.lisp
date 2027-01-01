@@ -282,6 +282,46 @@ unless START? is NIL. Afterwards it is ended, and nothing that it logged may tel
            (true (plusp drawn))
            (true (plusp begun))))))))
 
+(define-test a-millisecond-before-the-due-time-a-look-claims-nothing-and-takes-no-write-lock
+  ;; The worker's clock stands one millisecond before the due time, and then at it.
+  ;; WATCHED: due a second early
+  (let ((drawn 0) (begun 0))
+    (worker-call-encapsulated
+     'konbini.lib.sqlite:call-with-write-transaction 'carry-begun
+     (lambda (next &rest arguments)
+       (when (search "worker deletion" (sb-thread:thread-name sb-thread:*current-thread*))
+         (incf begun))
+       (apply next arguments))
+     (lambda ()
+       (with-carry-world (world :start? nil
+                                :before (lambda (connection)
+                                          (execute! connection "UPDATE deletion_operations SET next_due_ms = ?"
+                                                    (1+ +store-now+))))
+         (let ((random-octets (carry-world-random-octets world)))
+           (setf (carry-world-random-octets world) (lambda (count)
+                                                     (incf drawn)
+                                                     (funcall random-octets count)))
+           (carry-start! world)
+           (carry-await-looks! world)
+           (is equal '(0 0) (list drawn begun))
+           (is equal "pending" (carry-state world))
+           (is equal '() (carry-world-calls world))
+           (setf (carry-world-time world) (1+ +store-now+))
+           (carry-await-state! world "completed")))))))
+
+(define-test a-deletion-admitted-while-the-clock-ran-a-year-ahead-is-carried-out-once-it-is-set-right
+  ;; MD-LIF-128: its due time is a year away. WATCHED: the bound left out of the SQL; compared with >=
+  (with-carry-world (world :start? nil :deletion? nil
+                           :before (lambda (connection)
+                                     (let ((ahead (+ +store-now+ (* 365 86400000))))
+                                       (deletion-add! connection :created-at ahead :next-due ahead))))
+    (carry-start! world)
+    ;; a worker that takes it has completed it long before the twelfth heartbeat
+    (await! "the completion or twelve heartbeats"
+            (lambda () (or (equal "completed" (carry-state world)) (<= 12 (carry-world-looks world)))))
+    (is equal "completed" (carry-state world))
+    (is equal *carry-confirmed* (carry-statuses world))))
+
 ;;; What each answer of the port becomes
 
 (define-test a-deletion-is-carried-out-to-its-end
@@ -419,6 +459,112 @@ unless START? is NIL. Afterwards it is ended, and nothing that it logged may tel
       (is = 2 (count :answered steps))
       (is equal '(:beat :written) (subseq steps (1+ (position :answered steps))
                                           (+ 3 (position :answered steps)))))))
+
+;; of a mutant that lived: the handle kept after a stale answer, which the next look forgets
+(define-test after-a-call-that-outlasted-its-lease-the-worker-holds-nothing
+  ;; ADR 0012 AC 21; decision 31. Both writes that may follow a call: the confirmation and the failure.
+  ;; WATCHED: the lease still held at the next look
+  (dolist (answer (list (list :purged (cons +store-subject+ +deletion-id+))
+                        (list :unavailable "database_unavailable")))
+    (let ((holding '()))
+      (with-carry-world (world :start? nil)
+        (setf (carry-world-port world)
+              (lambda (&rest arguments)
+                (declare (ignore arguments))
+                (incf (carry-world-time world) 300000)
+                (values-list answer)))
+        (worker-call-encapsulated
+         'konbini.service.koseki::%deletion-look! 'carry-held
+         (lambda (next service policy context connection held)
+           ;; whether, and not what: a token is not printed
+           (when (= 1 (length (carry-world-calls world)))
+             (push (and held t) holding))
+           (funcall next service policy context connection held))
+         (lambda ()
+           (carry-start! world)
+           (await! "a look after the call" (lambda () holding))
+           (carry-await-looks! world)))
+        (is eq nil (first (last holding)) "~A" (first answer))))))
+
+;;; The write-ahead log after a deletion (FL-APP-26)
+
+(alexandria:define-constant +carry-gone+ '("rencanaryq" "Ren Canaryq" "phc-canaryq") :test #'equal
+  :documentation "The login name, the display name and the password verifier of the person of these tests.")
+
+(defun carry-person! (connection)
+  "Make the account of the world the person of +CARRY-GONE+, with a password, a session and a token."
+  (destructuring-bind (login display phc) +carry-gone+
+    (execute! connection "UPDATE accounts SET login_name = ?, display_name = ?" login display)
+    (execute! connection "INSERT INTO password_credentials (subject, phc, version) VALUES (?, ?, 1)"
+              +store-subject+ phc)
+    (store-session! connection (store-keys) (store-credential))))
+
+(defun carry-verifier (connection)
+  "The octets of the session's verifier."
+  (query-value connection "SELECT verifier FROM sessions"))
+
+(defun carry-log (world)
+  "The octets of the -wal of the world's database, none when there is no such file."
+  (let ((log (concatenate 'string (carry-world-path world) "-wal")))
+    (if (probe-file log)
+        (octets-of log)
+        (make-array 0 :element-type '(unsigned-byte 8)))))
+
+(defun carry-in-log (world verifier)
+  "What of the person stands in the log: the texts of +CARRY-GONE+ and :VERIFIER."
+  (let ((octets (carry-log world)))
+    (append (remove-if-not (lambda (text) (search (utf-8 text) octets)) +carry-gone+)
+            (and (search (if (stringp verifier) (utf-8 verifier) verifier) octets)
+                 (list :verifier)))))
+
+(define-test after-a-deletion-the-log-holds-nothing-of-the-person
+  ;; WATCHED: no truncation after the finalization; PASSIVE in the place of TRUNCATE
+  (with-carry-world (world :start? nil :before #'carry-person!)
+    (let ((verifier (carry-verifier (carry-world-connection world))))
+      ;; or the search would show nothing
+      (is = 4 (length (carry-in-log world verifier)))
+      (carry-start! world)
+      (carry-await-state! world "completed")
+      (carry-await-looks! world)
+      (is equal '() (carry-in-log world verifier))
+      (is = 0 (length (carry-log world))))))
+
+(defun carry-maintain! (world)
+  "Run the maintenance worker of the world's service to the end of its first run."
+  (let ((supervisor
+          (konbini.lib.lifecycle:make-supervisor
+           (list (konbini.lib.lifecycle:make-worker-declaration
+                  :name "maintenance" :critical? nil :stall-threshold-ms 300000
+                  :function (konbini.service.koseki::%maintenance-body (carry-service world))))
+           :clock (lambda () (carry-world-now world))
+           :restart-max 5 :restart-window-seconds 3600 :cancel-wait-ms 10000
+           :jitter (constantly 0) :on-event (constantly nil) :autonomous? nil)))
+    (konbini.lib.lifecycle:start-supervisor! supervisor (open-context))
+    (unwind-protect
+         (await! "the end of a maintenance run"
+                 (lambda () (carry-events world "maintenance_completed")))
+      (konbini.lib.lifecycle:drain-supervisor! supervisor)
+      (await! "the end of the maintenance worker"
+              (lambda () (null (worker-threads '("maintenance")))))
+      (konbini.lib.lifecycle:stop-supervisor! supervisor (open-context)))))
+
+(define-test a-reader-holds-the-log-and-the-next-maintenance-run-empties-it
+  ;; The deletion completes all the same. WATCHED: a busy log taken for an error of the worker; no
+  ;; truncation at the end of a maintenance run
+  (with-carry-world (world :start? nil :before #'carry-person!)
+    (let ((verifier (carry-verifier (carry-world-connection world))))
+      (with-connection (reader (carry-world-path world))
+        (with-read-transaction (reader)
+          (query-value reader "SELECT count(*) FROM accounts")
+          (carry-start! world)
+          (carry-await-state! world "completed")
+          ;; a look after the one that finalized: the truncation has given up
+          (carry-await-looks! world)))
+      (is = 0 (carry-world-failures world))
+      (is = 4 (length (carry-in-log world verifier)))
+      (carry-maintain! world)
+      (is equal '() (carry-in-log world verifier))
+      (is = 0 (length (carry-log world))))))
 
 ;;; Crashes
 

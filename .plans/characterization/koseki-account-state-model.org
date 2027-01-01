@@ -1283,8 +1283,10 @@ database connection, never a request-pool connection.
 | =koseki.deletion.retry-base-seconds= | First retry delay; doubles per failure, capped at 3600 | 60 | 1 through 3600 |
 | =koseki.deletion.max-attempts= | Failed attempts allowed for one participant, or for the finalization step, before the operation blocks | 10 | 1 through 100 |
 
-- The worker wakes on admission (DEL-01), on resumption (DEL-06), and at the
-  earliest next-eligible time or lease expiry. At each wake it first applies
+- The worker looks once a second, so it meets an admission (DEL-01), a
+  resumption (DEL-06), the earliest next-eligible time and a lease expiry
+  within a second; nothing wakes it. (Amended 2026-12-31, MD-LIF-128: the
+  text said the worker wakes on each of these.) At each look it first applies
   DEL-07 to expired leases, then claims due work. While its claim gate is
   closed it claims nothing; DEL-07 still applies (ADR 0007, "Leased work").
 - Recovery does not depend on this worker. The maintenance worker applies

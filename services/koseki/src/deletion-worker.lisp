@@ -118,6 +118,7 @@ the failure could be written, so that the next look tries again."
         (:completed
          (log-service-event! service :info "deletion_completed" "operation_id" operation)
          (worker-progress! context)
+         (%empty-log! connection)
          (values :again nil))
         (:stale-lease (values :again nil))
         ((:not-permitted :not-written)
@@ -143,8 +144,7 @@ lease that could not be given back is recovered when it expires, and the drain i
         (let* ((operation (and held (find-deletion-operation connection (car held))))
                (step (next-deletion-step :cancellation cancellation
                                          :gate-open? (funcall gate)
-                                         :operation operation :token (cdr held)
-                                         :build (service-deletion-participants service))))
+                                         :operation operation :token (cdr held))))
           (ecase (first step)
             (:leave (values :leave nil))
             (:release
@@ -176,7 +176,7 @@ token. At each look:
      WORKER-HEARTBEAT!; JUDGE-PURGE-ANSWER; then, in a new transaction at a new reading of SERVICE-NOW,
      ACKNOWLEDGE-PARTICIPANT!, RECORD-NOT-IN-BUILD! or FAIL-DELETION!. (:NOT-CALLED) writes and counts
      nothing: wait 1 s;
-   - :FINALIZE: ask the gate once more; FINALIZE-DELETION!. A DATABASE-ERROR, and :NOT-PERMITTED, are
+   - :FINALIZE: ask the gate once more; FINALIZE-DELETION!, and after a completion %EMPTY-LOG!. A DATABASE-ERROR, and :NOT-PERMITTED, are
      FAIL-DELETION! with the reason \"finalization_failed\" in a new transaction (the owner's answer 14A,
      its exception);
    - :RELEASE: RELEASE-DELETION!, once. :WAIT: 1 s. :FORGET: it holds nothing. :LEAVE: return.

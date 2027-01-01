@@ -998,7 +998,7 @@ of the store carry it out."
          (operation (and held
                          (find-deletion-operation (store-history-connection driver) (car held))))
          (step (next-deletion-step :cancellation nil :gate-open? t :operation operation
-                                   :token (cdr held) :build '("archives"))))
+                                   :token (cdr held))))
     (ecase (first step)
       (:claim (store-history-claim! driver))
       (:forget (setf (store-history-held driver) nil)

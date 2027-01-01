@@ -16,8 +16,9 @@
 
 All eight are always there. It shows no count, no due time and nothing of the lease.
 
-THE ONE PLACE OF THIS CHOICE, with the schema accounts.DeletionOperation of administration.yaml: the
-owner has not yet answered question 1 of the batch's plan, and both follow its recommended option A."
+The choice of members is made here and in one other place, the schema accounts.DeletionOperation of
+administration.yaml, both by the recommended option A of question 1 of the batch's plan, which the owner
+has not yet answered."
   (%require-unprinted operation 'deletion-operation)
   (flet ((word (key words) (cdr (assoc key words))))
     (let ((completed-at (deletion-operation-completed-at operation)))

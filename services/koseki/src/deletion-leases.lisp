@@ -14,29 +14,40 @@
 ;;;; before its expiry (decision 31 of the Phase 3 plan). A token is never logged, answered or put in a
 ;;;; condition.
 ;;;;
-;;;; A clock that is set back or forward. Every instant here is NOW of the caller, and a stored expiry is
-;;;; compared with it and with nothing else. Set back, a lease lives longer by the step: its holder works
-;;;; on, its next acknowledgement makes the expiry NOW and a lease's life again, and the lease of a dead
-;;;; process is recovered late by the step, never before its time and never not at all. Set forward, a
-;;;; lease in use is taken for expired: its holder writes nothing more, one expiry is counted, and the
-;;;; next call of the participant answers :ALREADY-PURGED.
+;;;; A clock that is set back or forward. Every instant here is NOW of the caller. A claim and a recovery
+;;;; judge a stored due time or expiry by DELETION-WAIT-OVER?; the steps of a holder compare its expiry with
+;;;; NOW and with nothing else. Set back by a step that leaves an expiry at most an hour ahead, a lease
+;;;; lives longer by the step: its holder works on, its next acknowledgement makes the expiry NOW and a
+;;;; lease's life again, and the lease of a dead process is recovered late by the step. Set back further,
+;;;; a due time counts as passed and a lease as expired: the recovery takes it, also from a holder that
+;;;; is at work, whose next write then finds its token gone. Set forward, a lease in use is taken for
+;;;; expired: its holder writes nothing more, one expiry is counted, and the next call of the participant
+;;;; answers :ALREADY-PURGED.
 
 ;;; A DELETION-OPERATION as a LEASE, and back
 
-(defun %deletion-lease (operation failure-count)
+(defun %instant-at (instant now)
+  "INSTANT as a claim and a recovery at NOW see it: NOW itself when it is no longer waited for. NIL, and
+INSTANT as it is without a NOW."
+  (if (and instant now (deletion-wait-over? instant now))
+      now
+      instant))
+
+(defun %deletion-lease (operation failure-count &optional now)
   "The LEASE of OPERATION, a DELETION-OPERATION. FAILURE-COUNT is the count that the event would be
-charged to; an event that charges nothing gives it back as it was."
+charged to; an event that charges nothing gives it back as it was. NOW is given for a claim and a
+recovery, whose due time and expiry are then those of %INSTANT-AT; a holder's step gives none."
   (make-lease :state (ecase (deletion-operation-state operation)
                        ((:pending :retry) :waiting)
                        (:leased :leased)
                        ((:blocked :completed) :ended))
               :attempt (deletion-operation-attempts operation)
               :token (deletion-operation-lease-token operation)
-              :expires-at-ms (deletion-operation-lease-expires-at operation)
+              :expires-at-ms (%instant-at (deletion-operation-lease-expires-at operation) now)
               :generation (deletion-operation-lease-generation operation)
               :process-recoveries (deletion-operation-process-recoveries operation)
               :failure-count failure-count
-              :next-due-ms (deletion-operation-next-due operation)))
+              :next-due-ms (%instant-at (deletion-operation-next-due operation) now)))
 
 (defun %store-lease! (connection operation lease
                       &key reason
@@ -100,10 +111,10 @@ finalization when that is NIL."
 (defun %next-due-deletion (connection now)
   "The DELETION-OPERATION that a claim at NOW takes, or NIL. The table gives a due time to the pending and
 the retried ones and to no other. The statement does not name the states too: SQLite would then read by them
-and pass over the index of the due times."
+and pass over the index of the due times. Its two conditions on the due time are DELETION-WAIT-OVER?."
   (let ((id (query-value connection
-                         "SELECT o.id FROM deletion_operations AS o JOIN accounts AS a ON a.subject = o.subject WHERE o.next_due_ms <= ? AND a.state = 'deletion-pending' ORDER BY o.process_recoveries > 0 DESC, o.next_due_ms, o.id LIMIT 1"
-                         now)))
+                         "SELECT o.id FROM deletion_operations AS o JOIN accounts AS a ON a.subject = o.subject WHERE (o.next_due_ms <= ? OR o.next_due_ms > ?) AND a.state = 'deletion-pending' ORDER BY o.process_recoveries > 0 DESC, o.next_due_ms, o.id LIMIT 1"
+                         now (+ now +longest-legitimate-wait-ms+))))
     (and id (find-deletion-operation connection id))))
 
 (defun deletion-due? (connection now)
@@ -114,12 +125,13 @@ worker with nothing to do takes no write lock and makes no token."
   (%require-times now)
   (and (%next-due-deletion connection now) t))
 
-(defun %leases-that-stand (connection)
-  "The LEASE of every operation that is leased, by whomever, also one that has expired."
+(defun %leases-that-stand (connection now)
+  "The LEASE of every operation that is leased, by whomever, also one that has expired, as a claim at NOW
+sees it."
   (mapcar (lambda (row)
             ;; no DESTRUCTURING-BIND: its condition would hold the token
             (multiple-value-bind (attempts token expires-at generation recoveries) (values-list row)
-              (make-lease :state :leased :attempt attempts :token token :expires-at-ms expires-at
+              (make-lease :state :leased :attempt attempts :token token :expires-at-ms (%instant-at expires-at now)
                           :generation generation :process-recoveries recoveries)))
           (query-rows connection
                       "SELECT attempts, lease_token, lease_expires_at_ms, lease_generation, process_recoveries FROM deletion_operations WHERE lease_expires_at_ms IS NOT NULL")))
@@ -146,7 +158,7 @@ worker with nothing to do takes no write lock and makes no token."
 (defun claim-deletion! (connection policy &key build token generation now claims-open?)
   "DEL-02: claim the operation that is next. Its identifier, or NIL when there is none to claim.
 
-Among those that are pending or in retry, whose due time is NOW or before and whose account is
+Among those that are pending or in retry, whose due time DELETION-WAIT-OVER? takes for passed and whose account is
 deletion-pending, the first by: process recoveries above 0, then due longest, then identifier. NIL too
 while a lease of GENERATION that has not expired stands, and when CLAIMS-OPEN?, a function of no argument
 that is asked last and inside this transaction, is false.
@@ -159,7 +171,7 @@ those of SNAPSHOT-AT-CLAIM. The process recoveries stay."
   (%require-unprinted generation '(and string (not (string 0))))
   (%require-unprinted claims-open? 'function)
   (let ((operation (%next-due-deletion connection now))
-        (others (%leases-that-stand connection)))
+        (others (%leases-that-stand connection now)))
     (when (and operation
                ;; "The worker holds at most one lease at a time"
                (notany (lambda (lease) (konbini.lib.leases:held? lease now generation)) others))
@@ -167,7 +179,7 @@ those of SNAPSHOT-AT-CLAIM. The process recoveries stay."
       ;; leased ones, is all that the isolation of recovered work has to see
       (multiple-value-bind (outcome lease)
           (konbini.lib.leases:claim
-           (%deletion-lease operation (deletion-operation-finalization-failures operation))
+           (%deletion-lease operation (deletion-operation-finalization-failures operation) now)
            policy now others :token token :generation generation)
         (when (and (eq :claimed outcome)
                    (funcall claims-open?)
@@ -292,7 +304,7 @@ and EXPIRES-AT: (ID OUTCOME PARTICIPANT), or NIL when another runner was first."
                  (eql expires-at (deletion-operation-lease-expires-at found)))
         (let ((target (charge-target (deletion-operation-participants found) build)))
           (multiple-value-bind (outcome lease)
-              (konbini.lib.leases:recover (%deletion-lease found (%failure-count found target))
+              (konbini.lib.leases:recover (%deletion-lease found (%failure-count found target) now)
                                           policy now :generation generation)
             (ecase outcome
               ((:not-leased :not-expired) nil)
@@ -310,7 +322,7 @@ and EXPIRES-AT: (ID OUTCOME PARTICIPANT), or NIL when another runner was first."
 ;; next-eligible time. process-recoveries is unchanged." "Charged recovery, at the limit. ... Become
 ;; blocked with the safe reason lease-expired."
 (defun recover-deletions! (connection policy &key build generation now (on-recovery (constantly nil)))
-  "DEL-07 for every lease that has expired at NOW, on CONNECTION in no transaction: one read of the
+  "DEL-07 for every lease that has expired at NOW, as DELETION-WAIT-OVER? says, on CONNECTION in no transaction: one read of the
 expired ones first, so that a look at nothing takes no write lock; then one write transaction for each,
 conditional on the token and the expiry that were read. A list of (ID OUTCOME PARTICIPANT), '() when
 nothing had expired or another runner was first. ON-RECOVERY, a function of the same three, is called after
@@ -335,8 +347,8 @@ asks the claim gate. Both workers call it."
   (%require-unprinted on-recovery 'function)
   (let ((recovered '()))
     (dolist (row (query-rows connection
-                             "SELECT id, lease_token, lease_expires_at_ms FROM deletion_operations WHERE lease_expires_at_ms <= ? ORDER BY lease_expires_at_ms, rowid"
-                             now))
+                             "SELECT id, lease_token, lease_expires_at_ms FROM deletion_operations WHERE lease_expires_at_ms <= ? OR lease_expires_at_ms > ? ORDER BY lease_expires_at_ms, rowid"
+                             now (+ now +longest-legitimate-wait-ms+)))
       (multiple-value-bind (id token expires-at) (values-list row)
         (let ((entry (%recover-deletion! connection policy id token expires-at build generation now)))
           (when entry

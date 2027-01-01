@@ -137,7 +137,7 @@ in the same opening."
      (declare (ignore akaibu))
      (is equal '(:unavailable "participant_error")
          (pp-call-with-purge (constantly nil) ask))
-     (is equal '("participant" "archives" "operation" "condition")
+     (is equal '("participant" "archives" "operation_id" "condition")
          (remove +pt-operation+
                  (butlast (cddr (find "deletion_participant_failed" (funcall events)
                                       :key #'second :test #'string=)))

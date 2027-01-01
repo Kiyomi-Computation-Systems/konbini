@@ -915,6 +915,36 @@ filter is skipped and the statement runs with the authority of the library."
 QUERY-ROWS refuses or a read of the history table."
   (%run connection sql '() t t))
 
+(defun %checkpoint-truncate (connection)
+  "PRAGMA wal_checkpoint(TRUNCATE) on CONNECTION: :TRUNCATED when every commit is in the main file and the
+log is empty, :BUSY when SQLite says that the checkpoint was not whole."
+  (ematch (%query-internal connection "PRAGMA wal_checkpoint(TRUNCATE)")
+    ((list (list 0 _ _)) :truncated)
+    ((list (list _ _ _)) :busy)))
+
+(defun truncate-log! (connection)
+  "Move every commit in the -wal of CONNECTION's database into the main file and empty the log (PRAGMA
+wal_checkpoint(TRUNCATE)): until then the log holds what has been deleted since (FL-APP-26). Two outcomes:
+
+  :TRUNCATED  the log is empty
+  :BUSY       the checkpoint could not be completed, most often because another connection is in a
+              transaction. It is no error: nothing is lost, and a later call does it
+
+It waits for such a connection for as long as the busy timeout of CONNECTION, and no other writer writes
+meanwhile. CONNECTION has a role that writes, :REQUEST, :WORKER, :SUPERVISOR or :MIGRATION, and is in no
+transaction: anything else is a CONNECTION-MISUSE, :ROLE or :IN-TRANSACTION. :VERIFIER and :BACKUP never
+checkpoint. Any other failure of SQLite is a DATABASE-ERROR, as EXECUTE! has it."
+  (check-type connection connection)
+  (with-connection-guard (connection)
+    (unless (connection-handle connection)
+      (%misuse connection :closed))
+    (unless (member (connection-role connection) '(:request :worker :supervisor :migration))
+      (%misuse connection :role))
+    (unless (zerop (connection-transaction-depth connection))
+      (%misuse connection :in-transaction))
+    (handler-case (%checkpoint-truncate connection)
+      (database-busy () :busy))))
+
 (defun %execute-internal! (connection sql &rest parameters)
   "Run SQL, a statement the library itself runs, such as the history table's
 CREATE TABLE and INSERT. Return no value."

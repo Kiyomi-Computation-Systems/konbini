@@ -154,7 +154,7 @@ image: see CALL-WITH-DIRECTORY.")
                 #:admit-deletion! #:request-deletion! #:delete-own-account! #:resume-deletion!
                 #:deletion-due? #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
                 #:release-deletion! #:recover-deletions! #:finalize-deletion!
-                #:next-deletion-step #:koseki-stall-thresholds-seconds #:make-koseki-supervisor
+                #:next-deletion-step #:deletion-wait-over? #:koseki-stall-thresholds-seconds #:make-koseki-supervisor
                 #:service-deletion-participants #:service-deletion-policy
                 #:deleted-account #:make-deleted-account #:deleted-account-subject
                 #:deleted-account-deleted-at)

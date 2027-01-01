@@ -162,7 +162,7 @@ values, the state and the outcome of the library."
 (defun enumeration-next-step (state)
   (next-deletion-step :cancellation nil :gate-open? (getf state :gate-open?)
                       :operation (and (getf state :held) (enumeration-operation state))
-                      :token (enumeration-text (getf state :held)) :build (getf state :build)))
+                      :token (enumeration-text (getf state :held))))
 
 (defun enumeration-changed (state &rest changes)
   (alexandria:mappend (lambda (entry) (list (car entry) (getf changes (car entry) (cdr entry))))
@@ -261,7 +261,7 @@ values, the state and the outcome of the library."
   "As the worker is cancelled for a drain: NEXT-DELETION-STEP says whether there is a lease to release."
   (let* ((closed (enumeration-changed state :gate-open? nil :held nil))
          (step (next-deletion-step
-                :cancellation :drain :gate-open? nil :build (getf state :build)
+                :cancellation :drain :gate-open? nil
                 :operation (and (getf state :held) (enumeration-operation state))
                 :token (enumeration-text (getf state :held)))))
     (multiple-value-bind (outcome lease)
@@ -499,7 +499,8 @@ commands and outcomes, and a list of what differed."
             (values trail found)
             (let* (;; mostly what the worker would do, or nothing much would happen
                    (command (if (zerop (draw-below source 3))
-                                (draw-choice source *enumeration-commands*)
+                                ;; a clock set back is here alone: the pure rules have no bound
+                                (draw-choice source (cons '(:clock :back) *enumeration-commands*))
                                 (case (first (nth-value 1 (enumeration-run state '(:look))))
                                   (:claim (draw-choice source '((:claim) (:claim) (:clock :due)
                                                                 (:resume)

@@ -35,7 +35,7 @@ has returned, so after its commit."
     (error (condition)
       (%emit! application :error "deletion_participant_failed"
               "participant" (service-spec-deletion-participant spec)
-              "operation" operation
+              "operation_id" operation
               "condition" (symbol-name (type-of condition)))
       (values :unavailable "participant_error"))))
 
@@ -58,7 +58,7 @@ specification. It signals no ERROR. Its values are one of
   :NOT-RUNNING             the participant is enabled and its service is not :RUNNING: nothing was called
 
 Any other ERROR of the purge is :UNAVAILABLE \"participant_error\", and one event of the application,
-\"deletion_participant_failed\" at :ERROR, with the fields participant, operation and condition, which is
+\"deletion_participant_failed\" at :ERROR, with the fields participant, operation_id and condition, which is
 the type of the condition and never its report. It holds no subject."
   (check-type application application-runtime)
   (lambda (participant &key subject operation)

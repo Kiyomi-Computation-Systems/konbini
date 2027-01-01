@@ -25,6 +25,11 @@
 (defconstant +retry-base-ms+ 60000 "koseki.deletion.retry-base-seconds, its default.")
 (defconstant +retry-cap-ms+ 3600000 "\"Doubles per failure, capped at 3600\".")
 
+(defconstant +longest-wait-ms+ 3600000
+  "The largest backoff and the largest lease: an instant further ahead is of a wrong clock (MD-LIF-128).")
+
+(defconstant +set-back-ms+ 4000000 "How far back (:CLOCK :BACK) puts the clock: past the bound.")
+
 (defun initial-work (&key participants build limit free-recovery-limit)
   "The state of the machine right after DEL-01, for a snapshot of PARTICIPANTS, the running BUILD, the LIMIT
 of the failures and the FREE-RECOVERY-LIMIT: \"create pending work, due immediately, with subject ID,
@@ -58,6 +63,11 @@ finalization failure count\"."
        (getf state :held)
        (eql (getf state :held) (getf state :token))
        (< (getf state :now) (getf state :expires-at))))
+
+(defun passed? (state instant)
+  "True when INSTANT is no longer waited for."
+  (or (<= instant (getf state :now))
+      (> (- instant (getf state :now)) +longest-wait-ms+)))
 
 (defun in-build? (state participant)
   (member (first participant) (getf state :build) :test #'string=))
@@ -175,7 +185,7 @@ acknowledgement and not-in-build record\"."
 
 (defun recovered (state)
   "DEL-07. \"The first case that applies decides the rest\"."
-  (cond ((not (and (leased? state) (>= (getf state :now) (getf state :expires-at))))
+  (cond ((not (and (leased? state) (passed? state (getf state :expires-at))))
          (values state :nothing))
         ;; "The lease was taken by an earlier process generation, and process-recoveries is below
         ;; application.worker.max-free-recoveries. Become retry, due at once. Count no failure, and add one
@@ -271,7 +281,8 @@ has recovered."
   (:limit N)            the same, with another limit of the failures
   (:resume)             :RESUMED or :OPERATION-NOT-BLOCKED
   (:clock :due)         the time of the lease's expiry, or that at which the work is due, when it is ahead
-  (:clock :almost)      one millisecond before"
+  (:clock :almost)      one millisecond before
+  (:clock :back)        more than an hour and a lease earlier: a clock that had run ahead is set right"
   (destructuring-bind (name &optional argument) command
     (ecase name
       (:request (values state :existing-operation))
@@ -282,7 +293,7 @@ has recovered."
        (if (and (getf state :gate-open?)
                 (null (getf state :held))
                 (member (getf state :state) '(:pending :retry))
-                (<= (getf state :next-due) (getf state :now)))
+                (passed? state (getf state :next-due)))
            (values (claimed state) :leased)
            (values state :nothing)))
       (:answer (answered state argument))
@@ -315,8 +326,10 @@ has recovered."
                    :resumed)
            (values state :operation-not-blocked)))
       (:clock
-       (let* ((next (or (getf state :expires-at) (getf state :next-due) 0))
-              (time (ecase argument (:due next) (:almost (1- next)))))
-         (if (> time (getf state :now))
-             (values (changed state :now time) :later)
-             (values state :now)))))))
+       (if (eq :back argument)
+           (values (changed state :now (- (getf state :now) +set-back-ms+)) :earlier)
+           (let* ((next (or (getf state :expires-at) (getf state :next-due) 0))
+                  (time (ecase argument (:due next) (:almost (1- next)))))
+             (if (> time (getf state :now))
+                 (values (changed state :now time) :later)
+                 (values state :now))))))))

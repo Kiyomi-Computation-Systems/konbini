@@ -31,7 +31,7 @@ slot of the instance.")
                 #:check-database-readiness #:close-connection! #:close-pool!
                 #:close-readiness-probe! #:database-history-state #:make-migration
                 #:make-pool! #:make-registry #:migration-fragment-statements
-                #:open-connection! #:open-readiness-probe! #:pool-lost-count
+                #:open-connection! #:truncate-log! #:open-readiness-probe! #:pool-lost-count
                 #:connection #:database-busy #:database-error #:database-statement-failed
                 #:database-statement-failed-code #:execute! #:query-rows #:query-value
                 #:with-pooled-connection #:with-read-transaction #:with-write-transaction)
@@ -179,7 +179,7 @@ slot of the instance.")
            #:deletion-due? #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
            #:release-deletion! #:recover-deletions! #:finalize-deletion!
            ;; deletion-step.lisp, pure, and deletion-worker.lisp
-           #:next-deletion-step #:koseki-stall-thresholds-seconds #:make-koseki-supervisor
+           #:next-deletion-step #:deletion-wait-over? #:koseki-stall-thresholds-seconds #:make-koseki-supervisor
            ;; the participants of the build and the policy, as the service was given them
            #:service-deletion-participants #:service-deletion-policy
            ;; the value of a tombstone (account-rules.lisp)

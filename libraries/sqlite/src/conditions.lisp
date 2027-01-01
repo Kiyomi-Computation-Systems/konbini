@@ -81,7 +81,9 @@ enclosing form by itself, and a further statement was given inside the
 form), :PARAMETER (the SQL is not a string, or a parameter is of a type
 that cannot be bound, an integer outside 64 bits, a double-float that is
 not finite, a string holding a NUL or a surrogate character, SQL holding a
-NUL, or a number of parameters other than the statement's)."))
+NUL, or a number of parameters other than the statement's), :IN-TRANSACTION
+(TRUNCATE-LOG! inside a transaction), :ROLE (TRUNCATE-LOG! on a connection
+whose role does not write)."))
   (:report (lambda (condition stream)
              (format stream "A connection to ~A was misused (~(~A~))."
                      (database-error-path condition)

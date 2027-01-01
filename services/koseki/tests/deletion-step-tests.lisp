@@ -10,7 +10,7 @@
                :participants (list (make-deletion-participant :id "archives")))))
     (flet ((next (cancellation gate-open? &optional (operation held) (token +deletion-token+))
              (next-deletion-step :cancellation cancellation :gate-open? gate-open?
-                                 :operation operation :token token :build +deletion-build+)))
+                                 :operation operation :token token)))
       (is equal '(:leave) (next :stall t))
       (is equal '(:release) (next :drain nil))
       (is equal '(:leave) (next :drain nil nil nil))
@@ -29,7 +29,7 @@
 
 (defun step-next (operation &key cancellation (gate-open? t) (token +deletion-token+))
   (next-deletion-step :cancellation cancellation :gate-open? gate-open? :operation operation
-                      :token token :build '("a" "b" "c")))
+                      :token token))
 
 (defun step-operation (participants &key (state :leased)
                                       (lease-token (and (eq :leased state) +deletion-token+)))

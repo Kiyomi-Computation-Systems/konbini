@@ -57,6 +57,82 @@
         (is equal before (list (deletion-row connection) (deletion-participant-rows connection))))
       (is eq :checkpointed (acknowledge! +deletion-token+ (+ +store-now+ 299999))))))
 
+(define-test a-deletion-is-due-at-its-time-and-not-a-millisecond-before
+  ;; DEL-02, "next-eligible time at or before now". WATCHED: due a second early
+  (with-deletion-database (connection)
+    (deletion-add! connection :next-due (1+ +store-now+))
+    (false (deletion-due? connection +store-now+))
+    (true (deletion-due? connection (1+ +store-now+)))))
+
+(defparameter *leased-ahead* '((3600000 nil) (3600001 t))
+  "How far ahead of now a stored instant is, and whether it counts as passed: the longest that a
+legitimate wait can be, and a millisecond more (MD-LIF-128).")
+
+(define-test a-due-time-more-than-an-hour-ahead-is-of-a-wrong-clock-and-is-due
+  ;; DEL-02. WATCHED: the bound compared with >=; the bound left out of the SQL
+  (dolist (row *leased-ahead*)
+    (destructuring-bind (ahead due?) row
+     (with-deletion-database (connection)
+       (deletion-add! connection :next-due (+ +store-now+ ahead))
+       (is eq due? (deletion-wait-over? (+ +store-now+ ahead) +store-now+) "~D" ahead)
+       (is eq due? (deletion-due? connection +store-now+) "~D" ahead)
+       (is equal (and due? +deletion-id+)
+           (with-write-transaction (connection)
+             (claim-deletion! connection (deletion-test-policy)
+                              :build +deletion-build+ :token +deletion-token+
+                              :generation "generation-1" :now +store-now+
+                              :claims-open? (constantly t)))
+           "~D" ahead)))))
+
+(define-test a-lease-that-ends-more-than-an-hour-ahead-is-of-a-wrong-clock-and-has-ended
+  ;; DEL-07. WATCHED: the bound compared with >=; the bound left out of the recovery
+  (dolist (row *leased-ahead*)
+    (destructuring-bind (ahead ended?) row
+     (with-deletion-database (connection)
+       (deletion-add! connection)
+       (deletion-lease! connection :generation "generation-0" :expires-at (+ +store-now+ ahead))
+       (is equal (if ended? (list (list +deletion-id+ :free nil)) '())
+           (recover-deletions! connection (deletion-test-policy)
+                               :build +deletion-build+ :generation "generation-1" :now +store-now+)
+           "~D" ahead)))))
+
+(define-test a-claim-does-not-wait-for-a-lease-that-ends-more-than-an-hour-ahead
+  ;; "The worker holds at most one lease at a time": one of a wrong clock is none.
+  ;; WATCHED: the bound left out of what the claim takes for held
+  (dolist (row *leased-ahead*)
+    (destructuring-bind (ahead ended?) row
+     (with-deletion-database (connection)
+       (deletion-add! connection)
+       (let ((other (leased-another! connection 1)))
+         (deletion-lease! connection :id other :token other :expires-at (+ +store-now+ ahead))
+         (is equal (and ended? +deletion-id+) (leased-claim! connection +store-now+) "~D" ahead))))))
+
+(define-test the-holder-of-a-lease-that-ends-far-ahead-still-writes
+  ;; The fence is the token and the lease's own end, as before: only the claim and the recovery count the
+  ;; bound. WATCHED: the bound put into the holder's steps
+  (with-deletion-database (connection)
+    (deletion-add! connection)
+    (deletion-lease! connection :expires-at (+ +store-now+ 3600001))
+    (is eq :checkpointed (leased-acknowledge! connection +store-now+))))
+
+(defun leased-draw-ahead (source)
+  "How far from now a stored instant is, in milliseconds: at an edge of the rule or anywhere, also past."
+  (if (zerop (draw-below source 2))
+      (draw-choice source '(-1 0 1 3599999 3600000 3600001))
+      (- (draw-below source 40000000) 4000000)))
+
+(define-test the-statement-of-the-claim-and-the-rule-agree-on-every-due-time
+  ;; WATCHED: the bound left out of the SQL; another bound in one of the two
+  (with-deletion-database (connection)
+    (deletion-add! connection)
+    (true (check-property
+           "a due time and now" #'leased-draw-ahead
+           (lambda (ahead)
+             (execute! connection "UPDATE deletion_operations SET next_due_ms = ?" (+ +store-now+ ahead))
+             (eq (deletion-wait-over? (+ +store-now+ ahead) +store-now+)
+                 (deletion-due? connection +store-now+)))
+           :cases 200))))
+
 ;;; The steps by short names. Helpers are prefixed LEASED-. Each call is a transaction of its own, as the
 ;;; worker's are, and the time is always an argument.
 
@@ -575,9 +651,9 @@ identifier."
 ;;; The clock
 
 (define-test a-clock-that-is-set-back-neither-ends-a-lease-nor-keeps-it-for-ever
-  ;; An hour back, in the middle of a lease. WATCHED: a renewal that keeps the later of the two
-  ;; expiries
-  (let ((back (- +store-now+ 3600000))
+  ;; 55 minutes back, in the middle of a lease of five: its end is then an hour ahead and no more, which
+  ;; is still waited for (MD-LIF-128). WATCHED: a renewal that keeps the later of the two expiries
+  (let ((back (- +store-now+ 3300000))
         (expiry (+ +store-now+ +leased-life+)))
     ;; nobody steals it, and its holder works on. Its next step brings the expiry down to the new clock
     (with-deletion-database (connection)
@@ -589,14 +665,14 @@ identifier."
       (is equal (+ back +leased-life+) (second (leased-lease connection)))
       (is equal (list (list +deletion-id+ :free nil))
           (leased-recover! connection (+ back +leased-life+) :generation "generation-2")))
-    ;; the lease of a process that is dead ends when the clock comes to its time again: late by the hour
+    ;; the lease of a process that is dead ends when the clock comes to its time again: late by the step
     (with-deletion-database (connection)
       (deletion-add! connection)
       (leased-claim! connection +store-now+)
       (is equal '() (leased-recover! connection (1- expiry) :generation "generation-2"))
       (is equal (list (list +deletion-id+ :free nil))
           (leased-recover! connection expiry :generation "generation-2")))
-    ;; a retry comes late by the hour too, and it comes
+    ;; a retry comes late by the step too, and it comes
     (with-deletion-database (connection)
       (deletion-add! connection)
       (leased-claim! connection +store-now+)
@@ -751,10 +827,14 @@ identifier."
         (reference-left charged "blocked" nil reason)
         (reference-left charged "retry" (+ now (* 60000 (expt 2 (1- count)))) reason))))
 
+(defun reference-passed? (instant now)
+  "An instant more than an hour ahead is of a wrong clock, and counts as passed (MD-LIF-128)."
+  (or (<= instant now) (< 3600000 (- instant now))))
+
 (defun reference-claim (operation build generation token now)
   "DEL-02."
   (if (and (member (getf operation :state) '("pending" "retry") :test #'string=)
-           (<= (getf operation :due) now))
+           (reference-passed? (getf operation :due) now))
       (let ((rows (append (mapcar (lambda (row)
                                     (if (and (string= "not_in_build" (second row))
                                              (member (first row) build :test #'string=))
@@ -771,7 +851,8 @@ identifier."
 
 (defun reference-recover (operation build generation now)
   "DEL-07."
-  (cond ((not (and (getf operation :expires) (<= (getf operation :expires) now))) operation)
+  (cond ((not (and (getf operation :expires) (reference-passed? (getf operation :expires) now)))
+         operation)
         ((and (string/= generation (getf operation :generation))
               (< (getf operation :recoveries) 1))
          (reference-with (reference-left operation "retry" now nil)
@@ -844,7 +925,7 @@ given last is presented, and STEP how far the clock moves first, in milliseconds
                          (draw-choice source '("generation-1" "generation-2"))
                          (plusp (draw-below source 6))
                          (draw-weighted source '((5 . 0) (2 . 60000) (2 . 240000) (4 . 300000)
-                                                 (1 . -100000)))))))
+                                                 (1 . -100000) (2 . -3600000)))))))
     (mapcar (lambda (index) (declare (ignore index)) (funcall command))
             (alexandria:iota (1+ (draw-below source 24))))))
 

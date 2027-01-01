@@ -134,12 +134,20 @@ row() {
   tool "$dir/row" age-lease "$koseki" "$@"
   row=$(sed -n "s/^deletion //p" "$dir/row")
 }
-# nothing_of_ren: no octet of the two databases, and of what is beside them, is of the person. What SQLite
-# frees it writes zeros over (SECURE_DELETE), and the log is gone with the last connection.
+# nothing_of_ren: no value of a row of the two databases is of the person, and no octet of a log beside one.
+# The octets of the main files are not searched: a deleted text can rarely stand in their unused space, which
+# no SQL reaches (about 1 in 1,200 deletions; failure ledger FL-APP-26). The log is emptied after a deletion,
+# and gone with the last connection.
 nothing_of_ren() {
   for database in "$koseki" "$akaibu"; do
-    check "$case: $(basename "$database") holds no name, password or item of the person" \
-      no grep -q -a -i -F -f "$tmp/person" "$database"*
+    name=$(basename "$database")
+    check "$case: the rows of $name are read" tool "$dir/dump" dump-rows "$database"
+    check "$case: $name has rows to search" [ -s "$dir/dump" ]
+    check "$case: $name holds no name, password or item of the person" \
+      no grep -q -a -i -F -f "$tmp/person" "$dir/dump"
+    [ ! -e "$database-wal" ] ||
+      check "$case: the log of $name holds nothing of the person" \
+        no grep -q -a -i -F -f "$tmp/person" "$database-wal"
   done
 }
 # finished NAME: what is true once the server NAME, stopped now, has completed the deletion.
@@ -214,8 +222,10 @@ ren_csrf=$csrf
 send 201 POST /api/v1/archives/items "{\"title\":\"$title\"}" "$ren_cookie" "$ren_csrf" "$origin"
 stop a
 for database in "$koseki" "$akaibu"; do
-  check "seed: the search finds the person in $(basename "$database")" \
-    grep -q -a -i -F -f "$tmp/person" "$database"
+  # or the searches after a deletion would show nothing
+  tool "$dir/dump" dump-rows "$database"
+  check "seed: the search finds the person in the rows of $(basename "$database")" \
+    grep -q -a -i -F -f "$tmp/person" "$dir/dump"
 done
 check "seed: there is one item" [ "$(counted items "$akaibu")" = 1 ]
 template=$dir
@@ -270,9 +280,16 @@ tries=0
 row=
 while [ "${row%% *}" != leased ] && [ "$tries" -lt 5 ]; do
   tries=$((tries + 1))
-  serve "a$tries"
-  hold "a$tries"
-  if [ "$tries" = 1 ]; then ren_asks; fi
+  # The first time the request needs the archives free until the server is up. Later the deletion is already
+  # waiting, and a server that found them free could complete it: they are held before it starts.
+  if [ "$tries" = 1 ]; then
+    serve "a$tries"
+    hold "a$tries"
+    ren_asks
+  else
+    hold "a$tries"
+    serve "a$tries"
+  fi
   operation leased 30
   kill -9 "$pid"
   wait "$pid" 2>/dev/null

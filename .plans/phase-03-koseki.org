@@ -2017,6 +2017,77 @@ Sonnet), an integrator, one review.
   unpaused run; =worker-cancelled?= answers the cell, which must become a
   boolean once the cell holds a reason.
 
+** From WP34 to WP37
+
+Built together: a skeleton, five builders on disjoint files, an
+integrator, one review.
+
+- Migration =0009-deletion-operations=: =deletion_operations=, one for a
+  subject for ever, and =deletion_participants=, one row for each
+  participant of the build at admission. Migration =0010-tombstones=: the
+  subject, the operation and the time, and nothing more. None of the
+  three references =accounts=.
+- Keys: =koseki.deletion.lease-seconds=, =.retry-base-seconds= and
+  =.max-attempts=, with the limits of ADR 0012.
+- Admission is one transaction: the operation and its participants, the
+  account made pending, every session, API token and setup token ended,
+  the event. The answer is =202= with the operation's identifier.
+- An owner whose correct password now breaks the policy is refused with
+  =403=, the units kept: PWD-05 lists the policy's refusal among its
+  guards and ADR 0014 applies every one at =POST /me/deletion=.
+- A deletion operation's JSON is built in one function,
+  =deletion-operation-body=, and one schema, =accounts.DeletionOperation=:
+  =id=, =subject_id=, =state=, =trigger=, =reason=, =participants=,
+  =created_at=, =completed_at=; no counters. The owner has not confirmed
+  it.
+- Every write of a step and of finalization carries the lease's token and
+  generation and writes nothing under a lease that is not the current
+  one. A participant purged twice is harmless: the receipt is the proof.
+- Recovery of expired leases runs with the claim gate closed, as ADR 0007
+  says. A test that leaves an expired lease in a started service meets
+  it.
+- The deletion worker looks once a second; it makes a lease's token only
+  when an operation is due.
+- Finalization deletes, in one transaction, everything of the account and
+  the stored answers about it, writes the tombstone and completes the
+  operation. A test reads the schema and fails when a table that holds a
+  subject is neither deleted from nor listed as staying.
+- What stays of a deleted person: the identifier in audit events, the
+  completed operation with its participants, the tombstone, each
+  participant's receipt.
+- In the file: SQLite is built with =SECURE_DELETE=, and still about one
+  deleted person in 1,200 leaves a name or a hash in unused space of the
+  database until a =VACUUM=, which nothing runs (FL-APP-26, open). A
+  backup copies pages, and such a residue with them.
+- The write-ahead log held names until a =TRUNCATE= checkpoint or the last
+  close. =truncate-log!= of =konbini.lib.sqlite= empties it after each
+  finalization and at the end of each maintenance run (the owner,
+  2026-12-31). A reader in a transaction makes it answer =:busy=; the
+  next run does it. While such a reader holds, writers can wait up to the
+  busy timeout.
+- With =koseki.deletion.lease-seconds= at its greatest value, 3600, a
+  clock set back by any step makes a held lease end more than an hour
+  ahead, and it is recovered from a working holder, who then writes
+  nothing; the work is done again and no one is purged twice. At the
+  default of 300 it takes a step back of 55 minutes.
+- The process tests age a lease in the file while no process runs, so no
+  test waits out the least lease of 60 seconds.
+- =audit= gains 24 checks. None reported a violation at any step of
+  4,500 deletions in random histories with crashes, drains, stalls and
+  clock steps. 110 checks take 1.3 seconds on 100,000 subjects.
+- For WP38: no migration is needed. =deletion-event-names-deletion-and-account=
+  gains =deletion_readmitted= and =tombstone_recorded= with their first
+  writer; KAC-12 refuses a receipt whose operation is no UUIDv7 before it
+  writes; a reader of "pending operations that record an acknowledgement
+  of participant X" does not exist yet.
+- For WP39: the canary search reads =-wal= after a stop or allows for it.
+- For the operator's notes (WP41): the residue above; a database error
+  that is not "busy" ends a worker's generation, and once the restart
+  limit is used deletions wait for a restart of the process.
+- A due time or a lease's end more than 3,600 seconds ahead of now counts
+  as passed: no pause and no lease is longer, so such a value comes from a
+  clock that ran ahead (the owner, 2026-12-31; MD-LIF-128).
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -2052,3 +2123,4 @@ Sonnet), an integrator, one review.
 | 2026-12-31 | A skeleton writer, three builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP25 and WP26 as built | The review found the product right on every probe and no test that used a session between the idle and the absolute lifetime: the two values could be swapped at three callers unnoticed, and at one of them a session that was ended went on working. It found the race of a password change with a sign-in untested, and two tests that depended on the machine's speed. Of 23 planted defects 6 survived, since closed. | MD-LIF-125. ADR 0014's =GET /sessions= row reworded |
 | 2026-12-31 | A skeleton writer, four builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP28 to WP30 as built | The review found no defect of the code and no fault of the schema. No secret was in any column, file, log event or printed object; no grant exceeded its owner. Nobody held that a cursor of the administrator's two lists belongs to the administrator who made it. The record of issuing a setup token kept the identifier of an account after its deletion, for up to a week. Of 30 planted defects 29 were caught; the integrator planted the 106 defects that test comments named and corrected one test. | MD-LIF-126 |
 | 2026-12-31 | A skeleton writer, five builders in parallel (one on Sonnet), an integrator, one read-only review, a fixer, the foreman | WP27, WP31 and WP32 as built | The review found no defect of the product. Purges equalled an oracle of the reviewer's on 60 random databases at every boundary, and the audit list on 400 random walks; a refused start left the database's file byte for byte. One assertion could not fail (a cursor that was never there), and the rewritten checks of =audit= were not held on "the latest event" or on rotation. One case of the fake was lost without a line: an authenticator given something that is no service. Of 30 planted defects 8 survived, since closed. | MD-LIF-127 |
+| 2026-12-31 | A skeleton writer, five builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP34 to WP37 as built | No blocking finding. The review drove about 4,500 deletions through random histories on a real database, with =audit= after every step, and placed a whole deletion inside 17 other requests: no violation, nobody purged unadmitted, nothing of another person changed, none stuck or lost. Two sentences of the records are held by nobody: the worker polls and is not woken, and no deadline of half the lease is computed. A clock that ran far ahead delayed a deletion by its error; the owner chose the bound of an hour. Of 32 planted defects 2 survived, both harmless. | MD-LIF-128, FL-APP-26 |

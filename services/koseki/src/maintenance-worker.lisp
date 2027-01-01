@@ -56,6 +56,14 @@ which is left for the next look, loses no event of those before it. No value."
     (database-busy () nil))
   (values))
 
+(defun %empty-log! (connection)
+  "TRUNCATE-LOG! on CONNECTION, a worker's own and in no transaction, so that what has been deleted does not
+stay in the log (FL-APP-26). A log that is busy, and a database that fails, are left for the next time: the
+maintenance worker calls it at the end of each run. No value."
+  (handler-case (truncate-log! connection)
+    (database-error () nil))
+  (values))
+
 (defun %maintenance-look! (service connection)
   "What the worker does at every look besides its own steps, with the claim gate open or closed:
 RECOVER-DELETIONS! of SERVICE's database on the worker's own CONNECTION (DEL-07; ADR 0014, \"Maintenance
@@ -109,7 +117,9 @@ nothing happened."
   (let ((now (service-now service)))
     (nlet next ((step (first +maintenance-steps+))
                 (counts (mapcar (lambda (step) (cons step 0)) +maintenance-steps+)))
-      (cond ((null step) (%log-maintenance! service counts))
+      (cond ((null step)
+             (%empty-log! connection)
+             (%log-maintenance! service counts))
             ((worker-cancelled? context) (values))
             ((not (funcall (%claims-open? service)))
              (%maintenance-pause! service context connection)
@@ -140,7 +150,7 @@ own CONNECTION. The first run is due at once, and a new generation begins a run.
    closed the run pauses, and goes on or is cancelled. NEXT-MAINTENANCE-STEP says what follows.
 3. DATABASE-BUSY: the batch did not happen, nothing is counted and no error leaves the worker (the
    owner's answer 14A). One wait of 1 s with a heartbeat, then the same batch again.
-4. The end of a run: one :INFO \"maintenance_completed\" with a count for each step: the fields
+4. The end of a run: %EMPTY-LOG!, then one :INFO \"maintenance_completed\" with a count for each step: the fields
    audit_events_removed, sessions_revoked, api_tokens_revoked, setup_tokens_removed, sessions_removed,
    api_tokens_removed and idempotency_records_removed. Also with nothing to do.
 5. Any other error leaves the body: the supervisor restarts it.
