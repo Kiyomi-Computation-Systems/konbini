@@ -194,8 +194,9 @@ into the repository by `make ocicl`, and Lisp libraries come only from
   - cl-ppcre: the matcher under `compile-pattern` in `konbini.lib.openapi`,
     for the patterns of the project's own OpenAPI documents. Do not hand
     it a pattern's text: it answers wrongly on nested counts and exhausts
-    the stack on some repeated groups (FL-OAS-02). Never run it over
-    request text
+    the stack on some repeated groups (FL-OAS-02). Never run a schema
+    pattern over request text: the matcher backtracks. The router is not
+    meant: Myway, under Ningle, matches request paths with it (FL-HTP-01)
   - Parachute: tests only
 - A library named in an accepted decision record is also approved (for
   example `cl-sqlite` in ADR 0005).
