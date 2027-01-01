@@ -481,7 +481,7 @@ deletion is blocked."
           (true (<= 1 wait 900) "~D" wait))))))
 
 (define-test every-documented-answer-of-the-deletions-is-given-and-no-other
-  ;; ADR 0008, "coverage gate": 59 entries. WATCHED: a status left out here
+  ;; ADR 0008, "coverage gate": 64 entries. WATCHED: a status left out here
   (let ((recorder nil)
         (requests (ksx-requests))
         (pointers (ksl-owned-pointers
@@ -496,7 +496,8 @@ deletion is blocked."
                        pairs)))
       (call (lambda (application port path)
               (setf recorder (make-ct-recorder :document (ct-document port)))
-              (is = 59 (length (ks-ledger-findings recorder pointers)))
+              (is = 64 (length (ks-ledger-findings recorder pointers)))
+              (ct-large-heads! recorder port pointers)
               (ksx-answers! recorder application port path))
             '(("koseki.auth.max-concurrent-hashes" . "1")
               ("koseki.auth.hash-wait-ms" . "100")

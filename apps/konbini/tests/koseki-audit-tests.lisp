@@ -284,7 +284,7 @@ or, of a refusal, the list of the status and the code."
   (values (ks-token-headers +ks-subject+ :admin? t) nil))
 
 (define-test every-documented-answer-of-the-audit-events-is-given-and-no-other
-  ;; ADR 0008, "coverage gate": 10 pairs of a status and a media type.
+  ;; ADR 0008, "coverage gate": 11 pairs of a status and a media type.
   ;; WATCHED: a status left out here
   (let ((recorder nil)
         (token (kse-request-of :get))
@@ -297,7 +297,8 @@ or, of a refusal, the list of the status and the code."
          (declare (ignore events))
          (setf recorder (make-ct-recorder :document (ct-document port)))
          ;; an empty ledger lacks every pair
-         (is = 10 (length (ks-ledger-findings recorder pointers)))
+         (is = 11 (length (ks-ledger-findings recorder pointers)))
+         (ct-large-heads! recorder port pointers)
          (is equal token admin)
          ;; an event with each identifier, and one with none
          (kse-add! path 1 :resource (kse-number 9))

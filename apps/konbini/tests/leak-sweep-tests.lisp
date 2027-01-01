@@ -318,6 +318,8 @@ identifier, a stale entity tag and a wrong credential."
           (lkw-send! port 406 request :headers (with "Accept" "text/html"))
           (lkw-send! port 413 request :headers (with "Content-Length" "99999999") :body nil)
           (lkw-send! port 422 request :target (concatenate 'string target "?colour=red"))
+          ;; last, so that the server has read the credential when it refuses
+          (lkw-send! port 431 request :headers (append headers (list (ct-large-header))))
           (lkw-send! port 500 request :headers (with +ct-server-status-header+ "1"))
           (when (lkw-request-body request)
             (lkw-send! port 415 request :headers (cons (cons "Content-Type" "text/plain") plain) :body "hello"))

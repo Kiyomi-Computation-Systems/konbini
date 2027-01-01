@@ -409,12 +409,12 @@ by bare line feeds, get no answer at all."
                                        :timeout 5)))
     (is = before (bd-completed world)))))
 
-(define-test boundary-a-very-long-header-and-target-reach-the-application
-  "Shown first: Hunchentoot sets no limit on either."
+(define-test boundary-a-long-header-and-target-reach-the-application
+  "Under the bound of the whole head (request-head-tests.lisp) neither has one of its own."
   (bd-with (port world application)
-    (let ((long (make-string 100000 :initial-element #\a)))
+    (let ((long (make-string 16000 :initial-element #\a)))
       (is eql 200 (bd-get port "/api/v1/bd/ok" (format nil "X-Long: ~A" long)))
-      (is = 100000 (length (bd-header (getf (first *bd-requests*) :headers) "x-long")))
+      (is = 16000 (length (bd-header (getf (first *bd-requests*) :headers) "x-long")))
       (bd-problem port 404 "not_found" (bd-target (format nil "/~A" long))))))
 
 (define-test boundary-a-declared-length-is-ascii-digits-only
@@ -904,7 +904,8 @@ its status line: nothing is added and the application is not asked again."
     ("not_acceptable" . 406) ("conflict" . 409) ("idempotency_key_reused" . 409)
     ("precondition_failed" . 412) ("payload_too_large" . 413)
     ("unsupported_media_type" . 415) ("validation_error" . 422) ("invalid_cursor" . 422)
-    ("precondition_required" . 428) ("rate_limited" . 429) ("internal_error" . 500)
+    ("precondition_required" . 428) ("rate_limited" . 429)
+    ("request_header_fields_too_large" . 431) ("internal_error" . 500)
     ("upstream_failure" . 502) ("service_unavailable" . 503))
   "From ADR 0003, \"Client and server errors\", and ADR 0014 for
 insecure_transport; invalid_cursor and idempotency_key_reused from ADR 0003.")
@@ -918,7 +919,7 @@ insecure_transport; invalid_cursor and idempotency_key_reused from ADR 0003.")
 (define-test boundary-a-catalog-with-a-wrong-status-is-refused-at-startup
   "For every code the application answers with itself."
   (dolist (code '("malformed_request" "unauthorized" "not_found" "method_not_allowed"
-                  "internal_error" "service_unavailable"))
+                  "request_header_fields_too_large" "internal_error" "service_unavailable"))
     (let ((problems (mapcar (lambda (entry)
                               (if (string= code (getf entry :code))
                                   (list* :status 418 (alexandria:remove-from-plist entry :status))

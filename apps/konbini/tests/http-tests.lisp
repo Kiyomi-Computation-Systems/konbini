@@ -274,8 +274,8 @@ name, with no extra header) and BODY."
 
 (define-test http-a-catalog-without-a-code-the-application-answers-with-is-refused
   (dolist (code '("malformed_request" "unauthorized" "insecure_transport" "not_found"
-                  "method_not_allowed" "payload_too_large" "rate_limited" "internal_error"
-                  "service_unavailable"))
+                  "method_not_allowed" "payload_too_large" "rate_limited"
+                  "request_header_fields_too_large" "internal_error" "service_unavailable"))
     (let ((without (remove code (application-problems)
                            :key (lambda (entry) (getf entry :code)) :test #'string=))
           (wrong (mapcar (lambda (entry)
@@ -293,8 +293,8 @@ name, with no extra header) and BODY."
   (dolist (row '(("malformed_request" . 400) ("unauthorized" . 401)
                  ("insecure_transport" . 403) ("not_found" . 404)
                  ("method_not_allowed" . 405) ("payload_too_large" . 413)
-                 ("rate_limited" . 429) ("internal_error" . 500)
-                 ("service_unavailable" . 503)))
+                 ("rate_limited" . 429) ("request_header_fields_too_large" . 431)
+                 ("internal_error" . 500) ("service_unavailable" . 503)))
     (is equal (cdr row)
         (cdr (assoc (car row) (konbini.app::%application-problem-statuses) :test #'string=))
         (car row))))

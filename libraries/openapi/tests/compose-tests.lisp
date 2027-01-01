@@ -73,7 +73,8 @@ capability to a list of (METHOD TEMPLATE OPERATION-ID . REQUEST): two values."
 (defparameter *compose-response-names*
   '("MalformedRequestResponse" "UnauthorizedResponse" "ForbiddenResponse" "NotAcceptableResponse"
     "PayloadTooLargeResponse" "UnsupportedMediaTypeResponse" "ValidationErrorResponse"
-    "PreconditionRequiredResponse" "RateLimitedResponse" "InternalErrorResponse"))
+    "PreconditionRequiredResponse" "RateLimitedResponse"
+    "RequestHeaderFieldsTooLargeResponse" "InternalErrorResponse"))
 
 (defun compose-base-operation (id &optional callback-id)
   "The path item of a base operation ID; with CALLBACK-ID it has a callback
@@ -307,10 +308,11 @@ whose operation has that identifier."
     ("422" "ValidationErrorResponse" :always)
     ("428" "PreconditionRequiredResponse" :validator)
     ("429" "RateLimitedResponse" :authenticated-or-budgeted)
+    ("431" "RequestHeaderFieldsTooLargeResponse" :always)
     ("500" "InternalErrorResponse" :always)
     ("503" "ServiceUnavailableResponse" :always))
-  "The table of the owner's decision 20, as decision 13 of Phase 3 amends it,
-written out, so that no test reads it from the code it judges.")
+  "The table of the owner's decision 20, as decision 13 of Phase 3 and the
+owner on 2027-01-01 (the 431) amend it, written out, so that no test reads it from the code it judges.")
 
 (define-test the-added-responses-are-those-of-the-table
   (is equal *compose-added* +added-responses+))
@@ -331,8 +333,8 @@ paths:
   /health: {get: {operationId: operational.health, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
   /health/ready: {get: {operationId: operational.ready, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
   /openapi.json: {get: {operationId: operational.openapi, tags: [Operations], security: [], responses: {\"200\": {description: ok}}}}
-  /api/v1/archives/b: {get: {operationId: archives.a, tags: [Archives], security: [{session: []}, {bearer: []}], responses: {\"200\": {description: ok}, \"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"401\": {$ref: \"#/components/responses/UnauthorizedResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"429\": {$ref: \"#/components/responses/RateLimitedResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}, summary: s}, summary: item}
-  /api/v1/weather/c: {get: {operationId: weather.a, tags: [Weather], security: [], responses: {\"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}}}
+  /api/v1/archives/b: {get: {operationId: archives.a, tags: [Archives], security: [{session: []}, {bearer: []}], responses: {\"200\": {description: ok}, \"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"401\": {$ref: \"#/components/responses/UnauthorizedResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"429\": {$ref: \"#/components/responses/RateLimitedResponse\"}, \"431\": {$ref: \"#/components/responses/RequestHeaderFieldsTooLargeResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}, summary: s}, summary: item}
+  /api/v1/weather/c: {get: {operationId: weather.a, tags: [Weather], security: [], responses: {\"400\": {$ref: \"#/components/responses/MalformedRequestResponse\"}, \"403\": {$ref: \"#/components/responses/ForbiddenResponse\"}, \"406\": {$ref: \"#/components/responses/NotAcceptableResponse\"}, \"413\": {$ref: \"#/components/responses/PayloadTooLargeResponse\"}, \"422\": {$ref: \"#/components/responses/ValidationErrorResponse\"}, \"431\": {$ref: \"#/components/responses/RequestHeaderFieldsTooLargeResponse\"}, \"500\": {$ref: \"#/components/responses/InternalErrorResponse\"}, \"503\": {$ref: \"#/components/responses/ServiceUnavailableResponse\"}}}}
 ")
 
 (defun compose-small-parts ()
@@ -404,21 +406,21 @@ paths:
                                             :base (compose-base
                                                    :sections (list *compose-shared-key*)))
                                "/api/v1/archives/b" name))))
-    (is equal '("200" "400" "403" "406" "413" "422" "500" "503")
+    (is equal '("200" "400" "403" "406" "413" "422" "431" "500" "503")
         (statuses '(:authentication :none) :security "[]"))
-    (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "500" "503")
+    (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "431" "500" "503")
         (statuses '()))
-    (is equal '("200" "400" "403" "406" "413" "415" "422" "500" "503")
+    (is equal '("200" "400" "403" "406" "413" "415" "422" "431" "500" "503")
         (statuses '(:authentication :none :body :json) :security "[]"))
     ;; a malformed idempotency key is a 422, so an operation with no body has one too
-    (is equal '("200" "409" "400" "401" "403" "406" "413" "422" "429" "500" "503")
+    (is equal '("200" "409" "400" "401" "403" "406" "413" "422" "429" "431" "500" "503")
         (statuses '(:idempotency-key :accepted)))
     ;; an anonymous operation with a budget answers a 401 and a 429
-    (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "429" "500" "503")
+    (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "429" "431" "500" "503")
         (statuses '(:authentication :none :body :json :budget :after-parse) :security "[]"))
-    (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "428" "429" "500" "503")
+    (is equal '("200" "400" "401" "403" "406" "413" "415" "422" "428" "429" "431" "500" "503")
         (statuses '(:validator :required :body :merge-patch) :method :patch))
-    (is equal '("200" "400" "401" "403" "413" "422" "428" "429" "500" "503")
+    (is equal '("200" "400" "401" "403" "413" "422" "428" "429" "431" "500" "503")
         (statuses '(:validator :required) :kind :non-json))))
 
 (define-test an-administration-operation-answers-406
@@ -438,13 +440,13 @@ paths:
 
 (define-test responses-follow-the-operations-own-and-the-base-gets-none
   (let ((document (compose-run (compose-four))))
-    (is equal '("200" "409" "400" "401" "403" "406" "413" "422" "429" "500" "503")
+    (is equal '("200" "409" "400" "401" "403" "406" "413" "422" "429" "431" "500" "503")
         (compose-statuses document "/api/v1/archives/bookmarks" "get"))
     ;; a declared HEAD has what its facts say
-    (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "500" "503")
+    (is equal '("200" "400" "401" "403" "406" "413" "422" "429" "431" "500" "503")
         (compose-statuses document "/api/v1/archives/bookmarks" "head"))
     ;; an operation with no responses of its own gets the member at its end
-    (is equal '("400" "401" "403" "413" "422" "429" "500" "503")
+    (is equal '("400" "401" "403" "413" "422" "429" "431" "500" "503")
         (compose-statuses document "/api/v1/reader/export" "get"))
     (is equal '("operationId" "tags" "security" "responses")
         (compose-names document "paths" "/api/v1/reader/export" "get"))

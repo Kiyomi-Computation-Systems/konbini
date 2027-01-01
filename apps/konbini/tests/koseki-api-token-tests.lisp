@@ -706,7 +706,7 @@ their printed form. Both have been authenticated and have passed the gate before
 ;;; The document
 
 (define-test every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other
-  ;; ADR 0008, "coverage gate": 59 pairs of a status and a media type, and codes. WATCHED: a
+  ;; ADR 0008, "coverage gate": 64 pairs of a status and a media type, and codes. WATCHED: a
   ;; status left out here
   (let* ((recorder nil)
          (good "{\"permissions\":[]}")
@@ -724,6 +724,7 @@ their printed form. Both have been authenticated and have passed the gate before
      (lambda (application port events path hasher)
        (declare (ignore events hasher))
        (setf recorder (make-ct-recorder :document (ct-document port)))
+       (ct-large-heads! recorder port pointers)
        (let* ((session (ks-session-headers port "hana"))
               (post (append (ct-post-headers) session))
               (token (ks-add-api-token! application path)))
@@ -778,7 +779,7 @@ their printed form. Both have been authenticated and have passed the gate before
      (list* (cons "koseki.api-tokens.max-per-subject" "2") *kso-pairs*))
     (kso-insecure! recorder operations)
     ;; an empty ledger lacks every pair
-    (is = 59 (length (ks-ledger-findings
+    (is = 64 (length (ks-ledger-findings
                       (make-ct-recorder :document (ct-recorder-document recorder)) pointers)))
     (is equal '() (ks-ledger-findings recorder pointers))
     (is equal '() (ct-recorder-leaks recorder))))

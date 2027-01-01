@@ -31,6 +31,7 @@ paths:
               schema: {$ref: "#/components/schemas/HealthLive"}
               example: {status: "live"}
         "400": {$ref: "#/components/responses/MalformedRequestResponse"}
+        "431": {$ref: "#/components/responses/RequestHeaderFieldsTooLargeResponse"}
         "500": {$ref: "#/components/responses/InternalErrorResponse"}
   /health/ready:
     get:
@@ -59,6 +60,7 @@ paths:
               schema: {$ref: "#/components/schemas/HealthNotReady"}
               example: {status: "not_ready"}
         "400": {$ref: "#/components/responses/MalformedRequestResponse"}
+        "431": {$ref: "#/components/responses/RequestHeaderFieldsTooLargeResponse"}
         "500": {$ref: "#/components/responses/InternalErrorResponse"}
   /openapi.json:
     get:
@@ -97,6 +99,7 @@ paths:
             Cache-Control: {$ref: "#/components/headers/NoCache"}
             X-Request-ID: {$ref: "#/components/headers/XRequestId"}
         "400": {$ref: "#/components/responses/MalformedRequestResponse"}
+        "431": {$ref: "#/components/responses/RequestHeaderFieldsTooLargeResponse"}
         "500": {$ref: "#/components/responses/InternalErrorResponse"}
 components:
   securitySchemes:
@@ -317,6 +320,15 @@ components:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
           example: {type: "urn:kcs:konbini:problem:rate-limited", title: "Rate limited", status: 429, detail: "A request limit was exceeded.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "rate_limited", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+    RequestHeaderFieldsTooLargeResponse:
+      description: "request_header_fields_too_large: the request line and the headers together are over 16384 octets."
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+        X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+          example: {type: "urn:kcs:konbini:problem:request-header-fields-too-large", title: "Request header fields too large", status: 431, detail: "The request line and headers are over the limit.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "request_header_fields_too_large", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     InternalErrorResponse:
       description: "internal_error: the server could not handle the request."
       headers:

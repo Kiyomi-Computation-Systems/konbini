@@ -361,7 +361,8 @@
 (defparameter *other-added-responses*
   '("MalformedRequestResponse" "UnauthorizedResponse" "ForbiddenResponse" "NotAcceptableResponse"
     "PayloadTooLargeResponse" "UnsupportedMediaTypeResponse" "ValidationErrorResponse"
-    "PreconditionRequiredResponse" "RateLimitedResponse" "InternalErrorResponse")
+    "PreconditionRequiredResponse" "RateLimitedResponse"
+    "RequestHeaderFieldsTooLargeResponse" "InternalErrorResponse")
   "The response components of +ADDED-RESPONSES+ but the 503's.")
 
 (defun other-responses-source (&optional (names *other-added-responses*)

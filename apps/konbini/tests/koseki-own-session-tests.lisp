@@ -546,6 +546,7 @@ the call: no window ends meanwhile, however slow the machine."
      (lambda (application port events path hasher)
        (declare (ignore events path hasher))
        (setf recorder (make-ct-recorder :document (ct-document port)))
+       (ct-large-heads! recorder port pointers)
        (let ((headers (ks-session-headers port "hana"))
              (other (ks-session-headers port "hana"))
              (last (ks-session-headers port "hana")))
@@ -571,7 +572,7 @@ the call: no window ends meanwhile, however slow the machine."
      *kso-pairs*)
     (kso-insecure! recorder operations)
     ;; an empty ledger lacks every pair
-    (is = 41 (length (ks-ledger-findings
+    (is = 45 (length (ks-ledger-findings
                       (make-ct-recorder :document (ct-recorder-document recorder)) pointers)))
     (is equal '() (ks-ledger-findings recorder pointers))
     (is equal '() (ct-recorder-leaks recorder))))

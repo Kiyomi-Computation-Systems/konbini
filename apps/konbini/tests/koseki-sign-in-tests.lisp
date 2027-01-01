@@ -173,6 +173,7 @@ of libargon2, and Hana's account with *KS-PASSWORD*."
                            :headers (apply #'ct-post-headers headers) :body body)))
          (check! 201 good)
          (check! 201 good (ct-origin))
+         (ct-large-heads! recorder port pointers)
          (check! 400 "{")
          (check! 400 "{\"login_name\":\"ha na\",\"password\":\"x\"}")
          ;; more refused origins than the budget holds failures: none is counted, none hashed
@@ -201,7 +202,7 @@ of libargon2, and Hana's account with *KS-PASSWORD*."
        (is = 2 (ksi-count path "sessions"))
        ;; and it is the ledger of this operation that is empty when it lacks nothing
        (is equal 201 (second (alexandria:lastcar (ct-recorder-observations recorder))))
-       (is = 11 (length (ks-ledger-findings
+       (is = 12 (length (ks-ledger-findings
                          (make-ct-recorder :document (ct-recorder-document recorder)) pointers)))
        (is equal '() (ks-ledger-findings recorder pointers))
        (is equal '() (ct-recorder-leaks recorder))))

@@ -553,6 +553,7 @@ specific problem type with the same HTTP semantics:
 | =422= | =validation_error= | Well-formed input violates the operation schema or rules |
 | =428= | =precondition_required= | Required =If-Match= validator is absent |
 | =429= | =rate_limited= | Subject or client exceeded a documented limit: the application rate limit of "Request limits", or a per-subject limit that a capability owns and documents (ADR 0013's per-subject geocoding budget and per-subject weather budget; ADR 0014's sign-in budgets, which are keyed by client and login name) |
+| =431= | =request_header_fields_too_large= | The request line and the headers together are over the limit of "Request limits" (Amended 2027-01-01, MD-LIF-133) |
 | =500= | =internal_error= | Unexpected server failure |
 | =502= | =upstream_failure= | A required remote provider returned an invalid response |
 | =503= | =service_unavailable= | Required capacity or dependency is temporarily unavailable |
@@ -646,6 +647,19 @@ The application rejects a declared =Content-Length= over the limit before
 reading the body, and stops reading a body that exceeds it while streaming.
 Either case is =413 payload_too_large=.
 
+The head of a request, which is its request line and every header line through the
+empty line that ends them, is at most 16 KiB (16384 octets), counted together and as
+they arrive. The bound is a constant of the application and has no configuration key.
+The server stops reading at the bound, answers =431 request_header_fields_too_large=
+with the ordinary Problem and =X-Request-ID=, and closes the connection. To keep that
+answer readable for a client that is still sending, it then reads and throws away at
+most 256 KiB more, for at most one second. The application is given nothing of such a
+request: the answer does not depend on its path, credential or body, it is logged with
+the method =UNKNOWN=, and it has a body even where the method was =HEAD=. The bound
+holds for every route, =/health=, =/health/ready= and =/openapi.json= included, and the
+composed OpenAPI document gives the =431= for every operation. The body is not counted.
+(Amended 2027-01-01, MD-LIF-133; FL-APP-24.)
+
 The rate limit applies after authentication, after request-only
 authorization, and after the entry check of the deletion fence (ADR 0012),
 and before the request's validator, body, and idempotency key are looked
@@ -667,6 +681,11 @@ Problem with =Retry-After: 1=. =/health=, =/health/ready=, and =/openapi.json=
 are exempt and are never counted. Every =/api= operation can therefore return
 this =503=, and ADR 0008 requires the composed OpenAPI document to say so.
 
+The bound on the head comes before every stage of a request, since there is no request
+until its head has been read: a request whose lines up to the bound the server can read
+is =431=, and no stage admits or counts it. A line the server cannot read before the
+bound is answered as before, and the listener's limits on connections and threads apply
+first. (Amended 2027-01-01, MD-LIF-133.)
 The order of these limits among the other stages of a request is ADR
 0018's ("Request stages in =konbini.lib.http="): the in-flight limit first;
 then the declared body size and the media type, from the headers; then

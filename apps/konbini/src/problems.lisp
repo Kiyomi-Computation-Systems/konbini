@@ -32,6 +32,8 @@ mappings of ADR 0003 and the three codes decision 11 adds."
      ("invalid_cursor" 422 "Invalid cursor" "The cursor is not valid.")
      ("precondition_required" 428 "Precondition required" "If-Match is required.")
      ("rate_limited" 429 "Rate limited" "A request limit was exceeded.")
+     ("request_header_fields_too_large" 431 "Request header fields too large"
+      "The request line and headers are over the limit.")
      ("internal_error" 500 "Internal error" "The server could not handle the request.")
      ("upstream_failure" 502 "Upstream failure" "A provider returned an invalid response.")
      ("service_unavailable" 503 "Service unavailable"
@@ -43,7 +45,8 @@ library checks its own (+REQUIRED-PROBLEMS+); a catalog that lacks one of
 these, or gives it another status, fails the start."
   '(("malformed_request" . 400) ("unauthorized" . 401) ("insecure_transport" . 403)
     ("not_found" . 404) ("method_not_allowed" . 405) ("payload_too_large" . 413)
-    ("rate_limited" . 429) ("internal_error" . 500) ("service_unavailable" . 503)))
+    ("rate_limited" . 429) ("request_header_fields_too_large" . 431)
+    ("internal_error" . 500) ("service_unavailable" . 503)))
 
 (defun %wrong-problem (catalog)
   "What is wrong with CATALOG's entries for the codes the application answers
