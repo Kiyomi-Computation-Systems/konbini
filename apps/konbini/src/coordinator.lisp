@@ -385,12 +385,28 @@ subjects that the service with the tombstones does not know: the number for each
             "subjects" (%joined (mapcar (lambda (count) (format nil "~A=~D" (car count) (cdr count)))
                                         counts)))))
 
+(alexandria:define-constant +repair-actions+
+    '((:readmitted . "readmitted") (:tombstone-recorded . "tombstone_recorded") (:purged . "purged"))
+  :test #'equal
+  :documentation "What \"deletion_repaired\" says for each ACTION of an ON-REPAIR (reconciliation.lisp).")
+
+(defun %report-repair! (application action participant operation)
+  "The event \"deletion_repaired\": an ON-REPAIR. It is told no subject, so it holds none."
+  (apply #'%emit! application :info "deletion_repaired"
+         "action" (cdr (assoc action +repair-actions+)) "operation_id" operation
+         (and participant (list "participant" participant))))
+
+(defun %report-repairs! (application readmitted tombstones purged)
+  "The event \"deletions_reconciled\": an ON-SUMMARY, which is called only when something was repaired."
+  (%emit! application :info "deletions_reconciled"
+          "readmitted" readmitted "tombstones_recorded" tombstones "purged" purged))
+
 (defun %reconcile-deletions! (application tag entry)
   "Startup step 5, when the service of ENTRY has the reconciliation port: RECONCILE-AT-START!, after it has
 started and before any other service does (ADR 0007, \"Deletion reconciliation at startup\"). A failure
 ends the startup with \"deletion_reconciliation_failed\" against the service whose database could not be
 reconciled, a participant's or that of ENTRY; the event says the participant's identifier and the word of the
-cause."
+cause. Each repair is an event, and their numbers one more."
   (let ((spec (service-runtime-spec entry))
         (participants (profile-participants (application-runtime-profile application))))
     (when (service-spec-reconciliation spec)
@@ -400,7 +416,11 @@ cause."
                                :configuration (application-runtime-configuration application)
                                :checkpoint (lambda () (%checkpoint! application tag))
                                :on-unknown (lambda (counts)
-                                             (%report-unknown-subjects! application counts)))
+                                             (%report-unknown-subjects! application counts))
+                               :on-repair (lambda (action participant operation)
+                                            (%report-repair! application action participant operation))
+                               :on-summary (lambda (readmitted tombstones purged)
+                                             (%report-repairs! application readmitted tombstones purged)))
         (when (eq :failed outcome)
           (let ((failed (find participant participants
                               :key #'service-spec-deletion-participant :test #'equal)))

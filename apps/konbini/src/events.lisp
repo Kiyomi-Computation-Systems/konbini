@@ -10,14 +10,15 @@
       "authentication_unavailable" "backup_completed" "client_request_id"
       "command_failed" "command_interrupted" "configuration_invalid" "configuration_key"
       "configuration_problem" "database_verified" "deletion_participant_failed"
-      "deletions_to_repeat" "gc_pause"
+      "deletion_repaired" "deletions_reconciled" "deletions_to_repeat" "gc_pause"
       "heap_mismatch" "insecure_transport_allowed" "listener_stop_failed"
       "migration_completed" "origin_refused" "process_failed" "purge_completed"
       "purge_planned" "readiness_degraded"
-      "readiness_recovered" "request_busy" "request_completed" "request_failed"
+      "readiness_recovered" "recorded_subjects_counted" "recorded_subjects_purged" "request_busy" "request_completed" "request_failed"
       "response_write_failed" "restore_completed" "restore_planned" "server_answer_failed"
       "server_warning" "shutdown_started" "startup_refused" "thread_failed"
       "unknown_subject_data" "unknown_subjects_counted" "unknown_subjects_purged"
+      "unrecorded_deletions_counted" "unrecorded_deletions_recorded"
       "worker_failure" "worker_terminal")
   :test #'equal
   :documentation "Every event code this system reports, in alphabetical order.")

@@ -31,6 +31,15 @@
        (op-field? (first lines) "command" "\"purge-unknown-subjects\"")
        (op-field? (first lines) "reason" (format nil "\"~A\"" reason))))
 
+(defun us-numbers (lines code)
+  "(PARTICIPANT . NUMBER) of each line CODE of LINES, in order; PARTICIPANT is NIL where the line has none."
+  (mappend (lambda (line)
+             (and (sv-line-with (list line) code)
+                  (let ((object (konbini.lib.json:parse-json (sb-ext:string-to-octets line :external-format :utf-8))))
+                    (list (cons (konbini.lib.json:json-object-get object "participant")
+                                (konbini.lib.json:json-object-get object "subjects"))))))
+           lines))
+
 (define-test without-confirm-the-command-counts-and-changes-no-file
   ;; the owner's answer 9A; ADR 0012 AC 37. WATCHED: the pass run first
   (rc-call
@@ -42,9 +51,80 @@
        (multiple-value-bind (status lines err) (us-run directory '("purge-unknown-subjects"))
          (is = 0 status)
          (is equal "" err)
-         (is = 3 (length lines))
+         ;; the last line, one for each participant, and the two of what a pass would repair
+         (is = 5 (length lines))
          (true (op-field? (sv-line-with lines "purge_planned") "subjects" "1")))
        (is equal before (us-files directory))))))
+
+(define-test without-confirm-the-command-says-what-it-would-do-with-it
+  ;; No run says 0 alone while it changes something, or would: a pass runs first, which purges what a recorded
+  ;; deletion lacks and deletes again whom a receipt names. RC-DISAGREE! has an account with a receipt; a
+  ;; receipt that nobody knows, whose subject the archives have data of, so it is no unknown subject when the
+  ;; pass is over; two deletions that are recorded; and one unknown subject.
+  ;; WATCHED: the lines of the recorded ones omitted; the subjects of step 1 counted as unknown
+  (rc-call
+   (lambda (directory)
+     (rc-disagree! directory)
+     (flet ((said (confirm? &rest codes)
+              (multiple-value-bind (status lines)
+                  (us-run directory (list* "purge-unknown-subjects" (and confirm? '("--confirm"))))
+                (is = 0 status)
+                (is = (length lines) (reduce #'+ codes :key (lambda (code) (length (us-numbers lines code)))))
+                (mapcar (lambda (code) (us-numbers lines code)) codes))))
+       (let ((expected '((("archives" . 1) ("reader" . 0)) (("archives" . 3) ("reader" . 2)) ((nil . 2)) ((nil . 1))))
+             (nothing '((("archives" . 0) ("reader" . 0)) () () ((nil . 0))))
+             (planned '("unknown_subjects_counted" "recorded_subjects_counted" "unrecorded_deletions_counted"
+                        "purge_planned"))
+             (done '("unknown_subjects_purged" "recorded_subjects_purged" "unrecorded_deletions_recorded"
+                     "purge_completed")))
+         (is equal expected (apply #'said nil planned))
+         (is equal expected (apply #'said t done))
+         ;; and then there is nothing
+         (is equal nothing (apply #'said nil planned))
+         (is equal nothing (apply #'said t done)))))))
+
+(defun us-listing (directory)
+  "The name and the digest of every file in DIRECTORY but the locks and the shared memory of a log."
+  (mapcar (lambda (path) (cons (file-namestring path)
+                               (konbini.lib.sqlite:file-sha-256 (sb-ext:native-namestring path))))
+          (remove-if (lambda (path) (or (alexandria:ends-with-subseq "lock" (file-namestring path))
+                                        (alexandria:ends-with-subseq "-shm" (file-namestring path))))
+                     (uiop:directory-files directory))))
+
+(defun us-kill! (path statement &rest values)
+  "Leave the database at PATH as a killed process does, with its last commit, STATEMENT with VALUES, in the
+log alone."
+  (let ((copies (mapcar (lambda (suffix) (cons (concatenate 'string path suffix)
+                                               (concatenate 'string path ".killed" suffix)))
+                        '("" "-wal"))))
+    (pp-with-database
+     path
+     (lambda (connection)
+       (apply #'konbini.lib.sqlite:execute! connection statement values)
+       (dolist (copy copies) (uiop:copy-file (car copy) (cdr copy)))))
+    (dolist (copy copies) (rename-file (cdr copy) (car copy)))))
+
+(define-test without-confirm-the-log-of-a-killed-serve-stays-as-it-is
+  ;; ADR 0005: what only reads a database never checkpoints. One item is in the log of the archives alone, and
+  ;; is counted; one account is in that of Koseki alone, and its data is not.
+  ;; WATCHED: a :WORKER connection on the participants' databases, whose close moves the log into the file; one
+  ;; on Koseki's
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-reader directory) +rc-third+)
+     (us-kill! (rc-archives directory)
+               "INSERT INTO items (id, subject, title, revision, created_at) VALUES ('k', ?, 't', 1, 't')"
+               +rc-other+)
+     (us-kill! (rc-koseki directory)
+               "INSERT INTO accounts VALUES (?, 'hana', 'Hana', 'active', 1, 1, 1)" +rc-third+)
+     (dolist (path (list (rc-archives directory) (rc-koseki directory)))
+       (true (plusp (konbini.app::%file-size (concatenate 'string path "-wal")))))
+     (let ((before (us-listing directory)))
+       (multiple-value-bind (status lines) (us-run directory '("purge-unknown-subjects"))
+         (is = 0 status)
+         (is equal '(("archives" . 1) ("reader" . 0)) (us-numbers lines "unknown_subjects_counted")))
+       ;; the reader, which had no log, has none now either
+       (is equal before (us-listing directory))))))
 
 (define-test with-confirm-the-data-is-gone-and-a-second-run-finds-nothing
   ;; ADR 0012 AC 37, 40; ADR 0005 AC 21. WATCHED: the purge run for the participants that hold data alone
@@ -86,14 +166,15 @@
        (is equal before (us-files directory))))))
 
 (define-test the-lines-and-the-status-are-decided-in-one-place
-  ;; question 2 of the plan of WP38, its recommended option A; the owner has not answered it. WATCHED: a
-  ;; subject that two participants hold counted twice; 1 answered when somebody was found
-  (flet ((report (lists confirmed?)
+  ;; question 2 of the plan of WP38, its recommended option A. WATCHED: a
+  ;; subject that two participants hold counted twice; 1 answered when somebody was found; the line of the
+  ;; recorded subjects omitted
+  (flet ((report (lists confirmed? &rest repairs)
            (let* ((output (make-string-output-stream))
-                  (status (konbini.app::report-unknown-subjects!
-                           (konbini.app::%make-sink
-                            (konbini.lib.logging:make-stream-writer output) :info)
-                           lists confirmed?)))
+                  (status (apply #'konbini.app::report-unknown-subjects!
+                                 (konbini.app::%make-sink
+                                  (konbini.lib.logging:make-stream-writer output) :info)
+                                 lists confirmed? repairs)))
              (list* status
                     (mapcar (lambda (line)
                               (subseq line (search "\"event\"" line) (position #\} line)))
@@ -110,6 +191,17 @@
                   "\"event\":\"unknown_subjects_purged\",\"participant\":\"weather\",\"subjects\":0"
                   "\"event\":\"purge_completed\",\"subjects\":2")
           (report lists t)))
+    (let ((repairs '(:unrecorded 3 :recorded (("archives" . 0) ("reader" . 2)))))
+      (is equal '(0 "\"event\":\"unknown_subjects_counted\",\"participant\":\"reader\",\"subjects\":0"
+                  "\"event\":\"recorded_subjects_counted\",\"participant\":\"reader\",\"subjects\":2"
+                  "\"event\":\"unrecorded_deletions_counted\",\"subjects\":3"
+                  "\"event\":\"purge_planned\",\"confirmed\":false,\"subjects\":0")
+          (apply #'report '(("reader")) nil repairs))
+      (is equal '(0 "\"event\":\"unknown_subjects_purged\",\"participant\":\"reader\",\"subjects\":0"
+                  "\"event\":\"recorded_subjects_purged\",\"participant\":\"reader\",\"subjects\":2"
+                  "\"event\":\"unrecorded_deletions_recorded\",\"subjects\":3"
+                  "\"event\":\"purge_completed\",\"subjects\":0")
+          (apply #'report '(("reader")) t repairs)))
     (is equal '(0 "\"event\":\"purge_planned\",\"confirmed\":false,\"subjects\":0") (report '() nil))))
 
 (define-test a-profile-without-the-accounts-has-nobody-to-ask
@@ -376,8 +468,9 @@
 
 ;;; Cut off
 
-(define-test a-purge-that-fails-leaves-every-tombstone-and-the-next-run-finishes-with-a-count-of-0
-  ;; the plan of WP38, 3.3, and case 1 of the skeleton's unsettled ones. WATCHED: a failed purge ignored
+(define-test a-purge-that-fails-leaves-every-tombstone-and-the-next-run-finishes-and-says-so
+  ;; the plan of WP38, 3.3, and case 1 of the skeleton's unsettled ones. WATCHED: a failed purge ignored; the
+  ;; line of the recorded subjects omitted
   (rc-call
    (lambda (directory)
      (let* ((another "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3c03")
@@ -397,17 +490,19 @@
        (is = 2 (length (ks-rows (rc-koseki directory) "SELECT * FROM tombstones")))
        (is = 2 (length (first (pp-data (rc-reader directory)))))
        (setf (car broken) nil)
-       ;; the data stands, and the count is 0: they have tombstones, so are known
+       ;; the data stands. They have tombstones, so none is unknown, and they have a line of their own
        (multiple-value-bind (status lines)
            (us-run directory '("purge-unknown-subjects") :factory factory)
          (is = 0 status)
-         (is equal "0" (us-count lines "purge_planned") "~S" lines))
+         (is equal "0" (us-count lines "purge_planned") "~S" lines)
+         (is equal '(("reader" . 2)) (us-numbers lines "recorded_subjects_counted")))
        (is = 2 (length (first (pp-data (rc-reader directory)))))
-       ;; the pass of --confirm purges them, and still 0 is said
+       ;; the pass of --confirm purges them
        (multiple-value-bind (status lines)
            (us-run directory '("purge-unknown-subjects" "--confirm") :factory factory)
          (is = 0 status)
-         (is equal "0" (us-count lines "purge_completed") "~S" lines))
+         (is equal "0" (us-count lines "purge_completed") "~S" lines)
+         (is equal '(("reader" . 2)) (us-numbers lines "recorded_subjects_purged")))
        (is equal '() (first (pp-data (rc-reader directory))))))))
 
 (define-test a-tombstone-that-cannot-be-written-stops-before-any-purge

@@ -13,15 +13,6 @@ and the condition of CHECK-TYPE holds the value and its report prints it."
   (%require-unprinted connection
                       '(satisfies konbini.lib.sqlite:connection-in-write-transaction?)))
 
-(define-condition koseki-not-built (error)
-  ((name :initarg :name :reader koseki-not-built-name))
-  (:report (lambda (condition stream)
-             (format stream "~(~A~) is not built yet." (koseki-not-built-name condition))))
-  (:documentation "A stub was called. NAME is the symbol of its function."))
-
-(defun %not-built (name)
-  (error 'koseki-not-built :name name))
-
 (define-condition koseki-history-not-current (error)
   ((state :initarg :state :reader koseki-history-not-current-state))
   (:report (lambda (condition stream)

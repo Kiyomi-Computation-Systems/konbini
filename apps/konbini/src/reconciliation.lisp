@@ -37,14 +37,14 @@
   (handler-case (funcall function)
     (error (condition) (funcall fail participant (%failure-word condition)))))
 
-(defun %ask-participant (spec function &key configuration checkpoint fail)
+(defun %ask-participant (spec function &key configuration checkpoint fail (role :worker))
   "Call CHECKPOINT, then FUNCTION with an open connection on the database of SPEC, a participant's
 specification: true and the value of FUNCTION, or NIL when there is no database file. An :UNAVAILABLE opening
-and an ERROR are given to FAIL, as %CALL-GUARDED gives one."
+and an ERROR are given to FAIL, as %CALL-GUARDED gives one. ROLE is that of the connection."
   (let ((participant (service-spec-deletion-participant spec)))
     (funcall checkpoint)
     (multiple-value-bind (opened answer)
-        (%call-guarded (lambda () (%call-with-deletion-opening spec configuration function))
+        (%call-guarded (lambda () (%call-with-deletion-opening spec configuration function :role role))
                        fail participant)
       (ecase opened
         (:opened (values t answer))
@@ -103,10 +103,11 @@ ON-REPAIR, with :PURGED, after each that was purged now. One of
             (t :absent)))))
 
 (defun list-unknown-subjects (spec service connection
-                              &key participants configuration (checkpoint (constantly nil)))
+                              &key participants configuration (checkpoint (constantly nil)) (role :worker))
   "The subjects that the participants hold data of and the service of SPEC does not know: for each of
 PARTICIPANTS, in their order, its :DELETION-SUBJECTS, given to the operation :UNKNOWN-SUBJECTS, which alone
-decides \"unknown\". It writes nothing. CHECKPOINT is called before each opening. One of
+decides \"unknown\". It writes nothing. CHECKPOINT is called before each opening, and ROLE is that of the
+participants' connections. One of
 
   :LISTED LISTS                   LISTS has (PARTICIPANT . SUBJECTS) for each participant, SUBJECTS ascending
                                   and often empty. One whose database file is absent is not in it;
@@ -120,7 +121,8 @@ decides \"unknown\". It writes nothing. CHECKPOINT is called before each opening
         (let ((participant (service-spec-deletion-participant participant-spec)))
           (multiple-value-bind (there? subjects)
               (%ask-participant participant-spec (service-spec-deletion-subjects participant-spec)
-                                :configuration configuration :checkpoint checkpoint :fail #'fail)
+                                :configuration configuration :checkpoint checkpoint :fail #'fail
+                                :role role)
             (when there?
               (unless (%list-of? #'konbini.lib.uuidv7:uuidv7? subjects)
                 (fail participant "subjects_invalid"))
@@ -132,19 +134,74 @@ decides \"unknown\". It writes nothing. CHECKPOINT is called before each opening
                            #'fail nil)))))))
       participants))))
 
-(defun %list-receipts (participants &key configuration checkpoint fail)
+(defun %list-receipts (participants &key configuration checkpoint fail role)
   "The :DELETION-RECEIPTS of each of PARTICIPANTS, as (SPEC . RECEIPTs), without one whose database file is
 absent. A list that is not one of receipts is \"receipt_invalid\"."
   (alexandria:mappend
    (lambda (spec)
      (multiple-value-bind (there? receipts)
          (%ask-participant spec (service-spec-deletion-receipts spec)
-                           :configuration configuration :checkpoint checkpoint :fail fail)
+                           :configuration configuration :checkpoint checkpoint :fail fail
+                           :role role)
        (when there?
          (unless (%list-of? #'%receipt? receipts)
            (funcall fail (service-spec-deletion-participant spec) "receipt_invalid"))
          (list (cons spec receipts)))))
    participants))
+
+(defun %ask-koseki (spec service connection fail key &rest arguments)
+  "The value of the operation KEY of the port of SPEC. An ERROR is given to FAIL, with no participant."
+  (%call-guarded (lambda ()
+                   (apply (%reconciliation-operation spec key) service connection arguments))
+                 fail nil))
+
+(defun %plan-step-1 (spec service connection receipts fail)
+  "What step 1 is to do for RECEIPTS, those of %LIST-RECEIPTS, before anything is written. Four values: the
+RECEIPT-ACTIONS; those of them whose subject has no account, which become a tombstone; and the two lists of
+Koseki that they rest on, the tombstones and the pending deletions. A receipt with the operation of another
+subject that is to become a tombstone (CLASHING-RECEIPT) is given to FAIL as the \"receipt_invalid\" of the
+participant that holds it."
+  (let* ((by-participant (sort (mapcar (lambda (entry)
+                                         (cons (service-spec-deletion-participant (car entry)) (cdr entry)))
+                                       receipts)
+                               #'string< :key #'car))
+         (tombstones (%ask-koseki spec service connection fail :list-tombstones))
+         (pending (%ask-koseki spec service connection fail :list-pending-deletions))
+         (actions (receipt-actions by-participant tombstones pending))
+         ;; a subject of an action has no tombstone, so the unknown ones are those without an account
+         (unknown (and actions
+                       (%subjects-of (mapcar #'list (%ask-koseki spec service connection fail
+                                                                 :unknown-subjects (mapcar #'car actions))))))
+         (additions (remove-if-not (lambda (action) (gethash (car action) unknown)) actions))
+         (clash (clashing-receipt additions tombstones pending)))
+    (when clash
+      (funcall fail
+               (car (find-if (lambda (entry) (member clash (cdr entry) :test #'equal)) by-participant))
+               "receipt_invalid"))
+    (values actions additions tombstones pending)))
+
+(defun plan-reconciliation (spec service connection &key participants configuration (role :worker))
+  "What RECONCILE-DELETIONS! would repair now, for a command that only says it. It writes nothing. ROLE is
+that of the participants' connections. One of
+
+  :PLANNED ACTIONS ADDITIONS PURGES   ACTIONS are the (SUBJECT . OPERATION) of step 1 and ADDITIONS those of
+                                  them that become a tombstone; PURGES has (PARTICIPANT . MISSING-PURGES) for
+                                  each participant that has a database file, as they are after step 1;
+  :FAILED PARTICIPANT REASON      as the pass fails before its first write."
+  (flet ((fail (participant reason)
+           (return-from plan-reconciliation (values :failed participant reason))))
+    (let ((receipts (%list-receipts participants :configuration configuration
+                                                 :checkpoint (constantly nil) :fail #'fail :role role)))
+      (multiple-value-bind (actions additions tombstones pending)
+          (%plan-step-1 spec service connection receipts #'fail)
+        ;; an account that is deleted again is acknowledged by nobody, so it adds no purge
+        (let ((recorded (append additions tombstones)))
+          (values :planned actions additions
+                  (mapcar (lambda (entry)
+                            (let ((participant (service-spec-deletion-participant (car entry))))
+                              (cons participant
+                                    (missing-purges participant (cdr entry) recorded pending))))
+                          receipts)))))))
 
 (defun %repair-from-receipt! (spec service connection receipt on-repair)
   "REC-01 or REC-02 for RECEIPT, (SUBJECT . OPERATION), of a subject that the service of SPEC holds neither as
@@ -170,7 +227,8 @@ that is none of the operation's is an ERROR."
   "The pass. In this order, each step finished for every participant before the next begins:
 
   1. the :DELETION-RECEIPTS of each participant. One whose database file is absent is out of the whole pass:
-     nothing is opened or created. Nothing is written before every list has been read and is one of receipts;
+     nothing is opened or created. Nothing is written before every list has been read and is one of receipts,
+     and no tombstone is to get the operation of another subject (%PLAN-STEP-1);
   2. the operations :LIST-TOMBSTONES and :LIST-PENDING-DELETIONS, then for each of RECEIPT-ACTIONS
      :READMIT-ACCOUNT-DELETION, and after :NO-ACCOUNT :RECORD-TOMBSTONE with the receipt's operation;
   3. the two lists AGAIN (the owner's answer 16A), then PURGE-SUBJECTS! of each participant's
@@ -186,17 +244,11 @@ between subjects\"). It signals no ERROR. One of
                                   own, so what was done stays, and the next pass does the rest."
   (labels ((fail (participant reason)
              (return-from reconcile-deletions! (values :failed participant reason)))
-           (ask (key)
-             (%call-guarded (lambda () (funcall (%reconciliation-operation spec key) service connection))
-                            #'fail nil)))
+           (ask (key) (%ask-koseki spec service connection #'fail key)))
     (let* ((receipts (%list-receipts participants :configuration configuration
-                                                  :checkpoint checkpoint :fail #'fail))
+                                                  :checkpoint checkpoint :fail #'fail :role :worker))
            (there (mapcar #'car receipts)))
-      (dolist (receipt (receipt-actions
-                        (mapcar (lambda (entry)
-                                  (cons (service-spec-deletion-participant (car entry)) (cdr entry)))
-                                receipts)
-                        (ask :list-tombstones) (ask :list-pending-deletions)))
+      (dolist (receipt (values (%plan-step-1 spec service connection receipts #'fail)))
         (funcall checkpoint)
         (%call-guarded (lambda () (%repair-from-receipt! spec service connection receipt on-repair))
                        #'fail nil))

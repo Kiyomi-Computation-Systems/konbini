@@ -493,13 +493,18 @@
 
 (define-test any-number-of-subjects-is-asked-about-at-once-and-the-list-is-left-as-it-was
   ;; 40 000, in no order, is above the number of parameters that one statement of SQLite can have.
-  ;; WATCHED: the argument sorted in its place; the answer in another order
+  ;; 2 000 of them have an account. WATCHED: the argument sorted in its place; the answer in another order; the
+  ;; subjects that Koseki knows read up to the 500th
   (with-reconciliation (path connection :nobody)
     (let* ((subjects (append (mapcar (lambda (index) (invariant-uuid (+ 10000 (mod (* 7919 index) 40000))))
                                      (alexandria:iota 40000))
                              (list +store-other-subject+)))
+           (known (mapcar (lambda (index) (invariant-uuid (+ 10000 (* 20 index)))) (alexandria:iota 2000)))
            (given (copy-list subjects)))
-      (is equal (sort (butlast subjects) #'string<)
+      (with-write-transaction (connection)
+        (dolist (subject known)
+          (store-account! connection :subject subject :login-name subject)))
+      (is equal (sort (set-difference (butlast subjects) known :test #'equal) #'string<)
           (unknown-subjects (reconciliation-service path) connection given))
       (is equal subjects given))))
 

@@ -273,7 +273,9 @@ operation and every purge for each unknown subject. The state, and how many ther
            (values state
                    (list 0 (princ-to-string
                             (length (remove-duplicates
-                                     (mappend #'rest (rh-unknown (rh-changed state :reader? t)))
+                                     (mappend #'rest
+                                              ;; what the run with --confirm would find after its pass
+                                              (rh-unknown (values (rh-pass (rh-changed state :reader? t) nil))))
                                      :test #'string=))))))))))
 
 ;;; The cases of the verification plan's table

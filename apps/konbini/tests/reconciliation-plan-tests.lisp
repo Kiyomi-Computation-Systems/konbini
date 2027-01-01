@@ -33,6 +33,16 @@
   (is equal '() (konbini.app::missing-purges "archives" '(("s1" . "o1")) '(("s1" . "o1"))
                                              '(("s1" "o1" "archives")))))
 
+(define-test a-tombstone-with-the-operation-of-another-subject-is-found
+  ;; WATCHED: the pending deletions not looked at; the additions not compared with each other
+  (flet ((clash (additions &key tombstones pending)
+           (konbini.app::clashing-receipt additions tombstones pending)))
+    (is equal nil (clash '(("s1" . "o1") ("s2" . "o2")) :tombstones '(("s3" . "o3")) :pending '(("s4" "o4"))))
+    (is equal nil (clash '()))
+    (is equal '("s2" . "o1") (clash '(("s1" . "o1") ("s2" . "o1") ("s3" . "o1"))))
+    (is equal '("s2" . "o3") (clash '(("s1" . "o1") ("s2" . "o3")) :tombstones '(("s3" . "o3"))))
+    (is equal '("s1" . "o4") (clash '(("s1" . "o4")) :pending '(("s4" "o4" "archives"))))))
+
 ;;; The plan over generated worlds. The world is this file's own model of Koseki and of three participants, and
 ;;; applies a repair as the records say it (REC-01 to REC-04; KAC-11, KAC-12). The helpers are prefixed RP-.
 

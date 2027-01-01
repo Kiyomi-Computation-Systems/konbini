@@ -22,12 +22,6 @@ the reason is about.")
   (:documentation "MAKE-PROFILE refused its services. It is a defect of the
 build, found when the profile value is made."))
 
-(define-condition application-not-built (error)
-  ((name :initarg :name :reader application-not-built-name))
-  (:report (lambda (condition stream)
-             (format stream "~(~A~) is not built yet." (application-not-built-name condition))))
-  (:documentation "A stub was called. NAME is the symbol of its function."))
-
 (define-condition activation-invalid (error)
   ((reason :initarg :reason :reader activation-invalid-reason
            :documentation "One of :UNKNOWN-SERVICE (a setting names a service

@@ -5,25 +5,42 @@
 
 (in-package #:konbini.app)
 
-(defun report-unknown-subjects! (sink lists confirmed?)
+(defun report-unknown-subjects! (sink lists confirmed? &key (unrecorded 0) (recorded '()))
   "THE ONE FUNCTION that decides the lines and the exit status of `purge-unknown-subjects` when nothing
-failed. The owner has not answered question 2 of the plan of WP38: this is its recommended option A. Another
-answer changes this function, its test, and the sentence on the command in the README.
+failed: option A of question 2 of the plan of WP38. Another answer changes this function, its test, and the
+sentence on the command in the README.
 
 LISTS are those of LIST-UNKNOWN-SUBJECTS, (PARTICIPANT . SUBJECTS), and CONFIRMED? says that they have been
-purged. It writes to SINK, each at :INFO:
+purged. UNRECORDED and RECORDED are what the reconciliation repaired, or would repair without CONFIRMED?:
+the number of the deletions that a receipt proves and the accounts did not hold, and (PARTICIPANT . NUMBER)
+of the purges that a recorded deletion still lacked, as a command that was cut off leaves them. Nobody of
+these is an unknown subject, so each has a line of its own, and no run says 0 alone while it changes something
+or would. It writes to SINK, each at :INFO:
 
 - for each participant, in the order of LISTS, \"unknown_subjects_purged\" when CONFIRMED?, else
   \"unknown_subjects_counted\", with \"participant\" and \"subjects\", the number of the unknown subjects that
   it held data of, 0 too;
+- for each participant of RECORDED whose NUMBER is not 0, \"recorded_subjects_purged\" when CONFIRMED?, else
+  \"recorded_subjects_counted\", with the same two fields;
+- when UNRECORDED is not 0, \"unrecorded_deletions_recorded\" when CONFIRMED?, else
+  \"unrecorded_deletions_counted\", with \"subjects\";
 - last \"purge_completed\" with \"subjects\" when CONFIRMED?, else \"purge_planned\" with \"confirmed\", false,
-  and \"subjects\": how many different subjects they are together.
+  and \"subjects\": how many different unknown subjects they are together.
 
 It answers 0, also when somebody was found and CONFIRMED? is false. No line holds the identifier of a subject."
   (dolist (entry lists)
     (konbini.lib.logging:log-event!
      sink :info (if confirmed? "unknown_subjects_purged" "unknown_subjects_counted")
      "participant" (car entry) "subjects" (length (cdr entry))))
+  (dolist (entry recorded)
+    (when (plusp (cdr entry))
+      (konbini.lib.logging:log-event!
+       sink :info (if confirmed? "recorded_subjects_purged" "recorded_subjects_counted")
+       "participant" (car entry) "subjects" (cdr entry))))
+  (when (plusp unrecorded)
+    (konbini.lib.logging:log-event!
+     sink :info (if confirmed? "unrecorded_deletions_recorded" "unrecorded_deletions_counted")
+     "subjects" unrecorded))
   (let ((different (make-hash-table :test 'equal)))
     (dolist (entry lists)
       (dolist (subject (cdr entry))
@@ -55,14 +72,34 @@ directory that takes no file has no lock and no data, as at a start."
         (konbini.lib.sqlite:database-lock-held ()
           (%refuse "operator_lock_held" "service" name))))))
 
-(defun %unknown-lists (reconciler service connection participants configuration)
+(defun %unknown-lists (reconciler service connection participants configuration &key (role :worker))
   "The LISTS of LIST-UNKNOWN-SUBJECTS; a failure is %REFUSE-FAILED-PASS."
   (multiple-value-bind (outcome detail reason)
       (list-unknown-subjects reconciler service connection
-                             :participants participants :configuration configuration)
+                             :participants participants :configuration configuration :role role)
     (ecase outcome
       (:listed detail)
       (:failed (%refuse-failed-pass detail reason)))))
+
+(defun %count-unknown! (reconciler service connection participants configuration sink)
+  "Step 4 of PURGE-UNKNOWN-SUBJECTS!: what step 5 would do now. The exit status."
+  (multiple-value-bind (outcome actions-or-participant additions-or-reason purges)
+      (plan-reconciliation reconciler service connection
+                           :participants participants :configuration configuration :role :verifier)
+    (ecase outcome
+      (:failed (%refuse-failed-pass actions-or-participant additions-or-reason))
+      (:planned
+       ;; the pass records the deletion of these before it looks for the unknown ones
+       (let ((recorded (%subjects-of additions-or-reason)))
+         (report-unknown-subjects!
+          sink
+          (mapcar (lambda (entry)
+                    (cons (car entry)
+                          (remove-if (lambda (subject) (gethash subject recorded)) (cdr entry))))
+                  (%unknown-lists reconciler service connection participants configuration :role :verifier))
+          nil
+          :unrecorded (length actions-or-participant)
+          :recorded (mapcar (lambda (entry) (cons (car entry) (length (cdr entry)))) purges)))))))
 
 (defun %tombstone-for-purge! (reconciler service connection subject)
   "(SUBJECT . OPERATION), with the operation that the tombstone of SUBJECT names, once Koseki holds SUBJECT as
@@ -74,15 +111,25 @@ deleted. A subject that has an account after all is never purged: the command fa
       ((:recorded :already-recorded) (cons subject operation))
       (:has-account (%refuse-failed-pass nil "reconciliation_error")))))
 
+(defun %reconcile-for-purge! (reconciler service connection participants configuration)
+  "The pass of step 5 of PURGE-UNKNOWN-SUBJECTS!. Two values, what it did, as :UNRECORDED and :RECORDED of
+REPORT-UNKNOWN-SUBJECTS! have it."
+  (let ((unrecorded 0)
+        (purges (mapcar (lambda (spec) (cons (service-spec-deletion-participant spec) 0)) participants)))
+    (multiple-value-bind (outcome detail reason)
+        (reconcile-deletions! reconciler service connection
+                              :participants participants :configuration configuration
+                              :on-repair (lambda (action participant operation)
+                                           (declare (ignore operation))
+                                           (if (eq :purged action)
+                                               (incf (cdr (assoc participant purges :test #'string=)))
+                                               (incf unrecorded))))
+      (ecase outcome
+        (:reconciled (values unrecorded purges))
+        (:failed (%refuse-failed-pass detail reason))))))
+
 (defun %purge-unknown! (reconciler service connection participants configuration)
-  "Step 5 of PURGE-UNKNOWN-SUBJECTS!: the pass, the tombstones, then the purges. The LISTS of what was
-purged."
-  (multiple-value-bind (outcome detail reason)
-      (reconcile-deletions! reconciler service connection
-                            :participants participants :configuration configuration)
-    (ecase outcome
-      (:reconciled)
-      (:failed (%refuse-failed-pass detail reason))))
+  "The tombstones of step 5 of PURGE-UNKNOWN-SUBJECTS!, then its purges. The LISTS of what was purged."
   (let* ((lists (%unknown-lists reconciler service connection participants configuration))
          (subjects (remove-duplicates (mappend #'rest lists) :test #'equal))
          ;; every tombstone before the first purge, so that the next start finishes what a failure cuts off
@@ -108,10 +155,11 @@ way out but the last line is an OPERATOR-REFUSAL or a DATABASE-ERROR, which RUN-
    \"operator_lock_held\" and \"service\", the name of the service whose database it is. A participant whose
    directory does not exist has no lock and no data, as at a start.
 3. The coordinator's database must be there and current, else \"database_not_migrated\" (%REQUIRE-CURRENT!).
-   Then its service is constructed (%CONSTRUCT-FOR-COMMAND) and not started, and one :WORKER connection is
-   opened, which is closed however this ends.
-4. Without CONFIRM?: LIST-UNKNOWN-SUBJECTS, and REPORT-UNKNOWN-SUBJECTS! of its LISTS. NOTHING is written in
-   any database, and so no reconciliation is run.
+   Then its service is constructed (%CONSTRUCT-FOR-COMMAND) and not started, and one connection is opened, a
+   :WORKER with CONFIRM?, which is closed however this ends.
+4. Without CONFIRM?: PLAN-RECONCILIATION and LIST-UNKNOWN-SUBJECTS, and REPORT-UNKNOWN-SUBJECTS! of what step
+   5 would do. NOTHING is written in any database, and so no reconciliation is run. Every connection is a
+   :VERIFIER, so that the log that a killed `serve` left stays as it is too.
 5. With it: RECONCILE-DELETIONS!; then LIST-UNKNOWN-SUBJECTS; then the operation :RECORD-TOMBSTONE with no
    operation for each different subject of the LISTS, which answers a new one; and only when every tombstone
    is written, PURGE-SUBJECTS! of every participant for every one of these subjects with its operation, those
@@ -131,15 +179,17 @@ A failure of step 4 or 5 is %REFUSE-FAILED-PASS of its two values."
         :registry (funcall (service-spec-migration-registry reconciler)))))
     (let* ((service (%construct-for-command reconciler configuration wall-clock sink
                                             (participant-identifiers profile)))
-           (connection (konbini.lib.sqlite:open-connection!
-                        (konbini.lib.config:config-value
-                         configuration (database-path-key (service-spec-name reconciler)))
-                        :worker)))
+           (path (konbini.lib.config:config-value
+                  configuration (database-path-key (service-spec-name reconciler))))
+           (connection (konbini.lib.sqlite:open-connection! path (if confirm? :worker :verifier))))
       (unwind-protect
-           (report-unknown-subjects!
-            sink
-            (if confirm?
-                (%purge-unknown! reconciler service connection participants configuration)
-                (%unknown-lists reconciler service connection participants configuration))
-            confirm?)
-        (konbini.lib.sqlite:close-connection! connection)))))
+           (if confirm?
+               (multiple-value-bind (unrecorded recorded)
+                   (%reconcile-for-purge! reconciler service connection participants configuration)
+                 (report-unknown-subjects!
+                  sink (%purge-unknown! reconciler service connection participants configuration) t
+                  :unrecorded unrecorded :recorded recorded))
+               (%count-unknown! reconciler service connection participants configuration sink))
+        (konbini.lib.sqlite:close-connection! connection)
+        (unless confirm?
+          (%remove-empty-companions! path))))))

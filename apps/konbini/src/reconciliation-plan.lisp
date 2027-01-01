@@ -1,7 +1,7 @@
 ;;;; What the reconciliation of deletions has to repair (WP38; ADR 0012, "Tombstone authority and
 ;;;; reconciliation", steps 1 and 2): pure. reconciliation.lisp reads the lists and does what is answered
-;;;; here. There are two functions and not one, since the second is asked with Koseki's lists as they are
-;;;; after the repairs of the first (the owner's answer 16A).
+;;;; here. RECEIPT-ACTIONS and MISSING-PURGES are two functions and not one, since the second is asked with
+;;;; Koseki's lists as they are after the repairs of the first (the owner's answer 16A).
 ;;;;
 ;;;; The shapes, as the operations that read them answer:
 ;;;;   a RECEIPT    (SUBJECT . OPERATION), at most one for a subject in a participant's database;
@@ -42,6 +42,19 @@ Koseki's to find: this function knows no account."
    (alexandria:mappend (lambda (entry) (sort (copy-list (rest entry)) #'string< :key #'car))
                        (sort (copy-list receipts) #'string< :key #'first))
    (%subjects-of tombstones pending)))
+
+(defun clashing-receipt (additions tombstones pending)
+  "The first of ADDITIONS, those of RECEIPT-ACTIONS that are to become a tombstone, in that order, whose
+operation is another subject's: that of an entry of TOMBSTONES or PENDING, or of an addition before it. NIL
+when there is none. An operation deletes one subject (ADR 0012), so Koseki cannot write such a tombstone."
+  (let ((owners (make-hash-table :test 'equal)))
+    (dolist (tombstone tombstones)
+      (setf (gethash (cdr tombstone) owners) (car tombstone)))
+    (dolist (deletion pending)
+      (setf (gethash (second deletion) owners) (first deletion)))
+    (find-if (lambda (addition)
+               (string/= (car addition) (alexandria:ensure-gethash (cdr addition) owners (car addition))))
+             additions)))
 
 (defun missing-purges (participant receipts tombstones pending)
   "Step 2, \"Purges a participant lacks\": what PARTICIPANT is to purge, a list of (SUBJECT . OPERATION),

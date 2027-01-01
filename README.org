@@ -63,7 +63,7 @@ directly. =make help= lists them all.
 | =--version= | Prints the version, the build profile and the heap size. |
 | =--help= | Prints the help text. |
 
-The four database commands read the same =KONBINI_*= variables as =serve=.
+The database commands read the same =KONBINI_*= variables as =serve=.
 =SOURCE= and each =DESTINATION= are absolute paths. Each command writes its
 result as JSON events, one per line, on standard output, and exits 0 when it
 went through, 1 when it did not, and 2 for a command line it cannot read.
@@ -110,9 +110,17 @@ went through, 1 when it did not, and 2 for a command line it cannot read.
   service that holds data of a subject, with =--confirm= or without, so it does
   not run beside =serve=: then it fails with =operator_lock_held= and names the
   service. It prints the number of subjects for each service and no identifier.
-  The status is 0 also when it found someone. With =--confirm= it cannot be
+  The status is 0 also when it found someone. It repairs recorded deletions
+  first, as a start does, for example after an earlier run was cut off. What it
+  repaired, or would without =--confirm=, has lines of its own:
+  =recorded_subjects_purged= or =recorded_subjects_counted= for data of people
+  whose deletion is recorded, and =unrecorded_deletions_recorded= or
+  =unrecorded_deletions_counted= for deletions that a service's receipt proves and
+  the accounts did not hold. With =--confirm= it cannot be
   undone: restore a newer backup of the accounts instead when they are wanted
-  back. =serve= logs the same counts at each start as =unknown_subject_data=. In
+  back. =serve= logs the numbers of the unknown subjects at each start as
+  =unknown_subject_data=, and each deletion it repaired as =deletion_repaired=, with
+  the numbers in =deletions_reconciled=. In
   a build without accounts it is refused with =unknown_command=.
 
 SBCL's runtime takes five options anywhere on the command line:

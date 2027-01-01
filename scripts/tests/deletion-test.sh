@@ -1,7 +1,8 @@
 #!/bin/sh
 # The deletion of an account by the built `full` executable, over the end of its process (Phase 3 plan, WP34
 # to WP38; ADR 0012, "Execution protocol", "Leases, retries, and blocking" and "Tombstone authority and
-# reconciliation"; DEL-02, DEL-07 to DEL-09, KAC-08, KAC-09, KAC-11, REC-01, REC-03, REC-05). `make check-full` runs it after full-test.sh, inside the container:
+# reconciliation"; DEL-02, DEL-07 to DEL-09, KAC-08, KAC-09, KAC-11, REC-01, REC-03, REC-05).
+# `make check-full` runs it after full-test.sh, inside the container:
 #
 #   deletion-test.sh build/konbini-full
 #
@@ -329,6 +330,15 @@ deleted() {
   stop "$1"
 }
 
+# repaired NAME ACTION OPERATION: the start NAME logged one repair, that one, and one line of the numbers.
+repaired() {
+  check "$case, $1: one repair is logged, $2, with its operation" \
+    [ "$(grep '"event":"deletion_repaired"' "$dir/$1.out" |
+           grep -c "\"action\":\"$2\",\"operation_id\":\"$3\"")" = 1 ]
+  check "$case, $1: and no other" [ "$(grep -c '"event":"deletion_repaired"' "$dir/$1.out")" = 1 ]
+  check "$case, $1: and the numbers once" [ "$(grep -c '"event":"deletions_reconciled"' "$dir/$1.out")" = 1 ]
+}
+
 ### 5. The archives are put back from before the deletion: the next start purges the person there again, and
 ### the process is ready only then (REC-03; ADR 0005, restore case 1).
 seeded_case
@@ -343,6 +353,8 @@ stop b
 tool "$dir/koseki-after" dump-rows "$koseki"
 check "$case: the tombstone and every other row of Koseki are as they were" \
   cmp -s "$dir/koseki-before" "$dir/koseki-after"
+repaired b purged "$operation"
+check "$case: the start before had nothing to repair" no grep -q '"event":"deletion_repaired"' "$dir/a.out"
 finished b
 
 ### 6. Koseki is put back from before the deletion: the receipt proves that the person was deleted, and the
@@ -363,6 +375,7 @@ check "$case: there is a deletion, and it is a new one" \
   [ -n "$operation" -a "$operation" != "$first_operation" ]
 check "$case: it is completed" operation completed 30
 stop b
+repaired b readmitted "$first_operation"
 finished b 2
 
 ### 7. Koseki is put back from before the person's account, so nobody knows whose item that is. A start counts
@@ -413,6 +426,42 @@ send 200 GET /api/v1/archives/items '' "$ada_cookie"
 check "$case: ada still has the item" grep -q '"title":"kept-item"' "$dir/reply"
 stop b
 check "$case: this start counts nobody" no grep -q '"event":"unknown_subject_data"' "$dir/b.out"
+
+### 8. The same command after kill -9, and beside a server that has the archives alone. Without --confirm it
+### reads the log that the killed server left and leaves both files as they are (ADR 0005, "Operator command
+### lock"). WATCHED: an executable whose command opens the participants' databases as a worker does.
+full_case
+copy_database "$template/before.db" "$koseki"
+copy_database "$template/akaibu.db" "$akaibu"
+serve a
+sign_in ada 201
+send 201 POST /api/v1/archives/items '{"title":"logged-item"}' "$cookie" "$csrf" "$origin"
+kill -9 "$pid"
+wait "$pid" 2>/dev/null
+check "$case: the killed server left a log beside the archives" [ -s "$akaibu-wal" ]
+left() { (cd "$dir" && sha256sum koseki.db akaibu.db akaibu.db-wal); }
+left >"$dir/left-before"
+run planned purge-unknown-subjects
+left >"$dir/left"
+check "$case: without --confirm the command exits 0 (was $status)" [ "$status" = 0 ]
+check "$case: it counts one person" [ "$(subjects purge_planned planned.out)" = 1 ]
+check "$case: and changes no database file, and not the log" cmp -s "$dir/left-before" "$dir/left"
+accounts=$koseki
+koseki=$dir/other.db
+copy_database "$template/before.db" "$koseki"
+serve b
+koseki=$accounts
+for confirm in '' --confirm; do
+  # shellcheck disable=SC2086 # no word when it is empty
+  run "beside$confirm" purge-unknown-subjects $confirm
+  check "$case: refused beside a server of the archives${confirm:+ with $confirm} (was $status)" \
+    [ "$status" = 1 ]
+  check "$case: for the lock of the archives" \
+    grep -q '"event":"command_failed".*"reason":"operator_lock_held".*"service":"fake-akaibu"' \
+      "$dir/beside$confirm.out"
+done
+stop b
+check "$case: nothing is purged" [ "$(counted items "$akaibu")" = 2 ]
 
 printf 'deletion-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

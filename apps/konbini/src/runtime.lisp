@@ -244,6 +244,8 @@ is read, opened, locked or constructed, and no random octet is drawn.
   The events, with their levels and fields:
 
   | :INFO \"application_running\" | after APP-04 |
+  | :INFO \"deletion_repaired\" \"action\" A \"operation_id\" O | the reconciliation of a start repaired a deletion, right after the commit: A is \"readmitted\", \"tombstone_recorded\", or \"purged\" with \"participant\" P besides; O is the operation that the receipt or the tombstone names |
+  | :INFO \"deletions_reconciled\" \"readmitted\" R \"tombstones_recorded\" T \"purged\" P | their numbers, once after such a reconciliation, one that failed too; not when nothing was repaired |
   | :WARN \"unknown_subject_data\" \"subjects\" T | a start found data of subjects that the service with the tombstones does not know: T is \"archives=1,reader=0\" (ADR 0012). The start goes on |
   | :INFO \"shutdown_started\" \"cause\" C | C is \"stop_request\" (APP-09) or \"worker_terminal\" (STOP-APPLICATION! continuing after APP-10) |
   | :WARN \"worker_failure\" \"service\" S \"worker\" W \"critical\" B | REPORT-WORKER-EVENT!, after its mutex was released |

@@ -318,6 +318,47 @@ of a re-admitted deletion and the times."
              "~S" answer))
        (is equal before (rc-everything directory))))))
 
+(define-test a-receipt-with-the-operation-of-another-subject-fails-the-pass-before-it-writes
+  ;; An operation deletes one subject, and Koseki's table refuses a second: that was "database_error", which
+  ;; named nobody. The other subject of the operation is in a receipt of the same participant, in one of
+  ;; another, in a tombstone or in a pending deletion. WATCHED: CLASHING-RECEIPT not asked
+  (dolist (row (list (list "reader" (lambda (directory)
+                                      (rc-purge! (rc-reader directory) +rc-subject+)
+                                      (rc-purge! (rc-reader directory) +rc-other+)))
+                     (list "reader" (lambda (directory)
+                                      (rc-purge! (rc-archives directory) +rc-other+)
+                                      (rc-purge! (rc-reader directory) +rc-subject+)))
+                     (list "archives" (lambda (directory)
+                                        (rc-add-operation! directory +rc-subject+ +rc-operation+ "completed" t)
+                                        (rc-purge! (rc-archives directory) +rc-other+)))
+                     (list "archives" (lambda (directory)
+                                        (rc-add-account! directory +rc-subject+ "deletion-pending")
+                                        (rc-add-operation! directory +rc-subject+ +rc-operation+ "blocked")
+                                        (rc-purge! (rc-archives directory) +rc-other+)))))
+    (destructuring-bind (participant seed!) row
+      (rc-call
+       (lambda (directory)
+         (funcall seed! directory)
+         ;; a good receipt waits too
+         (rc-purge! (rc-archives directory) +rc-third+ +rc-other-operation+)
+         (let ((before (rc-everything directory)))
+           (is equal (list :failed participant "receipt_invalid") (rc-pass directory))
+           (is equal before (rc-everything directory))))))))
+
+(define-test one-operation-in-two-receipts-is-no-failure-where-no-tombstone-takes-it
+  ;; as before this was looked at: an account that is deleted again gets a new operation, and one subject's
+  ;; receipts at two participants name one. WATCHED: the accounts not asked about
+  (rc-call
+   (lambda (directory)
+     (rc-add-account! directory +rc-subject+)
+     (rc-add-account! directory +rc-other+)
+     (dolist (subject (list +rc-subject+ +rc-other+ +rc-third+))
+       (rc-purge! (rc-reader directory) subject))
+     (rc-purge! (rc-archives directory) +rc-third+)
+     (is equal *rc-clean* (rc-pass directory))
+     (is equal (list (list +rc-third+ +rc-operation+)) (rc-tombstones directory))
+     (is equal '("deletion-pending" "deletion-pending") (mapcar #'second (rc-accounts directory))))))
+
 (define-test a-purge-that-answers-for-another-subject-or-nothing-fails-the-pass
   ;; "receipt_invalid" is the owner's answer 15A, for the deletion worker. WATCHED: the subject of the receipt
   ;; not compared; any answer taken for a purge
@@ -343,6 +384,14 @@ of a re-admitted deletion and the times."
                                                 (values :already-purged
                                                         (cons subject +rc-other-operation+)))))))))
 
+(defun rc-failing-operation (key failing function)
+  "Call FUNCTION while the operation KEY of the reconciliation port is FAILING."
+  (sb-int:encapsulate 'konbini.app::%reconciliation-operation 'rc-fails
+                      (lambda (next spec asked)
+                        (if (eq key asked) failing (funcall next spec asked))))
+  (unwind-protect (funcall function)
+    (sb-int:unencapsulate 'konbini.app::%reconciliation-operation 'rc-fails)))
+
 (define-test an-error-says-whose-it-is-and-never-what-it-says
   ;; ADR 0012: "a read or write fails"; "A failed list-data-subjects read is a reconciliation failure".
   ;; WATCHED: an ERROR let through; that of Koseki laid at the participant's door
@@ -366,13 +415,14 @@ of a re-admitted deletion and the times."
          (when (eq :readmit-account-deletion key)
            (rc-add-account! directory +rc-third+)
            (rc-purge! (rc-archives directory) +rc-third+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3d03"))
-         (sb-int:encapsulate 'konbini.app::%reconciliation-operation 'rc-fails
-                             (lambda (next spec asked)
-                               (if (eq key asked) #'busy (funcall next spec asked))))
-         (unwind-protect (is equal '(:failed nil "database_busy") (rc-pass directory) "~A" key)
-           (sb-int:unencapsulate 'konbini.app::%reconciliation-operation 'rc-fails)))
+         (rc-failing-operation key #'busy
+                               (lambda ()
+                                 (is equal '(:failed nil "database_busy") (rc-pass directory) "~A" key))))
        ;; what was done stayed, and the next pass does the rest
        (is equal *rc-clean* (rc-pass directory))
+       ;; nothing is left for step 1, so this is the question of step 4, in the name of a participant's subjects
+       (rc-failing-operation :unknown-subjects #'busy
+                             (lambda () (is equal '(:failed nil "database_busy") (rc-pass directory))))
        (is equal (list (list +rc-subject+ +rc-operation+) (list +rc-other+ +rc-other-operation+))
            (rc-tombstones directory))))))
 
@@ -602,6 +652,36 @@ events, in order. The start makes one real hash."
     (stop-application! application)
     (values state (final-report-failures (application-final-report application))
             (reverse (car events)))))
+
+(define-test a-start-logs-each-repair-once-and-their-numbers-once
+  ;; The operator has to see that a start deleted an account again. WATCHED: the callbacks not passed; the
+  ;; participant left out
+  (flet ((told (events)
+           (remove-if-not (lambda (event)
+                            (member (second event) '("deletion_repaired" "deletions_reconciled") :test #'string=))
+                          events))
+         (repaired (action operation &rest more)
+           (list* :info "deletion_repaired" "action" action "operation_id" operation more)))
+    (rc-call
+     (lambda (directory)
+       (rc-disagree! directory)
+       (multiple-value-bind (state failures events) (rc-start directory)
+         (is eq :running state)
+         (is equal '() failures)
+         (is equal (list (repaired "readmitted" +rc-operation+)
+                         (repaired "tombstone_recorded" +rc-other-operation+)
+                         (repaired "purged" +rc-other-operation+ "participant" "archives")
+                         (repaired "purged" "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3d03" "participant" "archives")
+                         (repaired "purged" "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3d04" "participant" "archives")
+                         (repaired "purged" "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3d03" "participant" "reader")
+                         (repaired "purged" "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3d04" "participant" "reader")
+                         '(:info "deletions_reconciled" "readmitted" 1 "tombstones_recorded" 1 "purged" 5))
+             (told events))
+         ;; no subject and no name, in any event of the start
+         (false (search "2b8e6a4d3c" (prin1-to-string events)))
+         (false (search "canary" (prin1-to-string events))))
+       ;; nothing is left to repair
+       (is equal '() (told (nth-value 2 (rc-start directory))))))))
 
 (define-test a-start-asks-for-the-administrators-when-the-pass-is-over
   ;; ADR 0007 and ADR 0014, AC 18: one event, and the start goes on. Koseki's own start does not ask any more.
