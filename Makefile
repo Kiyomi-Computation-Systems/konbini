@@ -14,7 +14,7 @@ export SBCL
 # The one SBCL version the project supports (ADR 0015). manifest.scm is what
 # pins it in the container; `make doctor` fails if the two disagree, and
 # `make check` starts with it, so that no gate passes on another compiler.
-SBCL_VERSION := 2.6.11
+SBCL_VERSION := 2.7.0
 
 # The ASDF that SBCL release carries in contrib/asdf. CI and the image build
 # SBCL from its source and so get this one; manifest.scm keeps Guix from

@@ -1,7 +1,7 @@
 #!/bin/sh
 # `make doctor`: verify the local tools before anything is built.
 #
-#   SBCL_VERSION=2.6.11 ASDF_VERSION=3.3.1 SQLITE_VERSION=3.53.1 ARGON2_VERSION=20190702 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
+#   SBCL_VERSION=2.7.0 ASDF_VERSION=3.3.1 SQLITE_VERSION=3.53.1 ARGON2_VERSION=20190702 OCICL_TAG=v2.9.0 sh scripts/doctor.sh
 #   sh scripts/doctor.sh sqlite-version-ok VERSION    (exit 0 or 1; for tests)
 #   sh scripts/doctor.sh argon2-library-ok PATH VERSION [CHECKSUMS]    (the same)
 #
