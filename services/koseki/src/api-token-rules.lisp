@@ -10,9 +10,8 @@ itself it has expired. The two times are integers or NIL."
        (or (null expires-at) (< now expires-at))))
 
 (defun api-token-state (expires-at revoked-at now)
-  "What a token is called: :ACTIVE, :EXPIRED or :REVOKED. THE ONE PLACE OF THIS CHOICE, which is
-still open with the owner (question 1 of the batch's plan); the words of the wire follow it in
-API-TOKEN-BODY.
+  "What a token is called: :ACTIVE, :EXPIRED or :REVOKED. THE ONE PLACE OF THIS CHOICE, which
+the owner confirmed on 2027-01-01 (MD-LIF-131); the words of the wire follow it in API-TOKEN-BODY.
 
   :REVOKED  REVOKED-AT is before EXPIRES-AT, or there is no EXPIRES-AT: somebody ended it
   :EXPIRED  else, NOW is at or after EXPIRES-AT. A revocation at the expiry or later still reads

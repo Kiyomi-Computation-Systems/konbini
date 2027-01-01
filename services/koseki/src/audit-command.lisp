@@ -28,8 +28,8 @@ order:
 :DONE without a violation, warnings or not; else (values :REFUSED \"invariants_violated\"), which the
 application ends with status 1.
 
-This function alone decides the lines and the outcome: the owner has not yet answered question 2 of
-the plan, and it follows the recommended answer A."
+This function alone decides the lines and the outcome: the owner approved them on 2027-01-01
+(MD-LIF-131)."
   (%require-unprinted service 'koseki)
   (let* ((findings (invariant-findings connection))
          (violations (count :violation findings :key #'finding-severity)))

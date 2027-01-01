@@ -9,8 +9,7 @@ of +AUDIT-EVENT-KINDS+), outcome, subject_id, resource_id, actor_id, request_id 
 eight are always there; the four in the middle are null when the event has none.
 
 This function and the schema accounts.AuditEvent of administration.yaml are the only two places that
-name the members: the owner has not yet answered question 1 of the plan, and they follow the
-recommended answer A."
+name the members: the owner approved them on 2027-01-01 (MD-LIF-131)."
   (flet ((or-null (identifier) (or identifier :null)))
     (json-object-from-alist
      (list (cons "id" (audit-event-id event))
