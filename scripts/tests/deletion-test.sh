@@ -50,10 +50,11 @@ full_case() {
   akaibu=$dir/akaibu.db
   port=$((base + case))
 }
-# settings: one variable more for one case, or nothing.
+# settings: more variables for one case, with no space in a value, or nothing.
 settings=
 in_empty() {
   cd "$tmp/empty" || exit 99
+  # shellcheck disable=SC2086 # a word for each variable
   exec env -i "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
     KONBINI_APPLICATION_PUBLIC_ORIGIN="$KONBINI_APPLICATION_PUBLIC_ORIGIN" \
     KONBINI_APPLICATION_LISTENER_PORT="$port" \
@@ -65,7 +66,7 @@ in_empty() {
     KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_LABEL=t1 \
     KONBINI_KOSEKI_PASSWORD_BLOCKLIST_REF="file:$secrets/blocklist" \
     KONBINI_KOSEKI_DELETION_RETRY_BASE_SECONDS=1 \
-    ${settings:+"$settings"} "$exe" "$@"
+    $settings "$exe" "$@"
 }
 run() {
   name=$1; shift
@@ -554,6 +555,54 @@ done
 check "$case: the three requests were answered inside the window of the limit" [ "$judged" = yes ]
 check "$case: over the limit the deleted person gets 401 (was ${at_once:-}, ${afterwards:-}, ${of_the_archives:-})" \
   [ "${at_once:-}" = 401 -a "${afterwards:-}" = 401 -a "${of_the_archives:-}" = 401 ]
+
+### 11. SIGTERM in a purge that outlasts the grace of the shutdown (ADR 0007 AC 20; ADR 0012 AC 24). The process
+### ends by itself before the purge can, says that the shutdown was not complete, and leaves the lease to the
+### next one. The grace is a second, and a purge waits for the held archives for five. A purge that has written
+### and not committed is in exit-start-tests.lisp. WATCHED: an executable that exits with 0 after such a stop.
+seeded_case
+# her session of the seed: case 7 signed her in to another database
+ada_cookie=$seed_cookie
+settings='KONBINI_APPLICATION_SHUTDOWN_GRACE_MS=1000 KONBINI_APPLICATION_SHUTDOWN_REQUEST_DRAIN_MS=0'
+tries=0
+row=
+while [ "${row%% *}" != leased ] && [ "$tries" -lt 5 ]; do
+  tries=$((tries + 1))
+  # as in case 4
+  if [ "$tries" = 1 ]; then
+    serve "a$tries"
+    hold "a$tries"
+    ren_asks
+  else
+    hold "a$tries"
+    serve "a$tries"
+  fi
+  check "$case, a$tries: the worker has it" operation leased 30
+  kill -TERM "$pid"
+  wait_exit "$pid" 30
+  show "a$tries"
+  # a purge that gave up on the held archives before the grace ran out is a failure and no lease: once more
+  row
+  release
+done
+settings=
+check "$case: the stopped process left its lease (was $row)" [ "${row%% *}" = leased ]
+check "$case: it ended with status 1 (was $status)" [ "$status" = 1 ]
+check "$case: the report is incomplete" last_has "$dir/a$tries.out" '"complete":false'
+check "$case: for the deadline" last_has "$dir/a$tries.out" 'application:shutdown_deadline_exceeded'
+check "$case: it names the purge" last_has "$dir/a$tries.out" '"unreleased":"[^"]*fake-akaibu:[^",]*deletion-opening'
+check "$case: only events on standard output" only_json "$dir/a$tries.out"
+check "$case: no debugger prompt" no_prompt "$dir/a$tries.err"
+check "$case: the purge was not committed" [ "$(counted items "$akaibu")" = 1 ]
+check "$case: and left no receipt" [ "$(counted deletion_receipts "$akaibu")" = 0 ]
+row age
+serve b
+check "$case: the next process completes the deletion" operation completed 30
+check "$case: it recovered the lease once" \
+  [ "$(grep -c '"event":"deletion_recovered"' "$dir/b.out")" = 1 ]
+refused_like_any_other
+stop b
+finished b
 
 printf 'deletion-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
