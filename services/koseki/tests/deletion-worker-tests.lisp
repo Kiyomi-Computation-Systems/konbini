@@ -1029,7 +1029,7 @@ left."))
   (deletion-lease! connection :generation generation :expires-at +store-now+))
 
 (define-test an-expired-lease-is-recovered-with-the-gate-closed-and-is-told
-  ;; DEL-07; ADR 0012 AC 22, 23, 26; ADR 0007 AC 31, 33. WATCHED: the recovery behind the gate; a blocked
+  ;; DEL-07; ADR 0012 AC 22, 23, 26; ADR 0007 AC 32, 33. WATCHED: the recovery behind the gate; a blocked
   ;; operation that is told at :WARN alone
   (dolist (row '(("generation-0" 0 "retry" ("archives" "unacknowledged" 0) 1 "free")
                  ("generation-1" 0 "retry" ("archives" "unacknowledged" 1) 0 "charged_retry")

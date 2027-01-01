@@ -268,17 +268,19 @@ reason =invariants_violated= and exits 1. With warnings only it exits 0.
 
 *** A lost verifier key
 
-If the key file of a token verifier key is lost while an API token without
-expiry uses it, a start with only a new key is refused
-(=verifier_generation_in_use=), so nothing runs to revoke the token. The way
-out:
+If the key file of a token verifier key is lost while a live API token or a
+live setup token uses it, a start with only a new key is refused
+(=verifier_generation_in_use=), so nothing runs to revoke them. A token
+without expiry never ends by itself. The way out:
 
 1. Set =KONBINI_KOSEKI_TOKEN_VERIFIER_PREVIOUS_KEY_REF= to any new random
    key, not the current one, and
    =KONBINI_KOSEKI_TOKEN_VERIFIER_PREVIOUS_KEY_LABEL= to the lost label.
 2. Start. It warns =verifier_key_replaced=: the old key's tokens are refused.
-3. Revoke the token. The API shows each token's =key_generation=.
-4. Remove the two previous-key variables, which retires the label.
+3. Revoke every live API token of that label, and let its setup tokens end
+   or issue new ones. The API shows each token's =key_generation=.
+4. Remove the two previous-key variables, which retires the label. The start
+   is refused again while a live token of that label is left.
 
 *** When deletions stop
 

@@ -366,7 +366,7 @@ check "disabled, database present: it is unchanged" cmp -s "$dir/before" "$dir/a
 # participant: a second `serve`, whose own required database is another, and an
 # operator command (ADR 0005 AC 6 and 7).
 serve holder KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
-holder=$pid
+lock_holder=$pid
 check "disabled, locked: ready" wait_code /health/ready 200 30
 run beside migrate fake-akaibu
 check "disabled, locked: a command that writes is refused (was $status)" [ "$status" = 1 ]
@@ -411,7 +411,7 @@ check "koseki locked: its own archives are unchanged" \
   cmp -s "$dir/second-akaibu.before" "$dir/second-akaibu.after"
 akaibu=$first_akaibu
 port=$first_port
-pid=$holder
+pid=$lock_holder
 server=$pid
 server_port=$port
 # koseki locked: the first still answers from that database

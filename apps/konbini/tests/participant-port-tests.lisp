@@ -99,7 +99,7 @@ in the same opening."
                      :registry nil))
 
 (define-test pp-a-database-that-cannot-be-used-is-unavailable-with-a-closed-word
-  ;; ADR 0012 AC 45, "a pending migration". WATCHED: a fixed reason in the place of the opening's
+  ;; ADR 0012 AC 44, "a pending migration". WATCHED: a fixed reason in the place of the opening's
   (pp-call-with-port "akaibu"
                      (lambda (ask akaibu events)
                        (declare (ignore akaibu))
