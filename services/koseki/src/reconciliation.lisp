@@ -21,7 +21,8 @@
   "Operation 1: every tombstone as (SUBJECT . OPERATION), ascending by subject. One statement; it reads
 only."
   (%require-port-call service connection)
-  (%not-built 'list-tombstones))
+  (mapcar (lambda (row) (cons (first row) (second row)))
+          (query-rows connection "SELECT subject, operation FROM tombstones ORDER BY subject")))
 
 (defun list-pending-deletions (service connection)
   "Operation 2: every deletion that is not completed, pending, leased, retry or blocked, as
@@ -50,7 +51,33 @@ older backup, does not know it. In one write transaction of its own, at one read
 - :NO-ACCOUNT: there is no account. Nothing is written: RECORD-TOMBSTONE! is what follows."
   (%require-port-call service connection)
   (%require-unprinted subject '(satisfies uuidv7?))
-  (%not-built 'readmit-account-deletion!))
+  (with-write-transaction (connection)
+    (let ((account (find-account connection subject)))
+      (ecase (and account (account-state account))
+        ((nil) :no-account)
+        (:deletion-pending :already-deleting)
+        ((:active :disabled)
+         (let ((now (service-now service)))
+           (admit-deletion! connection
+                            :account account :operation (service-identifier service now)
+                            :trigger :reconciliation
+                            :participants (service-deletion-participants service)
+                            :kind :deletion-readmitted :actor nil
+                            :event-id (service-identifier service now) :request-id nil :now now)
+           :readmitted))))))
+
+(defun %store-tombstone! (connection &key subject operation event-id now)
+  "The writes of KAC-12, in the caller's write transaction, which has found neither an account nor a
+tombstone of SUBJECT. The operation is completed, so no claim ever finds it, and it can be read for ever."
+  (execute! connection
+            "INSERT INTO deletion_operations (id, subject, requested_by, state, attempts, finalization_failures, process_recoveries, created_at_ms, completed_at_ms) VALUES (?, ?, ?, ?, 0, 0, 0, ?, ?)"
+            operation subject (cdr (assoc :reconciliation +deletion-trigger-texts+))
+            (cdr (assoc :completed +deletion-state-texts+)) now now)
+  (execute! connection "INSERT INTO tombstones (subject, operation, deleted_at_ms) VALUES (?, ?, ?)"
+            subject operation now)
+  (append-audit-event! connection :id event-id :kind :tombstone-recorded :subject subject
+                                  :resource operation :now now)
+  (values))
 
 (defun record-tombstone! (service connection &key subject operation)
   "Operation 4, KAC-12: Koseki has no account for SUBJECT, a UUIDv7, and is to hold it as deleted. OPERATION
@@ -68,14 +95,31 @@ An OPERATION that another subject's deletion has is a DATABASE-ERROR of the tabl
   (%require-port-call service connection)
   (%require-unprinted subject '(satisfies uuidv7?))
   (%require-unprinted operation '(or null (satisfies uuidv7?)))
-  (%not-built 'record-tombstone!))
+  (with-write-transaction (connection)
+    ;; the tombstone first: what it says is for ever, and a repetition is told of it
+    (let ((stored (nth-value 1 (find-tombstone connection subject))))
+      (cond (stored (values :already-recorded stored))
+            ((find-account connection subject) (values :has-account nil))
+            (t (let* ((now (service-now service))
+                      (recorded (or operation (service-identifier service now))))
+                 (%store-tombstone! connection :subject subject :operation recorded
+                                               :event-id (service-identifier service now) :now now)
+                 (values :recorded recorded)))))))
 
 (defun unknown-subjects (service connection subjects)
   "Operation 5: those of SUBJECTS, a list of UUIDv7s of any length, for which there is no account in any
-state and no tombstone, each once, ascending. It alone decides \"unknown\" (ADR 0012). One read transaction,
-so one snapshot; it writes nothing. It makes no statement whose text grows with SUBJECTS."
+state and no tombstone, each once, ascending. It alone decides \"unknown\" (ADR 0012). One statement reads
+every subject that Koseki knows, so there is one snapshot, and its text does not grow with SUBJECTS. It
+writes nothing."
   (%require-port-call service connection)
-  (%require-unprinted subjects 'list)
+  (%require-unprinted subjects '(satisfies alexandria:proper-list-p))
   (dolist (subject subjects)
     (%require-unprinted subject '(satisfies uuidv7?)))
-  (%not-built 'unknown-subjects))
+  (let ((seen (make-hash-table :test 'equal)))
+    (dolist (row (query-rows connection
+                             "SELECT subject FROM accounts UNION ALL SELECT subject FROM tombstones"))
+      (setf (gethash (first row) seen) t))
+    (let ((unknown '()))
+      (dolist (subject subjects)
+        (unless (shiftf (gethash subject seen) t) (push subject unknown)))
+      (sort unknown #'string<))))

@@ -5,12 +5,16 @@
 
 (in-package #:konbini.app.tests)
 
-(defun us-run (directory arguments &rest keys)
-  "SC-RUN of the command line ARGUMENTS for RC-PROFILE with its databases in DIRECTORY; KEYS go to it."
+(defun us-run (directory arguments &rest keys &key more (factory #'rc-profile) &allow-other-keys)
+  "SC-RUN of the command line ARGUMENTS for RC-PROFILE, or for FACTORY's, with its databases in DIRECTORY; MORE,
+\(KEY . TEXT) of configuration, comes before the keys of RC-PAIRS, and the other KEYS go to SC-RUN."
   (apply #'sc-run arguments
          (st-entries (append (mapcar (lambda (pair) (format nil "~A=~A" (car pair) (cdr pair)))
-                                     (append (pt-environment (rc-pairs directory)) *ks-secrets*))))
-         :factory #'rc-profile keys))
+                                     (append (pt-environment
+                                              (remove-duplicates (append more (rc-pairs directory))
+                                                                 :key #'car :test #'equal :from-end t))
+                                             *ks-secrets*))))
+         :factory factory (alexandria:remove-from-plist keys :more :factory)))
 
 (defun us-files (directory)
   "The digest of every database file in DIRECTORY and of its log, by name."
@@ -28,7 +32,7 @@
        (op-field? (first lines) "reason" (format nil "\"~A\"" reason))))
 
 (define-test without-confirm-the-command-counts-and-changes-no-file
-  ;; the owner's answer 9A; ADR 0012 AC 37. TO WATCH: the pass run first
+  ;; the owner's answer 9A; ADR 0012 AC 37. WATCHED: the pass run first
   (rc-call
    (lambda (directory)
      (rc-add-item! (rc-archives directory) +rc-other+)
@@ -43,7 +47,7 @@
        (is equal before (us-files directory))))))
 
 (define-test with-confirm-the-data-is-gone-and-a-second-run-finds-nothing
-  ;; ADR 0012 AC 37, 40; ADR 0005 AC 21. TO WATCH: the purge run for the participants that hold data alone
+  ;; ADR 0012 AC 37, 40; ADR 0005 AC 21. WATCHED: the purge run for the participants that hold data alone
   (rc-call
    (lambda (directory)
      (rc-add-item! (rc-archives directory) +rc-other+)
@@ -51,15 +55,19 @@
        (multiple-value-bind (status lines) (us-run directory '("purge-unknown-subjects" "--confirm"))
          (is = 0 status)
          (true (op-field? (sv-line-with lines "purge_completed") "subjects" found) "~S" lines)
-         (false (search +rc-other+ (format nil "~A" lines)))))
+         (false (search +rc-other+ (format nil "~A" lines))))
+       ;; every participant has its receipt when the command ends, not only at a later pass
+       (is equal '(1 1) (mapcar (lambda (path) (length (second (pp-data path))))
+                                (list (rc-archives directory) (rc-reader directory)))
+           "~A" found))
      (let ((operation (second (first (ks-rows (rc-koseki directory)
                                               "SELECT subject, operation FROM tombstones")))))
        (dolist (path (list (rc-archives directory) (rc-reader directory)))
          (is equal (list '() (list (cons +rc-other+ operation))) (pp-data path)))))))
 
 (define-test a-held-lock-of-any-participant-refuses-the-command-and-names-the-service
-  ;; ADR 0005: "names the service whose database is locked"; ADR 0012 AC 37. TO WATCH: the locks taken one
-  ;; after the other as the databases are opened
+  ;; ADR 0005: "names the service whose database is locked"; ADR 0012 AC 37. WATCHED: no lock taken for a
+  ;; participant
   (rc-call
    (lambda (directory)
      (rc-add-item! (rc-archives directory) +rc-other+)
@@ -135,3 +143,348 @@
                         (list (and (sv-line-with lines "restore_completed") t) (and line t))))))
              (is equal '(nil nil) (codes) "~A" service)
              (is equal (list t told?) (codes "--confirm") "~A" service))))))))
+
+;;; What the command refuses, and what it does not reach
+
+(defun us-reader-path (directory) (rc-reader directory))
+
+(defun us-profile (&key (purge #'konbini.service.fake-akaibu:purge-items!)
+                        (record #'konbini.service.koseki:record-tombstone!)
+                        (reader? t))
+  "A function that makes RC-PROFILE with the reader's :DELETION-PURGE replaced by PURGE, Koseki's operation
+:RECORD-TOMBSTONE by RECORD, and without the reader when not READER?."
+  (lambda ()
+    (let* ((base (rc-profile))
+           (koseki (profile-service base :koseki))
+           (reconciliation (copy-list (service-spec-reconciliation koseki))))
+      (setf (getf reconciliation :record-tombstone) record)
+      (make-profile
+       :id :reconciliation-test
+       :services
+       (append
+        (list (make-service-spec
+               :id :koseki :required? t :database? t
+               :migration-registry #'konbini.service.koseki:koseki-registry
+               :constructor #'konbini.service.koseki:make-koseki-service
+               :authenticator (service-spec-authenticator koseki)
+               :capabilities (service-spec-capabilities koseki)
+               :declarations (konbini.service.koseki:koseki-declarations "koseki")
+               :rules (konbini.service.koseki:koseki-rules "koseki")
+               :stall-thresholds-seconds
+               (konbini.service.koseki:koseki-stall-thresholds-seconds "koseki")
+               :reconciliation reconciliation
+               :after-reconciliation #'konbini.service.koseki:warn-without-administrator!)
+              (profile-service base :fake-akaibu))
+        (and reader?
+             (list (make-service-spec
+                    :id :fake-reader :database? t :depends-on '(:koseki)
+                    :migration-registry #'konbini.service.fake-akaibu:fake-akaibu-registry
+                    :constructor #'konbini.service.fake-akaibu:make-fake-akaibu
+                    :deletion-participant "reader"
+                    :deletion-purge purge
+                    :deletion-receipts #'konbini.service.fake-akaibu:item-receipts
+                    :deletion-subjects #'konbini.service.fake-akaibu:item-subjects))))))))
+
+(defun us-add-account! (directory subject state)
+  (kss-execute! (rc-koseki directory)
+                "INSERT INTO accounts (subject, login_name, display_name, state, revision, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, 1, 1, 1)"
+                subject (format nil "login-canary-~A" (subseq subject 30))
+                (format nil "Display Canary ~A" (subseq subject 30)) state))
+
+(defun us-rows (directory)
+  "Every row of Koseki's accounts, operations and tombstones, and the items and receipts of both participants."
+  (list (ks-rows (rc-koseki directory) "SELECT * FROM accounts ORDER BY subject")
+        (ks-rows (rc-koseki directory) "SELECT * FROM deletion_operations ORDER BY subject")
+        (ks-rows (rc-koseki directory) "SELECT * FROM tombstones ORDER BY subject")
+        (ks-rows (rc-archives directory) "SELECT * FROM items ORDER BY subject")
+        (ks-rows (rc-reader directory) "SELECT * FROM items ORDER BY subject")))
+
+(defun us-count (lines code)
+  "The \"subjects\" field of the line CODE of LINES, as text."
+  (let ((line (sv-line-with lines code)))
+    (and line
+         (let* ((start (+ (search "\"subjects\":" line) (length "\"subjects\":")))
+                (end (position-if-not #'digit-char-p line :start start)))
+           (subseq line start end)))))
+
+(define-test every-known-subject-keeps-its-rows-and-only-the-unknown-is-purged
+  ;; ADR 0012, "unknown": no account in any state and no tombstone. A pending deletion is known too.
+  ;; WATCHED: the purge run for every subject that a participant holds
+  (rc-call
+   (lambda (directory)
+     (let ((active "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3c11")
+           (disabled "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3c12")
+           (pending +fixture-subject-id+))
+       (us-add-account! directory active "active")
+       (us-add-account! directory disabled "disabled")
+       (pp-ask-for-deletion! (rc-koseki directory))
+       (dolist (subject (list active disabled pending +rc-other+))
+         (rc-add-item! (rc-archives directory) subject)
+         (rc-add-item! (rc-reader directory) subject))
+       (let ((before (us-rows directory)))
+         (multiple-value-bind (status lines) (us-run directory '("purge-unknown-subjects" "--confirm"))
+           (is = 0 status)
+           (is equal "1" (us-count lines "purge_completed") "~S" lines)
+           (false (search "Canary" (format nil "~A" lines)))
+           (false (search "login-canary" (format nil "~A" lines)))
+           (false (search "0199d0c5" (format nil "~A" lines))))
+         (let ((after (us-rows directory))
+               (known (list active disabled pending)))
+           (flet ((of-known (rows column)
+                    (remove-if-not (lambda (row) (member (nth column row) known :test #'equal)) rows)))
+             ;; accounts and operations as they were, items of the known as they were
+             (is equal (first before) (first after))
+             (is equal (of-known (second before) 1) (of-known (second after) 1))
+             (is equal (of-known (fourth before) 1) (of-known (fourth after) 1))
+             (is equal (of-known (fifth before) 1) (of-known (fifth after) 1))
+             (is = 3 (length (fourth after)))
+             (is = 3 (length (fifth after)))
+             (is equal (list +rc-other+) (mapcar #'first (third after)))
+             ;; the audit of each tombstone, with the operation
+             (is equal (list (list +rc-other+ (second (first (third after)))))
+                 (ks-rows (rc-koseki directory)
+                          "SELECT subject, resource FROM audit_events WHERE kind = 'tombstone_recorded'")))))))))
+
+(define-test a-tombstoned-subject-is-not-counted-and-the-pass-alone-purges-its-data
+  ;; ADR 0012 AC 37; a tombstone is KNOWN. WATCHED: the purge of the pass left out of --confirm
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-other+)
+     (us-run directory '("purge-unknown-subjects" "--confirm"))
+     ;; the reader restored from before
+     (kss-execute! (rc-reader directory) "DELETE FROM deletion_receipts")
+     (rc-add-item! (rc-reader directory) +rc-other+)
+     (let ((before (us-files directory)))
+       (multiple-value-bind (status lines) (us-run directory '("purge-unknown-subjects"))
+         (is = 0 status)
+         (is equal "0" (us-count lines "purge_planned"))
+         (is equal before (us-files directory))))
+     (multiple-value-bind (status lines) (us-run directory '("purge-unknown-subjects" "--confirm"))
+       (is = 0 status)
+       (is equal "0" (us-count lines "purge_completed"))
+       (is equal '() (first (pp-data (rc-reader directory))))))))
+
+(define-test the-spine-build-refuses-the-command
+  ;; the command is listed in every build
+  (dolist (arguments '(("purge-unknown-subjects") ("purge-unknown-subjects" "--confirm")))
+    (multiple-value-bind (status lines)
+        (sc-run arguments (st-entries (list (format nil "KONBINI_SPINE_STORE_DATABASE_PATH=/nowhere/app.db")))
+                :factory #'konbini.app.spine:make-spine-profile)
+      (is = 1 status)
+      (is = 1 (length lines) "~S" lines)
+      (true (us-refused? lines "unknown_command")))))
+
+(define-test the-locks-of-every-database-come-before-any-database-is-read
+  ;; ADR 0005, "Operator command lock": also a disabled participant, and before Koseki's history is looked at.
+  ;; WATCHED: the participants left unlocked; the disabled ones filtered out
+  (rc-call
+   (lambda (directory)
+     (let ((taken '()))
+       (multiple-value-bind (status)
+           (us-run directory '("purge-unknown-subjects")
+                   :more '(("application.service.fake-akaibu.enabled" . "false"))
+                   :lock-function (lambda (path) (push path taken) path))
+         (is = 0 status))
+       (dolist (path (list (rc-koseki directory) (rc-archives directory) (rc-reader directory)))
+         (true (member path taken :test #'string=) "~A" path)))
+     (kss-execute! (rc-koseki directory) "DELETE FROM schema_migrations")
+     (dolist (held (list (cons (rc-koseki directory) "koseki") (cons (rc-archives directory) "fake-akaibu")))
+       (multiple-value-bind (status lines)
+           (us-run directory '("purge-unknown-subjects" "--confirm")
+                   :lock-function (lambda (path)
+                                    (when (string= path (car held))
+                                      (error 'database-lock-held :path path))
+                                    path))
+         (is = 1 status)
+         (true (us-refused? lines "operator_lock_held") "~S" lines)
+         (true (op-field? (first lines) "service" (format nil "\"~A\"" (cdr held)))))))))
+
+(define-test a-database-of-the-accounts-that-is-not-current-is-refused-and-none-is-made
+  ;; WATCHED: %REQUIRE-CURRENT! left out
+  (call-with-spine-directory
+   (lambda (directory)
+     (multiple-value-bind (status lines) (us-run directory '("purge-unknown-subjects" "--confirm"))
+       (is = 1 status)
+       (true (us-refused? lines "database_not_migrated") "~S" lines)
+       (true (op-field? (first lines) "detail" "\"fresh\"")))
+     (false (probe-file (rc-koseki directory)))
+     (false (probe-file (rc-archives directory))))
+   *rc-directory-name*))
+
+(define-test a-participant-that-cannot-be-used-fails-the-command-by-name
+  ;; ADR 0012, "Rules". WATCHED: a failed list taken for an empty one
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-other+)
+     (kss-execute! (rc-reader directory) "DELETE FROM schema_migrations WHERE id = '0003-deletion-receipts'")
+     (dolist (arguments '(("purge-unknown-subjects") ("purge-unknown-subjects" "--confirm")))
+       (multiple-value-bind (status lines) (us-run directory arguments)
+         (is = 1 status)
+         (true (us-refused? lines "deletion_reconciliation_failed") "~S" lines)
+         (true (op-field? (first lines) "participant" "\"reader\""))
+         (true (op-field? (first lines) "detail" "\"database_not_migrated\""))))
+     (is equal (list (list +rc-other+) '()) (pp-data (rc-archives directory)))
+     (is equal '() (ks-rows (rc-koseki directory) "SELECT * FROM tombstones")))))
+
+(define-test a-disabled-participant-is-counted-and-purged-as-any-other
+  ;; ADR 0012: enabled or not. WATCHED: the participants filtered by the enablement
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-other+)
+     (let ((off '(("application.service.fake-akaibu.enabled" . "false"))))
+       (multiple-value-bind (status lines) (us-run directory '("purge-unknown-subjects") :more off)
+         (is = 0 status)
+         (is = 3 (length lines))
+         (true (op-field? (sv-line-with lines "unknown_subjects_counted") "participant" "\"archives\"")))
+       (is = 0 (us-run directory '("purge-unknown-subjects" "--confirm") :more off))
+       (is equal '() (first (pp-data (rc-archives directory))))))))
+
+(define-test a-participant-not-in-the-build-is-not-opened-and-has-no-line
+  ;; ADR 0012, AC 18. WATCHED: the connection of the command left open
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-reader directory) +rc-other+)
+     (let ((before (us-files directory)))
+       (multiple-value-bind (status lines)
+           (sc-run '("purge-unknown-subjects" "--confirm")
+                   (st-entries (append (mapcar (lambda (pair) (format nil "~A=~A" (car pair) (cdr pair)))
+                                               (append (pt-environment
+                                                        (remove "fake-reader.database.path" (rc-pairs directory)
+                                                                :key #'car :test #'string=))
+                                                       *ks-secrets*))))
+                   :factory (us-profile :reader? nil))
+         (is = 0 status)
+         (is = 2 (length lines) "~S" lines)
+         (false (search "reader" (format nil "~A" lines))))
+       (is equal (list (list +rc-other+) '()) (pp-data (rc-reader directory)))
+       (is = (length before) (length (us-files directory)))))))
+
+(define-test a-participant-without-a-directory-has-no-line-and-none-is-made
+  ;; "a participant whose directory does not exist has no lock and no data, as at a start".
+  ;; WATCHED: the lock taken for a directory that takes none
+  (rc-call
+   (lambda (directory)
+     (let ((nowhere (concatenate 'string directory "nowhere/")))
+       (rc-add-item! (rc-archives directory) +rc-other+)
+       (multiple-value-bind (status lines)
+           (us-run directory '("purge-unknown-subjects" "--confirm")
+                   :more (list (cons "fake-reader.database.path" (concatenate 'string nowhere "reader.db"))))
+         (is = 0 status)
+         (is = 2 (length lines) "~S" lines)
+         (false (search "reader" (format nil "~A" lines))))
+       (false (probe-file nowhere))))))
+
+;;; Cut off
+
+(define-test a-purge-that-fails-leaves-every-tombstone-and-the-next-run-finishes-with-a-count-of-0
+  ;; the plan of WP38, 3.3, and case 1 of the skeleton's unsettled ones. WATCHED: a failed purge ignored
+  (rc-call
+   (lambda (directory)
+     (let* ((another "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3c03")
+            (broken (list t))
+            (factory (us-profile
+                      :purge (lambda (connection &rest keys)
+                               (when (car broken)
+                                 (error 'fk-error))
+                               (apply #'konbini.service.fake-akaibu:purge-items! connection keys)))))
+       (dolist (subject (list +rc-other+ another))
+         (rc-add-item! (rc-reader directory) subject))
+       (multiple-value-bind (status lines)
+           (us-run directory '("purge-unknown-subjects" "--confirm") :factory factory)
+         (is = 1 status)
+         (true (us-refused? lines "deletion_reconciliation_failed") "~S" lines)
+         (true (op-field? (first lines) "participant" "\"reader\"")))
+       (is = 2 (length (ks-rows (rc-koseki directory) "SELECT * FROM tombstones")))
+       (is = 2 (length (first (pp-data (rc-reader directory)))))
+       (setf (car broken) nil)
+       ;; the data stands, and the count is 0: they have tombstones, so are known
+       (multiple-value-bind (status lines)
+           (us-run directory '("purge-unknown-subjects") :factory factory)
+         (is = 0 status)
+         (is equal "0" (us-count lines "purge_planned") "~S" lines))
+       (is = 2 (length (first (pp-data (rc-reader directory)))))
+       ;; the pass of --confirm purges them, and still 0 is said
+       (multiple-value-bind (status lines)
+           (us-run directory '("purge-unknown-subjects" "--confirm") :factory factory)
+         (is = 0 status)
+         (is equal "0" (us-count lines "purge_completed") "~S" lines))
+       (is equal '() (first (pp-data (rc-reader directory))))))))
+
+(define-test a-tombstone-that-cannot-be-written-stops-before-any-purge
+  ;; the plan of WP38, 3.3: "A failure after a tombstone is command_failed with the cause's reason".
+  ;; WATCHED: the purges run one subject at a time behind its tombstone
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-other+)
+     (rc-add-item! (rc-archives directory) "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3c03")
+     (let ((calls (list 0)))
+       (multiple-value-bind (status lines)
+           (us-run directory '("purge-unknown-subjects" "--confirm")
+                   :factory (us-profile
+                             :record (lambda (service connection &rest keys)
+                                       (when (= 2 (incf (car calls)))
+                                         (error 'konbini.lib.sqlite:database-busy))
+                                       (apply #'konbini.service.koseki:record-tombstone!
+                                              service connection keys))))
+         (is = 1 status)
+         (true (us-refused? lines "database_busy") "~S" lines)))
+     (is = 2 (length (first (pp-data (rc-archives directory))))))))
+
+(define-test a-subject-that-two-participants-hold-gets-one-tombstone-operation
+  ;; "for each different subject of the LISTS". WATCHED: the subjects of the LISTS not deduplicated
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-other+)
+     (rc-add-item! (rc-reader directory) +rc-other+)
+     (let ((calls (list 0)))
+       (multiple-value-bind (status lines)
+           (us-run directory '("purge-unknown-subjects" "--confirm")
+                   :factory (us-profile
+                             :record (lambda (service connection &rest keys)
+                                       (incf (car calls))
+                                       (apply #'konbini.service.koseki:record-tombstone!
+                                              service connection keys))))
+         (is = 0 status)
+         (is equal "1" (us-count lines "purge_completed") "~S" lines))
+       (is = 1 (car calls))))))
+
+(define-test a-subject-that-has-an-account-after-all-is-never-purged
+  ;; no writer can make one while the locks are held; should Koseki answer it, nothing is purged.
+  ;; WATCHED: :HAS-ACCOUNT purged
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-other+)
+     (multiple-value-bind (status lines)
+         (us-run directory '("purge-unknown-subjects" "--confirm")
+                 :factory (us-profile :record (lambda (&rest arguments)
+                                                (declare (ignore arguments))
+                                                (values :has-account nil))))
+       (is = 1 status)
+       (true (us-refused? lines "deletion_reconciliation_failed") "~S" lines))
+     (is equal (list +rc-other+) (first (pp-data (rc-archives directory)))))))
+
+(define-test the-connection-of-the-command-is-closed-when-it-fails
+  ;; WATCHED: the connection left open
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-other+)
+     (let ((opened '())
+           (closed '()))
+       (sb-int:encapsulate 'konbini.lib.sqlite:open-connection! 'us-open
+                           (lambda (next &rest arguments)
+                             (let ((connection (apply next arguments)))
+                               (push connection opened)
+                               connection)))
+       (sb-int:encapsulate 'konbini.lib.sqlite:close-connection! 'us-close
+                           (lambda (next connection &rest arguments)
+                             (push connection closed)
+                             (apply next connection arguments)))
+       (unwind-protect
+            (is = 1 (us-run directory '("purge-unknown-subjects" "--confirm")
+                            :factory (us-profile :record (lambda (&rest arguments)
+                                                           (declare (ignore arguments))
+                                                           (values :has-account nil)))))
+         (sb-int:unencapsulate 'konbini.lib.sqlite:open-connection! 'us-open)
+         (sb-int:unencapsulate 'konbini.lib.sqlite:close-connection! 'us-close))
+       (true (consp opened))
+       (is equal '() (set-difference opened closed))))))

@@ -12,6 +12,18 @@
 
 (in-package #:konbini.app)
 
+(defun %subjects-of (&rest lists)
+  "A hash table that has the subject, the first member, of each entry of LISTS as a key."
+  (let ((subjects (make-hash-table :test 'equal)))
+    (dolist (list lists subjects)
+      (dolist (entry list)
+        (setf (gethash (first entry) subjects) t)))))
+
+(defun %first-of-each-subject (pairs known)
+  "The members of PAIRS, (SUBJECT . OPERATION), whose subject is not a key of KNOWN, the first alone of each
+subject, in their order. It adds their subjects to KNOWN, a hash table that the caller made for this call."
+  (remove-if (lambda (pair) (shiftf (gethash (car pair) known) t)) pairs))
+
 (defun receipt-actions (receipts tombstones pending)
   "Step 1, \"Receipts Koseki does not know\": what Koseki is to be told, a list of (SUBJECT . OPERATION).
 RECEIPTS is a list of (PARTICIPANT . RECEIPTs), TOMBSTONES and PENDING what Koseki holds.
@@ -21,8 +33,15 @@ the operation of the receipt is. Two participants' receipts of one subject give 
 whose identifier comes first. The order is by participant, then by subject, so that the same databases are
 always repaired in the same order. Whether Koseki then deletes an account again or writes a tombstone is
 Koseki's to find: this function knows no account."
-  (declare (ignore receipts tombstones pending))
-  (error 'application-not-built :name 'receipt-actions))
+  ;; ADR 0012, step 1: "For every receipt, in every participant database, whose subject Koseki holds neither
+  ;; as =deleted= nor as =deletion-pending= (Koseki was restored from an older backup)". Nothing but a receipt
+  ;; gives an entry, and its operation is not compared: the state model, "A receipt whose subject is
+  ;; =deletion-pending= or =deleted= in Koseki needs no action", and ADR 0012, "The stored receipt may name an
+  ;; earlier deletion operation than the one that is asking"
+  (%first-of-each-subject
+   (alexandria:mappend (lambda (entry) (sort (copy-list (rest entry)) #'string< :key #'car))
+                       (sort (copy-list receipts) #'string< :key #'first))
+   (%subjects-of tombstones pending)))
 
 (defun missing-purges (participant receipts tombstones pending)
   "Step 2, \"Purges a participant lacks\": what PARTICIPANT is to purge, a list of (SUBJECT . OPERATION),
@@ -34,5 +53,16 @@ ascending by subject. RECEIPTS are its own, TOMBSTONES and PENDING what Koseki h
   nothing here: the deletion worker calls it.
 
 A receipt whose operation is another than the tombstone's is a receipt: the purge has run."
-  (declare (ignore participant receipts tombstones pending))
-  (error 'application-not-built :name 'missing-purges))
+  (let ((acknowledged (remove-if-not (lambda (deletion)
+                                       (member participant (cddr deletion) :test #'string=))
+                                     pending)))
+    (sort (%first-of-each-subject
+           (append
+            ;; ADR 0012, step 2: "for every Koseki tombstone with no receipt there, run that participant's
+            ;; purge with the tombstone's subject ID and deletion operation ID"
+            tombstones
+            ;; "for every deletion-pending operation that records an acknowledgement of this participant while
+            ;; no receipt for the subject exists there, run the purge with that operation's ID"
+            (mapcar (lambda (deletion) (cons (first deletion) (second deletion))) acknowledged))
+           (%subjects-of receipts))
+          #'string< :key #'car)))

@@ -1077,6 +1077,539 @@ otherwise."
         (first (model-step once :resume-deletion :operation "d-1" :actor "s-1" :key nil
                                                  :request "r-6")))))
 
+;;; Reconciliation: the sentences of "Tombstone authority and reconciliation". The helpers are prefixed RCM-.
+
+(defparameter *rcm-base* "0199d0c5-7a10-7c3e-9f10-0000000000ff"
+  "What a pass of an example names its operations from: the first is made 00 at the end.")
+
+(defun rcm-read (reader state)
+  "What READER, a function of the model that its package does not export, answers of STATE."
+  (funcall (find-symbol (string reader) '#:konbini.service.koseki.model.tests) state))
+
+(defun rcm-data (state) (rcm-read 'state-data state))
+(defun rcm-receipts (state) (rcm-read 'state-receipts state))
+(defun rcm-running? (state) (getf (rcm-read 'state-worker state) :running?))
+
+(defun rcm-initial ()
+  "A build with two participants, of whom the reader has no database file yet."
+  (initial-state +history-start-ms+ :build '("archives" "reader") :databases '("archives")))
+
+(defun rcm-start (&rest options)
+  (append (list :start) options (list :operation *rcm-base*)))
+
+(defun rcm-world (&rest commands)
+  "hana, an administrator, and taro, s-2, who has an item in both participants; what was copied then is a-0 of
+the archives, r-0 of the reader and k-0 of the accounts, and k-before is from before taro. Then COMMANDS."
+  (apply #'model-run
+         (initial-state 1000 :build '("archives" "reader"))
+         (model-admin "s-1" "hana") '(:copy-database :database :accounts :copy "k-before")
+         (model-admin "s-2" "taro")
+         '(:store-item :participant "archives" :subject "s-2")
+         '(:store-item :participant "reader" :subject "s-2")
+         '(:copy-database :database :accounts :copy "k-0")
+         '(:copy-database :database "archives" :copy "a-0")
+         '(:copy-database :database "reader" :copy "r-0")
+         commands))
+
+(defun rcm-replaced (database copy)
+  (list :replace-database :database database :copy copy))
+
+(defun rcm-deleted (&rest commands)
+  "RCM-WORLD when taro has been deleted by d-1 and the process has ended, and COMMANDS after that."
+  (apply #'rcm-world
+         (append (list (model-delete)) (make-list 4 :initial-element (model-look))
+                 '((:end-worker :by :drain)) commands)))
+
+(defun rcm-people (state)
+  "(SUBJECT STATE) of each account of STATE."
+  (mapcar (lambda (each) (list (getf each :subject) (getf each :state))) (model-accounts state)))
+
+(defun rcm-operations (state)
+  "(ID SUBJECT TRIGGER STATE) of each deletion operation of STATE."
+  (mapcar (lambda (each) (mapcar (lambda (key) (getf each key)) '(:id :subject :trigger :state)))
+          (getf (projection state) :deletions)))
+
+(defun rcm-quiet (state)
+  "STATE once its process has done all the work on deletions that there is: a participant answers, a commit
+succeeds, time passes, and an administrator resumes what is blocked."
+  (nlet next ((state state) (tries 1000))
+    (let ((open (remove :completed (getf (projection state) :deletions)
+                        :key (lambda (each) (getf each :state)))))
+      (assert (plusp tries) () "The work on ~S never ends." open)
+      (if (endp open)
+          state
+          (destructuring-bind (after (word recoveries step) effects)
+              (multiple-value-list (run-command state (model-look)))
+            (declare (ignore word effects))
+            (let ((blocked (find :blocked open :key (lambda (each) (getf each :state))))
+                  (times (remove nil (mapcar (lambda (each)
+                                               (or (getf each :expires-at) (getf each :next-due)))
+                                             open))))
+              (cond ((or step recoveries) (next after (1- tries)))
+                    (blocked
+                     (next (model-run state (list :resume-deletion :operation (getf blocked :id)
+                                                                   :actor nil :key nil :request "r"))
+                           (1- tries)))
+                    (t (next (model-later state (max 1 (- (reduce #'min times) (state-now state))))
+                             (1- tries))))))))))
+
+(define-test rec-01-deletes-an-account-again-that-a-receipt-proves-deleted
+  ;; KAC-11; the accounts are older than the deletion. Two receipts, one operation
+  (let ((restored (rcm-deleted (rcm-replaced :accounts "k-0"))))
+    (is equal '(("s-1" :active) ("s-2" :active)) (rcm-people restored))
+    (destructuring-bind (outcome effects (&key accounts deletions events receipts &allow-other-keys))
+        (apply #'model-step restored (rcm-start))
+      (is equal '(:started (("archives" . 0) ("reader" . 0)) nil) outcome)
+      (is equal '((:rec-01) (:kac-11 :account :permissions) (:del-01 :deletion) (:aud-01 :event) (:rec-05))
+          effects)
+      (is equal '(:deletion-pending () 2)
+          (mapcar (lambda (key) (getf (second accounts) key)) '(:state :permissions :revision)))
+      (let ((operation (getf (first deletions) :id)))
+        (is equal '(:reconciliation :pending (("archives" :unacknowledged 0 nil)
+                                              ("reader" :unacknowledged 0 nil)))
+            (mapcar (lambda (key) (getf (first deletions) key)) '(:trigger :state :participants)))
+        (is equal (model-event :deletion-readmitted 1000 :subject "s-2" :resource operation)
+            (alexandria:lastcar events)))
+      ;; the receipts are those of the first deletion, and stay so
+      (is equal '("d-1" "d-1") (mapcar #'third receipts)))
+    (let ((end (rcm-quiet (model-run restored (rcm-start)))))
+      (is equal '(("s-1" :active)) (rcm-people end))
+      (is equal '("d-1" "d-1") (mapcar #'third (rcm-receipts end))))))
+
+(define-test rec-01-takes-a-disabled-account-and-the-last-administrator-too
+  ;; "The last-administrator guard is not applied", and the warning is asked for after the pass
+  (let* ((disabled (model-run (rcm-world) '(:disable-subject :subject "s-2" :expected-revision 1)
+                              '(:copy-database :database :accounts :copy "k-1")
+                              (model-delete) (model-look) (model-look) (model-look) (model-look)
+                              '(:end-worker :by :crash) (rcm-replaced :accounts "k-1")))
+         (alone (model-run (rcm-world) '(:disable-subject :subject "s-1" :expected-revision 1)
+                           '(:copy-database :database :accounts :copy "k-1")
+                           '(:enable-subject :subject "s-1" :expected-revision 2)
+                           (model-delete) (model-look) (model-look) (model-look) (model-look)
+                           '(:end-worker :by :crash) (rcm-replaced :accounts "k-1"))))
+    (is equal '(("s-1" :active) ("s-2" :deletion-pending)) (rcm-people (model-run disabled (rcm-start))))
+    (is equal '(("s-1" :disabled) ("s-2" :active)) (rcm-people alone))
+    (is equal '(:started (("archives" . 0) ("reader" . 0)) t) (first (apply #'model-step alone (rcm-start))))
+    (is equal '(("s-1" :disabled) ("s-2" :deletion-pending)) (rcm-people (model-run alone (rcm-start))))))
+
+(define-test rec-02-writes-the-tombstone-of-a-receipt-and-rec-03-purges-the-others-in-the-same-pass
+  ;; KAC-12; the accounts are older than taro, and the reader is older than the deletion
+  (destructuring-bind (outcome effects (&key accounts deletions tombstones receipts events &allow-other-keys))
+      (apply #'model-step (rcm-deleted (rcm-replaced :accounts "k-before") (rcm-replaced "reader" "r-0"))
+             (rcm-start))
+    (is equal '(:started (("archives" . 0) ("reader" . 0)) nil) outcome)
+    (is equal '((:rec-02) (:kac-12 :deletion :tombstone) (:aud-01 :event) (:rec-03 :receipt) (:rec-05))
+        effects)
+    (is = 1 (length accounts))
+    (is equal '((:subject "s-2" :operation "d-1" :deleted-at 1000)) tombstones)
+    (is equal '("d-1" "s-2" :reconciliation 1000 :completed 0 0 0 nil nil 1000 () nil nil nil)
+        (mapcar #'cdr (alexandria:plist-alist (first deletions))))
+    (is equal '(("archives" "s-2" "d-1") ("reader" "s-2" "d-1")) receipts)
+    (is equal (model-event :tombstone-recorded 1000 :subject "s-2" :resource "d-1")
+        (alexandria:lastcar events))))
+
+(define-test every-receipt-comes-before-the-first-purge
+  ;; ADR 0012: "Step 1 finishes for every participant before step 2 starts". The accounts are from after the
+  ;; deletion of taro and before sora was there, the archives from before both deletions.
+  ;; WATCHED: the purges first
+  (let ((restored (model-run (rcm-deleted '(:copy-database :database :accounts :copy "k-1") (rcm-start)
+                                          (model-admin "s-3" "sora")
+                                          (model-delete :subject "s-3" :operation "d-3" :key "k-3"))
+                             (model-look) (model-look) (model-look) (model-look)
+                             '(:end-worker :by :drain)
+                             (rcm-replaced :accounts "k-1") (rcm-replaced "archives" "a-0"))))
+    (is equal '((:rec-02) (:kac-12 :deletion :tombstone) (:aud-01 :event)
+                (:rec-03 :receipt) (:rec-03 :receipt) (:rec-05))
+        (second (apply #'model-step restored (rcm-start))))))
+
+(define-test rec-03-purges-a-participant-that-is-older-than-the-deletion
+  (let ((restored (rcm-deleted (rcm-replaced "archives" "a-0"))))
+    (is equal '(("archives" "s-2")) (rcm-data restored))
+    (destructuring-bind (outcome effects projection) (apply #'model-step restored (rcm-start))
+      (is equal '(:started (("archives" . 0) ("reader" . 0)) nil) outcome)
+      (is equal '((:rec-03 :receipt) (:rec-05)) effects)
+      ;; "REC-03 and REC-04 change no Koseki state"
+      (is equal (alexandria:remove-from-plist (projection restored) :receipts)
+          (alexandria:remove-from-plist projection :receipts)))
+    (is equal '() (rcm-data (model-run restored (rcm-start))))))
+
+(define-test rec-04-purges-for-a-pending-deletion-only-what-it-records-as-acknowledged
+  (let* ((half (rcm-world (model-delete) (model-look) (model-look) '(:end-worker :by :drain)
+                          (rcm-replaced "archives" "a-0")))
+         (started (model-run half (rcm-start))))
+    (is equal '(("archives" "s-2") ("reader" "s-2")) (sort (copy-list (rcm-data half)) #'string< :key #'first))
+    (is equal '((:rec-04 :receipt) (:rec-05)) (second (apply #'model-step half (rcm-start))))
+    (is equal '(("reader" "s-2")) (rcm-data started))
+    (is equal '(("archives" "s-2" "d-1")) (rcm-receipts started))
+    (is equal '(("d-1" "s-2" :administrator :retry)) (rcm-operations started))))
+
+(define-test rec-05-counts-whom-nobody-knows-and-the-command-alone-purges-them
+  (let ((restored (rcm-deleted (rcm-replaced :accounts "k-before") (rcm-replaced "archives" "a-0")
+                               (rcm-replaced "reader" "r-0")))
+        (command (list :purge-unknown-subjects :operation *rcm-base*)))
+    (is equal '((:started (("archives" . 1) ("reader" . 1)) nil) ((:rec-05)))
+        (subseq (apply #'model-step restored (rcm-start)) 0 2))
+    (is equal (list '(:unknown-subjects (("archives" . 1) ("reader" . 1))) '() (projection restored))
+        (apply #'model-step restored (append command '(:confirmed? nil))))
+    (let ((purged (model-run restored (append command '(:confirmed? t)))))
+      (is equal '(:unknown-subjects-purged (("archives" . 1) ("reader" . 1)))
+          (first (apply #'model-step restored (append command '(:confirmed? t)))))
+      (is equal '() (rcm-data purged))
+      (is = 1 (length (rcm-operations purged)))
+      (is equal '(:unknown-subjects-purged (("archives" . 0) ("reader" . 0)))
+          (first (apply #'model-step purged (append command '(:confirmed? t))))))
+    (is eq :operator-lock-held
+        (first (apply #'model-step (rcm-world) (append command '(:confirmed? t)))))
+    ;; a disabled account and one that is being deleted are known
+    (dolist (known (list (rcm-world '(:disable-subject :subject "s-2" :expected-revision 1)
+                                    '(:end-worker :by :crash))
+                         (rcm-world (model-delete) '(:end-worker :by :crash))))
+      (is equal '(:unknown-subjects (("archives" . 0) ("reader" . 0)))
+          (first (apply #'model-step known (append command '(:confirmed? nil)))))
+      (is equal (rcm-data known) (rcm-data (model-run known (append command '(:confirmed? t))))))))
+
+(define-test a-participant-without-a-file-or-outside-the-build-is-skipped-until-it-is-there
+  ;; "A participant whose file is absent is skipped and nothing is created"; "reconciliation covers only the
+  ;; running build", and "if a later build contains it ... REC-03 a finalized one"
+  (let ((dropped (rcm-world '(:end-worker :by :crash) (rcm-start :build '("archives"))
+                            (model-delete) (model-look) (model-look) (model-look)
+                            '(:end-worker :by :crash))))
+    (is equal '(("reader" "s-2")) (rcm-data dropped))
+    (is equal '(:started (("archives" . 0)) nil) (first (apply #'model-step dropped (rcm-start))))
+    (is equal '() (rcm-data (model-run dropped (rcm-start :build '("archives" "reader"))))))
+  (let ((absent (model-run (initial-state 1000 :build '("archives" "reader") :databases '("archives"))
+                           (model-admin "s-1" "hana") (model-admin "s-2" "taro") (model-delete)
+                           (model-look) (model-look) (model-look) '(:end-worker :by :crash))))
+    (is equal '(("archives" "s-2" "d-1")) (rcm-receipts absent))
+    (is equal '(:started (("archives" . 0)) nil) (first (apply #'model-step absent (rcm-start))))
+    ;; the reader answered acknowledged-no-data, and its file is made while the deletion is pending
+    (is equal '((:rec-04 :receipt) (:rec-05))
+        (second (apply #'model-step
+                       (model-run absent '(:create-database :participant "reader")) (rcm-start))))))
+
+(define-test a-pass-that-is-cut-off-keeps-what-it-did-and-no-process-runs
+  (let* ((restored (rcm-deleted (rcm-replaced :accounts "k-before") (rcm-replaced "reader" "r-0")))
+         (cut (model-run restored (rcm-start :stops-after 1))))
+    (is eq :deletion-reconciliation-failed
+        (first (apply #'model-step restored (rcm-start :stops-after 1))))
+    (false (rcm-running? cut))
+    (is = 1 (length (getf (projection cut) :tombstones)))
+    (is equal '(("reader" "s-2")) (rcm-data cut))
+    (is equal '((:rec-03 :receipt) (:rec-05)) (second (apply #'model-step cut (rcm-start))))))
+
+;;; Generated histories of the two databases and the accounts
+
+(defparameter *rcm-running-commands*
+  '((4 . :provision-subject) (2 . :create-admin) (9 . :store-item) (7 . :request-deletion) (2 . :run-deletion)
+    (1 . :resume-deletion) (2 . :disable-subject) (1 . :enable-subject) (6 . :copy-database)
+    (1 . :advance-clock) (2 . :end-worker))
+  "What happens while a process runs, each with its weight. The worker has more looks by RCM-DRAW-WORK.")
+
+(defparameter *rcm-stopped-commands*
+  '((10 . :replace-database) (1 . :copy-database) (2 . :create-database) (1 . :advance-clock)
+    (2 . :purge-unknown-subjects) (7 . :start))
+  "What an operator does while none runs.")
+
+(defun rcm-draw-database (source)
+  (draw-choice source #(:accounts :accounts "archives" "reader")))
+
+(defmethod draw-command ((name (eql :store-item)) state source)
+  (list :participant (draw-choice source #("archives" "reader")) :subject (draw-subject state source)))
+
+(defmethod draw-command ((name (eql :copy-database)) state source)
+  (list :database (rcm-draw-database source) :copy (funcall (gen-uuid) source)))
+
+(defmethod draw-command ((name (eql :replace-database)) state source)
+  "By one of the copies that there are, else by one that is not."
+  (let ((copies (rcm-read 'state-copies state)))
+    (if copies
+        (destructuring-bind (copy database &rest part) (draw-choice source copies)
+          (declare (ignore part))
+          (rest (rcm-replaced database copy)))
+        (list :database (rcm-draw-database source) :copy "none"))))
+
+(defmethod draw-command ((name (eql :create-database)) state source)
+  (list :participant (draw-choice source #("archives" "reader"))))
+
+(defmethod draw-command ((name (eql :start)) state source)
+  "Now and then it is cut off, and seldom the build has changed."
+  (append (when (zerop (draw-below source 3)) (list :stops-after (draw-below source 3)))
+          (when (zerop (draw-below source 5))
+            (list :build (draw-choice source #(("archives") ("reader") ("archives" "reader")
+                                               ("archives" "reader")))))
+          (list :operation (funcall (gen-uuid) source))))
+
+(defmethod draw-command ((name (eql :purge-unknown-subjects)) state source)
+  (list :confirmed? (plusp (draw-below source 3)) :operation (funcall (gen-uuid) source)))
+
+(defun rcm-open-deletions (state)
+  (remove :completed (getf (projection state) :deletions) :key (lambda (each) (getf each :state))))
+
+(defun rcm-draw-look (state source)
+  "A look of the worker. By the first digit of its identifier one deletion in four mostly fails, which blocks
+it. A participant that has a file never says that it has no data: what has none says so by itself."
+  (let* ((open (first (rcm-open-deletions state)))
+         (bad? (and open (< (digit-char-p (char (getf open :id) 0) 16) 4))))
+    (list :run-deletion
+          :answer (draw-weighted source (if bad?
+                                            '((4 . :unavailable) (1 . :receipt-of-another) (2 . :purged))
+                                            '((12 . :purged) (1 . :unavailable))))
+          :commits? (plusp (draw-below source 8)) :dies? (zerop (draw-below source 8)))))
+
+(defun rcm-draw-work (state source)
+  "What goes on with an open deletion of STATE: mostly a look, and when that would find nothing to do the
+resumption of what is blocked, or the time at which something is due."
+  (let* ((look (rcm-draw-look state source))
+         (open (rcm-open-deletions state))
+         (blocked (find :blocked open :key (lambda (each) (getf each :state))))
+         (ahead (remove (state-now state)
+                        (remove nil (mapcar (lambda (each) (or (getf each :expires-at) (getf each :next-due)))
+                                            open))
+                        :test #'>=)))
+    (cond ((zerop (draw-below source 12)) (list :end-worker :by (draw-choice source #(:crash :drain))))
+          ((third (nth-value 1 (run-command state look))) look)
+          ((and blocked (zerop (draw-below source 2)))
+           (list :resume-deletion :operation (getf blocked :id) :actor (draw-actor state source) :key nil
+                                  :request (funcall (gen-uuid) source)))
+          (ahead (list :advance-clock :by-ms (- (reduce #'min ahead) (state-now state))))
+          (t look))))
+
+(defun rcm-draw-request (state source)
+  "Mostly the deletion of an account that can be deleted."
+  (let ((candidates (remove :deletion-pending (rcm-people state) :key #'second)))
+    (append (list :request-deletion)
+            (when (and candidates (plusp (draw-below source 4)))
+              (list :subject (first (draw-choice source candidates))))
+            (draw-command :request-deletion state source))))
+
+(defun rcm-draw (state source)
+  "A command that fits STATE."
+  (if (and (rcm-running? state) (rcm-open-deletions state) (plusp (draw-below source 5)))
+      (rcm-draw-work state source)
+      (let ((name (draw-weighted source (if (rcm-running? state)
+                                            *rcm-running-commands*
+                                            *rcm-stopped-commands*))))
+        (case name
+          (:run-deletion (rcm-draw-look state source))
+          (:request-deletion (rcm-draw-request state source))
+          (t (cons name (draw-command name state source)))))))
+
+(defun rcm-gen-history (max-length)
+  "A generator of histories of 2 to MAX-LENGTH commands over RCM-INITIAL, which begin with two administrators,
+so that the one can be deleted."
+  (lambda (source)
+    (let ((first (mapcar (lambda (login-name)
+                           (list :create-admin :subject (funcall (gen-uuid) source) :login-name login-name
+                                               :phc (history-phc (draw-below source 100))))
+                         '("ren" "sora"))))
+      (nlet next ((remaining (draw-below source (1- max-length)))
+                  (state (apply #'model-run (rcm-initial) first))
+                  (history (reverse first)))
+        (if (zerop remaining)
+            (nreverse history)
+            (let ((command (rcm-draw state source)))
+              (next (1- remaining) (values (run-command state command)) (cons command history))))))))
+
+(defun rcm-present (state)
+  "The participants of the running build of STATE that have a file."
+  (rcm-read 'reconciled-participants state))
+
+(defun rcm-asked-for (before command outcome)
+  "The subjects that COMMAND, with its OUTCOME after the state BEFORE, was an order to delete: an accepted
+request, or a confirmed purge of those that nobody knew."
+  (case (first command)
+    (:request-deletion (when (eq :deletion-accepted (alexandria:ensure-car outcome))
+                         (list (getf (rest command) :subject))))
+    (:purge-unknown-subjects (when (eq :unknown-subjects-purged (alexandria:ensure-car outcome))
+                               (alexandria:mappend #'rest (rcm-read 'unknown-data before))))))
+
+(defun rcm-lost (before after database)
+  "The subjects that have less in AFTER than in BEFORE, but for what is of DATABASE, which was replaced: an
+item, or an account that was not being deleted."
+  (flet ((accounts (state)
+           (mapcar #'first (remove :deletion-pending (rcm-people state) :key #'second))))
+    (append (mapcar #'second (remove database (set-difference (rcm-data before) (rcm-data after) :test #'equal)
+                                     :key #'first :test #'equal))
+            (unless (eq :accounts database)
+              (set-difference (accounts before) (accounts after) :test #'string=)))))
+
+(defun rcm-marked (state)
+  "The subjects that a receipt, a tombstone or an operation of STATE says are deleted."
+  (destructuring-bind (&key deletions tombstones &allow-other-keys) (projection state)
+    (append (mapcar #'second (rcm-receipts state))
+            (mapcar (lambda (each) (getf each :subject)) (append deletions tombstones)))))
+
+(defun rcm-step-fault (before command after outcome asked)
+  "What is wrong with the step of COMMAND from BEFORE to AFTER, or NIL. ASKED are the subjects that somebody
+has ever ordered to be deleted, by this step too."
+  (let ((lost (rcm-lost before after (when (eq :replace-database (first command))
+                                       (getf (rest command) :database)))))
+    (cond ((set-difference lost asked :test #'string=) (list :lost-by-nobodys-order lost))
+          ((set-difference (rcm-marked after) asked :test #'string=) :marked-by-nobodys-order)
+          ((and (eq :started (alexandria:ensure-car outcome))
+                (not (equal (list outcome '((:rec-05)) (projection after))
+                            (model-step after :start :operation *rcm-base*))))
+           :a-second-pass-changes-something))))
+
+(defun rcm-end-fault (state)
+  "What is wrong with STATE, which a start and all of the work on deletions have left, or NIL. For every
+subject: it has an account and no participant holds a receipt; or it has a tombstone, every participant holds a
+receipt and none its data; or, when the accounts are older than it, it has neither, and nobody a receipt."
+  (destructuring-bind (&key accounts tombstones &allow-other-keys) (projection state)
+    (flet ((subjects (rows) (mapcar (lambda (each) (getf each :subject)) rows)))
+      (some (lambda (subject)
+              (let* ((account (find subject accounts :key (lambda (each) (getf each :subject))
+                                                     :test #'string=))
+                     (tombstone? (member subject (subjects tombstones) :test #'string=))
+                     (present (rcm-present state)))
+                (flet ((holders (rows)
+                         (intersection present
+                                       (mapcar #'first (remove subject rows :key #'second
+                                                                            :test-not #'string=))
+                                       :test #'string=)))
+                  (let ((receipts (holders (rcm-receipts state)))
+                        (data (holders (rcm-data state))))
+                    (unless (cond ((and account tombstone?) nil)
+                                  (tombstone? (and (null data) (= (length present) (length receipts))))
+                                  (t (and (null receipts)
+                                          (not (eq :deletion-pending (getf account :state))))))
+                      (list subject (getf account :state) (and tombstone? :tombstone)
+                            :receipts receipts :data data))))))
+            (remove-duplicates (append (subjects accounts) (subjects tombstones)
+                                       (mapcar #'second (rcm-receipts state))
+                                       (mapcar #'second (rcm-data state)))
+                               :test #'string=)))))
+
+(defun rcm-fault (history &optional (look (constantly nil)))
+  "What is wrong with HISTORY, or NIL: at its first step that is wrong, or after an end of the process, a start
+and all the work that there is then. LOOK is called with each state, the command before it and its effects."
+  (nlet next ((rest (append history (list '(:end-worker :by :crash) (rcm-start))))
+              (state (rcm-initial))
+              (asked '()))
+    (if (endp rest)
+        (rcm-end-fault (rcm-quiet state))
+        (multiple-value-bind (after outcome effects) (run-command state (first rest))
+          (let ((asked (append (rcm-asked-for state (first rest) outcome) asked)))
+            (funcall look after (first rest) effects)
+            (or (rcm-step-fault state (first rest) after outcome asked)
+                (next (rest rest) after asked)))))))
+
+(defun rcm-sound? (history)
+  (let ((fault (rcm-fault history)))
+    (or (null fault) (error "~S" fault))))
+
+(defconstant +rcm-length+ 80 "The most commands of a history here.")
+
+(define-test after-any-restore-a-start-and-the-worker-leave-everybody-whole-or-gone
+  ;; the verification plan, "Deletion reconciliation as a generated scenario", over histories.
+  ;; WATCHED, each planted in the model: a disabled account left; the acknowledged participant of a pending
+  ;; deletion left; a new operation in the tombstone that a receipt gives
+  (true (check-property "a start reconciles whatever was restored" (rcm-gen-history +rcm-length+) #'rcm-sound?
+                        :cases 600)))
+
+(define-test a-pass-that-was-cut-off-and-the-next-do-what-one-does
+  (flet ((seen (state)
+           (list (rcm-people state)
+                 (sort (mapcar #'rest (rcm-operations state)) #'string< :key #'first)
+                 (sort (mapcar (lambda (each) (subseq each 0 2)) (rcm-receipts state)) #'string<
+                       :key (lambda (each) (format nil "~{~A ~}" each)))
+                 (rcm-data state)))
+         (base (number) (format nil "0199d0c5-7a10-7c3e-9f1~D-0000000000ff" number)))
+    (let ((cut 0))
+      (true (check-property
+             "a pass can be cut off after any repair" (rcm-gen-history +rcm-length+)
+             (lambda (history)
+               (nlet next ((rest history) (state (rcm-initial)))
+                 (or (endp rest)
+                     (and (or (not (eq :start (first (first rest))))
+                              (let ((whole (seen (model-run state (rcm-start)))))
+                                (every (lambda (stops-after)
+                                         (let ((begun (model-run state (list :start :stops-after stops-after
+                                                                                    :operation (base 1)))))
+                                           (unless (rcm-running? begun) (incf cut))
+                                           (equal whole (seen (model-run begun (list :start
+                                                                                     :operation (base 2)))))))
+                                       '(0 1 2))))
+                          (next (rest rest) (model-run state (first rest)))))))
+             :cases 300))
+      ;; or nothing was cut off
+      (true (< 50 cut) "~D" cut))))
+
+(define-test the-histories-of-a-restore-try-each-case-often-enough
+  (let ((generator (rcm-gen-history +rcm-length+))
+        (source (make-random-source 1))
+        (seen (make-hash-table :test 'equal)))
+    (flet ((count! (case) (incf (gethash case seen 0))))
+      (dotimes (number 600)
+        (let ((before (rcm-initial)))
+          (rcm-fault (funcall generator source)
+                     (lambda (state command effects)
+                       (dolist (effect effects) (count! (first effect)))
+                       (case (first command)
+                         (:start (unless (rcm-running? state) (count! :cut-off)))
+                         (:purge-unknown-subjects
+                          (when (getf (rest command) :confirmed?)
+                            (count! :purge-confirmed)
+                            (when (assoc :kac-12 effects) (count! :purge-of-somebody))))
+                         (:replace-database (when (assoc :operator effects)
+                                              (count! (getf (rest command) :database)))))
+                       (when (assoc :kac-11 effects)
+                         (when (find :disabled (rcm-people before) :key #'second) (count! :beside-a-disabled-one))
+                         (when (no-active-admin? state) (count! :no-administrator-is-left)))
+                       (setf before state))))))
+    (dolist (case '(:rec-01 :rec-02 :rec-03 :rec-04 :rec-05 :kac-11 :kac-12 :kac-08 :del-04 :del-07 :del-10
+                    :crash :cut-off :purge-confirmed :purge-of-somebody :beside-a-disabled-one
+                    :no-administrator-is-left :accounts "archives" "reader"))
+      (true (<= 10 (gethash case seen 0)) "~S ~D" case (gethash case seen 0)))))
+
+(define-test a-purge-without-a-receipt-or-an-order-is-shrunk-to-the-commands-that-show-it
+  ;; the planted fault: the pass purges a participant for a subject with a live account and no receipt
+  (let ((finding (find-symbol "PURGE-FINDING" '#:konbini.service.koseki.model.tests)))
+    (sb-int:encapsulate
+     finding 'rcm-fault
+     (lambda (next state)
+       (or (funcall next state)
+           (some (lambda (row)
+                   (when (and (member (first row) (rcm-present state) :test #'string=)
+                              (equal '(:active) (rest (assoc (second row) (rcm-people state)
+                                                             :test #'string=))))
+                     (list :rec-03 (first row) (second row) "an operation")))
+                 (rcm-data state)))))
+    (unwind-protect
+         (multiple-value-bind (passed? failure)
+             (let ((*error-output* (make-broadcast-stream)))
+               (check-property "a purge that nobody asked for" (rcm-gen-history +rcm-length+) #'rcm-sound?
+                               :seed 1))
+           (false passed?)
+           ;; somebody, what they wrote, and the end of the process with the start that is always the last
+           (is equal '(:create-admin :store-item)
+               (mapcar #'first (konbini.lib.test-support:property-failure-shrunk failure))
+               "~S" (konbini.lib.test-support:property-failure-shrunk failure)))
+      (sb-int:unencapsulate finding 'rcm-fault))))
+
+(define-test no-state-of-a-restore-is-a-violation
+  ;; the command audit after every step: of the state as rows, by the test's own SQL.
+  (with-database (path)
+    (let ((generator (rcm-gen-history +rcm-length+))
+          (source (make-random-source 7))
+          (states 0)
+          (wrong '()))
+      (with-connection (connection path)
+        (dotimes (number 16)
+          (rcm-fault (funcall generator source)
+                     (lambda (state command effects)
+                       (when effects
+                         (incf states)
+                         (with-write-transaction (connection)
+                           (dolist (table (symbol-value '*history-tables*)) ; of a file that is loaded later
+                             (execute! connection (format nil "DELETE FROM ~A" table)))
+                           (store-state! connection state))
+                         (let ((found (mapcar #'finding-name (verify-invariants path))))
+                           (unless (equal (if (no-active-admin? state) '("no-active-admin") '()) found)
+                             (push (list command found) wrong))))))))
+      (is equal '() wrong)
+      (true (< 300 states) "~D" states))))
+
 (define-test the-model-uses-nothing-of-konbini
   ;; the verification plan: "must be independently implemented". The model is two packages, and the first
   ;; names the second

@@ -43,6 +43,59 @@ word REASON is the detail, and PARTICIPANT is named unless it is NIL."
       (%refuse "deletion_reconciliation_failed" "participant" participant "detail" reason)
       (%refuse "deletion_reconciliation_failed" "detail" reason)))
 
+(defun %lock-for-purge! (spec configuration lock-function)
+  "Take the lock of the database of SPEC with LOCK-FUNCTION, without waiting. A lock that another process
+holds is refused with \"operator_lock_held\" and the service of SPEC. A database that is absent in a
+directory that takes no file has no lock and no data, as at a start."
+  (let* ((name (service-spec-name spec))
+         (path (konbini.lib.config:config-value configuration (database-path-key name))))
+    (unless (and (konbini.lib.sqlite:database-file-absent? path)
+                 (not (konbini.lib.sqlite:database-directory-writable? path)))
+      (handler-case (funcall lock-function path)
+        (konbini.lib.sqlite:database-lock-held ()
+          (%refuse "operator_lock_held" "service" name))))))
+
+(defun %unknown-lists (reconciler service connection participants configuration)
+  "The LISTS of LIST-UNKNOWN-SUBJECTS; a failure is %REFUSE-FAILED-PASS."
+  (multiple-value-bind (outcome detail reason)
+      (list-unknown-subjects reconciler service connection
+                             :participants participants :configuration configuration)
+    (ecase outcome
+      (:listed detail)
+      (:failed (%refuse-failed-pass detail reason)))))
+
+(defun %tombstone-for-purge! (reconciler service connection subject)
+  "(SUBJECT . OPERATION), with the operation that the tombstone of SUBJECT names, once Koseki holds SUBJECT as
+deleted. A subject that has an account after all is never purged: the command fails."
+  (multiple-value-bind (answer operation)
+      (funcall (%reconciliation-operation reconciler :record-tombstone) service connection
+               :subject subject :operation nil)
+    (ecase answer
+      ((:recorded :already-recorded) (cons subject operation))
+      (:has-account (%refuse-failed-pass nil "reconciliation_error")))))
+
+(defun %purge-unknown! (reconciler service connection participants configuration)
+  "Step 5 of PURGE-UNKNOWN-SUBJECTS!: the pass, the tombstones, then the purges. The LISTS of what was
+purged."
+  (multiple-value-bind (outcome detail reason)
+      (reconcile-deletions! reconciler service connection
+                            :participants participants :configuration configuration)
+    (ecase outcome
+      (:reconciled)
+      (:failed (%refuse-failed-pass detail reason))))
+  (let* ((lists (%unknown-lists reconciler service connection participants configuration))
+         (subjects (remove-duplicates (mappend #'rest lists) :test #'equal))
+         ;; every tombstone before the first purge, so that the next start finishes what a failure cuts off
+         (purges (mapcar (lambda (subject)
+                           (%tombstone-for-purge! reconciler service connection subject))
+                         subjects)))
+    (dolist (participant participants lists)
+      (multiple-value-bind (outcome detail reason)
+          (purge-subjects! participant purges :configuration configuration)
+        (ecase outcome
+          ((:purged :absent))
+          (:failed (%refuse-failed-pass detail reason)))))))
+
 (defun purge-unknown-subjects! (profile configuration sink &key confirm? lock-function wall-clock)
   "Run the command on the databases that CONFIGURATION holds for PROFILE, and answer the exit status. Every
 way out but the last line is an OPERATOR-REFUSAL or a DATABASE-ERROR, which RUN-OPERATOR-COMMAND! logs as one
@@ -66,5 +119,27 @@ way out but the last line is an OPERATOR-REFUSAL or a DATABASE-ERROR, which RUN-
    REPORT-UNKNOWN-SUBJECTS!. So the next start finishes a purge that a failure cut off.
 
 A failure of step 4 or 5 is %REFUSE-FAILED-PASS of its two values."
-  (declare (ignore profile configuration sink confirm? lock-function wall-clock))
-  (error 'application-not-built :name 'purge-unknown-subjects!))
+  (let ((reconciler (or (profile-reconciler profile) (%refuse "unknown_command")))
+        (participants (profile-participants profile)))
+    (dolist (spec (cons reconciler participants))
+      (%lock-for-purge! spec configuration lock-function))
+    (let ((name (service-spec-name reconciler)))
+      (%require-current!
+       (%make-operator-context
+        :service name
+        :path (konbini.lib.config:config-value configuration (database-path-key name))
+        :registry (funcall (service-spec-migration-registry reconciler)))))
+    (let* ((service (%construct-for-command reconciler configuration wall-clock sink
+                                            (participant-identifiers profile)))
+           (connection (konbini.lib.sqlite:open-connection!
+                        (konbini.lib.config:config-value
+                         configuration (database-path-key (service-spec-name reconciler)))
+                        :worker)))
+      (unwind-protect
+           (report-unknown-subjects!
+            sink
+            (if confirm?
+                (%purge-unknown! reconciler service connection participants configuration)
+                (%unknown-lists reconciler service connection participants configuration))
+            confirm?)
+        (konbini.lib.sqlite:close-connection! connection)))))
