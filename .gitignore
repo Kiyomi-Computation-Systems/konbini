@@ -6,3 +6,5 @@
 /build/
 # The SBCL that ci/install-sbcl.sh builds on a CI runner
 /.ci/
+# What scripts/docker-env writes: compiled files and the container's HOME
+/.docker-env/

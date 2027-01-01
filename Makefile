@@ -242,6 +242,7 @@ check-profile-names: ## Fail when the two allowlists of profile names differ
 
 check-scripts: ## Run the tests of the shell scripts that need no SBCL
 	@sh scripts/tests/guix-env-launcher.sh
+	@sh scripts/tests/docker-env-launcher.sh
 	@sh scripts/tests/doctor-test.sh
 	@sh scripts/tests/install-argon2-test.sh
 	@sh scripts/tests/checked-name-test.sh

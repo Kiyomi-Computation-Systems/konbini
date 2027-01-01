@@ -157,7 +157,14 @@ into the repository by `make ocicl`, and Lisp libraries come only from
   `scripts/guix-env`**, e.g. `scripts/guix-env make test`. Batch
   commands with `scripts/guix-env sh -c 'make a && make b'`: each call
   takes seconds to start.
-- On any other host, run `make` directly with your own SBCL and ocicl.
+- Konbini builds and runs on Linux only, x86-64 and arm64. On a Linux
+  host without Guix, run `make` directly with the pinned SBCL, ocicl and
+  native libraries (`make doctor` says what is missing).
+- On macOS, or any host without the pinned toolchain, use
+  `scripts/docker-env` the same way: `scripts/docker-env make check`. It
+  runs the command in the Dockerfile's `toolchain` stage with the checkout
+  mounted, and needs Docker Engine 27 or newer. There is no native macOS
+  build: do not add `.dylib` names or Homebrew paths.
 - Edit, commit and push on the host. The container has no git identity,
   agents or tokens.
 - First time: `scripts/guix-env make ocicl` builds the pinned ocicl,
