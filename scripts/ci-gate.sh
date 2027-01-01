@@ -5,7 +5,9 @@
 #   sh scripts/ci-gate.sh CHANGES RUN CHECK SMOKE
 #
 # CHANGES, CHECK and SMOKE are the results GitHub gives the `changes`,
-# `check` and `docker-smoke` jobs; RUN is what `changes` decided. Exit 0
+# `check` and `docker-smoke` jobs; RUN is what `changes` decided. `check` is
+# one job with a matrix, `make check-tests` and `make check-processes` on each
+# architecture: its one result is success only when all of them passed. Exit 0
 # when the decision was made and either every heavy job passed, or none was
 # needed and all were skipped. Exit 1 for anything else, a cancelled job and
 # a missing argument included.

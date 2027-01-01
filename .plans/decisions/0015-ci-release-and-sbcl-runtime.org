@@ -48,7 +48,10 @@ lifecycle, health, and shutdown.
 CI runs on GitHub Actions, on Linux runners only. Every pull request and every push
 to =main= runs the same two commands a developer runs:
 
-1. =make check= (lint, tests, sealed-build verification); and
+1. =make check= (lint, tests, sealed-build verification), as its two halves
+   =make check-tests= and =make check-processes=, each in a job of its own,
+   which together run every gate of =make check= and share only
+   =make doctor= (Amended 2027-01-01, MD-LIF-136); and
 2. =make docker-smoke= (build the image, start it, wait for =/health/ready=).
 
 Both run on two native runners:
@@ -425,7 +428,9 @@ Rejected. A deployment should name the version it runs.
 * Acceptance criteria
 
 - [ ] CI runs =make check= and =make docker-smoke= on =ubuntu-24.04= and
-  =ubuntu-24.04-arm=, and a failure on either blocks the merge.
+  =ubuntu-24.04-arm=, and a failure on either blocks the merge. It runs
+  =make check= as =make check-tests= and =make check-processes=, and a
+  failure of either half blocks the merge. (Amended 2027-01-01, MD-LIF-136.)
 - [ ] No workflow uses a macOS or Windows runner or QEMU.
 - [ ] A release tag without a matching =CHANGELOG.md= section fails the
   release workflow before any image is pushed.
