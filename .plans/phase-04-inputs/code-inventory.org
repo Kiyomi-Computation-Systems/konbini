@@ -1,0 +1,429 @@
+#+title: Phase 4 input: code inventory
+#+date: 2027-01-01
+#+startup: overview
+
+Read at =b8b18fb= (branch =phase-4-plan=). Nothing was built or run. Abbreviations:
+K = =services/koseki=, A = =apps/konbini=, L = =libraries=, F =
+=apps/konbini/tests/fixtures/fake-akaibu=, P2 / P3 = =.plans/phase-02-front-door.org= /
+=.plans/phase-03-koseki.org=, M = =.plans/characterization/akaibu-bookmark-state-model.org=.
+ADR files are cited by number: =ADR 0002:888= is line 888 of that record's file.
+
+* 1. Summary
+
+- Koseki is 9,570 lines of source (49 files in =src/=, 25 in =src/http/=) and 32,835 lines of tests.
+  About a third of the source (credentials, tokens, keys, hashing, deletion coordination) has no Akaibu equivalent.
+- No service so far is optional /and/ owns keys beyond its database keys. Akaibu is the first. A service
+  cannot write the predicate "applies while enabled" without depending on the application, so one small
+  application change must come before Akaibu's keys (section 3.3).
+- The arm64 =make check= job takes 41 to 42 minutes of a 45-minute limit. A second service of Koseki's
+  size does not fit. This must be settled first (section 3.5).
+- Every service suite runs twice in =make check=: in =make test= and in =make check-boundaries=.
+- =fake-akaibu= is the provider of =archives= in =full= and the fixture of about 25 application test files
+  and four process scripts. It should leave =full= and stay as a tests-only provider.
+- The skeleton, its =.asd= and seven pending conformance lines must land in one change.
+- Two conformance suites do not exist yet (=deletion-participant=, =request-stage-fence=), nor does
+  =fetch-targets= or =konbini.lib.fetch=.
+- IR-01 (idempotency cleanup) is written for the metadata worker, which is slice B; slice A writes the records.
+- Packages proposed from this area: slice A 8, slice B 2, slice C 1. Domain packages are other planners'.
+
+* 2. What the records require
+
+** Slice A (structure, skeleton, swap)
+
+- One primary system, with =/http= and =/tests=; =/standalone= is a permitted facet and not a duty: "The table is
+  a permitted family shape, not a requirement to create empty secondary systems" (ADR 0002:325, 328-330).
+  Path =services/akaibu/konbini.service.akaibu.asd= (ADR 0002:220-224).
+- Loading the primary opens, starts, registers and reads nothing (ADR 0002:358-365).
+- No dependency on a sibling service (ADR 0002:474). =/conformance= only from =/tests= (ADR 0002:488-489).
+- "Each primary service test system must be runnable in a fresh sealed SBCL process without loading
+  =konbini.app=" (ADR 0002:885-886).
+- The specification: optional, default-enabled, participant =archives= with purge, receipts and subjects
+  (ADR 0002:588-596, 641-642, 736).
+- Exactly the assigned conformance runs, seven for Akaibu (ADR 0018:502-508); a run not made yet needs a
+  line in the pending list, and "The list is empty at the exit of every phase" (ADR 0002:1041-1048).
+- The request stages and =konbini.lib.deletion= are fixed against Akaibu, their first full consumer
+  (ADR 0018:764-765); "the interface is fixed before the consumer is written" (ADR 0018:748-749).
+- Registry: append-only, digest-checked (ADR 0005:287-294); each library fragment version in a migration
+  of its own (ADR 0005:383-388); FTS5 is the only virtual table module a migration may create (ADR 0005:342-344).
+- =akaibu.database.path= is required while the service is disabled, every other key of it is refused
+  (ADR 0009:188-193, 203-205; criterion at 449-450).
+- =full= contains all four HTTP providers (ADR 0002 AC 8, 1216-1217). Phase 4 makes two of four real; the
+  AC is finished in Phase 6, not here (P3:141).
+
+** Slice B
+
+- =/conformance= of =fetch= and its run "page fetch" (ADR 0018:482, 508); the suite supplies resolver and
+  transport, so no test uses the network (ADR 0018:692-695).
+- Both lease groups with the adapter "metadata refresh" (ADR 0018:502-503).
+- =akaibu.metadata.lease-seconds= greater than the fetch deadline plus 30 s, named with both keys
+  (ADR 0009:451-453): finishes here, with the worker.
+- The ADR 0007 parts Phase 3 passed on: AC 25 to 27 in part, ADR 0009 AC 7, ADR 0012 AC 45's clause on a
+  worker's discarded result (P3:134, 144).
+
+** Slice C
+
+- Legacy files are import sources; the importer changes nothing in them (ADR 0005:356-359).
+- A command that writes subject data locks Koseki's database and every participant's (ADR 0005:208).
+- The import runner and the criteria passed on by Phase 3 (P3:132).
+
+* 3. What exists already
+
+** 3.1 Map of Koseki, and the Akaibu file each suggests
+
+Line counts are in parentheses. "none" means the Koseki file has no Akaibu equivalent.
+
+*** Systems and documents
+
+| Koseki | Akaibu |
+|--------+--------|
+| =konbini.service.koseki.asd= (212): primary :5-60, =/http= :63-99, =/tests= :101-212 | =konbini.service.akaibu.asd=, the same three systems; add =konbini.lib.deletion= (Koseki's primary does not name it, :5-9); add =konbini.lib.leases= in slice B only |
+| =openapi.yaml= (578), =administration.yaml= (632) | the same two names; each is also a =:static-file= with a =:depends-on= of =fragment= (:96-99) |
+
+*** Primary system, pattern files
+
+| Koseki =src/= | Akaibu |
+|---------------+--------|
+| =package= (195), =conditions= (88) | same; one package per facet (ADR 0002:342-344) |
+| =registry= (299): one function, ten or more migrations documented in its docstring, =:7-70= | =registry=: bookmarks, tags, search (FTS5), idempotency fragment, deletion-receipt fragment; the fixture shows both fragments (=F/src/service.lisp:6-28=) |
+| =configuration= (183): =koseki-declarations= :45-103, =koseki-rules= :105-123 | =configuration=; *not* =(constantly t)= as at :25-28 (3.3) |
+| =service= (309): constructor :56-106, preflight :160-176, =%hold!= :178-181, worker handle :225-240, start order pool, probe, workers last :242-268, health from :270 | =service=; drop hashing, keys and budget; the constructor takes the same arguments (=A/src/coordinator.lisp:236-249=) |
+| =maintenance-rules= (46), =maintenance= (77), =maintenance-worker= (186) | the periodic pass: IR-01 in slice A, MR-11 in slice B (section 5, decision 4) |
+| =names= (62), =case-folding= (26) | URL key, tag name (the tags library is another planner's) |
+| =accounts= (168), =account-rules= (98), =account-records= (186), =account-state= (93) | =bookmarks=, =bookmark-rules=, =bookmark-records=; the split into pure rules and a store taking an open connection |
+| =keyed-records= (69) | =keyed-records=, without the "about another subject" table (=registry.lisp:51-59=): a bookmark names nobody else |
+| =invariants= (424), =audit-command= (44) | =invariants= and a read-only =audit= command: substitutes the fixture's =count-items= in the process tests |
+| =deletion-rules=, =-records=, =-admission=, =-leases=, =-finalization=, =-step=, =-worker=, =reconciliation= (1,400 together) | one file =deletion=: purge, receipts, subjects (fixture: =F/src/service.lisp:312-341=). Koseki coordinates, Akaibu takes part (ADR 0002:628-630) |
+| =deletion-leases= (357), =deletion-worker= (244) | in slice B the pattern for the refresh lease and worker, in attempt-charging mode, which no service runs yet (P3:136) |
+| =create-admin= (72) | none in slice A; the operator import in slice C has its place |
+| =password=, =phc=, =argon2=, =hashing=, =budget=, =attempt-budget=, =attempt=, =credentials=, =verifier-keys=, =csrf=, =key-generations=, =key-generation-records=, =session*=, =sign-in=, =password-change=, =setup-tokens=, =redemption=, =api-token*=, =audit-events=, =audit-records= | none. =argon2.lisp= (173) is the model for the libcurl binding: loading it opens no library (=:3-7=) |
+
+*** HTTP facet
+
+| Koseki =src/http/= | Akaibu |
+|--------------------+--------|
+| =package= (105), =fragment= (13), =routes= (112: manifests as plain data, =:3-16=, =:60-112=) | same |
+| =pages= (81): scope, page request, envelope, path identifiers | same; the capability name "accounts" is written in it (=:10=), the sort is always =-id= (=:11=) |
+| =keyed= (90): gate and stored answers | same, without the not-replayable half (=:33-50=); =koseki-gate= (=:71-90=) is the shape |
+| =account-body= (67), =account-input= (108), =account-routes= (214) | =bookmark-body=, =bookmark-input=, =bookmark-routes= |
+| =subject-routes= (273), =deletion-routes= (174), =audit-routes= (112) | the administration group of =archives= (P3:1365-1367) |
+| =cookie=, =cookie-reader=, =bearer=, =authentication=, =token-authentication=, =sign-in-route=, =session-*=, =password-route=, =setup-token-routes=, =api-token-*= | none |
+
+What no Koseki file shows, because Koseki has no fence: =:fence-entry= (stage 2,
+=L/http/src/stages.lisp:329-331=) and the fence as the first step of every transaction
+(=L/deletion/src/participant.lisp:46-59=). The only example is the fixture's
+=%with-subject-transaction= (=F/src/service.lisp:148-156=). P3:1503-1506 names =POST /saved-items= as "the shape to copy".
+
+*** Tests
+
+| Koseki =tests/= | Akaibu |
+|-----------------+--------|
+| =support= (295), =store-support= (182), =fakes= (50), =canary= (37) | see 3.6 |
+| =model= (1,931), =histories= (1,091), =model-tests= (1,641), =history-tests= (1,757), =store-history-tests= (2,034) | reference model, generator, replay against the store; about 8,500 lines, a quarter of the suite |
+| =invariant-tests= (1,064), =registry-tests= (554), =configuration-tests= (317), =lifecycle-tests= (270), =start-tests= (318), =query-plan-tests= (200) | same |
+| =idempotency-conformance-tests= (281), =request-stage-conformance-tests= (539), =lease-conformance-tests= (148) | same, and the fence, deletion and fetch runs |
+| =deletion-*=, =own-deletion-route=, =reconciliation-store= (6,173) | purge, receipt and fence tests only |
+| =canary-tests= (476), =redaction-tests= (255) | smaller: no secret, but private text (titles, descriptions, notes) |
+
+** 3.2 What must change outside =services/akaibu/=
+
+*** With the skeleton
+
+| File | Change |
+|------+--------|
+| =konbini.product.asd:28= | add =konbini.service.akaibu/tests= (the boundary check reports a test system that is not aggregated, =L/test-support/src/boundary.lisp:527=) |
+| =.plans/verification/conformance-pending.tsv= | now a header only; seven lines (3.4) |
+| =.plans/verification/state-machine-coverage.tsv= | nothing yet; 28 akaibu rows stand as =planned= |
+
+Nothing else: boundary checks, =make lint= closures (=scripts/lint-closures.lisp:14-15=), the service names of
+the document check (=L/openapi/src/checks.lisp:56-58=), and =Dockerfile:92= (copies =services/= whole) find a new service by themselves.
+
+*** With Akaibu in the profile =full=
+
+| File | Change |
+|------+--------|
+| =A/src/profiles/full.lisp:4,14,20-25,81-110= | the specification; model is Koseki's at 38-80 (=:rules= 57, =:stall-thresholds-seconds= 58) |
+| =A/konbini.app.asd:69-78= | =konbini.app/full= depends on the real systems; description |
+| =A/konbini.app.asd:86-95= | =konbini.app/tests= must then name =konbini.service.fake-akaibu= itself: it reaches it today only through =/full= |
+| =Makefile:75-83= | =OPENAPI_SOURCES=: add two; the fixture's two stay while it is compiled |
+| =scripts/profiles.lisp:45,49-50= | =:fragment-sources= of =archives= and =admin/archives=; comments 11-13, 38-39 |
+| =scripts/tests/full-test.sh= (1,219 lines) | =:70=, =:91=, =:329-446= (enable key), =:500=, =:510=, =:528=, =:603=, the command =count-items= at =:671-748=, =/saved-items= at =:908= |
+| =scripts/tests/deletion-test.sh= (608) | =:62=, =:218=, =:470=, =:491=, =:593=; counts the table =items= (=:174=, =:250=, =:424=) |
+| =scripts/tests/standalone-test.sh:89,130=; =docker-smoke.sh:77-79=; =composed-digests.lisp:18= | names and path variable |
+| =README.org:375-376= | the path variable and =migrate= command; =make readme= rewrites the key list |
+| =konbini.product.asd:2-3= | stale already: "fakes until Phases 3 to 6" |
+
+=scripts/checked-name.sh= and =make check-profile-names= do not change: the profile /names/ stay.
+
+*** Application tests that use the fixture
+
+Files that name it: =participant-tests=, =participant-port-tests=, =provider-support=, =service-command-tests=,
+=busy-tests=, =unknown-subjects-tests=, =readiness-tests=, =reconciliation-tests=, =reconciliation-history-tests=,
+=key-tests=, =contract-full-tests=, =swap-tests=, =resources-tests=, =leak-sweep-tests=, =exit-start-tests=,
+=predecessor-tests=, =administration-tests=, =full-tests=, =name-scan-tests=, =ledger-owner-tests=,
+=accounts-document-tests= (all in =A/tests/=). Others use its paths without its name.
+
+- They take the specification from =make-full-profile= and look for =:fake-akaibu= or the first participant
+  (=participant-tests.lisp:41-43=).
+- =busy-tests= and =swap-tests= reach inside it (=konbini.service.fake-akaibu::%pool=, =swap-tests.lisp:44-45=).
+- =reconciliation-tests.lisp:15= builds a second participant "reader" from the same fixture.
+- =full-tests.lisp:25,31= pins the services and the participant of =full=: changes in the swap itself.
+- =swap-tests.lisp:8-9=: "Provisional until Phase 4 gives the real Akaibu, whose own service identifier this
+  stands in for". After the swap the fake must take the other role.
+
+*** The six contract cases (P2 decision 33, P2:1276)
+
+"no paginated list, no =404= or =409= of a capability, no =406=, no =428= and no request body whose schema
+refuses something". All are held on =fake-akaibu=, in =contract-full-tests.lisp:230-279= and the bounds at =:311-320=;
+the keyed creation at =:281-309=. ADR 0016's resources have all six, so slice A's real operations can hold them.
+For Koseki the cases are held by a table of owners (=ledger-owner-tests.lisp:7-60=) over a tests-only
+profile; "none was written again" (P3:1964-1971). Use the same: =akaibu-*-tests.lisp= files and an owner table for =archives.=.
+
+** 3.3 Two gaps in the code that the second service meets
+
+1. *Applicability of an optional service's own keys.* The predicate receives the application's =ACTIVATION=
+   (=A/src/configuration.lisp:305-316=). Reading it needs =service-enabled?= of =konbini.app=, and a service may not depend on
+   the application (ADR 0002:365, 470-475). =assemble-profile-configuration= passes each service's declarations on unwrapped
+   (=A/src/profile.lisp:859=), while it does wrap the mounts (=:825=). Koseki says =(constantly t)= because it cannot be
+   disabled (=K/src/configuration.lisp:25-28,47-48=); the fakes own no key (=F/src/service.lisp:30-34=).
+   So with today's code a disabled Akaibu would accept =akaibu.import.max-body-bytes= and the worker keys,
+   against ADR 0009:203-205. The application should combine each optional service's predicate with "enabled".
+2. *Request body limit.* One limit for all operations, from =application.request.max-body-bytes=
+   (=A/src/dispatch.lisp:394-399=). =POST /imports= declares its own (ADR 0016:745-747). Inherited debt (P3:138).
+
+Already sufficient: the application adds the four database keys by itself, the path applicable while
+disabled (=A/src/configuration.lisp:189-216=); stall thresholds accept a key name and hold only for an enabled service (=:236-250=); every
+constructor already gets the claim gate, worker settings and generation (=A/src/coordinator.lisp:236-249=).
+
+** 3.4 Lints, assignment, coverage
+
+- As soon as =services/akaibu/*.asd= exists, each assigned run that is absent is =conformance-run/missing=
+  (=L/test-support/src/conformance-lint.lisp:233-235=); a pending line without the service is =conformance-pending/no-service=
+  (=:262-263=). Hence one change, as for Koseki (P3:1190-1193).
+- A pending line does not silence =suite-not-run= (=:246-248=): =/tests= names a =/conformance= system only in
+  the package that runs one of its groups. A line whose run exists is =stale= (=:264-265=).
+- A package name in the list is =WP=, digits, at most one small letter (=L/test-support/src/model-lint-command.lisp:100-102=).
+  Phase 3 ended at WP41, so Phase 4 should go on from WP42.
+- Suites: =request-stage-order= (=L/http/conformance/=), =idempotency-gate=, both lease groups exist. =L/deletion/= has
+  no =conformance/=. There is no =L/fetch/= and no =L/tags/=.
+- Coverage: 28 akaibu rows, BM-01 to 11, MR-01 to 12, IR-01, SP-01 to 04. By slice as the model words them:
+
+| Slice | Rows that can be =complete= | Begun only |
+|-------+-----------------------------+------------|
+| A | BM-02, 03, 04, 08, 09; SP-02, 03, 04; IR-01 if it has a worker | BM-01 (the import source is C, M:246), BM-07 (cancels refreshes, M:252), BM-11 and SP-01 (purge enrichment and refreshes, M:256, 837) |
+| B | BM-05, 06, 07, 10, 11; SP-01; MR-01 to 12 | |
+| C | BM-01 | |
+
+  If the refresh table is made in slice A (decision 4), BM-07, BM-11 and SP-01 can be finished there only
+  with rows planted by tests, not by an operation.
+- The =deletion-participant= run derives tables from the schema and operations from the manifest (ADR 0018:593-599),
+  so each later table or operation of slices B and C changes its adapter, and each worker write function
+  must be added by hand (ADR 0018:607-608).
+
+** 3.5 Gates and their cost
+
+Times are of the run of =main= after Phase 3 (run 53165128312), from its log, in seconds on x86-64 / arm64,
+derived from log timestamps. Local times are recorded only where noted.
+
+| Target (=Makefile= line) | Proves | CI s |
+|--------------------------+--------+------|
+| =doctor= 120 | pinned tools and native libraries | small |
+| =lint= 227 | loops, nlet, models, conformance, coverage; compiles every suite | 109 / 151 |
+| =check-scripts= 243 | shell scripts without SBCL | 17 / 18 |
+| =check-openapi= 179 | every legal enablement composes and is publishable | 32 / 43 |
+| =test= 146 | all suites in one process | 866 / 1068 |
+| - Koseki's suite | | 221 / 295 |
+| - application suite | | 240 / 293 |
+| - leases suite | | 216 / 252 |
+| - fake-akaibu | | 10 / 13 |
+| =test-production= 161 | recursion, JSON, OpenAPI at speed 3 | 93 / 134 |
+| =verify-sealed= 233 | sealed start, allowed roots | 7 / 8 |
+| =check-boundaries= 237 | ADR 0002 dependency and load rules, in fresh processes; runs each service suite | 318 / 428 |
+| =check-executable= 193 | spine executable without source (with its build) | 83 / 137 |
+| =check-serve= 196 | serve, signals | 24 / 27 |
+| =check-full= 200 | =full-test.sh= with the build; =deletion-test.sh=; no YAML reader | 113 / 133; 101 / 126 |
+| =check-runtime= 206 | heap, exhaustion, dead threads | 107 / 114 |
+| =check-operator= 209 | migrate, verify-db, backup, restore | 18 / 19 |
+| =check-standalone= 218 | each executable where reading a source hangs | 2 / 2 |
+| =check-repl= 215, =check-worker-storage= 224 | REPL; storage condition in a worker | 12 / 17 |
+| =check-profile-names= 240, =check-process-build= 221, =check-openapi-sources= 255, =check-openapi-command= 258, =check-test-fails= 261 | named by the target | not separated |
+| all of =make check= 264 | | 1920 / 2447 |
+| =docker-smoke= 269 | image, readiness; spine both, =full= x86-64 only (=ci.yml:292-294=) | 4 to 5.5 min; 3 min |
+| =check-guix= 274 | the container, on a Guix host; not in CI's =check= | not measured |
+
+- Limits: 45 minutes for the check job, 60 for docker-smoke (=.github/workflows/ci.yml:123,215=). Recent check jobs: arm64 42.2,
+  41.7 and 41.1 minutes; but 27.7 and 26.9 minutes for that step in two others, so runners differ by half.
+- Local: Koseki's suite 90 s "on a fast machine" (P3:2015-2017); lint probe 66 s cold (P3:1673); leak sweep 11 s (P3:2154).
+- Phase 2 measured 9 to 14 minutes a check job before its last packages (P2:1278).
+- What Akaibu adds (ESTIMATE): suite twice, compile, contract files, process cases: 8 to 12 minutes at Koseki's size.
+  The arm64 job then fails by timeout, not by a defect.
+
+What in the harness will bind:
+
+- *Descriptors.* Each database path a test migrates keeps one lock descriptor for the life of the process, and the
+  listener fails at descriptor 1024 (P3:1540-1545). =make test= ended at 585 (P3:1855-1857). Akaibu's suite must reuse one path
+  per image as Koseki's does (=K/tests/support.lisp:5-22=), conformance databases included. The same file
+  says one call at a time: a test with two databases needs two fixed names.
+- *Probe limit.* 600 s for one probe process (=L/test-support/src/boundary-probe.lisp:126=); Koseki takes 295 s at most. Enough, not ample.
+- *Ports.* Process tests have fixed bases: 12000 serve, 14000 full, 16000 standalone, 18000 deletion. They run one after
+  another (=.NOTPARALLEL=, =Makefile:88=). Two checks on one machine collide; a test held port 5000 once (P3:1368-1371).
+- *One SBCL per fasl cache* (=Makefile:86-88=): targets cannot be made parallel inside one job; separate jobs can.
+
+** 3.6 Test harness
+
+| What | For Akaibu |
+|------+------------|
+| =check-property=, generators, runner, lints (=konbini.lib.test-support=) | as is |
+| =konbini.lib.test-support/canary= | as is |
+| =konbini.lib.identity/fixture= (makes request contexts) | as is, in =/tests= only |
+| conformance suites of http, idempotency, leases | as is |
+| =K/tests/support.lisp=: shared directory :5-26, migrate and connection macros :28-44, =await!= :132-144, =stop-in-time!=, =worker-threads=, =stop-and-release!= :159-197, contexts :199-209, started service :211-223, busy database :232-262, descriptors and files :264-274 | generic in content, but in Koseki's test package. Akaibu may not load it (ADR 0002:474) |
+| =K/tests/fakes.lisp=: clock, entropy, log recorder | the same |
+| =slice-for=, =service-of=, =key-text=, Argon2 opening (=support.lisp:46-130=), =store-support=, =argon2-fake=, =deletion-support= | Koseki's own |
+| model, histories, store driver | the pattern; the content is Koseki's. Notes in P3:1699-1706 |
+| =A/tests/koseki-support.lisp:55-65=: a profile of the real Koseki and a small protected service | the model for a tests profile of Koseki and Akaibu |
+
+** 3.7 Marked provisional, or naming Phase 4 or Akaibu
+
+| Place | Text or subject |
+|-------+-----------------|
+| =L/http/src/stages.lisp:33-34= | "The interface is provisional until Phase 4 (ADR 0018, "Order of work")" |
+| =L/http/src/manifest.lisp:5-6=, =L/http/src/package.lisp:16-18= | the manifest's data form, provisional until Phase 4 (decision 8 of the Phase 2 plan) |
+| =A/tests/swap-tests.lisp:8-9= | the provider named akaibu |
+| =A/src/profiles/full.lisp:4,20=; =A/konbini.app.asd:71-72=; =scripts/profiles.lisp:11-13= | fakes until Phases 4 to 6 |
+| =L/test-support/src/conformance-lint.lisp:272-275= | no form for "runs none of its groups"; Akaibu has a row for each library it uses, so it is not needed |
+
+P3's notes for Phase 4: no own =422= code in a document (1320-1322); operator slot with one lock, one connection,
+no positional argument (1389-1391); cancelled row at MR-07 (1559); refresh waives both checkpoints (1591);
+participants' duties (1607-1634), of which two are traps: a delete function that forgets
+=delete-subject-records!= leaves the records for ever (1616-1619), and =record-subjects= belongs in the subject listing (1623-1624).
+
+** 3.8 Image and toolchain
+
+- Slice A needs nothing in =Dockerfile=, =manifest.scm=, =ci/= or =doctor.sh=: only the names in =docker-smoke.sh=.
+- Slice B's library touches, by the argon2 example: =ci/install-argon2.sh= and =ci/checksums.sha256=; =Dockerfile:54-55= (build), =:72=
+  (library path), =:104-106= (copied for =full= only); =ci.yml:164-173= (cache and build); =manifest.scm:76-77=;
+  =scripts/doctor.sh:175-181=; =Makefile= version pin; =docker-smoke.sh:76= (library list).
+- The final image is =debian:trixie-slim= by digest with no package installed (=Dockerfile:111-125=). TLS for libcurl
+  needs libssl, libcrypto and CA certificates there; nothing provides them now.
+
+* 4. Proposed work packages
+
+Names are drafts (see 3.4 for the =WP= form). Only structural packages are listed; "(other)" marks where another
+planner's packages go. Size: S under a day of review, M, L.
+
+** Slice A
+
+1. *A1. Gate time.* (S/M) Depends on decision 1; before any Akaibu code. Builds the chosen split or limit and prints each target's seconds.
+   Records: ADR 0002:885-886 stays true. First failing test: a script test that every gate of =make check= runs in exactly
+   one CI job; defect: one gate left out of both jobs.
+2. *A2. Keys of an optional service.* (S) The application applies "enabled" to every own key of an optional service.
+   Record: ADR 0009:449-450, finished with A8 on the real service. First failing test: a fixture profile with an optional service that owns an integer key;
+   disabled, setting it is =:inapplicable=. Defect: pass the declarations on unwrapped, as =profile.lisp:859= does.
+3. *A3. Shared service-test support.* (S/M) Depends on decision 3. Moves the generic parts of =support.lisp= and =fakes.lisp=; Koseki's suite uses them,
+   with the same assertion count. First failing test: two databases in turn leave one more descriptor, not two; defect: a fresh directory name for each call.
+   (other) CORS and =:transport=; tags library; own =422= codes; body limit per operation.
+4. *A4. The two conformance suites.* (L) =konbini.lib.deletion/conformance= and =request-stage-fence=, with the probe after stage 2, run first against =fake-akaibu= as a fixture
+   adapter, as it already does for idempotency (=F/tests/idempotency-conformance-tests.lisp:92-101=). ADR 0018:472-482, 578-611, 651-685. Overlaps the libraries planner. Removes "provisional" from =stages.lisp= and =manifest.lisp= only after Akaibu
+   has run both (A7). First failing test: a purge that leaves idempotency records; defect: omit =delete-subject-records!=.
+5. *A5. Skeleton.* (M) Depends on A1 to A3. The =.asd=; package, conditions; registry with the first table and both fragments; configuration; service with preflight, pool, probe, health, drain, stop; =/http= with an empty manifest;
+   =/tests= with registry, configuration, lifecycle, start and package-boundary tests; =konbini.product.asd=; seven pending lines. In no profile,
+   as Koseki was (P3:1641-1642). Transitions: none. ADR 0005:678-688 in part (finished per migration). First failing test: preflight refuses a database one migration behind;
+   defect: skip the history check. Lint defect: leave one pending line out.
+   (other) bookmarks, tags, search, administration, each with model and store-history commands; =idempotency-gate= and =request-stage-order= runs with the first keyed operation.
+6. *A6. Application tests without the fixture in =full=.* (M) No behaviour change: a tests profile "Koseki and fake-akaibu" replaces =make-full-profile= in the participant, reconciliation, busy, command, key and leak tests; =konbini.app/tests= names the fixture.
+   Its check: in a copy, take =fake-akaibu= out of =full=; every moved file stays green. The watched defect is a file that still reads =full=: it turns red there.
+   Can go in parallel with the domain packages; lets A8 be small.
+7. *A7. Participant and fence of Akaibu.* (M) Purge, receipts, subjects, =:fence-entry=, fence in every transaction; runs =deletion-participant= and =request-stage-fence=. SP-01 (begun), SP-02 to SP-04, BM-11 (begun). Detail is other planners'.
+   First failing test: a write for a purged subject; defect: the fence read before the transaction (P3:1620-1622).
+8. *A8. Akaibu in =full=.* (L; two pull requests) (a) =full.lisp=, asd, =OPENAPI_SOURCES=, =profiles.lisp=, contract files and owner table, name scan, =full-tests=, =swap-tests=; (b) the process scripts, smoke, README. ADR 0002 AC 8 begun (finished in Phase 6);
+   ADR 0009:449-450 finished. First failing test: =the-full-profile-binds-a-provider-to-each-capability= with =:akaibu=; defect: the specification without =:deletion-participant=, which =deletion-test.sh= must catch.
+
+** Slice B
+
+1. *B1. The pinned HTTP client library.* (M) After the spike. Files of 3.8, ADR 0015 amended first. First failing test: =make docker-smoke PROFILE=full= finds a library list with curl;
+   doctor refuses an unpinned one; defect: the system's libcurl ahead on the library path. The weekly pin job is part of it.
+2. *B2. =konbini.lib.fetch= as a system.* (S for the structure; its rules are other planners') The system, its =/conformance=, the product test list, boundary rows. Loading opens no library, as =argon2.lisp:3-7=. First failing test: =make check-boundaries= on a system that opens its library at load; that is also the defect.
+   (other) refresh worker with both lease runs, enrichment, archives, image. The pending list is empty after them.
+
+** Slice C
+
+1. *C1. The operator slot for a command that writes subject data.* (M) A path option, locks on every participant, Koseki's database readable beside the target's. Today: one lock, one connection (P3:1389-1391); options are named only
+   (=A/src/profile.lisp:127-133=). ADR 0005:208, 741-743. First failing test: the command beside a running =serve= exits =operator_lock_held=; defect: lock only the service's own database.
+   (other) the import, its rehearsal, cutover.
+
+** Files that several packages edit: one package at a time
+
+| File | Packages |
+|------+----------|
+| =services/akaibu/konbini.service.akaibu.asd=, =package=, =registry=, =service=, =routes=, =openapi.yaml=, =administration.yaml=, the model and histories | every Akaibu package. A migration number is taken at merge, never in a branch |
+| =conformance-pending.tsv=, =state-machine-coverage.tsv=, =failure-ledger.org= | every package |
+| =L/http/src/stages.lisp=, =manifest.lisp=, =package.lisp=; =A/src/dispatch.lisp= | A4, CORS, body limit |
+| =A/src/profile.lisp=, =A/src/configuration.lisp= | A2, CORS, C1 |
+| =full.lisp=, =konbini.app.asd=, =konbini.product.asd=, =Makefile=, =scripts/profiles.lisp= | A5, A8, B1, B2, C1 |
+| =full-test.sh=, =deletion-test.sh=, =docker-smoke.sh=, =contract-full-tests.lisp= | A8, B1, C1 |
+| =.github/workflows/ci.yml=, =Dockerfile= | A1, B1 |
+
+The branch =header-limit= (a =431= for a long request head) was open in another session when looked at; it touches the listener and the front door, as CORS does.
+
+* 5. Open decisions for the owner
+
+1. *How the check job gets its time back.*
+   - How often: every pull request; the arm64 job is 3 to 4 minutes from its limit in three of five runs read.
+   - Options: (a) raise =timeout-minutes= to 75: one line; a pull request waits about 55 minutes on arm64. (b) Two jobs, for example =check-tests= (lint, test, boundaries) and
+     =check-processes= (builds and process tests): each about 25 minutes; both restore the same caches; runner-minutes grow by the repeated compile; =make check= stays whole for a developer. (c) =check-boundaries= stops running the
+     service suites and only loads them: saves about 5 to 7 minutes now and the same again for Akaibu, but ADR 0002:885-886 then has no check.
+   - Commits Shimbun and Tenki to the same shape.
+   - Recommendation: (b), with (a) as a one-line change today.
+2. *What becomes of =fake-akaibu=.*
+   - Arises once, at A8.
+   - Options: (a) it leaves =full= and stays a tests-only provider: about 21 test files keep their cases over a tests profile, with =/api/v1/archives/items= in those tests and =/api/v1/archives/bookmarks= in =full=.
+     (b) delete it, as =fake-koseki= was (P3:1964-1965): every participant, busy and reconciliation test is rewritten on bookmarks and depends on Akaibu's schema; a change of Akaibu then breaks tests of the application.
+   - Commits later services: (a) leaves one small participant that Shimbun's and Tenki's arrival do not touch.
+   - Recommendation: (a). It is 751 lines.
+3. *Shared service-test support.*
+   - Arises for each of three more services.
+   - Options: (a) a system =konbini.lib.test-support/service= with the directory, connection, await, stop, clock and log helpers; an author writes =slice-for= and =service-of= only. It would depend on =konbini.lib.sqlite= and =konbini.lib.lifecycle=,
+     which the base test-support system does not. (b) Copy about 200 lines into =services/akaibu/tests/support.lisp=; the descriptor rule then lives in two places, later four.
+   - Recommendation: (a). The facet name needs a look at the boundary rules for facets (=/canary= is the precedent); UNVERIFIED that no rule refuses it.
+4. *Who runs IR-01 in slice A, and when the refresh table is made.*
+   - Every keyed =POST= in slice A stores a record; the model removes it "in the metadata worker's periodic pass" (M:678), which is slice B. And =create-bookmark= "may create MR-01 in the same transaction" (M:246).
+   - Options: (a) slice A builds the worker with its periodic pass only, and slice B adds claiming to it: after slice A a log line says =idempotency_records_removed=; no refresh is queued, so bookmarks made before slice B have none until asked.
+     (b) No worker in A: records stay until slice B; clients see no difference (M:680-681), the table grows. (c) Slice A also makes the refresh table and queues: slice B then finds a backlog and fetches it all at its first start.
+   - Recommendation: (a). It also gives A a real worker for health, drain and the leak sweep.
+5. *When Akaibu enters =full=.*
+   - Options: (a) at the skeleton: the six contract cases and the participant leave =full= for weeks. (b) After the operations and the participant (A8 last): =full= always has a working =archives=; Akaibu is tested in a tests profile until then. (c) Both in =full= under two mounts: refused, two capabilities of one id are =:duplicate-capability= (=A/src/profile.lisp:704=).
+   - Recommendation: (b), as Koseki did (P3:1641-1642).
+
+6. *Which image the cutover runs.*
+   - Arises once, at the end of slice C; until Phases 5 and 6 the other two providers are fakes, enabled by default.
+   - Options: (a) release =full= with =fake-shimbun= and =fake-tenki= in it, disabled by configuration: =/api/v1/reader= and =/api/v1/weather= answer 404, but one missing setting serves fakes.
+     (b) A third profile, for example =archives=, of Koseki and Akaibu: the image cannot serve a fake. It adds an arm in =scripts/profiles.lisp= and =scripts/checked-name.sh=, a smoke run, and its own boot tests (ADR 0002:647-654); it goes away when =full= is real.
+     (c) Cut over after Phase 6: the old Akaibu runs until then.
+   - Commits later services: under (b) each cutover changes that profile or ends it.
+   - Recommendation: (b). ADR 0015:97 and the Phase 2 decision 22 (P2:1265) need the owner's word either way.
+
+* 6. Record gaps and conflicts
+
+1. *Pending list and slices.* ADR 0002:1048: "The list is empty at the exit of every phase." The owner's decision 1: "one plan in three gated slices, each ending with an owner checkpoint". Three lines (both lease runs, page fetch) stay through slice A's gate.
+   No conflict if only the end of slice B or C is a phase exit; the plan should say so.
+2. *Remote adapter.* Owner: "No remote adapter is built, for Akaibu or for Shimbun." Against it:
+   =konbini-rearchitecture-approach.org:1035= "Switch the Akaibu port from remote to local; keep the remote contract tests."; =:954= "Local and remote adapters are proved against one contract in Phase 4, with the first remote adapter.";
+   =ADR 0001:462-466= "the application switches the port binding from remote to local" and "The remote adapter remains available through an agreed rollback window"; =ADR 0001:586= "Run the same application-port contract suite against local and remote adapters."
+   ADR 0001 is accepted, so it needs an amendment or a ledger row. ADR 0002:1086 ("If a profile contains one") and ADR 0009:162 are conditional and can stay; ADR 0009:445-446 then holds because no such key is declared (each is =unknown=).
+3. *IR-01's owner.* M:678 puts it in "the metadata worker's periodic pass"; the slices put the metadata worker in B and the keyed operations in A. Decision 4. The model is frozen (=AGENTS.md=), so a ledger row, not an edit.
+4. *Applicability.* ADR 0009:203: "Every other key of a disabled service is still rejected". The code gives a service no way to declare that (3.3). A defect of code against record, not between records.
+5. *Full profile.* ADR 0002:83-86 and AC 8 want four real providers; decision 22 of Phase 2 already keeps =full= unreleased until they are. At the cutover of slice C the owner would run an image of =full= with two fakes in it, and
+   the image "of =full= is never released" (=AGENTS.md:118=), while ADR 0015:97 says "One image is built per release, for the =full= profile". *This blocks slice C*: cutover needs an image that is released. Either =full= is released with =fake-shimbun= and =fake-tenki= disabled, or a further profile of Koseki and Akaibu is added under ADR 0002:647-654.
+   The release gate against fakes in =full= is assigned to Phase 7 (P3:143). Decision 6.
+6. *OpenSSL.* ADR 0015:192-193: "the binary has no OpenSSL dependency; the reverse proxy terminates TLS". Owner's decision 6 takes OpenSSL from the base image. Already foreseen as an ADR 0015 line.
+
+* 7. Risks and unverified
+
+- CI breakdown is from timestamps of one run; runs of the same code differ by half. The 8 to 12 minutes for Akaibu is an estimate.
+- Not run: no gate, build or test. Koseki's 295 s on arm64 is under =make test=; its time inside the boundary probe was not separated.
+- Line numbers are of =b8b18fb=; the =header-limit= branch will move those in the front door.
+- =spikes/fetch-client/= is untracked in this worktree and belongs to the spike's session; not read.
+- The fixture's use through paths alone (=/api/v1/archives/items=) is wider than the 21 files that name it; A6 should begin with that search.
+- Descriptor use of Akaibu's suite is unknown; =make test= has about 440 left.
+- =check-guix= has no recorded time that I found in the plans' sections read.
+- Akaibu's private texts (titles, notes) have no canary sweep in the fixture; the leak sweep (=leak-sweep-tests.lisp=) covers Koseki's secrets and must be extended in A8.

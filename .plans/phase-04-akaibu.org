@@ -1,0 +1,536 @@
+#+title: Phase 4: the Akaibu service cutover
+#+date: 2027-01-01
+
+* Status
+
+*Approved by the owner on 2027-01-01*, with the ten decisions under
+"Decided with the plan's approval". Stage B is provisional until spike 7
+reports. Written on 2027-01-01 from five read-only
+planning reports, which are kept beside it in =.plans/phase-04-inputs/= and
+hold the citations and the worked examples this plan points to:
+
+| Short name | File | Area |
+|------------+------+------|
+| ARCH | =archives-contract.org= | ADR 0016 and the Akaibu state model |
+| LIBS | =libraries-conformance.org= | shared libraries, conformance suites, fetch, tags |
+| DEBT | =carried-debt.org= | carried debt, CORS, remote-adapter text |
+| IMPORT | =import-cutover.org= | import, export, cutover |
+| CODE | =code-inventory.org= | what exists on =main=, gates and their cost |
+
+Nothing was built or run to write this plan. The reports mark what they
+could not verify; "Risks" repeats the items that matter.
+
+* Purpose
+
+Phase 4 replaces the stand-in provider of the =archives= capability with
+the real Akaibu service, moves one person's bookmarks into it, and retires
+the predecessor (approach plan, "Phase 4: Akaibu service cutover"). On the
+way it fixes, against their first full consumer, the interfaces that
+Tenki and Shimbun wait for: the request stages, =konbini.lib.deletion=,
+=konbini.lib.leases= in its attempt-charging mode, and =konbini.lib.fetch=
+(ADR 0018, "Order of work").
+
+The approach plan's exit stands: "namespaced bookmark operations run
+locally with multi-user isolation."
+
+* Decided by the owner on 2027-01-01
+
+These are fixed inputs. Each becomes a ledger row in WP44.
+
+1. One plan in three gated slices. Each ends with a read-only review of the
+   interfaces it leaves and a checkpoint with the owner, and each leaves
+   something a client can use.
+   - *Slice A:* bookmarks, tags, search, export and deletion participation.
+     No outbound network.
+   - *Slice B:* =konbini.lib.fetch=, the metadata refresh worker,
+     enrichment, the page image and the archive backfill.
+   - *Slice C:* the legacy import and the cutover.
+2. No remote adapter is built, for Akaibu or for Shimbun. The predecessor
+   keeps running untouched until cutover. Cutover is: stop the predecessor,
+   run the import, point the client at Konbini. Rollback is: start the
+   predecessor on its untouched database.
+3. CORS, with the =:transport= route kind, is built in slice A's
+   groundwork: the first client is a browser application on another origin.
+4. Legacy data comes in through a one-time operator command, not through
+   the public =POST /imports=. The owner supplies a real legacy database
+   and an export as references. Neither is ever committed; fixtures are
+   synthetic.
+5. The HTTP client under =konbini.lib.fetch= is expected to be libcurl
+   through CFFI, subject to spike 7 (=spikes/fetch-client/QUESTION.org=).
+   A native library in the image is acceptable.
+6. Native library updates: curl is built from pinned source with a
+   checksum, as SQLite and libargon2 are, with HTTP and HTTPS only; OpenSSL
+   and the CA certificates come from the pinned base image; a weekly CI job
+   compares every pin with upstream and opens an issue.
+7. Akaibu is the next service, before Tenki.
+
+* What already exists
+
+CODE, section 3, has the file-by-file map. In short:
+
+- =services/koseki/= is the pattern: a primary system, =/http= and
+  =/tests=; manifests as plain data; a reference model, a generator of
+  histories and a store replay in its tests.
+- =libraries/=: sqlite, http (stages, manifest, cursor, pagination),
+  idempotency, leases, deletion, identity, json, uuidv7, lifecycle, config,
+  logging, openapi, random, test-support. Conformance systems exist for
+  http (=request-stage-order=), idempotency and leases.
+- =apps/konbini/tests/fixtures/fake-akaibu/= is the provider of =archives=
+  in =full=, the fixture deletion participant, and the holder of six
+  contract cases.
+- The Akaibu state model (28 rows), fourteen Akaibu contracts and eleven
+  synthetic fixtures are in =.plans/characterization/=. All are drafts.
+
+Absent: =services/akaibu/=, =konbini.lib.fetch=, =konbini.lib.tags=, the
+=deletion-participant=, =request-stage-fence= and =fetch-targets=
+conformance groups, an HTML parser, a tag-deletion fixture, an image
+fixture, an import contract.
+
+* Phase boundary
+
+** In scope
+
+- ADR 0016 in full, but for the operator Pinboard import (decision 10).
+- Every row of the Akaibu state model.
+- The seven conformance runs ADR 0018 assigns to Akaibu.
+- CORS for the whole API.
+- The legacy import, its rehearsal and the cutover.
+- The Koseki import criteria Phase 3 deferred, as far as Akaibu's data
+  reaches (IMPORT, 6.1).
+
+** Out of scope
+
+| Item | Goes to | Source |
+|------+---------+--------|
+| A remote adapter, for any service | not built | owner, 2027-01-01 |
+| The operator Pinboard import (ADR 0016 AC at :1416 and half of :1349) | not built unless the owner has a use (decision 10) | ARCH decision 12; IMPORT decision 6 |
+| A capability's own =422= code | Phase 5 | DEBT, section 1 |
+| A request body that is not JSON; ADR 0007 AC 25, which names a Shimbun work item | Phase 6 | DEBT; LIBS |
+| ADR 0002 AC 8 as worded: after this phase two providers of four are real | Phase 6 | Phase 2, decision 22 |
+| ADR 0012 AC 40's Shimbun half; ADR 0010 AC 9 in full | Phase 6 | IMPORT 6.1; LIBS LC1 |
+| =/metrics=; the release of =full=; the release gate against fakes | Phase 7 | Phase 2, decisions 22 and 42 |
+| A bulk retry of failed refreshes; a purge of change records | deferred by ADR 0016 | ARCH |
+| Banzuke, and the two amendments its proposal records | after the Shimbun cutover | =.plans/proposals/frontpages-service.org= |
+
+Spike code is never copied into the product.
+
+* Work packages
+
+** Rules for every package
+
+The "Rules for every package" of the Phase 1, 2 and 3 plans hold
+(=.plans/phase-03-koseki.org=). In addition:
+
+- Package numbers continue from Phase 3: the first is WP42. The pending
+  list of conformance runs accepts only that form (CODE 3.4).
+- A package starts with its first failing test and is finished only when
+  its deliberate defect has been watched to fail that test.
+- A package that builds transitions names their IDs and moves their rows
+  of the coverage manifest as the verification plan allows. A row whose
+  transition has an arm in a later slice stays open until that package;
+  the table "Rows that close later", under "Exit criteria", says which.
+- Every Akaibu test image reuses one database path; a suite carries a test
+  that a run leaves no descriptor open (Phase 3 plan, "Notes from the
+  build").
+- A builder plants mutants only in a private copy of the tree, and runs
+  the whole =make test= in one image before its review.
+- A migration's number is taken at merge, never in a branch.
+- No fixture, test, commit or pull request holds a value from the owner's
+  data. A count from it is written only where the owner has said so.
+- The files several packages edit are edited by one package at a time.
+  CODE, "Files that several packages edit", lists them; the front door
+  files (=libraries/http/src/stages.lisp=, =manifest.lisp=, =table.lisp=,
+  =apps/konbini/src/dispatch.lisp=) are held in turn by WP49 to WP53.
+- An open decision is put to the owner when its package starts, in the
+  form the owner asked for: what exists afterwards under each option, one
+  example carried through all of them, and what it commits later services
+  to. The input reports hold a draft of each.
+
+In the tables, "Input" names the report section with the package's detail:
+what it builds, its criteria by line, its first failing test and its
+deliberate defect. Sizes are judgments: S, M, L.
+
+** Stage 0: groundwork, before any Akaibu code
+
+| WP | Package | First failing test; deliberate defect | Input | Size |
+|----+---------+---------------------------------------+-------+------|
+| 42 | The check job's time. The arm64 job ran at 41 to 42 of its 45 minutes in three of five runs read. Split the job, print each gate's seconds | every gate of =make check= runs in exactly one CI job; one gate left out of both | CODE A1 | S/M |
+| 43 | The interrupt test waits for the backup (FL-APP-25) | hold the database busy in front of the backup; signal before the copy starts | DEBT-1 | S |
+| 44 | Records, no code: ledger rows for the owner's decisions; "not applicable" notes for remote adapters in ADR 0001 and ADR 0003 and line edits in the approach plan; the state model and contracts marked accepted (decision 1); the amendments decided at approval | none; checked by =make lint='s model lint | DEBT-2; ARCH 11 | S |
+| 45 | An optional service's own keys apply only while it is enabled (ADR 0009). Today a service cannot say so without depending on the application | a disabled fixture service with an integer key refuses it as inapplicable; declarations passed on unwrapped | CODE A2 | S |
+| 46 | Shared service-test support: the database directory, connection, wait, stop, clock and log helpers leave Koseki's test package for =konbini.lib.test-support/service=, a facet added to the boundary rule's test-only list | two databases in turn leave one more descriptor, not two; a fresh directory name for each call | CODE A3 | S/M |
+| 47 | Route lookup measured; OpenAPI composition in one walk | schema visits grow linearly from 100 to 400 operations; the walk restarted for each operation | DEBT-3 | S |
+| 48 | =make pins-report= and the weekly workflow (not a =check-*= name: it needs the network, and =scripts/tests/gates-test.sh= fails a =check-*= target that =check= does not reach), over the pins that exist today | a recorded upstream answer with a newer SQLite names both versions; an unreadable answer treated as no change | LIBS LA8 | S |
+
+*** WP42 in detail
+
+The owner approved WP42 on 2027-01-01, ahead of this plan ("If we need to
+split it now lets do it"). It may start before the plan is approved; it
+touches no product code.
+
+- *Why now.* =make check= is one job of about 32 minutes on x86-64 and 41
+  on arm64, under a limit of 45 (=.github/workflows/ci.yml=, job =check=).
+  The largest parts are =make test= (about 18 minutes on arm64),
+  =check-boundaries= (7) and the builds with their process tests (about
+  10). Every service suite runs twice: in =make test= and in
+  =check-boundaries=. Figures are from one run's log (CODE 3.5).
+- *Builds.*
+  1. Two Makefile targets that together are =check= and share no gate but
+     =doctor=, which both run first: =check-tests= (=lint=,
+     =check-scripts=, the three =check-openapi= targets,
+     =check-profile-names=, =test=, =test-production=, =check-test-fails=,
+     =verify-sealed=) and =check-processes= (=check-boundaries=,
+     =check-process-build=, =check-executable=, =check-serve=,
+     =check-full=, =check-runtime=, =check-operator=, =check-standalone=,
+     =check-repl=, =check-worker-storage=). =check-boundaries= goes with
+     the process tests to balance the two: by the one run's figures, about
+     24 and 17 minutes on arm64 today, and a service's suite then lands
+     once in each job. =make check= stays whole and runs both, so a
+     developer's command does not change. Both targets need their help
+     text and a place in =.PHONY=.
+  2. Two CI jobs in place of =check=, each on both architectures, each
+     restoring the same caches. =scripts/ci-gate.sh= takes four
+     arguments today and changes with the =gate= job; so do the tests that
+     pin the one-job form, =scripts/tests/ci-gate-test.sh= and
+     =scripts/tests/ci-workflow-test.sh=.
+  3. Each gate prints its seconds at its end, and the job prints the
+     table, so the next plan has measurements and not one log.
+  4. A timeout for each job set from the measurement, with room to spare.
+     Until this lands, the =check= job's limit is raised in a one-line
+     change of its own.
+- *First failing test.* A script test (in =check-scripts=) that reads the
+  Makefile and the workflow and fails unless every gate named by =check=
+  but =doctor= is run by exactly one of the two jobs.
+- *Deliberate defects.* One gate left out of both targets; one gate in
+  both.
+- *Records.* ADR 0015, "Continuous integration", has CI run "the same two
+  commands a developer runs", =make check= and =make docker-smoke=, and
+  its first acceptance criterion says the same. It must be amended: the
+  wording is put to the owner in WP42's pull request. ADR
+  0002's rule that each service test system runs in a fresh process
+  without the application stays checked: =check-boundaries= keeps running
+  the suites.
+- *Not in this package.* Running the service suites once instead of twice
+  (it would leave that ADR 0002 rule unchecked); parallel targets inside
+  one job (one SBCL at a time compiles into a fasl cache).
+- *Done when.* Both jobs pass on both architectures, the arm64 jobs each
+  end with at least ten minutes to spare, and the measured table is in
+  the ledger. The margin must also hold a third profile's build, if
+  decision 34 adds one.
+
+If the cleanup work after Phase 3 has already split the job, WP42 only
+records the timings.
+
+** Stage A1: the front door and the libraries
+
+| WP | Package | First failing test; deliberate defect | Input | Size |
+|----+---------+---------------------------------------+-------+------|
+| 49 | The allowed origins: one key, one pure function that both =Origin= checks use | a listed origin's session write reaches the handler and a look-alike is =403=; a prefix match | DEBT-4 | S |
+| 50 | =OPTIONS=: the =:transport= descriptor and the preflight, before authentication | a preflight from a listed origin is =204= and neither authenticator nor handler ran; the authenticator run first | DEBT-5 | M |
+| 51 | CORS headers on every answer, errors included, shown on the =full= executable | a =401= to a listed origin carries =Access-Control-Allow-Origin=; headers on success only | DEBT-6 | M |
+| 52 | The request-stage interface, fixed: every Akaibu operation's manifest written as data and run with stubs; a body limit one operation declares; "provisional" removed | a 2 MiB body passes for an operation that declares 8 MiB and is =413= for its neighbour, also in chunks; the limit applied to the declared length only | LIBS LA4; DEBT-7 | M |
+| 53 | The =request-stage-fence= group | the group against a fixture that checks the fence after validation; one broken fixture for each of six orders | LIBS LA5 | M |
+| 54 | =konbini.lib.deletion/conformance= and the =deletion-participant= group, run on a fixture | a participant whose delete leaves one table; one broken fixture for each of eleven faults | LIBS LA6 | L |
+| 55 | The Unicode tables of ADR 0010's tag profile | Unicode's own normalization test file, and Cherokee case folding; the host's =casefold= used (FL-APP-23) | LIBS LA1 | M |
+| 56 | =konbini.lib.tags= and the TP1 vectors | three spellings give one name and six malformed ones are =invalid_tag=; no second normalization after folding | LIBS LA2 | M |
+| 57 | =TagValue= in the OpenAPI base | a value with a third member is refused; =additionalProperties= left out | LIBS LA3 | S |
+| 58 | Application tests leave =full=: a tests profile of Koseki and the stand-in holds the participant, reconciliation, busy, command, key and leak tests. No behaviour changes | in a copy with the stand-in out of =full=, every moved file stays green; a file that still reads =full= | CODE A6 | M |
+
+WP49 to WP53 edit the same front-door files and run in turn, after pull
+request 135 (the request head limit) is merged. WP54 to WP58 can run
+beside them, with three ties: WP56 follows WP55; WP54's adapter takes the
+manifest, whose form WP52 makes final; WP57 edits the OpenAPI base, which
+pull request 135 also edits.
+
+** Stage A2: the service, slice A
+
+| WP | Package | Transitions | First failing test; deliberate defect | Input | Size |
+|----+---------+-------------+---------------------------------------+-------+------|
+| 59 | Skeleton: the three systems, package, registry with the first table and both library fragments, configuration, service with preflight, pool, probe, health, drain and stop; an empty manifest; seven pending conformance lines. In no profile | none | preflight refuses a database one migration behind; the history check skipped | ARCH A1; CODE A5 | M |
+| 60 | Harness: fake clock, deterministic identifiers and sequence, write barriers, failure injection; the reference model and generator of histories; invariant checks | none | the verifier reports a hand-made second live key; the live-key check ignores the subject | ARCH A2 | M |
+| 61 | URL canonicalization, pure | none | three aliases share a key; tracking parameters kept in the key | ARCH A3 | S |
+| 62 | Create and read, keyed, with tags; the change record and the search document written from here on | BM-01 (client arm), BM-02 | two subjects save one URL and each gets a bookmark; the unique index omits the subject | ARCH A4 | L |
+| 63 | The collection, with tag filters | reads | a cursor used with another filter is refused; the filter set left out of the cursor's scope | ARCH A5 | M |
+| 64 | Patch: replace and no-op | BM-03, BM-04 | two writers with one revision, behind a barrier; the revision compared before an unconditional write | ARCH A6 | M |
+| 65 | Delete, tombstone and the delta | BM-07 (but for MR-07) | a deleted bookmark is one =deleted= entry; a terminal deletion classed as =modified= | ARCH A7 | L |
+| 66 | Tag resources: list, read, rename with merge, delete. The deletion fixture first | BM-08, BM-09 | a rename onto an existing name keeps both tags' bookmarks; the merge drops source-only links | ARCH A8 | L |
+| 67 | Search: parser, query with the authoritative join, the rebuild command | reads | stale index rows injected by hand are not returned; the index trusted without the join | ARCH A9 | L |
+| 68 | Export | reads | tombstones and another subject's rows are absent; the live condition dropped | ARCH A11; IMPORT A-EXP | S |
+| 69 | Deletion participant and fence; Akaibu's four conformance runs of slice A | SP-01 (begun), SP-02 to SP-04, BM-11 (begun) | a create racing the purge leaves no row; the fence checked at stage 2 only. Also builds the function that removes expired idempotency records, which the =idempotency-gate= adapter must be given; WP85 gives it a caller (decision 8) | ARCH A10; LIBS LA7; CODE A7 | L |
+| 70 | Akaibu takes the stand-in's place in =full=: profile, documents, contract files and owner table; then the process scripts, smoke test and README. Pool and readiness; the retired-wire scans. Two pull requests | none | readiness answers while the pool is exhausted; readiness uses the blocking checkout | ARCH A12; CODE A8 | L |
+| 71 | The start-up quick check: a timing run on a synthetic database, then the owner's decision | none | a database with its last page overwritten is refused before the bind; the check run and its rows ignored | DEBT-8 | S |
+| 72 | Slice A's interface review and the owner's checkpoint | | | | |
+
+The search document table is created in WP62, so that no transition is
+changed twice (ARCH, note on A9); WP67 adds the query.
+
+After WP70 a client can sign in, save, edit, tag, search, synchronize and
+export. Twelve of the nineteen public routes of ADR 0016 answer.
+
+** Stage B: fetch, the worker, enrichment and archives
+
+This stage is provisional until spike 7's =RESULT.org= exists: the spike's
+question says slice B is planned in detail only then, and slice B's
+checkpoint at WP72 confirms or replans it. WP73 to WP75 need no HTTP
+client and may start during slice A, once decisions 25 and 27 are made;
+the transport argument that WP74 fixes is confirmed against the spike's
+result. WP76 and WP77 wait for the result. If libcurl fails the spike,
+those two are planned again; the rest stands.
+
+| WP | Package | Transitions | First failing test; deliberate defect | Input | Size |
+|----+---------+-------------+---------------------------------------+-------+------|
+| 73 | =konbini.lib.fetch=, the pure half: URL checks, address parsing, the table of forbidden classes, the redirect decision, the budgets | none | each class by its first and last address and the one just outside, in every spelling; text prefixes compared | LIBS LB1 | M |
+| 74 | One fetch as a loop over hops, with resolver and transport as arguments; one deadline over all hops; cancellation | none | the fixture's redirect to a private address; only the first URL checked | LIBS LB2 | M |
+| 75 | =konbini.lib.fetch/conformance= and =fetch-targets= | none | the group against an entry point that checks only the first URL; five broken fixtures | LIBS LB3 | M |
+| 76 | curl as a pinned native library: build script, checksum, image, CI cache, Guix manifest, doctor checks, the pin rows for WP48. ADR 0015 amended first | none | =make doctor= refuses a curl of another version and one built with =ftp=; the doctor reads the program's version, not the loaded library's | LIBS LB4; CODE B1 | L |
+| 77 | The libcurl transport and the real resolver, tested against loopback servers; spike 7's cases as regression tests | none | the connection goes to the address the test's resolver chose; the address not handed to curl | LIBS LB5 | L |
+| 78 | Refresh operations: the table, =refresh_metadata= on create, the three routes, cancellation by delete and by purge | MR-01; begins MR-07 and MR-10 | a finished refresh is never reopened; a terminal operation reopened | ARCH B1 | M |
+| 79 | Claim, complete, fail, recover and release through the leases library; both lease runs. Declares =akaibu.metadata.max-attempts= and =akaibu.metadata.lease-seconds=, which ADR 0016 fixes | MR-02, MR-04 to MR-06, MR-08, MR-09, MR-12; closes MR-07 and BM-07 | two claimers of one refresh behind a barrier; select, then an unconditional update | ARCH B2; LIBS LB7 | L |
+| 80 | Extraction, pure: character set, title, description, canonical address, the primary image. The extraction contract and fixtures are written first | none | an image with a =javascript:= address is dropped; the scheme check skipped | ARCH B3 | M |
+| 81 | Publication: page fields, private facts, search fields | BM-05, BM-06; closes MR-03 | a forced index failure leaves no published page; publication commits before the search write | ARCH B4 | L |
+| 82 | Akaibu's fetch policy: the =akaibu.fetcher.*= keys made final, the rule that the lease outlasts the fetch deadline by more than 30 seconds (ADR 0016's criterion at :1335), the entry point, the =fetch-targets= run | none | a lease of 60 seconds with a deadline of 30 is refused and names both keys; equality allowed | LIBS LB6 | S |
+| 83 | The worker's iteration with the real transport; conditional fetch; upstream status to outcome | none | a name with one permitted and one forbidden address; only the first address checked | ARCH B5 | L |
+| 84 | Worker lifecycle: the claim gate, stall, drain, recovery on the supervisor's tick, readiness | none | two service instances in one image each own their worker; one package-global worker slot | ARCH B6 | L |
+| 85 | The periodic pass: refresh retention and idempotency cleanup | MR-11, IR-01 | an active refresh older than the period survives; the state missing from the delete's condition | ARCH B7 | S |
+| 86 | =GET /metadata-refresh-status= | reads | =403= without =admin=; the ordinary policy | ARCH B8 | S |
+| 87 | Several leased items on an executable: kill and restart during a lease, shutdown during a fetch. The built =full= has the real transport and refuses loopback, so the package first builds the seam of decision 36 | none | after a kill with three items leased, the two innocent ones complete; the claim leaves out "holds no other lease" | LIBS LB8; ARCH B10 | M |
+| 88 | Commands that write subject data: every lock, every database migrated, the reconciliation pass, then the command; and a dry-run path that takes no lock and runs no pass, which WP89 and WP95 use | REC-01 to REC-05, from a second caller | a command for a disabled subject with a tombstone missing at one participant; the subject read before the pass | IMPORT B-GATE; CODE C1 | M |
+| 89 | The archive backfill command | BM-10 | a dry run reserves nothing; the dry run uses the reserving path | ARCH B9 | L |
+| 90 | Slice A's runs again, with the worker's write functions in the deletion adapter | closes MR-10 | a completion after the purge, with the row restored by hand under the receipt; publication without the fence | LIBS LB9 | S |
+| 91 | Slice B's interface review and the owner's checkpoint | | | | |
+
+WP84 needs a way for a service's recovery to run on the supervisor's tick,
+on a recovery connection of its own (ADR 0007);
+=libraries/lifecycle/src/supervisor.lisp= offers none today (ARCH, note
+under slice B). WP84 adds it as its first step.
+
+** Stage C: import and cutover
+
+| WP | Package | Transitions | First failing test; deliberate defect | Input | Size |
+|----+---------+-------------+---------------------------------------+-------+------|
+| 92 | Contracts: the =POST /imports= contract and fixture; the legacy import contract with the owner's decisions; a synthetic legacy database definition; corrections to the import records; the state model's BM-01 given its legacy arm, by decision (gap 14) | none | the fixtures' arithmetic and reason codes against the vocabulary (it fails today on one spelling); that spelling put back | IMPORT C1 | S |
+| 93 | The import core, pure, and the source map; the purge extended to the import's tables | SP-01, BM-11, extended | a purge with a map row whose bookmark is already deleted leaves no row; map rows found by joining bookmarks | IMPORT C2 | M |
+| 94 | Reading a foreign SQLite snapshot without changing it | none | a snapshot in a read-only directory: listing and digest unchanged after the read; the existing verifier role used | IMPORT C3 | M |
+| 95 | =import-legacy-akaibu=: dry run and execution, on WP88; legacy tags through TP1. Two pull requests | BM-01 (legacy arm) | an unresolved owner's bookmark is quarantined although a login name matches; the login-name fallback (FL-KOS-ID-01) | IMPORT C4; LIBS LC1 | L |
+| 96 | Replay, resume after a failure at every commit boundary, and the leak search | none | fail after record 1 and run again: one bookmark for each record; the map lookup left out | IMPORT C5 | M |
+| 97 | =POST /imports= and its three reads. Two pull requests | BM-01 (public import arm) | the second batch fails and the same key answers =201= with the =incomplete= report; the key's record written with the last batch | IMPORT C6; ARCH C1 | L |
+| 97a | The cutover build, as decision 34 settles it. If a third profile: its row in =scripts/profiles.lisp= and =scripts/checked-name.sh=, an application system, build and boot tests, an image and its smoke test, =AGENTS.md= and the README, and ADR 0015 amended | none | the cutover build cannot bind a stand-in provider; a stand-in left in its profile | CODE 6 | M |
+| 98 | The rehearsal on the executable, on a synthetic database of production size, with no network | none | the exported set equals the live source set, field by field; the importer drops a bookmark's last tag and counts it | IMPORT C8 | M |
+| 99 | The runbook, and one rehearsal on the owner's copy in a disposable workspace. With the owner | none | the notes followed literally by someone who did not write them | IMPORT C9, 4.1 | S |
+| 100 | Cutover, and the rollback window. With the owner | none | | IMPORT C10 | S |
+| 101 | Exit review and close | | | | |
+
+WP97 is independent of WP94 to WP96 and may run beside them. The cutover
+does not need it; the phase's close does.
+
+* The first failing contract
+
+WP59's: a migrated Akaibu database that is one migration behind the
+registry is refused by preflight, and the refusal names the missing
+migration. It fails today because there is no Akaibu.
+
+* Exit criteria
+
+A box is ticked by the package named, after its review. The exit review
+(WP101) takes every criterion of every box to a named test, as Phase 3's
+did.
+
+** Slice A (gate: WP72)
+
+- [ ] The 12 routes of slice A answer as ADR 0016 specifies, but for
+  =refresh_metadata= (decision 7, with a ledger row); its criteria
+  assigned to WP61 to WP70 in ARCH, "Slice A: acceptance criteria", are
+  met or named as begun.
+- [ ] Coverage rows complete: BM-02, BM-03, BM-04, BM-08, BM-09, SP-02,
+  SP-03, SP-04. Begun and open: BM-01, BM-07, BM-11, SP-01.
+- [ ] =request-stage-fence= and =deletion-participant= exist, have been
+  watched failing on their broken fixtures, and pass on Akaibu. The word
+  "provisional" is gone from the request stages and the manifest.
+- [ ] Four of Akaibu's seven conformance runs exist. The pending list
+  holds exactly three lines: both lease runs and the page fetch.
+- [ ] A preflight, a sign-in, a write, a =401= and a =404= from a listed
+  origin all succeed against the =full= executable (ADR 0003, CORS; ADR
+  0008 AC 8).
+- [ ] ADR 0010 AC 1 to AC 5 and AC 7 are met (WP56, WP62 to WP66). AC 6
+  and AC 8 are placed by WP56's review: each is met there or named with
+  its package.
+- [ ] =full= binds the real Akaibu; the stand-in is a tests-only provider.
+- [ ] A disabled Akaibu requires its database path and refuses its other
+  keys (ADR 0009).
+- [ ] Both arm64 check jobs end with at least ten minutes to spare.
+
+** Slice B (gate: WP91)
+
+- [ ] The remaining routes but the imports answer; the criteria ARCH
+  assigns to slice B are met.
+- [ ] Coverage rows complete: BM-05, BM-06, BM-07, BM-10, MR-01 to MR-12,
+  IR-01. Open: BM-11 and SP-01, which also delete the import's rows.
+- [ ] The held-lease times of the worker have been looked at, as ADR 0007
+  asks of the first leased worker.
+- [ ] =fetch-targets= exists, has been watched failing, and passes on
+  Akaibu. Spike 7's cases are regression tests of the transport.
+- [ ] Both lease runs pass in attempt-charging mode. ADR 0007 AC 26 and
+  AC 27 are met; ADR 0009 AC 7; ADR 0012 AC 45's worker clause.
+- [ ] curl is pinned, built with HTTP and HTTPS only, checked by
+  =make doctor=, and watched by the weekly job with OpenSSL and the CA
+  certificates.
+- [ ] The pending list holds no line.
+
+** Slice C and the phase (gate: WP101)
+
+- [ ] ADR 0016's import criteria are met, but for the two of decision 10,
+  and its route tables are exact. The rows of BM-01, BM-11 and SP-01 are
+  complete. ADR 0010 AC 10 is met for Akaibu.
+- [ ] ADR 0014 AC 46, ADR 0012 AC 41, ADR 0004 AC 8 and FL-KOS-ID-01 are
+  closed; ADR 0004 AC 7 for Akaibu's password hashes and tokens.
+- [ ] The rehearsal passes on the executable, and once on the owner's copy.
+- [ ] The owner's client runs against Konbini; the predecessor is stopped
+  and its database is kept.
+- [ ] =AGENTS.md= and the README name Phase 5.
+
+** Rows that close later
+
+| Row | Begun | Closed |
+|-----+-------+--------|
+| BM-01 | WP62 | WP97 (the public import arm; the legacy arm at WP95) |
+| BM-07 | WP65 | WP79 (cancels refreshes in every state) |
+| BM-11, SP-01 | WP69 | WP97, the last package that adds a subject table; re-run at WP90 and WP93 |
+| MR-03 | WP79 | WP81 |
+| MR-07 | WP78 | WP79 |
+| MR-10 | WP78 | WP90 |
+| IR-01 | WP69 (the function) | WP85 (its caller) |
+
+** Carried obligations and their packages
+
+| Obligation | Package |
+|------------+---------|
+| ADR 0009 AC 4, Akaibu's half | WP59 |
+| ADR 0008 AC 3 for a second provider; the ADR 0003 evidence and criteria the Phase 2 and 3 plans sent to the first real resource provider (DEBT, section 2); FL-AKB-POOL-01 | WP70 |
+| FL-AKB-LIFE-01 | WP84 |
+| ADR 0016's lease rule at :1335 | WP82, not WP84 |
+| ADR 0009 AC 7; ADR 0012 AC 45's worker clause | WP82; WP90 |
+
+** The exit sentence
+
+Namespaced bookmark operations run locally with multi-user isolation, and
+the owner's bookmarks are served by Konbini.
+
+* Open decisions
+
+The recommendation is the foreman's unless a report is named. Each report
+section cited holds the options and a worked example.
+
+** Decided with the plan's approval
+
+The owner approved all ten as recommended on 2027-01-01. WP44 writes
+their ledger rows.
+
+| # | Decision | Recommended | Input |
+|---+----------+-------------+-------|
+| 1 | Does approving this plan accept the draft state model and Akaibu contracts, as Phase 3's approval did for Koseki? | Yes, with the two privacy conflicts (19 and 21) answered at their packages | ARCH 11 |
+| 2 | How the records say there is no remote adapter | A dated "not applicable" note in ADR 0001 and ADR 0003, line edits in the approach plan, one ledger row. No accepted decision is amended | DEBT 6 |
+| 3 | The shape of the check job's split | Two jobs (lint, tests and boundaries; builds and process tests), and the timeout raised today | CODE 1 |
+| 4 | What becomes of the stand-in | It leaves =full= and stays as a small tests-only participant | CODE 2; ARCH 12 |
+| 5 | When Akaibu enters =full= | Last in slice A (WP70), as Koseki did | CODE 5 |
+| 6 | ADR 0002 says the pending list "is empty at the exit of every phase". Three lines stay through slice A's gate | A slice's gate is not a phase exit; the plan says so here, and a ledger row records the reading | CODE 6.1 |
+| 7 | =refresh_metadata= defaults to true, and slice A has no refreshes | The member is absent from slice A's schema; WP78 adds it | ARCH 1 |
+| 8 | Expired idempotency records before there is a worker. ADR 0003: "A service with no maintenance worker removes them inline"; the state model gives the removal to the metadata worker, which is slice B. The conformance adapter must be given the removal function in WP69 either way | WP69 builds the function; WP85's periodic pass is its only caller. Until then nothing calls it: a client sees no difference and the purge removes the records. ADR 0003 gets a dated note for the time between | LIBS D8; ARCH 2; CODE 4 |
+| 9 | Export in slice A; =POST /imports= in slice C | Yes | ARCH 5; IMPORT 8 |
+| 10 | The operator Pinboard import | Not built in Phase 4; its two criteria deferred by a note in ADR 0016 | ARCH 12; IMPORT 6 |
+
+** At a named package
+
+| # | Package | Decision | Recommended | Input |
+|---+---------+----------+-------------+-------|
+| 11 | WP43 | Drop the backup copied in bounded steps? The owner sent it to Phase 4 | Drop it: it saves about a second on an interrupted large backup | DEBT 5 |
+| 12 | WP46 | Shared service-test support as a system, or copied | A system | CODE 3 |
+| 13 | WP48 | ADR 0015 gives workflows a read-only token; the weekly job opens an issue | Amend: that one job may write issues | LIBS C2 |
+| 14 | WP49 | *Where is the browser client hosted?* On a sibling subdomain the session cookie works. On another site only bearer tokens work, and that client cannot make one itself | A sibling subdomain | DEBT 1 |
+| 15 | WP49 | ADR 0014 compares =Origin= with the one public origin; ADR 0003 uses an allowlist. Unamended, a listed origin passes preflight and has every session write refused. Also: origins as configuration with methods and headers fixed in code, where ADR 0003 makes all of them configuration; =http://localhost= origins only with =allow-insecure=. To be put in words: a listed origin acts with every right of the signed-in user | Amend ADR 0014 (the allowlist), ADR 0003 (methods and headers from the routes) and ADR 0009 (the new key); yes to the local origins | DEBT 2 to 4, G2 |
+| 38 | WP54 | Whether a table is created with its feature or ahead of it (the deletion suite fails on an empty subject table), and how the suite sees the tables SQLite makes for a full-text index | Tables with their feature; in LIBS | LIBS D9 |
+| 16 | WP53 | ADR 0012 lets a service check the fence when the idempotency gate reads; the verification plan's pair 6, 7 would fail that service | The owner chooses one reading before the group is written | LIBS C4 |
+| 17 | WP55 | Which Unicode version, and where its data files live | The newest stable version, committed with checksums | LIBS D1 |
+| 18 | WP61 | URL cases the contract leaves open | An empty path is =/=; a URL with a user name or password is refused; the rest stored as given. Check the legacy data first | ARCH 10 |
+| 19 | WP65 | ADR 0016: "The change position itself is never exposed". The cursor is signed, not encrypted, and the delta's bound is service-wide, so it would show other subjects' activity | Bound the delta by the subject's own changes and carry a change's identifier, not its sequence. Needs an amendment of the delta contract | ARCH conflict 1 |
+| 20 | WP65 | "Checkpoints do not expire", but the cursor key is random at each start unless configured, and the cursor codec demands a maximum age | Keep the key optional, as the owner settled in Phase 3 and as gates on =main= assume: a deployment that wants lasting checkpoints sets it, and the API text says an unset key ends checkpoints at a restart. WP65 gives the codec a checkpoint with no age. Requiring the key would amend ADR 0009 and change the process tests, the smoke test and the README | ARCH 3 |
+| 21 | WP67 | Search order: the contract asks for the backend's relevance; ADR 0016 forbids a result that depends on another subject's data. Search words: SQLite's tokenizer or the tag profile's tables | A fixed order computed from the bookmark alone, which amends the search contract; words split and folded in Lisp. The claim about SQLite's ranking is unverified and is tested first | ARCH 4, conflict 2 |
+| 22 | WP71 | Run the quick check at every start? | Yes, if the timing run shows under 5 seconds for each gigabyte. A "no" changes ADR 0005 AC 10 | DEBT 7 |
+| 27 | WP73 | What an upstream =404= or =503= means. No record maps a status to an outcome: as written, an error page's title is published. The library returns the status from WP74 on, and WP79 and WP80 act on it | 2xx is extracted; 408, 429 and 5xx retry; the rest are terminal | LIBS D10, C5 |
+| 23 | WP73 | Documentation addresses (the fetch contract refuses "reserved" addresses, and its own fixture expects one to be fetched); a name with one public and one forbidden address; a redirect from HTTPS to HTTP | In LIBS | LIBS D2 to D4, C3 |
+| 24 | WP76 | OpenSSL and CA certificates: the base image's digest does not fix what is installed later. ADR 0015 says "the binary has no OpenSSL dependency" | Explicit version pins, copied under =/app/lib=, watched by the weekly job; amend ADR 0015. This refines the owner's decision 6 of 2027-01-01 | LIBS D5, C1 |
+| 37 | WP76 | Compressed answers: whether curl is built with zlib, one more pinned native library | In LIBS | LIBS D11 |
+| 25 | WP74 | A deadline for resolving a name. Spike 7 has no case for a resolver that never answers | A capped helper thread; add the case to the spike now | LIBS D6 |
+| 26 | WP80 | An HTML parser | Plump alone, after a test on hostile input | ARCH 7 |
+| 40 | WP79 | ADR 0007 words recovery's condition; Phase 3 left "token and expiry" open for the owner (MD-LIF-116) | One sentence amended before the worker is written | DEBT, slice B |
+| 41 | WP82 | The final =akaibu.fetcher.*= keys | In LIBS: a smaller batch range, a body cap, one thread for each fetch | LIBS D7; ARCH 9 |
+| 36 | WP87 | How a process test reaches the worker without the public network: the built =full= refuses loopback, and loopback may be permitted only by an argument | A tests-only executable: the =full= systems with a transport and resolver bound by its entry point | LIBS LB8 |
+| 28 | WP89 | The archive provider; whether its calls use =konbini.lib.fetch= | The Internet Archive, fixed in code, through the fetch library | ARCH 8; LIBS D12 |
+
+** At slice A's checkpoint (WP72), for slice C
+
+| # | Decision | Recommended | Input |
+|---+----------+-------------+-------|
+| 29 | The legacy import's source, and what it carries. The database has the owner, soft-deleted bookmarks, page data, archive addresses and images; the export has none of these | The database, with the export as an independent check. Live rows imported; deleted rows skipped and counted; page data and images fetched again. A legacy tag the tag profile refuses is dropped and counted, and the dry run lists every such tag and every two that fold into one | IMPORT 1 |
+| 30 | Records disagree on deleted rows (kept distinguishable, against imports that create only live bookmarks) and on archive addresses (preserve, against the ownership register's "do not publish") | Settle with 29, by ledger rows | IMPORT 6 |
+| 31 | An import requests no refresh, and a never-fetched bookmark is no archive candidate: every imported bookmark arrives with no page data | A client script asks for refreshes after cutover; nothing is built. WP99's runbook owns it. An operator command only if that proves too slow | ARCH 6; IMPORT 3 |
+| 32 | A legacy title may hold a line break and a description a carriage return, which ADR 0016 refuses | Normalize and count, in the legacy command only | IMPORT 2 |
+| 39 | The rehearsal plan allows "only a reviewed sanitized copy"; WP99 rehearses once on the owner's own copy, in a disposable workspace | Allow it, by amending the rehearsal plan; only digests and counts are kept, outside the repository | IMPORT 7 |
+| 33 | Where the owner map lives | In Akaibu's import tables; amends the identity import contract | IMPORT 5 |
+| 34 | Which build the cutover runs. ADR 0015 builds one image, for =full=; =full= with fakes is never released. The reports differ: a third profile of Koseki and Akaibu, or =full= built by hand with the fakes disabled | A third profile: that image cannot serve a fake | CODE 6; IMPORT 4 |
+| 35 | ADR 0004 AC 7's "legacy ciphertext" clause; ADR 0009 AC 13 has the import accept the legacy sealing key, and no token is imported | Both not applicable to Akaibu, by the owner's word | IMPORT 6.1; DEBT |
+
+* Record gaps found while planning
+
+Each needs a ledger row or an amendment. None is resolved by this plan.
+Verified by the foreman against the cited lines: the first eight.
+
+1. The change position and the cursor (decision 19).
+2. Search order across subjects (decision 21).
+3. Checkpoint life and the cursor key (decision 20).
+4. ADR 0014 and ADR 0003 on =Origin= (decision 15).
+5. ADR 0015: the read-only token (13), "no OpenSSL dependency" (24), one
+   image for =full= (34).
+6. ADR 0002: the pending list at a slice's gate (decision 6).
+7. The fetch contract's "reserved" addresses against its fixture (23).
+8. ADR 0012 and the verification plan on the fence in the gate (16).
+9. IR-01 is written for the metadata worker, which is slice B (decision 8).
+10. No record maps an upstream HTTP status to an outcome (decision 27).
+11. No extraction contract, image fixture, tag-deletion fixture, import
+    contract or archive-provider key exists; ADR 0016 asks for the image
+    in two contracts with fixtures, the tag-deletion fixture and the
+    import contract before their code.
+12. The search fixture manifest and two outcome names disagree with their
+    contracts (ARCH, gaps 8 to 10).
+13. The search contract and the Pinboard contract disagree on a rebuild
+    after a Pinboard import (ARCH, gap 5); moot if decision 10 stands.
+14. The state model names two Akaibu imports; the legacy command is a
+    third (IMPORT 6).
+
+* Risks
+
+- *Size.* Sixty-one packages, against Phase 3's forty-two. Slice A alone
+  is thirty-one. The slices' gates are the places to stop or reorder.
+- *CI time.* The check job is at its limit before Akaibu exists. WP42 is
+  first for that reason; the figures come from one run's log.
+- *Spike 7.* WP76 and WP77 depend on its result; a failure replans two
+  packages and leaves the rest.
+- *Unverified claims the plan leans on:* that SQLite's built-in ranking
+  uses whole-table statistics; that the SQLite binding can open a file as
+  immutable; that the response path can stream a large export; Plump's behaviour on hostile input. Each is tested before the
+  decision that depends on it.
+- *Rollback loses what was added after cutover.* The runbook has the
+  owner save an export first (IMPORT 4.1).
+- *The owner's client.* Cutover needs a browser client that speaks the
+  new API. No package builds it; WP72 asks for its state.
+- *A stale copy.* Cutover takes a fresh copy of the predecessor's database.
+- *A conformance suite fits its own fixtures* (Phase 3's lesson). WP53 and
+  WP54 are reviewed with adapters shaped like Akaibu's real tables, and
+  WP90 runs them again once the worker exists.
+
+* Review record
+
+| Date | Who | What | Result |
+|------+-----+------+--------|
+| 2027-01-01 | Five read-only planners, the foreman | The inputs and this draft | Draft |
+| 2027-01-01 | One read-only reviewer, given the draft and the records and not the foreman's reasoning (=.plans/phase-04-inputs/review.org=) | The draft | 40 findings: 5 blocking, 15 serious, 20 minor. All 68 criteria of ADR 0016, all 28 rows and all 7 runs had a home. The blocking ones: decision 8 left WP69 without the cleanup function its suite needs; decision 20 contradicted ADR 0009 and gates on =main=; WP87 had no way to run; the cutover build had no package; the reports held values from the owner's data. All corrected in this text; the owner's values are removed from the reports |
+| 2027-01-01 | The owner | The plan and decisions 1 to 10 | Approved |

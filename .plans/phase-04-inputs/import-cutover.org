@@ -1,0 +1,609 @@
+#+title: Phase 4 planning input: import and cutover (slice C)
+#+date: 2027-01-01
+#+startup: overview
+
+Paths: =D/nnnn= is =.plans/decisions/nnnn-*.org=; =C/= is
+=.plans/characterization/=; =P3= is =.plans/phase-03-koseki.org=; =L/= is the
+legacy source =src/= in the predecessor's repository at =1a023a2=. "AC n" counts
+the checkboxes of a record's "Acceptance criteria". Nothing was built or run.
+Facts about the owner's legacy database are the foreman's; I did not open it.
+Checks of the owner's export are mine.
+
+* 1. Summary
+
+- Recommended source: the *database*. The contracts are written for it, and only it
+  can show that every owner, credential and deleted row was accounted for.
+  The export cannot close ADR 0004 AC 8. Keep the export as an independent check.
+- For a live bookmark both sources give the same result under accepted policy:
+  URL, title, description, tags and creation time. Page data, archive URLs,
+  images, old identifiers, =source= and =updated_at= are not carried over.
+- Three losses need the owner's word: the soft-deleted rows, the archive URLs, and
+  a collection with no page data until each bookmark is refreshed.
+- The archive URLs may not be recoverable as the records stand: no record says
+  what a 404 answer is (G2).
+- Packages: 1 in slice A (export), 1 in slice B (the gate for commands that write
+  subject data), 10 in slice C, one of them conditional (Pinboard).
+- The SQLite library refuses a read-only file, so reading a snapshot
+  needs a new library function.
+- No released or fake-free build exists to cut over to: =full= still holds
+  two fakes, and its release is Phase 7.
+- Phase 3's deferred items: ADR 0014 AC 46, ADR 0012 AC 41, ADR 0004 AC 8 and
+  FL-KOS-ID-01 can close. ADR 0012 AC 40 and ADR 0009 AC 13 cannot.
+
+* 2. What the records require
+
+** 2.1 Sources the records name
+
+| Import | Source | Identity of a record | Record |
+|--------+--------+----------------------+--------|
+| Legacy import | A read-only snapshot of the Akaibu database, format =akaibu-sqlite-v1= | (predecessor, database scope, snapshot digest, table, legacy key) | C/data-import-map.org:28-38; C/import-reconciliation-contract.org:28 |
+| Pinboard, operator command | A Pinboard JSON snapshot | (source kind, snapshot digest, ordinal) | C/akaibu-pinboard-import-contract.org:26-30 |
+| Public =POST /imports= | Konbini's own export document only | (subject, digest of the body, ordinal) | D/0016:629-636, 674-676 |
+
+No record names the legacy JSON export as a source.
+
+** 2.2 Rules for the legacy import (slice C)
+
+- /Target./ The subject exists already; an import never creates one
+  (D/0014:109-116; C/koseki-akaibu-identity-import-contract.org:21-28).
+- /Owner map./ An approved resolution file maps each =users.id= to a
+  subject, by =match= only. Names never match anybody. A missing or reused
+  resolution is quarantined
+  (C/koseki-akaibu-identity-import-contract.org:37-42;
+  C/import-ownership-decision-register.org:28-37).
+- /Order./ Database locks on Koseki and every participant, before any read or
+  write; the full reconciliation pass; then the subject must be =active=,
+  else =subject-not-active= and nothing written (D/0012:622-654;
+  D/0005:470-489).
+- /Each created record/ is BM-01: fence check, bookmark at revision 1,
+  tags, search document, one =created= change at import time, ledger row, in one
+  transaction (C/akaibu-pinboard-import-contract.org:91-104;
+  C/akaibu-bookmark-state-model.org:246, 403-411).
+- /Never imported:/ password hashes and API tokens (D/0004:211-214;
+  C/data-import-map.org:84-85); raw HTML, image URLs, validators, fetch state,
+  resolved metadata, archive observations
+  (C/import-ownership-decision-register.org:88-94); predecessor FTS and schema
+  (C/data-import-map.org:91-92).
+- /No network and no refresh request/
+  (C/akaibu-pinboard-import-contract.org:60-64;
+  C/import-rehearsal-plan.org:27).
+- /Source untouched:/ no WAL recovery, checkpoint or vacuum (D/0005:356-359).
+- /Dry run/ classifies identically and writes nothing
+  (C/import-reconciliation-contract.org:172-185).
+- /Replay/ follows the map and creates nothing; a crash resumes at the first
+  uncommitted record (C/akaibu-pinboard-import-contract.org:86-89). For the
+  operator commands, a quarantine is remembered
+  (C/koseki-akaibu-identity-import-contract.org:69-71). The public import
+  evaluates it again (D/0016:680-682).
+
+Dispositions and arithmetic (C/import-reconciliation-contract.org:69-75):
+
+#+begin_example
+accepted = created + matched
+observed = accepted + merged + skipped + quarantined + rejected
+#+end_example
+
+Nine classes are reported for Akaibu, also when zero
+(C/import-reconciliation-contract.org:64, 77-80). Codes that can arise here
+(same file, 130-157):
+
+| Disposition | Codes |
+|-------------+-------|
+| skipped | =credential_reissue_required=, =derived_metadata_reinitialized=, =raw_metadata_not_imported=, =image_projection_reinitialized=, =derived_index_rebuilt=, =predecessor_schema_not_imported= |
+| quarantined | =missing_approved_resolution=, =invalid_approved_resolution=, =unresolved_legacy_owner=, =parent_not_importable=, =bookmark_url_invalid=, =invalid_user_field=, =invalid_tag=, =invalid_timestamp=, =live_bookmark_url_conflict= |
+| rejected | =source_record_malformed=, =source_identity_invalid= |
+
+Run failures: =operator_lock_held=, =deletion_reconciliation_failed=,
+=subject-not-active=, =subject-deleted=. The report holds no identifier, URL,
+title, subject or path (C/import-reconciliation-contract.org:15-20).
+
+"Bootstrap subject" is Shimbun's term (D/0006:246-258). D/0014:112-113 uses it
+for any legacy import. For Akaibu the same role is the =match= in the
+resolution; C/akaibu-pinboard-import-contract.org:26-28 forbids an implicit one.
+
+** 2.3 Rehearsal
+
+Isolated targets, network off, source read-only; R0 preflight, R1 dry run, R2
+first execution, with equal plans and actual deltas equal to the plan
+(C/import-rehearsal-plan.org:14-32, 59-99). Replay and failure recovery need
+evidence of their own (lines 123-126). The phase that builds an importer does
+not exit until its rehearsals reconcile
+(.plans/phase-00-characterization.org:1606-1610).
+
+** 2.4 Public export and import
+
+- Export: live bookmarks only, full representation, one snapshot, not paginated
+  (D/0016:603-625). AC 46.
+- Import: D/0016:627-737; body limit =akaibu.import.max-body-bytes=, 8 MiB
+  default (D/0016:745-747). AC 47 to 54. Phase 4 must write its contract and
+  fixture first (D/0016:1446-1449).
+
+** 2.5 Retired wire
+
+APP-AKB-RET-01 to -06 (C/akaibu-legacy-wire-retirement-contract.org:83-90)
+concern routes and the document, not data. They belong to slice A with the
+first real Akaibu route. The client needs new code, not a new base URL:
+paths, envelope and credentials all change (same file, 22-34 and 36-47).
+
+* 3. What exists already
+
+| Thing | Where | Use here |
+|-------+-------+----------|
+| A service's command: options, one lock, migrated check, constructed service | =apps/konbini/src/profile.lisp=, =make-operator-command=; =apps/konbini/src/operator.lisp=, =%service-command!= | Form and help. It opens and locks one database only |
+| A command over every database: all locks, reconciliation, counts, cut-off report | =apps/konbini/src/unknown-subjects.lisp=, =purge-unknown-subjects!= | The closest pattern |
+| The pass and Koseki's port | =apps/konbini/src/reconciliation.lisp=; =services/koseki/src/reconciliation.lisp= | Five operations; none answers "is this subject active" |
+| =create-admin= | =services/koseki/src/create-admin.lisp= | Provisions the target; it prints =subject_id= |
+| Fence, purge, listings | =libraries/deletion/src/participant.lisp= | =subject-fenced?= in each BM-01 |
+| Events | =libraries/logging/src/event.lisp=, =make-event= | Fields are strings, integers and true, false, null. A nested report cannot be one event |
+| SQLite opening | =libraries/sqlite/src/connection.lisp=, =open-connection!= | Refuses a file or directory it cannot write, for every role |
+| JSON reading, one body limit for all operations | =libraries/json/src/parser.lisp=; =apps/konbini/src/dispatch.lisp=, =request-body-limit-bytes= | A limit for one operation does not exist (P3:138) |
+| Fixtures | =C/fixtures/akaibu-koseki-identity-v1.json=, =akaibu-pinboard-import-v1.json=, =import-reconciliation-v1.json= | Synthetic; two contradict the contracts (G6) |
+
+FL-KOS-ID-01 and FL-AKB-IMP-01 are pending (C/failure-ledger.org:199-227).
+
+** 3.1 The legacy database against the target
+
+| Legacy | Count | Target |
+|--------+-------+--------|
+| =users= | present | =matched= by the resolution |
+| password and token | present | skipped |
+| =bookmarks=, live | present | BM-01 |
+| =bookmarks=, =deleted_at= set | some | no rule: decision 1 |
+| =bookmark_tags= | present, some on deleted bookmarks | those on live ones |
+| =tags= | present, some attached to nothing | Created only through a bookmark (D/0016:420-421); tags found only on deleted rows also have no rule |
+| =bookmark_metadata=; =raw= present | present; some | skipped |
+| =archive_url= | some | skipped: decision 1 |
+| =bookmark_images= | present | skipped |
+| =bookmarks_fts= | present | skipped |
+
+A legacy database supplied by the owner is a
+reference for the build and the rehearsal; cutover needs a fresh copy.
+
+** 3.2 The legacy export against =POST /imports=
+
+| | Legacy export | ADR 0016 | Result if sent as it is |
+|-+---------------+----------+-------------------------|
+| Marker | =version: 1= | =format=, =format_version= | =422=, nothing imported (D/0016:634-636) |
+| Tags | ="lisp"= | ={kind, name}= | Not a =TagValue= |
+| Tag profile | absent | =tag_profile: 1= | =tag_profile_unsupported= |
+| Extra members | =source=, =images=, =metadata=, =count= | not listed | Unknown members are refused (D/0003:760) |
+| =created_at= | microseconds | RFC 3339, answered in milliseconds (D/0003:782-787) | Truncated |
+| Title, description | may hold line breaks | no control character in a title; only LF and TAB in a description (D/0016:185-186) | =invalid_user_field= |
+| =id=, =updated_at= | present | ignored | New identifier; =updated_at= is the import time |
+
+The legacy route answers ={status, export: {...}}= (=L/http-export.lisp:19-24=).
+An export file may hold only the inner object. An
+export reader would have to say which of the two it accepts.
+
+* 4. Proposed work packages
+
+Every package also follows P3:196-233. All fixtures are synthetic.
+
+** Slice A
+
+*** A-EXP. Export (S)
+- /Builds:/ =GET /export= over slice A's reads.
+- /Answers:/ ADR 0016 AC 46; the export clauses of AC 1 and AC 7.
+- /Transitions:/ none (a read).
+- /First failing test:/ two subjects, a tombstone and a tag without bookmarks;
+  A's export holds exactly A's live bookmarks. /Defect:/ the query omits the
+  live condition.
+- /Depends on:/ slice A's collection and tags. Slice B repeats the test with
+  =page= and =archive= filled.
+- Early because it is small, gives the person their data, and is the
+  independent reading the rehearsal compares with.
+
+Slice A must also leave BM-01 callable with a creation time that differs from
+the change's time, and with one more write in its transaction (the map row).
+
+** Slice B
+
+*** B-GATE. Commands that write subject data (M)
+- /Builds:/ an application-level way to run such a command: every lock, every
+  database migrated, the full pass, then the function with its connection and
+  a way to ask whether a subject is =active= (a sixth port operation in Koseki).
+- /Answers:/ begins ADR 0012 AC 40 and 41 and ADR 0014 AC 46; repeats ADR 0012 AC
+  42 and ADR 0005 AC 21.
+- /Transitions:/ REC-01 to REC-05, from a second caller.
+- /First failing test:/ a command for a disabled subject, with a tombstone
+  missing at a second participant: that participant is purged, the command answers
+  =subject-not-active=, nothing else is written. /Defect:/ the subject is read
+  before the pass.
+- In slice B because the archive backfill is the first consumer
+  (D/0016:1022-1038). If the backfill moves, this moves to the front of slice C.
+
+** Slice C
+
+*** C1. Import contracts and corrections (S)
+- /Builds:/ the =POST /imports= contract and fixture (D/0016:1446); a legacy import
+  contract with the decisions of section 5; a synthetic legacy database
+  definition; corrections the owner approves for section 6.
+- /First failing test:/ the fixtures' own arithmetic and reason codes are checked against the
+  vocabulary. It fails today on =target_subject_already_assigned=. /Defect:/ that
+  spelling put back.
+- /Decisions at start:/ 1, 2, 5, 6.
+
+*** C2. The import core and the source map (M)
+- /Builds:/ pure classification (structure, URL, fields, tags, time, conflict, in
+  D/0016:656-658's order); the arithmetic; the migration with runs, map and
+  issues; purge and =list-data-subjects= extended to them.
+- /Answers:/ finishes ADR 0016 AC 57 and AC 62 for import rows; the rows of slices A
+  and B must already be covered. Repeats the =deletion-participant= group.
+- /Transitions:/ SP-01 and BM-11, extended.
+- /First failing test:/ purge a subject with a map row whose bookmark was already
+  deleted; no row remains. /Defect:/ the purge finds map rows by joining
+  bookmarks.
+
+*** C3. Reading a foreign SQLite snapshot (M)
+- /Builds:/ in =konbini.lib.sqlite=, a read-only opening for a file that is no
+  service database: works on a read-only mount, creates no =-wal= or =-shm=,
+  refuses a snapshot with a nonempty =-wal= beside it, checks the digest and the 17
+  legacy migration identifiers.
+- /Answers:/ D/0005:356-359; C/import-rehearsal-plan.org:30-32.
+- /First failing test:/ open a WAL-mode snapshot in a read-only directory;
+  the directory listing and the digest are unchanged after the read.
+  /Defect:/ the existing =:verifier= role is used.
+- /Unverified:/ whether the binding can pass SQLite's immutable flag. The
+  fallback is a private copy in the target's directory, deleted afterwards.
+
+*** C4. =import-legacy-akaibu=: dry run and first execution (L, two pull requests)
+- /Builds:/ owner resolution, the command on B-GATE, nine classes, the report. Without
+  =--confirm= it is a dry run, as =restore= and =purge-unknown-subjects= are.
+
+#+begin_example
+konbini import-legacy-akaibu --snapshot /import/akaibu.db \
+  --snapshot-sha256 HEX --resolution /import/resolution.json [--confirm]
+#+end_example
+
+- /Answers:/ KOS-ID-01 to -03 and -05; IMP-REC-01 to -04; finishes ADR 0014 AC 46
+  and ADR 0012 AC 41 (the backfill half is slice B's); the Akaibu half of ADR
+  0010 AC 9.
+- /Transitions:/ BM-01 by the legacy import.
+- /First failing test:/ =akaibu-koseki-identity-v1=: the bookmark of an unresolved user is
+  quarantined although a Koseki login name matches. /Defect:/ FL-KOS-ID-01, the
+  login-name fallback. /Second defect:/ the change record gets the
+  bookmark's creation time, so a client's delta misses it.
+- /Platform change:/ an option with no value and a command of several
+  databases, which the slot lacks (P3:1389-1391).
+
+*** C5. Replay, resume and leaks (M)
+- /Builds:/ replay, resume after a failure at every commit boundary, the
+  canary search over databases, report, events and error stream.
+- /Answers:/ KOS-ID-04 and -06; finishes ADR 0004 AC 8; ADR 0004 AC 7 for password
+  hashes and tokens of Akaibu; the Akaibu half of ADR 0010 AC 10.
+- /First failing test:/ fail after record 1, run again: one bookmark per
+  record, one =created= change each. /Defect:/ the map lookup left out (the
+  pattern of FL-AKB-IMP-01).
+
+*** C6. =POST /imports= and its reports (L, two pull requests)
+- /Builds:/ a body limit declared by one operation; the import in batches of at most
+  100; the three =GET /imports...= routes; its =Idempotency-Key=.
+- /Answers:/ ADR 0016 AC 47 to 54; finishes AC 14 and AC 58 (each needs create,
+  refresh and import) and AC 68 (the exact route set); the Phase 2 and 3
+  carry "a body limit one operation declares" (P3:138).
+- /Transitions:/ BM-01 by =import-bookmarks=.
+- /First failing test:/ the second batch fails; the same key answers =201= with the
+  =incomplete= report. /Defect:/ the key's record is written with the last
+  batch.
+- /Depends on:/ C1, C2. Independent of C3 to C5 and may run beside them. Cutover
+  does not need it; the phase's close does.
+
+*** C7. The Pinboard command (S, conditional on decision 6)
+- /Answers:/ AKB-IMP-01 to -08; ADR 0016 AC 66; finishes AC 40.
+- /First failing test and defect:/ FL-AKB-IMP-01.
+- /Depends on:/ B-GATE, C2.
+
+*** C8. Rehearsal on the executable (M)
+- /Builds:/ a process test, with no network, of R0 to R2, then replay and an
+  interrupted run, on a synthetic database of production size; a comparison
+  of =GET /export= with what the source says.
+- /Answers:/ C/import-rehearsal-plan.org R0 to R2 and its Akaibu scenarios;
+  .plans/phase-00-characterization.org:1606-1610 for the synthetic class.
+- /First failing test:/ the exported set equals the live source set, field by field.
+  /Defect:/ the importer drops a bookmark's last tag and counts it. Arithmetic
+  alone passes; the comparison fails.
+
+*** C9. Runbook, and rehearsal on the owner's copy (S, with the owner)
+- /Builds:/ the operator's notes (section 4.1) and the steps run once on a
+  disposable workspace. Only digests, counts and the reviewer are kept.
+- /Fails first:/ the notes are followed literally by someone who did not
+  write them; each step that needs unstated knowledge is a defect.
+- /Decisions at start:/ 4, 7.
+
+*** C10. Cutover and close (S, with the owner)
+- /Builds:/ nothing. Runs the sequence, holds the rollback window, closes.
+
+** 4.1 The runbook
+
+Prepare, with the old service running:
+
+1. Build the image; =migrate= a fresh Koseki and a fresh Akaibu database.
+2. =create-admin=; note =subject_id=. Write the resolution file.
+3. Rehearse on a copy (C9). Have the client ready for the new API.
+
+Cut over:
+
+1. Stop the old service and check that it has exited. An unclean end leaves commits in the WAL
+   (=L/main.lisp:168-170= describes one).
+2. Copy =akaibu.db= with any =-wal= and =-shm= to a scratch directory. Never
+   open the original. On the copy, make one file with SQLite's backup
+   command. Record its SHA-256.
+3. Konbini stopped: =backup= of both databases.
+4. Dry run. Stop if anything is quarantined or rejected that the
+   rehearsal did not explain.
+5. Run with =--confirm=. The two reports agree.
+6. Start Konbini; =/health/ready=; compare =GET /export= with the snapshot.
+7. Sign in, mint a token, point the client at Konbini.
+8. Keep the old database, the snapshot and the report.
+
+Use the collection only after step 5. The map is keyed by the snapshot's
+digest, so a second import of a *newer* snapshot reports every bookmark
+already there as =live_bookmark_url_conflict=. To repeat with a newer
+snapshot, restore step 3's backup first.
+
+Roll back: stop Konbini, start the old service on its untouched database,
+point the client back.
+
+| Lost on rollback | What can be done |
+|------------------+------------------|
+| Bookmarks added in Konbini since cutover | Save =GET /export= first and add them by hand; the old service imports only the Pinboard format |
+| Edits, tag changes and deletions since cutover | Repeat by hand |
+| Nothing from before cutover | |
+
+The write time, extrapolated from the 1.3 to 1.8 ms per commit of P3:2120-2123,
+is short for a single user's collection; unmeasured. Downtime is mostly
+the operator's checks.
+
+* 5. Open decisions
+
+** Decision 1. The source, and what it carries
+
+/How often:/ once, for every row. The database also holds soft-deleted bookmarks,
+archive addresses, images and metadata rows that are not in the export.
+
+/What the records say./ Live authored fields are imported; page data and images
+are re-fetched (C/import-ownership-decision-register.org:82-94; D/0016:636-638
+says the same of the public import). Deleted rows: the records disagree (G1).
+
+/Worked example./ Three invented rows:
+
+#+begin_example
+1  https://example.test/lisp   title "Lisp", tags lisp, live, page fetched, image
+2  https://example.test/gone   title null, live, archive_url set (the page is dead)
+3  https://example.test/old    deleted 2025-04-02, tag misc
+#+end_example
+
+| After the import | Export | Database, as recommended | Database, everything |
+|------------------+--------+--------------------------+----------------------|
+| 1 | Bookmark, =page: null= | The same bookmark | With old page data and image |
+| 2 | Bookmark, no title, no archive | The same bookmark | With =archive.snapshot_url= |
+| 3 | Never seen, never counted | Not created; counted as skipped | A tombstone with no live past |
+| Owner and credential counted | No | Yes: owner matched, credentials skipped | Yes |
+| A row lost by the reader | Shows only against =count= | Shows in nine balanced classes | The same |
+| Needs | An amendment: no record names this source | C3 and a resolution file | New transitions; amendments of IMP-04 and the state model; unsafe remote data accepted as it is |
+
+The shape of the first report, if no live row is quarantined (UNVERIFIED) and
+decision 2 normalizes (invented figures):
+
+#+begin_example
+akaibu.bookmark      observed 100 = created 90 + skipped 10
+akaibu.bookmark-tag  observed 300 = created 270 + skipped 30
+koseki.identity      observed 2 = matched 2
+koseki.credential-artifact  observed 4 = skipped 4
+#+end_example
+
+/Recommended:/ read the *database*, and
+
+1. live bookmarks: BM-01;
+2. deleted bookmarks, their associations, and tags on no live bookmark:
+   =skipped=, with new codes such as =deleted_bookmark_not_imported= and
+   =unused_tag_not_imported= (adding a code is allowed,
+   C/import-reconciliation-contract.org:127-128). A tombstone only tells
+   a syncing client to forget a bookmark, and no client has synced with Konbini;
+3. page data and images: skipped and re-fetched, as the records say;
+4. archive URLs: skipped in this command, but *not* assumed
+   re-obtainable (G2). Keep the snapshot. The map holds legacy
+   key to new bookmark, so a later narrow import can add them; the register
+   allows one after a validation contract (lines 92-94).
+
+/The honest case for the export:/ every live bookmark comes out the same, no credential is
+ever read, and C3 and the resolution are not needed. It costs the proof
+that every owner and row was accounted for, and ADR 0004 AC 8.
+
+/Commits later services to:/ Shimbun's import reuses C3 and the report.
+
+** Decision 2. Line breaks in titles, carriage returns in descriptions
+
+/How often:/ the predecessor accepted line breaks in titles and carriage returns
+in descriptions, so legacy data may hold them. They come from page titles and
+notes pasted or imported with their line breaks. A new bookmark cannot have one:
+Konbini refuses it.
+
+#+begin_example
+title        "Practical\n   Common Lisp"
+description  "First line.\r\nSecond line."
+#+end_example
+
+| | Normalize | Quarantine |
+|-+-----------+------------|
+| Title | ="Practical Common Lisp"= | No bookmark |
+| Description | ="First line.\nSecond line."= | No bookmark |
+| Report | =created= 1; =title_line_break_replaced= 1; =description_carriage_return_dropped= 1 | =quarantined= 1, =invalid_user_field= |
+| The person | Sees the bookmark | Must find and add each one by hand |
+| Replay | =matched= | Stays quarantined, also after a fix in the source, unless the snapshot changes |
+| Records | The legacy contract says so; ImportReportV1 gains transformation counts | As written |
+
+/Recommended:/ normalize, in this command only. A run of line breaks with the spaces
+and tabs around it becomes one space in a title; CR LF becomes LF, and a lone CR
+becomes LF so that two words are not joined. Any other control character still
+quarantines. The public import and the Pinboard command stay strict.
+.plans/phase-00-characterization.org:1096 already expects a count of
+"transformed" rows. /Commits later services to/ nothing but naming each
+transformation in the report.
+
+** Decision 3. How the imported bookmarks get page data
+
+/How often:/ every imported bookmark, once. Under either source, no page exists and no
+refresh is requested. The old list fell back to the fetched title and description
+(=L/core/bookmark.lisp:11-13=), so a bookmark without a note now shows none, and
+some show only a URL.
+
+| Option | What exists afterwards |
+|--------+------------------------|
+| a. The client asks | A loop over =POST /bookmarks/{id}/metadata-refreshes=, at most 600 requests a minute (D/0003:641): about 2 minutes to ask for 1,000 (invented figure), longer to fetch. No new server code |
+| b. An operator command that queues refreshes for a subject | One command; a new writer of MR-01; the public surface is unchanged |
+| c. =--refresh= on the import | One step; against "An import never creates" a refresh (C/akaibu-bookmark-state-model.org:399, 409) |
+| d. Nothing | Page data only where somebody asks |
+
+/Recommended:/ a, as a step of the runbook after cutover. Look again if the
+owner's client cannot do it. The archive backfill does *not* fill this gap: it takes only bookmarks whose refresh
+failed (C/akaibu-archive-backfill-contract.org:81-87).
+
+** Decision 4. Which build is cut over to
+
+/How often:/ once; it blocks C9 and C10. =full= holds fake Shimbun and fake Tenki until
+Phases 5 and 6 and is not released (=apps/konbini/src/profiles/full.lisp=, the
+package's documentation); releases are Phase 7 (P3:143).
+
+| Option | What exists |
+|--------+-------------|
+| a. =full=, built by hand from a commit, both fakes disabled by configuration | No new profile. The fakes are in the binary and serve nothing |
+| b. A third profile with Koseki and Akaibu | No fake in the binary. A system, factory, tests and name (D/0002:647-654), an image in CI, and its removal later |
+| c. Wait for Phase 7 | Slice C ends at the rehearsal |
+
+/Recommended:/ a, with a process test that the fakes' mounts answer =404= and
+are absent from the document when disabled. Pin the image by commit. This is
+the owner's choice to run an unreleased image with real data.
+
+** Decision 5. Where the owner map lives
+
+/How often:/ once for each legacy user. The identity contract wants a durable ledger in *Koseki*
+(C/koseki-akaibu-identity-import-contract.org:30-35). That is a Koseki table and
+migration, and a commit in two databases, for very few rows. No record says what deleting
+the account does to it.
+
+/Recommended:/ keep the resolution file (a short JSON file; no amendment), and store
+its digest and the map only in Akaibu's import tables, which the purge already
+must clear. Koseki's database is then written by reconciliation alone. This
+amends the contract. /Commits later services to:/ Shimbun keeps its map in
+its own database too.
+
+#+begin_example
+{"format_version": 1, "resolutions": [
+  {"legacy_user_id": "legacy-user-001", "action": "match",
+   "subject_id": "0195c0f1-0000-7000-8000-000000000001"}]}
+#+end_example
+
+** Decision 6. The Pinboard command
+
+/How often:/ never, as far as is known: the legacy data has its own command. ADR 0016 keeps the command (D/0016:631-632), and AC 40 and 66 name it.
+
+/Recommended:/ move it out of Phase 4, by an amendment that moves AC 66 and the
+Pinboard half of AC 40. If the records stay as they are, build C7: small, since B-GATE
+and C2 carry it. Nothing after cutover depends on it.
+
+** Decision 7. The rehearsal on real data
+
+C/import-rehearsal-plan.org:24 allows "only a reviewed sanitized copy" beyond
+synthetic input. The owner offers a real copy. /Recommended:/ allow an unsanitized copy on
+the owner's machine, network off, workspace deleted afterwards, only counts and
+digests kept. A sanitized copy would lose the odd values the rehearsal is
+for. Needs one sentence in the plan.
+
+** Decision 8. Where export and import are built
+
+/Recommended:/ export in slice A, =POST /imports= in slice C (section 4). The
+other choice, both in slice A, puts the per-operation body limit and the
+import tables before the first client, which needs neither.
+
+* 6. Record gaps and conflicts
+
+- *G1. Deleted rows (blocks C4).*
+  .plans/phase-00-characterization.org:1140: "soft-deleted rows and delta
+  timestamps remain distinguishable". C/data-import-map.org:86: "preserve safe
+  authored fields/provenance and tombstone intent".
+  Against C/akaibu-bookmark-state-model.org:392: "Both create bookmarks only
+  through BM-01", whose target is =live= (line 246). No transition makes a tombstone from
+  nothing, and no reason code exists for a deleted row.
+- *G2. Archive references (blocks decision 1, and slice B).*
+  .plans/phase-00-characterization.org:1143: "archive references and snapshot
+  times are preserved even if processing waits". Against
+  C/import-ownership-decision-register.org:89-91: "Do not make predecessor
+  validators, fetch counters, next-attempt times, resolved metadata, or archive
+  observations target-visible/searchable". Worse, I found no record that says what a 404 or 410 answer
+  is. C/akaibu-fetch-safety-contract.org:46: =fetched= is "A response was read within every
+  bound". Read literally, a "not found" page is published as the bookmark's page,
+  and a bookmark with a page is never a backfill candidate
+  (C/akaibu-archive-backfill-contract.org:89). Then those archive URLs
+  cannot be found again.
+- *G3. The legacy import is not in the state model (blocks C4).*
+  C/akaibu-bookmark-state-model.org:392: "Akaibu has two imports." BM-01 (line
+  246) names the public and the Pinboard import. D/0012:628 lists "The legacy
+  imports" beside the Pinboard import.
+- *G4. Rebuild.* C/akaibu-bookmark-search-contract.org:83-86: a rebuild is
+  required "after an operator import whose own contract ends with a rebuild: the
+  Pinboard import". C/akaibu-pinboard-import-contract.org:114-116: "It does not
+  rebuild the search index".
+- *G5. Remote adapter.* .plans/konbini-rearchitecture-approach.org:1035:
+  "Switch the Akaibu port from remote to local; keep the remote contract tests."
+  D/0001:465: "The remote adapter remains available through an agreed rollback
+  window". Against the owner's decision 2. Listed, not planned.
+- *G6. Fixtures against contracts.* =akaibu-koseki-identity-v1.json= expects
+  =target_subject_already_assigned=; the vocabulary has
+  =invalid_approved_resolution= for "malformed/reused"
+  (C/import-reconciliation-contract.org:138).
+  =import-reconciliation-v1.json= has =koseki.identity= with =created: 1=;
+  C/koseki-akaibu-identity-import-contract.org:62-63: "=created= is always zero".
+- *G7. Unknown members in =POST /imports=.* D/0003:760: "Request schemas reject
+  unknown members." D/0016:654 makes a bad *record* =rejected=, not a =422=.
+  Neither says what an unknown member, or a tag that is no object, does
+  inside a record. For C1.
+- *G8. Provenance.* C/akaibu-pinboard-import-contract.org:60 stores "source
+  =pinboard-import= provenance". ADR 0016's =Bookmark= (D/0016:181-190) and its five
+  private facts (D/0016:904-912) have no place for it. Recommended: only the map.
+- *G9. The report's form.* ImportReportV1 is nested JSON
+  (C/import-reconciliation-contract.org:22-47); a command prints flat events.
+  Recommended: one event for each class and reason and one at the end; the
+  JSON kept with the run.
+- *G10. Units.* =akaibu.derived-metadata= counts rows, and =raw= has a code of its own
+  (C/data-import-map.org:87), though "Each source row [...] appears in exactly one
+  reported class" (C/import-reconciliation-contract.org:57). One metadata row with a
+  =raw= body counts once or twice.
+- *G11. Dry run and the lock.* D/0005:475-478: such a command takes the locks
+  "before it reads or writes anything". The archive backfill's dry run takes none
+  (D/0016:1063). Recommended: take them, as =purge-unknown-subjects= does.
+
+** 6.1 What Phase 3 deferred
+
+Source: P3:132.
+
+| Item | Can Phase 4 close it? |
+|------+-----------------------|
+| ADR 0014 AC 46 | Yes: slice B's backfill and C4 |
+| ADR 0012 AC 41 | Yes: the same two; C7 repeats it |
+| ADR 0012 AC 40, import half | No. It names "the legacy imports", and Shimbun's is Phase 6. Phase 4 meets it for Akaibu's commands |
+| ADR 0004 AC 8 | Yes, in C5, only if the source is the database |
+| ADR 0004 AC 7, legacy half | For Akaibu hashes and tokens, in C5. "Legacy ciphertext" is Old Konbini's =akaibu_identity= (D/0004:204-209), which this command never reads: tick it with that note, on the owner's word |
+| FL-KOS-ID-01 | Yes, in C4 |
+| The runner and its rehearsal | Yes for Akaibu, C4 to C9. Shimbun rows wait for Phase 6 |
+| ADR 0009 AC 13 (.plans/phase-01-platform-spine.org:149) | No. No planned command accepts the sealing key. Proposed: retire its second half, since the database is read directly |
+
+* 7. Risks, and what is not verified
+
+- Cutover reads a fresh copy of the database, so its counts will differ from a
+  rehearsal's; the runbook compares dry run with execution, never with this file.
+- Whether all live rows pass Konbini's URL, length and tag rules is shown for the
+  export only in part: the tags are stable under NFC and case folding as Python has them,
+  and titles and descriptions are within length. The URL rule was not run.
+  The database was not checked at all.
+- Two live rows could share a key under Konbini's URL rule and not under the old one. The rules
+  read the same (=L/core/url.lisp:10-40=; C/akaibu-bookmark-url-contract.org:57-67),
+  but the parser differs. The dry run must find such pairs inside the source.
+- The whole export or import body is held in memory. At the upper limit of 64
+  MiB the heap needed is unmeasured.
+- An export with page data can exceed the 8 MiB default on the way back in
+  (D/0016:1174-1175).
+- If the owner's legacy database lies on a network volume,
+  copy it to a local disk first. Unverified.
+- Backups of the old database, the snapshot and the resolution file hold personal
+  data and a password hash. The runbook must say when they are deleted.

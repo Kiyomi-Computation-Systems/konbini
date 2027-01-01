@@ -1,0 +1,417 @@
+#+title: Phase 4 input: the Archives contract and the Akaibu state model
+
+Written 2027-01-01 by a read-only planner. Nothing was built or run.
+
+Short names used in citations, all under =.plans/=:
+
+| Name | File |
+|------+------|
+| A16 | =decisions/0016-archives-capability-resources-and-api.org= |
+| A02, A03, A07, A08, A09, A10, A12, A18 | the decision record of that number in =decisions/= |
+| SM | =characterization/akaibu-bookmark-state-model.org= |
+| URL, COL, MUT, DELTA, SEARCH, TAG | =characterization/akaibu-bookmark-url-contract.org=, =-bookmark-collection-=, =-bookmark-mutation-and-revision-=, =-bookmark-lifecycle-and-delta-=, =-bookmark-search-=, =akaibu-organization-tag-contract.org= |
+| PROJ, META, FETCH, ARCH, SVC, POOL, WIRE, PIN | =characterization/akaibu-bookmark-enrichment-projection-contract.org=, =-bookmark-metadata-fetch-=, =akaibu-fetch-safety-=, =akaibu-archive-backfill-=, =akaibu-service-lifecycle-=, =akaibu-pool-saturation-=, =akaibu-legacy-wire-retirement-=, =akaibu-pinboard-import-contract.org= |
+| LEDGER | =characterization/failure-ledger.org= |
+| CONF | =characterization/configuration-inventory.tsv= |
+| P3 | =phase-03-koseki.org= |
+| APPR | =konbini-rearchitecture-approach.org= |
+
+* Summary
+
+- Akaibu is 28 state-model rows, 19 public routes, 1 administration route, 2 problem codes and 4 issue codes. None of it exists yet; =fake-akaibu= stands in its place.
+- Slice A can ship 12 of the 19 routes with no network: bookmarks, delta, search, tags, export. It completes 9 rows (BM-02, 03, 04, 08, 09, SP-01 to 04) and all of BM-01, BM-07 and BM-11 but their refresh and import arms. IR-01 depends on decision 2.
+- Proposed: 12 packages in A, 10 in B, 1 in C for the service itself.
+- =refresh_metadata= defaults to true, so slice A cannot keep the ADR's create contract without the refresh table. This is a decision for the owner (decision 1).
+- Two privacy conflicts must be settled before the delta and search packages: the existing cursor is readable and would expose the change position; table-wide relevance would depend on other subjects' data.
+- An imported bookmark gets no refresh and is never an archive candidate, so the owner's imported bookmarks would have no page enrichment after cutover unless something asks for it (decision 6).
+- No record names an HTML parser, an archive provider, or an extraction contract. All block parts of slice B.
+- The state model and all Akaibu contracts are drafts; approving the plan must say that it accepts them (decision 11).
+
+* What the records require
+
+** Gates that bind every slice
+
+- Implementation waits for a review of the state model with the Phase 4 plan, and the plan names the first failing test of every transition in its slice (SM:77-79).
+- Before repository code: fake clock, deterministic UUIDv7 and sequence, settable process generation, write barriers, failure injection (SM:1245-1247); the schema design shows the live-key, one-active-refresh, revision, change and lease invariants (SM:1241-1242).
+- The characterization contracts remain authoritative for domain behavior; ADR 0016 maps them to the wire (A16:117-122).
+- The fragment has exactly the two route tables, no predecessor path and no occurrence of =akaibu= (A16:1423-1424; also A08:468-471).
+- Seven conformance runs are assigned (A18:502-508). Their pending entries land with the skeleton (P3:1190-1193).
+
+** Resources and operations
+
+| Operation (A16:785-805, 843-845) | Slice | Transitions |
+|----------------------------------+-------+-------------|
+| =GET /bookmarks= | A | read |
+| =POST /bookmarks= | A, refresh part B | BM-01, MR-01 |
+| =GET /bookmarks/{bookmark_id}= | A | read |
+| =PATCH /bookmarks/{bookmark_id}= | A | BM-03, BM-04 |
+| =DELETE /bookmarks/{bookmark_id}= | A, cancellation arm B | BM-07, MR-07 |
+| =GET /bookmark-changes= | A | read |
+| =GET /search= | A, page and archive fields B | read |
+| =GET /tags=, =GET /tags/{tag_id}= | A | read |
+| =PATCH /tags/{tag_id}= | A | BM-08 |
+| =DELETE /tags/{tag_id}= | A | BM-09 |
+| =GET /export= | A | read |
+| =GET= and =POST /bookmarks/{bookmark_id}/metadata-refreshes= | B | MR-01 |
+| =GET /metadata-refreshes/{refresh_id}= | B | read |
+| =GET /metadata-refresh-status= (administration) | B | read |
+| =POST /imports=, =GET /imports=, =GET /imports/{import_id}=, =GET /imports/{import_id}/issues= | C (decision 5) | BM-01, import arm |
+| Archive backfill, search rebuild: operator commands, not routes (A16:868-871) | B, A | BM-10, none |
+| Pinboard import: operator command (A16:631-632) | C, in doubt (decision 12) | BM-01, import arm |
+
+Problem codes: =duplicate_bookmark= is A; =metadata_refresh_already_active= is B (A16:819-824). Issue codes =invalid_url=, =invalid_tag=, =tag_kind_unsupported=, =invalid_search_query= are A (A16:826-827). =401= for a purged subject is A (A16:815-817).
+
+** Slice A: rules
+
+- URL canonicalization: five ordered steps, tracking parameters, default port, fragment kept in the display URL and dropped from the key (URL:55-67). The live key is claimed in the insert transaction (URL:87-91, 93-99).
+- Create is not an upsert and writes bookmark, tags, search document, change and idempotency record together (A16:267-284; SM:246; SEARCH:73-81).
+- Blank text, field limits and the 50-tag limit: A16:181-190.
+- Replacement, no-op and conflict outcomes: MUT:84-90; one name for a stale revision, MUT:87-88.
+- Delete keeps a tombstone; no later =modified= event (DELTA:60-64).
+- Collection order, filters and cursor binding: A16:310-321.
+- Delta: snapshot bound, terminal change per bookmark, keyset order, checkpoint on the last page only (DELTA:97-130; A16:381-399). "The change position itself is never exposed" (A16:383-384).
+- Tags exist only through bookmarks; rename merges on collision; delete takes BM-09 on each affected live bookmark (A16:420-450).
+- Tag deletion needs its fixture and watched failure first (A16:1438-1440).
+- Search: parser and AND semantics (SEARCH:43-49), authoritative join (SEARCH:65-71), document replaced in the owning transaction (SEARCH:73-81), =truncated= and =matched_fields= (A16:348-354).
+- Export: one snapshot, no pagination, no =ETag= (A16:605-625).
+- Deletion participant: purge list (A16:948-963), three port operations (A16:940-946), four SP rows (A16:930-935).
+- The database path key is required even when the service is disabled (A09:188-194).
+
+Configuration keys of slice A: =akaibu.database.path= (A09:190), =akaibu.database.pool-size= 1-64, default 6; =.checkout-timeout-ms= 1-30000, default 10000; =.readiness-timeout-ms= 1-5000 and not above checkout, default 2000 (POOL:35-37).
+
+** Slice A: acceptance criteria of ADR 0016
+
+An AC is "met" in the package that can meet it fully.
+
+| AC (A16 line) | Subject | Package |
+|---------------+---------+---------|
+| 1253 | duplicate URL | A4 |
+| 1256 | keyed replay of create, at most one refresh | A4; the refresh half is re-run in B1 |
+| 1258 | =428=, =412=, one winner | begun A6, A7; met in A8 (tags) |
+| 1261 | =url= in a patch | A6 |
+| 1262 | no-op patch and same-name rename | begun A6; met in A8 |
+| 1267 | cursor of another filter | A5 |
+| 1268 | invalid =tag= forms | A5 |
+| 1270 | delta at limit two | A7 |
+| 1272 | search truncation and matched fields | A9 for the authored fields; page fields B4; met in B9 (archive fields) |
+| 1360, 1363, 1365 | rename, tag deletion, tag =ETag= | A8 |
+| 1366 | export | A11 |
+| 1390 | =admin= sees =404= | begun A6; met in A8 |
+| 1399, 1401 | =401= after the purge | A10 |
+| 1403 | =428=, =422= and =404= in stage order | A6 |
+| 1406, 1410 | data subjects; second purge | A10; 1406 is re-run when B and C add tables |
+| 1419 | compiled in but disabled | A12 for instance, pool and route; the word "worker" is met in B6 |
+
+Begun in A and met later:
+
+| AC | Begun | Met |
+|----+-------+-----|
+| 1250 two-subject isolation, including refresh | A4-A11 | B1 |
+| 1264 deleted bookmark is =404= on every route | A7 | B1 |
+| 1280 concurrent first uses: bookmark, import, refresh | A4 | C1 |
+| 1291 earlier =ETag= fails after publication, rename, deletion | A8 | B4 |
+| 1337 expired idempotency records | A4 under decision 2 | B7 (the periodic pass) |
+| 1392 purge removes every table | A10 | C1, the last package that adds a subject table |
+| 1396 create, import or refresh after the purge | A10 | C1 |
+| 1412 restored database is purged before the worker runs | A10 | B6 |
+| 1423 the exact route tables | A12 | C1, the last package that adds a route |
+
+Contract assertions of slice A: AKB-URL-01 to 06 (URL:130-135), AKB-COL-01 to 05 (COL:122-126), AKB-MUT-01 to 07 (MUT:234-240), AKB-LIFE-01 to 03 and AKB-DELTA-01 to 05 (DELTA:162-169), AKB-TAG-01 to 08 (TAG:203-210), AKB-SEARCH-01 to 06 (SEARCH:115-120; the public-import clause of 05 is C1), AKB-POOL-01 to 07 (POOL:158-164), APP-AKB-RET-01 to 06 (WIRE:85-90), AKB-SVC-01 to 04, 06, 07, 09 (SVC:308-316), without their worker clauses.
+
+** Slice B: rules
+
+- Refresh states, outcomes and public mapping (A16:452-482); lease, attempt and recovery policy (A16:484-551; SM:501-567); retention (A16:596-601).
+- BM-05, BM-06, BM-10, MR-01 to MR-12 and the periodic form of IR-01 (SM:244-256, 456-469, 676-682).
+- Conditional fetch only with a published page and stored validators (SM:310-335).
+- Publication equality ignores the fetch time (PROJ:95-112).
+- Page image: must be added to two contracts with fixtures (A16:1441-1445).
+- Recovery's second runner is the supervisor's tick on its own connection (A07:547-559).
+- Archive backfill: candidates (ARCH:81-94), results (ARCH:117-126), run limits (ARCH:146-206).
+- ADR 0018 leaves open whether the fetch library serves archive calls (A18:855).
+
+Acceptance criteria of slice B:
+
+| AC (A16 line) | Package |
+|---------------+---------|
+| 1275 | B4 |
+| 1277, 1358 | B1 |
+| 1284 | begun B1; met in B2, which makes completed and failed rows |
+| 1294, 1297, 1301, 1304, 1307, 1311, 1326 | B2 |
+| 1328 | B5 |
+| 1288, 1324 | B5 (need publication and the worker) |
+| 1331 | B5 |
+| 1313, 1314, 1317, 1320, 1333, 1335 | B6 |
+| 1322 | begun B6; met in B7, which adds the periodic pass |
+| 1340 | B7 |
+| 1388 | B8 |
+| 1342, 1345, 1347, 1354 | B9 |
+| 1408 | begun B6; met in B9 (backfill result after the purge) |
+| 1349 | backfill half B9; Pinboard half C |
+
+Contract assertions: AKB-META-01 to 22 (META:247-268), AKB-PROJ-01 to 08 (PROJ:161-168), AKB-FETCH-01 to 05 (FETCH:94-98), AKB-ARCH-01 to 12 (ARCH:226-237), AKB-SVC-05, 08, 10 to 14 and the worker clauses of the others (SVC:308-321).
+
+Configuration keys of slice B:
+
+| Key | Default, range | Source |
+|-----+----------------+--------|
+| =akaibu.metadata.max-attempts= | 5, 1-100 | A16:555 |
+| =akaibu.metadata.lease-seconds= | 120, 60-3600, above the fetch deadline plus 30 s | A16:556-560 |
+| =akaibu.metadata-refreshes.retention-seconds= | 604800, 86400-7776000 | A16:596-599 |
+| =akaibu.fetcher.timeout-seconds= (provisional) | 10, 1-600 | A16:569 |
+| =akaibu.fetcher.poll-interval-seconds= (provisional) | 5, 1-86400, honoured to 15 s | CONF:9; A09:300-303 |
+| =akaibu.fetcher.batch-size= (provisional) | 10, 1-1000 | CONF:10; A09:299-300 |
+| =akaibu.fetcher.max-redirects= (provisional) | 5, 0-20 | CONF:13 |
+| =akaibu.fetcher.max-bytes= (provisional) | 5000000, 1024-104857600 | CONF:14 |
+| =akaibu.fetcher.user-agent= (provisional) | predecessor text | CONF:15 |
+
+=akaibu.fetcher.enabled= is retired (A16:126-130). "Archive-operation settings" are named as Akaibu's (A09:159); I found no such key declared in any record.
+
+** Slice C: rules
+
+- =POST /imports= reads Konbini's own export, one disposition for each record, 100 records a transaction, a source-record map, an =incomplete= report (A16:627-700). Its contract and fixture are written first (A16:1446-1449).
+- =akaibu.import.max-body-bytes=: 8388608, 1048576-67108864 (A16:745-747). It needs a body limit that one operation declares, which Phase 3 deferred (P3:138).
+- AC 1368, 1370, 1372, 1374, 1376, 1379, 1382, 1387: all C1.
+- AC 1416 and half of 1349 describe the operator Pinboard import. Whether it is built is decision 12.
+- The legacy command is another planner's. It applies BM-01 for each record and obeys the operator rules for commands that write subject data (A12:633-654).
+
+** What a slice-A-only service must still answer for what slice B builds
+
+| Surface | Slice A answers | Owner decision? |
+|---------+-----------------+-----------------|
+| =refresh_metadata= on create, default true (A16:264-265) | Decision 1. Recommended: the member is not in slice A's schema, so sending it is =422= | yes |
+| =page=, =archive= in a bookmark (A16:188-189) | present and always =null=, which the ADR already allows | no |
+| =matched_fields= (A16:348-352) | schema lists all nine values; five can occur | no |
+| The three refresh routes, the administration status | not registered: ordinary =404=; absent from the fragment | follows decision 1 |
+| Delete of a bookmark with an active refresh | cannot arise: no refresh table | follows decision 1 |
+| Expired idempotency records (A16:884-887) | inline cleanup in the inserting transaction | yes, decision 2 |
+| =/imports= | not registered | yes, decision 5 |
+| Readiness: the fetcher is readiness-critical (A16:128-130) | no worker is declared, so readiness is the database alone | no |
+
+* What exists already
+
+| Thing | Where | Use |
+|-------+-------+-----|
+| Pattern for the service | =services/koseki/= (=konbini.service.koseki.asd=, =src/=, =src/http/=, =openapi.yaml=, =administration.yaml=, =tests/=) | copy the shape, not the code |
+| Cursor codec | =libraries/http/src/cursor.lisp=: signed, *not encrypted* (lines 20-21), age limit an argument (223) | collections; see conflict 1 for the delta |
+| Pages and envelope | =libraries/http/src/pagination.lisp= | collections; the delta adds =checkpoint= |
+| Request stages and manifest | =libraries/http/src/manifest.lisp=; group =request-stage-order= only | fence group is written in A |
+| Idempotency, leases | =libraries/idempotency/=, =libraries/leases/=, each with a conformance system | A4; B2 |
+| Deletion | =libraries/deletion/=, no conformance system | A10 |
+| SQLite, pool, readiness, FTS5 | =libraries/sqlite/=; =libraries/sqlite/tests/fts-tests.lisp= | all; LEDGER:1715 |
+| JSON, merge patch, timestamps, UUIDv7, lifecycle, logging, config, identity, random | =libraries/= | all |
+| The stand-in | =apps/konbini/tests/fixtures/fake-akaibu/= (17 files, 2,435 lines), bound in =apps/konbini/src/profiles/full.lisp= and =scripts/profiles.lisp= | replaced in A12 |
+| Synthetic fixtures | =.plans/characterization/fixtures/akaibu-*-v1.json= (11 files) | bookmark-core and search drive A3 to A9 |
+| Coverage rows | =.plans/verification/state-machine-coverage.tsv:70-97=, all =planned= | each package fills its rows |
+| First invariant checks | =.plans/state-machine-verification.org:1815-1826= | A2 |
+
+Absent: =konbini.lib.tags=, =konbini.lib.fetch=, =services/akaibu/=, an HTML parser in =ocicl.csv=, a tag-deletion fixture, an image fixture, an import fixture.
+
+Watch: =services/koseki/src/case-folding.lisp= uses the host's Unicode functions, which TP1 may not use (A10:96-99).
+
+* Proposed work packages
+
+Dependencies on other planners: *TAGS* (=konbini.lib.tags=, TP1 tables and vectors, TagValue), *CONF-DEL* and *CONF-FENCE* (the two missing groups), *CORS*, *LIMIT* (body limit for one operation), *FETCHLIB* (=konbini.lib.fetch= and its =fetch-targets= group), *LEGACY* (the import command). Each package starts with the named failing test and is finished when the named defect has been watched to fail it.
+
+** Slice A
+
+| ID | Package | Records, ACs, transitions | First failing test | Deliberate defect | Needs | Size |
+|----+---------+---------------------------+--------------------+-------------------+-------+------|
+| A1 | Skeleton: systems, manifest, registry, first migration, four database keys, seven pending conformance entries | A09:188-194; P3:1190-1193; AKB-SVC-01, 02, 09 | construction opens nothing (AKB-SVC-01) | the database is opened while the system loads | none | M |
+| A2 | Harness: fake clock, UUIDv7 and sequence sources, barriers, fault injection; reference model; invariant checks | SM:1245-1247; state-machine-verification.org:1815-1826 | the verifier reports a hand-made second live key | the live-key check ignores the subject | A1 | M |
+| A3 | URL canonicalization, pure | URL:55-67; AKB-URL-01, 02 | the three aliases share a key | tracking parameters kept in the key (FL-AKB-URL-01, URL:145-149) | decision 10 | S |
+| A4 | Create and read, keyed, tags attached | BM-01 client arm (all but the search document), BM-02; AC 1253, 1256; AKB-URL-03 to 06, AKB-MUT-01, AKB-TAG-01 to 03; idempotency group | AKB-URL-03 and 04 as a pair | the unique index omits the subject | A2, A3, TAGS, decisions 1 and 2 | L |
+| A5 | Collection with tag filters | AC 1267, 1268; AKB-COL-01 to 05, AKB-TAG-06 | AKB-COL-04 | the filter set is left out of the cursor scope (FL-AKB-COL-01, COL:134-139) | A4 | M |
+| A6 | Patch: replace and no-op | BM-03, BM-04; AC 1261, 1403; AKB-MUT-02 to 06 | AKB-MUT-05 with a barrier | revision compared before an unconditional write (FL-AKB-MUT-01, MUT:249-255) | A4 | M |
+| A7 | Delete, tombstone, delta | BM-07 but for MR-07; AC 1270; AKB-MUT-07, AKB-LIFE-01 to 03, AKB-DELTA-01 to 05 | AKB-DELTA-01 | terminal deletion classed as =modified= (FL-AKB-DELTA-01, DELTA:177-182) | A6, conflict 1, decision 3 | L |
+| A8 | Tag resources: list, read, rename and merge, delete; the deletion fixture first | BM-08, BM-09; AC 1258, 1262, 1360, 1363, 1365, 1390; AKB-TAG-04, 05, 07 | AKB-TAG-04 | merge drops source-only links (FL-AKB-TAG-01, TAG:219-224) | A7, TAGS | L |
+| A9 | Search: document table, parser, query, rebuild command; documents written by BM-01, 03, 07, 08, 09 | AKB-SEARCH-01 to 06, AKB-TAG-08; AC 1272 in part | AKB-SEARCH-03 with injected stale rows | the index is trusted without the join (FL-AKB-SEARCH-01, SEARCH:128-133) | A8, decision 4 | L |
+| A10 | Deletion participant; fence at stages 2 and 7 | SP-01 to SP-04, BM-11 but for MR-10; AC 1399, 1401, 1406, 1410; both new groups and =request-stage-order= | a create racing the purge leaves no row | the fence is checked at stage 2 only | A9, CONF-DEL, CONF-FENCE | L |
+| A11 | Export | AC 1366 | tombstones and another subject's rows are absent | live predicate dropped from the export query | A8 | S |
+| A12 | Akaibu takes the place of the stand-in in =full=; pool and readiness; retirement scans; process and image evidence | AC 1419 but for the worker; AKB-POOL-01 to 07, APP-AKB-RET-01 to 06, AKB-SVC-03, 04, 06, 07 | AKB-POOL-04 | readiness uses the blocking checkout (FL-AKB-POOL-01, POOL:174-180) | A10, A11, CORS, decision 12 | L |
+
+Notes:
+
+- *A9 and the coverage rows.* BM-01, 03, 07, 08 and 09 each write the search document, so their rows in the coverage manifest stay =planned= until A9. The alternative is to create the document table in A4 and only the query in A9; then no transition is changed twice. I recommend that alternative if decision 4 is made before A4 starts.
+- *A7 and A4.* The change record is written from A4 on; only its reader comes in A7.
+- *Two watched failures in A12* are the application's: FL-APP-AKB-AUTH-01 and FL-APP-AKB-ENVELOPE-01 (WIRE:94-98).
+- *Test descriptors.* Each new database path in a test keeps one descriptor for the life of the process; =make test= stood at 551 of 1024. Akaibu's suites must reuse one path for each image (P3:1540-1545).
+- *The checkpoint* of slice A: a client can sign in, save, edit, tag, search, synchronize and export.
+
+** Slice B
+
+| ID | Package | Records, ACs, transitions | First failing test | Deliberate defect | Needs | Size |
+|----+---------+---------------------------+--------------------+-------------------+-------+------|
+| B1 | Refresh operations: table, =refresh_metadata=, the three routes, cancellation by delete and by purge | MR-01, MR-07, MR-10, closing BM-07 and BM-11; AC 1250, 1264, 1277, 1358; AKB-META-06, 07, 22 | AKB-META-07 | a terminal operation is reopened (FL-AKB-META-02, META:300-302) | A12, decision 1 | M |
+| B2 | Claim, complete, fail, recover, release, through the leases library | MR-02, MR-04 to MR-06, MR-08, MR-09, MR-12, and the lease half of MR-03; AC 1284, 1294 to 1311, 1326; AKB-META-01 to 05, 08, 09, 13, 17, 20; both lease groups | AKB-META-02 with a barrier | select, then unconditional update (FL-AKB-META-01, META:272-276) | B1 | L |
+| B3 | Extraction, pure: charset, title, description, canonical claim, primary image and its scheme check; contract text and fixtures first | A16:208-224, 1441-1445; AKB-META-14, pure half | an image with a =javascript:= address is dropped | the scheme check is skipped | decision 7 | M |
+| B4 | Publication: page fields, private facts, search fields | BM-05, BM-06, closing MR-03; AC 1275, 1291; AKB-PROJ-01, 02, 04 to 08, AKB-META-11, 18 | AKB-PROJ-01 with a forced index failure | publication commits before the search write (FL-AKB-PROJ-01, PROJ:172-175) | B2, B3 | L |
+| B5 | The worker's iteration with the real transport; conditional fetch; outcome mapping | AC 1288, 1324, 1328, 1331; AKB-FETCH-01 to 05, AKB-META-10, 14, 15; =fetch-targets= | AKB-FETCH-02 | only the first address is checked (FL-AKB-FETCH-01, FETCH:102-104) | B4, FETCHLIB | L |
+| B6 | Worker lifecycle: claim gate, stall, drain, supervisor recovery connection, readiness | AC 1313 to 1320, 1333, 1335, 1412, 1419; AKB-SVC-05, 08, 10 to 12, 14, AKB-META-19, 21 | AKB-SVC-03 and 06 with two instances | one package-global fetcher slot (FL-AKB-LIFE-01, SVC:335-339) | B5 | L |
+| B7 | Periodic pass: refresh retention and idempotency cleanup; the inline cleanup of slice A removed | MR-11, IR-01; AC 1322, 1337, 1340; AKB-META-12, 16, AKB-SVC-13 | an active refresh older than the period survives | the state is missing from the delete's condition | B6, decision 2 | S |
+| B8 | =GET /metadata-refresh-status= | AC 1388 | =403= without =admin= | the operation has the ordinary policy | B6 | S |
+| B9 | Archive backfill command | BM-10; AC 1272, 1342, 1345, 1347, 1354, 1408, backfill half of 1349; AKB-ARCH-01 to 12, AKB-PROJ-03 | AKB-ARCH-01 | dry run uses the reserving path (FL-AKB-ARCH-01, ARCH:241-244) | B7, decision 8 | L |
+| B10 | Process and image evidence: fetch against a local test server, kill and restart during a lease, shutdown during a fetch | repeats 1297, 1307, 1333 on the executable | a killed process's refresh is due at once after restart | the process generation is constant | B6 | M |
+
+Dependency to check: I found no hook in =libraries/lifecycle/src/supervisor.lisp= that runs a service's recovery on the tick; it offers =:on-event=, which must not call back into the supervisor (lines 224-231). B6 needs one, or a service-owned ticker. This is a shared-library matter for that planner.
+
+** Slice C, the service's part
+
+| ID | Package | Records, ACs, transitions | First failing test | Deliberate defect | Needs | Size |
+|----+---------+---------------------------+--------------------+-------------------+-------+------|
+| C1 | Import contract and fixture, then =POST /imports=, its three reads, the source-record map | BM-01 import arm; AC 1368 to 1387, 1280, 1392, 1396, 1423 | the same bytes sent twice create nothing the second time | the map row is written after the batch commits | A12, B1, LIMIT, decision 5 | L |
+
+C1 comes before LEGACY if the two share dispositions and the map; otherwise they are independent.
+
+* Open decisions for the owner
+
+** 1. =refresh_metadata= in slice A
+
+- /How often:/ every create, because the default is true (A16:264-265). It arises only while slice A exists without slice B.
+- /Option a, leave it out:/ slice A's schema has no such member. =POST /bookmarks {"url": "https://example.org/a"}= gives =201= with ="page": null=; adding ="refresh_metadata": false= gives =422=, unknown member. B adds the member, default true. Bookmarks made before B never had a refresh; the client posts one to get a page.
+- /Option b, build the operation in A:/ the table, MR-01, MR-07, MR-10 and the three routes move to A. The same request also makes a =MetadataRefresh= that reads =pending= until B's worker ships, then is fetched. A client that polls waits for weeks; B1 moves to A.
+- /Option c, accept and ignore:/ a client is told nothing. Rejected: it contradicts "the same transaction creates the initial =MetadataRefresh=" (A16:281-282).
+- /Commits later services to:/ under (a), a rule that a member is absent until its behavior exists.
+- /Recommendation:/ a. =full= is not released before Phase 7 (P3:143), so few bookmarks can be made in the gap.
+
+** 2. Expired idempotency records before there is a worker
+
+- /How often:/ every keyed create stores a record; each expires after 24 hours (A03:923-928).
+- /Option a, inline:/ the transaction that inserts a record removes expired ones, as ADR 0003 states for a service with no maintenance worker (A03:963-965). B7 replaces it with the periodic pass.
+- /Option b, a small maintenance worker in A:/ contradicts "Akaibu adds no second worker" (A16:887) unless it becomes the metadata worker later.
+- /Option c, remove nothing until B:/ rows stay until the purge; correct for clients, since an expired record is ignored (A03:929-931).
+- /Client sees:/ no difference in any option.
+- /Commits later services to:/ nothing new. Tenki already uses the inline form.
+- /Recommendation:/ a, with a delete bounded to a fixed number of rows.
+
+** 3. Checkpoints and the cursor key
+
+- /How often:/ at every restart, if =application.cursor-key-ref= is not set: the default is a random key at each start (A09:123-124). ADR 0016 says "Checkpoints do not expire" (A16:397-398).
+- /Option a, leave it optional and say so:/ after a restart, =GET /bookmark-changes?checkpoint=...= gives =422 invalid_cursor= and the client synchronizes from the beginning.
+- /Option b, require the key when =archives= is enabled:/ startup is refused without =KONBINI_APPLICATION_CURSOR_KEY_REF= (=README.org:310=, at the repository root). The checkpoint survives a restart. Changing the key still ends every checkpoint.
+- /Commits later services to:/ under (b), any service with a durable token can require the key.
+- /Recommendation:/ b.
+
+** 4. Search: word rules and order
+
+Two questions, both open in the contract's own gate (SEARCH:152-155).
+
+- /Words, how often:/ any query or text with an accent, a non-Latin script or unusual case. The owner's tags include a few that are not ASCII (common brief).
+  - /a, SQLite's tokenizer as it is:/ its own Unicode tables and, by default, no accents; =cafe= finds =café=. The Lisp parser must be made to agree with tables we do not control.
+  - /b, split and fold in Lisp:/ with the tables TP1 packages, and store the finished words, which SQLite then only separates. One rule for query and text. =cafe= finds =café= only if we choose to drop accents.
+  - Neither finds a part of a run of Chinese or Japanese text, which has no spaces: a title of ten characters is one word.
+- /Order, how often:/ every search with more than one result. SQLite's built-in relevance uses statistics of the whole table, so another subject's bookmarks can change the order, and with it which results survive =limit= (conflict 2).
+  - /a, built-in relevance:/ breaks A16:774-775 as worded.
+  - /b, a fixed order computed from the bookmark alone:/ for example title matches first, then tag, then the rest, newest first within each. Explainable and testable.
+  - /c, newest first:/ simplest; "backend relevance order" (SEARCH:58) would need amending.
+- /Commits later services to:/ Shimbun will want the same word rules for articles; put them in a shared place.
+- /Recommendation:/ words b, dropping accents for search only; order b.
+- /Table shape (no owner decision):/ an ordinary FTS5 table with one column for each field and the bookmark's integer key as rowid; select the rowid, join to the owned live bookmark, compute =matched_fields= in Lisp from the returned bookmark. An external-content index can fall out of step unseen by verification (LEDGER:1715).
+
+** 5. Where =GET /export= and =POST /imports= go
+
+- /How often:/ an export whenever a subject wants a copy; an import seldom, and not for the legacy data, which has its own command.
+- /Option a:/ export in A, import in C before the legacy command, which can reuse the dispositions.
+- /Option b:/ both in A. Adds the import contract, the fixture and the body limit to a slice that already has twelve packages.
+- /Option c:/ import after the cutover. Slice C is smaller; AC 1280, 1392, 1396 and 1423 stay open at the phase's end.
+- /Client sees under a:/ =GET /api/v1/archives/export= works after A; =POST /api/v1/archives/imports= is =404= until C.
+- /Recommendation:/ a.
+
+** 6. Enrichment of imported bookmarks
+
+- /How often:/ once, at cutover, for every imported record.
+- /Why it arises:/ "An import never requests a metadata refresh" (A16:670); retrying in bulk is deferred (A16:1479-1480); and an imported bookmark is no archive candidate, because a candidate's last refresh must have failed (ARCH:81-87).
+- /Option a, accept:/ every imported bookmark has ="page": null= for ever, unless a client posts =/bookmarks/{id}/metadata-refreshes= for it.
+- /Option b, a client script:/ one request with a key for each record; nothing to build. The rate limit applies.
+- /Option c, an operator command/ that creates refreshes for live bookmarks with no page and no earlier refresh, a bounded number at each run. Needs an amendment to ADR 0016 and, being a command that writes subject data, stops =serve= (A12:638-643).
+- /Option d, the legacy import writes them/ behind an option of the command. Amends A16:670-671.
+- /Commits later services to:/ c or d gives the pattern for Shimbun's import.
+- /Recommendation:/ b first, since it builds nothing; decide c or d only if it proves too slow.
+
+** 7. An HTML parser, and the rules of extraction
+
+- /How often:/ every successful page fetch in slice B.
+- /Why it arises:/ the fetch contract says it does not define HTML extraction (META:37-39), and no approved library parses HTML; AGENTS.md asks that any new dependency be put to the owner.
+- /Option a, Plump:/ the library the predecessor used (the predecessor's repository, its =.asd=). One more pinned Lisp dependency; its behavior on hostile input, such as deep nesting, needs tests (UNVERIFIED).
+- /Option b, our own scanner of the document head:/ reads only =title=, =meta= and =link= and stops at =body= or a size limit. No dependency; more code of ours; fewer pages understood.
+- /Commits later services to:/ Shimbun must clean article HTML (A17, =decisions/0017-reader-capability-resources-and-api.org:345=), which needs a real parser. Option a is then reused.
+- /Recommendation:/ a, after a short test of hostile inputs; write the extraction contract, including charset rules, as the first step of B3.
+
+** 8. The archive provider
+
+- /How often:/ only when an operator runs the backfill command.
+- /Why it arises:/ records speak of a "configured archive provider identity" (ARCH:138-139); none names a provider or a key. The predecessor used the Internet Archive.
+- /Option a:/ the Internet Archive fixed in the code, called through =konbini.lib.fetch=; no key. The bookmark's =archive= then links to =web.archive.org=.
+- /Option b:/ provider and base address as configuration keys. One provider exists, so the keys have one useful value.
+- /Option c:/ drop the backfill from Phase 4. BM-10 and four ACs stay open. With decision 6 as it stands, imported bookmarks are not candidates anyway.
+- /Commits later services to:/ a answers the question ADR 0018 left open (A18:855) and needs a line there.
+- /Recommendation:/ a, as the last large package of B, so that it can be dropped without touching the rest.
+
+** 9. The provisional fetcher keys
+
+- /How often:/ read once at each start. ADR 0016 requires that Phase 4 confirm them (A16:1458-1460).
+- /Concern:/ =batch-size= may be 1000, and it bounds the refreshes one claim takes (A09:299-300). If all are fetched at once, that is 1,000 connections; if one after another, one iteration outlasts the lease.
+- /Option a:/ confirm names and ranges as they stand. /Option b:/ confirm the names, lower the upper bound of =batch-size= to a number the spike supports, and give =user-agent= a Konbini default without =akaibu=.
+- /Commits later services to:/ Shimbun's feed keys will follow the pattern.
+- /Recommendation:/ b.
+
+** 10. URL cases the contract leaves open
+
+- /How often:/ rarely in saved links; each has to be answered once, because the key cannot change later without a migration.
+- /Cases/ (URL:69-75, 173-174): =https://user:pw@example.org/=; a host in another script; an IPv6 host; =https://example.org= against =https://example.org/=; a query left empty once tracking is removed.
+- /Option a:/ keep the narrow rule: each is stored as given and compared as text, except a leftover =?= which is removed. =https://example.org= and =https://example.org/= are then two bookmarks.
+- /Option b:/ treat an empty path as =/=, and refuse user names and passwords in a URL with =422 invalid_url=, so that no password is stored or exported.
+- /Commits later services to:/ nothing; Shimbun has its own feed keys.
+- /Recommendation:/ b for those two, a for the rest. Check the legacy data for both first.
+
+** 11. Accepting the drafts
+
+- /How often:/ once. The state model waits for a review with this plan (SM:77-79), and each contract has its own acceptance gate.
+- /Option a:/ approving the plan accepts the model and the contracts as they stand, with the conflicts below answered package by package. This is what was done for Koseki (P3:1012-1016).
+- /Option b:/ a separate review first. It delays A1.
+- /Afterwards:/ under a, each file's status line says accepted with the plan's date; an author of A4 can cite it as binding.
+- /Commits later services to:/ the same step for Shimbun and Tenki.
+- /Recommendation:/ a, but with conflicts 1 and 2 settled in the approval itself.
+
+** 12. The stand-in, and the Pinboard import
+
+- /The stand-in, how often:/ once, in A12. 32 files outside the fixture itself name =fake-akaibu=, and it holds tests of the application, not of Akaibu.
+  - /a:/ =full= binds the real service and the stand-in stays as a fixture for tests that need a small participant. /b:/ it is deleted, as =fake-koseki= was (P3:1964-1967), and its tests move.
+  - /Recommendation:/ a for slice A, b when the last test has moved.
+- /The Pinboard import, how often:/ only if somebody has a Pinboard file. The owner's legacy data now has its own command.
+  - /a:/ not built in Phase 4; AC 1416 and half of 1349 are deferred by a note in ADR 0016. /b:/ built in C beside the legacy command.
+  - /Recommendation:/ a, unless the owner has such a file.
+
+* Record gaps and conflicts
+
+Each needs a ledger row or an amendment; none was chosen here.
+
+1. *Blocks A7. The change position is exposed by the cursor codec.*
+   - A16:383-384: "The change position itself is never exposed."
+   - DELTA:120-121: "A cursor is opaque, versioned, integrity-protected, and never exposes raw change values".
+   - =libraries/http/src/cursor.lisp:20-21=: "The token is not encrypted: a client can read the version, the issue time and the position."
+   - It matters across subjects too: the bound is "the greatest committed sequence for Akaibu" (DELTA:99-100), so two synchronizations tell a client how much everybody else changed. One way out: take the bound among the subject's own changes, and put the identifier of a change in the token in place of its sequence.
+2. *Blocks A9. Relevance order depends on other subjects.*
+   - SEARCH:58: "Result ordering is the configured backend relevance order".
+   - A16:774-775: "No list, count, search result, conflict, or import disposition depends on another subject's data." See decision 4.
+3. *Checkpoint life.* A16:397-398: "Checkpoints do not expire"; A09:123-124: "a random key made at each start, so a cursor does not outlive the process unless the key is set". Also, the codec demands an age limit (=libraries/http/src/cursor.lisp:223=). See decision 3.
+4. *Cleanup without a worker.* A16:884-887: "The metadata worker's periodic pass removes expired idempotency records"; A03:963-965: "A service with no maintenance worker removes them inline". Slice A has no worker. See decision 2.
+5. *Search rebuild after a Pinboard import.* SEARCH:83-86: a rebuild is required "after an operator import whose own contract ends with a rebuild: the Pinboard import"; PIN:114-116: "It does not rebuild the search index". The state model agrees with PIN (SM:407-408).
+6. *Archive calls.* ARCH:114-115: lookup and download run "through the AK-08 safe transport"; A18:855 defers "Whether the fetch library also serves the archive provider calls in Akaibu". See decision 8.
+7. *Remote adapter text against the owner's decision 2.* APPR:221-222, 228, 954-955, 1035, 1083, 1100; A09:162-168; the remote-adapter passages of ADR 0001 (=decisions/0001-modular-monolith-boundaries.org:460-465=) and A03:1556. APPR:1035 reads "Switch the Akaibu port from remote to local; keep the remote contract tests." Listed, not planned.
+8. *Search fixture manifest.* =characterization/akaibu-bookmark-search-fixture-manifest.org:41= gives the rebuild to AKB-SEARCH-05; the contract gives it to AKB-SEARCH-06 (SEARCH:120). Line 27 of the manifest calls metadata "Excluded until the AK-07 metadata contract decides", which PROJ has since decided.
+9. *Outcome name.* MUT:238 says =bookmark_revision_precondition_failed=; MUT:87-88 says =revision-precondition-failed= "is the one name".
+10. *Duplicate outcome.* URL:96 and 132 use =live_bookmark_url_conflict=; the wire code is =duplicate_bookmark= (A16:823). Not a contradiction, since ADR 0016 maps outcomes, but the import keeps the first spelling as a reason code (A16:653).
+11. *Title and description against the legacy data.* A16:185-186: a title has "no control characters", a description only line feeds and tabs. The brief reports some legacy titles with a line break and some descriptions with CR. For the import planner.
+12. *Missing:* an extraction contract, the image in META and PROJ (A16:1441-1445), a tag-deletion fixture (A16:1438-1440), an import contract (A16:1446-1449), any archive-provider key (A09:159 names a group of settings).
+
+* Risks and anything unverified
+
+- *Size of slice A.* Twelve packages, six of them large, before the owner sees the service in =full=. A natural earlier look is after A8.
+- *Search statistics.* The claim that FTS5's built-in relevance uses table-wide counts is from general knowledge of SQLite, not from a test here: UNVERIFIED. So is the tokenizer's default handling of accents.
+- *Delta cost.* The latest change for each bookmark over a long history needs an index on subject and sequence; no measurement was made. No record purges change records (A16:1476-1477), so the table only grows.
+- *Export size.* The export is one document with no pagination (A16:622-623). Whether the response path can stream it was not checked: UNVERIFIED.
+- *Tag rename cost.* A tag on thousands of bookmarks changes each in one transaction (A16:439-443) and holds the write lock; not measured.
+- *BM-01's import arm* is exercised only in C, so a fault in =created_at= preservation appears late.
+- *Package sizes* are judgments, not estimates from data.
+- *Not checked:* whether every test that names =fake-akaibu= could run against the real service.
+- *Checks run:* reading and =rg= only. No build, no test, no git command that changes anything.

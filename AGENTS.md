@@ -25,9 +25,9 @@ slice, closed on 2027-01-01 (`.plans/phase-03-koseki.org`, "Review
 record"): the first real service, under `services/koseki/`, with the real
 stage 1 of the request path, the idempotency, leases and deletion
 libraries, and account deletion. Phase 4 is the Akaibu service cutover
-(`.plans/konbini-rearchitecture-approach.org`, "Phase 4"). It has no plan
-yet: write `.plans/phase-04-*.org` and have the owner approve it before any
-Phase 4 code. The Phase 3 plan's "Out of scope" says what Phase 4 inherits.
+(`.plans/konbini-rearchitecture-approach.org`, "Phase 4"). Its plan,
+`.plans/phase-04-akaibu.org`, was approved on 2027-01-01; no Phase 4 package
+has started. The planners' reports are in `.plans/phase-04-inputs/`.
 
 - Build in the order of the plan's work packages. Each package starts with
   a failing test and names the deliberate defect that must make it fail.
@@ -46,8 +46,8 @@ The repository also holds the build toolchain and the spikes:
   test-first rule and from nothing else. Never copy spike code into the
   product, and never make anything outside `spikes/` depend on it.
 - No service, library or application code is written until its phase
-  begins. Until a Phase 4 plan is approved that means nothing beyond
-  Koseki and the libraries Phase 3 built, but for work the owner names.
+  begins. Phase 4 is built in the order of its plan's packages; nothing beyond
+  them, but for work the owner names.
   `CHANGELOG.md` is created with the first release.
 - The state models, the verification plan and the accepted decision
   records are frozen against review-and-fix rounds. Record a defect in

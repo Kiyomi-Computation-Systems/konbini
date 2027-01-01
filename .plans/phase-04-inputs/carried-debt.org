@@ -1,0 +1,489 @@
+#+title: Phase 4 input: carried debt, CORS, and the remote-adapter text
+#+date: 2027-01-01
+
+Planning input, not a plan and not a decision.
+
+Citations are =path:line= at commit b8b18fb. Short names:
+
+| Short | File |
+|-------+------|
+| D/nnnn | =.plans/decisions/nnnn-*.org= |
+| P1, P2, P3 | =.plans/phase-01-platform-spine.org=, =phase-02-front-door.org=, =phase-03-koseki.org= |
+| APP | =.plans/konbini-rearchitecture-approach.org= |
+| FL | =.plans/characterization/failure-ledger.org= |
+| KO | =.plans/characterization/behavior-catalog.org= |
+
+"AC n" is the nth checkbox or numbered item of a record's acceptance
+criteria; "EV n" is the nth bullet of "Enforcement and verification".
+
+* 1. Summary
+
+- Eight packages of this area, all in slice A: three for CORS, one body
+  limit, one for route and composition cost, one test fix, one timing run
+  with the quick check, one of record text. Slices B and C get obligations
+  for other areas' packages, listed in section 4, and no package of their own.
+- Four items labelled "Phase 4" do not belong to Akaibu and should move: a
+  capability's own =422= code (Phase 5), a non-JSON body (Phase 6), ADR 0007
+  AC 25 (Phase 6), ADR 0002 AC 8 as worded (Phase 6).
+- One item should be dropped: the backup copied in bounded steps. Its cost
+  is a wait of about a second when an operator interrupts a large backup.
+- CORS needs one fact from the owner first: where the browser client is
+  hosted. On a sibling subdomain the session cookie works as it is. On an
+  unrelated site it does not, and that client cannot mint a token either.
+- No accepted record forbids dropping the remote adapters. Two enforcement
+  bullets and one migration consequence need a dated "not applicable" note.
+- No record conflict blocks slice A's start. Two sentences must be settled
+  before the CORS packages (section 6, G1 and G2).
+
+* 2. What the records require
+
+** Slice A: carried debt
+
+| Item | Its own text | Can Phase 4 close it? | Goes to |
+|------+--------------+-----------------------+---------|
+| Body limit of one operation | P2:178 "A body limit that one operation declares in its manifest". D/0016:745-747 gives =POST /imports= =akaibu.import.max-body-bytes=, default 8 MiB, 1 to 64 MiB; D/0016:1379 is its AC | Yes | DEBT-7 builds the mechanism; the API area's =POST /imports= package meets the AC |
+| Route lookup and composition time | P2:209 "measured before the real services add their routes; composition time, which is quadratic (10 s at 1,000 operations)"; FL:1473 (FL-OAS-03) | Yes | DEBT-3 |
+| Quick check at preflight | P2:193, P2:1235-1237 "decided in Phase 4, with Akaibu's database ... A timing run on a large synthetic database comes first"; FL:1642 (MD-LIF-50) | Yes | DEBT-8 |
+| Backup in bounded steps | P2:193, P2:1242-1243; FL:1636 (MD-LIF-44) | Yes, or drop it (decision 5) | DEBT-1 if kept |
+| The process test that fails by timing | FL:1722 (FL-APP-25): "the test must wait for the backup to be under way, and must not meet a busy database" | Yes | DEBT-1 |
+| =deletion-participant=, =request-stage-fence=, the probe after stage 2, the fix of the deletion interface | P3:133 | Yes | Participation area |
+| =TagValue= and the tags library | P3:131, P2:191; P1:1292 (TP1 vectors first) | Yes | Tags area |
+| A second provider of the archives | P2:210; D/0003:1556-1557; AC 3 of ADR 0008, D/0008:468-471 | Yes: keep =fake-akaibu='s contract part as a test-only provider of the real manifest | API area |
+| ADR 0003 EV 2 with the real Akaibu, FU 4 and 5; EV 10, 11, 13; AC 7, 8, 11, 12 in full | P2:183, 184, 190 | Yes for Akaibu's operations; EV 10, 11 and 13 repeat for each later service | API area |
+| Strong =If-Match=, =412= on a bookmark | P2:176 | Yes | API area |
+| The participant's delete function also calls =delete-subject-records!= | P3:1616-1619 "Nothing holds this until Phase 4's suite" | Yes | Participation area |
+| A command that locks every participant database | P3:1389-1391 | Built for =purge-unknown-subjects= (P3:1808-1809); reuse is proved by the import | Slice C |
+| ADR 0009 AC 4 | D/0009:445 "Local Akaibu and Shimbun reject remote base URL, breaker, timeout, and response-cache settings" | Akaibu's half; Shimbun's in Phase 6 | Akaibu's configuration package |
+| Four follow-ups of ADR 0016 | D/0016:1436-1449: confirm the keys, the tag-deletion fixture, the =image= contract, the import contract | Yes; =image= is slice B | API, tags and fetch areas |
+| FL-AKB-LIFE-01, FL-AKB-POOL-01 | P1:148; FL:341, FL:360 | Yes | Akaibu's store and lifecycle packages |
+
+Items that the label "Phase 4" does not fit:
+
+| Item | Why it moves | New phase |
+|------+--------------+-----------|
+| A =422= code of a capability's own (P3:1320-1322; FL:1693) | Akaibu puts its codes inside =validation_error= (D/0016:826-827) and its two own problem codes are =409= (D/0016:823-824). The need is Tenki's =place_not_found= (D/0013:832) | 5 |
+| A request body that is not JSON, and the =406= of such an operation (P2:179, labelled "4, 5"; P3:138) | The import is =application/json= (D/0016:629) and so is the export (D/0016:606). The need is =POST /opml-imports=, =application/xml= (D/0017:628) | 6 |
+| ADR 0007 AC 25 (P3:134) | "survives the replacement of a Shimbun fetch work item" (D/0007:1475-1476) | 6 |
+| ADR 0002 AC 8 (P2:189; P3:141) | "includes all four service" (D/0002:1216). After Phase 4 two of four are real | with the last service |
+| A record that a service "runs none" of a suite's groups (P2:203; P3:135) | "first service that needs it". Akaibu has a row for each suite it uses (=.plans/verification/conformance-groups.tsv:6-12=) | first service that needs it |
+| Remote adapters; a remote provider's place in the profile; upstream payloads (P3:139; P2:187, 200) | Owner, 2027-01-01: none is built | none; see section 6 |
+
+** Slice A: CORS
+
+| Rule | Source |
+|------+--------|
+| Konbini owns CORS at the outer shell; providers add no CORS header and no wildcard =OPTIONS= route | D/0003:1155-1156 |
+| Origins, methods, request headers, exposed headers and credential behavior "are validated application configuration"; an origin is matched exactly; never a wildcard origin with credentials | D/0003:1158-1161 |
+| Preflight comes before authentication and is judged against the composed route policy; real unauthorized requests keep their normal errors; =Vary: Origin= | D/0003:1163-1166 |
+| =OPTIONS= is the "Application-supplied capability and CORS response" | D/0003:505 |
+| A provider's =OPTIONS= handler is refused | D/0003:348 |
+| =:transport= route kind, no =operationId=, only the application's preflight on the first allowlist; it runs no domain operation and shadows nothing | D/0008:264-272 |
+| AC 8 of ADR 0008: an undeclared transport route fails; the preflight "cannot dispatch a domain operation" | D/0008:485-487 |
+| Session cookie =SameSite=Lax=, no =Domain= | D/0004:96-98 |
+| CSRF token in =X-CSRF-Token=; the edge checks =Origin= on unsafe requests; token requests are exempt from CSRF | D/0004:107-113 |
+| =Origin= "compares against =application.public-origin=" | D/0014:835-836 |
+| The =https= rule and the forwarded-address rule cover every request under =/api/v1= before authentication, so a preflight too | D/0014:820-831 |
+| At the in-flight limit "a further =/api= request" gets =503= before authentication, so a preflight too | D/0007:1540-1543 |
+| "Allowlisted preflight is transport-only; invalid origin cannot dispatch a domain operation." | KO:113 |
+| CORS is a package of its own before the first client | P2:196; P3:142 |
+| Whether a =405='s =Allow= lists =OPTIONS= is decided with this package | P2:833-835 |
+
+No record names a CORS key. The characterization inventory has a provisional
+=application.cors.allowed-origin=, with the predecessors' default =*=
+(=.plans/characterization/configuration-inventory.tsv:24= and =:36=).
+
+** Slice B
+
+| Item | Its own text | Can Phase 4 close it? |
+|------+--------------+-----------------------|
+| ADR 0009 AC 7 | D/0009:451-453: a lease key not greater than its work bound, "for example =akaibu.metadata.lease-seconds= equal to the fetch deadline plus 30 seconds", fails and names both keys | Yes; the example is Akaibu's |
+| ADR 0007 AC 26 | D/0007:1478-1484: several items leased when a process ends; "a pool with several slots works on one item" | Partly. The first clause needs several leased items; the pool clause needs a worker with slots. Whether Akaibu's refresh worker has slots is the worker area's question; if it has one, the pool clause stays with Phase 6 |
+| ADR 0007 AC 27 | D/0007:1485-1489: the one item that ends the process each time reaches its limit; "the items first leased beside it" reset to 0 | Same condition as AC 26 |
+| ADR 0012 AC 45, worker clause | D/0012:1134-1136 "a worker result is discarded"; P3:144; FL:1718 | Yes |
+| Attempt-charging mode of leases run by a service | P3:136 | Yes |
+| Akaibu writes the cancelled row at MR-07; the refresh waives both checkpoints | P3:1559; P3:1591 | Yes |
+| What counts as a held lease, looked at again "when real fetch times exist" | D/0007:1600-1604 | First look only; Shimbun's times come in Phase 6 |
+| ADR 0007's wording of recovery: "expired token" or "token and expiry" | P3:1598-1601; FL:1708; D/0007:519-522 | Yes, one sentence, before the worker |
+
+** Slice C
+
+| Item | Its own text | Can Phase 4 close it? |
+|------+--------------+-----------------------|
+| The import runner and its rehearsal | P3:132; P1:149 | Yes for Akaibu |
+| ADR 0014 AC 46, ADR 0012 AC 41: an import refuses a subject that is not active; the archive backfill skips and counts | D/0014:1105; D/0012:1121-1122; P3:48-50 | The import half in C. The backfill half needs the backfill command (B) |
+| ADR 0012 AC 40, import half: a full reconciliation pass first | D/0012:1117-1120 | Import and backfill yes. The Pinboard import only if that command is built |
+| ADR 0004 AC 8 | D/0004:335-337: explicit target subject; no usable legacy credential; an unassignable record is quarantined | Yes |
+| ADR 0004 AC 7, legacy half; ADR 0009 AC 13 | D/0004:331-334; D/0009:473-474 on the sealing-key reference | See G6: no import of tokens is planned |
+| FL-KOS-ID-01 | FL:214 "unassigned legacy user falls back to login-name match" | Yes |
+| Commands that write subject data lock every participant database | P3:1389-1391 | Yes |
+
+* 3. What exists already
+
+** CORS and =Origin=
+
+- =apps/konbini/src/authentication.lisp:74-97=: =origin-fault= (a session on
+  an unsafe method: absent and foreign are both refused) and
+  =anonymous-origin-fault= (foreign refused, absent passes). Both compare
+  with one string, =string==.
+- =apps/konbini/src/dispatch.lisp:476-496=: reads
+  =application.public-origin=, writes the event =origin_refused= without the
+  header's value. =:498-529= is the transport stage, where the public
+  operations' =Origin= is judged.
+- =apps/konbini/src/dispatch.lisp:189-192=: the one place every dispatched
+  answer passes, which adds =X-Request-ID=. CORS headers fit there.
+- =apps/konbini/src/configuration.lisp:158-171=: =public-origin?= as a
+  validator, and =application.proxy.trusted-addresses=, the pattern for a
+  comma-separated key whose empty value is =none=.
+- =libraries/http/src/manifest.lisp:13=: the route kinds are =:normal=,
+  =:administration= and =:non-json=. There is no =:transport=.
+- =libraries/http/src/table.lisp:690-691=: =OPTIONS= is never in the =Allow=
+  set. Today =OPTIONS= on a known path is =405= and on an unknown one =404=.
+- Nothing in the code writes =Vary= or an =Access-Control-= header. The
+  contract suite looks only for a fixed list of headers
+  (=libraries/openapi/src/contract.lisp:759-777=), so new ones would pass
+  undocumented and unchecked.
+- Tests that pin today's behaviour and will change:
+  =libraries/http/tests/manifest-tests.lisp:164= and =:321=,
+  =apps/konbini/tests/http-tests.lisp:17=,
+  =apps/konbini/tests/anonymous-origin-tests.lisp=,
+  =apps/konbini/tests/authenticator-tests.lisp:467=.
+- =scripts/tests/full-test.sh:585-603= sends cookies, CSRF tokens and a
+  foreign =Origin= to the built =full= executable.
+
+** The other items
+
+- Body limit: one global number, passed at
+  =apps/konbini/src/dispatch.lisp:677=; its key allows at most 16 MiB
+  (=apps/konbini/src/configuration.lisp:145=), a quarter of the largest
+  import limit.
+- Backup: one =sqlite3_backup_step= of all pages,
+  =libraries/sqlite/src/backup.lisp:31-48=.
+- =verify-db= runs =integrity_check=, =libraries/sqlite/src/verify.lisp:21-22=.
+  =serve= runs neither it nor =quick_check= (FL:1642).
+- The interrupt test: =scripts/tests/operator-test.sh:315-331=.
+- Open pull request 135 bounds the request head at 16 KiB, answers =431=, and
+  changes =dispatch.lisp=, =listener.lisp=, =problems.lisp=, =base.yaml= and
+  the contract tests. The CORS packages touch the same files and should start
+  after it merges. Read from the pull request, not from this tree.
+
+* 4. Proposed work packages
+
+** Slice A, in build order
+
+*** DEBT-1. The interrupt test waits for the backup (S)
+
+First, because a test that fails by chance costs every later package.
+
+- /Builds:/ a wait for a sign that the copy is under way, and a database
+  nobody else holds, for both the =TERM= and the =INT= case.
+- /Answers:/ FL-APP-25 (FL:1722).
+- /First failing test and defect:/ hold the database busy in front of the
+  backup; today's test fails as in the ledger. Defect: signal before the
+  child has started the copy; the test must report that, not pass.
+- /Depends on:/ nothing. If decision 5 keeps the bounded copy, it is built
+  here and the package becomes M.
+
+*** DEBT-2. Record text for the remote adapters (S, no code)
+
+- /Builds:/ the notes and edits of section 6, "Remote-adapter text", after
+  the owner approves the wording; one ledger row.
+- /Answers:/ owner decision of 2027-01-01. No AC.
+- /Depends on:/ decision 6.
+
+*** DEBT-3. Route lookup measured, composition in one walk (S)
+
+- /Builds:/ a timing of =find-route= on the =full= table and on a synthetic
+  one of 200 routes, recorded in the plan; composition that walks the
+  document once from all roots instead of once for each operation.
+- /Answers:/ P2:209; FL-OAS-03's time. The ledger has 0.16 s at 100
+  operations, 2.4 s at 500 and 10 s at 1,000, by the count of schemas (FL:1487).
+- /First failing test and defect:/ a count of schema visits that must grow
+  linearly from 100 to 400 operations. It counts visits, not seconds, so it
+  does not depend on the machine. Defect: start the walk again for each
+  operation.
+- /Depends on:/ nothing. Before the API area's routes.
+
+*** DEBT-4. The allowed origins (S)
+
+- /Builds:/ =application.cors.allowed-origins=, a comma-separated list,
+  default =none=; each entry passes =public-origin?=; =*=, =null= and a
+  repeated entry are refused. One pure function answers whether an origin is
+  allowed: the public origin or a listed one. Both faults of
+  =authentication.lisp= use it.
+- /Answers:/ D/0003:1158-1161 for origins. Needs the amendment of G2 and a
+  line in ADR 0009 for the key.
+- /First failing test and defect:/ with =https://app.example.net= listed, a
+  session write from it reaches the handler; from
+  =https://app.example.net.evil= it is =403=. Defect: a prefix match.
+- /Depends on:/ decisions 1 and 2; pull request 135.
+
+*** DEBT-5. =OPTIONS=: the =:transport= descriptor and the preflight (M)
+
+- /Builds:/ one application-owned =:transport= descriptor, outside the
+  compared set of routes and operations; the answer to =OPTIONS= under
+  =/api/v1=. Order: request identifier, in-flight admission, the transport
+  rules of ADR 0014, then the preflight. No rate-limit entry, no
+  authenticator, no body read, no service call.
+- Answers: =204= for an allowed preflight; =204= with =Allow= for a plain
+  =OPTIONS= on a known path; =403 forbidden= for a foreign origin, with the
+  event =origin_refused=; =404= for an unknown path; =405= for a method the
+  path does not have. =Allow= lists =OPTIONS= from now on.
+- /Answers:/ D/0008:485-487 (AC 8, in full, both halves); D/0003:1163-1165;
+  D/0003:505; KO-03's first half.
+- /First failing test and defect:/ a preflight for a =PUT= under
+  =/api/v1/accounts= from a listed origin is =204= with no credential, and
+  the recording authenticator and handler were not called. Defects: run the
+  authenticator first; register a second =:transport= route, which must stop
+  the composition.
+- /Depends on:/ DEBT-4, decisions 3 and 4.
+
+*** DEBT-6. CORS headers on every answer, shown on the executable (M)
+
+- /Builds:/ =Access-Control-Allow-Origin=, =-Allow-Credentials= and
+  =-Expose-Headers= on every dispatched answer to a listed origin, errors
+  included; =Vary: Origin= on every answer under =/api/v1=, whatever the
+  origin; the contract suite told of these headers, so that a missing one
+  fails.
+- A run against the built =full= executable with a listed origin: preflight,
+  sign-in, CSRF token from the body, a write, a =401=, a =404=.
+- /Answers:/ D/0003:1165-1166 and, with DEBT-4 and DEBT-5, the CORS section in
+  full.
+- /First failing test and defect:/ a =401= to a listed origin carries
+  =Access-Control-Allow-Origin=. Without it a browser hides the status from
+  the client's code, which sees only a network failure. Defects: add the
+  headers on success only; omit =Vary= when no =Origin= was sent.
+- /Limit, to be written down:/ answers the server makes itself (the =503=
+  past the accept limit, =apps/konbini/src/listener.lisp:485=) cannot carry
+  them. The =431= of pull request 135 is given nothing of the request, so it
+  cannot either.
+- /Depends on:/ DEBT-5.
+
+*** DEBT-7. A body limit that one operation declares (M)
+
+- /Builds:/ an optional limit in an operation's manifest, given as a value
+  the provider took from its configuration; the stages use it in place of the
+  global number, for the declared length and while reading; the published
+  document states it.
+- /Answers:/ P2:178; the mechanism of D/0016:745-759. AC D/0016:1379-1381
+  is finished by the API area's =POST /imports= package.
+- /First failing test and defect:/ with a fixture operation of 2 MiB beside
+  one without a limit, a 1.5 MiB body is accepted by the first and =413= by
+  the second, also when it comes in chunks with no declared length. Defect:
+  apply the limit to the declared length only.
+- /Depends on:/ nothing. Needed only if =POST /imports= is in Phase 4.
+
+*** DEBT-8. The quick check: a timing run, then the decision (S)
+
+- /Builds:/ a synthetic Akaibu database of 1 GB and of the expected size, the
+  time of =quick_check= on each, and, if decision 7 says so, the check in the
+  preflight.
+- /Answers:/ MD-LIF-50 (FL:1642); the word "corrupt" in D/0005:708-709 (AC 10).
+- /First failing test and defect:/ overwrite the last page of a migrated
+  database; =serve= must refuse before the bind. The ledger records that it
+  answers =200= today. Defect: run the check and ignore its rows.
+- /Depends on:/ Akaibu's schema, so it stands last in slice A.
+
+** Slice B: no package of this area
+
+Obligations for the fetch and worker area's packages: ADR 0009 AC 7; ADR 0007
+AC 26 and 27 as far as section 2 says; ADR 0012 AC 45's worker clause, whose
+deliberate defect is a completion that does not ask the fence; the
+attempt-charging conformance run; MR-07's cancelled row; the one-sentence
+amendment of ADR 0007 before the worker is written; the first look at
+held-lease times at the slice's gate.
+
+** Slice C: no package of this area
+
+Obligations for the import area's packages: the table "Slice C" of section 2.
+The approach plan's "Switch the Akaibu port from remote to local" (APP:1035)
+is replaced by the owner's cutover: stop the old service, import, point the
+client at Konbini; to go back, start the old service on its untouched
+database.
+
+* 5. Open decisions for the owner
+
+One example runs through decisions 1 to 4. Konbini is at
+=https://api.example.net=. The client is a web page that signs in and edits a
+bookmark.
+
+** Decision 1. Where is the browser client hosted?
+
+/How often:/ decided once, for the first client. It matters on every request
+of that client.
+
+| | (a) Sibling subdomain, =https://app.example.net= | (b) Another site, =https://bookmarks.example.org= |
+|-+--------------------------------------------------+---------------------------------------------------|
+| Configuration | =KONBINI_APPLICATION_CORS_ALLOWED_ORIGINS=https://app.example.net= | The same with the other origin |
+| Sign-in | =fetch(".../sessions", {credentials: "include"})=; the cookie is kept and sent | A =Lax= cookie is not sent on a cross-site =fetch= |
+| Editing a bookmark | Cookie, =X-CSRF-Token=, =Origin=: works | Only with =Authorization: Bearer= |
+| Getting a token | Not needed | The client cannot: creating or rotating a token needs a session (D/0014:569, 571). The user creates it elsewhere and pastes it |
+| Records | No change to ADR 0004 | The same, or =SameSite=None=, which amends D/0004:96-98 and still fails where a browser blocks third-party cookies |
+
+- /Commits later services to:/ nothing; they never see an origin.
+- /Recommendation:/ (a). Keep =SameSite=Lax=. Bearer tokens still work from
+  any listed origin.
+
+** Decision 2. Local development of the client
+
+/How often:/ every day for whoever writes the client; never in production.
+=public-origin?= takes =https= only, so a page at =http://localhost:5173=
+can never be listed.
+
+- (a) Entries =http://localhost:PORT= and =http://127.0.0.1:PORT= are
+  accepted only when =application.transport.allow-insecure= is true. The
+  developer sets two variables and the page works.
+- (b) =https= only. The developer runs a local TLS proxy for the page.
+- /Recommendation:/ (a). =allow-insecure= already means "local development
+  only" (D/0014:812) and already logs a warning at the start.
+
+** Decision 3. What is configuration and what is fixed?
+
+/How often:/ a deployment would change a method or header list only if its
+client sent a header Konbini does not know. No such case is known.
+
+- (a) Only the origins are a key. Methods come from the route table. Request
+  headers are fixed: =Authorization=, =Content-Type=, =X-CSRF-Token=,
+  =If-Match=, =If-None-Match=, =Idempotency-Key=. Exposed: =ETag=,
+  =Location=, =Retry-After=, =X-Request-ID=, =WWW-Authenticate=, =Allow=,
+  =Content-Disposition=. Credentials are on for a listed origin. A preflight
+  is kept for 600 seconds.
+- (b) Five keys, as D/0003:1158 reads literally. An operator who leaves
+  =If-Match= out gets a client that can read bookmarks and edit none.
+- /Commits later services to:/ under (a), a service that adds a header adds
+  it to one table in the application.
+- /Recommendation:/ (a), with the sentence of ADR 0003 amended (G1).
+
+** Decision 4. What does a listed origin get?
+
+/How often:/ matters only when a listed origin is compromised or is run by
+somebody else.
+
+The CSRF token reaches the page in the body of the sign-in and of
+=GET /sessions/current= (D/0014:589-590), which a listed origin may read. So
+a page on a listed origin can do everything the signed-in user can.
+
+- (a) Accept that, and say it in the README beside the key.
+- (b) Separate rights for each origin. A new mechanism; no record has it.
+- /Recommendation:/ (a). The list is for the owner's own clients.
+
+** Decision 5. Drop the backup in bounded steps?
+
+/How often:/ only when an operator presses Ctrl-C, or a stop signal arrives,
+during =backup=. The wait was 1.2 s on a 1.5 GB copy (FL:1636).
+
+- (a) Drop it. Ctrl-C during a 1.5 GB backup answers after about a second.
+- (b) Build it. Ctrl-C answers within one step. =backup= also runs beside
+  =serve=, and SQLite starts a stepped copy again when another process writes
+  between steps, unless the source is held in one read transaction. That
+  needs its own tests. (The restart is from knowledge of SQLite, UNVERIFIED.)
+- /Recommendation:/ (a), recorded in MD-LIF-44. This removes an item the
+  owner sent to Phase 4, so it needs the owner's word.
+
+** Decision 6. How the records say that there is no remote adapter
+
+/How often:/ once.
+
+- (a) One dated note in ADR 0001 and one in ADR 0003: these sentences apply
+  only if a remote adapter is ever built. The approach plan's lines are
+  edited. Example: after D/0001:586 stands "(Not applicable while no remote
+  adapter exists. Owner, 2027-01-01.)".
+- (b) Delete the remote option from the records. About thirty places change,
+  and a later split of a service would have to write it again.
+- (c) Only a ledger row. A reader of ADR 0001 still finds a contract suite
+  that does not exist.
+- /Recommendation:/ (a).
+
+** Decision 7. The quick check at every start
+
+/How often:/ a damaged page needs a failing disk or a bad copy: rare. The
+check would run at every start.
+
+- (a) =serve= runs =quick_check= for each enabled service. A damaged database
+  stops the start with a line that names the service. The start takes longer
+  as the database grows; the startup deadline is 60 s by default.
+- (b) =serve= does not check. Konbini starts, answers =/health/ready= with
+  =200=, and a client gets =500= when it reaches the damaged page.
+  =verify-db= finds it when somebody runs it.
+- /Commits later services to:/ under (a), Shimbun's database, the largest,
+  pays at every start too.
+- /Recommendation:/ (a) if DEBT-8 measures under 5 s for 1 GB, else (b) with
+  ADR 0005's AC 10 amended. Not before the numbers.
+
+* 6. Record gaps and conflicts
+
+None was resolved here.
+
+- *G1. CORS lists: configuration or route policy.* D/0003:1158-1159: "Allowed
+  browser origins, methods, request headers, exposed response headers, and
+  credential behavior are validated application configuration." Against
+  D/0003:1163-1164: preflight "validates the requested origin, method, and
+  headers against the composed route policy". A configured method list could
+  disagree with the routes. Decision 3.
+- *G2. One origin or a list.* D/0014:835-836: "ADR 0004's =Origin= check for
+  unsafe session requests compares against =application.public-origin=."
+  Against D/0003:1159-1160: "An origin is matched exactly against an
+  allowlist." Without an amendment to ADR 0014 a listed origin passes its
+  preflight and every session write is then refused. ADR 0014 also calls the
+  public origin "The single =https= origin clients use" (D/0014:811).
+- *G3. Bearer requests and a foreign origin.* KO:113: "invalid origin cannot
+  dispatch a domain operation". Against P3:142: "keeps bearer requests free
+  of =Origin= and CSRF rules", and D/0004:110-111. A script with a stolen
+  token needs no browser, so refusing the origin would protect little. The
+  catalogue line should say "session request".
+- *G4. The slice of the body limit.* P2:178 cites ADR 0017 too; the mechanism
+  is one package, its second user is Phase 6.
+- *G5. The body limit above the global maximum.* The global key stops at
+  16 MiB; =akaibu.import.max-body-bytes= goes to 64 MiB (D/0016:747). Nothing
+  says how many such bodies may be in memory at once.
+- *G6. The sealing key.* D/0009:473-474: "the explicit import command accepts
+  it only when applicable." Against APP:1026-1027: "Legacy password hashes
+  and API tokens are not imported." If no token is imported, no command ever
+  accepts the key, and AC 13 is met by refusing it everywhere. To confirm.
+- *G7. The memory rule.* APP:857-858 still gives the container limit as heap
+  plus 512 MiB; P3's close notes that it is out of date. An edit, no decision.
+
+** Remote-adapter text
+
+Sentences that only permit a remote adapter need no change: among them
+D/0001:460-461 ("may translate") and D/0003:187-200, 557, 1097-1100.
+Sentences that schedule one or assume one:
+
+| Place | Text | Smallest change |
+|-------+------+-----------------|
+| D/0001:462-466 | "the application switches the port binding from remote to local"; "The remote adapter remains available through an agreed rollback window" | Note: not applicable to Akaibu and Shimbun; rollback starts the old service on its untouched database |
+| D/0001:586 (EV 10) | "Run the same application-port contract suite against local and remote adapters." | Note: applies when a remote adapter exists |
+| D/0003:1300-1301 (EV 26) | "Local and remote adapters produce byte-equivalent public problems" | The same note |
+| D/0003:1509-1510 (AC 14) | "Provider names and upstream payloads do not leak" | None: with no upstream the second half holds; the names half is tested |
+| D/0003:1556-1557 (FU 5) | "a fake or remote provider can replace Akaibu" | None: a fake is enough |
+| D/0007:1561 (AC 50) | "An optional remote seam or noncritical worker failure" | None: the worker half is enough |
+| D/0009:445-446 (AC 4) | "Local Akaibu and Shimbun reject remote base URL ... settings" | None: still true, and tested in slice A |
+| APP:49-52, 221-222, 227-228, 360 | temporary adapters for Akaibu and Shimbun | Edit |
+| APP:898, 954-957 | contract tests against both; "proved against one contract in Phase 4" | Edit |
+| APP:977-978, 1035, 1083, 1100 | translate to legacy adapters; switch the port; remove the adapters | Edit or strike |
+| P1:144-145, P1:1295-1297, P2:42-44, 187, 190, 200, P3:139 | carried items | Leave the closed plans; the Phase 4 plan says they lapse |
+| KO:114-117 (KO-04 to KO-07) | adapters, response cache, breaker | Mark "not built; owner, 2027-01-01" |
+| =.plans/phase-00-characterization.org:542-554= | proof for remote seams | Leave; the last proof, no localhost URL or breaker on the local path, holds by absence |
+
+No accepted record needs an amendment of its decision. ADR 0001 and ADR 0003
+need one note each (decision 6).
+
+* 7. Risks and what was not verified
+
+- Browser behaviour was read, not run. MDN's "Set-Cookie" page says a =Lax=
+  cookie is left out of cross-site =fetch= and that =Secure= is accepted from
+  localhost; its CORS guide says a preflight carries no credentials. Whether
+  a =Lax= cookie set by a cross-site =fetch= is stored: UNVERIFIED. That
+  sibling subdomains count as one site is from knowledge. DEBT-6's run uses a
+  scripted client, not a browser; one manual sign-in from a real page should
+  close the package.
+- If =example.net= is a public suffix (a shared hosting domain), two
+  subdomains are two sites and decision 1 (a) fails. The real domain is not
+  known here.
+- A proxy in front of Konbini may answer =OPTIONS= itself or drop =Vary=. The
+  operator's notes should say so.
+- The timings of FL-OAS-03 and of the 1.5 GB backup are the ledger's. Nothing
+  was built or run for this report.
+- Whether Akaibu's refresh worker has more than one slot is left to the
+  worker area; AC 26 and 27 of ADR 0007 depend on it.
+- Pull request 135 was open on 2027-01-01; if it changes, DEBT-4 to DEBT-6 follow.
+- The legacy Akaibu source was not read for this area.
