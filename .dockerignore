@@ -8,3 +8,4 @@ spikes
 .github
 **/*.fasl
 scripts/tests
+.docker-env

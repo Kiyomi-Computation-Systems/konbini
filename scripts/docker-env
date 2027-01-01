@@ -1,0 +1,68 @@
+#!/bin/sh
+# The pinned toolchain in Docker, for a host that is not Linux.
+#
+#   scripts/docker-env                an interactive bash
+#   scripts/docker-env CMD [ARG...]   run CMD, e.g. `make check`
+#
+# Konbini builds and runs on Linux, x86-64 and arm64, and nowhere else
+# (MD-LIF-135). On a Guix host use scripts/guix-env; on macOS, or on a Linux
+# host with neither Guix nor the pinned toolchain, use this. It runs the
+# command in the Dockerfile's toolchain stage, which holds the pinned SBCL,
+# SQLite, libargon2, libyaml and ocicl, with this checkout mounted at /work.
+#
+# The first run builds the image (scripts/docker-image.sh toolchain), SBCL
+# from source included. What a run writes stays in the checkout, as the host's
+# user: compiled files under .docker-env/, the libraries of ocicl.csv under
+# ocicl/ (`scripts/docker-env make deps` restores them), build/.
+#
+# DOCKER_ENV_DRY_RUN=1 prints the docker command, one argument per line,
+# instead of running it: scripts/tests/docker-env-launcher.sh asserts on that.
+set -eu
+
+die() { printf 'docker-env: %s\n' "$*" >&2; exit 2; }
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+if [ -n "${GUIX_ENVIRONMENT:-}" ]; then
+  die "inside a Guix environment, which has no Docker; run the command directly"
+fi
+
+if [ $# -eq 0 ]; then
+  set -- bash
+fi
+
+if [ -n "${DOCKER_ENV_DRY_RUN:-}" ]; then
+  image=$(sh scripts/docker-image.sh toolchain-tag)
+else
+  command -v docker >/dev/null 2>&1 || die "no docker on PATH"
+  image=$(sh scripts/docker-image.sh toolchain | tail -n 1)
+  mkdir -p .docker-env/cache .docker-env/home
+fi
+
+# A terminal is passed on only when there is one: `make repl` needs it, and a
+# script must not get one it could block on.
+terminal=
+if [ -t 0 ] && [ -t 1 ]; then terminal=--tty; fi
+
+# --init: the command is not process 1, so signals reach it as they would on
+# a host. --user: files written into the checkout belong to whoever ran this.
+# The image's ocicl stays where the image put it (/src/.guix-env); only the
+# compiled files move into the checkout, so that they outlive the run.
+# The network option: Docker turns IPv6 off on a container's interface on its
+# default network, and the resolver then refuses every IPv6 address, ::1 too
+# (getaddrinfo looks for an IPv6 address that is not the loopback's). The
+# listener tests bind ::1. The option needs Docker Engine 27 or newer.
+set -- run --rm --init --interactive ${terminal:+"$terminal"} \
+  --network 'name=bridge,"driver-opt=com.docker.network.endpoint.sysctls=net.ipv6.conf.IFNAME.disable_ipv6=0"' \
+  --user "$(id -u):$(id -g)" \
+  --volume "$root:/work" --workdir /work \
+  --env HOME=/work/.docker-env/home \
+  --env XDG_CACHE_HOME=/work/.docker-env/cache \
+  "$image" "$@"
+
+if [ -n "${DOCKER_ENV_DRY_RUN:-}" ]; then
+  printf '%s\n' docker "$@"
+  exit 0
+fi
+exec docker "$@"

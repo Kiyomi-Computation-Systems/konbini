@@ -27,7 +27,8 @@ built. Plans and decision records are in =.plans/=.
 
 ** Building
 
-SBCL is the only supported Lisp. Lisp libraries come only from =ocicl.csv=,
+Konbini builds and runs on Linux, x86-64 and arm64, and nowhere else. SBCL is
+the only supported Lisp. Lisp libraries come only from =ocicl.csv=,
 and every command that starts SBCL goes through =scripts/sbcl-sealed.sh=.
 
 *** With Guix
@@ -42,7 +43,25 @@ scripts/guix-env make check                  # every gate required before a comm
 scripts/guix-env make build PROFILE=spine    # build/konbini-spine
 #+end_src
 
-*** Without Guix
+*** With Docker (macOS, or Linux without the pinned tools)
+
+=scripts/docker-env= runs a command in the Dockerfile's =toolchain= stage,
+which holds the pinned SBCL, SQLite, libargon2, libyaml and ocicl, with the
+checkout mounted. It needs Docker Engine 27 or newer. The first run builds
+the image, SBCL from source included.
+
+#+begin_src sh
+scripts/docker-env make deps                 # once: restore the libraries in ocicl.csv
+scripts/docker-env make doctor               # verify the tools
+scripts/docker-env make check                # every gate required before a commit
+scripts/docker-env                           # a shell in the container
+#+end_src
+
+What a run writes stays in the checkout and belongs to you: compiled files
+under =.docker-env/=, the libraries under =ocicl/=, and =build/=. An
+executable it builds is a Linux one. There is no native macOS build.
+
+*** On Linux without Guix or Docker
 
 Install the SBCL and ocicl versions the =Makefile= pins, the SQLite version
 =make doctor= checks for (3.53.1), and libyaml. Build the pinned libargon2
