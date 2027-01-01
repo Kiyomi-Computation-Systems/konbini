@@ -104,24 +104,94 @@ went through, 1 when it did not, and 2 for a command line it cannot read.
   while the signal waits, after the 5 s wait for a busy database for one,
   logs only =command_interrupted=: run =verify-db= to see the database. The
   status is 143 or 130 in both cases.
-- =restore= of the accounts database ends with =deletions_to_repeat=: repeat
+- Every completed =restore= says =reconciliation_at_next_start=: =restore=
+  replaces one file and does not reconcile, and the next start does. A
+  =restore= of the accounts database then says =deletions_to_repeat=: repeat
   every deletion made since the backup was taken.
-- =purge-unknown-subjects= takes the lock of the accounts database and of every
-  service that holds data of a subject, with =--confirm= or without, so it does
-  not run beside =serve=: then it fails with =operator_lock_held= and names the
-  service. It prints the number of subjects for each service and no identifier.
-  The status is 0 also when it found someone. It repairs recorded deletions
-  first, as a start does, for example after an earlier run was cut off. What it
-  repaired, or would without =--confirm=, has lines of its own:
-  =recorded_subjects_purged= or =recorded_subjects_counted= for data of people
-  whose deletion is recorded, and =unrecorded_deletions_recorded= or
-  =unrecorded_deletions_counted= for deletions that a service's receipt proves and
-  the accounts did not hold. With =--confirm= it cannot be
-  undone: restore a newer backup of the accounts instead when they are wanted
-  back. =serve= logs the numbers of the unknown subjects at each start as
-  =unknown_subject_data=, and each deletion it repaired as =deletion_repaired=, with
-  the numbers in =deletions_reconciled=. In
-  a build without accounts it is refused with =unknown_command=.
+
+*** Restoring and deleted accounts
+
+Each service that holds data of people keeps a receipt for each person it has
+purged. At each start Konbini compares the receipts with the accounts database
+and repairs what disagrees: it logs each repair as =deletion_repaired= and
+their numbers as =deletions_reconciled=.
+
+The order of restores is one-way. While a service's database holds the receipt
+of a person's deletion, a start deletes that person's account again, whichever
+accounts database you put back: the receipt proves that the deletion happened,
+and deletion cannot be undone. So putting back a newer accounts database does
+not bring the person back once a start, or =purge-unknown-subjects --confirm=,
+has run against those receipts. Accounts come back only when the accounts
+database and every service's database are all restored from backups of the
+same time, from before the deletion. That also brings back everything else
+that was deleted since then, and loses everything written since then. This is
+the limit of what a restore can do.
+
+Backups keep data of deleted people. A backup older than a deletion holds the
+data of that person, and so does the copy that =restore= or =migrate= makes
+(=--backup=) of a database that no start has reconciled yet. Delete these
+backups and their manifests yourself when a deletion is to be final; no
+command does it.
+
+*** Purging unknown subjects
+
+An unknown subject is a person that a service holds data of and the accounts
+database has no account for, in any state, and no tombstone: typically one
+whose account was made after the accounts backup that was restored.
+=serve= leaves their data, and logs their numbers at each start as
+=unknown_subject_data=.
+
+- =purge-unknown-subjects= without =--confirm= counts and changes nothing.
+  With =--confirm= it records these people as deleted and purges their data.
+  This cannot be undone. When they are wanted back, restore a newer backup of
+  the accounts *before* you confirm: afterwards it does not bring them back.
+- With =--confirm= or without, it takes the lock of the accounts database and
+  of every service that holds data of a subject, so it does not run beside
+  =serve=: it fails with =operator_lock_held= and names the service.
+- It prints numbers and no identifier. The status is 0 also when it found
+  someone. In a build without accounts it is refused with =unknown_command=.
+- It first repairs recorded deletions, as a start does, for example after an
+  earlier run was cut off.
+
+| Without =--confirm= | With =--confirm= | The number in =subjects= |
+|---------------------+------------------+--------------------------|
+| =unknown_subjects_counted= | =unknown_subjects_purged= | The unknown subjects that the service in =participant= holds data of. |
+| =recorded_subjects_counted= | =recorded_subjects_purged= | People whose deletion is recorded and whose data that service had not purged. |
+| =unrecorded_deletions_counted= | =unrecorded_deletions_recorded= | Deletions that a receipt proves and the accounts database did not hold. |
+| =purge_planned= | =purge_completed= | The last line: the different unknown subjects. |
+
+A run with =--confirm= that fails or is interrupted first says what it had
+done, in the same lines without those whose number is 0, and then
+=command_failed= or =command_interrupted=. It has no =purge_completed=. In
+such a run =unknown_subjects_recorded= says how many unknown subjects were
+recorded as deleted: the next start, or the next run, purges what is left of
+their data.
+
+*** A start that is refused
+
+A start that cannot finish the reconciliation is refused: =startup_refused=
+with the reason =deletion_reconciliation_failed=, and no service that holds data
+of people starts.
+=participant= names the service whose database it is about. Without
+=participant= it is the accounts database. =purge-unknown-subjects= can be
+refused for the same reasons. Mend the named database by hand, or end what holds it,
+and start again. =detail= says what was wrong:
+
+| =detail= | Meaning |
+|----------+---------|
+| =record_invalid= | A tombstone or an unfinished deletion in the accounts database has a subject or an operation that is not a UUIDv7. Nothing was written to any database. |
+| =receipt_invalid= | The service's database has a receipt that is not made of two UUIDv7s, or one with the operation of another person's deletion, or a purge there answered with no receipt for that person. |
+| =subjects_invalid= | The service's database names a subject by something that is not a UUIDv7. |
+| =database_not_migrated= | The migrations of the database are not all applied. Run =migrate=. |
+| =migration_history_mismatch= | The database has a history that this build does not know. |
+| =database_busy=, =database_lock_held= | Another connection or process is using the database. |
+| =database_lock_unavailable= | The lock file cannot be made or opened. |
+| =database_unavailable=, =database_setting_rejected=, =database_error=, =reconciliation_error= | The database could not be opened, read or written. Check the file and its directory, and run =verify-db=. |
+
+A start whose reconciliation runs past
+=KONBINI_APPLICATION_STARTUP_DEADLINE_MS= stops with
+=startup_deadline_exceeded=. The repairs it made are kept, and the next start
+continues with the rest.
 
 SBCL's runtime takes five options anywhere on the command line:
 =--dynamic-space-size=, =--control-stack-size=, =--tls-limit=,

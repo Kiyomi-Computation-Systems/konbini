@@ -426,6 +426,56 @@ of a re-admitted deletion and the times."
        (is equal (list (list +rc-subject+ +rc-operation+) (list +rc-other+ +rc-other-operation+))
            (rc-tombstones directory))))))
 
+;;; A record of the accounts that no participant is to be handed
+
+(defun rc-mend-operation! (directory subject)
+  "Replace the planted deletion of SUBJECT, its tombstone included, by one of +RC-OPERATION+."
+  (dolist (table '("tombstones" "deletion_participants" "deletion_operations"))
+    (kss-execute! (rc-koseki directory) (format nil "DELETE FROM ~A" table)))
+  (rc-add-operation! directory subject +rc-operation+ "completed" t))
+
+(define-test a-malformed-record-of-the-accounts-fails-the-pass-before-it-writes
+  ;; A participant that is handed one commits a receipt that no later pass takes. A tombstone, and a pending
+  ;; deletion that a participant acknowledged. WATCHED: the accounts' lists checked after the purge
+  (dolist (seed! (list (lambda (directory)
+                         (rc-add-operation! directory +rc-subject+ "op-7" "completed" t))
+                       (lambda (directory)
+                         (rc-add-operation! directory "hana" +rc-operation+ "completed" t))
+                       (lambda (directory)
+                         (rc-add-account! directory +rc-subject+ "deletion-pending")
+                         (rc-add-operation! directory +rc-subject+ "op-7" "blocked"))))
+    (rc-call
+     (lambda (directory)
+       (funcall seed! directory)
+       (rc-add-item! (rc-archives directory) +rc-subject+)
+       (let ((before (rc-everything directory)))
+         (is equal '(:failed nil "record_invalid") (rc-pass directory))
+         (is equal before (rc-everything directory)))))))
+
+(define-test a-start-over-a-malformed-record-of-the-accounts-writes-nothing-and-names-them
+  ;; WATCHED: the accounts' lists checked after the purge
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-subject+)
+     (rc-add-operation! directory +rc-subject+ "op-7" "completed" t)
+     (flet ((participants ()
+              (mapcar #'konbini.lib.sqlite:file-sha-256
+                      (list (rc-archives directory) (rc-reader directory)))))
+       (let ((files (participants))
+             (rows (rc-everything directory)))
+         (multiple-value-bind (state failures events) (rc-start directory)
+           (false (eq :running state))
+           (true (search "deletion_reconciliation_failed" (prin1-to-string failures)))
+           (let ((refused (find "startup_refused" events :key #'second :test #'string=)))
+             (is equal '("koseki" nil "record_invalid")
+                 (mapcar (lambda (name) (second (member name refused :test #'equal)))
+                         '("component" "participant" "detail")))))
+         (is equal files (participants))
+         (is equal rows (rc-everything directory))))
+     (rc-mend-operation! directory +rc-subject+)
+     (is eq :running (rc-start directory))
+     (is equal '() (first (pp-data (rc-archives directory)))))))
+
 ;;; A participant without a file
 
 (define-test a-participant-without-a-file-is-skipped-and-no-file-is-made
@@ -728,7 +778,7 @@ events, in order. The start makes one real hash."
 
 (define-test a-start-whose-participant-cannot-be-read-goes-no-further-and-the-next-is-whole
   ;; ADR 0012: "the application start fails with the safe reason deletion_reconciliation_failed and no
-  ;; participant service starts"; ADR 0007 AC 40. The reader is disabled, so nothing looks at its file before. WATCHED: an :UNAVAILABLE opening skipped
+  ;; participant service starts"; ADR 0007 AC 40. The reader is disabled, so nothing looks at its file before. WATCHED: an :UNAVAILABLE opening skipped; a participant's failure laid at Koseki
   (rc-call
    (lambda (directory)
      (rc-purge! (rc-archives directory) +rc-subject+)
@@ -739,9 +789,9 @@ events, in order. The start makes one real hash."
          (false (eq :running state))
          (true (search "deletion_reconciliation_failed" (prin1-to-string failures)))
          (let ((refused (find "startup_refused" events :key #'second :test #'string=)))
-           (is equal '("reader" "database_not_migrated")
+           (is equal '("fake-reader" "reader" "database_not_migrated")
                (mapcar (lambda (name) (second (member name refused :test #'equal)))
-                       '("participant" "detail")))))
+                       '("component" "participant" "detail")))))
        (is equal '() (rc-tombstones directory))
        (pp-with-database (rc-reader directory)
                          (lambda (connection)

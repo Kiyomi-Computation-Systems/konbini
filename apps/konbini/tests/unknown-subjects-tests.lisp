@@ -213,8 +213,11 @@ log alone."
     (true (us-refused? lines "unknown_command"))
     (false (op-field? (first lines) "service" ""))))
 
+;; WATCHED: said of every service; the notice of the next start said of the accounts alone, or after what is to be
+;; repeated
 (define-test a-restore-of-the-accounts-says-that-later-deletions-are-to-be-repeated
-  ;; ADR 0005, restore, case 2; ADR 0012, "Limits after restoring Koseki". WATCHED: said of every service
+  ;; ADR 0005, restore, case 2, and "It prints a notice that the next start will"; ADR 0012, "Limits after
+  ;; restoring Koseki"
   (rc-call
    (lambda (directory)
      (dolist (row '(("koseki" t) ("fake-akaibu" nil)))
@@ -226,15 +229,23 @@ log alone."
                     (multiple-value-bind (status lines)
                         (us-run directory (list* "restore" service copy "--backup" before more))
                       (is = 0 status)
-                      (let ((line (sv-line-with lines "deletions_to_repeat")))
+                      (let ((line (sv-line-with lines "deletions_to_repeat"))
+                            (notice (sv-line-with lines "reconciliation_at_next_start")))
                         (when line
                           (true (op-field? line "level" "\"warn\""))
                           (true (op-field? line "service" "\"koseki\""))
                           (true (op-field? line "instruction"
-                                           "\"Repeat every deletion made since this backup was taken.\"")))
-                        (list (and (sv-line-with lines "restore_completed") t) (and line t))))))
-             (is equal '(nil nil) (codes) "~A" service)
-             (is equal (list t told?) (codes "--confirm") "~A" service))))))))
+                                           "\"Repeat every deletion made since this backup was taken.\""))
+                          (true (< (or (position notice lines :test #'equal) (length lines))
+                                   (position line lines :test #'equal))))
+                        (when notice
+                          (true (op-field? notice "level" "\"info\""))
+                          (true (op-field? notice "service" (format nil "\"~A\"" service)))
+                          (true (op-field? notice "notice" "\"The next start reconciles deletions.\"")))
+                        (list (and (sv-line-with lines "restore_completed") t) (and notice t)
+                              (and line t))))))
+             (is equal '(nil nil nil) (codes) "~A" service)
+             (is equal (list t t told?) (codes "--confirm") "~A" service))))))))
 
 ;;; What the command refuses, and what it does not reach
 
@@ -485,8 +496,10 @@ log alone."
        (multiple-value-bind (status lines)
            (us-run directory '("purge-unknown-subjects" "--confirm") :factory factory)
          (is = 1 status)
-         (true (us-refused? lines "deletion_reconciliation_failed") "~S" lines)
-         (true (op-field? (first lines) "participant" "\"reader\"")))
+         (is = 2 (length lines) "~S" lines)
+         (is equal '((nil . 2)) (us-numbers lines "unknown_subjects_recorded"))
+         (true (us-refused? (last lines) "deletion_reconciliation_failed") "~S" lines)
+         (true (op-field? (car (last lines)) "participant" "\"reader\"")))
        (is = 2 (length (ks-rows (rc-koseki directory) "SELECT * FROM tombstones")))
        (is = 2 (length (first (pp-data (rc-reader directory)))))
        (setf (car broken) nil)
@@ -522,7 +535,9 @@ log alone."
                                        (apply #'konbini.service.koseki:record-tombstone!
                                               service connection keys))))
          (is = 1 status)
-         (true (us-refused? lines "database_busy") "~S" lines)))
+         (is = 2 (length lines) "~S" lines)
+         (is equal '((nil . 1)) (us-numbers lines "unknown_subjects_recorded"))
+         (true (us-refused? (last lines) "database_busy") "~S" lines)))
      (is = 2 (length (first (pp-data (rc-archives directory))))))))
 
 (define-test a-subject-that-two-participants-hold-gets-one-tombstone-operation
@@ -583,3 +598,81 @@ log alone."
          (sb-int:unencapsulate 'konbini.lib.sqlite:close-connection! 'us-close))
        (true (consp opened))
        (is equal '() (set-difference opened closed))))))
+
+(defun us-failing-purge (times condition &rest arguments)
+  "A :DELETION-PURGE of the reader that purges TIMES times and then signals an error of CONDITION and ARGUMENTS."
+  (let ((calls 0))
+    (lambda (connection &rest keys)
+      (when (< times (incf calls))
+        (apply #'error condition arguments))
+      (apply #'konbini.service.fake-akaibu:purge-items! connection keys))))
+
+(defun us-codes (lines)
+  "The value of \"event\" of each of LINES, in order."
+  (mapcar (lambda (line)
+            (konbini.lib.json:json-object-get
+             (konbini.lib.json:parse-json (sb-ext:string-to-octets line :external-format :utf-8)) "event"))
+          lines))
+
+(define-test a-purge-that-is-cut-off-says-what-it-did-before-it-says-that-it-failed
+  ;; No run changes something and reports nothing. The archives hold data of one unknown subject and the reader
+  ;; of two; the reader's purge fails at once, or after it has purged the first of its own, by an error or by a
+  ;; signal. WATCHED: the lines dropped on failure
+  (dolist (row '((0 fk-error () 1 "command_failed" (("archives" . 1)))
+                 (2 fk-error () 1 "command_failed" (("archives" . 1) ("reader" . 1)))
+                 (2 konbini.app::command-interrupted (:signal-number 15) 143 "command_interrupted"
+                  (("archives" . 1) ("reader" . 1)))))
+    (destructuring-bind (times condition arguments expected-status last-code purged) row
+      (rc-call
+       (lambda (directory)
+         (rc-add-item! (rc-archives directory) +rc-other+)
+         (rc-add-item! (rc-reader directory) +rc-third+)
+         (rc-add-item! (rc-reader directory) "0199d0c5-7a10-7c3e-9f10-2b8e6a4d3c04")
+         (multiple-value-bind (status lines)
+             (us-run directory '("purge-unknown-subjects" "--confirm")
+                     :factory (us-profile :purge (apply #'us-failing-purge times condition arguments)))
+           (is = expected-status status)
+           (is equal (append (mapcar (constantly "unknown_subjects_purged") purged)
+                             (list "unknown_subjects_recorded" last-code))
+               (us-codes lines))
+           (is equal purged (us-numbers lines "unknown_subjects_purged"))
+           (is equal '((nil . 3)) (us-numbers lines "unknown_subjects_recorded"))))))))
+
+(define-test a-pass-of-the-command-that-is-cut-off-says-what-it-repaired
+  ;; the archives lack three purges and two deletions are unrecorded; the reader's first purge fails, in the
+  ;; pass. WATCHED: the lines dropped on failure
+  (rc-call
+   (lambda (directory)
+     (rc-disagree! directory)
+     (multiple-value-bind (status lines)
+         (us-run directory '("purge-unknown-subjects" "--confirm")
+                 :factory (us-profile :purge (us-failing-purge 0 'fk-error)))
+       (is = 1 status)
+       (is equal '("recorded_subjects_purged" "unrecorded_deletions_recorded" "command_failed") (us-codes lines))
+       (is equal '(("archives" . 3)) (us-numbers lines "recorded_subjects_purged"))
+       (is equal '((nil . 2)) (us-numbers lines "unrecorded_deletions_recorded"))))))
+
+(define-test a-malformed-record-of-the-accounts-refuses-the-command-before-any-write
+  ;; a tombstone whose operation is no UUIDv7, planted; the archives have data of its subject and no receipt.
+  ;; WATCHED: the accounts' lists checked after the purge
+  (rc-call
+   (lambda (directory)
+     (rc-add-item! (rc-archives directory) +rc-subject+)
+     (rc-add-operation! directory +rc-subject+ "op-7" "completed" t)
+     (flet ((participants ()
+              (mapcar #'konbini.lib.sqlite:file-sha-256
+                      (list (rc-archives directory) (rc-reader directory)))))
+       (let ((files (participants))
+             (rows (rc-everything directory)))
+         (dolist (arguments '(("purge-unknown-subjects") ("purge-unknown-subjects" "--confirm")))
+           (multiple-value-bind (status lines) (us-run directory arguments)
+             (is = 1 status)
+             (true (us-refused? lines "deletion_reconciliation_failed") "~S" lines)
+             (true (op-field? (first lines) "detail" "\"record_invalid\""))
+             (true (op-field? (first lines) "service" "\"koseki\""))
+             (false (search "\"participant\"" (first lines)))
+             (is equal files (participants))
+             (is equal rows (rc-everything directory))))))
+     (rc-mend-operation! directory +rc-subject+)
+     (is = 0 (us-run directory '("purge-unknown-subjects" "--confirm")))
+     (is equal '() (first (pp-data (rc-archives directory)))))))

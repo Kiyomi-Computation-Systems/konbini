@@ -5,8 +5,9 @@
 
 (in-package #:konbini.app)
 
-(defun report-unknown-subjects! (sink lists confirmed? &key (unrecorded 0) (recorded '()))
-  "THE ONE FUNCTION that decides the lines and the exit status of `purge-unknown-subjects` when nothing
+(defun report-unknown-subjects! (sink lists confirmed?
+                                 &key (unrecorded 0) (recorded '()) (tombstoned 0) cut-off?)
+  "THE ONE FUNCTION that decides the lines of `purge-unknown-subjects`, and its exit status when nothing
 failed: option A of question 2 of the plan of WP38. Another answer changes this function, its test, and the
 sentence on the command in the README.
 
@@ -27,11 +28,17 @@ or would. It writes to SINK, each at :INFO:
 - last \"purge_completed\" with \"subjects\" when CONFIRMED?, else \"purge_planned\" with \"confirmed\", false,
   and \"subjects\": how many different unknown subjects they are together.
 
+With CUT-OFF?, a run with CONFIRMED? that failed or was interrupted says what it had done, before the caller's
+line of that: LISTS, RECORDED and UNRECORDED are what was purged and recorded so far, no line has the number 0,
+TOMBSTONED, the number of the unknown subjects that were recorded as deleted, has the line
+\"unknown_subjects_recorded\" with \"subjects\", since the next start purges them, and there is no last line.
+
 It answers 0, also when somebody was found and CONFIRMED? is false. No line holds the identifier of a subject."
   (dolist (entry lists)
-    (konbini.lib.logging:log-event!
-     sink :info (if confirmed? "unknown_subjects_purged" "unknown_subjects_counted")
-     "participant" (car entry) "subjects" (length (cdr entry))))
+    (unless (and cut-off? (endp (cdr entry)))
+      (konbini.lib.logging:log-event!
+       sink :info (if confirmed? "unknown_subjects_purged" "unknown_subjects_counted")
+       "participant" (car entry) "subjects" (length (cdr entry)))))
   (dolist (entry recorded)
     (when (plusp (cdr entry))
       (konbini.lib.logging:log-event!
@@ -41,24 +48,31 @@ It answers 0, also when somebody was found and CONFIRMED? is false. No line hold
     (konbini.lib.logging:log-event!
      sink :info (if confirmed? "unrecorded_deletions_recorded" "unrecorded_deletions_counted")
      "subjects" unrecorded))
-  (let ((different (make-hash-table :test 'equal)))
-    (dolist (entry lists)
-      (dolist (subject (cdr entry))
-        (setf (gethash subject different) t)))
-    (if confirmed?
-        (konbini.lib.logging:log-event! sink :info "purge_completed"
-                                        "subjects" (hash-table-count different))
-        (konbini.lib.logging:log-event! sink :info "purge_planned"
-                                        "confirmed" :false
-                                        "subjects" (hash-table-count different))))
+  (when (and cut-off? (plusp tombstoned))
+    (konbini.lib.logging:log-event! sink :info "unknown_subjects_recorded" "subjects" tombstoned))
+  (unless cut-off?
+    (let ((different (make-hash-table :test 'equal)))
+      (dolist (entry lists)
+        (dolist (subject (cdr entry))
+          (setf (gethash subject different) t)))
+      (if confirmed?
+          (konbini.lib.logging:log-event! sink :info "purge_completed"
+                                          "subjects" (hash-table-count different))
+          (konbini.lib.logging:log-event! sink :info "purge_planned"
+                                          "confirmed" :false
+                                          "subjects" (hash-table-count different)))))
   0)
 
 (defun %refuse-failed-pass (participant reason)
   "Refuse the command with \"deletion_reconciliation_failed\" for the two last values of a :FAILED pass: the
-word REASON is the detail, and PARTICIPANT is named unless it is NIL."
-  (if participant
-      (%refuse "deletion_reconciliation_failed" "participant" participant "detail" reason)
-      (%refuse "deletion_reconciliation_failed" "detail" reason)))
+word REASON is the detail, and PARTICIPANT is named unless it is NIL. With \"record_invalid\" the service of
+the accounts is named."
+  (cond (participant
+         (%refuse "deletion_reconciliation_failed" "participant" participant "detail" reason))
+        ;; a row of the accounts database is to be mended, so the line names its service
+        ((string= "record_invalid" reason)
+         (%refuse "deletion_reconciliation_failed" "service" "koseki" "detail" reason))
+        (t (%refuse "deletion_reconciliation_failed" "detail" reason))))
 
 (defun %lock-for-purge! (spec configuration lock-function)
   "Take the lock of the database of SPEC with LOCK-FUNCTION, without waiting. A lock that another process
@@ -101,47 +115,98 @@ directory that takes no file has no lock and no data, as at a start."
           :unrecorded (length actions-or-participant)
           :recorded (mapcar (lambda (entry) (cons (car entry) (length (cdr entry)))) purges)))))))
 
-(defun %tombstone-for-purge! (reconciler service connection subject)
+(defstruct (purge-tally (:constructor %make-purge-tally (recorded)) (:copier nil))
+  "What a run with --confirm has done so far, for its lines also when it is cut off. Mutable: each repair and
+each purge is counted right after its transaction has committed. RECORDED is (PARTICIPANT . NUMBER) of the
+purges of the pass, PURGED (PARTICIPANT . SUBJECTS), for each that has a database file, of the unknown subjects
+that it held data of and has purged."
+  (unrecorded 0 :type (integer 0))
+  (recorded '() :type list :read-only t)
+  (tombstoned 0 :type (integer 0))
+  (purged '() :type list))
+
+(defun %new-purge-tally (participants)
+  "A PURGE-TALLY of nothing done, with an entry for each of PARTICIPANTS, in their order."
+  (%make-purge-tally (mapcar (lambda (spec) (cons (service-spec-deletion-participant spec) 0)) participants)))
+
+(defun %report-tally! (sink tally &key cut-off?)
+  "REPORT-UNKNOWN-SUBJECTS! of what TALLY holds, for a run with --confirm. Its exit status."
+  (report-unknown-subjects!
+   sink (purge-tally-purged tally) t
+   :unrecorded (purge-tally-unrecorded tally) :recorded (purge-tally-recorded tally)
+   :tombstoned (purge-tally-tombstoned tally) :cut-off? cut-off?))
+
+(defun %tombstone-for-purge! (reconciler service connection subject tally)
   "(SUBJECT . OPERATION), with the operation that the tombstone of SUBJECT names, once Koseki holds SUBJECT as
 deleted. A subject that has an account after all is never purged: the command fails."
   (multiple-value-bind (answer operation)
       (funcall (%reconciliation-operation reconciler :record-tombstone) service connection
                :subject subject :operation nil)
     (ecase answer
-      ((:recorded :already-recorded) (cons subject operation))
+      (:recorded (incf (purge-tally-tombstoned tally))
+                 (cons subject operation))
+      (:already-recorded (cons subject operation))
       (:has-account (%refuse-failed-pass nil "reconciliation_error")))))
 
-(defun %reconcile-for-purge! (reconciler service connection participants configuration)
-  "The pass of step 5 of PURGE-UNKNOWN-SUBJECTS!. Two values, what it did, as :UNRECORDED and :RECORDED of
-REPORT-UNKNOWN-SUBJECTS! have it."
-  (let ((unrecorded 0)
-        (purges (mapcar (lambda (spec) (cons (service-spec-deletion-participant spec) 0)) participants)))
-    (multiple-value-bind (outcome detail reason)
-        (reconcile-deletions! reconciler service connection
-                              :participants participants :configuration configuration
-                              :on-repair (lambda (action participant operation)
-                                           (declare (ignore operation))
-                                           (if (eq :purged action)
-                                               (incf (cdr (assoc participant purges :test #'string=)))
-                                               (incf unrecorded))))
-      (ecase outcome
-        (:reconciled (values unrecorded purges))
-        (:failed (%refuse-failed-pass detail reason))))))
+(defun %reconcile-for-purge! (reconciler service connection participants configuration tally)
+  "The pass of step 5 of PURGE-UNKNOWN-SUBJECTS!. It counts what it did in TALLY."
+  (multiple-value-bind (outcome detail reason)
+      (reconcile-deletions! reconciler service connection
+                            :participants participants :configuration configuration
+                            :on-repair (lambda (action participant operation)
+                                         (declare (ignore operation))
+                                         (if (eq :purged action)
+                                             (incf (cdr (assoc participant (purge-tally-recorded tally)
+                                                               :test #'string=)))
+                                             (incf (purge-tally-unrecorded tally)))))
+    (ecase outcome
+      (:reconciled)
+      (:failed (%refuse-failed-pass detail reason)))))
 
-(defun %purge-unknown! (reconciler service connection participants configuration)
-  "The tombstones of step 5 of PURGE-UNKNOWN-SUBJECTS!, then its purges. The LISTS of what was purged."
+(defun %purge-unknown! (reconciler service connection participants configuration tally)
+  "The tombstones of step 5 of PURGE-UNKNOWN-SUBJECTS!, then its purges, each counted in TALLY."
   (let* ((lists (%unknown-lists reconciler service connection participants configuration))
          (subjects (remove-duplicates (mappend #'rest lists) :test #'equal))
          ;; every tombstone before the first purge, so that the next start finishes what a failure cuts off
          (purges (mapcar (lambda (subject)
-                           (%tombstone-for-purge! reconciler service connection subject))
-                         subjects)))
-    (dolist (participant participants lists)
-      (multiple-value-bind (outcome detail reason)
-          (purge-subjects! participant purges :configuration configuration)
-        (ecase outcome
-          ((:purged :absent))
-          (:failed (%refuse-failed-pass detail reason)))))))
+                           (%tombstone-for-purge! reconciler service connection subject tally))
+                         subjects))
+         (subject-of (make-hash-table :test 'equal)))
+    (dolist (purge purges)
+      (setf (gethash (cdr purge) subject-of) (car purge)))
+    ;; each participant that has a database file has its line, with 0 too
+    (setf (purge-tally-purged tally) (mapcar (lambda (entry) (list (car entry))) lists))
+    (dolist (participant participants)
+      (let* ((identifier (service-spec-deletion-participant participant))
+             (entry (assoc identifier (purge-tally-purged tally) :test #'string=))
+             (held (make-hash-table :test 'equal)))
+        (dolist (subject (rest (assoc identifier lists :test #'string=)))
+          (setf (gethash subject held) t))
+        (multiple-value-bind (outcome detail reason)
+            (purge-subjects! participant purges
+                             :configuration configuration
+                             :on-repair (lambda (action name operation)
+                                          (declare (ignore action name))
+                                          (let ((subject (gethash operation subject-of)))
+                                            (when (gethash subject held)
+                                              (push subject (cdr entry))))))
+          (ecase outcome
+            ((:purged :absent))
+            (:failed (%refuse-failed-pass detail reason))))))))
+
+(defun %confirmed-purge! (reconciler service connection participants configuration sink)
+  "Step 5 of PURGE-UNKNOWN-SUBJECTS! and its lines. The exit status. However it is left, what it had done is
+said."
+  (let ((tally (%new-purge-tally participants))
+        (done? nil))
+    (unwind-protect
+         (progn
+           (%reconcile-for-purge! reconciler service connection participants configuration tally)
+           (%purge-unknown! reconciler service connection participants configuration tally)
+           (setf done? t))
+      (unless done?
+        (%report-tally! sink tally :cut-off? t)))
+    (%report-tally! sink tally)))
 
 (defun purge-unknown-subjects! (profile configuration sink &key confirm? lock-function wall-clock)
   "Run the command on the databases that CONFIGURATION holds for PROFILE, and answer the exit status. Every
@@ -164,7 +229,9 @@ way out but the last line is an OPERATOR-REFUSAL or a DATABASE-ERROR, which RUN-
    operation for each different subject of the LISTS, which answers a new one; and only when every tombstone
    is written, PURGE-SUBJECTS! of every participant for every one of these subjects with its operation, those
    that hold nothing of the subject too (ADR 0012: \"runs every participant's purge\"). Then
-   REPORT-UNKNOWN-SUBJECTS!. So the next start finishes a purge that a failure cut off.
+   REPORT-UNKNOWN-SUBJECTS!. So the next start finishes a purge that a failure cut off. When this step is left
+   by a failure or an interruption, REPORT-UNKNOWN-SUBJECTS! says first what it had done, with CUT-OFF?
+   (%CONFIRMED-PURGE!), so no run changes something and reports nothing.
 
 A failure of step 4 or 5 is %REFUSE-FAILED-PASS of its two values."
   (let ((reconciler (or (profile-reconciler profile) (%refuse "unknown_command")))
@@ -184,11 +251,7 @@ A failure of step 4 or 5 is %REFUSE-FAILED-PASS of its two values."
            (connection (konbini.lib.sqlite:open-connection! path (if confirm? :worker :verifier))))
       (unwind-protect
            (if confirm?
-               (multiple-value-bind (unrecorded recorded)
-                   (%reconcile-for-purge! reconciler service connection participants configuration)
-                 (report-unknown-subjects!
-                  sink (%purge-unknown! reconciler service connection participants configuration) t
-                  :unrecorded unrecorded :recorded recorded))
+               (%confirmed-purge! reconciler service connection participants configuration sink)
                (%count-unknown! reconciler service connection participants configuration sink))
         (konbini.lib.sqlite:close-connection! connection)
         (unless confirm?

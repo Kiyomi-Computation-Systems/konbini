@@ -14,10 +14,11 @@
       "heap_mismatch" "insecure_transport_allowed" "listener_stop_failed"
       "migration_completed" "origin_refused" "process_failed" "purge_completed"
       "purge_planned" "readiness_degraded"
-      "readiness_recovered" "recorded_subjects_counted" "recorded_subjects_purged" "request_busy" "request_completed" "request_failed"
+      "readiness_recovered" "reconciliation_at_next_start" "recorded_subjects_counted" "recorded_subjects_purged" "request_busy" "request_completed" "request_failed"
       "response_write_failed" "restore_completed" "restore_planned" "server_answer_failed"
       "server_warning" "shutdown_started" "startup_refused" "thread_failed"
       "unknown_subject_data" "unknown_subjects_counted" "unknown_subjects_purged"
+      "unknown_subjects_recorded"
       "unrecorded_deletions_counted" "unrecorded_deletions_recorded"
       "worker_failure" "worker_terminal")
   :test #'equal

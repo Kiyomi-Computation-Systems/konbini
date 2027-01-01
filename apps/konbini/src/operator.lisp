@@ -341,6 +341,11 @@ VERIFICATION-SOUND?: a history this build does not know is refused."
       (apply #'%refuse "backup_verification_failed" (%report-fields report)))
     report))
 
+(defun %say-when-reconciled! (context)
+  "The event \"reconciliation_at_next_start\" after the database of any service was replaced: `restore` does not
+reconcile (ADR 0005, \"Restore and account deletion\": \"It prints a notice that the next start will\")."
+  (%log! context :info "reconciliation_at_next_start" "notice" "The next start reconciles deletions."))
+
 (defun %say-what-to-repeat! (context)
   "The event \"deletions_to_repeat\" after the database of the service with the reconciliation port was
 replaced: an account deleted since the backup can be back, and no receipt need be left that says so (ADR
@@ -360,8 +365,8 @@ verify: a database this build cannot judge, one with a later history or with
 damage, is what a restore is for (owner decision, 2026-12-23). The event and
 the copy's manifest say whether it verified.
 
-A \"restore_completed\" of the service with the reconciliation port is followed by
-\"deletions_to_repeat\" (%SAY-WHAT-TO-REPEAT!).
+Every \"restore_completed\" is followed by \"reconciliation_at_next_start\" (%SAY-WHEN-RECONCILED!), and that
+of the service with the reconciliation port then by \"deletions_to_repeat\" (%SAY-WHAT-TO-REPEAT!).
 
 From the replacement to its event, interrupts are deferred: a signal that
 arrives once the replacement began waits for it, and a replacement that goes
@@ -404,6 +409,7 @@ signal waits, after the busy timeout for one, logs only
                                       "previous_backup_verified"
                                       (if previous-verified? :true :false)
                                       "completed_at" (%context-time context))))
+                 (%say-when-reconciled! context)
                  (%say-what-to-repeat! context)
                  (if sound? 0 1))))))))
 
@@ -641,7 +647,7 @@ database of a disabled service too.
 | verify-db | VERIFY-DATABASE; takes no lock | database_verified, with the report |
 | backup | BACKUP-DATABASE! to DESTINATION, then the manifest beside it; takes no lock | backup_completed |
 | migrate | the lock; a backup to --backup first when the database has a history and something is pending; MIGRATE-DATABASE! | migration_completed |
-| restore | the manifest and the backup are checked; with --confirm: the lock, a backup of the present database to --backup when there is one, REPLACE-DATABASE! | restore_planned, or restore_completed; then deletions_to_repeat for the database with the accounts |
+| restore | the manifest and the backup are checked; with --confirm: the lock, a backup of the present database to --backup when there is one, REPLACE-DATABASE! | restore_planned, or restore_completed and reconciliation_at_next_start; then deletions_to_repeat for the database with the accounts |
 
 `purge-unknown-subjects` names no service: it is PURGE-UNKNOWN-SUBJECTS!, on the databases of the service with
 the reconciliation port and of every deletion participant, enabled or not, and takes all their locks.
@@ -675,7 +681,8 @@ status:
   \"command_error\" for any other ERROR of the function, with the \"condition\", or for
   an answer that is none. No value of an option is in any of them.
   `purge-unknown-subjects` has \"deletion_reconciliation_failed\" with the \"detail\" and the
-  \"participant\" (ADR 0012);
+  \"participant\" (ADR 0012), and with the detail \"record_invalid\" the \"service\" of the accounts instead.
+  With --confirm, the lines of what it had done come first (PURGE-UNKNOWN-SUBJECTS!);
 - \"command_interrupted\" with \"command\" and \"signal\", status 128 plus
   the signal's number, for COMMAND-INTERRUPTED;
 - for any other ERROR, no event: the line \"process_failed\" of FAILURE-LINE

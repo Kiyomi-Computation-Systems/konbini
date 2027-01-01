@@ -552,3 +552,14 @@
         (unknown-subjects service connection m) (unknown-subjects service connection w)
         (unknown-subjects service connection (cons +store-subject+ m)))
       (is equalp before (admission-rows connection)))))
+
+(define-test a-subject-of-an-audit-event-alone-is-unknown
+  ;; ADR 0012: "unknown" is no account and no tombstone. The log names people who are neither, and their data
+  ;; has to be found. WATCHED: a subject of an audit event counted as known
+  (with-database (path)
+    (with-connection (connection path)
+      (execute! connection
+                "INSERT INTO audit_events VALUES (?, 'deletion_finalized', 'succeeded', ?, ?, NULL, NULL, 1)"
+                (invariant-uuid 50) (invariant-uuid 7) (invariant-uuid 8))
+      (is equal (list (invariant-uuid 7))
+          (unknown-subjects (reconciliation-service path) connection (list (invariant-uuid 7)))))))

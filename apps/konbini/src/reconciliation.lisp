@@ -11,7 +11,7 @@
 ;;;; by a non-local exit: a start's deadline or stop.
 ;;;;
 ;;;; A failure is (values :FAILED PARTICIPANT REASON): PARTICIPANT the identifier, or NIL when it is the
-;;;; service of SPEC that failed; REASON a fixed word that KONBINI.LIB.LOGGING:EVENT-CODE? takes, never a
+;;;; service of SPEC that failed, \"record_invalid\" among its words; REASON a fixed word that KONBINI.LIB.LOGGING:EVENT-CODE? takes, never a
 ;;;; path, an identifier of a person or a condition's report.
 ;;;;
 ;;;; ON-REPAIR is told of each repair right after its transaction has committed, as (funcall ON-REPAIR ACTION
@@ -155,19 +155,30 @@ absent. A list that is not one of receipts is \"receipt_invalid\"."
                    (apply (%reconciliation-operation spec key) service connection arguments))
                  fail nil))
 
+(defun %check-records (tombstones pending fail)
+  "Give FAIL, with no participant, \"record_invalid\" when a subject or an operation of TOMBSTONES or PENDING, the
+two lists of the accounts, has not the form that a receipt has to have (%RECEIPT?). A participant that is
+handed one commits a receipt that no later pass takes, so this comes before the first write."
+  (unless (and (every #'%receipt? tombstones)
+               (every (lambda (deletion)
+                        (%receipt? (cons (first deletion) (second deletion))))
+                      pending))
+    (funcall fail nil "record_invalid")))
+
 (defun %plan-step-1 (spec service connection receipts fail)
   "What step 1 is to do for RECEIPTS, those of %LIST-RECEIPTS, before anything is written. Four values: the
 RECEIPT-ACTIONS; those of them whose subject has no account, which become a tombstone; and the two lists of
 Koseki that they rest on, the tombstones and the pending deletions. A receipt with the operation of another
 subject that is to become a tombstone (CLASHING-RECEIPT) is given to FAIL as the \"receipt_invalid\" of the
-participant that holds it."
+participant that holds it. Before all that, the two lists are looked at (%CHECK-RECORDS)."
   (let* ((by-participant (sort (mapcar (lambda (entry)
                                          (cons (service-spec-deletion-participant (car entry)) (cdr entry)))
                                        receipts)
                                #'string< :key #'car))
          (tombstones (%ask-koseki spec service connection fail :list-tombstones))
          (pending (%ask-koseki spec service connection fail :list-pending-deletions))
-         (actions (receipt-actions by-participant tombstones pending))
+         (actions (progn (%check-records tombstones pending fail)
+                         (receipt-actions by-participant tombstones pending)))
          ;; a subject of an action has no tombstone, so the unknown ones are those without an account
          (unknown (and actions
                        (%subjects-of (mapcar #'list (%ask-koseki spec service connection fail
@@ -228,6 +239,7 @@ that is none of the operation's is an ERROR."
 
   1. the :DELETION-RECEIPTS of each participant. One whose database file is absent is out of the whole pass:
      nothing is opened or created. Nothing is written before every list has been read and is one of receipts,
+     the two lists of Koseki hold UUIDv7s alone (\"record_invalid\", with no participant),
      and no tombstone is to get the operation of another subject (%PLAN-STEP-1);
   2. the operations :LIST-TOMBSTONES and :LIST-PENDING-DELETIONS, then for each of RECEIPT-ACTIONS
      :READMIT-ACCOUNT-DELETION, and after :NO-ACCOUNT :RECORD-TOMBSTONE with the receipt's operation;
