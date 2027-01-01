@@ -44,16 +44,17 @@ every blocked one is, with PARTICIPANT, or the finalization when that is NIL."
 
 (defun %recover-leases! (service connection)
   "RECOVER-DELETIONS! of SERVICE's database on CONNECTION, a worker's own, and the events of what it did.
-Both workers call it at every look. A busy database is left for the next look."
-  (let ((recovered (handler-case
-                       (recover-deletions! connection (service-deletion-policy service)
-                                           :build (service-deletion-participants service)
-                                           :generation (%process-generation service)
-                                           :now (service-now service))
-                     (database-busy () '()))))
-    (dolist (entry recovered)
-      (destructuring-bind (operation outcome participant) entry
-        (%log-recovery! service operation outcome participant)))))
+Both workers call it at every look. Each is told once it is committed, so that one whose database is busy,
+which is left for the next look, loses no event of those before it. No value."
+  (handler-case
+      (recover-deletions! connection (service-deletion-policy service)
+                          :build (service-deletion-participants service)
+                          :generation (%process-generation service)
+                          :now (service-now service)
+                          :on-recovery (lambda (operation outcome participant)
+                                         (%log-recovery! service operation outcome participant)))
+    (database-busy () nil))
+  (values))
 
 (defun %maintenance-look! (service connection)
   "What the worker does at every look besides its own steps, with the claim gate open or closed:

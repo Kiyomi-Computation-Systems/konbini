@@ -9,8 +9,8 @@ made with MAKE-BODY-VALIDATOR of current_password, its only member. :PASS has th
 as a PASSWORD: the budget may still refuse the request, after which nothing would wipe it.
 
 Else validation_error, before the budget is asked, with an issue at the member's pointer and no value in
-it: required when it is missing, not_a_string when it is no string. The password policy is not asked: the
-present password is verified and never judged."
+it: required when it is missing, not_a_string when it is no string. The password policy is not asked here:
+DELETE-OWN-ACCOUNT! asks it of a password that it has verified (PWD-05, \"policy rejection\")."
   (make-body-validator
    '("current_password")
    (lambda (context request body)

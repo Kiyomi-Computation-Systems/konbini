@@ -5,7 +5,7 @@
 
 (define-test the-body-of-an-own-deletion-is-the-present-password-alone
   ;; ADR 0014, "Public API". A refused body never reaches the budget, and no issue holds a value.
-  ;; THE DEFECT TO PLANT: a missing member passed as NIL
+  ;; WATCHED: a missing member passed as NIL
   (flet ((judged (text)
            (multiple-value-list
             (funcall (own-deletion-validator) nil '() (parse-json (utf-8 text))))))
@@ -165,8 +165,8 @@ each, CHANGE-SESSIONS!, one hash slot and one pooled connection."
 (define-test each-end-of-an-own-deletion-keeps-or-refunds-its-units
   ;; ADR 0014 AC 21 and "Authentication budget"; PWD-05; MD-KOS-11; the owner's answer 13A.
   ;; WATCHED: a wrong password refunded; the last administrator's unit kept; the session
-  ;; not asked again; the event of a failure left out. THE DEFECTS TO PLANT: the version asked before
-  ;; the session; the event written for the last administrator
+  ;; not asked again; the event of a failure left out; the version asked before the session;
+  ;; the event written for the last administrator
   (own-deletion-call-with-row
    (lambda (row world)
      (destructuring-bind (what run outcome calls units) row
@@ -189,8 +189,8 @@ each, CHANGE-SESSIONS!, one hash slot and one pooled connection."
                "~A" what)))))))
 
 (define-test an-accepted-own-deletion-has-the-participants-of-the-build-and-its-owner-as-actor
-  ;; KAC-09 with DEL-01. WATCHED: no participant; the trigger of an administrator. THE DEFECT TO
-  ;; PLANT: another identifier answered than the one that was stored
+  ;; KAC-09 with DEL-01. WATCHED: no participant; the trigger of an administrator; another
+  ;; identifier answered than the one that was stored
   (with-sign-in-world (world)
     (world-account! world)
     (world-account! world :subject +store-other-subject+ :login-name "ren")
@@ -239,7 +239,7 @@ each, CHANGE-SESSIONS!, one hash slot and one pooled connection."
 
 (define-test a-password-the-policy-refuses-deletes-nothing-though-it-is-the-account-s
   ;; PWD-05, "policy rejection", as a change of the password has it.
-  ;; WATCHED: the policy not asked. THE DEFECT TO PLANT: asked before the verification
+  ;; WATCHED: the policy not asked; asked before the verification
   (dolist (password (list *blocklist-line* "short"))
     (with-sign-in-world (world)
       (world-account! world)
@@ -250,7 +250,7 @@ each, CHANGE-SESSIONS!, one hash slot and one pooled connection."
       (is equal '(:verify) (world-calls world)))))
 
 (define-test no-connection-is-held-while-an-own-deletion-hashes
-  ;; THE DEFECT TO PLANT: the lease of the first read kept over the hash
+  ;; WATCHED: the connection of the first read kept over the hash
   (let ((pool nil)
         (reads '()))
     (with-sign-in-world (world :slice '(:pool-size 1 :checkout-timeout-ms 50)
@@ -325,7 +325,7 @@ each, CHANGE-SESSIONS!, one hash slot and one pooled connection."
 ;;; The secrets
 
 (define-test the-password-is-wiped-however-an-own-deletion-ends
-  ;; WATCHED: never wiped. THE DEFECT TO PLANT: wiped on a return alone
+  ;; WATCHED: never wiped; wiped on a return alone
   (own-deletion-call-with-row
    (lambda (row world)
      (destructuring-bind (what run outcome &rest more) row
@@ -358,7 +358,8 @@ each, CHANGE-SESSIONS!, one hash slot and one pooled connection."
       (is equal '() (world-calls world)))))
 
 (define-test nothing-an-own-deletion-leaves-behind-holds-a-secret-or-a-name
-  ;; THE DEFECTS TO PLANT: the password in the event of a failure; the login name in the audit event
+  ;; WATCHED: the password in the event of a failure; the login name in the audit event, and as the
+  ;; reason of the operation
   (with-sign-in-world (world)
     (let ((connection (world-connection world))
           (search (make-canary-search (cons (make-canary "login-name" "canary~~~login-name")
@@ -385,7 +386,7 @@ each, CHANGE-SESSIONS!, one hash slot and one pooled connection."
       (is equal '("accounts")
           (mapcar #'first
                   (remove-if-not (lambda (table)
-                                   (search "canary~~~login-name" (prin1-to-string (second table))))
+                                   (search "canary~~~login-name" (admission-text (second table))))
                                  (admission-rows connection))))
       (close-connection! connection)
       (true (store-log-held? (world-path world)))
@@ -395,7 +396,7 @@ each, CHANGE-SESSIONS!, one hash slot and one pooled connection."
 ;;; The validator of the route
 
 (define-test each-body-that-is-no-own-deletion-is-refused-with-its-issue-and-no-value
-  ;; THE DEFECTS TO PLANT: the present password judged by the policy; its text in a detail
+  ;; WATCHED: the present password judged by its length; its text in a detail
   (flet ((judged (text)
            (multiple-value-bind (outcome value)
                (funcall (own-deletion-validator) nil nil (parse-json (utf-8 text)))

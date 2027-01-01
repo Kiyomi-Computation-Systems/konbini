@@ -191,7 +191,12 @@ and closes the pool, which POOL, a function of the started service, reads."
              (held nil))
          (konbini.lib.lifecycle:start-service! service (rs-context) ledger)
          (unwind-protect
-              (let ((opened (rs-new-descriptors before)))
+              (let ((opened (progn
+                              ;; a worker opens its connection in its own thread, and the start does not
+                              ;; wait for one that is not readiness-critical
+                              (fk-wait-until (lambda ()
+                                               (<= connections (rs-count path (rs-new-descriptors before)))))
+                              (rs-new-descriptors before))))
                 (is = connections (rs-count path opened) "connections: ~S" opened)
                 (is equal '()
                     (remove-if (lambda (target)

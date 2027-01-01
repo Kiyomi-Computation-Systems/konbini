@@ -253,6 +253,35 @@ unless START? is NIL. Afterwards it is ended, and nothing that it logged may tel
 
 (defparameter *carry-confirmed* '(("archives" "acknowledged" 0) ("reader" "acknowledged" 0)))
 
+(define-test a-look-that-finds-nothing-due-makes-no-token-and-takes-no-write-lock
+  ;; The worker looks once a second for as long as the process lives. The one operation is due an hour from
+  ;; now. WATCHED: the token made at every look; the transaction begun at every look
+  (let ((drawn 0) (begun 0))
+    (worker-call-encapsulated
+     'konbini.lib.sqlite:call-with-write-transaction 'carry-begun
+     (lambda (next &rest arguments)
+       (when (search "worker deletion" (sb-thread:thread-name sb-thread:*current-thread*))
+         (incf begun))
+       (apply next arguments))
+     (lambda ()
+       (with-carry-world (world :start? nil
+                                :before (lambda (connection)
+                                          (execute! connection "UPDATE deletion_operations SET next_due_ms = ?"
+                                                    (+ 3600000 +store-now+))))
+         (let ((random-octets (carry-world-random-octets world)))
+           (setf (carry-world-random-octets world) (lambda (count)
+                                                     (incf drawn)
+                                                     (funcall random-octets count)))
+           (carry-start! world)
+           (carry-await-looks! world)
+           (is equal '(0 0) (list drawn begun))
+           (is equal "pending" (carry-state world))
+           ;; the counters count: once it is due, it is claimed with a token in a transaction
+           (setf (carry-world-time world) (+ 3600000 +store-now+))
+           (carry-await-state! world "completed")
+           (true (plusp drawn))
+           (true (plusp begun))))))))
+
 ;;; What each answer of the port becomes
 
 (define-test a-deletion-is-carried-out-to-its-end
@@ -880,6 +909,37 @@ left."))
                                    (cons "reason" "lease_expired")))))
               (carry-events world)))))))
 
+(define-test a-recovery-is-told-though-the-next-one-finds-the-database-busy
+  ;; Each recovery is committed by itself, so its event must not wait for the others. Two leases of earlier
+  ;; processes have expired and the second recovery is refused once.
+  ;; WATCHED: the events told after the last recovery, where that of the first is lost
+  (let ((writes 0))
+    (worker-call-encapsulated
+     'konbini.service.koseki::%recover-deletion! 'carry-second-busy
+     (lambda (next &rest arguments)
+       (when (= 2 (incf writes)) (error 'database-busy))
+       (apply next arguments))
+     (lambda ()
+       (with-carry-world (world :before (lambda (connection)
+                                          (store-account! connection :subject +store-other-subject+
+                                                                     :login-name "ren"
+                                                                     :state "deletion-pending")
+                                          (deletion-add! connection :id +store-event-id+
+                                                                    :subject +store-other-subject+)
+                                          (dolist (id (list +deletion-id+ +store-event-id+))
+                                            (deletion-lease! connection :id id :generation "generation-0"
+                                                                        :expires-at +store-now+))))
+         (await! "both completed"
+                 (lambda ()
+                   (= 2 (carry-read world
+                                    (lambda (connection)
+                                      (query-value connection "SELECT count(*) FROM deletion_operations WHERE state = 'completed'"))))))
+         (is = 0 (carry-world-failures world))
+         (is equal (sort (list +deletion-id+ +store-event-id+) #'string<)
+             (sort (mapcar (lambda (event) (cdr (assoc "operation_id" (cddr event) :test #'string=)))
+                           (carry-events world "deletion_recovered"))
+                   #'string<)))))))
+
 (define-test a-busy-recovery-is-left-for-the-next-look
   ;; WATCHED: DATABASE-BUSY of the recovery leaves the worker
   (with-carry-world (world :start? nil)
@@ -986,6 +1046,57 @@ left."))
         (is equal (list "retry" 1 0 0 +store-now+ nil nil nil) (deletion-row connection))
         (is equal '(("archives" "acknowledged" 0) ("reader" "unacknowledged" 0))
             (mapcar (lambda (row) (subseq row 0 3)) (deletion-participant-rows connection)))))))
+
+(define-test a-stop-with-both-workers-busy-ends-at-its-deadline-and-neither-starts-anything-more
+  ;; ADR 0007, SVC-15 and SVC-16: the maintenance worker is in a batch and the deletion worker in a purge that
+  ;; does not return. What bounds the stop is the deadline of its context, and nothing else does. Both are
+  ;; degraded meanwhile and neither takes the readiness away.
+  ;; WATCHED: the cancellation not looked at between two batches; the release left out
+  (with-database (path)
+    (with-connection (connection path)
+      (store-account! connection :state "deletion-pending")
+      (deletion-add! connection)
+      (let* ((entered (sb-thread:make-semaphore))
+             (go-on (sb-thread:make-semaphore))
+             (batches 0)
+             (now 0)
+             (ledger (make-handle-ledger))
+             (service (service-of (slice-for path)
+                                  :claims-open? (constantly t)
+                                  :clock (lambda () now)
+                                  :deletion-participants +deletion-build+
+                                  :purge-participant (lambda (participant &key subject operation)
+                                                       (declare (ignore participant))
+                                                       (sb-thread:signal-semaphore entered)
+                                                       (sb-thread:wait-on-semaphore go-on)
+                                                       (values :purged (cons subject operation))))))
+        (worker-call-encapsulated
+         'konbini.service.koseki::%maintenance-batch! 'worker-busy-batch
+         (lambda (next &rest arguments)
+           (incf batches)
+           (sb-thread:signal-semaphore entered)
+           ;; before the batch's transaction: inside it the write lock would keep the other from its claim
+           (sb-thread:wait-on-semaphore go-on)
+           (apply next arguments))
+         (lambda ()
+           (unwind-protect
+                (progn
+                  (start! service (open-context) ledger)
+                  (true (sb-thread:wait-on-semaphore entered :n 2 :timeout 60))
+                  (setf now 300001)
+                  (let ((health (service-health service)))
+                    (is equal '(t t) (list (health-ready? health) (health-degraded? health))))
+                  (drain-service! service)
+                  (stop-service! service (open-context :deadline-ms 0))
+                  (release-handles! ledger)
+                  (is equal '(:worker) (ledger-held-kinds ledger))
+                  (is = 2 (length (worker-threads '("maintenance" "deletion")))))
+             (sb-thread:signal-semaphore go-on 1000)
+             (stop-and-release! service ledger))
+           (is equal '() (ledger-held-kinds ledger))
+           (is equal '() (worker-threads '("maintenance" "deletion")))
+           (is = 1 batches)
+           (is equal (list "retry" 1 0 0 +store-now+ nil nil nil) (deletion-row connection))))))))
 
 ;;; The second runner of the recovery of leases (WP37)
 

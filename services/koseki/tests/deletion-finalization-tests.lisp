@@ -324,7 +324,7 @@ Hana's identifier in some table.
 
 (define-test what-a-deletion-leaves-can-itself-not-be-removed
   ;; ADR 0014, "That identifier can always be read"; the tombstone's own form is held by REGISTRY-TESTS.
-  ;; No defect was planted: the migration is fixed by its digest
+  ;; WATCHED: the tombstone without its foreign key
   (with-finalization (path connection)
     (finalization! connection)
     (let ((before (finalization-database path connection)))
@@ -347,8 +347,7 @@ Hana's identifier in some table.
 
 (define-test a-finalization-that-fails-at-any-statement-has-changed-nothing
   ;; ADR 0012, "Koseki finalizes the account and operation atomically". The failpoint stands before each
-  ;; statement in turn. Of all that fails here, a part
-  ;; that commits alone is what it would show; WITH-WRITE-TRANSACTION does not nest, so none was planted
+  ;; statement in turn. WATCHED: a commit before the tombstone
   (with-finalization (path connection)
     (let ((before (finalization-database path connection)))
       (nlet next ((count 0))
@@ -556,8 +555,7 @@ transaction while the finalization on CONNECTION has written everything and has 
 
 (define-test a-login-name-taken-while-its-deletion-finalizes-is-free-only-after-the-commit
   ;; The model: "Name is claimed until KAC-08; reuse gets a new subject". The other order is the test of
-  ;; the free name. No defect was planted: the claim is
-  ;; PROVISION-ACCOUNT!'s, whose own tests hold it
+  ;; the free name. WATCHED: a commit before the tombstone; the account's row left
   (with-finalization (path connection)
     (is equal '(:created)
         (finalization-beside path connection (lambda (other) (finalization-provision! other 400))))

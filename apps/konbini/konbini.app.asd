@@ -158,6 +158,7 @@ stand until Phases 4 to 6, so it is not released."
                (:file "koseki-audit-tests")
                (:file "participant-port-tests")
                (:file "koseki-deletion-tests")
+               (:file "whole-deletion-tests")
                (:file "ledger-owner-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

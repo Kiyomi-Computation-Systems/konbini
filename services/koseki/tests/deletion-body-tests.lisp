@@ -4,7 +4,7 @@
 
 (define-test an-operation-is-shown-by-eight-members-and-nothing-of-its-lease
   ;; ADR 0014, "Administration API"; the plan's question 1, its recommended option A.
-  ;; THE DEFECT TO PLANT: the generation of the lease shown
+  ;; WATCHED: the generation of the lease shown
   (is equal (format nil "{\"id\":\"~A\",\"subject_id\":\"~A\",\"state\":\"leased\",\"trigger\":\"owner\",\"reason\":null,\"participants\":[{\"id\":\"archives\",\"status\":\"not_in_build\"},{\"id\":\"reader\",\"status\":\"unacknowledged\"}],\"created_at\":\"2026-09-13T14:25:31.482Z\",\"completed_at\":null}"
                     +deletion-id+ +store-subject+)
       (write-json
@@ -19,8 +19,8 @@
 
 (define-test every-word-and-time-of-an-operation-is-shown-in-its-own-member
   ;; The state model's words, the owner's answer 6A, NOT-IN-BUILD with underscores.
-  ;; THE DEFECTS TO PLANT: the time of the last settlement shown for the completion; a reason left
-  ;; out when it is NIL; the trigger shown as the state
+  ;; WATCHED: the time of the last settlement shown for the completion; a reason left out when it
+  ;; is NIL; the trigger shown as the state
   (flet ((shown (&rest slots)
            (deletion-operation-body
             (apply #'make-deletion-operation
@@ -31,6 +31,7 @@
       (is equal "2026-09-13T14:25:31.482Z" (json-object-get body "created_at"))
       (is equal "reconciliation" (json-object-get body "trigger"))
       (is equal "[]" (write-json (json-object-get body "participants"))))
+    (is eq :null (json-object-get (shown :state :pending) "reason"))
     (is equal "lease_expired" (json-object-get (shown :state :blocked :reason "lease_expired") "reason"))
     (dolist (entry '((:pending . "pending") (:leased . "leased") (:retry . "retry")
                      (:blocked . "blocked") (:completed . "completed")))

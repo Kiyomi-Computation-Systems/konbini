@@ -39,6 +39,15 @@
 (alexandria:define-constant +ksx-operations+ "/api/v1/admin/accounts/deletion-operations"
   :test #'string=)
 
+(defun ksx-text (rows)
+  "ROWS as one text, with each blob as the characters it may hold, as the answer stored for a key is one."
+  (labels ((shown (value)
+             (typecase value
+               (cons (mapcar #'shown value))
+               ((vector (unsigned-byte 8)) (map 'string #'code-char value))
+               (t value))))
+    (prin1-to-string (shown rows))))
+
 (defun ksx-deletion-of (subject) (concatenate 'string (ksa-subject subject) "/deletion"))
 (defun ksx-operation (id) (concatenate 'string +ksx-operations+ "/" id))
 (defun ksx-resumption-of (id) (concatenate 'string (ksx-operation id) "/resumption"))
@@ -80,7 +89,8 @@
 
 (define-test nobody-comes-in-once-an-own-deletion-is-accepted-and-its-key-leaves-nothing
   ;; ADR 0012 AC 2, AC 11 and AC 12; ADR 0014 AC 48 and AC 49.
-  ;; THE DEFECTS TO PLANT: the key kept; a bearer left
+  ;; WATCHED: the key kept; the account left active. A bearer that is not revoked is refused here all the
+  ;; same, by the state of its account: Koseki's own tests look at the rows
   (ksx-call
    (lambda (application port events path hasher)
      (declare (ignore events hasher))
@@ -138,8 +148,7 @@
 
 (define-test a-wrong-password-of-an-own-deletion-is-counted-and-the-last-administrator-s-is-not
   ;; ADR 0014 AC 21; the owner's answer 13A. WATCHED: the unit of a wrong password
-  ;; refunded; that of the last administrator kept. THE DEFECT TO PLANT: the budget asked before the
-  ;; validation
+  ;; refunded; that of the last administrator kept; the budget asked before the validation
   (ksx-call
    (lambda (application port events path hasher)
      (declare (ignore application events hasher))
@@ -150,6 +159,8 @@
          (is eql 422 (ks-request port :post +ksx-own+ :headers hana :body "{}")))
        (dotimes (index 3) (ksx-refused! 403 "forbidden" port hana "another password~~~"))
        (true (ksi-header (ksx-refused! 429 "rate_limited" port hana) "retry-after"))
+       ;; the body is judged first, also when there is no room
+       (is eql 422 (ks-request port :post +ksx-own+ :headers hana :body "{}"))
        ;; the two keys are those of a sign-in
        (is eql 429 (ks-sign-in port "hana" *ks-password*))
        (is = 0 (ksi-count path "deletion_operations"))
@@ -187,7 +198,7 @@
            (ks-rows path "SELECT requested_by FROM deletion_operations"))))))
 
 (define-test an-own-deletion-that-cannot-be-made-now-counts-nothing
-  ;; THE DEFECT TO PLANT: the ticket kept when no slot is free
+  ;; WATCHED: the ticket kept when no slot is free
   (ksx-call
    (lambda (application port events path hasher)
      (declare (ignore hasher))
@@ -230,7 +241,7 @@ is noted."
 
 (define-test a-token-asks-for-no-deletion-and-may-read-and-resume-one
   ;; ADR 0014 AC 14 and AC 16: 403 before 404, 409 and 422.
-  ;; THE DEFECT TO PLANT: the principal (:session) left out of the manifest
+  ;; WATCHED: the principal (:session) left out of the manifest: nothing starts, since the document says it
   (ksx-call
    (lambda (application port events path hasher)
      (declare (ignore events hasher))
@@ -276,8 +287,8 @@ is noted."
        (is equal '(("blocked")) (ks-rows path "SELECT state FROM deletion_operations"))))))
 
 (define-test an-administrator-deletes-an-account-and-follows-it
-  ;; KAC-07, KAC-10; the owner's answers 5A and 6A. WATCHED: no Location. THE DEFECT TO PLANT: the
-  ;; second request a conflict
+  ;; KAC-07, KAC-10; the owner's answers 5A and 6A. WATCHED: no Location; the second
+  ;; request a conflict
   (ksx-call
    (lambda (application port events path hasher)
      (declare (ignore events hasher))
@@ -323,7 +334,7 @@ is noted."
                (ks-rows path "SELECT about_subject FROM idempotency_record_subjects"))))))))
 
 (define-test an-administrator-who-deletes-their-own-account-is-signed-out
-  ;; WATCHED: the cookie left. THE DEFECT TO PLANT: the last administrator let go
+  ;; WATCHED: the cookie left; the last administrator let go
   (ksx-call
    (lambda (application port events path hasher)
      (declare (ignore application events hasher))
@@ -350,7 +361,8 @@ is noted."
          (is equal '(202) (ksx-code :post port (ksx-deletion-of +ks-subject+) ren)))))))
 
 (define-test nothing-of-a-deletion-shows-or-keeps-a-secret-or-a-name
-  ;; THE DEFECTS TO PLANT: the login name in the event of the log; the password left on a refusal
+  ;; WATCHED: the login name in the event of the log and in the stored answer; the password left on a
+  ;; refusal
   (ksx-call
    (lambda (application port events path hasher)
      (ksi-add-account! path +ksi-ren+ "canary-name" :phc (ksi-hash application))
@@ -390,7 +402,7 @@ is noted."
        ;; the name stands in the account alone, until the finalization
        (dolist (table '("deletion_operations" "deletion_participants" "audit_events"
                         "idempotency_records" "idempotency_record_subjects"))
-         (false (search "canary" (prin1-to-string (ks-rows path (format nil "SELECT * FROM ~A" table))))
+         (false (search "canary" (ksx-text (ks-rows path (format nil "SELECT * FROM ~A" table))))
                 "~A" table))))))
 
 ;;; The document
@@ -469,7 +481,7 @@ deletion is blocked."
           (true (<= 1 wait 900) "~D" wait))))))
 
 (define-test every-documented-answer-of-the-deletions-is-given-and-no-other
-  ;; ADR 0008, "coverage gate": 59 entries. THE DEFECT TO PLANT: a status left out here
+  ;; ADR 0008, "coverage gate": 59 entries. WATCHED: a status left out here
   (let ((recorder nil)
         (requests (ksx-requests))
         (pointers (ksl-owned-pointers

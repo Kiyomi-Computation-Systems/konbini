@@ -117,7 +117,7 @@ a password, and a CONNECTION of its own."
 
 (define-test a-keyed-request-makes-one-operation-and-keeps-its-first-answer
   ;; KAC-07; ADR 0003; IDM-02 needs the row about the account. WATCHED: ABOUT left out; the cookie
-  ;; cleared for another's account. THE DEFECTS TO PLANT: nothing stored; the participants left out
+  ;; cleared for another's account; nothing stored; the participants left out
   (with-deletion-route-world (world connection)
     (setf (slot-value (world-service world) 'konbini.service.koseki::deletion-participants)
           +deletion-build+)
@@ -154,7 +154,7 @@ a password, and a CONNECTION of its own."
     (is equal '(("active") ("active")) (query-rows connection "SELECT state FROM accounts"))))
 
 (define-test an-administrator-who-deletes-themself-is-signed-out-and-the-stored-answer-is-not
-  ;; The plan, 2.9. WATCHED: the cookie left. THE DEFECT TO PLANT: the Set-Cookie stored
+  ;; The plan, 2.9. WATCHED: the cookie left; the Set-Cookie stored
   (with-deletion-route-world (world connection)
     (let ((answer (deletion-route-request world :target +store-other-subject+ :key "one")))
       (deletion-route-operation-of answer)
@@ -165,7 +165,7 @@ a password, and a CONNECTION of its own."
       (false (getf (second again) :set-cookie)))))
 
 (define-test a-keyed-request-whose-record-cannot-be-stored-deletes-nobody
-  ;; THE DEFECT TO PLANT: the record stored in a transaction of its own
+  ;; WATCHED: a commit before the record is stored
   (with-deletion-route-world (world connection)
     (let ((before (admission-rows connection)))
       (dolist (table '("idempotency_records" "idempotency_record_subjects"))
@@ -215,8 +215,7 @@ a password, and a CONNECTION of its own."
         answer)))
 
 (define-test the-operations-are-paged-and-a-cursor-is-good-for-its-own-state
-  ;; WATCHED: the state left out of the scope. THE DEFECTS TO PLANT: the limit asked for without the
-  ;; one more; the state not given to the store
+  ;; WATCHED: the state left out of the scope; the limit asked for without the one more; the state not given to the store
   (with-sign-in-world (world)
     (operation-add-many! (world-connection world))
     (is equal '((5 4 3 2 1) :null) (deletion-route-list world))
@@ -248,7 +247,7 @@ a password, and a CONNECTION of its own."
                       (list (cons "operation_id" id)) :method :get))
 
 (define-test an-operation-is-read-in-any-state-without-an-entity-tag
-  ;; ADR 0014, "That identifier can always be read". THE DEFECT TO PLANT: an ETag
+  ;; ADR 0014, "That identifier can always be read". WATCHED: an ETag
   (dolist (state '("pending" "retry" "blocked" "completed"))
     (with-sign-in-world (world)
       (deletion-add! (world-connection world) :state state)
@@ -264,8 +263,8 @@ a password, and a CONNECTION of its own."
 ;;; Resuming
 
 (define-test a-keyed-resumption-is-about-the-account-and-is-answered-alike-whatever-follows
-  ;; DEL-06; ADR 0014 AC 41. THE DEFECTS TO PLANT: the record about the administrator; nothing
-  ;; stored: the retry is then a conflict
+  ;; DEL-06; ADR 0014 AC 41. WATCHED: the record about the administrator; nothing stored, so that the
+  ;; retry is a conflict
   (with-deletion-route-world (world connection)
     (execute! connection "UPDATE accounts SET state = 'deletion-pending' WHERE subject = ?"
               +store-subject+)
@@ -310,7 +309,7 @@ a password, and a CONNECTION of its own."
     (is = 1 (length (deletion-route-records connection)))))
 
 (define-test no-answer-log-line-or-row-of-an-administrator-s-deletion-holds-a-secret-or-a-name
-  ;; THE DEFECT TO PLANT: the login name in the stored answer
+  ;; WATCHED: the login name in the stored answer, which is a blob
   (with-deletion-route-world (world connection)
     (execute! connection "UPDATE accounts SET login_name = 'canary~~~login-name', display_name = 'canary~~~display-name' WHERE subject = ?"
               +store-subject+)
@@ -329,4 +328,4 @@ a password, and a CONNECTION of its own."
         (destructuring-bind (status headers body) answer
           (is equal '() (search-answer search "deletion" (list status headers (write-json body))))))
       (is equal '() (search-log search (world-recorder world)))
-      (false (search "canary" (prin1-to-string (admission-rows connection :without '("accounts"))))))))
+      (false (search "canary" (admission-text (admission-rows connection :without '("accounts"))))))))

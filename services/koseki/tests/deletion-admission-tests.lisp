@@ -40,8 +40,8 @@
 
 (define-test a-second-request-is-told-of-the-first-operation-and-writes-nothing
   ;; ADR 0012 AC 15; ADR 0014 AC 51.
-  ;; THE DEFECT TO PLANT: a second INSERT, which the UNIQUE of the table turns into an error: watch it
-  ;; once more in a copy of the table without that constraint
+  ;; WATCHED: the operation that is there not looked for, which the UNIQUE of the table turns into an
+  ;; error; the same in a table without that constraint, where a second operation is made
   (with-deletion-database (connection)
     (deletion-add! connection)
     (is equal (list :existing-operation +deletion-id+)
@@ -51,7 +51,7 @@
 
 (define-test a-resumption-clears-the-failures-and-keeps-what-was-confirmed
   ;; DEL-06; ADR 0012 AC 19; the owner's answer 17A.
-  ;; THE DEFECT TO PLANT: the acknowledgements cleared with the failures
+  ;; WATCHED: the acknowledgements cleared with the failures
   (with-deletion-database (connection)
     (deletion-add! connection :state "blocked" :attempts 12 :finalization-failures 3
                               :process-recoveries 1
@@ -79,6 +79,16 @@
           (remove-if (lambda (row) (member (first row) without :test #'string=))
                      (query-rows connection
                                  "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite~_%' ESCAPE '~' ORDER BY name"))))
+
+(defun admission-text (rows)
+  "ROWS, of ADMISSION-ROWS, as one text, with each blob as the characters it may hold: the answer that is
+stored for a key is one, and as a vector of numbers it would hide what it says."
+  (labels ((shown (value)
+             (typecase value
+               (cons (mapcar #'shown value))
+               ((vector (unsigned-byte 8)) (map 'string #'code-char value))
+               (t value))))
+    (prin1-to-string (shown rows))))
 
 (defun admission-account! (connection keys number &key (subject +store-subject+) (login-name "hana")
                                                     (permissions '("admin")) phc)
@@ -113,7 +123,7 @@ password and every kind of bearer."
 
 (define-test an-admission-keeps-the-name-the-password-and-every-other-account
   ;; KAC-07: "retain the login claim"; ADR 0012 AC 16, "reserves the name".
-  ;; THE DEFECTS TO PLANT: the password's row deleted; a revocation without its subject
+  ;; WATCHED: the password's row deleted; a revocation without its subject
   (with-admission-database (connection)
     (let ((others (admission-of connection +store-other-subject+)))
       (is equal (list :accepted +deletion-id+) (admission-request! connection))
@@ -144,7 +154,7 @@ password and every kind of bearer."
   :documentation "Every write of an admission, as the event of a trigger.")
 
 (define-test an-admission-whose-any-write-fails-leaves-nothing
-  ;; ADR 0012 AC 16, "atomically". THE DEFECT TO PLANT: the event appended after the transaction
+  ;; ADR 0012 AC 16, "atomically". WATCHED: a commit before the event is appended
   (with-admission-database (connection)
     (let ((before (admission-rows connection)))
       (dolist (write +admission-writes+)
@@ -174,7 +184,7 @@ password and every kind of bearer."
     (is equal '() (deletion-participant-rows connection))))
 
 (define-test an-account-that-waits-for-its-deletion-is-not-admitted-again
-  ;; THE DEFECT TO PLANT: the state not asked: the revision moves, and the UNIQUE alone is left
+  ;; WATCHED: the state not asked, so that the account is admitted again
   (with-deletion-database (connection)
     (let ((before (admission-rows connection)))
       (fail (with-write-transaction (connection)
@@ -188,8 +198,8 @@ password and every kind of bearer."
 
 (define-test each-request-for-a-deletion-has-its-outcome
   ;; KAC-07, KAC-10; ADR 0012 AC 14; ADR 0014 AC 17. Each row: what the database is told first, the
-  ;; subject, and the outcome. WATCHED: the guard left out. THE DEFECTS TO PLANT: an
-  ;; administrator without a password counted; a disabled account refused
+  ;; subject, and the outcome. WATCHED: the guard left out; an administrator without a
+  ;; password counted; a disabled account refused
   (let ((ada "UPDATE accounts SET state = 'disabled' WHERE login_name = 'ada'"))
     (dolist (row (list (list "another administrator is there" '() +store-subject+ :accepted)
                        (list "the other is disabled" (list ada) +store-subject+ :last-admin)
@@ -249,8 +259,8 @@ password and every kind of bearer."
         (is equalp before (admission-rows connection) "~A" state)))))
 
 (define-test an-argument-of-an-admission-is-refused-and-not-shown-and-nothing-is-written
-  ;; THE DEFECT TO PLANT: the participants not asked before the first write. Each argument of
-  ;; REQUEST-DELETION! is asked also when nothing would be written
+  ;; WATCHED: the participants asked once the first write has been committed; those of a request not asked
+  ;; when nothing would be written
   (with-admission-database (connection)
     (let ((before (admission-rows connection))
           (account (find-account connection +store-subject+)))
@@ -336,7 +346,7 @@ password and every kind of bearer."
           (store-audit-rows connection)))))
 
 (define-test a-resumption-whose-any-write-fails-leaves-the-operation-blocked
-  ;; THE DEFECT TO PLANT: the event in a transaction of its own
+  ;; WATCHED: a commit before the event is appended
   (with-deletion-database (connection)
     (deletion-add! connection :state "blocked" :participants '(("archives" "unacknowledged" 10)))
     (let ((before (admission-rows connection)))
@@ -357,7 +367,7 @@ password and every kind of bearer."
 
 (define-test a-deletion-that-is-admitted-during-a-sign-in-lets-nobody-in
   ;; ADR 0012 AC 2. The password was verified, and the transaction finds the account waiting.
-  ;; THE DEFECT TO PLANT: the state of the account left as it was by the admission
+  ;; WATCHED: the state of the account left as it was by the admission
   (with-sign-in-world (world)
     (world-account! world)
     (let ((connection (world-connection world)))
@@ -471,7 +481,7 @@ NUMBER and the event the one after it."
       (is = 1 (length (store-audit-rows connection))))))
 
 (define-test of-two-administrators-who-delete-each-other-one-stays
-  ;; ADR 0012 AC 14; ADR 0014 AC 17. THE DEFECT TO PLANT: the guard asked before the transaction
+  ;; ADR 0012 AC 14; ADR 0014 AC 17. WATCHED: the guard asked outside the transaction
   (with-sign-in-world (world)
     (world-account! world :permissions '("admin"))
     (world-account! world :subject +store-other-subject+ :login-name "ada" :permissions '("admin"))

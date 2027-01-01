@@ -57,7 +57,6 @@ Loading this system registers nothing: the application reads the manifests and t
                 #:audit-event-actor #:audit-event-request-id #:audit-event-created-at
                 #:list-audit-events
                 ;; WP34 to WP37
-                #:%not-built
                 #:+deletion-trigger-texts+ #:+deletion-state-texts+ #:+participant-status-texts+
                 #:deletion-participant-id #:deletion-participant-status
                 #:deletion-operation #:deletion-operation-id #:deletion-operation-subject

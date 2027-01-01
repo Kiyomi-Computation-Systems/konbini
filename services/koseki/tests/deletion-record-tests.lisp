@@ -20,7 +20,7 @@
     (false (find-deletion-operation connection +store-event-id+))))
 
 (define-test the-limit-of-a-list-counts-operations-and-not-their-participants
-  ;; THE DEFECT TO PLANT: the limit outside the join
+  ;; WATCHED: the limit outside the join
   (with-deletion-database (connection)
     (deletion-add! connection)
     (deletion-add! connection :id +store-event-id+ :subject +store-other-subject+ :state "completed")
@@ -53,7 +53,7 @@
 
 (define-test every-column-of-an-operation-is-read-into-its-own-slot
   ;; Every number differs, so that no two columns can be exchanged unseen.
-  ;; THE DEFECT TO PLANT: the recoveries read as the finalization failures
+  ;; WATCHED: the recoveries read as the finalization failures
   (with-deletion-database (connection)
     (deletion-add! connection :trigger "administrator" :state "retry" :attempts 11
                               :finalization-failures 12 :process-recoveries 13 :next-due 14
@@ -84,7 +84,7 @@
 
 (define-test the-operation-of-a-subject-is-read-once-its-account-is-gone-and-its-tombstone-too
   ;; ADR 0014, "That identifier can always be read".
-  ;; THE DEFECT TO PLANT: the operation joined to its account
+  ;; WATCHED: the operation joined to its account
   (with-deletion-database (connection)
     (is eq nil (find-subject-deletion connection +store-subject+))
     (is equal '(nil) (multiple-value-list (find-tombstone connection +store-subject+)))
@@ -116,7 +116,7 @@
 
 (define-test the-operations-are-listed-newest-first-after-a-position-and-in-a-state
   ;; the owner's answer 1A. WATCHED: the position included; oldest first; an inner join, which loses
-  ;; the operation without a participant. THE DEFECTS TO PLANT: ordered by time; the state not asked
+  ;; the operation without a participant; ordered by time; the state not asked
   (with-deletion-database (connection)
     (is equal '() (list-deletion-operations connection :limit 1))
     (operation-add-many! connection)
@@ -135,7 +135,7 @@
                 (list-deletion-operations connection :limit 9)))))
 
 (define-test a-page-of-operations-takes-one-statement
-  ;; THE DEFECT TO PLANT: the participants read for each operation
+  ;; WATCHED: the participants read for each operation
   (with-deletion-database (connection)
     (operation-add-many! connection)
     (let ((statements 0))
@@ -149,7 +149,8 @@
 
 (define-test a-stored-word-that-no-code-knows-is-an-error-that-does-not-show-it
   ;; The CHECKs of the table keep such a word out, so the tables are made again without them.
-  ;; THE DEFECT TO PLANT: the word looked up and NIL taken for an answer
+  ;; WATCHED: the word in the condition. NIL taken for an answer is refused by the slots of a
+  ;; DELETION-OPERATION too
   (dolist (words '(("canary" "pending" "unacknowledged") ("owner" "canary" "unacknowledged")
                    ("owner" "pending" "canary")))
     (destructuring-bind (trigger state status) words

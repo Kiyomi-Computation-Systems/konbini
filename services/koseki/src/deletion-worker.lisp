@@ -56,20 +56,23 @@ follows, as %DELETION-LOOK! says it: nothing is held afterwards."
       (values :again nil))))
 
 (defun %claim-next! (service policy context connection)
-  "The step (:CLAIM). What follows, and the lease that was taken."
-  (let* ((token (konbini.lib.http.base64url:base64url-text
-                 (funcall (%random-octets service) +deletion-token-octets+)))
-         (operation (with-write-transaction (connection)
-                      (claim-deletion! connection policy
-                                       :build (service-deletion-participants service)
-                                       :token token
-                                       :generation (%process-generation service)
-                                       :now (service-now service)
-                                       :claims-open? (%claims-open? service)))))
-    (cond (operation
-           (worker-progress! context)
-           (values :again (cons operation token)))
-          (t (values :wait nil)))))
+  "The step (:CLAIM). What follows, and the lease that was taken. A token is made, and a transaction
+begun, only once an operation is due."
+  (if (deletion-due? connection (service-now service))
+      (let* ((token (konbini.lib.http.base64url:base64url-text
+                     (funcall (%random-octets service) +deletion-token-octets+)))
+             (operation (with-write-transaction (connection)
+                          (claim-deletion! connection policy
+                                           :build (service-deletion-participants service)
+                                           :token token
+                                           :generation (%process-generation service)
+                                           :now (service-now service)
+                                           :claims-open? (%claims-open? service)))))
+        (cond (operation
+               (worker-progress! context)
+               (values :again (cons operation token)))
+              (t (values :wait nil))))
+      (values :wait nil)))
 
 (defun %call-participant! (service policy context connection held subject participant)
   "The step (:CALL PARTICIPANT) for SUBJECT under the lease HELD. The port is called in no transaction, and
@@ -167,7 +170,8 @@ token. At each look:
 1. WORKER-HEARTBEAT!, then RECOVER-DELETIONS!, with the claim gate open or closed.
 2. Read the operation that it holds, then NEXT-DELETION-STEP with WORKER-CANCELLATION and the gate.
 3. Carry the step out:
-   - :CLAIM: a token of 32 random octets as text, and CLAIM-DELETION!. None: wait 1 s;
+   - :CLAIM: when DELETION-DUE?, a token of 32 random octets as text, and CLAIM-DELETION!. None: wait
+     1 s;
    - :CALL: ask the gate once more; the port (%PURGE-PARTICIPANT of SERVICE) in NO transaction;
      WORKER-HEARTBEAT!; JUDGE-PURGE-ANSWER; then, in a new transaction at a new reading of SERVICE-NOW,
      ACKNOWLEDGE-PARTICIPANT!, RECORD-NOT-IN-BUILD! or FAIL-DELETION!. (:NOT-CALLED) writes and counts

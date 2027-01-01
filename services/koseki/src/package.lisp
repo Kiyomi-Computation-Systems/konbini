@@ -40,7 +40,6 @@ slot of the instance.")
   (:export #:koseki #:make-koseki-service #:koseki-pool
            #:koseki-registry
            #:koseki-history-not-current #:koseki-history-not-current-state
-           #:koseki-not-built #:koseki-not-built-name #:%not-built
            ;; what a started service holds beside its pool (WP20, WP21)
            #:koseki-password-hasher #:koseki-dummy-phc #:koseki-blocklist
            #:koseki-attempt-budget #:koseki-verifier-keys
@@ -177,7 +176,7 @@ slot of the instance.")
            #:find-tombstone
            #:admit-deletion! #:request-deletion! #:delete-own-account! #:resume-deletion!
            ;; deletion-leases.lisp, deletion-finalization.lisp
-           #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
+           #:deletion-due? #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
            #:release-deletion! #:recover-deletions! #:finalize-deletion!
            ;; deletion-step.lisp, pure, and deletion-worker.lisp
            #:next-deletion-step #:koseki-stall-thresholds-seconds #:make-koseki-supervisor

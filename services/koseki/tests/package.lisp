@@ -152,7 +152,7 @@ image: see CALL-WITH-DIRECTORY.")
                 #:find-deletion-operation #:find-subject-deletion #:list-deletion-operations
                 #:find-tombstone
                 #:admit-deletion! #:request-deletion! #:delete-own-account! #:resume-deletion!
-                #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
+                #:deletion-due? #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
                 #:release-deletion! #:recover-deletions! #:finalize-deletion!
                 #:next-deletion-step #:koseki-stall-thresholds-seconds #:make-koseki-supervisor
                 #:service-deletion-participants #:service-deletion-policy

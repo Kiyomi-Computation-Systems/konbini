@@ -106,6 +106,14 @@ and pass over the index of the due times."
                          now)))
     (and id (find-deletion-operation connection id))))
 
+(defun deletion-due? (connection now)
+  "True when the deletion of an operation is due at NOW, as CLAIM-DELETION! finds it: one read, on CONNECTION
+in no transaction or in one. What is due now may be another's a moment later: the claim asks again. So a
+worker with nothing to do takes no write lock and makes no token."
+  (%require-unprinted connection 'connection)
+  (%require-times now)
+  (and (%next-due-deletion connection now) t))
+
 (defun %leases-that-stand (connection)
   "The LEASE of every operation that is leased, by whomever, also one that has expired."
   (mapcar (lambda (row)
@@ -301,11 +309,13 @@ and EXPIRES-AT: (ID OUTCOME PARTICIPANT), or NIL when another runner was first."
 ;; below the limit. Every other expiry ... Count one failure ... Become retry with the backoff
 ;; next-eligible time. process-recoveries is unchanged." "Charged recovery, at the limit. ... Become
 ;; blocked with the safe reason lease-expired."
-(defun recover-deletions! (connection policy &key build generation now)
+(defun recover-deletions! (connection policy &key build generation now (on-recovery (constantly nil)))
   "DEL-07 for every lease that has expired at NOW, on CONNECTION in no transaction: one read of the
 expired ones first, so that a look at nothing takes no write lock; then one write transaction for each,
 conditional on the token and the expiry that were read. A list of (ID OUTCOME PARTICIPANT), '() when
-nothing had expired or another runner was first. OUTCOME is one of
+nothing had expired or another runner was first. ON-RECOVERY, a function of the same three, is called after
+the commit of each and before the next: a condition that ends the call, as a busy database does, takes the
+list away, and what was recovered before it is told all the same. OUTCOME is one of
 
   :FREE              the lease was of another generation than GENERATION and the process recoveries are
                      below the policy's limit: retry, due at NOW, one process recovery more, no failure
@@ -322,11 +332,14 @@ asks the claim gate. Both workers call it."
   (%require-unprinted build '(satisfies %build?))
   (%require-unprinted generation '(and string (not (string 0))))
   (%require-times now)
+  (%require-unprinted on-recovery 'function)
   (let ((recovered '()))
     (dolist (row (query-rows connection
                              "SELECT id, lease_token, lease_expires_at_ms FROM deletion_operations WHERE lease_expires_at_ms <= ? ORDER BY lease_expires_at_ms, rowid"
                              now))
       (multiple-value-bind (id token expires-at) (values-list row)
         (let ((entry (%recover-deletion! connection policy id token expires-at build generation now)))
-          (when entry (push entry recovered)))))
+          (when entry
+            (apply on-recovery entry)
+            (push entry recovered)))))
     (nreverse recovered)))
