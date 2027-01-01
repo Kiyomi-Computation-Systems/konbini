@@ -72,10 +72,10 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; ADR 0004's vocabulary, written out: a permission that no code knows is granted to nobody
    (make-invariant "account-permission-known"
                    "SELECT subject FROM account_permissions WHERE permission IS NOT 'admin'")
-   ;; KAC-03: "advance revision once, and append one audit event", KAC-05 and KAC-06 the same. So an
+   ;; KAC-03: "advance revision once, and append one audit event", KAC-05, KAC-06 and KAC-07 the same. So an
    ;; account at revision N had N - 1 such events at most; retention may have removed some
    (make-invariant "account-revision-covers-its-events"
-                   "SELECT subject FROM accounts AS held WHERE typeof(revision) = 'integer' AND revision >= 1 AND (SELECT count(*) FROM audit_events AS event WHERE event.subject = held.subject AND kind IN ('account_changed', 'account_disabled', 'account_enabled')) > revision - 1")
+                   "SELECT subject FROM accounts AS held WHERE typeof(revision) = 'integer' AND revision >= 1 AND (SELECT count(*) FROM audit_events AS event WHERE event.subject = held.subject AND kind IN ('account_changed', 'account_disabled', 'account_enabled', 'deletion_requested', 'deletion_readmitted')) > revision - 1")
    ;; the plan: "a deleted account is a tombstone only: no login claim, profile, permission,
    ;; password, ... or idempotency record remains"
    (make-invariant "permission-has-account"
@@ -258,9 +258,9 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    (make-invariant "event-has-time"
                    "SELECT id AS subject FROM audit_events WHERE typeof(occurred_at_ms) <> 'integer'")
    ;; who acts in SES-01, SES-03, PWD-03, TOK-01 and TOK-03 is the account's own person, and SES-04,
-   ;; TOK-04, KAC-03, KAC-05, KAC-06 and PST-01 always have a principal
+   ;; TOK-04, KAC-03, KAC-05, KAC-06, KAC-07, KAC-09, DEL-06 and PST-01 always have a principal
    (make-invariant "event-has-its-actor"
-                   "SELECT id AS subject FROM audit_events AS event WHERE (kind IN ('session_issued', 'session_rotated', 'password_rehashed', 'api_token_issued', 'api_token_rotated') AND actor IS NOT event.subject) OR (kind IN ('session_revoked', 'api_token_revoked', 'account_changed', 'account_disabled', 'account_enabled', 'setup_token_issued') AND actor IS NULL)")
+                   "SELECT id AS subject FROM audit_events AS event WHERE (kind IN ('session_issued', 'session_rotated', 'password_rehashed', 'api_token_issued', 'api_token_rotated') AND actor IS NOT event.subject) OR (kind IN ('session_revoked', 'api_token_revoked', 'account_changed', 'account_disabled', 'account_enabled', 'setup_token_issued', 'deletion_requested', 'deletion_resumed') AND actor IS NULL)")
    ;; a password is changed by its owner (PWD-07), of no resource, or by a redemption (PST-02), in which
    ;; nobody has authenticated: ADR 0012, "absent when no account acted". Then the resource is the setup
    ;; token, whose row may be gone by now, but which is nothing else and nobody else's
@@ -301,10 +301,87 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    ;; ADR 0012: an actor is "absent when no account acted", and a start serves no request
    (make-invariant "key-change-has-no-actor-and-no-request"
                    "SELECT id AS subject FROM audit_events WHERE kind = 'verifier_key_changed' AND (actor IS NOT NULL OR request_id IS NOT NULL)")
+   ;; the deletions (DEL-01 to DEL-10, KAC-07 to KAC-09). Each holds in the middle of a deletion and after
+   ;; the end of a process at any step. That an expired lease is recovered, or that a deletion goes on, is
+   ;; nothing that rows say without a clock.
+   ;;
+   ;; Invariant 39: "a subject has at most one deletion operation". That a deleted account left no session,
+   ;; token, password, permission or record takes no check of its own: each of those tables has one above
+   ;; for a row without an account, and a deleted one has none (TOMBSTONE-HAS-NO-ACCOUNT)
+   (make-invariant "one-deletion-for-a-subject"
+                   "SELECT subject FROM deletion_operations GROUP BY subject HAVING count(*) > 1")
+   (make-invariant "one-deletion-per-id"
+                   "SELECT subject FROM deletion_operations WHERE id IN (SELECT id FROM deletion_operations GROUP BY id HAVING count(*) > 1)")
+   (make-invariant "deletion-has-id-and-subject"
+                   "SELECT subject FROM deletion_operations WHERE id IS NULL OR subject IS NULL")
+   (make-invariant "deletion-state-known"
+                   "SELECT subject FROM deletion_operations WHERE state IS NULL OR state NOT IN ('pending', 'leased', 'retry', 'blocked', 'completed')")
+   ;; DEL-01: "its trigger"
+   (make-invariant "deletion-trigger-known"
+                   "SELECT subject FROM deletion_operations WHERE requested_by IS NULL OR requested_by NOT IN ('administrator', 'owner', 'reconciliation')")
+   (make-invariant "deletion-counts-are-counts"
+                   "SELECT subject FROM deletion_operations WHERE typeof(attempts) <> 'integer' OR attempts < 0 OR typeof(finalization_failures) <> 'integer' OR finalization_failures < 0 OR typeof(process_recoveries) <> 'integer' OR process_recoveries < 0")
+   ;; DEL-01 "due immediately", DEL-04 "next-eligible time", DEL-08 "completion time". A state that is
+   ;; unknown is the check above
+   (make-invariant "deletion-times-are-times"
+                   "SELECT subject FROM deletion_operations WHERE typeof(created_at_ms) <> 'integer' OR (state IN ('pending', 'retry') AND typeof(next_due_ms) <> 'integer') OR (state IN ('leased', 'blocked', 'completed') AND next_due_ms IS NOT NULL) OR (state = 'completed' AND typeof(completed_at_ms) <> 'integer') OR (state IN ('pending', 'retry', 'leased', 'blocked') AND completed_at_ms IS NOT NULL)")
+   ;; DEL-02: "set an unguessable lease token, expiry now plus the lease duration, and the current process
+   ;; generation", and "increment the total attempt count"; each way out of it invalidates the token
+   (make-invariant "lease-is-whole"
+                   "SELECT subject FROM deletion_operations WHERE (state = 'leased' AND (typeof(lease_token) <> 'text' OR lease_token = '' OR typeof(lease_expires_at_ms) <> 'integer' OR typeof(lease_generation) <> 'text' OR lease_generation = '' OR attempts = 0)) OR (state IN ('pending', 'retry', 'blocked', 'completed') AND (lease_token IS NOT NULL OR lease_expires_at_ms IS NOT NULL OR lease_generation IS NOT NULL))")
+   ;; "the worker holds at most one lease at a time". One that a killed process left stands beside that of
+   ;; the next process until it expires, so the leases of one process are counted. A warning: a worker may
+   ;; claim in the millisecond in which the lease of a stalled one before it has ended, and the next look
+   ;; recovers that
+   (make-invariant "one-lease-at-most"
+                   "SELECT min(subject) AS subject FROM deletion_operations WHERE lease_generation IS NOT NULL GROUP BY lease_generation HAVING count(*) > 1"
+                   :warning)
+   ;; "retains a safe reason": a word, and so no name and no text of a database
+   (make-invariant "deletion-reason-is-a-word"
+                   "SELECT subject FROM deletion_operations WHERE (state = 'blocked' AND reason IS NULL) OR (state IN ('pending', 'leased', 'completed') AND reason IS NOT NULL) OR (reason IS NOT NULL AND (typeof(reason) <> 'text' OR length(reason) NOT BETWEEN 1 AND 64 OR reason GLOB '*[^a-z0-9_]*' OR NOT reason GLOB '[a-z]*'))")
+   ;; KAC-07: "become deletion-pending ... create DEL-01 ... atomically", and KAC-08 ends both
+   (make-invariant "pending-account-has-an-open-deletion"
+                   "SELECT subject FROM accounts AS held WHERE state = 'deletion-pending' AND NOT EXISTS (SELECT 1 FROM deletion_operations AS operation WHERE operation.subject = held.subject AND operation.state IS NOT 'completed')")
+   ;; one for an account that never was, too
+   (make-invariant "open-deletion-has-a-pending-account"
+                   "SELECT subject FROM deletion_operations AS held WHERE state IN ('pending', 'leased', 'retry', 'blocked') AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject AND accounts.state = 'deletion-pending')")
+   ;; KAC-07: "clear effective permission membership"
+   (make-invariant "pending-account-has-no-permission"
+                   "SELECT subject FROM account_permissions AS held WHERE EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject AND accounts.state = 'deletion-pending')")
+   ;; the participants. These name the operation, by its identifier
+   (make-invariant "participant-has-its-deletion"
+                   "SELECT operation AS subject FROM deletion_participants AS held WHERE NOT EXISTS (SELECT 1 FROM deletion_operations WHERE deletion_operations.id = held.operation)")
+   (make-invariant "one-row-per-participant"
+                   "SELECT operation AS subject FROM deletion_participants GROUP BY operation, participant HAVING count(*) > 1")
+   ;; DEL-03 "with safe completion metadata", DEL-05 "once, with a safe time"
+   (make-invariant "participant-is-settled-with-its-time"
+                   "SELECT operation AS subject FROM deletion_participants WHERE typeof(participant) <> 'text' OR participant = '' OR typeof(failures) <> 'integer' OR failures < 0 OR status IS NULL OR status NOT IN ('unacknowledged', 'acknowledged', 'not_in_build') OR (status = 'unacknowledged' AND settled_at_ms IS NOT NULL) OR (status IN ('acknowledged', 'not_in_build') AND typeof(settled_at_ms) <> 'integer')")
+   ;; DEL-08: "every snapshotted participant is acknowledged or recorded not-in-build"
+   (make-invariant "completed-deletion-is-settled"
+                   "SELECT subject FROM deletion_operations AS held WHERE state = 'completed' AND EXISTS (SELECT 1 FROM deletion_participants AS participant WHERE participant.operation = held.id AND participant.status = 'unacknowledged')")
+   ;; KAC-08: "retain the minimal tombstone ...; mark deletion work completed"; invariant 39: "every
+   ;; tombstone names a deletion-operation row that exists and is completed"
+   (make-invariant "completed-deletion-has-a-tombstone"
+                   "SELECT subject FROM deletion_operations AS held WHERE state = 'completed' AND NOT EXISTS (SELECT 1 FROM tombstones WHERE tombstones.subject = held.subject)")
+   (make-invariant "tombstone-names-a-completed-deletion"
+                   "SELECT subject FROM tombstones AS held WHERE typeof(deleted_at_ms) <> 'integer' OR NOT EXISTS (SELECT 1 FROM deletion_operations AS operation WHERE operation.id = held.operation AND operation.subject = held.subject AND operation.state = 'completed')")
+   (make-invariant "one-tombstone-for-a-subject"
+                   "SELECT subject FROM tombstones GROUP BY subject HAVING count(*) > 1")
+   (make-invariant "tombstone-has-no-account"
+                   "SELECT subject FROM tombstones AS held WHERE EXISTS (SELECT 1 FROM accounts WHERE accounts.subject = held.subject)")
+   ;; KAC-08: "append one safe completion audit event". As with a consumed setup token: while an event older
+   ;; than the completion stands, that of the completion does too
+   (make-invariant "completed-deletion-has-its-event"
+                   "SELECT subject FROM deletion_operations AS held WHERE state = 'completed' AND typeof(completed_at_ms) = 'integer' AND EXISTS (SELECT 1 FROM audit_events WHERE occurred_at_ms < held.completed_at_ms) AND NOT EXISTS (SELECT 1 FROM audit_events AS event WHERE event.subject = held.subject AND event.resource = held.id AND kind IN ('deletion_finalized', 'tombstone_recorded'))")
+   (make-invariant "deletion-event-names-deletion-and-account"
+                   "SELECT id AS subject FROM audit_events AS event WHERE kind IN ('deletion_requested', 'deletion_resumed', 'deletion_finalized') AND (resource IS NULL OR event.subject IS NULL)")
+   ;; the worker finalizes, for nobody's request
+   (make-invariant "finalization-has-no-actor-and-no-request"
+                   "SELECT id AS subject FROM audit_events WHERE kind = 'deletion_finalized' AND (actor IS NOT NULL OR request_id IS NOT NULL)")
    ;; a condition the plan reports and does not fail: accounts, and no active administrator
-   ;; with a password. "At least one account" will count the tombstones too (WP36)
+   ;; with a password. A deleted account was one too, so the tombstones count
    (make-invariant "no-active-admin"
-                   "SELECT NULL AS subject WHERE EXISTS (SELECT 1 FROM accounts) AND NOT EXISTS (SELECT 1 FROM accounts JOIN account_permissions USING (subject) JOIN password_credentials USING (subject) WHERE state = 'active' AND permission = 'admin')"
+                   "SELECT NULL AS subject WHERE (EXISTS (SELECT 1 FROM accounts) OR EXISTS (SELECT 1 FROM tombstones)) AND NOT EXISTS (SELECT 1 FROM accounts JOIN account_permissions USING (subject) JOIN password_credentials USING (subject) WHERE state = 'active' AND permission = 'admin')"
                    :warning))
   "The checks, in the order of the report. A package that adds a table adds its checks here
 and to the planted violations of invariant-tests.lisp.")

@@ -24,5 +24,18 @@ just now, and TOKEN the token it was claimed with; both are NIL when it holds no
 A cancellation for :DRAIN of an OPERATION that is not leased with TOKEN is (:LEAVE): there is nothing to
 release. An identifier of BUILD that the operation lacks has no (:CALL ...): the claim has added every one,
 and FINALIZE-DELETION!'s own guard refuses such an operation."
-  (declare (ignore cancellation gate-open? operation token build))
-  (%not-built 'next-deletion-step))
+  (declare (ignore build))
+  (let ((held? (and token operation (eq :leased (deletion-operation-state operation))
+                    (equal token (deletion-operation-lease-token operation)))))
+    (ecase cancellation
+      (:stall (list :leave))
+      (:drain (if held? (list :release) (list :leave)))
+      ((nil)
+       (cond ((and token (not held?)) (list :forget))
+             ((not gate-open?) (list :wait))
+             ((not held?) (list :claim))
+             (t (let ((next (find :unacknowledged (deletion-operation-participants operation)
+                                  :key #'deletion-participant-status)))
+                  (if next
+                      (list :call (deletion-participant-id next))
+                      (list :finalize)))))))))

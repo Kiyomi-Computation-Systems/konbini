@@ -13,6 +13,9 @@
 (defconstant +deletion-wait-ms+ 1000
   "The wait between two looks that found nothing to do.")
 
+(defconstant +deletion-token-octets+ 32
+  "The random octets of the token of a lease.")
+
 (defun %deletion-nap! (milliseconds)
   "One sleep of the worker, of one slice at most."
   (sleep (/ milliseconds 1000))
@@ -25,6 +28,136 @@
       (let ((slice (min left +deletion-slice-ms+)))
         (%deletion-nap! slice)
         (wait (- left slice))))))
+
+(defun %log-deletion-failure! (service operation outcome participant reason)
+  "Tell what the failure for REASON made of the operation OPERATION: OUTCOME, :RETRY or :BLOCKED.
+PARTICIPANT was charged, or the finalization when that is NIL."
+  (multiple-value-bind (level code)
+      (ecase outcome
+        (:retry (values :warn "deletion_retry_scheduled"))
+        (:blocked (values :error "deletion_blocked")))
+    (log-service-event! service level code "operation_id" operation
+                                           "participant" (or participant "finalization")
+                                           "reason" reason)))
+
+(defun %fail-held! (service policy context connection held reason)
+  "Charge the failure of what was tried under the lease HELD for REASON, in a transaction of its own. What
+follows, as %DELETION-LOOK! says it: nothing is held afterwards."
+  (destructuring-bind (operation . token) held
+    (multiple-value-bind (outcome participant)
+        (with-write-transaction (connection)
+          (fail-deletion! connection policy :operation operation
+                                            :build (service-deletion-participants service)
+                                            :reason reason :token token
+                                            :now (service-now service)))
+      (unless (eq :stale-lease outcome)
+        (%log-deletion-failure! service operation outcome participant reason)
+        (worker-progress! context))
+      (values :again nil))))
+
+(defun %claim-next! (service policy context connection)
+  "The step (:CLAIM). What follows, and the lease that was taken."
+  (let* ((token (konbini.lib.http.base64url:base64url-text
+                 (funcall (%random-octets service) +deletion-token-octets+)))
+         (operation (with-write-transaction (connection)
+                      (claim-deletion! connection policy
+                                       :build (service-deletion-participants service)
+                                       :token token
+                                       :generation (%process-generation service)
+                                       :now (service-now service)
+                                       :claims-open? (%claims-open? service)))))
+    (cond (operation
+           (worker-progress! context)
+           (values :again (cons operation token)))
+          (t (values :wait nil)))))
+
+(defun %call-participant! (service policy context connection held subject participant)
+  "The step (:CALL PARTICIPANT) for SUBJECT under the lease HELD. The port is called in no transaction, and
+what it answered is written in a new one, whose time is read once the write lock is had: a lease that ended
+meanwhile writes nothing. What follows, and what is then held."
+  (destructuring-bind (operation . token) held
+    (let* ((answer (multiple-value-list
+                    (funcall (%purge-participant service) participant
+                             :subject subject :operation operation)))
+           (verdict (judge-purge-answer answer subject)))
+      (worker-heartbeat! context)
+      (flet ((record! (writer)
+               (ecase (with-write-transaction (connection)
+                        (funcall writer connection policy :operation operation
+                                                          :participant participant
+                                                          :token token
+                                                          :now (service-now service)))
+                 (:checkpointed
+                  (worker-progress! context)
+                  (values :again held))
+                 (:stale-lease (values :again nil)))))
+        (ecase (first verdict)
+          (:acknowledged (record! #'acknowledge-participant!))
+          (:not-in-build (record! #'record-not-in-build!))
+          (:failed (%fail-held! service policy context connection held (second verdict)))
+          (:not-called (values :wait held)))))))
+
+(defun %finalize-held! (service policy context connection held)
+  "The step (:FINALIZE) under the lease HELD. What follows, and what is then held: the lease, when not even
+the failure could be written, so that the next look tries again."
+  (destructuring-bind (operation . token) held
+    (let ((outcome (handler-case
+                       (with-write-transaction (connection)
+                         (let ((now (service-now service)))
+                           (finalize-deletion! connection policy
+                                               :operation operation
+                                               :build (service-deletion-participants service)
+                                               :token token
+                                               :event-id (service-identifier service now)
+                                               :now now)))
+                     (database-error () :not-written))))
+      (ecase outcome
+        (:completed
+         (log-service-event! service :info "deletion_completed" "operation_id" operation)
+         (worker-progress! context)
+         (values :again nil))
+        (:stale-lease (values :again nil))
+        ((:not-permitted :not-written)
+         (handler-case (%fail-held! service policy context connection held "finalization_failed")
+           (database-error () (values :wait held))))))))
+
+(defun %release-held! (service policy connection held)
+  "The step (:RELEASE) of the lease HELD, once: a lease that has ended meanwhile is left to its recovery."
+  (with-write-transaction (connection)
+    (release-deletion! connection policy :operation (car held) :token (cdr held)
+                                         :now (service-now service))))
+
+(defun %deletion-look! (service policy context connection held)
+  "One look of the worker after its recovery. HELD is the lease it holds, (OPERATION . TOKEN), or NIL. Two
+values: what follows, :AGAIN for a look at once, :WAIT for one after +DELETION-WAIT-MS+ or :LEAVE for the
+end of the generation; and what it then holds.
+
+A busy database leaves everything as it was. Once the cancellation has been seen there is no other try: a
+lease that could not be given back is recovered when it expires, and the drain is not held up."
+  (let ((cancellation (worker-cancellation context))
+        (gate (%claims-open? service)))
+    (handler-case
+        (let* ((operation (and held (find-deletion-operation connection (car held))))
+               (step (next-deletion-step :cancellation cancellation
+                                         :gate-open? (funcall gate)
+                                         :operation operation :token (cdr held)
+                                         :build (service-deletion-participants service))))
+          (ecase (first step)
+            (:leave (values :leave nil))
+            (:release
+             (%release-held! service policy connection held)
+             (values :leave nil))
+            (:forget (values :again nil))
+            (:wait (values :wait held))
+            (:claim (%claim-next! service policy context connection))
+            (:call (if (funcall gate)
+                       (%call-participant! service policy context connection held
+                                           (deletion-operation-subject operation) (second step))
+                       (values :wait held)))
+            (:finalize (if (funcall gate)
+                           (%finalize-held! service policy context connection held)
+                           (values :wait held)))))
+      (database-busy () (values (if cancellation :leave :wait) held)))))
 
 (defun %work-on-deletions! (service context connection)
   "The loop of one generation, from its report to its cancellation (CONTEXT, a WORKER-CONTEXT), on its own
@@ -53,17 +186,20 @@ Every wait is %DELETION-WAIT!'s.
 
 Events of the log, each after its commit, with operation_id and no subject: deletion_retry_scheduled at
 :WARN and deletion_blocked at :ERROR, with participant and reason; deletion_completed at :INFO;
-deletion_recovered at :WARN, with outcome. The participant is \"finalization\" when that count was
-charged. No event holds a token.
-
-UNTIL WP35 BUILDS IT this looks and waits, and claims nothing: it runs in every started service, so a
-condition here would degrade each of them."
-  (declare (ignore service connection))
-  (nlet look ()
-    (worker-heartbeat! context)
-    (unless (worker-cancelled? context)
-      (%deletion-wait! context +deletion-wait-ms+)
-      (look))))
+deletion_recovered at :WARN, with outcome. An operation that a recovery blocks is told as
+deletion_blocked besides, with the reason \"lease_expired\". The participant is \"finalization\" when
+that count was charged. No event holds a token."
+  (let ((policy (service-deletion-policy service)))
+    (nlet look ((held nil))
+      (worker-heartbeat! context)
+      (%recover-leases! service connection)
+      (multiple-value-bind (next held) (%deletion-look! service policy context connection held)
+        (ecase next
+          (:leave (values))
+          (:again (look held))
+          (:wait
+           (%deletion-wait! context +deletion-wait-ms+)
+           (look held)))))))
 
 (defun %deletion-body (service)
   "The body of the worker for SERVICE: a function of the generation's context. It opens a connection of

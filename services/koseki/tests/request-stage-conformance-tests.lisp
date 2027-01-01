@@ -231,6 +231,12 @@ Mio has a login name and the blocked deletion operation 9."
   (store-api-token! connection keys (store-token-credential :api-token (invariant-uuid number))
                     :subject subject))
 
+(defun staged-administrator! (connection)
+  "Make Ren an administrator with a password."
+  (execute! connection "INSERT INTO account_permissions VALUES (?, 'admin')" +store-other-subject+)
+  (execute! connection "INSERT INTO password_credentials SELECT ?, phc, 1 FROM password_credentials"
+            +store-other-subject+))
+
 (defun staged-refuse! (service connection id)
   "Make the handler of ID refuse, where the request itself does not make it."
   (alexandria:switch (id :test #'string=)
@@ -253,9 +259,7 @@ Mio has a login name and the blocked deletion operation 9."
     ;; Ren is the last administrator
     ("accounts.requestDeletion"
      (execute! connection "UPDATE accounts SET state = 'disabled' WHERE subject = ?" +store-subject+)
-     (execute! connection "INSERT INTO account_permissions VALUES (?, 'admin')" +store-other-subject+)
-     (execute! connection "INSERT INTO password_credentials SELECT ?, phc, 1 FROM password_credentials"
-               +store-other-subject+))
+     (staged-administrator! connection))
     ;; Mio's operation is not blocked
     ("accounts.resumeDeletion"
      (execute! connection "UPDATE deletion_operations SET state = 'pending', reason = NULL, next_due_ms = 1"))))
@@ -306,6 +310,8 @@ address, which counts as one client."
     (flet ((has? (defect) (member defect defects)))
       (with-connection (connection (staged-path-of service))
         (staged-rows! service connection)
+        ;; or Hana, the last administrator, could not delete her own account
+        (when (string= id "accounts.deleteOwnAccount") (staged-administrator! connection))
         (when (has? :handler-refuses) (staged-refuse! service connection id))
         (when (has? :key-reused)
           (staged-send-first! service send request

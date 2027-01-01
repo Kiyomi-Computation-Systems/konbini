@@ -1,6 +1,7 @@
 (in-package #:konbini.service.koseki.http)
 
-;;;; The representation Account of the wire (ADR 0014, "Public API"). Pure.
+;;;; The representation Account of the wire (ADR 0014, "Public API"), and that of a deleted account
+;;;; ("Accounts in every state"). Pure.
 
 (alexandria:define-constant +account-state-words+
     '((:active . "active") (:disabled . "disabled") (:deletion-pending . "deletion_pending"))
@@ -33,6 +34,30 @@ password. An ACCOUNT that is none is a TYPE-ERROR that does not hold it."
            (cons "state" (word (account-state account) +account-state-words+))
            (cons "created_at" (format-wire-timestamp (account-created-at account)))
            (cons "updated_at" (format-wire-timestamp (account-updated-at account)))))))
+
+(defun deleted-account-body (subject deleted-at)
+  "The JSON object of the deleted account SUBJECT, in this order, and no other member:
+
+  id          SUBJECT
+  state       \"deleted\"
+  deleted_at  DELETED-AT, the Unix milliseconds of its tombstone, as the times of ACCOUNT-BODY
+
+It has no entity tag, since no revision is stored."
+  (%require-unprinted subject '(satisfies uuidv7?))
+  (%require-unprinted deleted-at 'integer)
+  (json-object-from-alist (list (cons "id" subject)
+                                (cons "state" "deleted")
+                                (cons "deleted_at" (format-wire-timestamp deleted-at)))))
+
+(defun listed-account-body (item)
+  "The JSON object of ITEM of LIST-ACCOUNTS: ACCOUNT-BODY, or DELETED-ACCOUNT-BODY of a DELETED-ACCOUNT."
+  (if (typep item 'deleted-account)
+      (deleted-account-body (deleted-account-subject item) (deleted-account-deleted-at item))
+      (account-body item)))
+
+(defun listed-account-subject (item)
+  "The subject of ITEM of LIST-ACCOUNTS."
+  (if (typep item 'deleted-account) (deleted-account-subject item) (account-subject item)))
 
 (defun account-entity-tag (account)
   "The strong entity tag of ACCOUNT: MAKE-ENTITY-TAG of \"accounts.account\", its subject and its

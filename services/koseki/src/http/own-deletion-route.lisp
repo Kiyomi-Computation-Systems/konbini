@@ -11,9 +11,15 @@ as a PASSWORD: the budget may still refuse the request, after which nothing woul
 Else validation_error, before the budget is asked, with an issue at the member's pointer and no value in
 it: required when it is missing, not_a_string when it is no string. The password policy is not asked: the
 present password is verified and never judged."
-  (lambda (context request body)
-    (declare (ignore context request body))
-    (%not-built 'own-deletion-validator)))
+  (make-body-validator
+   '("current_password")
+   (lambda (context request body)
+     (declare (ignore context request))
+     (multiple-value-bind (current issue)
+         (%sign-in-member body "current_password" (constantly nil))
+       (if issue
+           (values :refuse (make-refusal "validation_error" :issues (list issue)))
+           (values :pass current))))))
 
 (defun delete-own-account-stages (service context)
   "The operation stages of POST /me/deletion, of SERVICE, for a session, with the budget after the
@@ -41,7 +47,22 @@ An Idempotency-Key that is sent changes nothing and leaves no record or digest (
                                                client-address))
    :budget-release (lambda (ticket)
                      (settle-attempt! (koseki-attempt-budget service) ticket :refunded))
-   :handler (lambda (context request input ticket private)
-              (declare (ignore context request input private))
-              (settle-attempt! (koseki-attempt-budget service) ticket :refunded)
-              (%not-built 'delete-own-account-stages))))
+   :handler
+   (lambda (context request current ticket private)
+     (handler-case
+         ;; the PASSWORD is an argument, made last: nothing can signal between its making and the
+         ;; function that wipes it
+         (delete-own-account! service ticket
+                              :subject (context-subject-id context)
+                              :session-id (getf private :session-id)
+                              :request-id (getf request :request-id)
+                              :current (make-password current))
+       (hash-capacity-unavailable ()
+         (make-refusal "service_unavailable" :retry-after 1))
+       (:no-error (outcome operation)
+         (ecase outcome
+           (:accepted (list 202 (list :set-cookie (cleared-session-cookie))
+                            (deletion-accepted-body operation)))
+           (:unauthorized (make-refusal "unauthorized"))
+           (:rejected (make-refusal "forbidden"))
+           (:last-admin (make-refusal "last_admin"))))))))

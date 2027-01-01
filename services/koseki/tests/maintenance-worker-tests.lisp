@@ -538,7 +538,7 @@ worker came first."
         :open? nil)))))
 
 (define-test every-look-gives-the-recovery-of-leases-its-turn-with-the-gate-closed-too
-  ;; the place that WP37 fills: the state model, "on every iteration of its loop ... does not depend on
+  ;; the state model, "on every iteration of its loop ... does not depend on
   ;; a claim gate". WATCHED: the call behind the gate
   (let ((looks 0)
         (connections '()))
@@ -602,7 +602,8 @@ worker came first."
                                                 :claims-open? (constantly t)
                                                 :worker-settings '(:restart-max 5
                                                                    :restart-window-seconds 3600
-                                                                   :cancel-wait-ms 7000)))
+                                                                   :cancel-wait-ms 7000
+                                                                   :max-free-recoveries 2)))
            (unwind-protect
                 (progn
                   (true (sb-thread:wait-on-semaphore entered :timeout 60))
@@ -634,7 +635,8 @@ worker came first."
                                                 :claims-open? (lambda () open?)
                                                 :worker-settings '(:restart-max 2
                                                                    :restart-window-seconds 3600
-                                                                   :cancel-wait-ms 10000)))
+                                                                   :cancel-wait-ms 10000
+                                                                   :max-free-recoveries 2)))
            (setf open? t)
            (dolist (generation '(1 2))
              (worker-await-state! service :failed generation)

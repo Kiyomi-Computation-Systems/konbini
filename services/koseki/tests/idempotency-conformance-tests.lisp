@@ -173,15 +173,29 @@ as it was, as CONFORMING-ROTATION does with a token."
       (when (<= +idempotency-window-ms+ (- (service-now service) built-at))
         (conforming-deletion! service target state)))))
 
+(defun conforming-deleted! (service target)
+  "Make TARGET a deleted account: a completed operation, whose identifier is that of its subject, and a
+tombstone."
+  (conforming-execute! service "INSERT OR IGNORE INTO deletion_operations (id, subject, requested_by, state, attempts, finalization_failures, process_recoveries, created_at_ms, completed_at_ms) VALUES (?, ?, 'owner', 'completed', 1, 0, 0, 1, 2)"
+                       target target)
+  (conforming-execute! service "INSERT OR IGNORE INTO tombstones (subject, operation, deleted_at_ms) VALUES (?, ?, 2)"
+                       target target))
+
 (defun conforming-deletion-request (service subject kind)
-  "The request of accounts.requestDeletion. The one that changes nothing is for an account that has its
-operation; the refused one is for a subject that nobody has."
-  (let ((target (if (eq :refused kind) (invariant-uuid 99) (conforming-target subject kind 11)))
-        (state (and (eq :no-op kind) "pending")))
-    (unless (eq :refused kind) (conforming-deletion! service target state))
+  "The request of accounts.requestDeletion. The one that changes nothing is for a deleted account: for one
+that still waits the record has its row about the account, and the suite takes that table for an effect
+\(A-KEYED-REQUEST-MAKES-ONE-OPERATION-AND-KEEPS-ITS-FIRST-ANSWER has that case). The refused one is for a
+subject that nobody has."
+  (let ((target (if (eq :refused kind) (invariant-uuid 99) (conforming-target subject kind 11))))
+    (ecase kind
+      ((:first :second) (conforming-deletion! service target nil))
+      (:no-op (conforming-deleted! service target))
+      (:refused))
     (list (format nil "/api/v1/admin/accounts/subjects/~A/deletion" target)
           (list (cons "subject_id" target)) nil
-          (if (eq :refused kind) (constantly nil) (conforming-again service target state)))))
+          (if (member kind '(:first :second))
+              (conforming-again service target nil)
+              (constantly nil)))))
 
 (defun conforming-resumption (service subject kind)
   "The request of accounts.resumeDeletion. The refused one is for an operation that is not blocked."

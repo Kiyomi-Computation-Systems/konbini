@@ -25,14 +25,42 @@ shutdown until its deadline.")
 (defconstant +maintenance-pause-ms+ 1000
   "The wait while the claim gate is closed, and after a batch that found the database busy.")
 
+(alexandria:define-constant +recovery-outcome-texts+
+    '((:free . "free") (:charged-retry . "charged_retry") (:charged-terminal . "charged_terminal"))
+  :test #'equal
+  :documentation "Each outcome of RECOVER-DELETIONS! and its text in the event deletion_recovered.")
+
+(defun %log-recovery! (service operation outcome participant)
+  "Tell that the expired lease of OPERATION was recovered with OUTCOME. One that is blocked by it is told as
+every blocked one is, with PARTICIPANT, or the finalization when that is NIL."
+  (log-service-event! service :warn "deletion_recovered"
+                      "operation_id" operation
+                      "outcome" (cdr (assoc outcome +recovery-outcome-texts+)))
+  (when (eq :charged-terminal outcome)
+    (log-service-event! service :error "deletion_blocked"
+                        "operation_id" operation
+                        "participant" (or participant "finalization")
+                        "reason" "lease_expired")))
+
+(defun %recover-leases! (service connection)
+  "RECOVER-DELETIONS! of SERVICE's database on CONNECTION, a worker's own, and the events of what it did.
+Both workers call it at every look. A busy database is left for the next look."
+  (let ((recovered (handler-case
+                       (recover-deletions! connection (service-deletion-policy service)
+                                           :build (service-deletion-participants service)
+                                           :generation (%process-generation service)
+                                           :now (service-now service))
+                     (database-busy () '()))))
+    (dolist (entry recovered)
+      (destructuring-bind (operation outcome participant) entry
+        (%log-recovery! service operation outcome participant)))))
+
 (defun %maintenance-look! (service connection)
   "What the worker does at every look besides its own steps, with the claim gate open or closed:
 RECOVER-DELETIONS! of SERVICE's database on the worker's own CONNECTION (DEL-07; ADR 0014, \"Maintenance
 work\"), so that an expired lease is recovered also while the deletion worker is stalled or out of restarts.
-Each recovery is logged as that worker logs it. DATABASE-BUSY is left for the next look, at most 30 s away.
-
-UNTIL WP37 BUILDS IT this does nothing: it runs in every started service."
-  (declare (ignore service connection))
+Each recovery is logged as that worker logs it. DATABASE-BUSY is left for the next look, at most 30 s away."
+  (%recover-leases! service connection)
   (values))
 
 (defun %maintenance-nap! (milliseconds)

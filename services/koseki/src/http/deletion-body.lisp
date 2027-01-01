@@ -18,10 +18,30 @@ All eight are always there. It shows no count, no due time and nothing of the le
 
 THE ONE PLACE OF THIS CHOICE, with the schema accounts.DeletionOperation of administration.yaml: the
 owner has not yet answered question 1 of the batch's plan, and both follow its recommended option A."
-  (declare (ignore operation))
-  (%not-built 'deletion-operation-body))
+  (%require-unprinted operation 'deletion-operation)
+  (flet ((word (key words) (cdr (assoc key words))))
+    (let ((completed-at (deletion-operation-completed-at operation)))
+      (json-object-from-alist
+       (list (cons "id" (deletion-operation-id operation))
+             (cons "subject_id" (deletion-operation-subject operation))
+             (cons "state" (word (deletion-operation-state operation) +deletion-state-texts+))
+             (cons "trigger" (word (deletion-operation-trigger operation)
+                                   +deletion-trigger-texts+))
+             (cons "reason" (or (deletion-operation-reason operation) :null))
+             (cons "participants"
+                   (json-array-from-list
+                    (mapcar (lambda (participant)
+                              (json-object-from-alist
+                               (list (cons "id" (deletion-participant-id participant))
+                                     (cons "status"
+                                           (word (deletion-participant-status participant)
+                                                 +participant-status-texts+)))))
+                            (deletion-operation-participants operation))))
+             (cons "created_at" (format-wire-timestamp (deletion-operation-created-at operation)))
+             (cons "completed_at"
+                   (if completed-at (format-wire-timestamp completed-at) :null)))))))
 
 (defun deletion-accepted-body (operation-id)
   "The body of each 202 of a deletion and of a resumption: {\"operation_id\"}, OPERATION-ID a UUIDv7."
-  (declare (ignore operation-id))
-  (%not-built 'deletion-accepted-body))
+  (%require-unprinted operation-id '(satisfies uuidv7?))
+  (json-object-from-alist (list (cons "operation_id" operation-id))))
