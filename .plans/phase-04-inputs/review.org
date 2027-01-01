@@ -1,0 +1,383 @@
+#+title: Independent review of the Phase 4 draft plan
+#+date: 2027-01-01
+
+* How to read this
+
+Reviewed: =.plans/phase-04-akaibu.org= (P) and the five input reports, against
+the records and the tree at b8b18fb. Nothing was built or run.
+
+Short names: ARCH, LIBS, DEBT, IMPORT, CODE as in P. A02, A03 ... = the ADR
+of that number in =.plans/decisions/=. SM =
+=.plans/characterization/akaibu-bookmark-state-model.org=.
+
+Severity: /blocking/ = a package or gate cannot be finished as written, or the
+plan cannot be committed. /Serious/ = wrong work, a contradicted record or an
+unowned obligation. /Minor/ = a wording, count or small scope error.
+
+No value from the owner's data is repeated here; section 9 gives file and
+line only.
+
+Findings: 40. 5 blocking, 15 serious, 20 minor.
+
+* 1. Coverage and ownership
+
+Clean: all 68 acceptance criteria of ADR 0016 appear in ARCH's tables, all 28
+transitions are named in P's package tables, and all seven conformance runs
+have a home.
+
+** R1. The state model's purge row cannot be complete at slice B
+- Serious; confidence high.
+- P:345-346 ticks SP-01 in slice B. SM:853-862 has SP-01 delete import
+  reports, issues and source-record map rows, which arrive with WP93 and WP97.
+  P:295 itself lists "SP-01, BM-11, extended".
+- Fix: leave SP-01 open at WP91; close it at WP97. Add it to the slice C box.
+
+** R2. Carried debt that no package, box or out-of-scope row names
+- Serious; confidence high that P is silent, medium that each needs a line.
+  - ADR 0009 AC 4, Akaibu's half (A09:445-446; DEBT:56, 460).
+  - ADR 0003 EV 2, FU 4 and 5, EV 10, 11, 13, and AC 7, 8, 11, 12 in full
+    (=.plans/phase-02-front-door.org:183-184,190=; DEBT:52). EV 36's fence
+    form (=.plans/phase-03-koseki.org:957-958=).
+  - ADR 0008 AC 3, the second provider (A08:468-471; DEBT:51).
+  - FL-AKB-LIFE-01 and FL-AKB-POOL-01
+    (=.plans/characterization/failure-ledger.org:341,360=; DEBT:58).
+  - ADR 0007's recovery condition, "token and expiry", open for the owner
+    (MD-LIF-116, =failure-ledger.org:1708=; A07:519-522). DEBT:288-293 wants
+    it amended before the worker; WP79 is that point. It is not in P's list of
+    open decisions.
+  - The look at held-lease times at slice B's gate (A07:1600-1604;
+    DEBT:105, 293).
+- Fix: one table in P, item to package. Suggested: ADR 0009 AC 4 at WP59,
+  LIFE at WP84, POOL at WP70, ADR 0008 AC 3 at WP70, the recovery sentence as
+  a decision at WP79, lease times at WP91, the ADR 0003 items at WP70.
+
+** R3. ADR 0010 is only partly placed
+- Serious; confidence high.
+- P:335 has AC 1, AC 2 and AC 7's parser half. AC 3 to 5 (A10:372-380), the
+  rest of AC 7 (A10:384-386, which Akaibu's list finishes: LIBS:114) and AC 10
+  (A10:393) are in no box. AC 6 and AC 8 are in neither a box nor "Out of
+  scope"; P:109 defers AC 9 alone.
+- Fix: put AC 3 to 5 and AC 7 in slice A's box (WP62 to WP66), and place AC 6,
+  8 and 10.
+
+** R4. BM-01's legacy arm has no model text
+- Minor; confidence medium.
+- BM-01's guard (SM:246, 392) names the public and the Pinboard import. WP95
+  closes a "legacy arm", and the Pinboard arm is not built (decision 10), so
+  "BM-01's row is complete" (P:359) needs the model changed first. Gap 14
+  (P:450) notes it; no package owns the edit.
+- Fix: name the model edit in WP92.
+
+** R5. One criterion, two owners
+- Minor; confidence high.
+- A16:1335 (the lease rule) is given to ARCH B6, so WP84 (ARCH:143), and to
+  LIBS LB6, so WP82 (LIBS:497).
+- Fix: WP82.
+
+* 2. Criteria and exit boxes at the wrong place
+
+** R6. WP78 cannot close what it says it closes
+- Serious; confidence high.
+- P:271: "MR-01, MR-07, MR-10; closes BM-07, BM-11". MR-07 acts from pending,
+  leased and retry (SM:464) and MR-10 from any state (SM:467); leased, retry
+  and final rows exist only from WP79. BM-11 (SM:256) also deletes enrichment
+  (WP81) and archive results (WP89).
+- Fix: WP78 begins all four. MR-07 and BM-07 close at WP79; MR-10 and BM-11 at
+  WP90, which already reruns the purge.
+
+** R7. Slice A's first box cannot be ticked literally
+- Minor; confidence high.
+- P:322 says the 12 routes answer "as ADR 0016 specifies". Decision 7 removes
+  =refresh_metadata=, which A16:264-265 and 281-282 require.
+- Fix: "but for =refresh_metadata= (decision 7)", and a ledger row for the
+  departure.
+
+** R8. Slice C's import box contradicts the scope table
+- Minor; confidence high.
+- P:358 "ADR 0016's import criteria are met"; P:105 defers A16:1416 and half
+  of A16:1349.
+- Fix: add "but for the two of decision 10".
+
+** R9. "The arm64 check job"
+- Minor; confidence high. P:339 speaks of one job; WP42 makes two (P:207).
+- Fix: "both arm64 check jobs".
+
+No exit box needs a later phase.
+
+* 3. Order
+
+Clean: WP88 before WP89 is right, and WP67's rebuild command does not need it
+(A12:626-631 does not list it). WP69 after WP62 to WP68 is right. WP73 and
+WP75 may start during slice A, subject to R11.
+
+** R10. WP82's first failing test cannot exercise its rule
+- Serious; confidence high.
+- P:275 and LIBS:499: "a lease of 40 seconds with a deadline of 10".
+  =akaibu.metadata.lease-seconds= has the range 60 to 3600 (A16:556), so the
+  range check refuses 40 whatever the lease rule does, and the planned defect
+  ("equality allowed") still passes.
+- Fix: lease 60, deadline 30. The bound is then equal and must be refused.
+
+** R11. Three decisions are named after the packages that need them
+- Serious; confidence high.
+- Decision 27 is at WP82 (P:412). The library returning the status is WP74
+  (LIBS:731-738), ports and budgets are WP73, retry or terminal is WP79, what
+  is extracted is WP80.
+- Decision 25 is at WP77 (P:410), but LIBS:649 puts it at LB2 and LB5, so WP74
+  as well: it may change the resolver argument.
+- Fix: decision 27 at WP73, decision 25 at WP74.
+
+** R12. WP79 is before the package it depends on
+- Serious; confidence medium.
+- LIBS:520 makes LB7 (WP79) depend on LB6 (WP82). WP79 needs the lease length,
+  the attempt limit and the policy that WP82 makes final.
+- Fix: move WP82 before WP79, or move those keys into WP79.
+
+** R13. "WP54 to WP58 depend on nothing else" is not quite true
+- Minor; confidence medium.
+- P:230-231. WP56 depends on WP55 (LIBS:321). WP54's adapter takes the
+  manifest (A18:588; LIBS:375-378), whose final form is WP52. WP57 edits
+  =base.yaml=, which pull request 135 also edits (DEBT:164-167).
+- Fix: say "but for" these three.
+
+** R14. Slice B is planned ahead of its own spike's rule
+- Minor; confidence high.
+- =spikes/fetch-client/QUESTION.org=, "Status": "Slice B of Phase 4 is planned
+  in detail only after =RESULT.org= exists." P:260-284 plans it in detail and
+  lets WP74 fix the transport interface before the result.
+- Fix: state that stage B is provisional until the result, and that WP74's
+  transport argument is confirmed against it. If origin/main already holds the
+  result (pull request 136), rebase and cite it.
+
+* 4. Recommendations against records and gates
+
+** R15. Decision 8 leaves WP69 without what its conformance run requires
+- Blocking; confidence high.
+- P:388 recommends "Nothing until WP85". WP69 runs =idempotency-gate=, whose
+  adapter must be given the service's cleanup function (A18:619-620;
+  =libraries/idempotency/conformance/adapter.lisp:171-187=). Without it slice
+  A's box at P:330 cannot be ticked.
+- It also contradicts A03:962-965, "A service with no maintenance worker
+  removes them inline", without saying so.
+- LIBS is misreported: its option 1 is that "slice A builds the removal
+  function" and slice B's worker calls it (LIBS D8).
+- Fix: recommend LIBS's option 1: the function in WP69, the caller in WP85.
+  Say that A03:962-965 needs a dated note for the time between.
+
+** R16. Decision 20 contradicts ADR 0009 and breaks gates on =main=
+- Blocking as a recommendation; confidence high.
+- P:405 recommends requiring the cursor key when =archives= is enabled. ADR
+  0009 makes =application.cursor-key-ref= optional with a random default (the
+  paragraphs beginning "A secret reference may instead be declared optional"
+  and "The default of"; A09:110-127). The owner settled that in Phase 3. P
+  does not say an amendment is needed.
+- It breaks =scripts/tests/full-test.sh:1200= (a start with no key),
+  =cursor-key-reference-is-optional=
+  (=apps/konbini/tests/configuration-tests.lisp:648=),
+  =apps/konbini/tests/documentation-tests.lisp:225=, README.org:310, and every
+  =full= start without a key, =scripts/tests/docker-smoke.sh= among them.
+- Separate gap: the cursor codec takes a maximum age
+  (=libraries/http/src/cursor.lisp=, =decode-cursor=). "Checkpoints do not
+  expire" (A16:397-398) needs a codec answer no package names.
+- Fix: say "amends ADR 0009", list these files in WP65 or WP70, and add the
+  checkpoint without an age to WP65. Or keep the key optional and state in the
+  API text that an unset key resets checkpoints at a restart.
+
+** R17. Decision 15 names one amendment of three, and hides a risk
+- Serious; confidence high.
+- P:400 says "Amend ADR 0014". Methods and headers fixed in code contradict
+  ADR 0003, "CORS", which makes them "validated application configuration"; DEBT:354 and
+  417-422 say ADR 0003 must change. The new key needs ADR 0009 (DEBT:213-214).
+- DEBT's decision 4 (a listed origin acts with all the rights of the signed-in
+  user, DEBT:356-367) disappears into "yes to both".
+- Fix: name all three records, and put that consequence to the owner in words.
+
+** R18. Decisions 21 and 22 omit their amendments
+- Minor; confidence high.
+- Decision 21's fixed order replaces "the configured backend relevance order"
+  (=akaibu-bookmark-search-contract.org:58=). Decision 22's "no" answer
+  changes ADR 0005 AC 10 (DEBT:410-411).
+- Fix: add "amends ..." to each row.
+
+** R19. WP84's alternative contradicts ADR 0007
+- Serious; confidence medium.
+- P:286-288 allows "a service-owned ticker". A07:550 and 554-559 put recovery
+  on the supervisor's tick with a connection of its own.
+- Fix: drop the alternative, or make it a decision with an amendment.
+
+** R20. =make check-pins= fails an existing gate
+- Serious; confidence high.
+- P:162. =scripts/tests/gates-test.sh:40-46= fails on any =check-*= target
+  that =check= does not reach, unless it is in =exceptions= (line 20). The
+  target needs the network, so =check= cannot run it.
+- Fix: call it =make pins-report=, or add the exception and its reason in WP48.
+
+* 5. Quotations and counts
+
+Checked and right: 60 packages, Phase 3's 42, 28 rows, 7 runs, 19 public
+routes, 11 fixtures, and the quotations of the approach plan, A02:1048,
+A15:192-193 and A16:383.
+
+** R21. "Slice A alone is thirty"
+- Minor; high. P:455-456. WP42 to WP72 is 31.
+
+** R22. "thirteen Akaibu contracts"
+- Minor; high. P:80. =.plans/characterization/= holds 14 files named
+  =akaibu-*-contract.org=, and the Koseki-Akaibu identity import contract.
+
+** R23. "the table under 'Exit criteria' says which"
+- Minor; high. P:129-130. There are only boxes there. Add the table (row,
+  begun at, closed at); it would also settle R1 and R6.
+
+** R24. Decision 1's cross-reference
+- Minor; high. P:381 "two privacy conflicts (14 and 16)". They are 19 and 21.
+  14 is where the client is hosted and 16 is the fence.
+
+** R25. Gap 11 "ADR 0016 asks for the first four"
+- Minor; medium. P:443-445. A16:1438-1449 asks for the tag-deletion fixture,
+  the image in two contracts with fixtures, and the import contract. It does
+  not ask for an extraction contract.
+
+** R26. Decision 31 misreports its inputs
+- Serious; high. P:421 says the reports differ. Both recommend the client
+  script (ARCH:328; IMPORT:462). The row gives no recommendation, and no
+  package owns the result.
+- Fix: recommend the client script and name its owner (WP99's runbook).
+
+* 6. Decisions taken silently, or already settled
+
+** R27. Three decisions of the reports are missing from the plan
+- Serious; high.
+  - LIBS D11, compression and zlib. WP76 builds curl and must know; a zlib is
+    one more pinned native library.
+  - LIBS D9, whether tables come with their feature, and how the deletion
+    suite sees FTS5's own tables. WP54 needs it.
+  - IMPORT decision 7, a rehearsal on the owner's unsanitized copy.
+    =.plans/characterization/import-rehearsal-plan.org:24= allows "only a
+    reviewed sanitized copy". WP99 (P:301) does it without saying so.
+- Fix: add rows at WP76, WP54 and the slice A checkpoint; the third amends the
+  rehearsal plan.
+
+** R28. Decision 24 against the owner's recorded words
+- Minor; medium. P:60-63 records OpenSSL and the certificates as coming "from
+  the pinned base image"; decision 24 recommends separate version pins.
+- Fix: say in row 24 that it refines decision 6 of the owner's list.
+
+No listed decision was found to be already settled, other than 20 (R16).
+
+* 7. WP42
+
+Complete: the two lists hold all 21 gates of =check= (Makefile:264).
+=scripts/ci-paths.sh= does not constrain the split.
+
+** R29. The split is not disjoint, and its own test would fail
+- Serious; high. =doctor= is in both targets (P:177-183), while the text says
+  they "share no gate" and the test wants "exactly one".
+- Fix: exempt =doctor= by name in the text and the test.
+
+** R30. The split is lopsided
+- Serious; medium (one run's figures).
+- From CODE:229-249, arm64: =check-tests= is about 1850 s before set-up,
+  =check-processes= about 575 s. Akaibu adds its suite twice, in =test= and in
+  =check-boundaries=, both in the first job (8 to 12 minutes by CODE:257). That
+  returns it to about 40 minutes.
+- Fix: move =check-boundaries= to =check-processes=: about 24 and 17 minutes.
+
+** R31. The records and scripts that pin one job are not named
+- Serious; high.
+- P:199-200 says amend ADR 0015 "if it fixes their number". It does: A15:48-52
+  and AC 1 (A15:427-428) have CI run =make check=.
+- =scripts/ci-gate.sh:5,19= takes exactly four arguments.
+  =scripts/tests/ci-gate-test.sh:49-51= and
+  =scripts/tests/ci-workflow-test.sh:84-91,123-147= pin the =check= job and
+  the =gate= job's text. All change together.
+- New targets also need help text and =.PHONY= (Makefile:101-118).
+- Fix: list these in WP42 and say the amendment is required.
+
+* 8. What a builder would have to guess
+
+** R32. WP87 has no way to run on the =full= executable
+- Blocking; high.
+- P:280 wants process tests "on the =full= executable". LIBS:524 supposes a
+  fake transport there, ARCH:253 a local test server. The built =full= has the
+  real transport and refuses loopback, and loopback may be permitted only "by
+  an argument, never by a configuration key" (LIBS:481-482).
+- Fix: decide the seam and its package. Smallest: a tests-only executable, the
+  =full= systems with a transport and resolver bound by its entry point. WP58's
+  tests profile is a place for it.
+
+** R33. The cutover image has no package
+- Blocking; high.
+- Decision 34 (P:424) recommends a third profile; WP98 to WP100 assume its
+  image. Nothing builds it. It needs =scripts/profiles.lisp=, both arms of
+  =scripts/checked-name.sh=, an application system, build and boot tests, an
+  image and its smoke test, AGENTS.md ("There are two profiles"), the README,
+  and an amendment of ADR 0015 (A15:97).
+- Fix: a package before WP98, and the decision taken at WP72 as listed. CI
+  time for a third build belongs in WP42's margin.
+
+** R34. WP89's dry run and the lock
+- Minor; medium.
+- The dry run takes no lock (A16:1063-1064). WP88 is "every lock", and ADR
+  0005 has a command that writes subject data take it before it reads or writes
+  anything (A05:475-478).
+- Fix: WP88 offers a dry-run path that takes no lock and runs no
+  reconciliation; say so in WP88 and WP89.
+
+** R35. The owner's client is an unlisted dependency
+- Minor; high. P:363 needs a browser client that speaks the new API. No
+  package or risk names it (IMPORT:127-129).
+- Fix: a line in "Risks", and WP72 asks for its state.
+
+** R36. WP42 and WP44 before approval
+- Minor; low. P:166-168 starts WP42 early, but its ADR amendment belongs to
+  the same change. Say that the owner's go-ahead covers the amendment.
+
+** R37. Facet name of the shared service-test support
+- Minor; low. Decision 12 does not name the system. A facet not in
+  =+test-only-facets+= (=libraries/test-support/src/boundary.lisp:609=: tests,
+  fixture, conformance) is not refused in a binary by its name.
+- Fix: name it in WP46, and add the facet to that list if it is new.
+
+* 9. Privacy
+
+** R38. The input reports carry values from the owner's data
+- Blocking for the commit; high. The repository is public. IMPORT:12-13 warns
+  of this itself. P:137-138 forbids it.
+
+| File | Lines | Kind |
+|------+-------+------|
+| =archives-contract.org= | 26, 321, 324 | size of the collection |
+| =archives-contract.org= | 298 | tag count |
+| =archives-contract.org= | 404 | counts of odd titles and descriptions |
+| =carried-debt.org= | 373 | size of the collection and of the file |
+| =code-inventory.org= | 390 | size of the collection, rounded |
+| =import-cutover.org= | 23, 364-365, 542 | row counts |
+| =import-cutover.org= | 147-162 | the whole table of counts |
+| =import-cutover.org= | 356 | count, and a time worked out from it |
+| =import-cutover.org= | 388-396 | expected report, all counts |
+| =import-cutover.org= | 420-422, 436, 452-453, 503 | counts |
+| =import-cutover.org= | 151-152, 484 | number of users and credentials |
+| =libraries-conformance.org= | 215, 572-573, 615, 725 | counts; 725 also a year |
+| =libraries-conformance.org= | 867-868 | a count of tags |
+
+- Fix: replace each with words ("every record", "a few") or leave the
+  reports out of the commit. Cleaning them in a later commit is not enough:
+  the history is public too. IMPORT:12-13 then goes as well.
+
+** R39. Local paths
+- Minor; high. A user name or volume is shown at =archives-contract.org:334=,
+  =libraries-conformance.org:205=, =import-cutover.org:7= and
+  =import-cutover.org:611=.
+- Fix: write "the predecessor's repository", and drop the volume.
+
+** R40. Statements about the data without a number
+- Minor; medium. =import-cutover.org:173-174,178,598= and P:419, 422, 463 and
+  468 say what the owner's files contain, roughly how many there are, or which
+  is older. The owner may accept them; ask once.
+
+* 10. Not checked
+
+The timings of CODE, the behaviour of Plump and SQLite's ranking were
+not tested. The reports' citations of the predecessor's source, and the
+owner's data files, were not opened.

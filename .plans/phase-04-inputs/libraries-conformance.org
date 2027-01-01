@@ -1,0 +1,890 @@
+#+title: Phase 4 planning input: shared libraries and conformance suites
+#+date: 2027-01-01
+#+startup: overview
+
+Short names used below. All paths are relative to the repository root.
+
+| Short name | File |
+|------------+------|
+| ADR 00NN | =.plans/decisions/00NN-*.org= |
+| model | =.plans/characterization/akaibu-bookmark-state-model.org= |
+| fetch contract | =.plans/characterization/akaibu-fetch-safety-contract.org= |
+| tag contract | =.plans/characterization/akaibu-organization-tag-contract.org= |
+| lifecycle contract | =.plans/characterization/akaibu-service-lifecycle-contract.org= |
+| verification | =.plans/state-machine-verification.org= |
+| approach plan | =.plans/konbini-rearchitecture-approach.org= |
+| Phase 0, P1 | =.plans/phase-00-characterization.org=, =.plans/phase-01-platform-spine.org= |
+| P2, P3 | =.plans/phase-02-front-door.org=, =.plans/phase-03-koseki.org= |
+| ledger | =.plans/characterization/failure-ledger.org= |
+| spike 7 | =spikes/fetch-client/QUESTION.org= (not committed yet) |
+
+Package names here start with =L=, so that they do not clash with the other
+planners' names. The foreman renumbers them.
+
+* 1. Summary
+
+- 18 packages: 8 in slice A, 9 in slice B, 1 in slice C.
+- =konbini.lib.idempotency= is already fixed (against Koseki) and
+  =konbini.lib.leases= has a fixed function list. Neither needs a new
+  interface. Each needs an Akaibu adapter.
+- =konbini.lib.deletion= and the request stages are provisional. Slice A
+  fixes them, and writes =deletion-participant= and =request-stage-fence=.
+- Four of Akaibu's seven conformance runs can pass in slice A. The two lease
+  runs and =fetch-targets= need the worker and stay in the pending list until
+  slice B.
+- =konbini.lib.fetch= can be built and its suite run with fakes before the
+  HTTP client is chosen. Only package LB5 waits for spike 7.
+- The TP1 tag library needs its own Unicode tables. No record names a Unicode
+  version or a source for them.
+- No record says what Akaibu does with an upstream =404= or =503=. As
+  written, the title of an error page would be published on the bookmark.
+- Debian's OpenSSL is not fixed by the base image's digest if =apt= installs
+  it. The update path the owner asked for depends on how this is settled.
+
+* 2. What the records require
+
+** Slice A
+
+*** Request stages
+
+- The order of stages A to 10 and each refusal: ADR 0018:323-336. Stage 7 is
+  the first step of every read or transaction, also for a no-op: ADR
+  0018:394-397.
+- The library is written with its first full consumer, "and the interface is
+  fixed before the consumer is written": ADR 0018:746-751. Akaibu is that
+  consumer for the request stages: ADR 0018:763-766.
+- Akaibu's part of each stage: model:278-291. It has no rate limit and no
+  in-flight limit of its own, no stored-state authorization, and no named
+  permission.
+- =request-stage-fence= covers the pairs that include stage 2 or 7, and a
+  receipt that appears between stage 2 and the transaction: ADR 0018:481. The
+  cases are verification:1361-1375, and the pairs with no case are
+  verification:1377-1385.
+- The suite plants a receipt by hand for the pair 6, 7: ADR 0018:673-677.
+- What it cannot prove: a second or later transaction that forgets stage 7
+  (ADR 0018:682-684; ledger:1602, MD-LIF-20).
+- ADR 0012:1126-1130 (AC 43 in P3's numbering): a fenced request gets =401=
+  before validation, preconditions, the idempotency gate and any lookup.
+
+*** Deletion
+
+- The service gives two functions, and the delete function also removes the
+  idempotency records: ADR 0018:216-220.
+- The adapter contract: ADR 0018:580-611. The suite derives the subject-owned
+  tables from the schema, fills each one for two subjects, and "fails when one
+  stays empty" (ADR 0018:596-599).
+- The group: ADR 0018:478. It includes the order and completeness of the
+  receipt fragment's versions (also ADR 0018 AC 9, :849-851).
+- What Akaibu's purge deletes: model:856-862; ADR 0016:950-963. Results SP-01
+  to SP-04: model:837-840. Coverage of the fence: model:864-876.
+- The test ADR 0018 asks for on the service descriptor: :700-704. The
+  refusals exist since P3's WP33 (P3:1777-1782).
+
+*** Idempotency
+
+- Akaibu's keyed operations are create, import and metadata refresh:
+  model:287. What a concurrent second request gets: ADR 0016:891-902.
+- Expired records are removed by the metadata worker's periodic pass, and
+  "Akaibu adds no second worker": ADR 0016:884-889. Slice A has no worker. See
+  decision D8.
+
+*** Tags
+
+- The pure library's content: ADR 0010:23-27. The algorithm: ADR 0010:77-87.
+- "The library packages the exact Unicode tables and TP1 test vectors", and
+  may not use =string-downcase= or an implementation's Unicode API as the
+  authority: ADR 0010:96-101. The tag contract repeats it: :21-26, :212-213.
+- The vectors and the failing tests come first. "Akaibu and Shimbun may adopt
+  the library only after those tests exist": ADR 0010:412-414.
+- =TagValue=: ADR 0010:143-157. The =tag=kind/name= query: ADR 0010:164-184.
+  Interchange with =tag_profile: 1=: ADR 0010:203-216. Quarantine codes: ADR
+  0010:225-233.
+- Akaibu's codes: =invalid_tag= and =tag_kind_unsupported= are issue codes of
+  =validation_error= (ADR 0016:273-274). So no operation needs a =422= code of
+  its own here, and the limit noted at P3:1320-1322 does not block Akaibu's
+  tags.
+
+ADR 0010's acceptance criteria (=:363-395=), numbered in order:
+
+| AC | Lines | Met in full by |
+|----+-------+----------------|
+| 1, 2 | 365-371 | LA2 |
+| 3, 4, 5 | 372-380 | Akaibu's tag repository packages (another planner); AC 3's "different service" and AC 5's source tag need Shimbun to be met in full |
+| 6 | 381-383 | Shimbun (Phase 6): it names a reader response |
+| 7 | 384-386 | begun by LA2 (parser); finished by Akaibu's bookmark list |
+| 8 | 387-389 | not Phase 4: no cross-capability coordinator exists |
+| 9 | 390-392 | begun in slice C; finished by Shimbun's import |
+| 10 | 393-395 | slice C's import, for Akaibu's half only |
+
+** Slice B
+
+*** Fetch
+
+- What the library holds, and the split between pure and shell: ADR
+  0018:451-456.
+- The URL rules, the address classes, connecting only to the checked address,
+  and the bounds: fetch contract:14-28. No transaction is held during network
+  work and every handle is released on every path: :30-34.
+- The ten outcomes: fetch contract:44-55. Their transitions: model:575-587.
+- Conditional requests: fetch contract:62-72; model:312-324.
+- =unusable_content= is the worker's and not the transport's: fetch
+  contract:74-79; model:599-600.
+- Tests AKB-FETCH-01 to 05: fetch contract:94-98. The watched failure is
+  FL-AKB-FETCH-01: :102-104.
+- The gate: fake resolver and transport tests and cleanup proof come "before
+  binding a real network library": fetch contract:113-114. This fixes the
+  order of LB1 to LB5.
+- The adapter: the service's entry point "with the name resolver and the
+  transport as arguments", and the suite reads the forbidden classes from the
+  library's own table: ADR 0018:689-698.
+
+*** Leases
+
+- Both groups run on the metadata refresh: ADR 0018:502-503 and :181.
+- The policy is the attempt mode: limit 5, lease 120 s, backoff
+  =min(60 * 2^(attempt - 1), 3600)=: model:503-510.
+- =process-recoveries= is kept on the bookmark: ADR 0007:448-453; ADR
+  0016:1301-1303.
+- The two recovery runners: lifecycle contract:135-148.
+- The lease must be greater than the fetch deadline plus 30 seconds: ADR
+  0009:287. Its criterion is ADR 0009:451-453, "ADR 0009 AC 7" in P3:134.
+
+*** ADR 0007 AC 25 to 27
+
+Counted from the unnumbered list; P3:134 uses the same numbers.
+
+| AC | Lines | In Phase 4 |
+|----+-------+------------|
+| 25 | 1475-1477 | Cannot be met. It names "a Shimbun fetch work item" and a checkpoint by a live holder. Akaibu has neither. Akaibu shows only its own form, ADR 0016:1301-1303. AC 25 stays open for Phase 6 |
+| 26 | 1478-1484 | Met in full by LB8. Akaibu's claimed batch is the "several items leased" and the "pool with several slots" (ADR 0007:579-582) |
+| 27 | 1485-1489 | Met in full by LB8 |
+
+ADR 0007:1490-1492 (the second recovery runner) was shown for Koseki; LB8
+shows it for Akaibu. ADR 0012:1134-1136 (AC 45) is met in part by slice A (the
+in-flight request) and finished by LB9 (the worker's result is discarded);
+P3:144 left that clause to Phase 4.
+
+*** Native library
+
+- Every native library exists for both architectures "at the same pinned
+  version": ADR 0015:74-76. Base images are pinned by digest: :104. Runtime
+  paths are under =/app=: :106.
+- The final stage holds "the binary, its native libraries, and the launcher":
+  ADR 0015:102-103.
+
+** Slice C
+
+- The importer parses each tag through TP1 and quarantines what fails: ADR
+  0010:225-233; =.plans/characterization/import-reconciliation-contract.org:143=.
+- Each subject-owned table that slice C adds (for example a source-record
+  map) enters the deletion suite by itself, since the suite reads the schema
+  (ADR 0018:593-599).
+
+* 3. What exists already
+
+| Thing | State | Where |
+|-------+-------+-------|
+| Leases library and both groups | Built; both charging modes have fixture adapters; no provisional mark | =libraries/leases/src=, =conformance/=, =tests/= |
+| Lease adapter | =make-lease-adapter=, with =:beside=, =:without= and =:stating= | =libraries/leases/conformance/adapter.lisp:67-178= |
+| Deletion library | Built; exports =subject-fenced?=, =purge-subject!=, =deletion-receipts=, =data-subjects= and the fragment | =libraries/deletion/src/package.lisp:1-31= |
+| Deletion conformance system | Missing: no =conformance/= directory | =libraries/deletion/= |
+| Request stages | Built with =:fence-entry=; "provisional until Phase 4" | =libraries/http/src/stages.lisp:33=, =:36-43=, =:322-350=, =:1066-1068= |
+| Manifest form | "provisional until Phase 4" | =libraries/http/src/manifest.lisp:5-6=; =package.lisp:16-18= |
+| =request-stage-order= | Built; leaves the fence out and says so | =libraries/http/conformance/request-stage-order.lisp:849-850= |
+| =idempotency-gate= | Built, run by Koseki | =libraries/idempotency/conformance/= |
+| A service's adapters, as models | Koseki's | =services/koseki/tests/idempotency-conformance-tests.lisp=, =request-stage-conformance-tests.lisp=, =deletion-lease-tests.lisp= |
+| Fixture participant | Will give way to the real Akaibu | =apps/konbini/tests/fixtures/fake-akaibu/= |
+| Assignment of runs | Akaibu's seven rows are there | =.plans/verification/conformance-groups.tsv:6-12= |
+| Pending list | Header only | =.plans/verification/conformance-pending.tsv= |
+| Fetch and tags libraries | Missing | =libraries/= has neither |
+| =TagValue= | Missing | =apps/konbini/openapi/base.yaml= has no such schema |
+| Fetch fixture | Five cases | =.plans/characterization/fixtures/akaibu-fetch-safety-v1.json= |
+| Pattern for a pinned native library | SQLite and libargon2 | =ci/install-argon2.sh=, =ci/checksums.sha256=, =Dockerfile=, =scripts/docker-image.sh:15-24=, =scripts/doctor.sh:41-91=, =:157-173= |
+| Image check | The image may add exactly a listed set of paths | =scripts/tests/docker-smoke.sh:245-289= |
+| Scheduled workflow | None | =.github/workflows/= has only =ci.yml= |
+| Predecessor evidence | Address classes and tag rules | the predecessor's =src/core/fetch.lisp:113-157=, =src/core/tag.lisp= |
+
+Two facts about the predecessor that matter for the plan:
+
+- Its address check misses several ranges. It tests IPv6 text by prefix and
+  does not list 192.0.0.0/24, 198.18.0.0/15, the documentation ranges, or the
+  IPv6 forms that carry an IPv4 address other than =::ffff:=
+  (=src/core/fetch.lisp:113-139=). It is evidence, not a table to take over.
+- It tried HTTPS first for an =http= URL (=:23-43=). The fetch contract drops
+  that (:107-109: "replaces incidental HTTPS-first fallback"). So a refresh of
+  one of the owner's =http= bookmarks asks the =http= address, and a
+  redirect to HTTPS costs a hop.
+
+* 4. Proposed work packages
+
+** What "fixed against Akaibu" means for each library
+
+| Library | Provisional today | To fix it |
+|---------+-------------------+-----------|
+| Request stages | The stage interface and the manifest's data form (MD-LIF-63 and 64, ledger:1655-1656) | Write the manifest of every Akaibu operation as data, run each with stub functions, change what does not fit, then remove the word "provisional" (LA4) |
+| Deletion | Nothing in the code says so; ADR 0018:763-766 does, and no real service uses it | Write the suite, run it on a fixture, then on Akaibu (LA6, LA7). After that a change needs ADR 0018 revised first |
+| Leases | Nothing. ADR 0018:753-759 says it has no first full consumer and its function list is its interface | Run the attempt mode on a service's table (LB7). A misfit revises ADR 0018 first |
+| Idempotency | Nothing; fixed against Koseki | An adapter only (LA7) |
+
+** Adapters Akaibu writes
+
+| Group | Adapter supplies | Slice |
+|-------+------------------+-------|
+| =deletion-participant= | Registry, the two functions, column =subject=, a declaration for each table without it, the manifest, a request builder for each mutating operation, the worker write functions | A, grows in B and C |
+| =idempotency-gate= | As Koseki's. In A for create; in B for the refresh request; for the public import when it is built | A, grows |
+| =request-stage-order= | As Koseki's; the suite takes the operations from the manifest | A, grows |
+| =request-stage-fence= | The same adapter, and functions to plant and to remove a receipt | A, grows |
+| =lease-token-expiry-drain=, =lease-attempts-backoff= | =:work "metadata refresh"=, attempt policy, =:beside '()=, =:without '(:checkpoint :renewing-checkpoint)= (P3:1591); =again= asks for a new refresh of the same bookmark; =read-lease= reads =process-recoveries= from the bookmark | B |
+| =fetch-targets= | The function the worker calls to fetch one URL, with resolver and transport as arguments | B |
+
+A run counts as soon as it exists, so a run made in slice A does not show that
+it covers what slices B and C add. The suites derive operations and tables, so
+most growth is forced. The list of worker write functions is not derived (ADR
+0018:607-609): LB9 exists for that.
+
+** What the two unwritten groups must assert
+
+*=deletion-participant=*
+
+1. Every table has the subject column or a declaration. The receipt table is
+   exempt from "no row of that subject" (P3:1628-1630).
+2. Every mutating operation of the manifest has a request builder.
+3. Each subject-owned table holds rows of two subjects after the operations
+   and worker functions have run.
+4. After the purge of one: no row of that subject, no child without its
+   parent, no idempotency record; the other subject's rows unchanged; the
+   subject absent from the data listing and present in the receipt listing.
+5. A subject that holds only an idempotency record is listed before the purge
+   (P3:1623-1624).
+6. A replay, also with another operation identifier, answers the stored
+   receipt and writes nothing (SP-02, model:838).
+7. A purge whose transaction rolls back leaves every row and no receipt.
+8. With a receipt: each mutating operation and worker write function leaves a
+   digest of every table unchanged, and a request answers =subject-deleted=.
+9. The receipt fragment's versions: all present, in order, one in each
+   migration (verification:1448-1456).
+
+The group states its limits: the three of ADR 0018:607-611, and that it
+compares rows and not the bytes of the file. SQLite keeps some residue of
+deleted text (P3:2062-2065, FL-APP-26).
+
+*=request-stage-fence=*
+
+| Pair | Case | Answer |
+|------+------+--------|
+| 1, 2 | Unsafe session request with no CSRF token; a receipt | =403= |
+| 2, 3 | A receipt; rate limit used up | =subject-deleted=, limiter not called |
+| 2 with 4, 5, 6, 8 | A receipt; no =If-Match=, an invalid body, a reused key, a missing target, one at a time (ADR 0012:1126-1130) | =subject-deleted= |
+| 6, 7 | Stored response; receipt planted after stage 2 | Stored response |
+| 7, 8 | Receipt planted after stage 2 or 6; target missing | =subject-deleted=, nothing written |
+| 7 alone | Receipt planted after stage 2 or 6; a valid request, and a no-op | =subject-deleted=, nothing written |
+
+Pair 1, 2 needs no product hook and no new adapter part. For "after stage 2"
+the suite already supplies the function of stage 3 (ADR 0018:666-668), which
+runs next; it can plant the receipt there. For "after stage 6" it wraps the
+gate, as =idempotency-gate= does (ADR 0018:637-639). An operation with no gate
+has only the first point.
+
+** Slice A
+
+*** LA1. The Unicode tables of TP1 (M)
+
+- Builds: in =libraries/tags=, the Unicode data files at one version with
+  their checksums, a generator that turns them into compiled tables
+  (decomposition, composition, combining class, case folding, and which
+  characters are letters, numbers or marks), and NFC and default case folding
+  over those tables.
+- Answers: ADR 0010:83-87 and :96-101 (the tables). Transitions: none.
+- First failing test: every line of Unicode's own =NormalizationTest.txt=, and
+  both cases of U+13A0 and U+AB70 folding to one.
+- Deliberate defect: fold with =sb-unicode:casefold=. FL-APP-23 (ledger:1720)
+  shows it is wrong for 86 Cherokee characters, so the test must fail.
+- Second defect: leave out the composition exclusions.
+- Depends on: nothing. Decision D1.
+
+*** LA2. =konbini.lib.tags= and the TP1 vectors (M)
+
+- Builds: the parser of names, the =kind/name= token parser with
+  deduplication, the interchange form, the typed refusals, and the vector file
+  that Akaibu's and Shimbun's tests read.
+- Answers: ADR 0010 AC 1 and 2 in full, AC 7's parser half; AKB-TAG-01.
+- First failing test: =Common-Lisp=, = common-lisp = and a decomposed spelling
+  give one name; a space inside, a slash, a control character, a surrogate, an
+  empty result and 256 characters are each =invalid_tag=.
+- Deliberate defects: no second NFC after folding; the length counted before
+  normalization.
+- AC 2 needs a check, not a comment: a test reads the library's source forms
+  and refuses =string-downcase=, =char-downcase=, =alpha-char-p= and any
+  =sb-unicode= symbol. Defect: one such call.
+- Vectors must include =Straße=, which folds to =strasse=. The predecessor
+  lowercased it to =straße= (=src/core/tag.lisp=, =normalize-tag=).
+- Depends on: LA1.
+
+*** LA3. =TagValue= in the OpenAPI document (S)
+
+- Builds: the =TagValue= component and the shared =tag= query parameter.
+- Answers: ADR 0010:143-157 and :164-178 (the published form).
+- First failing test: a fragment that refers to =TagValue= composes, and a
+  value with a third member is refused by the contract check.
+- Deliberate defect: =additionalProperties= left out.
+- Depends on: nothing. Conflict C7 (which file owns it) is settled first.
+
+*** LA4. The request-stage interface, fixed (M)
+
+- Builds: the manifest of every Akaibu operation of ADR 0016 as plain data in
+  a fixture, run with stub functions; the changes this forces. One is certain:
+  a body limit that one operation declares (P3:138; ADR 0016:745-747). The
+  =:transport= route kind comes from the CORS package. The word "provisional"
+  goes from =stages.lisp=, =manifest.lisp= and =package.lisp=.
+- Answers: ADR 0018:746-751 for the request stages. ADR 0016:1379 (an import
+  over its limit is =413=) is begun here and finished by the package that
+  builds the public import.
+- First failing test: a body of 2 MiB passes for an operation that declares 8
+  MiB and is =413= for its neighbour.
+- Deliberate defect: one limit for every operation.
+- Not in this package: a request body that is not JSON. Akaibu has none;
+  Shimbun's OPML needs it (P3:138).
+- Depends on: the CORS package, since both edit =manifest.lisp= and
+  =table.lisp= (P3:228-231).
+
+*** LA5. The =request-stage-fence= group (M)
+
+- Builds: the group in =konbini.lib.http/conformance=, new adapter parts to
+  plant and remove a receipt, and broken fixture services. The HTTP library
+  may not name the deletion library, so the adapter does the planting.
+- Answers: ADR 0018:481 and AC 8 (:847-848) for this group; the fence rows of
+  verification:1361-1375.
+- First failing test: the group against a fixture that checks the fence after
+  validation; the pair 2, 5 must report it.
+- Deliberate defects, one fixture each: entry check after the rate limit,
+  after validation, after the gate; no stage 7; stage 7 after the lookup; a
+  no-op that skips stage 7.
+- Depends on: LA4. Conflict C4 first.
+
+*** LA6. =konbini.lib.deletion/conformance= (L)
+
+- Builds: the system, the =deletion-participant= group, its adapter, one good
+  fixture participant and the broken ones.
+- Answers: ADR 0018:478, AC 8 and, for this library, AC 9; ADR 0002:1033-1035.
+- First failing test: a participant whose delete function leaves one table.
+- Deliberate defects, one fixture each: idempotency records kept; a listing
+  that leaves out a subject with only an idempotency record; a table with no
+  column and no declaration; an operation with no builder; a table that stays
+  empty; a worker write that does not ask the fence; an orphan child row; the
+  four broken registries of verification:1448-1456.
+- The suite may not depend on =konbini.lib.http= or
+  =konbini.lib.idempotency= (ADR 0002:481-487). It takes the manifest as a
+  plain list, as decision 15 of Phase 3 did (P3:1089), and finds the
+  idempotency table by its =subject= column, like any other.
+- It must handle a full-text table. SQLite gives one extra tables of its own.
+  They have no subject column and hold subject text. See D9.
+- Trap: a test database under a new path keeps a lock descriptor open for the
+  life of the process (ledger:1706). The suite reuses one path.
+- Depends on: nothing in Phase 4.
+
+*** LA7. Akaibu's four runs of slice A (M)
+
+- Builds: the adapters for =deletion-participant=, =idempotency-gate=,
+  =request-stage-order= and =request-stage-fence=, and the test that the
+  waivers are exactly the intended ones.
+- When =services/akaibu= first exists, the package that makes it lists all
+  seven runs in =conformance-pending.tsv=, each with the package that removes
+  it (ADR 0002:1041-1048). LA7 removes four. Two lease runs leave at LB7, and
+  =fetch-targets= at LB6. The list must be empty at the phase's exit, not at a
+  slice's (ADR 0002:1048).
+- Answers: ADR 0018:504-507; ADR 0012 AC 43 for Akaibu's operations of slice A
+  (begun; LB9 finishes it for the refresh request); SP-01, SP-02, BM-11 as
+  evidence. BM-11's rows of the manifest close with the last table it deletes.
+- First failing test: the =deletion-participant= run with the delete function
+  that leaves the tag associations.
+- Deliberate defect: each run is watched failing once (verification:1474-1479).
+- Depends on: LA4, LA5, LA6, and Akaibu's repository and HTTP packages.
+
+*** LA8. The weekly check of every pin (S)
+
+- Builds: =make check-pins=, which compares the pins with upstream, and a
+  scheduled workflow that runs it and opens or updates one issue. It covers
+  the pins that exist today: SBCL, SQLite, libargon2, ocicl and the base
+  image's digest. LB4 adds curl, OpenSSL and the CA certificates.
+- Answers: owner decision 6 (the weekly job).
+- First failing test: a recorded upstream answer with a newer SQLite gives a
+  line that names both versions. An answer that cannot be read is a failure
+  and never "up to date".
+- Deliberate defect: an unreadable answer treated as no change.
+- The comparison is a pure function over recorded answers; only the workflow
+  uses the network.
+- Depends on: nothing. Conflict C2 (the token's rights) first.
+
+** Slice B
+
+*** LB1. The pure half of =konbini.lib.fetch= (M)
+
+- Builds: URL checks (scheme, no userinfo, allowed ports); parsing of IPv4 and
+  IPv6 addresses to numbers; the table of forbidden classes as exported data;
+  the decision for a list of answers; the redirect decision; the arithmetic of
+  the budgets; the rule for conditional headers.
+- Answers: AKB-FETCH-01 in full; the pure half of 04 and 05 (finished by LB2).
+- First failing test: each class of fetch contract:23-24 by its first and last
+  address and the address just outside, in every spelling the parser accepts.
+- Deliberate defect: compare text prefixes, as the predecessor did. The same
+  address written out in full then passes.
+- The table permits only global unicast addresses that no class forbids. It
+  lists the IPv6 forms that carry an IPv4 address as classes of their own.
+- Decisions D2 (documentation addresses), D3 (mixed answers), D4 (HTTPS to
+  HTTP).
+
+*** LB2. The loop over hops, with resolver and transport as arguments (M)
+
+- Builds: one fetch: check, resolve, decide, one hop, next hop; the ten
+  outcomes; one deadline over all hops; cancellation; release on every path. A
+  transport takes one URL and one checked address and returns the address it
+  connected to, which the loop compares again.
+- Answers: AKB-FETCH-02, 04 and 05 in full. AKB-FETCH-03 in part: "release
+  the job lease" is finished by LB7. FL-AKB-FETCH-01 is watched here.
+- First failing test: the fixture's =redirect-private= case.
+- Deliberate defect: only the first URL is checked (fetch contract:102-104).
+- Depends on: LB1.
+
+*** LB3. =konbini.lib.fetch/conformance= and =fetch-targets= (M)
+
+- Builds: the group: each class as the first target, as a redirect target and
+  as the address connected to; the redirect, size and time limits; a handle
+  count of zero after each case.
+- Answers: ADR 0018:482 and AC 8 for this group.
+- First failing test: the group against an entry point that checks only the
+  first URL.
+- Deliberate defects, one fixture each: only the first of several answers
+  checked; the connected address not compared; size counted before
+  decompression; the deadline started again at each hop; a handle kept after a
+  refusal.
+- Depends on: LB2.
+
+*** LB4. curl as a pinned native library (L)
+
+- Builds: =ci/install-curl.sh= after =ci/install-argon2.sh=; the checksum
+  line; =CURL_VERSION= in the =Makefile=; the =Dockerfile= stages and the copy
+  into the =full= image only; the key inputs of =scripts/docker-image.sh=; the
+  CI cache step; =manifest.scm=; a doctor check of curl's version, its TLS
+  library's version, and that its protocols are exactly =http= and =https=; the
+  smoke test's library list and the CA file; the rows for LA8.
+- Answers: owner decision 6; ADR 0015:74-76 for curl. Needs the amendment of
+  ADR 0015 accepted first (C1, C2).
+- First failing test: =make doctor= against a curl of another version, and
+  against one built with =ftp=.
+- Deliberate defect: the doctor reads the version of the =curl= program and not
+  of the loaded library.
+- Depends on: LA8, spike 7's list of =configure= flags, D5.
+
+*** LB5. The libcurl transport and the real resolver (L)
+
+- Builds: the CFFI binding, the transport of one hop, the resolver. Tested
+  against servers on the loopback interface; only the tests can permit
+  loopback, by an argument, never by a configuration key.
+- Answers: fetch contract:25-27 on a real connection; spike 7's cases 1 to 13
+  as regression tests.
+- First failing test: a name that the test's resolver sends to address A while
+  the system would say B; the connection must go to A.
+- Deliberate defect: the address is not handed to curl, so curl resolves the
+  name itself.
+- Depends on: LB2, LB4, and *spike 7's result*. If libcurl fails, LB4 and LB5
+  are planned again; LB1 to LB3 stand.
+- Decision D6 (a deadline for the resolver). Spike 7 does not test it.
+
+*** LB6. Akaibu's fetch policy and its =fetch-targets= run (S)
+
+- Builds: the =akaibu.fetcher.*= keys made final; the policy from them; the
+  entry point the worker calls; the adapter.
+- Answers: ADR 0016:1458; ADR 0018:508; ADR 0016:1335-1336 and ADR 0009 AC 7
+  (:451-453).
+- First failing test: a lease of 40 seconds with a deadline of 10 is refused
+  and names both keys.
+- Deliberate defect: the comparison allows equality.
+- Depends on: LB3. D7 (the values), D10 (upstream status).
+
+*** LB7. The refresh's leases and both lease runs (M)
+
+- Builds: the lease columns, the claim with the isolation rule, completion,
+  failure, release, both recovery runners' function; the adapter. The plan may
+  merge this with the other planner's worker package.
+- Transitions: MR-02, MR-04, MR-05 (lease part), MR-06, MR-08, MR-09, MR-12.
+  MR-03 needs publication and closes in the enrichment package. At MR-07 the
+  service writes the cancelled row (P3:1559).
+- Answers: ADR 0018:502-503; ADR 0016:1294-1312 and :1326-1327; the rest of
+  AKB-FETCH-03.
+- First failing test: a refresh at the limit whose lease expired in this
+  process is retried instead of ended.
+- Deliberate defects: =process-recoveries= on the refresh row and not on the
+  bookmark; the charge made at the failure and not at the claim; the isolation
+  condition read before the claim's write.
+- Call the library's functions by name and not through =#'= (P3:1585-1587).
+- Depends on: LB6 and the migration that adds refreshes.
+
+*** LB8. Several leased items: ADR 0007 AC 26 and 27 (M)
+
+- Builds: process tests on the =full= executable with a fake transport that
+  ends the process for one chosen URL, and a batch size of at least 3.
+- Answers: ADR 0007 AC 26 and 27 in full; the Akaibu part of :1490-1492; ADR
+  0016:1304-1310 and :1320-1321.
+- First failing test: after a kill with three items leased, each is claimed
+  alone and the two innocent ones complete and return to 0.
+- Deliberate defect: the claim leaves out "holds no other lease".
+- Use barriers, not timing (P3:217).
+- Depends on: LB7 and the worker package.
+
+*** LB9. The slice A runs, again with the worker (S)
+
+- Builds: in the deletion adapter, the worker's write functions: completion,
+  failure, release, recovery, publication, the periodic pass and the archive
+  result; builders for the refresh request in the other adapters; a test that
+  the list has an entry for each fenced worker transition of model:864-867.
+- Answers: ADR 0012 AC 45's worker clause (:1134-1136) and AC 43 for the
+  refresh request. MR-10.
+- First failing test: a completion after the purge. The purge has deleted the
+  row, so a second case restores it by hand under the receipt: only then is
+  the fence what refuses.
+- Deliberate defect: publication without the fence check.
+- Depends on: LB7, the enrichment and archive packages.
+
+** Slice C
+
+*** LC1. Tags and deletion over the import's tables (S)
+
+- Builds: the mapping of legacy tag strings through TP1 with stable quarantine
+  codes, and the deletion run over the tables slice C adds.
+- Answers: Akaibu's part of ADR 0010 AC 9 and 10 (AC 9 closes with Shimbun).
+- First failing test: two legacy tags that become one name give one
+  association and one reported merge.
+- Deliberate defect: the merge is dropped from the report.
+- Depends on: LA2, LA7 and the import planner's packages.
+
+** Order
+
+- LA1, LA2, LA3, LA6 and LA8 depend on nothing else in the phase and can run
+  beside each other. CORS, LA4 and LA5 edit the same files and run in turn.
+- LA7 closes slice A.
+- LB1 to LB3 can start before spike 7 ends. LB4 and LB5 cannot.
+
+* 5. Open decisions for the owner
+
+** D1. Which Unicode version, and where its tables live (LA1)
+
+- When: once, now. Again only when a new version is wanted. It matters for a
+  tag in a script or letter that a later version added.
+- Option 1: the data files are committed. =libraries/tags/data/= holds
+  Unicode's files, a =VERSION= and checksums; a check rebuilds the compiled
+  table and compares. The repository grows by some megabytes (UNVERIFIED), and
+  a build needs no network.
+- Option 2: only the generated table is committed, and =make unicode-tables=
+  downloads the files. Smaller. CI cannot prove the table without the network,
+  which ADR 0015:65-66 forbids.
+- Example: with either, =GET /api/v1/archives/tags= shows =strasse= for a tag
+  typed =Straße=, in every later release.
+- Commits later services to: Shimbun's tags use the same tables. An update
+  that changes an existing name needs TP2 (ADR 0010:99-101). One that only
+  accepts new letters does not.
+- Recommendation: option 1, at the newest stable Unicode version on the day
+  LA1 starts, with Unicode's licence text beside the files.
+
+** D2. Documentation addresses (LB1)
+
+- When: never on the real Internet, since 203.0.113.0/24 and its like are not
+  routed. It arises in every test that uses the fixture (C3).
+- Option 1: forbid them, as part of "reserved". The fixture's public address
+  changes to a global one, for example =8.8.8.8=, which the fake transport
+  never contacts. Its checksum and a ledger row change with it.
+- Option 2: permit them. The fixture stays. The table then has a hole that
+  must be explained.
+- Commits later services to: Shimbun's fixtures follow the same choice.
+- Recommendation: option 1.
+
+** D3. A name with one public and one forbidden address (LB1)
+
+- When: rare. A misconfigured domain, or an attack by DNS.
+- Example: =example.test= answers =8.8.8.8= and =10.0.0.5=. Refuse: the
+  refresh is =failed= with =blocked_destination=. Filter: the page is fetched
+  from =8.8.8.8=.
+- The fetch contract says it "rejects any" such address (:22-24), which can be
+  read either way. The predecessor refused when any was forbidden
+  (=src/core/fetch.lisp:149-157=).
+- Commits later services to: a feed on such a name is refused too.
+- Recommendation: refuse.
+
+** D4. A redirect from HTTPS to HTTP (LB1)
+
+- When: occasional, on old sites.
+- Example: =https://old.example/a= answers =301= to =http://old.example/b=.
+  Refuse: the refresh fails, with an outcome to be named
+  (=unsupported_destination= fits). Follow: the title comes over a connection
+  that anyone on the path can change.
+- Shimbun's contract refuses it
+  (=shimbun-conditional-fetch-contract.org:98-99=). Akaibu's says nothing.
+- Commits later services to: one rule in the library, or a policy value that
+  each service sets.
+- Recommendation: refuse in the library, for both.
+
+** D5. OpenSSL and the CA certificates in the image (LB4)
+
+- When: each security fix of OpenSSL, several times a year (UNVERIFIED), and
+  each release.
+- The problem: the base image's digest does not fix a package that =apt-get
+  install= adds. It takes what Debian serves that day. The saved toolchain
+  image then keeps it until its key changes (=scripts/docker-image.sh:15-28=),
+  so a fix can be missed and no file shows it.
+- Option 1: =apt-get install= in the final stage. Short. Two builds of one
+  commit can differ. The smoke test, which allows an exact list of added paths
+  (=scripts/tests/docker-smoke.sh:245-289=), must accept everything the
+  packages add.
+- Option 2: the versions are pins in the =Makefile=, for example
+  =OPENSSL_DEB_VERSION=. A build stage installs exactly those and the final
+  stage copies =libssl.so.3=, =libcrypto.so.3= and the CA bundle to
+  =/app/lib/=. The smoke list grows by named files. The weekly job compares the
+  pins with Debian's security release and opens an issue. When Debian drops the
+  old version the build fails and says so.
+- Commits later services to: Shimbun and Tenki use the same library and the
+  same CA file.
+- Recommendation: option 2. It is the "good update path": every fix is one
+  changed line, seen in review.
+
+** D6. A deadline for resolving a name (LB2, LB5)
+
+- When: a slow or dead name server. Likely during a network fault, and then
+  for every claimed fetch.
+- The problem: the system's =getaddrinfo= blocks and takes no deadline
+  (UNVERIFIED on SBCL 2.7.0). The fetch deadline must include it, and it cannot
+  be cancelled at drain.
+- Option 1: a helper thread does the lookup, and the fetch stops waiting at the
+  deadline. A thread stays until the system gives up; their number is capped.
+- Option 2: a small DNS client of our own over UDP. Full control, more code,
+  and it ignores the host's =/etc/hosts=.
+- Option 3: curl resolves, and a callback checks the address before it
+  connects. One lookup, under curl's deadline. ADR 0018:689-698 and the fetch
+  contract would change, since the resolver is no longer an argument.
+- Commits later services to: Shimbun inherits the same bound.
+- Recommendation: option 1, and add a case to spike 7 now: a resolver that
+  never answers.
+
+** D7. The fetch keys and limits (LB6)
+
+- When: once. Each fetch runs under them.
+- ADR 0016 and ADR 0009 name three keys as provisional. Two more, and the user
+  agent, appear only in
+  =.plans/characterization/configuration-inventory.tsv:8-15=.
+
+| Key | Default there | Proposed |
+|-----+---------------+----------|
+| =akaibu.fetcher.timeout-seconds= | 10 (1 to 600) | keep; it is now the total, where the predecessor's was for each step |
+| =akaibu.fetcher.batch-size= | 10 (1 to 1000) | 4 (1 to 16) |
+| =akaibu.fetcher.poll-interval-seconds= | 5 | keep |
+| =akaibu.fetcher.max-redirects= | 5 (0 to 20) | keep |
+| =akaibu.fetcher.max-bytes= | 5,000,000 (to 104,857,600) | keep the default; cap the range at 16 MiB |
+| =akaibu.fetcher.user-agent= | =akaibu/0.1 (+metadata-fetcher)= | a Konbini value with no personal detail |
+| allowed ports | none | no key: 80 and 443, fixed |
+
+- Example: with a batch of 1000 and bodies of 100 MB, one iteration could ask
+  for 100 GB of body octets. With the proposed values it is 20 MB at the
+  defaults and 256 MiB at the top of both ranges.
+- All fetches of a batch must start together (model:746-747), so the batch is
+  also the number of connections. Recommended means: one thread for each, which
+  matches spike 7's case 13. The other is curl's multi interface in one thread,
+  which spike 7 does not test.
+- Commits later services to: Shimbun already has
+  =shimbun.fetch.max-concurrent=, 1 to 16 (ADR 0017:944).
+
+** D8. Who removes expired idempotency records in slice A (LA7)
+
+- When: each create with an =Idempotency-Key= leaves one record. Nothing
+  removes it until a worker exists. A replay ignores it after 24 hours anyway
+  (ADR 0016:884-889).
+- Option 1: slice A builds the removal function, tested by
+  =idempotency-gate=, and slice B's worker calls it. Records pile up until then:
+  for one person, some hundreds.
+- Option 2: slice A builds the metadata worker with only its periodic pass.
+  Supervision, heartbeat and drain come a slice earlier.
+- Commits later services to: nothing.
+- Recommendation: option 1, if slice B follows slice A directly.
+
+** D9. Tables that exist before their feature, and the search index (LA6, LA7)
+
+- When: at every slice. The deletion suite fails on a subject-owned table that
+  nothing fills.
+- Option 1: each slice's migration adds only the tables it uses. Refreshes
+  arrive in slice B, the legacy map in slice C. The suite needs no exception.
+- Option 2: one migration makes every table in slice A. The suite then needs a
+  "not yet filled" list, which a forgotten table can hide in.
+- For the full-text index the declaration "a child of a named subject-owned
+  table" (ADR 0018:586-587) can name the index itself. The tables SQLite makes
+  for it need a third kind of declaration, or the suite recognises them by the
+  index they belong to. Recommended: recognise them, and assert that a search
+  for the purged subject's words finds nothing.
+- Commits later services to: Shimbun has such an index too (ADR 0017:436).
+- Recommendation: option 1, with that rule.
+
+** D10. What an upstream error status means (LB6)
+
+- When: often. Old bookmarks point at pages that are gone.
+- Today's text: =fetched= is "a response was read within every bound" (fetch
+  contract:46), and a fetched page with a valid candidate is a success
+  (model:577). A =404= page titled "Page not found" is then published as the
+  page's title.
+- Option 1: the library returns the status with =fetched=, and Akaibu's pure
+  classifier decides: 2xx goes to extraction; =408=, =429= and 5xx are
+  retryable; every other status is terminal. The client sees =failed= with
+  =transport_failure=, or a new outcome such as =upstream_status=.
+- Option 2: as written. The client sees =completed= and a wrong title.
+- Commits later services to: Shimbun has its own rules for =410= and =429=, so
+  the library must return the status and not judge it.
+- Recommendation: option 1, with =transport_failure=, so the public enum stays
+  as it is. It needs a sentence in the fetch contract and the model. The archive
+  package depends on this: a dead page is what makes a bookmark a candidate.
+
+** D11. Compressed answers (LB2, LB4)
+
+- When: with every fetch, if compression is asked for.
+- Option 1: ask for none (=Accept-Encoding: identity=). No zlib in the image.
+  An answer that is compressed anyway is =terminal_transport_failure=. Pages
+  take more bytes, so more of them meet the size limit.
+- Option 2: build curl with zlib. One more native library to pin, and the size
+  is counted after decompression (ADR 0018:453).
+- Spike 7's case 6 tests the second.
+- Commits later services to: Shimbun's feeds follow.
+- Recommendation: option 2 if spike 7's case 6 passes, since some servers
+  compress without being asked (UNVERIFIED how many); else option 1.
+
+** D12. Whether the archive lookups use =konbini.lib.fetch= (slice B)
+
+- ADR 0018:855 leaves it open. The provider's host is configured and not given
+  by a user; Tenki, in the same position, does not use the library (ADR
+  0018:455-456).
+- Option 1: use it. One HTTP path, one deadline rule, one place to test. The
+  provider is checked against the address table too.
+- Option 2: call the transport directly. A second path with its own redirect
+  and size rules.
+- Commits later services to: Tenki needs an HTTP client in Phase 5 and will
+  ask the same question.
+- Recommendation: option 1 for Akaibu, and ADR 0018's list records it.
+
+* 6. Record gaps and conflicts
+
+** Blocking: to settle before the package named
+
+- *C1, before LB4. OpenSSL in the binary.* ADR 0015:192-193: "so the binary
+  has no OpenSSL dependency; the reverse proxy terminates TLS (ADR 0014)."
+  Owner decision 6: "OpenSSL and CA certificates from the pinned Debian base
+  image (needs a line in ADR 0015)". The sentence should become one about the
+  listener. ADR 0015:74-75 lists the native libraries and would gain libcurl
+  and OpenSSL. Also ADR 0015:65-66, "CI installs nothing from the network
+  except what =ocicl.csv= pins and the pinned base images": the scripts that
+  fetch SBCL, SQLite and libargon2 by checksum already go past it.
+- *C2, before LA8. The token.* ADR 0015:67-69: "the workflow token is read-only
+  except in the release job." Owner decision 6: "a weekly CI job that compares
+  every pin with upstream and opens an issue", which needs the right to write
+  issues.
+- *C3, before LB1. The fixture.* Fetch contract:23-24 rejects any "reserved"
+  address. Its fixture resolves the =public= case to =203.0.113.10= and expects
+  =fetched=; the fixture's manifest calls these "reserved documentation
+  addresses" (=akaibu-fetch-safety-fixture-manifest.org:8-9=). See D2.
+- *C4, before LA5. The fence inside the gate.* ADR 0012:460-461: "A service may
+  also make it when the idempotency gate reads a record." Verification:1370
+  requires "The stored response" for a receipt planted after stage 2. A service
+  that uses the permission answers =subject-deleted= and fails the case. Either
+  the permission goes or the case accepts both. Akaibu's model does not ask for
+  the check in the gate (model:287-288).
+- *C5, before LB6. Upstream status.* No record found maps a page's HTTP status
+  to an outcome. Searched: the decisions, the characterization files, the
+  verification plan and the earlier phase plans. Fetch contract:46 and
+  model:577 together publish an error page. See D10.
+
+** Not blocking
+
+- *C6. Unicode version.* ADR 0010:84 speaks of "the TP1 Unicode-table
+  snapshot" and :96 of "the exact Unicode tables". No record names a version or
+  a source (same search). See D1.
+- *C7. Who owns =TagValue=.* ADR 0010:143: "a common =TagValue= schema owned by
+  =libraries/openapi=". ADR 0008:83-85 puts common components in
+  =apps/konbini/openapi/base.yaml=, "the only OpenAPI entry document", and
+  =libraries/openapi/= holds no YAML. Recommended: =base.yaml=, with a ledger
+  row.
+- *C8. The adapter of the request stages.* ADR 0018:661: "the service's stage
+  functions, as it passes them to the library", and :658-659, a refused
+  principal. What was built gives the service's entry function and has no such
+  defect (ledger:1656, MD-LIF-64). LA5 follows what was built; ADR 0018's text
+  should follow too.
+- *C9. Probes.* ADR 0018:669-670: "it uses the library's probes after stage 2
+  and after stage 6". ADR 0018:637-639: "The library's function offers no
+  probe". LA5 needs none.
+- *C10. AC 25.* ADR 0007:1475-1477 names Shimbun, so Phase 4 cannot tick it.
+  P3:134 already sends it to "4, 6".
+- *C11. Recovery's condition.* ADR 0007:519-521: "a conditional write on the
+  expired token that recovery read". P3:1598-1601 proposes "token and expiry".
+  Akaibu never renews a lease, so nothing in Phase 4 turns on it.
+- *C12. Leases and "fixed against".* Approach plan:919 and :1029-1032 fix the
+  leases interface "against Akaibu"; ADR 0018:753 says it "has no first full
+  consumer". ADR 0018 wins (P3:1113-1116).
+- *C13. HTTPS to HTTP.* Shimbun's contract refuses it; Akaibu's is silent. See
+  D4.
+- *C14. "Body nesting".* Fetch contract:27-28 bounds "body nesting" by policy.
+  The transport does not parse a body, and no key or outcome names it.
+  Recommended: it belongs to the extraction step and its outcome is
+  =unusable_content=.
+- *C15. Several implementations.* ADR 0010:299-300: "across all supported
+  Common Lisp implementations". =AGENTS.md=: "SBCL is the only target
+  implementation." AC 2's "every supported runtime" is read as SBCL on both
+  architectures.
+- *C16. The periodic pass.* ADR 0016:884-887 gives it to the metadata worker,
+  which slice A does not have. See D8.
+
+** Text that assumes a remote adapter (listed, not planned)
+
+Owner decision 2 removes it.
+
+- Approach plan:50, :88, :157-162, :221-222, :228, :898, :954-955, :1035,
+  :1100.
+- ADR 0001:294, :306, :460-466, :491, :586, :614. ADR 0002:1086-1088. ADR
+  0003:187, :1097, :1135, :1300, :1348. ADR 0009:162-165.
+- P1:144 and :1295-1298; P2:168, :187, :190, :200; P3:139; Phase 0:356-357,
+  :546-549, :1370, :1395, :1670.
+- Behaviour catalog KO-04 and KO-05 (:114-115) and :301-302. Ledger:1609
+  (MD-LIF-26) sends "adapter parity to Phase 4".
+- Criteria that lose their subject: ADR 0001 EV 10 and ADR 0003 AC 14's
+  upstream payloads (P2:187).
+
+* 7. Risks and what was not verified
+
+** Risks
+
+- *Spike 7 says no.* Then LB4 and LB5 are planned again. LB1 to LB3, and all
+  of slice A, stand.
+- *Spike 7 leaves two things untested that the worker needs:* a resolver that
+  never answers (D6), and the choice between threads and curl's multi
+  interface (D7).
+- *The deletion suite is fitted to one service.* Akaibu is the first real
+  participant and the suite is written with it. The fixture of LA6 must not
+  look like Akaibu: another column name, a child table, a worker write.
+- *A green run hides growth.* A run made in slice A stays green when slice B
+  adds a worker write nobody lists. LB9's check against the model is the guard.
+- *Case folding differs from the predecessor.* =ß= becomes =ss=. Legacy
+  tags that are not ASCII should be looked at before slice C.
+- *CI minutes.* curl adds a build on two architectures and changes the key of
+  the toolchain image. Measure first, as Phase 3 did for libargon2 (P3:1086).
+- *More files that two packages edit:* =Dockerfile=, =scripts/docker-image.sh=,
+  =scripts/doctor.sh=, =ci.yml= (LA8, LB4); =manifest.lisp=, =stages.lisp=
+  (CORS, LA4).
+
+** UNVERIFIED
+
+- Whether =debian:trixie-slim= at the pinned digest already holds =libssl=,
+  =zlib= or CA certificates.
+- The version of curl in Guix at the pinned channel commit, and whether its
+  package can be used as it is. Spike 7 records this.
+- Which Unicode version SBCL 2.7.0 carries; the newest stable version of
+  Unicode today; the size of its data files; the words of its licence.
+- That a new Unicode version never changes the folding or the NFC form of a
+  character it already had. D1 leans on this.
+- How curl behaves: that a chosen address can be forced, that proxies from the
+  environment can be turned off, that a transfer can be stopped. Spike 7 tests
+  these.
+- Whether the document checks refuse a component that nothing refers to. If
+  they do, LA3 lands with Akaibu's first tag operation.
+- That SQLite's extra tables for a full-text index appear to the suite as D9
+  says.
+- No test or build was run. The sizes S, M and L are judgements.
