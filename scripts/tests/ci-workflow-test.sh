@@ -88,7 +88,30 @@ for name in check docker-smoke; do
 done
 check "the decision is the output of the decide step" \
   holds_line changes '      run: ${{ steps.decide.outputs.run }}'
-check "make check is run" holds_line check '        run: make check'
+# The halves of `make check`, each on both architectures, with nothing taken
+# out of the matrix, and a last step that runs the half on every one.
+# scripts/tests/gates-test.sh holds the halves to the Makefile.
+cat >"$tmp/matrix" <<'MATRIX'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [check-tests, check-processes]
+        arch: [x86-64, arm64]
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+MATRIX
+job check | sed -n '/^    strategy:$/,/^    runs-on:/p' >"$tmp/matrix.found"
+check "both halves of make check run on both architectures" cmp -s "$tmp/matrix" "$tmp/matrix.found"
+cat >"$tmp/half" <<'HALF'
+      - name: make ${{ matrix.target }}
+        run: make ${{ matrix.target }}
+HALF
+job check | tail -n 2 >"$tmp/half.found"
+check "the last step runs the half, under no condition" cmp -s "$tmp/half" "$tmp/half.found"
 check "make docker-smoke is run" holds_line docker-smoke '        run: make docker-smoke'
 # The image of `full` is smoked once, by a step of its own on one architecture
 # (Phase 3 plan, decision 29).
@@ -103,10 +126,10 @@ check "no other step names that image" [ "$(grep -c 'run:.*PROFILE=' "$workflow"
 check "no failure is passed over" eval '! grep -q continue-on-error "$workflow"'
 # A job that runs the doctor or the tests on the runner needs the pinned
 # libargon2: built before that step, and on the library path (ADR 0015).
-runs_lisp() { job "$1" | grep -v ' name:' | grep -qE 'make (doctor|check|test)'; }
+runs_lisp() { job "$1" | grep -v ' name:' | grep -qE 'make (doctor|check|test|\$)'; }
 builds_first() {
   job "$1" | awk '/^        run: sh ci\/install-argon2\.sh "\$ARGON2_PREFIX"$/ { built = 1 }
-    !/ name:/ && /make (doctor|check|test)/ { early = !built; exit } END { exit early }'
+    !/ name:/ && /make (doctor|check|test|\$)/ { early = !built; exit } END { exit early }'
 }
 argon2_on_path() {
   job "$1" | grep '^      LD_LIBRARY_PATH: ' | grep -qF '${{ github.workspace }}/.ci/argon2/lib'

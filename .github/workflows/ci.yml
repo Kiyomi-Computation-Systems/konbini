@@ -1,7 +1,8 @@
 # Continuous integration (ADR 0015): `make check` and `make docker-smoke` on
-# both supported architectures, each on a native runner. No job uses
-# emulation. The image of the profile `full`, which is not released, is built
-# and smoked on x86-64 alone.
+# both supported architectures, each on a native runner. `make check` runs as
+# its two halves, `make check-tests` and `make check-processes`, in jobs of
+# their own. No job uses emulation. The image of the profile `full`, which is
+# not released, is built and smoked on x86-64 alone.
 #
 # SBCL, SQLite and libargon2 are the pinned releases, built from checksummed
 # source and cached (ADR 0015, ADR 0005): Ubuntu packages none of them.
@@ -107,20 +108,25 @@ jobs:
           echo "run=$run" >>"$GITHUB_OUTPUT"
           echo "heavy jobs run: $run"
 
+  # `make check` in its two halves, each on both architectures. The caches
+  # have one key for both halves: the first to save one keeps it, and the
+  # other's save is a warning.
   check:
-    name: make check (${{ matrix.arch }})
+    name: make ${{ matrix.target }} (${{ matrix.arch }})
     needs: changes
     if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
+        target: [check-tests, check-processes]
+        arch: [x86-64, arm64]
         include:
           - arch: x86-64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 35
     env:
       SBCL_PREFIX: ${{ github.workspace }}/.ci/sbcl
       SQLITE_PREFIX: ${{ github.workspace }}/.ci/sqlite
@@ -196,8 +202,8 @@ jobs:
       - name: make doctor
         run: make doctor
 
-      - name: make check
-        run: make check
+      - name: make ${{ matrix.target }}
+        run: make ${{ matrix.target }}
 
   docker-smoke:
     name: make docker-smoke (${{ matrix.arch }})
