@@ -321,16 +321,18 @@ of a configuration key."
                        :clock CLOCK :worker-settings SETTINGS :jitter JITTER
                        :report-worker-event REPORT :wall-clock WALL-CLOCK
                        :random-octets RANDOM-OCTETS :log-event LOG-EVENT
-                       :claims-open? CLAIMS-OPEN?)
+                       :claims-open? CLAIMS-OPEN?
+                       :deletion-participants IDENTIFIERS :purge-participant PORT)
   where
   - NAME is the service's name, SLICE its CONFIG-SLICE and G the process
     generation;
   - CLOCK is the application's clock: the function MAKE-APPLICATION was
     given, a function of no arguments returning monotonic milliseconds;
   - SETTINGS is a fresh property list (:RESTART-MAX N :RESTART-WINDOW-SECONDS N
-    :CANCEL-WAIT-MS N) of the configuration keys
+    :CANCEL-WAIT-MS N :MAX-FREE-RECOVERIES N) of the configuration keys
     application.worker.restart-max, application.worker.restart-window-seconds
-    and application.worker.cancel-wait-ms, for the service's supervisor;
+    and application.worker.cancel-wait-ms, for the service's supervisor, and
+    application.worker.max-free-recoveries, for the policy of its leases;
   - JITTER is a function of no arguments returning a real number from 0
     up to but not including 1, for restart backoff;
   - REPORT is a function of three arguments, (EVENT WORKER-NAME CRITICAL?),
@@ -361,7 +363,11 @@ of a configuration key."
     :RUNNING until its shutdown begins, and false before, after, and for an operator
     command. A worker asks it before each claim, and before each further call that a claim
     makes outside its service, and starts none while it is false. A claim that passed it
-    just before it closed is work in progress, which the drain waits for or fences.
+    just before it closed is work in progress, which the drain waits for or fences;
+  - IDENTIFIERS are the deletion participants of the profile, enabled or not, a fresh list
+    of strings, ascending (PARTICIPANT-IDENTIFIERS), and PORT is the function by which a
+    service's worker has one of them purged (MAKE-PARTICIPANT-PORT). Every service is given
+    both; the one that coordinates deletions uses them (ADR 0001, ADR 0012).
   It returns the service value, on which the methods of the lifecycle
   protocol are defined, and has no side effect (ADR 0007, MAKE-SERVICE). It
   must accept other keyword arguments (&allow-other-keys): later work

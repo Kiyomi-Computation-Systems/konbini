@@ -139,7 +139,7 @@ or, of a refusal, the list of the status and the code."
                        ("invalid_identifier" "subject_id"))
                       ("?kind=Account_changed" ("unknown_kind" "kind"))
                       ("?kind=" ("unknown_kind" "kind"))
-                      ("?kind=deletion_requested" ("unknown_kind" "kind"))
+                      ("?kind=deletion-requested" ("unknown_kind" "kind"))
                       ("?created_after=2023-11-14" ("invalid_timestamp" "created_after"))
                       ("?created_after=2023-11-14T22:13:20" ("invalid_timestamp" "created_after"))
                       ("?created_before=1700000000000" ("invalid_timestamp" "created_before"))

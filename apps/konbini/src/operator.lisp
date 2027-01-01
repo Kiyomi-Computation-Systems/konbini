@@ -394,10 +394,10 @@ signal waits, after the busy timeout for one, logs only
 
 ;;; The command of a service
 
-(defun %construct-for-command (spec configuration wall-clock sink)
+(defun %construct-for-command (spec configuration wall-clock sink participants)
   "The service of SPEC, constructed as `serve` constructs it and not started, for one
-of its operator commands: its log goes to SINK. It has no worker, so a report of one is
-dropped. A constructor that signals an ERROR or returns NIL is refused with
+of its operator commands: its log goes to SINK. PARTICIPANTS are the PARTICIPANT-IDENTIFIERS
+of the profile. It has no worker, so a report of one is dropped and no participant is called. A constructor that signals an ERROR or returns NIL is refused with
 \"construction_failed\"."
   (let ((random-octets #'konbini.lib.random:random-octets))
     (or (handler-case
@@ -412,7 +412,9 @@ dropped. A constructor that signals an ERROR or returns NIL is refused with
              :on-event (lambda (level code &rest fields)
                          (apply #'konbini.lib.logging:log-event! sink level code fields))
              ;; no worker, so nothing is claimed
-             :claims-open? (constantly nil))
+             :claims-open? (constantly nil)
+             :deletion-participants participants
+             :purge-participant #'closed-participant-port)
           (error () nil))
         (%refuse "construction_failed"))))
 
@@ -464,9 +466,10 @@ event has the condition's type and never its report, which could hold a value."
            (%refuse reason))
           (t (%refuse "command_error" "detail" "answer_invalid")))))
 
-(defun %service-command! (context spec configuration name options resolver wall-clock)
+(defun %service-command! (context spec configuration name options resolver wall-clock
+                          participants)
   "Run the operator command NAME of the service of SPEC with OPTIONS, in the order of ADR
-0014, \"First administrator\": the service is constructed; the database lock is taken
+0014, \"First administrator\". PARTICIPANTS are what %CONSTRUCT-FOR-COMMAND takes. The service is constructed; the database lock is taken
 when the command writes; the database must be migrated; the secrets are resolved; the
 function is called with a connection, which is closed whatever becomes of it. The
 function of a command that does not write is called inside a read transaction, in which
@@ -480,7 +483,7 @@ exit status."
              configuration (service-enabled-key (service-spec-name spec)))
       (%refuse "service_disabled"))
     (let ((service (%construct-for-command spec configuration wall-clock
-                                           (operator-context-sink context))))
+                                           (operator-context-sink context) participants)))
       (when (operator-command-writes? command)
         (%take-lock! context))
       (%require-current! context)
@@ -693,7 +696,7 @@ owner decisions). A storage condition is not handled here."
                 (ematch action
                   ((list :service-command :service _ :command name :options options)
                    (%service-command! context spec configuration name options resolver
-                                      wall-clock))
+                                      wall-clock (participant-identifiers profile)))
                   (_ (%run-action! action context))))))
         (command-interrupted (condition)
           (konbini.lib.logging:log-event!

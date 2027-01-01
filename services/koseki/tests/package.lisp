@@ -10,6 +10,13 @@ so it cannot repeat a defect of the code it judges.")
            #:account-permissions #:account-state #:account-revision #:account-created-at
            #:account-updated-at #:account-password #:projection))
 
+(defpackage #:konbini.service.koseki.deletion-model.tests
+  (:documentation "The reference model of the deletion-work machine (the verification plan; the state
+model, DEL-01 to DEL-10): pure, written from the model's text and never from the product's. It uses
+nothing of Konbini.")
+  (:use #:common-lisp)
+  (:export #:initial-work #:run-work-command))
+
 (defpackage #:konbini.service.koseki.tests
   (:documentation "The tests of konbini.service.koseki. They reuse one database path in an
 image: see CALL-WITH-DIRECTORY.")
@@ -122,12 +129,35 @@ image: see CALL-WITH-DIRECTORY.")
                 #:audit-database!
                 #:+maintenance-steps+ #:+maintenance-batch-rows+ #:+maintenance-wait-ms+
                 #:+maintenance-stall-seconds+ #:next-maintenance-step #:maintenance-wait-ms
-                #:retention-cut-off #:run-maintenance-batch! #:koseki-stall-thresholds-seconds
-                #:make-maintenance-supervisor
+                #:retention-cut-off #:run-maintenance-batch!
                 #:audit-event #:make-audit-event #:audit-event-id #:audit-event-kind
                 #:audit-event-outcome #:audit-event-subject #:audit-event-resource
                 #:audit-event-actor #:audit-event-request-id #:audit-event-created-at
-                #:list-audit-events)
+                #:list-audit-events
+                ;; WP34 to WP37
+                #:+deletion-trigger-texts+ #:+deletion-state-texts+ #:+participant-status-texts+
+                #:deletion-participant #:make-deletion-participant #:deletion-participant-id
+                #:deletion-participant-status #:deletion-participant-failures
+                #:deletion-participant-settled-at
+                #:deletion-operation #:make-deletion-operation #:deletion-operation-id
+                #:deletion-operation-subject #:deletion-operation-trigger #:deletion-operation-state
+                #:deletion-operation-attempts #:deletion-operation-finalization-failures
+                #:deletion-operation-process-recoveries #:deletion-operation-next-due
+                #:deletion-operation-reason #:deletion-operation-lease-token
+                #:deletion-operation-lease-expires-at #:deletion-operation-lease-generation
+                #:deletion-operation-created-at #:deletion-operation-completed-at
+                #:deletion-operation-participants
+                #:deletion-policy #:judge-deletion-request #:snapshot-at-claim #:charge-target
+                #:finalization-permitted? #:judge-purge-answer
+                #:find-deletion-operation #:find-subject-deletion #:list-deletion-operations
+                #:find-tombstone
+                #:admit-deletion! #:request-deletion! #:delete-own-account! #:resume-deletion!
+                #:claim-deletion! #:acknowledge-participant! #:record-not-in-build! #:fail-deletion!
+                #:release-deletion! #:recover-deletions! #:finalize-deletion!
+                #:next-deletion-step #:koseki-stall-thresholds-seconds #:make-koseki-supervisor
+                #:service-deletion-participants #:service-deletion-policy
+                #:deleted-account #:make-deleted-account #:deleted-account-subject
+                #:deleted-account-deleted-at)
   (:import-from #:konbini.service.koseki.http
                 #:session-cookie #:cleared-session-cookie #:koseki-manifest
                 #:koseki-authenticator #:presented-session-text #:admit-sign-in! #:sign-in-validator
@@ -145,7 +175,11 @@ image: see CALL-WITH-DIRECTORY.")
                 #:redemption-validator
                 #:api-token-metadata #:api-token-body #:api-token-creation-validator
                 #:subject-creation-validator #:subject-state-validator
-                #:audit-event-body)
+                #:audit-event-body
+                #:deletion-operation-body #:deletion-accepted-body #:own-deletion-validator
+                #:delete-own-account-stages #:request-deletion-stages
+                #:list-deletion-operations-stages #:deletion-operation-stages
+                #:resume-deletion-stages)
   (:import-from #:konbini.service.koseki.model.tests
                 #:+model-version+ #:account-created-at #:account-display-name
                 #:account-login-name #:account-password #:account-permissions

@@ -1,7 +1,7 @@
 (in-package #:konbini.service.koseki)
 
-;;;; The one worker of Koseki, maintenance (ADR 0007, "Workers and supervision"; ADR 0014,
-;;;; "Maintenance work"). Shell.
+;;;; The maintenance worker (ADR 0007, "Workers and supervision"; ADR 0014, "Maintenance work"). Shell.
+;;;; The supervisor of both workers of Koseki is in deletion-worker.lisp.
 
 (alexandria:define-constant +maintenance-worker-name+ "maintenance" :test #'string=
   :documentation "The name of the worker.")
@@ -25,14 +25,13 @@ shutdown until its deadline.")
 (defconstant +maintenance-pause-ms+ 1000
   "The wait while the claim gate is closed, and after a batch that found the database busy.")
 
-(defun koseki-stall-thresholds-seconds ()
-  "The stall thresholds of Koseki's workers in seconds, a fresh list, for its service specification:
-one worker."
-  (list +maintenance-stall-seconds+))
-
 (defun %maintenance-look! (service connection)
-  "What the worker does at every look and at the start of a run besides its own steps: nothing. WP37
-puts the recovery of the leases of SERVICE's database here, on the worker's own CONNECTION."
+  "What the worker does at every look besides its own steps, with the claim gate open or closed:
+RECOVER-DELETIONS! of SERVICE's database on the worker's own CONNECTION (DEL-07; ADR 0014, \"Maintenance
+work\"), so that an expired lease is recovered also while the deletion worker is stalled or out of restarts.
+Each recovery is logged as that worker logs it. DATABASE-BUSY is left for the next look, at most 30 s away.
+
+UNTIL WP37 BUILDS IT this does nothing: it runs in every started service."
   (declare (ignore service connection))
   (values))
 
@@ -146,19 +145,3 @@ of role :WORKER of its own, closes it however it leaves, and reports :IDLE befor
              (worker-report! context :idle)
              (%maintain! service context connection))
         (close-connection! connection)))))
-
-(defun make-maintenance-supervisor (service)
-  "A supervisor of one worker, \"maintenance\", not readiness-critical, with the settings that the
-application gave the constructor of SERVICE. It starts nothing."
-  (%require-unprinted service 'koseki)
-  (let ((settings (%worker-settings service)))
-    (make-supervisor (list (make-worker-declaration
-                            :name +maintenance-worker-name+ :critical? nil
-                            :stall-threshold-ms (* 1000 +maintenance-stall-seconds+)
-                            :function (%maintenance-body service)))
-                     :clock (%clock service)
-                     :restart-max (getf settings :restart-max)
-                     :restart-window-seconds (getf settings :restart-window-seconds)
-                     :cancel-wait-ms (getf settings :cancel-wait-ms)
-                     :jitter (%jitter service)
-                     :on-event (%report-worker-event service))))

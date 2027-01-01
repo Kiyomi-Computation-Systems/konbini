@@ -25,6 +25,12 @@ type and its subject only."
   "As PRINT-OBJECT: the default description would show the names."
   (format stream "~&~S~%" account))
 
+(defstruct (deleted-account (:copier nil))
+  "What is left of a deleted account (ADR 0012, \"Finalization\"): its SUBJECT and when its deletion was
+completed, in Unix milliseconds. It is no ACCOUNT, so that no code takes it for one."
+  (subject "" :type string :read-only t)
+  (deleted-at 0 :type integer :read-only t))
+
 (defun last-administrator? (&key (counted? (alexandria:required-argument :counted?))
                               (others (alexandria:required-argument :others)))
   "True when the target of a transition is the last administrator there is: COUNTED?, a generalized

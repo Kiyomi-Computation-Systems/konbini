@@ -21,7 +21,10 @@
       "/api/v1/admin/accounts/subjects/{subject_id}/sessions/{session_id}"
       "/api/v1/admin/accounts/subjects/{subject_id}/api-tokens"
       "/api/v1/admin/accounts/subjects/{subject_id}/api-tokens/{token_id}"
-      "/api/v1/admin/accounts/audit-events")
+      "/api/v1/admin/accounts/audit-events" "/api/v1/admin/accounts/subjects/{subject_id}/deletion"
+      "/api/v1/admin/accounts/deletion-operations"
+      "/api/v1/admin/accounts/deletion-operations/{operation_id}"
+      "/api/v1/admin/accounts/deletion-operations/{operation_id}/resumption")
   :test #'equal)
 
 (define-test two-services-each-contribute-a-group-and-each-operation-is-once-in-the-document
@@ -57,7 +60,7 @@
      (let ((templates (remove-duplicates (mapcar #'second (adm-routes application))
                                          :test #'string= :from-end t)))
        (is equal (sort (copy-list +adm-account-paths+) #'string<) (sort templates #'string<)))
-     (is = 11 (length (adm-routes application)))
+     (is = 15 (length (adm-routes application)))
      (is equal (sort (copy-list +adm-account-paths+) #'string<)
          (sort (copy-list (adm-paths (ct-document port))) #'string<))
      (is eql 404 (au-send port :get "/api/v1/admin/archives/item-count" (au-bearer))))

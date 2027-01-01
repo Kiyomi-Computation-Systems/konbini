@@ -21,6 +21,11 @@ same name goes: its record was expired and STORE-RESPONSE! has replaced it."
               about (record-name-subject name) (record-name-method name) (record-name-path name)
               (record-name-operation name) (record-name-key name) now)))
 
+(defun %caller-there? (connection keyed)
+  "True when the subject of KEYED's record has an account, in any state."
+  (nth-value 1 (query-value connection "SELECT 1 FROM accounts WHERE subject = ?"
+                            (record-name-subject (keyed-request-name keyed)))))
+
 (defun call-with-keyed-transaction (service keyed now function)
   "Run one keyed operation in one write transaction on a pooled connection of SERVICE, at NOW, one
 value of SERVICE-NOW. KEYED is what the gate passed: a KEYED-REQUEST, or NIL for a request with no
@@ -40,6 +45,10 @@ to three values, (values ANSWER STORED ABOUT):
   that is not the caller's as a rule, or NIL. It is kept beside the record, for the finalization of
   that account's deletion (WP36). The account must be there.
 
+No record is stored when the account of the caller, the record's own subject, is gone: the finalization of
+its deletion has removed its records, and none may outlive that. It takes a request that was authenticated
+and then stood still while the whole deletion ran. The effect itself stands.
+
 The effects, the record and the row about it commit together or not at all: a condition, whether
 FUNCTION's, the store's or the commit's, passes through with nothing written. An argument of another
 type is a TYPE-ERROR that does not hold it."
@@ -53,7 +62,7 @@ type is a TYPE-ERROR that does not hold it."
           (if keyed (recheck-request connection keyed now) (values :first-use nil))
         (if (eq :first-use found)
             (multiple-value-bind (answer response about) (funcall function connection)
-              (when (and keyed response)
+              (when (and keyed response (%caller-there? connection keyed))
                 (store-response! connection keyed now response)
                 (when about (%record-about! connection keyed about now)))
               (values answer nil))

@@ -55,7 +55,19 @@ Loading this system registers nothing: the application reads the manifests and t
                 #:+audit-event-kinds+ #:audit-event #:audit-event-id #:audit-event-kind
                 #:audit-event-outcome #:audit-event-subject #:audit-event-resource
                 #:audit-event-actor #:audit-event-request-id #:audit-event-created-at
-                #:list-audit-events)
+                #:list-audit-events
+                ;; WP34 to WP37
+                #:%not-built
+                #:+deletion-trigger-texts+ #:+deletion-state-texts+ #:+participant-status-texts+
+                #:deletion-participant-id #:deletion-participant-status
+                #:deletion-operation #:deletion-operation-id #:deletion-operation-subject
+                #:deletion-operation-trigger #:deletion-operation-state
+                #:deletion-operation-reason #:deletion-operation-created-at
+                #:deletion-operation-completed-at #:deletion-operation-participants
+                #:find-deletion-operation #:list-deletion-operations #:find-tombstone
+                #:request-deletion! #:delete-own-account! #:resume-deletion!
+                #:service-deletion-participants
+                #:deleted-account #:deleted-account-subject #:deleted-account-deleted-at)
   (:export #:koseki-manifest #:koseki-fragment
            ;; authentication.lisp
            #:koseki-authenticator #:presented-session-text
@@ -87,4 +99,8 @@ Loading this system registers nothing: the application reads the manifests and t
            ;; subject-routes.lisp
            #:subject-creation-validator #:subject-state-validator
            ;; audit-routes.lisp
-           #:audit-event-body))
+           #:audit-event-body
+           ;; deletion-body.lisp, own-deletion-route.lisp and deletion-routes.lisp
+           #:deletion-operation-body #:deletion-accepted-body #:own-deletion-validator
+           #:delete-own-account-stages #:request-deletion-stages
+           #:list-deletion-operations-stages #:deletion-operation-stages #:resume-deletion-stages))

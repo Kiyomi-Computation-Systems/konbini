@@ -18,7 +18,7 @@ REQUEST is the rest of its :REQUEST declaration."
 (defun koseki-manifest ()
   "The route manifest of the capability accounts, as plain data for the application to read
 (a fresh list on each call): the sign-in, public, with a budget admitted right after the parse; the
-caller's own sessions; the caller's own account and password; the redemption of a setup token,
+caller's own sessions; the caller's own account, its password and its deletion; the redemption of a setup token,
 public and budgeted as the sign-in is; the caller's own API tokens. Which take a session alone is
 ADR 0014's table. An Idempotency-Key is taken where a token is made; every other operation ignores
 one."
@@ -38,6 +38,8 @@ one."
               (%operation :patch "/me" "updateOwnAccount" #'update-own-account-stages
                           :request '(:body :merge-patch :validator :required))
               (%operation :put "/me/password" "changePassword" #'change-password-stages
+                          :request '(:principal :session :body :json :budget :after-validation))
+              (%operation :post "/me/deletion" "deleteOwnAccount" #'delete-own-account-stages
                           :request '(:principal :session :body :json :budget :after-validation))
               (%operation :post "/password-setups/redemption" "redeemPasswordSetup"
                           #'redeem-password-setup-stages
@@ -60,8 +62,8 @@ one."
 \"Administration API\"), as KOSEKI-MANIFEST gives the other. Every operation needs the permission
 :ADMIN. The rules for a token are those of ADR 0014, \"Operations that require a session\": it may
 not grant admin to anyone, at the creation or later, nor name its own subject's login name or
-permissions; it enables nobody and does not touch its own subject's state; it issues no setup token;
-and it revokes no session or token of its own subject."
+permissions; it enables nobody and does not touch its own subject's state; it issues no setup token and
+asks for no deletion, though it may resume one; and it revokes no session or token of its own subject."
   (flet ((operation (method template name factory request)
            (%operation method template name factory
                        :kind :administration :policy '(:permission :admin) :request request)))
@@ -98,4 +100,13 @@ and it revokes no session or token of its own subject."
                            '(:token-refused-when (((:own-subject "subject_id")))))
                 (operation :get "/audit-events" "listAuditEvents" #'list-audit-events-stages
                            '(:query ("limit" "cursor" "subject_id" "kind" "created_after"
-                                     "created_before")))))))
+                                     "created_before")))
+                (operation :post "/subjects/{subject_id}/deletion" "requestDeletion"
+                           #'request-deletion-stages
+                           '(:principal :session :idempotency-key :accepted))
+                (operation :get "/deletion-operations" "listDeletionOperations"
+                           #'list-deletion-operations-stages '(:query ("limit" "cursor" "state")))
+                (operation :get "/deletion-operations/{operation_id}" "getDeletionOperation"
+                           #'deletion-operation-stages '())
+                (operation :post "/deletion-operations/{operation_id}/resumption" "resumeDeletion"
+                           #'resume-deletion-stages '(:idempotency-key :accepted))))))

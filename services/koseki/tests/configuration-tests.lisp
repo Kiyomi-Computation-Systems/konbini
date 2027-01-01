@@ -65,6 +65,9 @@ and SETTINGS, a list of variable names and texts, in which NIL takes the variabl
               ("koseki.auth.max-failures-per-login-and-client" . 10)
               ("koseki.auth.max-tracked-keys" . 100000)
               ("koseki.auth.window-seconds" . 900)
+              ("koseki.deletion.lease-seconds" . 300)
+              ("koseki.deletion.max-attempts" . 10)
+              ("koseki.deletion.retry-base-seconds" . 60)
               ("koseki.maintenance.interval-hours" . 24)
               ("koseki.password-blocklist-ref" . :secret)
               ("koseki.password-setup.ttl-seconds" . 86400)
@@ -94,7 +97,11 @@ and SETTINGS, a list of variable names and texts, in which NIL takes the variabl
                  ("koseki.auth.hash-wait-ms" 100 10000)
                  ;; ADR 0014, "Maintenance work" and "Audit access and retention"
                  ("koseki.maintenance.interval-hours" 1 168)
-                 ("koseki.audit.retention-days" 30 3650)))
+                 ("koseki.audit.retention-days" 30 3650)
+                 ;; ADR 0012, "Leases, retries, and blocking"; its AC 31 is the lease of 59 s
+                 ("koseki.deletion.lease-seconds" 60 3600)
+                 ("koseki.deletion.retry-base-seconds" 1 3600)
+                 ("koseki.deletion.max-attempts" 1 100)))
     (destructuring-bind (key minimum maximum) row
       (flet ((malformed? (number)
                ;; a lifetime at its bound may still break the rule between the two

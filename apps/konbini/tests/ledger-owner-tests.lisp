@@ -16,6 +16,7 @@
        . every-documented-answer-of-the-administration-of-accounts-is-given-and-no-other)
       ("accounts.deleteApiToken"
        . every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other)
+      ("accounts.deleteOwnAccount" . every-documented-answer-of-the-deletions-is-given-and-no-other)
       ("accounts.deleteSession"
        . every-documented-answer-of-the-operations-on-sessions-is-given-and-no-other)
       ("accounts.deleteSubjectApiToken"
@@ -26,12 +27,14 @@
        . every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other)
       ("accounts.getCurrentSession"
        . every-documented-answer-of-the-operations-on-sessions-is-given-and-no-other)
+      ("accounts.getDeletionOperation" . every-documented-answer-of-the-deletions-is-given-and-no-other)
       ("accounts.getOwnAccount" . every-documented-answer-on-accounts-is-given-and-no-other)
       ("accounts.getSubject" . every-documented-answer-on-accounts-is-given-and-no-other)
       ("accounts.listApiTokens"
        . every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other)
       ("accounts.listAuditEvents"
        . every-documented-answer-of-the-audit-events-is-given-and-no-other)
+      ("accounts.listDeletionOperations" . every-documented-answer-of-the-deletions-is-given-and-no-other)
       ("accounts.listSessions"
        . every-documented-answer-of-the-operations-on-sessions-is-given-and-no-other)
       ("accounts.listSubjectApiTokens"
@@ -43,6 +46,8 @@
        . every-documented-answer-of-the-setup-tokens-is-given-and-no-other)
       ("accounts.replaceSubjectState"
        . every-documented-answer-of-the-administration-of-accounts-is-given-and-no-other)
+      ("accounts.requestDeletion" . every-documented-answer-of-the-deletions-is-given-and-no-other)
+      ("accounts.resumeDeletion" . every-documented-answer-of-the-deletions-is-given-and-no-other)
       ("accounts.rotateApiToken"
        . every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other)
       ("accounts.rotateSession"
@@ -183,7 +188,8 @@ it."
                    (every-documented-answer-of-the-administration-of-accounts-is-given-and-no-other
                     . 72)
                    (every-documented-answer-of-the-sign-in-is-given-and-no-other . 11)
-                   (every-documented-answer-of-the-audit-events-is-given-and-no-other . 10)))
+                   (every-documented-answer-of-the-audit-events-is-given-and-no-other . 10)
+                   (every-documented-answer-of-the-deletions-is-given-and-no-other . 59)))
       (is = (cdr row) (length (ks-ledger-findings recorder (ksl-owned-pointers (car row))))
           "~A" (car row)))))
 

@@ -67,7 +67,7 @@
 (define-test the-gate-passes-the-first-use-of-a-key-and-answers-every-other
   ;; WATCHED: the query left out of the digest; the operation, the path or the subject left out of
   ;; the name
-  (with-sign-in-world (world)
+  (with-keyed-world (world)
     (flet ((use! (stored &rest request)
              (destructuring-bind (outcome keyed) (apply #'gate-ask world request)
                (is eq :pass outcome)

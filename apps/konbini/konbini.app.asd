@@ -45,6 +45,7 @@ plan (ADR 0002), and the startup coordinator (ADR 0007)."
                (:file "manifest")
                (:file "operator")
                (:file "deletion")
+               (:file "participant-port")
                (:file "main"))
   :in-order-to ((test-op (test-op "konbini.app/tests"))))
 
@@ -155,6 +156,8 @@ stand until Phases 4 to 6, so it is not released."
                (:file "koseki-state-tests")
                (:file "koseki-key-tests")
                (:file "koseki-audit-tests")
+               (:file "participant-port-tests")
+               (:file "koseki-deletion-tests")
                (:file "ledger-owner-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"

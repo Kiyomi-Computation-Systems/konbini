@@ -4,8 +4,8 @@ database."
   :license "BSD-3-Clause"
   :depends-on ("alexandria" "cffi" "ironclad/digest/sha256" "ironclad/mac/hmac" "konbini.lib.config"
                "konbini.lib.http/base64url"
-               "konbini.lib.idempotency" "konbini.lib.lifecycle" "konbini.lib.logging"
-               "konbini.lib.sqlite"
+               "konbini.lib.idempotency" "konbini.lib.leases" "konbini.lib.lifecycle"
+               "konbini.lib.logging" "konbini.lib.sqlite"
                "konbini.lib.uuidv7" "serapeum")
   :pathname "src/"
   :serial t
@@ -36,6 +36,8 @@ database."
                (:file "sign-in")
                (:file "account-rules")
                (:file "account-records")
+               (:file "deletion-rules")
+               (:file "deletion-records")
                (:file "session-operations")
                (:file "password-change")
                (:file "keyed-records")
@@ -45,10 +47,15 @@ database."
                (:file "api-tokens")
                (:file "account-state")
                (:file "key-generation-records")
+               (:file "deletion-admission")
+               (:file "deletion-leases")
+               (:file "deletion-finalization")
                (:file "invariants")
                (:file "audit-command")
                (:file "maintenance")
                (:file "maintenance-worker")
+               (:file "deletion-step")
+               (:file "deletion-worker")
                (:file "audit-records"))
   :in-order-to ((test-op (test-op "konbini.service.koseki/tests"))))
 
@@ -81,6 +88,9 @@ database."
                (:file "api-token-routes")
                (:file "subject-routes")
                (:file "audit-routes")
+               (:file "deletion-body")
+               (:file "own-deletion-route")
+               (:file "deletion-routes")
                (:file "routes")
                ;; The fragments are compiled into fragment.lisp.
                (:static-file "openapi.yaml" :pathname "../../openapi.yaml")
@@ -92,10 +102,12 @@ database."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.koseki" "konbini.service.koseki/http" "alexandria"
                "ironclad/digest/md5" "ironclad/digest/sha1" "ironclad/digest/sha256"
-               "konbini.lib.config" "konbini.lib.http" "konbini.lib.http/conformance"
+               "konbini.lib.config" "konbini.lib.deletion"
+               "konbini.lib.http" "konbini.lib.http/conformance"
                "konbini.lib.idempotency"
                "konbini.lib.idempotency/conformance"
                "konbini.lib.identity" "konbini.lib.identity/fixture" "konbini.lib.json"
+               "konbini.lib.leases" "konbini.lib.leases/conformance"
                "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.sqlite"
                "konbini.lib.test-support"
                "konbini.lib.uuidv7" "parachute" "serapeum" "sqlite")
@@ -175,6 +187,21 @@ database."
                (:file "maintenance-worker-tests")
                (:file "audit-record-tests")
                (:file "audit-route-tests")
+               (:file "deletion-support")
+               (:file "deletion-rule-tests")
+               (:file "deletion-record-tests")
+               (:file "deletion-admission-tests")
+               (:file "deletion-lease-tests")
+               (:file "lease-conformance-tests")
+               (:file "deletion-finalization-tests")
+               (:file "deletion-step-tests")
+               (:file "deletion-worker-tests")
+               (:file "deleted-account-tests")
+               (:file "deletion-body-tests")
+               (:file "own-deletion-route-tests")
+               (:file "deletion-route-tests")
+               (:file "deletion-model")
+               (:file "deletion-enumeration-tests")
                (:file "request-stage-conformance-tests")
                (:file "query-plan-tests")
                (:file "store-history-tests"))

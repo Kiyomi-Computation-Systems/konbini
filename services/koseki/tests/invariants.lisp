@@ -15,9 +15,10 @@
   "Signal KOSEKI-TABLES-MISSING unless the tables that the checks read are there."
   (let* ((present (mapcar #'first (query-rows connection "SELECT name FROM sqlite_schema WHERE type = 'table'")))
          (missing (set-difference '("account_permissions" "accounts" "api_token_permissions"
-                                    "api_tokens" "audit_events" "idempotency_record_subjects"
+                                    "api_tokens" "audit_events" "deletion_operations"
+                                    "deletion_participants" "idempotency_record_subjects"
                                     "idempotency_records" "password_credentials"
-                                    "password_setup_tokens" "sessions"
+                                    "password_setup_tokens" "sessions" "tombstones"
                                     "verifier_key_generations")
                                   present :test #'string=)))
     (when missing

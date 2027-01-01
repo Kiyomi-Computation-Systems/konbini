@@ -8,6 +8,12 @@
                                         :operation "x.make" :key key)
                       :body (utf-8 body) :query nil))
 
+(defmacro with-keyed-world ((world) &body body)
+  "WITH-SIGN-IN-WORLD with an account of hana, the caller of KEYED-REQUEST-OF."
+  `(with-sign-in-world (,world)
+     (store-account! (world-connection ,world))
+     ,@body))
+
 (defun keyed-response ()
   (make-stored-response 201 '() :media-type "application/json" :body (utf-8 "{\"a\":1}")))
 
@@ -26,17 +32,17 @@ any."
       (values answer stored about)))))
 
 (defun keyed-left (world)
-  "The accounts, the keys of the records, and the rows about them."
+  "The accounts but the caller's, the keys of the records, and the rows about them."
   (let ((connection (world-connection world)))
     (list (alexandria:mappend #'identity
-                              (query-rows connection "SELECT login_name FROM accounts ORDER BY 1"))
+                              (query-rows connection "SELECT login_name FROM accounts WHERE login_name <> 'hana' ORDER BY 1"))
           (query-rows connection "SELECT idempotency_key, stored_at_ms FROM idempotency_records ORDER BY 1")
           (query-rows connection "SELECT about_subject, subject, method, path, operation, idempotency_key, stored_at_ms FROM idempotency_record_subjects ORDER BY idempotency_key"))))
 
 (define-test a-keyed-operation-runs-once-and-its-record-names-the-account-it-is-about
   ;; WATCHED: the row about it left out; its SUBJECT and ABOUT_SUBJECT exchanged; the second look
   ;; left out, which makes the second account
-  (with-sign-in-world (world)
+  (with-keyed-world (world)
     (let ((left (list '("ren") (list (list "one" +store-now+))
                       (list (list +store-other-subject+ +store-subject+ "POST" "/x" "x.make" "one"
                                   +store-now+)))))
@@ -61,7 +67,7 @@ any."
 
 (define-test a-refusal-and-a-request-without-a-key-leave-no-record
   ;; WATCHED: a record stored for a refusal; the row about the account stored without its record
-  (with-sign-in-world (world)
+  (with-keyed-world (world)
     (is equal '(:refused nil)
         (keyed-run world (keyed-request-of "one") :answer :refused :stored nil))
     (is equal '(() () ()) (keyed-left world))
@@ -74,7 +80,7 @@ any."
 
 (define-test the-effect-the-record-and-the-row-about-it-commit-together-or-not-at-all
   ;; WATCHED: the condition of the record, and that of the row about it, handled there
-  (with-sign-in-world (world)
+  (with-keyed-world (world)
     (let ((connection (world-connection world)))
       (flet ((refused! (table)
                (execute! connection
@@ -92,7 +98,7 @@ any."
 
 (define-test a-key-used-again-after-its-record-expired-is-about-the-new-account
   ;; WATCHED: INSERT without OR REPLACE
-  (with-sign-in-world (world)
+  (with-keyed-world (world)
     (let ((later (+ +store-now+ 86400000)))
       (keyed-run world (keyed-request-of "one"))
       (is equal '(:made nil) (keyed-run world (keyed-request-of "one") :now later :login-name "yui"
@@ -103,13 +109,29 @@ any."
           (keyed-left world)))))
 
 (define-test of-two-first-uses-of-one-key-at-once-the-second-is-a-replay
-  (with-sign-in-world (world)
+  (with-keyed-world (world)
     (is eq :replay
         (first (sessions-interposed
                 (lambda () (is equal '(:made nil) (keyed-run world (keyed-request-of "one"))))
                 (lambda () (keyed-run world (keyed-request-of "one") :login-name "yui"
                                                                      :subject +store-event-id+)))))
     (is equal '("ren") (first (keyed-left world)))))
+
+(define-test a-caller-whose-account-is-gone-leaves-no-record
+  ;; The plan, 2.8; ADR 0012, "Finalization": the finalization removed the records of the subject, and a
+  ;; request that was on its way since before then stores no new one. The effect stands, and an account in
+  ;; any other state keeps its record. WATCHED: the look for the account left out
+  (with-keyed-world (world)
+    (execute! (world-connection world) "UPDATE accounts SET state = 'deletion-pending'")
+    (is equal '(:made nil) (keyed-run world (keyed-request-of "one")))
+    (is = 1 (length (second (keyed-left world))))
+    (is equal '(:made nil)
+        (keyed-run world (keyed-request-of "two" :subject (invariant-uuid 9))
+                   :login-name "yui" :subject +store-event-id+))
+    (destructuring-bind (names records abouts) (keyed-left world)
+      (is equal '("ren" "yui") names)
+      (is equal (list (list "one" +store-now+)) records)
+      (is = 1 (length abouts)))))
 
 (define-test a-keyed-transaction-shows-no-argument-in-the-wrong-place
   (with-sign-in-world (world)

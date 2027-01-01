@@ -16,7 +16,13 @@
       (:api-token-rotated . "api_token_rotated")
       (:api-token-revoked . "api_token_revoked")
       (:account-disabled . "account_disabled")
-      (:account-enabled . "account_enabled"))
+      (:account-enabled . "account_enabled")
+      ;; the owner's answer 7C, all five at once
+      (:deletion-requested . "deletion_requested")
+      (:deletion-readmitted . "deletion_readmitted")
+      (:deletion-resumed . "deletion_resumed")
+      (:deletion-finalized . "deletion_finalized")
+      (:tombstone-recorded . "tombstone_recorded"))
   :test #'equal
   :documentation "Each kind of event and the text stored for it, which GET /audit-events will
 answer (WP32): snake_case, as every enumerated value of the wire. A stored text never changes. A

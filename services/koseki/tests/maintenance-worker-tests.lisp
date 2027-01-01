@@ -8,12 +8,17 @@
   "How many runs have ended, by the events that RECORDER has."
   (count "maintenance_completed" (recorded-events recorder) :key #'event-code :test #'string=))
 
+(defun worker-of-maintenance? (context)
+  "True when CONTEXT is the maintenance worker's. The deletion worker beats beside it."
+  (string= "maintenance" (konbini.lib.lifecycle:worker-context-name context)))
+
 (defun worker-call-counting-heartbeats (function)
-  "Call FUNCTION with a function of no arguments: how many heartbeats every worker has made since."
+  "Call FUNCTION with a function of no arguments: how many heartbeats the maintenance worker has made
+since."
   (let ((heartbeats 0))
     (sb-int:encapsulate 'konbini.lib.lifecycle:worker-heartbeat! 'worker-counted
                         (lambda (heartbeat context)
-                          (incf heartbeats)
+                          (when (worker-of-maintenance? context) (incf heartbeats))
                           (funcall heartbeat context)))
     (unwind-protect (funcall function (lambda () heartbeats))
       (sb-int:unencapsulate 'konbini.lib.lifecycle:worker-heartbeat! 'worker-counted))))
@@ -76,16 +81,6 @@
         (stop-and-release! service ledger))
       (is equal '() (ledger-held-kinds ledger)))))
 
-(define-test the-supervisor-is-of-one-worker-that-is-not-critical
-  (is equal '(300) (koseki-stall-thresholds-seconds))
-  (with-path (path)
-    (is equal '(("maintenance" nil))
-        (mapcar (lambda (observation)
-                  (list (konbini.lib.lifecycle:worker-observation-name observation)
-                        (konbini.lib.lifecycle:worker-observation-critical? observation)))
-                (konbini.lib.lifecycle:supervisor-observations
-                 (make-maintenance-supervisor (service-at path)))))))
-
 ;;; A worker whose time is the test's
 
 (defstruct (worker-world (:copier nil))
@@ -133,7 +128,7 @@ worker came first."
            (worker-call-encapsulated
             'konbini.lib.lifecycle:worker-heartbeat! 'worker-beat
             (lambda (next context)
-              (incf (worker-world-heartbeats world))
+              (when (worker-of-maintenance? context) (incf (worker-world-heartbeats world)))
               (funcall next context))
             (lambda ()
               (worker-call-encapsulated
@@ -365,7 +360,7 @@ worker came first."
          (worker-call-encapsulated
           'konbini.lib.lifecycle:worker-heartbeat! 'worker-waiting
           (lambda (next context)
-            (incf looks)
+            (when (worker-of-maintenance? context) (incf looks))
             (funcall next context))
           (lambda ()
             (with-started-service (service ledger (service-of (slice-for path)
@@ -722,7 +717,7 @@ worker came first."
                   (setf batches '()
                         time (+ +store-now+ 5000))
                   (sb-thread:signal-semaphore go-on)
-                  (await! "the end of the stalled thread" (lambda () (null (worker-threads))))
+                  (await! "the end of the stalled thread" (lambda () (null (worker-threads '("maintenance")))))
                   (is = 0 (worker-completions recorder))
                   (worker-tick! service)
                   (incf now 60000)

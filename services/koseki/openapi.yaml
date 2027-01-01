@@ -182,6 +182,40 @@ paths:
             Set-Cookie: {$ref: "#/components/headers/accounts.ClearedSessionCookie"}
             Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
             X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+  /me/deletion:
+    post:
+      operationId: "accounts.deleteOwnAccount"
+      summary: "Delete your account"
+      description: "Asks for the deletion of the account and of everything that Konbini holds for it. It cannot be taken back. Every session, API token and setup token ends at once, that of the request too, and nobody can sign in to the account again. The data is removed shortly after. You cannot follow the deletion: an administrator can, by the identifier in the answer. A wrong current password is 403 and is counted with the failed sign-ins: after some of them the answer is 429 until Retry-After has passed. An Idempotency-Key is ignored, and a repeated request is 401."
+      tags: ["accounts"]
+      security: [{sessionCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/accounts.OwnDeletion"}
+            example: {current_password: "correct horse battery staple"}
+      responses:
+        "202":
+          description: "The deletion is accepted. It has no Location, since you cannot read the operation."
+          headers:
+            Set-Cookie: {$ref: "#/components/headers/accounts.ClearedSessionCookie"}
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.DeletionAccepted"}
+              example: {operation_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
+        "409":
+          description: "last_admin: no other active administrator has a password."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+              examples:
+                last_admin: {$ref: "#/components/examples/accounts.LastAdmin"}
   /password-setups/redemption:
     post:
       operationId: "accounts.redeemPasswordSetup"
@@ -349,6 +383,8 @@ components:
       value: {type: "urn:kcs:konbini:problem:api-token-limit-reached", title: "API token limit reached", status: 409, detail: "The account holds as many API tokens as it may.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "api_token_limit_reached", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
     accounts.CredentialSecretNotReplayable:
       value: {type: "urn:kcs:konbini:problem:credential-secret-not-replayable", title: "Credential secret not replayable", status: 409, detail: "The credential was created, and its secret is not shown again.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "credential_secret_not_replayable", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", credential: {id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", label: "laptop", permissions: ["admin"], created_at: "2026-09-13T14:25:31.482Z", expires_at: null, key_generation: "2026-09"}}
+    accounts.LastAdmin:
+      value: {type: "urn:kcs:konbini:problem:last-admin", title: "Last administrator", status: 409, detail: "One active administrator must remain.", instance: "urn:kcs:konbini:request:0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", code: "last_admin", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d"}
   parameters:
     accounts.IfMatch:
       name: "If-Match"
@@ -461,6 +497,18 @@ components:
         current_password: {type: "string"}
         new_password: {type: "string", minLength: 1, description: "15 to 256 characters after Unicode normalization (NFC), and not one of the passwords known to be common."}
       required: ["current_password", "new_password"]
+      additionalProperties: false
+    accounts.OwnDeletion:
+      type: "object"
+      properties:
+        current_password: {type: "string"}
+      required: ["current_password"]
+      additionalProperties: false
+    accounts.DeletionAccepted:
+      type: "object"
+      properties:
+        operation_id: {$ref: "#/components/schemas/Uuid"}
+      required: ["operation_id"]
       additionalProperties: false
     accounts.PasswordSetupRedemption:
       type: "object"
