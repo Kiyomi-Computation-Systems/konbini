@@ -101,12 +101,22 @@ the line."
                                                (concatenate 'string directory name ".db-wal")))
                           '("koseki" "akaibu"))))
 
+(defun lks-other-files (directory)
+  "Every file of DIRECTORY but the two databases and their logs: a shared-memory index, a journal, a copy that
+a restore left, a manifest and whatever else stands there."
+  (remove-if (lambda (path)
+               (member (file-namestring path) '("koseki.db" "koseki.db-wal" "akaibu.db" "akaibu.db-wal")
+                       :test #'string=))
+             (uiop:directory-files directory)))
+
 (defun lks-copy! (witness directory label)
-  "Keep the databases of DIRECTORY with their logs as they are now, as a process that is killed leaves them,
-under LABEL. The directory of the copy."
+  "Keep the files of DIRECTORY as they are now, as a process that is killed leaves them, under LABEL. The
+directory of the copy."
   (let ((to (concatenate 'string directory "copy-" label "/")))
     (ensure-directories-exist to)
     (dj-copy! directory to)
+    (dolist (path (lks-other-files directory))
+      (uiop:copy-file path (concatenate 'string to (file-namestring path))))
     (push (cons label to) (lks-witness-copies witness))
     to))
 
@@ -204,8 +214,9 @@ any answer is taken out, so a secret that it shows twice, or at another place, i
 ;;; The canaries
 
 (defun lks-issued-canaries (exchanges)
-  "A canary of the text of each credential that one of EXCHANGES issued, and one of the octets of its secret,
-which are the last 43 characters in Base64url (ADR 0004)."
+  "Three canaries of each credential that one of EXCHANGES issued: of its text, of its secret part, which is
+the last 43 characters in Base64url (ADR 0004), whose ends are searched for too, and of the octets of that
+secret."
   (mappend
    (lambda (exchange)
      (mappend (lambda (issued)
@@ -213,6 +224,8 @@ which are the last 43 characters in Base64url (ADR 0004)."
                   (let ((name (format nil "~(~A~) of answer ~D, ~A" kind (lks-exchange-number exchange)
                                       (lks-exchange-operation exchange))))
                     (list (make-canary name text)
+                          (make-canary (concatenate 'string name ", its secret part")
+                                       (subseq text (- (length text) 43)) :ends? t)
                           (make-canary (concatenate 'string name ", its octets")
                                        (konbini.lib.http.base64url:base64url-octets
                                         (subseq text (- (length text) 43))))))))
@@ -299,18 +312,19 @@ searched, (OPERATION STATUS) of each answer, in order."
   (append (lks-log-findings search witness) (lks-output-findings search witness)
           (lks-condition-findings search witness)))
 
+(defun lks-other-findings (search directory)
+  "The findings in the octets of each of LKS-OTHER-FILES of DIRECTORY."
+  (mappend (lambda (path)
+             (search-content search (format nil "file ~A" (file-namestring path))
+                             (alexandria:read-file-into-byte-vector path)))
+           (lks-other-files directory)))
+
 (defun lks-database-findings (search directory)
   "The findings in the two databases in DIRECTORY, every column of every table, the file and its log, and in
-the octets of every other file there, such as the manifest of a backup."
+the octets of every other file there."
   (append (mappend (lambda (name) (search-database search (concatenate 'string directory name ".db")))
                    '("koseki" "akaibu"))
-          (mappend (lambda (path)
-                     (let ((name (file-namestring path)))
-                       (if (or (search ".db-" name) (alexandria:ends-with-subseq ".db" name))
-                           '()
-                           (search-content search (format nil "file ~A" name)
-                                           (alexandria:read-file-into-byte-vector path)))))
-                   (uiop:directory-files directory))))
+          (lks-other-findings search directory)))
 
 (defun lks-vacuumed! (directory)
   "Write the two databases of DIRECTORY anew, without the space that nothing uses, into a directory below it,
@@ -342,6 +356,7 @@ main files (LKS-VACUUMED!)."
                                          (alexandria:read-file-into-byte-vector file))
                          '()))
                    (lks-files directory))
+          (lks-other-findings search directory)
           (lks-database-findings search (lks-vacuumed! directory))))
 
 (defun lks-table-rows (directory)

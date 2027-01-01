@@ -506,21 +506,54 @@ stop b
 ### 10. "a request of a purged subject over the rate limit gets 401" (ADR 0003, EV 36, the second half): the
 ### person asks until the limit refuses, and is deleted by ada. WATCHED: an executable that takes the slot
 ### before it authenticates.
-seeded_case
-settings=KONBINI_APPLICATION_RATE_LIMIT_REQUESTS_PER_MINUTE=60
-serve a
-settings=
-printf '%s\r\n' 'GET /api/v1/accounts/me HTTP/1.1' 'Host: h' "$ren_cookie" '' >"$dir/again"
-# past_the_limit: the person's request until it is refused; 6000 guards against a server that refuses none
-past_the_limit() { tool "$dir/answers" http-repeat "$port" "$dir/again" 6000 429; }
-check "$case: the person's requests pass the limit" past_the_limit
-send 202 POST "/api/v1/admin/accounts/subjects/$person/deletion" '' "$seed_cookie" "$seed_csrf" "$origin"
-send 401 GET /api/v1/accounts/me '' "$ren_cookie"
-check "$case: the deletion is completed" wait_event a deletion_completed 30
-send 401 GET /api/v1/accounts/me '' "$ren_cookie"
-send 401 GET /api/v1/archives/items '' "$ren_cookie"
-stop a
-finished a
+#
+# A 401 after the window of the limit says nothing, since that executable answers it then too. The person
+# cannot be brought over the limit again once deleted, so the whole case is run again unless every 401 was
+# certainly answered inside the window: fewer seconds than its Retry-After less two after the 429 was asked.
+now_s() { sed 's/[. ].*//' /proc/uptime; }
+# past_the_limit: the person's requests until one is refused, and one more: $retry_after is its Retry-After
+# and $asked_at a second before it. The flood ends after 240 seconds, or 6000 requests.
+past_the_limit() {
+  flood_at=$(now_s)
+  if ! tool "$dir/answers" http-repeat "$port" "$dir/again" 6000 429 240; then
+    printf 'deletion-test: the limit was never reached: %s requests sent in %s seconds\n' \
+      "$(awk '$1 == "count" { sent += $3 } END { print sent + 0 }' "$dir/answers")" \
+      "$(($(now_s) - flood_at))" >&2
+    return 1
+  fi
+  asked_at=$(now_s)
+  tool "$dir/answers" http-repeat "$port" "$dir/again" 1 429 || return 1
+  retry_after=$(tr -d '\r' <"$dir/answers" | sed -n 's/^[Rr]etry-[Aa]fter: \([0-9]*\)$/\1/p')
+  [ -n "$retry_after" ]
+}
+judged=
+attempts=0
+while [ "$judged" != yes ] && [ "$attempts" -lt 3 ]; do
+  attempts=$((attempts + 1))
+  seeded_case
+  settings=KONBINI_APPLICATION_RATE_LIMIT_REQUESTS_PER_MINUTE=60
+  serve a
+  settings=
+  printf '%s\r\n' 'GET /api/v1/accounts/me HTTP/1.1' 'Host: h' "$ren_cookie" '' >"$dir/again"
+  limit_reached=
+  past_the_limit && limit_reached=yes
+  check "$case: the person's requests pass the limit" [ "$limit_reached" = yes ]
+  [ "$limit_reached" = yes ] || { stop a; break; }
+  send 202 POST "/api/v1/admin/accounts/subjects/$person/deletion" '' "$seed_cookie" "$seed_csrf" "$origin"
+  request GET /api/v1/accounts/me '' "$ren_cookie"
+  at_once=$code
+  check "$case: the deletion is completed" wait_event a deletion_completed 30
+  request GET /api/v1/accounts/me '' "$ren_cookie"
+  afterwards=$code
+  request GET /api/v1/archives/items '' "$ren_cookie"
+  of_the_archives=$code
+  [ $(($(now_s) - asked_at)) -lt $((retry_after - 2)) ] && judged=yes
+  stop a
+  finished a
+done
+check "$case: the three requests were answered inside the window of the limit" [ "$judged" = yes ]
+check "$case: over the limit the deleted person gets 401 (was ${at_once:-}, ${afterwards:-}, ${of_the_archives:-})" \
+  [ "${at_once:-}" = 401 -a "${afterwards:-}" = 401 -a "${of_the_archives:-}" = 401 ]
 
 printf 'deletion-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

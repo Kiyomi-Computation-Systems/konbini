@@ -14,6 +14,10 @@
     ((:value :hex-upper) . "63616E6172797E7E7E31")
     ((:value :base64) . "Y2FuYXJ5fn5+MQ")
     ((:value :base64url) . "Y2FuYXJ5fn5-MQ")
+    ((:value :base64-at-1) . "NhbmFyeX5+fj")
+    ((:value :base64-at-2) . "jYW5hcnl+fn4x")
+    ((:value :base64url-at-1) . "NhbmFyeX5-fj")
+    ((:value :base64url-at-2) . "jYW5hcnl-fn4x")
     ((:value :percent-lower) . "%63%61%6e%61%72%79%7e%7e%7e%31")
     ((:value :percent-upper) . "%63%61%6E%61%72%79%7E%7E%7E%31")
     ((:value :sha-256 :raw) . "0cae9719a955437fdb346f651947e144f2a57e7f78b7aa5215f3a8ce20abd283")
@@ -120,6 +124,27 @@ one as it stands in a text.")
     (is equal '()
         (set-exclusive-or (mapcar #'car *canary-planted-forms*) (canary-search-forms search)
                           :test #'equal))))
+
+(define-test a-canary-with-ends-is-found-by-its-first-and-last-eight
+  ;; WATCHED: the ends left out of the forms
+  (let* ((value "0123456789abcdefghij")
+         (search (make-canary-search (list (make-canary "secret" value :ends? t)))))
+    (is equal '(("here" "secret" (:value :first-8))) (search-content search "here" "a 01234567 b"))
+    (is equal '(("here" "secret" (:value :last-8))) (search-content search "here" "a cdefghij b"))
+    (is equal '() (search-content search "here" "0123456 defghij 89abcdef"))
+    (is equal '() (search-content (make-canary-search (list (make-canary "secret" value))) "here"
+                                  "a 01234567 b cdefghij")))
+  ;; a value with no more than eight has no ends of its own
+  (is equal '() (search-content (make-canary-search (list (make-canary "short" "01234567" :ends? t)))
+                                "here" "1234567")))
+
+(define-test a-value-in-a-basic-credential-is-found
+  ;; WATCHED: the alignments left out of the forms
+  (let ((search (make-canary-search (list (make-canary "test-secret" *canary-value*)))))
+    (dolist (user '("" "a" "ad" "ada" "adam"))
+      (true (search-content search "here"
+                            (base64-text (utf-8 (format nil "~A:~A" user *canary-value*))))
+            "the user ~S" user))))
 
 (define-test what-koseki-may-store-is-no-finding
   ;; the verification plan: a keyed verifier and an Argon2id PHC string are allowed

@@ -46,19 +46,28 @@ is empty. A second value is false when it is none of these."
     ((vector (unsigned-byte 8)) (values (coerce content 'octets) t))
     (t (values (utf-8 "") nil))))
 
-(defstruct (canary (:constructor %make-canary (name octets)) (:copier nil))
-  "The value of one secret, under a name that may be printed."
+(defstruct (canary (:constructor %make-canary (name octets ends?)) (:copier nil))
+  "The value of one secret, under a name that may be printed. With ENDS? its first and last
++END-OCTETS+ octets are searched for too."
   (name "" :read-only t :type string)
-  (octets nil :read-only t :type octets))
+  (octets nil :read-only t :type octets)
+  (ends? nil :read-only t :type boolean))
 
 (defmethod print-object ((canary canary) stream)
   "Print the name only."
   (print-unreadable-object (canary stream :type t)
     (write-string (canary-name canary) stream)))
 
-(defun make-canary (name value)
+(defconstant +end-octets+ 8
+  "The length of the two ends of a value that are searched for by themselves: what a hint, a
+truncated field or a masked value shows. Eight characters of Base64url are 48 bits, so a random
+secret's ends do not stand in other data by chance.")
+
+(defun make-canary (name value &key ends?)
   "The canary NAME of VALUE, a text or octets. Give a credential twice: once as the text a
-client sends, once as the octets of its secret. A value that the search could not find is
+client sends, once as the octets of its secret. With ENDS?, for a password or the secret part of
+a credential, the first and the last 8 octets are searched for as they are, besides the whole;
+a VALUE no longer than that has no ends of its own. A value that the search could not find is
 CANARY-REFUSED. Octets may be any: they stand in no JSON text but encoded, so nothing is escaped."
   (flet ((refuse! (reason) (error 'canary-refused :reason reason)))
     (unless (stringp name) (refuse! :name))
@@ -66,20 +75,25 @@ CANARY-REFUSED. Octets may be any: they stand in no JSON text but encoded, so no
     (let ((octets (content-octets value)))
       (when (< (length octets) 4) (refuse! :too-short))
       (when (and (stringp value) (or (find 34 octets) (find 92 octets))) (refuse! :escaped-in-json))
-      (%make-canary name octets))))
+      (%make-canary name octets (and ends? t)))))
 
+;;; What the search finds of a value: the value as it is and in each of *ENCODINGS*; the
+;;; digits of Base64 and Base64url that it alone decides when one or two octets stand before
+;;; it, as "ada:" does in a Basic credential (none or a multiple of three is :BASE64 and
+;;; :BASE64URL); its digests; and, for a canary made with ENDS?, its first and last 8 octets.
+;;;
 ;;; What the search does NOT find. A package that puts a secret where one of these can happen
 ;;; needs a canary, or a test, of its own.
 ;;;
 ;;; - \uXXXX escapes in a JSON text;
 ;;; - a value percent-encoded in part, or with digits of both cases;
 ;;; - hexadecimal with separators, or with digits of both cases;
-;;; - Base64 of a text in which the value stands after a number of octets that is no multiple
-;;;   of three, as a password does in a Basic credential;
+;;; - Base64 of a part of a value, or padded or wrapped into lines within the value;
 ;;; - Base64 whose letters were made all upper or lower case;
 ;;; - a value split over two log events, two headers or two columns;
 ;;; - octets printed as a vector of numbers;
-;;; - a part of a value, and a digest cut short;
+;;; - a part of a value, but its first and last 8 octets, as they are, of a canary made with
+;;;   ENDS?; and a digest cut short;
 ;;; - a digest not listed in *DIGESTS*, and the digest of a request body the search was not given;
 ;;; - a slot of a condition that neither its report nor its printed form shows;
 ;;; - in a JSON text, a value with a quotation mark or a backslash, which JSON escapes: such a
@@ -107,9 +121,33 @@ validator. The library exports no such function; a test holds this one to what i
   (sha-256 (concatenate 'octets (utf-8 (format nil "~D:" (length body))) body
                         (utf-8 (format nil "~%-~%-~%")))))
 
-(defun value-forms (octets)
-  (append (encoded-forms '(:value) octets)
-          (digested-forms '(:value) octets *digests*)))
+(defun aligned-base64 (octets offset last-two)
+  "The digits of Base64, LAST-TWO its last two, that OCTETS alone decide when OFFSET octets, 1
+or 2, stand before them and any text after: a digit that holds bits of a neighbour is left out."
+  (let ((shifted (concatenate 'octets (make-array offset :element-type '(unsigned-byte 8)
+                                                        :initial-element 0)
+                              octets)))
+    (subseq (%base64 shifted last-two t) (ecase offset (1 2) (2 3)))))
+
+(defun aligned-forms (octets)
+  (alexandria:mappend
+   (lambda (row)
+     (destructuring-bind (encoding offset last-two) row
+       (list (cons (list :value encoding) (aligned-base64 octets offset last-two)))))
+   '((:base64-at-1 1 "+/") (:base64-at-2 2 "+/") (:base64url-at-1 1 "-_") (:base64url-at-2 2 "-_"))))
+
+(defun end-forms (octets)
+  (if (<= (length octets) +end-octets+)
+      '()
+      (list (cons '(:value :first-8) (subseq octets 0 +end-octets+))
+            (cons '(:value :last-8) (subseq octets (- (length octets) +end-octets+))))))
+
+(defun value-forms (canary)
+  (let ((octets (canary-octets canary)))
+    (append (encoded-forms '(:value) octets)
+            (aligned-forms octets)
+            (digested-forms '(:value) octets *digests*)
+            (and (canary-ends? canary) (end-forms octets)))))
 
 (defun body-forms (octets)
   "The forms of a request body that held a canary: its digests only."
@@ -146,7 +184,7 @@ one of them. A finding of such a digest has the name of the first canary its bod
                  (pushnew form names :test #'equal)
                  (push (list* name form octets) (gethash (word-32 octets 0) index))))))
       (dolist (canary canaries)
-        (enter! (canary-name canary) (value-forms (canary-octets canary))))
+        (enter! (canary-name canary) (value-forms canary)))
       (dolist (body request-bodies)
         (let* ((octets (searchable-octets "request body" body))
                (held (find-if (lambda (canary) (search (canary-octets canary) octets))

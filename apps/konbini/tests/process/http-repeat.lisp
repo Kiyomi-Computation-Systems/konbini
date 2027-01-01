@@ -3,10 +3,11 @@
 ;;;; they come close together.
 ;;;;
 ;;;;   scripts/sbcl-sealed.sh --non-interactive --load THIS-FILE \
-;;;;     --end-toplevel-options PORT FILE TIMES [CODE]
+;;;;     --end-toplevel-options PORT FILE TIMES [CODE [SECONDS]]
 ;;;;
 ;;;; It sends the octets of FILE, a whole request, to 127.0.0.1:PORT until an answer has the status
-;;;; CODE, or TIMES times at most, and prints a line "count STATUS N" for each status that came
+;;;; CODE, or TIMES times at most, and with SECONDS for no longer than that many seconds (the request
+;;;; under way is finished), and prints a line "count STATUS N" for each status that came
 ;;;; ("none" for a connection with no status line), an empty line, and the last answer as it came.
 ;;;; The exit status is 0 when the last answer has the status CODE, or without CODE, and else 1.
 ;;;; It loads nothing of Konbini.
@@ -42,14 +43,17 @@
       (subseq reply 9 12)
       "none"))
 
-(destructuring-bind (port file times &optional code) (uiop:command-line-arguments)
+(destructuring-bind (port file times &optional code seconds) (uiop:command-line-arguments)
   (let ((text (file-text file))
+        (end (and seconds (+ (get-internal-real-time)
+                             (* internal-time-units-per-second (parse-integer seconds)))))
         (counts (make-hash-table :test 'equal))
         (last-reply ""))
     (dotimes (index (parse-integer times))
       (setf last-reply (reply-to (parse-integer port) text))
       (incf (gethash (status-of last-reply) counts 0))
-      (when (equal code (status-of last-reply))
+      (when (or (equal code (status-of last-reply))
+                (and end (> (get-internal-real-time) end)))
         (return)))
     (maphash (lambda (status count) (format t "count ~A ~D~%" status count)) counts)
     (format t "~%~A" last-reply)

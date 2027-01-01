@@ -939,9 +939,12 @@ stop b
 ### executable that takes the slot before it authenticates.
 #
 # The least limit that can be configured is 60 in a window of 60 seconds, which no test makes shorter or
-# waits for. No verdict here depends on the window: a request that must be refused by an earlier stage is
-# so in any window; before a first 429 at least 60 requests were counted in any case; and where a 429
-# itself is asked, limited() asks again unless the window was certainly open.
+# waits for. Which answer a request gets before the first 429 does not depend on the window: before one at
+# least 60 requests were counted in any case. After one it does: a 429 that is asked again, and a 401 or a
+# 403 of an earlier stage alike, say nothing once the window is over, when an executable that takes the slot
+# first answers them too. So each is judged only when the window was certainly still open when the answer
+# came (limited and refused_anyway), and the limit is brought about again otherwise. The clock is the
+# client's, and Retry-After, which the server rounds up, bounds the window it left.
 seeded_case
 migrate_both
 serve a KONBINI_APPLICATION_RATE_LIMIT_REQUESTS_PER_MINUTE=60
@@ -954,7 +957,7 @@ again() {
     for header in "$@"; do printf '%s\r\n' "$header"; done
     printf '\r\n'; } >"$dir/again"
   (cd "$root" && "$sealed" --non-interactive --load apps/konbini/tests/process/http-repeat.lisp \
-     --end-toplevel-options "$port" "$dir/again" "$again_times" $again_code) \
+     --end-toplevel-options "$port" "$dir/again" "$again_times" $again_code ${again_code:+$limit_seconds}) \
     </dev/null 2>"$dir/again.err" | tr -d '\r' >"$dir/answers"
   sed '/^$/,$d' "$dir/answers" >"$dir/counts"
   sed '1,/^$/d' "$dir/answers" >"$dir/reply"
@@ -964,26 +967,68 @@ answers() { sed -n "s/^count $1 //p" "$dir/counts"; }
 # only TIMES CODE: all the answers had the status CODE.
 only() { [ "$(cat "$dir/counts")" = "count $2 $1" ]; }
 now_s() { sed 's/[. ].*//' /proc/uptime; }
-# over_the_limit: requests of ada's session until one is refused; $retry_after is its Retry-After and
-# $asked_at a second before it. 6000 is a guard against a server that refuses none.
+# read_retry_after: the Retry-After of the last answer, or nothing.
+read_retry_after() { retry_after=$(sed -n 's/^[Rr]etry-[Aa]fter: \([0-9]*\)$/\1/p' "$dir/reply"); }
+# over_the_limit: requests of ada's session until one is refused, and one more that is refused: $retry_after
+# is its Retry-After and $asked_at a second before it. The flood ends after $limit_seconds, or after 6000
+# requests against a server that refuses none; once it has, no later call tries again.
+limit_seconds=240
+unreachable=
 over_the_limit() {
-  asked_at=$(now_s)
-  again 6000 429 GET /api/v1/accounts/me "$admin_cookie"
-  retry_after=$(sed -n 's/^[Rr]etry-[Aa]fter: \([0-9]*\)$/\1/p' "$dir/reply")
-  [ "$code" = 429 ] && [ -n "$retry_after" ]
+  [ -z "$unreachable" ] || return 1
+  over_tries=0
+  while [ "$over_tries" -lt 5 ]; do
+    flood_at=$(now_s)
+    again 6000 429 GET /api/v1/accounts/me "$admin_cookie"
+    if [ "$code" != 429 ]; then
+      unreachable=yes
+      printf 'full-test: the limit was never reached: %s requests sent in %s seconds\n' \
+        "$(awk '$1 == "count" { sent += $3 } END { print sent + 0 }' "$dir/counts")" \
+        "$(($(now_s) - flood_at))" >&2
+      return 1
+    fi
+    asked_at=$(now_s)
+    request GET /api/v1/accounts/me '' "$admin_cookie"
+    read_retry_after
+    [ "$code" = 429 ] && [ -n "$retry_after" ] && return 0
+    over_tries=$((over_tries + 1))
+  done
+  return 1
 }
-# limited NAME METHOD PATH [HEADER ...]: this request too is over the limit. Retry-After is rounded up and
-# both seconds are rounded down, so the window was open when the answer came if fewer seconds than
-# Retry-After less two had passed. If more had, another answer than 429 says nothing: again.
+# window_open: the answer that has just come is from the window of over_the_limit's 429. Retry-After is
+# rounded up and both seconds are rounded down, so it is when fewer seconds than Retry-After less two have
+# passed.
+window_open() { [ $(($(now_s) - asked_at)) -lt $((retry_after - 2)) ]; }
+# wait_out_a_short_window: one that ends in a few seconds cannot be judged in.
+wait_out_a_short_window() { [ "$retry_after" -gt 5 ] || sleep "$retry_after"; }
+# refused_anyway NAME CODE METHOD PATH BODY [HEADER ...]: this request, made while ada is over the limit, is
+# answered CODE all the same. An answer after the window says nothing: again.
+refused_anyway() {
+  anyway_name=$1; anyway_code=$2; anyway_method=$3; anyway_path=$4; anyway_body=$5; shift 5
+  anyway_tries=0
+  anyway_judged=
+  while [ "$anyway_tries" -lt 5 ]; do
+    over_the_limit || break
+    wait_out_a_short_window
+    request "$anyway_method" "$anyway_path" "$anyway_body" "$@"
+    if window_open; then anyway_judged=yes; break; fi
+    anyway_tries=$((anyway_tries + 1))
+  done
+  check "$anyway_name: $anyway_method $anyway_path is $anyway_code over the limit (was $code)" \
+    [ "$anyway_judged" = yes -a "$code" = "$anyway_code" ]
+}
+# limited NAME METHOD PATH [HEADER ...]: this request too is over the limit. Another answer than 429 after
+# the window says nothing: again.
 limited() {
   limited_name=$1; shift
   limited_method=$1; limited_path=$2; shift 2
   limited_tries=0
   while [ "$limited_tries" -lt 20 ]; do
     over_the_limit || break
+    wait_out_a_short_window
     request "$limited_method" "$limited_path" '' "$@"
     [ "$code" = 429 ] && break
-    [ $(($(now_s) - asked_at)) -lt $((retry_after - 2)) ] && break
+    window_open && break
     limited_tries=$((limited_tries + 1))
   done
   is "$limited_name" 429 rate_limited
@@ -995,14 +1040,41 @@ again 61 '' GET /api/v1/accounts/me 'Authorization: Bearer nobody'
 check "rate limit: with a credential that is none every request is 401" only 61 401
 again 61 '' GET /api/v1/admin/accounts/audit-events "$plain"
 check "rate limit: without the permission every request is 403" only 61 403
-# The first failing test of WP40: a signed-in client of the built executable reaches 429.
-check "rate limit: a signed-in client reaches 429" over_the_limit
+# The first failing test of WP40: a signed-in client of the built executable reaches 429. Its first counted
+# request opens the window; five seconds later the rest is sent, so that what is left of the window is less
+# than 60 seconds by more than the slack. A run so slow that the window ended meanwhile is no measurement:
+# again, in the next one.
+measured=
+measure_tries=0
+while [ "$measure_tries" -lt 3 ] && [ -z "$unreachable" ]; do
+  first_asked_at=$(now_s)
+  request GET /api/v1/accounts/me '' "$admin_cookie"
+  first_code=$code
+  first_answered_at=$(now_s)
+  sleep 5
+  over_the_limit || break
+  if [ "$first_code" = 200 ] && [ $(($(now_s) - first_asked_at)) -lt 58 ]; then measured=yes; break; fi
+  sleep "$retry_after"
+  measure_tries=$((measure_tries + 1))
+done
+check "rate limit: a signed-in client reaches 429" [ "$measured" = yes ]
 check "rate limit: at least 60 requests were answered before, none of the refused ones counted" \
-  [ "$(answers 200)" -ge 60 ]
+  [ $(($(answers 200) + 1)) -ge 60 ]
 is "rate limit: the refusal" 429 rate_limited
 # "a Retry-After the limiter computes from its own state"
 check "rate limit: Retry-After is within the window (was $retry_after)" \
   [ "$retry_after" -ge 1 -a "$retry_after" -le 60 ]
+# The window began no later than the first answer, so no more of it is left than this, with two seconds for
+# the seconds rounded down here and up there. WATCHED: an executable whose Retry-After is always 60
+left=$((60 - (asked_at - first_answered_at) + 2))
+check "rate limit: Retry-After is no more than what is left of the window (was $retry_after, at most $left)" \
+  [ "$retry_after" -le "$left" ]
+first_retry_after=$retry_after
+sleep 3
+request GET /api/v1/accounts/me '' "$admin_cookie"
+read_retry_after
+check "rate limit: a later 429 says no more than the first (was $retry_after after $first_retry_after)" \
+  [ "$code" = 429 -a "${retry_after:-61}" -le "$first_retry_after" ]
 check "rate limit: the refusal is stored by nobody" grep -qi '^cache-control:.*no-store' "$dir/reply"
 check "rate limit: the refusal names no provider" no grep -qiE "$names" "$dir/reply"
 # "It is keyed by subject-id": a token of ada is refused for what ada's session asked, by every service
@@ -1012,32 +1084,48 @@ limited "rate limit: the same subject with a token" GET /api/v1/archives/items "
 limited "rate limit: before If-Match" PUT /api/v1/archives/items/0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d \
   "$json" 'Content-Length: 0' "$bearer"
 # authentication and request-only authorization, before the rate limit
-over_the_limit
-ask 401 GET /api/v1/accounts/me 'Authorization: Bearer nobody'
-ask 401 GET /api/v1/accounts/me
-ask 403 GET /api/v1/admin/accounts/audit-events "$plain"
-ask 403 POST /api/v1/accounts/sessions/current/rotation "$admin_cookie" "$origin"
+refused_anyway "rate limit: after authentication" 401 GET /api/v1/accounts/me '' 'Authorization: Bearer nobody'
+refused_anyway "rate limit: after authentication" 401 GET /api/v1/accounts/me ''
+refused_anyway "rate limit: after authorization" 403 GET /api/v1/admin/accounts/audit-events '' "$plain"
+refused_anyway "rate limit: after the CSRF token" 403 POST /api/v1/accounts/sessions/current/rotation '' \
+  "$admin_cookie" "$origin"
 # "/health, /health/ready, and /openapi.json are exempt"
-for path in /health /health/ready /openapi.json; do status_of "$path" 200; done
+for path in /health /health/ready /openapi.json; do
+  refused_anyway "rate limit: exempt" 200 GET "$path" ''
+done
 # The fence: the archives are told that ada's data was purged, while the accounts still know ada. Its
 # answer comes after stage 1's and before the rate limit's.
 leave_log "$akaibu" \
   "INSERT INTO deletion_receipts VALUES ('$subject', '0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d')"
-over_the_limit
-ask 401 GET /api/v1/archives/items "$admin_cookie"
-send 403 POST /api/v1/archives/items '{"title":"no-csrf"}' "$admin_cookie" "$origin"
+refused_anyway "rate limit: after the deletion fence" 401 GET /api/v1/archives/items '' "$admin_cookie"
+refused_anyway "rate limit: after the CSRF token" 403 POST /api/v1/archives/items '{"title":"no-csrf"}' \
+  "$admin_cookie" "$origin"
 stop a
 check "rate limit: exit 0" [ "$status" = 0 ]
 check "rate limit: only events" only_json "$dir/a.out"
 
-### 13. Two starts of one executable on one database share no random value (ADR 0015 AC 13: "Two starts of
-### the same binary produce different session secrets and different UUIDv7 random bits"). WATCHED: an
-### executable whose random octets are read when it is built. Case 2 of runtime-test.sh holds the
-### identifiers of the requests and the process generation on spine.
+### 13. Two starts of one executable on one database give different session secrets, CSRF tokens, secrets of
+### API tokens and of setup tokens, random bits of a request's identifier, process generations and keys that
+### sign cursors (ADR 0015 AC 13: "Two starts of the same binary produce different session secrets and
+### different UUIDv7 random bits"), and two tokens that one start issues have two secrets (ADR 0014: "Opaque
+### random value with at least 256 bits of entropy"). WATCHED: an executable whose random octets are read
+### when it is built; one that reads the secret of every token when it is built. Case 2 of runtime-test.sh
+### holds the identifiers of the requests and the process generation on spine.
 seeded_case
 migrate_both
 # last_of N TEXT: its last N characters. The text is a secret: no argument of a program.
 last_of() { printf '%s' "$2" | tail -c "$1"; }
+# the account whose password setups are issued below, and the secrets of the tokens that are issued
+(umask 077 && : >"$tmp/issued-tokens" && : >"$tmp/token-secrets")
+# issued: $token_text was issued; it and its secret are kept.
+issued() {
+  check "two starts: a token of 43 characters of secret is issued" [ "${#token_text}" -gt 43 ]
+  # an empty line would be a pattern that every file matches
+  [ "${#token_text}" -gt 43 ] || return 0
+  printf '%s\n' "$token_text" >>"$tmp/issued-tokens"
+  printf '%s\n' "$(last_of 43 "$token_text")" >>"$tmp/token-secrets"
+}
+setup_subject=
 for start in a b; do
   serve "$start"
   check "two starts: $start is ready" wait_code /health/ready 200 30
@@ -1049,6 +1137,22 @@ for start in a b; do
   check "two starts: $start says its generation" wait_event "$start" application_running 5
   generation=$(sed -n 's/.*"event":"application_running".*"generation":"\([0-9a-f]*\)".*/\1/p' "$dir/$start.out")
   check "two starts: $start has a generation" [ ${#generation} = 32 ]
+  # two API tokens and two setup tokens of each start
+  for turn in 1 2; do
+    mint '[]'
+    issued
+  done
+  if [ -z "$setup_subject" ]; then
+    send 201 POST /api/v1/admin/accounts/subjects '{"login_name":"fay","display_name":"Fay","permissions":[]}' \
+      "$bearer"
+    setup_subject=$(member id)
+  fi
+  for turn in 1 2; do
+    send 201 POST "/api/v1/admin/accounts/subjects/$setup_subject/password-setups" '' \
+      "$cookie" "$csrf" "$origin"
+    token_text=$(member token)
+    issued
+  done
   if [ "$start" = a ]; then
     first_session=$session_text
     first_csrf=$csrf_text
@@ -1065,6 +1169,8 @@ for start in a b; do
   fi
   [ "$start" = b ] || stop "$start"
 done
+check "two starts: the eight secrets of API and setup tokens differ, within a start and across the two" \
+  [ "$(sort -u "$tmp/token-secrets" | grep -c '^.\{43\}$')" = 8 ]
 check "two starts: the session secrets differ" [ "$first_secret" != "$secret" ]
 check "two starts: the CSRF tokens differ" [ "$first_csrf" != "$csrf_text" ]
 check "two starts: the random bits of the identifiers differ" [ "$first_identifier" != "$identifier" ]
@@ -1078,8 +1184,14 @@ stop b
 # Nothing the run wrote holds the password, a verifier key or a credential.
 secret_patterns "$tmp/canaries" "$password" "$session_key" "$token_key" "$admin_session" \
   "$admin_csrf_text" "$admin_token" "$plain_token" "$first_session" "$first_csrf" "$session_text" "$csrf_text"
+# every token that case 13 issued, setup tokens among them, whole and by its secret
+cat "$tmp/issued-tokens" "$tmp/token-secrets" >>"$tmp/canaries"
 check "no output of the executable holds a secret" \
   no grep -q -F -f "$tmp/canaries" "$tmp"/case*/*.out "$tmp"/case*/*.err
+# and no login name that a case gave, as a word of its own: each is short
+secret_patterns "$tmp/login-names" ada bea cy dee eve fay
+check "no output of the executable holds a login name" \
+  no grep -q -w -F -f "$tmp/login-names" "$tmp"/case*/*.out "$tmp"/case*/*.err
 
 printf 'full-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

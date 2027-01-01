@@ -108,7 +108,7 @@ database."
                "konbini.lib.idempotency/conformance"
                "konbini.lib.identity" "konbini.lib.identity/fixture" "konbini.lib.json"
                "konbini.lib.leases" "konbini.lib.leases/conformance"
-               "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.sqlite"
+               "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.random" "konbini.lib.sqlite"
                "konbini.lib.test-support" "konbini.lib.test-support/canary"
                "konbini.lib.uuidv7" "parachute" "serapeum" "sqlite")
   :pathname "tests/"

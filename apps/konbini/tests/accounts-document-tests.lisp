@@ -259,21 +259,27 @@ is not the one of a UUID. TRAIL leads to it, outermost first."
                     (mapcan (lambda (member)
                               (and (identifier? (car member))
                                    (not (equal +kdo-uuid+ (oa-at (cdr member) "$ref")))
+                                   (not (kdo-nullable-uuid? (cdr member)))
                                    (list (list (car member) (reverse trail)))))
                             (kdo-members object)))))))))
 
+(defun kdo-nullable-uuid? (schema)
+  "True when SCHEMA is a UUID or null."
+  (let ((type (oa-at schema "type")))
+    (and (equal "uuid" (oa-at schema "format"))
+         (= 2 (length type))
+         (null (set-exclusive-or (coerce type 'list) '("string" "null") :test #'equal)))))
+
 (define-test every-identifier-of-the-accounts-is-the-one-kind-of-uuid
-  ;; The five that are not: a participant's word, which is no resource of the accounts (ADR 0012), and the
-  ;; members of an audit event, each of which may be null.
-  ;; WATCHED: the identifier in a path a plain string
+  ;; The one that is not: a participant's word, which is no resource of the accounts (ADR 0012). An identifier
+  ;; that may be null, as those of an audit event, says its type and format itself (ADR 0008).
+  ;; WATCHED: the identifier in a path a plain string; the format of a member of an audit event left out
   (flet ((schema (name &rest more) (list* "components" "schemas" name more)))
     (is equal '() (kdo-identifier-findings (kdo-public-fragment)))
     (is equal '()
         (kdo-differences
-         (list* (list "id" (schema "accounts.DeletionOperation" "properties" "participants" "items"
-                                   "properties"))
-                (mapcar (lambda (name) (list name (schema "accounts.AuditEvent" "properties")))
-                        '("subject_id" "resource_id" "actor_id" "request_id")))
+         (list (list "id" (schema "accounts.DeletionOperation" "properties" "participants" "items"
+                                  "properties")))
          (kdo-identifier-findings (kdo-administration-fragment)))))
   (let ((uuid (oa-at (kdo-composed) "components" "schemas" "Uuid")))
     (is equal '("string" "uuid") (list (oa-at uuid "type") (oa-at uuid "format")))))

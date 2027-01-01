@@ -34,7 +34,7 @@
 (defun lkw-given-canaries ()
   "The canaries of what the life is given: every password, and each key as its text and as its octets."
   (append
-   (mapcar (lambda (entry) (make-canary (format nil "password ~(~A~)" (car entry)) (cdr entry)))
+   (mapcar (lambda (entry) (make-canary (format nil "password ~(~A~)" (car entry)) (cdr entry) :ends? t))
            (alexandria:plist-alist *lkw-passwords*))
    (mappend (lambda (name)
               (list (make-canary (format nil "~A key" name) (lkw-key name))
@@ -128,17 +128,21 @@ a wrong password, with the headers SESSION of an administrator."
 (defun lkw-show-configuration! (witness directory status)
   "Run `effective-config`, which is to end with STATUS. Its lines."
   (let* ((output (make-string-output-stream))
-         (ended (run-effective-config!
-                 (konbini.app.full:make-full-profile)
-                 :environment (lambda ()
-                                (sc-entries directory
-                                            "KONBINI_APPLICATION_CURSOR_KEY_REF=env:KS_CURSOR_KEY"
-                                            "KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example"))
-                 :output output))
+         (errors (make-string-output-stream))
+         (ended (sc-catching-errors
+                 errors
+                 (lambda ()
+                   (run-effective-config!
+                    (konbini.app.full:make-full-profile)
+                    :environment (lambda ()
+                                   (sc-entries directory
+                                               "KONBINI_APPLICATION_CURSOR_KEY_REF=env:KS_CURSOR_KEY"
+                                               "KONBINI_APPLICATION_PUBLIC_ORIGIN=https://konbini.example"))
+                    :output output))))
          (lines (sv-lines output)))
     (is eql status ended)
     (true (consp lines))
-    (lks-output! witness "effective-config" lines "")
+    (lks-output! witness "effective-config" lines (get-output-stream-string errors))
     lines))
 
 (defun lkw-start (witness hasher directory pairs function)
@@ -651,7 +655,16 @@ before the deletion."
                                (lks-stored-canaries (list (copy "serving") (copy "stopped")) subject)))))
           (true (lks-left-findings person (copy "stopped")))
           (dolist (label '("deleted" "reconciled" "itself"))
-            (is equal '() (lks-left-findings person (copy label)) "~A" label)))
+            (is equal '() (lks-left-findings person (copy label)) "~A" label))
+          ;; The backup that was made while the account was there holds it, as ADR 0005 has it. The copies
+          ;; that the two restores put aside, and the manifests, do not
+          (true (every (lambda (name) (probe-file (concatenate 'string (copy "backups") name)))
+                       '("before-koseki.db" "before-akaibu.db")))
+          (is equal '("database koseki.db table accounts column display_name"
+                      "database koseki.db table accounts column login_name"
+                      "database koseki.db table idempotency_records column body"
+                      "file koseki.db")
+              (lks-places (lks-database-findings (make-canary-search (lkw-name-canaries)) (copy "backups")))))
         ;; EV 41: "A scan fails if initial public artifacts contain =akaibu=, =shimbun=, =koseki=, or
         ;; =tenki= outside an explicitly authorized administration detail"
         (is equal '() surface)

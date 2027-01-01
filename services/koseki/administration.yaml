@@ -584,10 +584,10 @@ components:
         id: {$ref: "#/components/schemas/Uuid"}
         kind: {$ref: "#/components/schemas/accounts.AuditEventKind"}
         outcome: {type: "string", enum: ["succeeded"]}
-        subject_id: {type: ["string", "null"], description: "The account that the event is about."}
-        resource_id: {type: ["string", "null"], description: "The session, the token or the deletion operation that the event is about."}
-        actor_id: {type: ["string", "null"], description: "The account that acted. Null when none did, as for an operator command."}
-        request_id: {type: ["string", "null"], description: "The request that caused the event."}
+        subject_id: {type: ["string", "null"], format: "uuid", description: "The account that the event is about."}
+        resource_id: {type: ["string", "null"], format: "uuid", description: "The session, the token or the deletion operation that the event is about."}
+        actor_id: {type: ["string", "null"], format: "uuid", description: "The account that acted. Null when none did, as for an operator command."}
+        request_id: {type: ["string", "null"], format: "uuid", description: "The request that caused the event."}
         created_at: {type: "string", format: "date-time"}
       required: ["id", "kind", "outcome", "subject_id", "resource_id", "actor_id", "request_id", "created_at"]
       additionalProperties: false
