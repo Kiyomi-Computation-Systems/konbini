@@ -26,8 +26,9 @@ record"): the first real service, under `services/koseki/`, with the real
 stage 1 of the request path, the idempotency, leases and deletion
 libraries, and account deletion. Phase 4 is the Akaibu service cutover
 (`.plans/konbini-rearchitecture-approach.org`, "Phase 4"). Its plan,
-`.plans/phase-04-akaibu.org`, was approved on 2027-01-01; no Phase 4 package
-has started. The planners' reports are in `.plans/phase-04-inputs/`.
+`.plans/phase-04-akaibu.org`, was approved on 2027-01-01. Its first package,
+WP42 (CI runs `make check` in two halves), is built; no other has started.
+The planners' reports are in `.plans/phase-04-inputs/`.
 
 - Build in the order of the plan's work packages. Each package starts with
   a failing test and names the deliberate defect that must make it fail.
@@ -95,6 +96,10 @@ The repository also holds the build toolchain and the spikes:
   `build PROFILE=…`, `verify-sealed`, `check`
 - Also required: `lint` (see "Compiler policy"), and `ocicl` and
   `check-guix` (see "Guix development container")
+- `make check` has two halves, `make check-tests` and `make
+  check-processes`, which share no gate but `doctor`; CI runs each as a job
+  of its own. Name a new gate in `check` and in one half: `make
+  check-scripts` fails otherwise. All three print the seconds of each gate.
 - Every target that starts SBCL goes through `scripts/sbcl-sealed.sh`.
   Never call `sbcl` directly.
 - `make openapi-sources` reads the OpenAPI sources named in the Makefile's

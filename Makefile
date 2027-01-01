@@ -87,7 +87,7 @@ OPENAPI_STAMP   := build/openapi/.stamp
 # on each other's half-written files.
 .NOTPARALLEL:
 
-.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-full check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries openapi check-openapi check-profile-names check-repl check-standalone check-process-build process-build-spine process-build-full check-scripts check-openapi-sources check-openapi-command check-test-fails check check-guix check-guix-inside spike openapi-sources
+.PHONY: help check-help doctor ocicl deps test test-verbose test-system test-production repl build check-executable check-serve check-full check-runtime check-operator readme check-worker-storage docker-smoke lint verify-sealed check-boundaries openapi check-openapi check-profile-names check-repl check-standalone check-process-build process-build-spine process-build-full check-scripts check-openapi-sources check-openapi-command check-test-fails check check-tests check-processes check-guix check-guix-inside spike openapi-sources
 
 # The name column is as wide as the longest target's name.
 help: ## Show this help message
@@ -250,6 +250,7 @@ check-scripts: ## Run the tests of the shell scripts that need no SBCL
 	@sh scripts/tests/ci-gate-test.sh
 	@sh scripts/tests/ci-workflow-test.sh
 	@sh scripts/tests/gates-test.sh
+	@MAKE="$(MAKE)" sh scripts/tests/gate-seconds-test.sh
 	@sh scripts/tests/serve-lib-test.sh
 
 # Not part of check-scripts, which needs no SBCL.
@@ -262,8 +263,24 @@ check-openapi-command: ## Run the tests of `make openapi`
 check-test-fails: openapi-sources ## Prove the test commands can fail: a failing fixture must fail them, by name
 	@MAKE="$(MAKE)" sh scripts/tests/check-test-fails.sh
 
-check: doctor lint check-scripts check-openapi-sources check-openapi-command check-openapi check-profile-names check-process-build test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-full check-runtime check-operator check-standalone check-repl check-worker-storage ## Run every gate required before a commit
+# The two halves of `check`, which CI runs as jobs of their own (ADR 0015):
+# check-processes has the gates that build an executable or start processes of
+# their own, check-tests the others. They share the doctor alone.
+# scripts/tests/gates-test.sh holds the three lists together.
+check-tests: doctor lint check-scripts check-openapi-sources check-openapi-command check-openapi check-profile-names test test-production check-test-fails verify-sealed ## Run the half of `make check` that lints and tests in the tree
+	@echo "check-tests: ALL GATES PASSED"
+
+check-processes: doctor check-boundaries check-process-build check-executable check-serve check-full check-runtime check-operator check-standalone check-repl check-worker-storage ## Run the half of `make check` that builds the executables and runs processes
+	@echo "check-processes: ALL GATES PASSED"
+
+# The gates are named here too: what `check` promises is this list, and a gate
+# that is in neither half fails. Make runs each once.
+check: doctor check-tests check-processes lint check-scripts check-openapi-sources check-openapi-command check-openapi check-profile-names check-process-build test test-production check-test-fails verify-sealed check-boundaries check-executable check-serve check-full check-runtime check-operator check-standalone check-repl check-worker-storage ## Run every gate required before a commit
 	@echo "check: ALL GATES PASSED"
+
+# Under these three, and for all they run, a recipe line goes through
+# scripts/gate-seconds.sh, which prints the seconds of each gate.
+check check-tests check-processes: .SHELLFLAGS = scripts/gate-seconds.sh $@ -c
 
 # Docker runs on the host, not in the Guix container, so this is not part of
 # `make check`. CI runs both (ADR 0015, "Continuous integration").

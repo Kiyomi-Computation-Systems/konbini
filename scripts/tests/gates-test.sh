@@ -3,10 +3,10 @@
 # `check` through prerequisites, or is named below with its reason; and the
 # two places that build an image take their profile as an image-profile
 # (Phase 2 plan, decision 23). The gates that must cover every profile take
-# their names from the table. `make check-scripts` runs this; it needs no
-# SBCL.
+# their names from the table. The two halves of `check` share no gate but the
+# doctor, and CI runs both. `make check-scripts` runs this; it needs no SBCL.
 #
-#   gates-test.sh [ROOT]     ROOT holds the Makefile and scripts/
+#   gates-test.sh [ROOT]     ROOT holds the Makefile, scripts/ and .github/
 set -uf
 
 root=${1:-$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)}
@@ -25,18 +25,23 @@ prerequisites() {
     line = substr($0, length(target) + 1); sub(/##.*/, "", line); gsub(/\\/, "", line); print line; exit }' "$root/Makefile"
 }
 
-reached=' '
-pending='check'
-while [ -n "$pending" ]; do
-  set -- $pending
-  target=$1; shift
+# reach TARGET...: these targets and all that make runs for them, one a line.
+reach() {
+  reached=' '
   pending="$*"
-  case $reached in *" $target "*) continue ;; esac
-  reached="$reached$target "
-  pending="$pending $(prerequisites "$target" | tr '\n' ' ')"
-  pending=$(printf '%s' "$pending" | sed 's/^ *//; s/ *$//')
-done
+  while [ -n "$pending" ]; do
+    set -- $pending
+    target=$1; shift
+    pending="$*"
+    case $reached in *" $target "*) continue ;; esac
+    reached="$reached$target "
+    pending="$pending $(prerequisites "$target" | tr '\n' ' ')"
+    pending=$(printf '%s' "$pending" | sed 's/^ *//; s/ *$//')
+  done
+  printf '%s\n' $reached
+}
 
+reached=" $(reach check | tr '\n' ' ') "
 targets=$(sed -n 's/^\(check-[a-z0-9-]*\):.*/\1/p' "$root/Makefile")
 [ -n "$targets" ] || bad "the Makefile has no check-* target"
 for target in $targets; do
@@ -44,6 +49,40 @@ for target in $targets; do
   case " $exceptions " in *" $target "*) continue ;; esac
   bad "make check does not run $target"
 done
+
+# The two halves of `check`, which CI runs as jobs of their own. Each gate that
+# `check` names is run by exactly one of them, also through a prerequisite, but
+# for the doctor, which is the first gate of each; and CI runs the two and no
+# other part of `check`.
+halves='check-processes check-tests'
+named=" $(prerequisites check | tr '\n' ' ') "
+for half in $halves; do
+  case $named in *" $half "*) ;; *) bad "make check does not name $half" ;; esac
+  set -- $(prerequisites "$half")
+  [ "${1:-}" = doctor ] || bad "$half does not start with the doctor"
+  for gate in "$@"; do
+    case $named in *" $gate "*) ;; *) bad "$half runs $gate, which make check does not name" ;; esac
+  done
+done
+for gate in $named; do
+  case " doctor $halves " in *" $gate "*) continue ;; esac
+  runners=
+  for half in $halves; do
+    reach "$half" | grep -qxF -- "$gate" && runners="$runners $half"
+  done
+  case $runners in
+    '')      bad "no half of make check runs $gate" ;;
+    ' '*' '*) bad "both halves of make check run $gate" ;;
+  esac
+done
+workflow=$root/.github/workflows/ci.yml
+# The values of the matrix's `target:`, and every make of a check by name.
+matrix=$(sed -n 's/^        target: \[\(.*\)\]$/\1/p' "$workflow" | tr -d ' ' | tr ',' '\n' | sort | tr '\n' ' ')
+[ "$matrix" = "$halves " ] || bad "the workflow runs [${matrix% }] and not [$halves]"
+[ "$(grep -cxF '        run: make ${{ matrix.target }}' "$workflow")" = 1 ] ||
+  bad "the workflow does not run the target of its matrix once"
+grep -v '^ *#' "$workflow" | grep -q 'make check' &&
+  bad "the workflow runs a check by name, outside its matrix"
 
 # image_profile NAME TEXT: TEXT checks its profile as an image-profile only.
 image_profile() {
@@ -101,5 +140,5 @@ lints=$(recipe lint | grep -nF '$(LISP) --load scripts/lint.lisp' | cut -d: -f1)
 [ -n "$closures" ] && [ -n "$lints" ] && [ "$closures" -lt "$lints" ] ||
   bad "make lint does not compile the services' closures before its probes load them"
 
-[ "$fail" -eq 0 ] && echo 'ok   every gate is wired and both image builds take an image-profile'
+[ "$fail" -eq 0 ] && echo 'ok   every gate is wired, each in one half of check, and both image builds take an image-profile'
 exit "$fail"
