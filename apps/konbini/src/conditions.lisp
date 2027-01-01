@@ -7,7 +7,8 @@
            :documentation "One of :DUPLICATE-SERVICE, :UNKNOWN-DEPENDENCY,
 :SELF-DEPENDENCY, :DEPENDENCY-CYCLE, :REQUIRED-NOT-DEFAULT-ENABLED,
 :REQUIRED-DEPENDS-ON-OPTIONAL, :DUPLICATE-CAPABILITY, :RESERVED-CAPABILITY,
-:DUPLICATE-COMMAND, :RESERVED-COMMAND, :DUPLICATE-PARTICIPANT.")
+:DUPLICATE-COMMAND, :RESERVED-COMMAND, :DUPLICATE-PARTICIPANT,
+:DUPLICATE-RECONCILIATION, :STARTED-BEFORE-RECONCILIATION.")
    (service :initarg :service :initform nil :reader profile-invalid-service
             :documentation "The id of the first service in profile order that
 the reason is about.")
@@ -140,7 +141,10 @@ commands and no database, or no migration registry), :PARTICIPANT-WITHOUT-PURGE,
 :PARTICIPANT-WITHOUT-RECEIPTS and :PARTICIPANT-WITHOUT-SUBJECTS (the service has a
 deletion participant identifier and not that operation) and
 :PARTICIPANT-WITHOUT-DATABASE (it has one and no database, or no migration
-registry).")
+registry), :OPTIONAL-RECONCILIATION (the service has the reconciliation port and is not
+required), :RECONCILIATION-WITHOUT-DATABASE (it has the port and no database, or no
+migration registry) and :AFTER-RECONCILIATION-WITHOUT-PORT (it is to be called after a
+reconciliation that the service has not).")
    (service :initarg :service :reader service-spec-invalid-service
             :documentation "The id of the service."))
   (:report (lambda (condition stream)

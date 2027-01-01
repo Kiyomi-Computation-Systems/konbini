@@ -2088,6 +2088,53 @@ integrator, one review.
   as passed: no pause and no lease is longer, so such a value comes from a
   clock that ran ahead (the owner, 2026-12-31; MD-LIF-128).
 
+** From WP38
+
+Built together: a skeleton, four builders on disjoint files (one on
+Sonnet), an integrator, one review. No migration.
+
+- Every start runs a pass with the claim gate closed. It finds and
+  mends: a receipt in the build while the account is active or disabled:
+  the deletion is admitted again, with no actor and without the guard of
+  the last administrator (KAC-11; ADR 0005, restore case 2); a receipt
+  with no account and no tombstone: a completed operation and a tombstone
+  with the time of the pass (KAC-12); a tombstone or a recorded
+  acknowledgement with no receipt at a participant: that participant is
+  purged again. Data of subjects Koseki never knew is counted in one
+  warning and not purged.
+- The plan of the pass is a pure function. Applying its repairs and
+  planning again gives none, in every generated world.
+- One event =deletion_repaired= for each repair and one
+  =deletions_reconciled= when something was mended; operations and counts
+  only.
+- A start is refused with =deletion_reconciliation_failed= when a receipt
+  or a subject list is malformed, when a participant cannot be read, or
+  when a write fails. Such rows come from damage or a participant's
+  defect: no writer of the product makes one. The start names the
+  database to mend. Koseki's own lists are checked for their form before
+  the first write, as receipts are.
+- A start that passes its deadline in the pass keeps what it did, and the
+  next one goes on. A purge is its own commit, about 1.3 to 1.8 ms on
+  disk, so the default of 60 seconds covers 30,000 to 45,000 purges; a
+  pass with nothing to mend takes 0.4 seconds with 10,000 tombstones.
+- =purge-unknown-subjects= counts, and with =--confirm= purges, the data
+  of subjects that have no account, no tombstone and no operation. Its
+  lines and status are decided in one function, =report-unknown-subjects!=:
+  a line for each participant, and lines of their own for data of
+  subjects already recorded and for deletions a receipt proves and
+  Koseki lacked, so that no run changes something and prints only zeros.
+  Counts only; no subject is printed. The owner has not confirmed the
+  form. The dry run opens every database without a checkpoint on close
+  and changes no file. Beside a running =serve= it is refused.
+- =restore= says that the next start reconciles.
+- Known limits, as the records say: Koseki and every participant put back
+  from old backups together bring the person back; a receipt held only by
+  a participant outside the running build is not seen.
+- For WP39: the canary search takes in the participants' databases, the
+  new events and the command's lines.
+- For WP40: no process case shows a start refused by the pass itself.
+- For WP41: the coverage rows of KAC-07 to KAC-12 and REC-01 to REC-05.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -2124,3 +2171,4 @@ integrator, one review.
 | 2026-12-31 | A skeleton writer, four builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP28 to WP30 as built | The review found no defect of the code and no fault of the schema. No secret was in any column, file, log event or printed object; no grant exceeded its owner. Nobody held that a cursor of the administrator's two lists belongs to the administrator who made it. The record of issuing a setup token kept the identifier of an account after its deletion, for up to a week. Of 30 planted defects 29 were caught; the integrator planted the 106 defects that test comments named and corrected one test. | MD-LIF-126 |
 | 2026-12-31 | A skeleton writer, five builders in parallel (one on Sonnet), an integrator, one read-only review, a fixer, the foreman | WP27, WP31 and WP32 as built | The review found no defect of the product. Purges equalled an oracle of the reviewer's on 60 random databases at every boundary, and the audit list on 400 random walks; a refused start left the database's file byte for byte. One assertion could not fail (a cursor that was never there), and the rewritten checks of =audit= were not held on "the latest event" or on rotation. One case of the fake was lost without a line: an authenticator given something that is no service. Of 30 planted defects 8 survived, since closed. | MD-LIF-127 |
 | 2026-12-31 | A skeleton writer, five builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP34 to WP37 as built | No blocking finding. The review drove about 4,500 deletions through random histories on a real database, with =audit= after every step, and placed a whole deletion inside 17 other requests: no violation, nobody purged unadmitted, nothing of another person changed, none stuck or lost. Two sentences of the records are held by nobody: the worker polls and is not woken, and no deadline of half the lease is computed. A clock that ran far ahead delayed a deletion by its error; the owner chose the bound of an hour. Of 32 planted defects 2 survived, both harmless. | MD-LIF-128, FL-APP-26 |
+| 2027-01-01 | A skeleton writer, four builders in parallel (one on Sonnet), an integrator, one read-only review, a fixer, the foreman | WP38 as built | No wrongful deletion or purge in 720 runs over Koseki and two participants each current, older or absent and a person in every state, with everybody else's rows compared and =audit= after each; no dry run that writes in 216 pairs; no line that lies. Missing: the notice of =restore= that the next start reconciles, and the operator's notes of MD-LIF-16 and MD-LIF-17. A malformed row of Koseki's own was purged for and left a bad receipt before the refusal; only damage makes one. Of 34 planted defects 3 survived. | MD-LIF-129 |

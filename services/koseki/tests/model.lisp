@@ -1,14 +1,20 @@
 (in-package #:konbini.service.koseki.model.tests)
 
 ;;;; The reference model: accounts, passwords, setup tokens, sessions, API tokens, audit events, the
-;;;; records of keyed operations, and deletions with their tombstones and what the participants hold. A
+;;;; records of keyed operations, deletions with their tombstones, what the participants hold, and the
+;;;; reconciliation of the two at a start and by purge-unknown-subjects. A
 ;;;; package that adds a transition adds a method of APPLY-COMMAND, and a slot of STATE for a machine that
 ;;;; is not here yet. Each rule names its transition of the Koseki state model.
 ;;;;
 ;;;; Not here, each with the package that adds it: principals and what is refused to an API
-;;;; token, the validation and normalization of names, and the reconciliation of KAC-11 and KAC-12. PST-04
+;;;; token, and the validation and normalization of names. PST-04
 ;;;; and TOK-05 have no command: a setup token is revoked by a newer one, by the disabling of its account or
 ;;;; by its deletion, and by nothing else.
+;;;;
+;;;; The databases are files that an operator can copy and replace by an older copy, each by itself. Only
+;;;; then do the participants and the tombstones disagree, so the commands of the reconciliation come with
+;;;; :COPY-DATABASE and :REPLACE-DATABASE. :END-WORKER and :BOOT are a process of this service alone, as its
+;;;; store is tested; :START is that of the whole application, which reconciles.
 ;;;;
 ;;;; The work on one deletion, DEL-02 to DEL-10, is the machine of deletion-model.lisp; here are its
 ;;;; admission, its finalization, several of them side by side with one worker, and the end of a process.
@@ -21,7 +27,7 @@
 ;;;; authentication of its request, which is an :AUTHENTICATE of its own: so it writes no touch and
 ;;;; no SES-10, and it can still find that the session has ended in between.
 
-(alexandria:define-constant +model-version+ "koseki-reference-model/6" :test #'equal
+(alexandria:define-constant +model-version+ "koseki-reference-model/7" :test #'equal
   :documentation "Named in the report of a replay that fails. A change of a rule raises it.")
 
 (defstruct (account (:copier nil))
@@ -102,9 +108,9 @@ when."
   (accepted-at 0 :read-only t))
 
 (defstruct (deletion (:copier nil))
-  "One deletion operation: its identifier, the SUBJECT, its TRIGGER, :ADMINISTRATOR or :OWNER, when it was
-admitted, and WORK, its state as RUN-WORK-COMMAND has it. What WORK says of the process is made up to date
-by WORK-NOW."
+  "One deletion operation: its identifier, the SUBJECT, its TRIGGER, :ADMINISTRATOR, :OWNER or
+:RECONCILIATION, when it was admitted, and WORK, its state as RUN-WORK-COMMAND has it. What WORK says of the
+process is made up to date by WORK-NOW."
   (id "" :read-only t)
   (subject "" :read-only t)
   (trigger nil :read-only t)
@@ -124,10 +130,12 @@ for a database that no start of this release has seen; ACCOUNTS, SESSIONS, SETUP
 RECORDS in the order of their creation;
 EVENTS, as AUDIT-EVENT makes them, in the order appended; DELETIONS and TOMBSTONES in the order of their
 creation; RECEIPTS, what the participants' databases hold, a list of (PARTICIPANT SUBJECT OPERATION) for
-each purge that one committed; and WORKER, what the running process knows and no row tells: a property list
-of its :GENERATION, a number, its :BUILD, the participants it contains, its :LIMIT of the failures, its
-:FREE-RECOVERY-LIMIT, and :HELD, NIL or a list of the operation whose lease its worker holds and the
-token."
+each purge that one committed, one at most for a participant and a subject; DATA, which subjects each has
+rows of, a list of (PARTICIPANT SUBJECT); DATABASES, the participants whose database file exists; COPIES,
+what an operator has put aside, a list of (NAME DATABASE . PART) with a PART of DATABASE-PART; and WORKER,
+what the running process knows and no row tells: a property list of its :GENERATION, a number, whether it is
+:RUNNING?, its :BUILD, the participants it contains, its :LIMIT of the failures, its :FREE-RECOVERY-LIMIT, and
+:HELD, NIL or a list of the operation whose lease its worker holds and the token."
   (now 0 :read-only t)
   (session-keys '() :read-only t)
   (token-keys '() :read-only t)
@@ -141,14 +149,19 @@ token."
   (deletions '() :read-only t)
   (tombstones '() :read-only t)
   (receipts '() :read-only t)
+  (data '() :read-only t)
+  (databases '() :read-only t)
+  (copies '() :read-only t)
   (worker '() :read-only t))
 
 (defun initial-state (now &key (session-keys '("s2")) (token-keys '("t2")) (build '("archives"))
-                            (limit 2) (free-recovery-limit 1))
+                            (databases build) (limit 2) (free-recovery-limit 1))
   "No account, at the time NOW, in a process that accepts SESSION-KEYS and TOKEN-KEYS and has stored
-nothing of them, with the participants BUILD and the limits of a deletion LIMIT and FREE-RECOVERY-LIMIT."
+nothing of them, with the participants BUILD, of which DATABASES have a file, and the limits of a deletion
+LIMIT and FREE-RECOVERY-LIMIT."
   (make-state :now now :session-keys session-keys :token-keys token-keys
-              :worker (list :generation 1 :build build :limit limit
+              :databases databases
+              :worker (list :generation 1 :running? t :build build :limit limit
                             :free-recovery-limit free-recovery-limit :held nil)))
 
 (defun state-keys (state purpose)
@@ -358,13 +371,16 @@ one place of the choice, for both."
                               (accepted (state-accepted state))
                               (deletions (state-deletions state))
                               (tombstones (state-tombstones state))
-                              (receipts (state-receipts state)) (worker (state-worker state))
+                              (receipts (state-receipts state)) (data (state-data state))
+                              (databases (state-databases state)) (copies (state-copies state))
+                              (worker (state-worker state))
                               (kept-events (state-events state)) (events '()))
   "STATE with the values given, and EVENTS appended to KEPT-EVENTS, those that it has."
   (make-state :now now :session-keys session-keys :token-keys token-keys :accepted accepted
               :accounts accounts :sessions sessions :setup-tokens setup-tokens
               :api-tokens api-tokens :records records :deletions deletions :tombstones tombstones
-              :receipts receipts :worker worker :events (append kept-events events)))
+              :receipts receipts :data data :databases databases :copies copies
+              :worker worker :events (append kept-events events)))
 
 (defun state-with (state account)
   "STATE with ACCOUNT in the place of the one with its subject, or added."
@@ -1218,11 +1234,15 @@ part changed.
 (defun deletion-admitted (state account id trigger actor request)
   "KAC-07, which KAC-09 shares: \"become deletion-pending, advance revision once, clear effective permission
 membership, apply SES-05, TOK-05, and PST-04, retain the login claim, create DEL-01, and append one
-deletion-requested audit event atomically\". DEL-01: \"create pending work, due immediately, with subject ID,
+deletion-requested audit event atomically\". KAC-11, with the TRIGGER :RECONCILIATION: \"exactly those of
+KAC-07, with a new deletion operation (DEL-01) and a deletion-re-admitted audit event instead of the
+deletion-requested one\". DEL-01: \"create pending work, due immediately, with subject ID,
 participant snapshot, every participant unacknowledged, zero failure counts, ... its trigger, safe
 timestamps\". The snapshot is the participant list of the running build."
   (assert (null (deletion-identified state id)) () "A new operation is never one in use.")
   (let* ((subject (account-subject account))
+         (readmitted? (eq :reconciliation trigger))
+         (transition (if readmitted? :kac-11 :kac-07))
          (now (state-now state))
          (worker (state-worker state))
          (sessions (sessions-revoked state subject))
@@ -1241,13 +1261,16 @@ timestamps\". The snapshot is the participant list of the running build."
                                                      :id id :subject subject :trigger trigger
                                                      :created-at now
                                                      :work (altered work :now now :next-due now))))
-                           :events (list (audit-event state :deletion-requested
+                           :events (list (audit-event state
+                                                      (if readmitted?
+                                                          :deletion-readmitted
+                                                          :deletion-requested)
                                                       :subject subject :resource id :actor actor
                                                       :request request)))
             (list :deletion-accepted id)
             (append (list (if (account-permissions account)
-                              '(:kac-07 :account :permissions)
-                              '(:kac-07 :account))
+                              (list transition :account :permissions)
+                              (list transition :account))
                           '(:del-01 :deletion))
                     (bulk-effect (state-sessions state) sessions '(:ses-05 :session))
                     (bulk-effect (state-api-tokens state) api-tokens '(:tok-05 :api-token))
@@ -1308,7 +1331,8 @@ authentication-failed\"."
 (defun work-now (state deletion)
   "The work of DELETION with what the running process of STATE and its clock say beside the row. The gate is
 open: a close is the end of a process here."
-  (destructuring-bind (&key generation build limit free-recovery-limit held) (state-worker state)
+  (destructuring-bind (&key generation running? build limit free-recovery-limit held) (state-worker state)
+    (declare (ignore running?))
     (altered (deletion-work deletion)
              :now (state-now state) :gate-open? t :generation generation :build build :limit limit
              :free-recovery-limit free-recovery-limit
@@ -1336,7 +1360,11 @@ and the outcome."
 (defun next-worker (state)
   "The worker of the process that starts after the one of STATE."
   (let ((worker (state-worker state)))
-    (altered worker :generation (1+ (getf worker :generation)) :held nil)))
+    (altered worker :generation (1+ (getf worker :generation)) :running? t :held nil)))
+
+(defun ended-worker (state)
+  "As NEXT-WORKER, for a process that has ended and after which no application has started yet."
+  (altered (next-worker state) :running? nil))
 
 (defun leases-recovered (state)
   "DEL-07 for every lease that has expired. The next state, and a list of (OPERATION OUTCOME) in the order of
@@ -1368,7 +1396,7 @@ identifier. NIL too while a lease of this process stands that has not expired, o
                     (eql (getf work :lease-generation) (getf (state-worker state) :generation))
                     (< now (getf work :expires-at))))))
       (unless (some #'stands? (state-deletions state))
-        (first (sort (remove-if-not #'due? (state-deletions state)) #'string< :key #'order))))))
+        (first (sort (remove-if-not #'due? (copy-list (state-deletions state))) #'string< :key #'order))))))
 
 (defun account-finalized (state deletion)
   "KAC-08: \"become deleted; remove login, profile, and permission data; apply PWD-06, PST-05, SES-09, TOK-09,
@@ -1404,12 +1432,28 @@ it. \"Audit events are not removed\". Nobody acts and there is no request."
                         (bulk-effect (state-records state) records '(:idm-02 :record))
                         (with-aud-01 1)))))))
 
-(defun participant-purged (state participant deletion)
-  "PARTICIPANT has removed what it had of the subject of DELETION and keeps a receipt, once."
-  (let ((receipt (list participant (deletion-subject deletion) (deletion-id deletion))))
-    (if (member receipt (state-receipts state) :test #'equal)
-        state
-        (changed-state state :receipts (append (state-receipts state) (list receipt))))))
+(defun receipt-of (state participant subject)
+  "The receipt that PARTICIPANT holds for SUBJECT, or NIL."
+  (find-if (lambda (receipt)
+             (and (string= participant (first receipt)) (string= subject (second receipt))))
+           (state-receipts state)))
+
+(defun purged (state participant subject operation)
+  "PARTICIPANT has removed what it had of SUBJECT and keeps a receipt of OPERATION. With a receipt there, of
+whatever operation, the answer is already-purged and nothing changes: \"its operation may be an earlier one (a
+replay, or a re-admitted deletion, KAC-11)\"."
+  (if (receipt-of state participant subject)
+      state
+      (changed-state state
+                     :data (remove (list participant subject) (state-data state) :test #'equal)
+                     :receipts (append (state-receipts state)
+                                       (list (list participant subject operation))))))
+
+(defun reachable? (state participant)
+  "True when the running build of STATE contains PARTICIPANT and its database file exists."
+  (and (member participant (getf (state-worker state) :build) :test #'string=)
+       (member participant (state-databases state) :test #'string=)
+       t))
 
 (defun held-work-done (state deletion answer commits? dies?)
   "The next step on DELETION, whose lease the worker holds, as RUN-DELETION's step has it: the next state, the
@@ -1420,8 +1464,12 @@ step and the effects."
       (:forget (values (work-step state deletion '(:stall)) (list :forget id) '()))
       (:call
        (let* ((participant (second step))
-              (reached (if (eq :purged answer)
-                           (participant-purged state participant deletion)
+              ;; "a participant whose file is absent": acknowledged-no-data, whatever was to be said
+              (answer (if (member participant (state-databases state) :test #'string=)
+                          answer
+                          :no-data))
+              (reached (if (and (eq :purged answer) (reachable? state participant))
+                           (purged state participant (deletion-subject deletion) id)
                            state)))
          (if dies?
              (values reached (list :call id :died) '((:crash)))
@@ -1460,7 +1508,7 @@ RECOVERIES of LEASES-RECOVERED and STEP a list of the word, the operation and wh
                   (due (values (work-step state due '(:claim)) (list :claim (deletion-id due) :leased)
                                '((:del-02 :deletion))))
                   (t (values state nil '())))
-          (values (if dies? (changed-state next :worker (next-worker next)) next)
+          (values (if dies? (changed-state next :worker (ended-worker next)) next)
                   (list :worked recoveries step)
                   (append (mapcar (constantly '(:del-07 :deletion)) recoveries) effects)))))))
 
@@ -1478,11 +1526,11 @@ keeps its lease\", and the process stays, so that its expiry is charged."
   (destructuring-bind (&key by) arguments
     (let ((held (deletion-identified state (or (first (getf (state-worker state) :held)) ""))))
       (ecase by
-        (:crash (values (changed-state state :worker (next-worker state)) :ended '((:crash))))
+        (:crash (values (changed-state state :worker (ended-worker state)) :ended '((:crash))))
         (:stall (values (if held (values (work-step state held '(:stall))) state) :ended '((:stall))))
         (:drain
          (multiple-value-bind (next outcome) (if held (work-step state held '(:drain)) (values state nil))
-           (values (changed-state next :worker (next-worker next))
+           (values (changed-state next :worker (ended-worker next))
                    :ended
                    (if (eq :released outcome) '((:del-09 :deletion)) '((:drain))))))))))
 
@@ -1618,6 +1666,249 @@ early, is valid and changes nothing\". \"No key transition rewrites stored verif
                (values state :verifier-keys-invalid '((:key-04))))
               (lost (values state (cons :verifier-generation-in-use lost) '((:key-04))))
               (t (booted state session-keys token-keys)))))))
+
+;;; What a person keeps in a participant, and the files
+
+(defmethod apply-command ((name (eql :store-item)) state arguments)
+  "SUBJECT, whose account is active, writes something that PARTICIPANT keeps: no transition of this service."
+  (destructuring-bind (&key participant subject) arguments
+    (if (and (active-account state subject) (reachable? state participant))
+        (values (changed-state state :data (adjoin (list participant subject) (state-data state)
+                                                   :test #'equal))
+                :item-stored '((:participant :data)))
+        (values state :item-refused '()))))
+
+(defun rows-of (participant rows)
+  (remove participant rows :key #'first :test-not #'string=))
+
+(defun rows-but-of (participant rows)
+  (remove participant rows :key #'first :test #'string=))
+
+(defun database-part (state database)
+  "What the file of DATABASE holds, arguments of CHANGED-STATE, or NIL when there is no such file. DATABASE is
+:ACCOUNTS, this service's own, or a participant, of whom they are its rows alone."
+  (cond ((eq :accounts database)
+         (list :accounts (state-accounts state) :sessions (state-sessions state)
+               :setup-tokens (state-setup-tokens state) :api-tokens (state-api-tokens state)
+               :records (state-records state) :accepted (state-accepted state)
+               :deletions (state-deletions state) :tombstones (state-tombstones state)
+               :kept-events (state-events state)))
+        ((member database (state-databases state) :test #'string=)
+         (list :receipts (rows-of database (state-receipts state))
+               :data (rows-of database (state-data state))))))
+
+(defmethod apply-command ((name (eql :copy-database)) state arguments)
+  "An operator makes a COPY of DATABASE, beside a running process or not. It is called by a name."
+  (destructuring-bind (&key database copy) arguments
+    (let ((part (database-part state database)))
+      (if part
+          (values (changed-state state :copies (acons copy (cons database part) (state-copies state)))
+                  :copied '((:operator :copy)))
+          (values state :database-absent '())))))
+
+(defmethod apply-command ((name (eql :replace-database)) state arguments)
+  "DATABASE is replaced by the older COPY of it, and everything that it held since is gone: \"a participant
+database restored from a backup taken before a purge\", \"a Koseki database restored from a backup taken before
+a deletion\". Nobody else's rows change. \"serve holds those locks until it exits\", so a process that runs
+refuses it."
+  (destructuring-bind (&key database copy) arguments
+    (destructuring-bind (&optional of &rest part)
+        (rest (assoc copy (state-copies state) :test #'equal))
+      (cond ((getf (state-worker state) :running?) (values state :operator-lock-held '()))
+            ((not (and of (equal of database))) (values state :copy-not-found '()))
+            ((eq :accounts of)
+             (values (apply #'changed-state state part) :replaced '((:operator :accounts-database))))
+            (t
+             (values (changed-state
+                      state
+                      :databases (adjoin of (state-databases state) :test #'string=)
+                      :receipts (append (rows-but-of of (state-receipts state)) (getf part :receipts))
+                      :data (append (rows-but-of of (state-data state)) (getf part :data)))
+                     :replaced '((:operator :participant-database))))))))
+
+(defmethod apply-command ((name (eql :create-database)) state arguments)
+  "\"A participant database file created after an acknowledged-no-data answer\": it is empty."
+  (destructuring-bind (&key participant) arguments
+    (cond ((getf (state-worker state) :running?) (values state :operator-lock-held '()))
+          ((member participant (state-databases state) :test #'string=) (values state :already-there '()))
+          (t (values (changed-state state :databases (append (state-databases state) (list participant)))
+                     :database-created '((:operator :participant-database)))))))
+
+;;; The reconciliation (the state model, "Tombstone authority and reconciliation")
+
+(defun made-identifier (base number)
+  "The identifier NUMBER of those that a pass makes, from the text BASE, whose last two digits it takes."
+  (format nil "~A~(~2,'0X~)" (subseq base 0 (- (length base) 2)) number))
+
+(defun tombstone-recorded (state subject operation)
+  "KAC-12. \"The subject ID names no account in any state and no tombstone\". \"In one transaction, insert a
+tombstone holding the subject ID, a deletion operation ID, and now as completion time; insert one
+deletion-operation row with that ID, in state completed, with the trigger reconciliation, an empty participant
+snapshot, and the same completion time; and append one safe audit event\"."
+  (assert (not (or (account-named state subject) (tombstone-of state subject))) ()
+          "Only a subject that is absent gets a tombstone so.")
+  (assert (null (deletion-identified state operation)) () "An operation is of one subject.")
+  (let* ((now (state-now state))
+         (worker (state-worker state))
+         (work (konbini.service.koseki.deletion-model.tests:run-work-command
+                (altered (konbini.service.koseki.deletion-model.tests:initial-work
+                          :participants '() :build (getf worker :build) :limit (getf worker :limit)
+                          :free-recovery-limit (getf worker :free-recovery-limit))
+                         :now now)
+                '(:record))))
+    (values (changed-state state
+                           :deletions (append (state-deletions state)
+                                              (list (make-deletion :id operation :subject subject
+                                                                   :trigger :reconciliation
+                                                                   :created-at now :work work)))
+                           :tombstones (append (state-tombstones state)
+                                               (list (make-tombstone :subject subject
+                                                                     :operation operation
+                                                                     :deleted-at now)))
+                           :events (list (audit-event state :tombstone-recorded
+                                                      :subject subject :resource operation)))
+            '((:kac-12 :deletion :tombstone) (:aud-01 :event)))))
+
+(defun reconciled-participants (state)
+  "\"Every participant of the running build whose database file exists\", ascending."
+  (sort (remove-if-not (lambda (participant) (reachable? state participant))
+                       (copy-list (getf (state-worker state) :build)))
+        #'string<))
+
+(defun receipt-finding (state)
+  "The first receipt that Koseki does not know, by participant and then by subject, or NIL: of REC-01, \"a
+receipt whose subject is active or disabled\", or of REC-02, \"a receipt whose subject Koseki has no account in
+any state and no tombstone for\". \"A receipt whose subject is deletion-pending or deleted needs no action\"."
+  (flet ((unknown? (receipt)
+           (let* ((subject (second receipt))
+                  (account (account-named state subject)))
+             (if account
+                 (not (eq :deletion-pending (account-state account)))
+                 (null (tombstone-of state subject))))))
+    (some (lambda (participant)
+            (find-if #'unknown? (sort (copy-list (rows-of participant (state-receipts state)))
+                                      #'string< :key #'second)))
+          (reconciled-participants state))))
+
+(defun purge-finding (state)
+  "The first purge that a participant lacks, by participant and then by subject, as (REC-NN PARTICIPANT
+SUBJECT OPERATION), or NIL. REC-03: \"a Koseki tombstone with no receipt in this participant database\".
+REC-04: \"a deletion-pending operation that records this participant as acknowledged, with no receipt for the
+subject in its database\". \"A deletion-pending operation with an unacknowledged participant needs none either:
+the deletion worker calls that participant\"."
+  (flet ((lacking (participant)
+           (append (mapcar (lambda (tombstone)
+                             (list :rec-03 participant (tombstone-subject tombstone)
+                                   (tombstone-operation tombstone)))
+                           (state-tombstones state))
+                   (mapcan (lambda (deletion)
+                             (let ((work (deletion-work deletion)))
+                               (when (and (not (eq :completed (getf work :state)))
+                                          (eq :acknowledged
+                                              (second (assoc participant (getf work :participants)
+                                                             :test #'string=))))
+                                 (list (list :rec-04 participant (deletion-subject deletion)
+                                             (deletion-id deletion))))))
+                           (state-deletions state)))))
+    (some (lambda (participant)
+            (first (sort (remove-if (lambda (lack) (receipt-of state participant (third lack)))
+                                    (lacking participant))
+                         #'string< :key #'third)))
+          (reconciled-participants state))))
+
+(defun unknown-data (state)
+  "REC-05: \"data rows in this participant database for a subject that Koseki has no account in any state and no
+tombstone for. Count the subjects. Change nothing\". A list of (PARTICIPANT . SUBJECTS), ascending, for each
+participant of the pass, one without any too."
+  (mapcar (lambda (participant)
+            (cons participant
+                  (sort (remove-if (lambda (subject)
+                                     (or (account-named state subject) (tombstone-of state subject)))
+                                   (mapcar #'second (rows-of participant (state-data state))))
+                        #'string<)))
+          (reconciled-participants state)))
+
+(defun repaired (state operation number)
+  "STATE after the next repair of the pass, a transaction of its own, or NIL when nothing is left to repair; its
+effects; and whether it made an operation, whose identifier is that of NUMBER. \"REC-01 and REC-02 finish for
+every participant before REC-03 and REC-04 start. A tombstone written by REC-02 is therefore purged from the
+other participants in the same pass\"."
+  (let ((receipt (receipt-finding state)))
+    (if receipt
+        (destructuring-bind (subject of) (rest receipt)
+          (let ((account (account-named state subject)))
+            (if account
+                (multiple-value-bind (next outcome effects)
+                    ;; "The last-administrator guard is not applied. No principal and no Idempotency-Key"
+                    (deletion-admitted state account (made-identifier operation number)
+                                       :reconciliation nil nil)
+                  (declare (ignore outcome))
+                  (values next (cons '(:rec-01) effects) t))
+                ;; "From REC-02 the operation ID is the receipt's"
+                (multiple-value-bind (next effects) (tombstone-recorded state subject of)
+                  (values next (cons '(:rec-02) effects) nil)))))
+        (destructuring-bind (&optional rule participant subject of) (purge-finding state)
+          (if rule
+              (values (purged state participant subject of) (list (list rule :receipt)) nil)
+              (values nil '() nil))))))
+
+(defun reconciled (state operation stops-after)
+  "The full pass, whose new operations are named from the text OPERATION. STOPS-AFTER is NIL, or how many
+repairs are made before something fails or a stop leaves the pass: what was done stays, and the next pass does
+the rest. The next state; whether the pass was whole; the effects; and how many identifiers it made."
+  (labels ((next (state done made effects)
+             (multiple-value-bind (after more made?) (repaired state operation made)
+               (cond ((null after)
+                      (values state t (append effects '((:rec-05))) made))
+                     ((eql stops-after done) (values state nil effects made))
+                     (t (next after (1+ done) (if made? (1+ made) made) (append effects more)))))))
+    (next state 0 0 '())))
+
+(defun unknown-counts (lists)
+  (mapcar (lambda (list) (cons (first list) (length (rest list)))) lists))
+
+(defmethod apply-command ((name (eql :start)) state arguments)
+  "The application starts, after a former process has ended or as its end, with BUILD or that of before. It
+reconciles \"after Koseki has started and before any participant service starts\". The outcome is (:STARTED
+COUNTS WARNING?), the COUNTS by participant of the subjects that the one warning is about, and whether there is
+an administrator to warn of, asked \"so that a KAC-11 of the same start is seen\"; or
+:DELETION-RECONCILIATION-FAILED, after which no process runs. OPERATION and STOPS-AFTER are as in RECONCILED."
+  (destructuring-bind (&key operation stops-after (build (getf (state-worker state) :build))) arguments
+    (multiple-value-bind (next whole? effects)
+        (reconciled (changed-state state :worker (altered (next-worker state) :build build))
+                    operation stops-after)
+      (if whole?
+          (values next
+                  (list :started (unknown-counts (unknown-data next)) (no-active-admin? next))
+                  effects)
+          (values (changed-state next :worker (altered (state-worker next) :running? nil))
+                  :deletion-reconciliation-failed effects)))))
+
+(defmethod apply-command ((name (eql :purge-unknown-subjects)) state arguments)
+  "The operator command. It \"does not run beside serve\". Without CONFIRMED? it counts (the owner, 2026-12-31)
+and nothing changes. With it, it \"runs the full reconciliation pass first. Then, for each unknown subject, it
+applies KAC-12 with a new operation ID ..., and runs the purge of every participant of the running build with
+that subject ID and operation ID, as REC-03 does\", which is what the second pass here finds to do."
+  (destructuring-bind (&key operation confirmed?) arguments
+    (cond ((getf (state-worker state) :running?) (values state :operator-lock-held '()))
+          ((not confirmed?)
+           (values state (list :unknown-subjects (unknown-counts (unknown-data state))) '()))
+          (t
+           (multiple-value-bind (state whole? effects made) (reconciled state operation nil)
+             (assert whole?)
+             (let ((unknown (unknown-data state)))
+               (dolist (subject (sort (remove-duplicates (reduce #'append (mapcar #'rest unknown))
+                                                         :test #'string=)
+                                      #'string<))
+                 (multiple-value-bind (next more)
+                     (tombstone-recorded state subject (made-identifier operation made))
+                   (setf state next
+                         made (1+ made)
+                         effects (append effects more))))
+               (multiple-value-bind (state whole? more) (reconciled state operation nil)
+                 (assert whole?)
+                 (values state (list :unknown-subjects-purged (unknown-counts unknown))
+                         (append effects more)))))))))
 
 ;;; Reading the audit events
 

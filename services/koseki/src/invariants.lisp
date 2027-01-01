@@ -374,10 +374,11 @@ is no UUIDv7: a login name, a label or a secret may stand in its place."
    (make-invariant "completed-deletion-has-its-event"
                    "SELECT subject FROM deletion_operations AS held WHERE state = 'completed' AND typeof(completed_at_ms) = 'integer' AND EXISTS (SELECT 1 FROM audit_events WHERE occurred_at_ms < held.completed_at_ms) AND NOT EXISTS (SELECT 1 FROM audit_events AS event WHERE event.subject = held.subject AND event.resource = held.id AND kind IN ('deletion_finalized', 'tombstone_recorded'))")
    (make-invariant "deletion-event-names-deletion-and-account"
-                   "SELECT id AS subject FROM audit_events AS event WHERE kind IN ('deletion_requested', 'deletion_resumed', 'deletion_finalized') AND (resource IS NULL OR event.subject IS NULL)")
-   ;; the worker finalizes, for nobody's request
-   (make-invariant "finalization-has-no-actor-and-no-request"
-                   "SELECT id AS subject FROM audit_events WHERE kind = 'deletion_finalized' AND (actor IS NOT NULL OR request_id IS NOT NULL)")
+                   "SELECT id AS subject FROM audit_events AS event WHERE kind IN ('deletion_requested', 'deletion_readmitted', 'deletion_resumed', 'deletion_finalized', 'tombstone_recorded') AND (resource IS NULL OR event.subject IS NULL)")
+   ;; the worker finalizes and the reconciliation re-admits and records, for nobody's request; ADR 0012: the
+   ;; actor "is absent when no account acted"
+   (make-invariant "deletion-event-of-no-account-has-no-actor-and-no-request"
+                   "SELECT id AS subject FROM audit_events WHERE kind IN ('deletion_finalized', 'deletion_readmitted', 'tombstone_recorded') AND (actor IS NOT NULL OR request_id IS NOT NULL)")
    ;; a condition the plan reports and does not fail: accounts, and no active administrator
    ;; with a password. A deleted account was one too, so the tombstones count
    (make-invariant "no-active-admin"

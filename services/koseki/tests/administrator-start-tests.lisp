@@ -1,15 +1,19 @@
 (in-package #:konbini.service.koseki.tests)
 
 ;;;; The warning of a start whose database has accounts and no administrator who can sign in (ADR
-;;;; 0014, "First administrator", AC 18 and 44).
+;;;; 0014, "First administrator", AC 18 and 44). The application asks for it, after the reconciliation of
+;;;; deletions (ADR 0007; WP38): the start of the service itself says nothing.
 
 (defun administrator-start-events (path)
-  "The codes, levels and fields of the events of a start on the database at PATH, without those of the
-accepted key generations, which are of KEY-BOOT-TESTS."
+  "The codes, levels and fields of the events of a start on the database at PATH and of what the
+application calls after it, without those of the accepted key generations, which are of KEY-BOOT-TESTS. The
+start alone gives none."
   (let ((recorder (make-log-recorder)))
     (with-started-service (service ledger (service-of (slice-for path)
                                                       :log-event (recorder-function recorder)))
-      (declare (ignore service))
+      (false (find "no_active_admin" (recorded-events recorder) :key #'event-code :test #'string=))
+      (with-connection (connection path)
+        (is eq nil (warn-without-administrator! service connection)))
       (mapcar (lambda (event) (list (event-code event) (event-level event) (event-fields event)))
               (remove "verifier_generations_changed" (recorded-events recorder)
                       :key #'event-code :test #'string=)))))
@@ -35,16 +39,14 @@ accepted key generations, which are of KEY-BOOT-TESTS."
         (is equal (make-list warnings :initial-element '("no_active_admin" :warn ()))
             (administrator-start-events path) "~S" row)))))
 
-(define-test a-start-that-cannot-ask-for-the-administrators-does-not-go-on
-  ;; the pool is on the ledger by then, so the caller gives it back
+(define-test a-database-that-cannot-say-who-administers-is-an-error-for-the-caller
+  ;; the application fails the start for it (RECONCILE-AT-START!)
   (with-database (path)
-    (let ((service (service-at path))
-          (ledger (make-handle-ledger)))
-      (sb-int:encapsulate 'active-administrator-check 'administrator-start
-                          (lambda (function connection)
-                            (declare (ignore function connection))
-                            (error 'operation-aborted)))
-      (unwind-protect (fail (start! service (open-context) ledger) 'operation-aborted)
-        (sb-int:unencapsulate 'active-administrator-check 'administrator-start))
-      (is equal (butlast *start-kinds* 2) (ledger-held-kinds ledger))
-      (is equal '(() () ()) (multiple-value-list (stop-and-release! service ledger))))))
+    (let ((service (service-at path)))
+      (with-connection (connection path)
+        (sb-int:encapsulate 'active-administrator-check 'administrator-start
+                            (lambda (function connection)
+                              (declare (ignore function connection))
+                              (error 'operation-aborted)))
+        (unwind-protect (fail (warn-without-administrator! service connection) 'operation-aborted)
+          (sb-int:unencapsulate 'active-administrator-check 'administrator-start))))))

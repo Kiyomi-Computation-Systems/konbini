@@ -186,6 +186,58 @@ arguments WITHOUT is made, or :VALID."
                        (:deletion-subjects 1)))
     (fail (apply #'spec :a arguments) type-error)))
 
+;;; The reconciliation port (ADR 0002, "exactly the five operations"; WP38)
+
+(defun reconciliation-port ()
+  "A port whose operations answer nothing."
+  (mappend (lambda (key) (list key (constantly nil))) +reconciliation-operations+))
+
+(defun reconciler-arguments (&rest without)
+  "The arguments that give a service the port, without the keys WITHOUT."
+  (apply #'alexandria:remove-from-plist
+         (list :required? t :database? t :migration-registry (constantly nil)
+               :reconciliation (reconciliation-port) :after-reconciliation (constantly nil))
+         without))
+
+(define-test the-port-has-the-five-operations-of-the-record-and-no-other
+  ;; WATCHED: a port of four, and one of six, taken
+  (is equal '(:list-tombstones :list-pending-deletions :readmit-account-deletion :record-tombstone
+              :unknown-subjects)
+      +reconciliation-operations+)
+  (let ((reconciler (profile-reconciler (konbini.app.full:make-full-profile))))
+    (is eq :koseki (service-spec-id reconciler))
+    (is equal +reconciliation-operations+
+        (mapcar #'car (alexandria:plist-alist (service-spec-reconciliation reconciler))))
+    (true (functionp (service-spec-after-reconciliation reconciler))))
+  (is eq nil (profile-reconciler (make-profile :id :p :services (list (spec :a)))))
+  (dolist (port (list (cddr (reconciliation-port)) :port '(:list-tombstones)
+                      (list* :another (constantly nil) (reconciliation-port))
+                      (list* :list-tombstones "f" (cddr (reconciliation-port)))))
+    (fail (apply #'spec :a :reconciliation port (reconciler-arguments :reconciliation))
+          type-error)))
+
+(define-test a-port-goes-with-a-required-service-that-has-a-database
+  (flet ((refusal (&rest without)
+           (handler-case (progn (apply #'spec :a (apply #'reconciler-arguments without)) :valid)
+             (service-spec-invalid (condition) (service-spec-invalid-reason condition)))))
+    (is eq :valid (refusal))
+    (is eq :valid (refusal :after-reconciliation))
+    (is eq :optional-reconciliation (refusal :required?))
+    (is eq :reconciliation-without-database (refusal :database?))
+    (is eq :reconciliation-without-database (refusal :migration-registry))
+    (is eq :after-reconciliation-without-port (refusal :reconciliation))))
+
+(define-test one-service-has-the-port-and-every-other-starts-after-it
+  ;; ADR 0007: "Koseki is always first in this order". WATCHED: only a direct dependency counted
+  (flet ((reconciler (id) (apply #'spec id (reconciler-arguments))))
+    (is equal '(:duplicate-reconciliation :c)
+        (fault-of (reconciler :a) (spec :b :depends-on '(:a)) (reconciler :c)))
+    (is equal '(:started-before-reconciliation :b)
+        (fault-of (spec :c :depends-on '(:a)) (spec :b) (reconciler :a)))
+    (is eq :valid (fault-of (spec :c :depends-on '(:b)) (spec :b :depends-on '(:a))
+                            (reconciler :a)))
+    (is eq :valid (fault-of (spec :c) (spec :b)))))
+
 ;;; The profile
 
 (define-test an-empty-profile-is-valid

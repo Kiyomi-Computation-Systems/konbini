@@ -87,6 +87,9 @@ operator commands of the services of its profile as PROFILE-COMMANDS gives them.
                ~2Trestore SERVICE SOURCE --backup DESTINATION [--confirm]~@
                ~2T            replace SERVICE's database with the backup SOURCE;~@
                ~2T            without --confirm, say what would be done~@
+               ~2Tpurge-unknown-subjects [--confirm]~@
+               ~2T            purge the data of subjects that have no account and no~@
+               ~2T            tombstone; without --confirm, only count them~@
                ~2Teffective-config~@
                ~2T            print every configuration key and its value, with~@
                ~2T            secrets redacted~%"))
@@ -122,7 +125,8 @@ the help text, which lists COMMANDS, on standard error."
     '(("migrate" :migrate ("SERVICE") ("--backup"))
       ("verify-db" :verify-db ("SERVICE") ())
       ("backup" :backup ("SERVICE" "DESTINATION") ())
-      ("restore" :restore ("SERVICE" "SOURCE") ("--backup" "--confirm")))
+      ("restore" :restore ("SERVICE" "SOURCE") ("--backup" "--confirm"))
+      ("purge-unknown-subjects" :purge-unknown-subjects () ("--confirm")))
   :test #'equal
   :documentation "Each operator command: its name, its action, the names of
 its positional arguments and the options it takes.")
@@ -163,7 +167,9 @@ arguments of the operator command NAME, as a string; NIL when they are."
     (cond ((refused "--backup" :backup))
           ((refused "--confirm" :confirm?))
           ((/= (length positional) (length positional-names))
-           (format nil "~A takes ~{~A~^ ~}" name positional-names))
+           (format nil "~A takes ~:[no argument besides its options~;~:*~{~A~^ ~}~]"
+                   name positional-names))
+          ((null positional-names) nil)
           ((not (%service-name? (first positional))) "SERVICE must be a service name")
           ((notevery #'%absolute-path? (rest positional))
            (format nil "~A must be an absolute path" (second positional-names)))
@@ -182,7 +188,9 @@ arguments of the operator command NAME, as a string; NIL when they are."
       (:migrate (list :migrate :service service :backup (getf options :backup)))
       (:restore (list :restore :service service :source (second positional)
                                :backup (getf options :backup)
-                               :confirm? (and (getf options :confirm?) t))))))
+                               :confirm? (and (getf options :confirm?) t)))
+      (:purge-unknown-subjects
+       (list :purge-unknown-subjects :confirm? (and (getf options :confirm?) t))))))
 
 (defun %operator-outcome (command arguments commands)
   "The outcome of the operator command COMMAND, one row of
@@ -289,6 +297,7 @@ status.
   | verify-db SERVICE | (:VERIFY-DB :SERVICE s) |
   | backup SERVICE DESTINATION | (:BACKUP :SERVICE s :DESTINATION d) |
   | restore SERVICE SOURCE --backup DESTINATION [--confirm] | (:RESTORE :SERVICE s :SOURCE p :BACKUP d :CONFIRM? boolean) |
+  | purge-unknown-subjects [--confirm] | (:PURGE-UNKNOWN-SUBJECTS :CONFIRM? boolean) |
 
   An option may stand anywhere after the command's name. SERVICE must have
   the form of a service name; whether the build holds such a service is the
@@ -333,7 +342,9 @@ status.
       ((list "effective-config") (values 0 "" "" :effective-config))
       ((list* (or "--version" "--help" "serve" "effective-config") _)
        (usage-error (format nil "~A takes no argument" (first arguments)) commands))
-      ((list* (and name (or "migrate" "verify-db" "backup" "restore")) rest)
+      ((list* (and name (or "migrate" "verify-db" "backup" "restore"
+                             "purge-unknown-subjects"))
+              rest)
        (%operator-outcome (assoc name +operator-commands+ :test #'string=) rest commands))
       ((list* name rest)
        (let ((entry (%find-service-command name commands)))

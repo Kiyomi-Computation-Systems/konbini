@@ -372,6 +372,80 @@ of the copies, in order."
                                      (dj-told world "deletion_recovered")))))
                    (cons admitted steps)))))))
 
+;;; A database is put back from before the deletion (WP38)
+
+(defun dj-copy-one! (from to)
+  "Put the database at FROM, which nobody has open, in the place of the one at TO."
+  (dolist (suffix '("-wal" "-shm"))
+    (uiop:delete-file-if-exists (concatenate 'string to suffix)))
+  (uiop:copy-file from to))
+
+(defun dj-deleted! (world)
+  "A whole deletion on the databases of WORLD, which are copied before it is asked for, while no application
+runs: the subject, the operation, and the headers of Ada's session. The events so far are forgotten."
+  (let ((subject nil) (id nil) (ada nil) (person nil))
+    (dj-start world (lambda (application port)
+                      (multiple-value-setq (ada subject person) (dj-people! world application port))))
+    (dolist (path (list (dj-koseki world) (dj-akaibu world)))
+      (dj-copy-one! path (concatenate 'string path ".before")))
+    (dj-start world (lambda (application port)
+                      (declare (ignore application))
+                      (setf id (ksi-member (nth-value 2 (ksx-delete-own port person)) "operation_id"))
+                      (dj-await! world "completed")))
+    (dj-gone! world subject id)
+    (setf (car (dj-events world)) '()
+          (car (dj-answers world)) '())
+    (values subject id ada)))
+
+(defun dj-repairs (world)
+  "The fields of the events of the repairs, and then of their numbers, without the level."
+  (mapcar #'cddr (append (dj-told world "deletion_repaired") (dj-told world "deletions_reconciled"))))
+
+(define-test archives-put-back-from-before-a-deletion-are-purged-again-before-the-start-is-ready
+  ;; ADR 0005, restore case 1; REC-03. Nothing is asked of the worker: the pass itself purges.
+  ;; WATCHED: a pass that does nothing
+  (dj-call
+   (lambda (world)
+     (multiple-value-bind (subject id) (dj-deleted! world)
+       (dj-copy-one! (concatenate 'string (dj-akaibu world) ".before") (dj-akaibu world))
+       (is equal (list (sort (list subject +ksi-aki+) #'string<) '()) (pp-data (dj-akaibu world)))
+       (dj-start world (lambda (application port)
+                         (is eq :running (application-state application))
+                         (is eql 200 (ks-request port :get "/health/ready"))
+                         (dj-gone! world subject id)))
+       (is equal '() (dj-answers-of world))
+       (is equal (list (list "action" "purged" "operation_id" id "participant" "archives")
+                       '("readmitted" 0 "tombstones_recorded" 0 "purged" 1))
+           (dj-repairs world))))))
+
+(define-test a-koseki-put-back-from-before-a-deletion-deletes-the-account-again-through-the-worker
+  ;; ADR 0005, restore case 2; KAC-11, REC-01. The receipt of the archives is the proof, and the worker of the
+  ;; started application carries the new deletion to its tombstone. WATCHED: a pass that does nothing
+  (dj-call
+   (lambda (world)
+     (multiple-value-bind (subject id ada) (dj-deleted! world)
+       (dj-copy-one! (concatenate 'string (dj-koseki world) ".before") (dj-koseki world))
+       (is equal '((2)) (ks-rows (dj-koseki world) "SELECT count(*) FROM accounts"))
+       (dj-start
+        world
+        (lambda (application port)
+          (declare (ignore application))
+          (is eql 401 (ks-sign-in port +dj-login+ *ks-password*))
+          (dj-await! world "completed")
+          (let ((again (first (dj-row world "SELECT id FROM deletion_operations"))))
+            (false (equal id again))
+            (is equal (list "completed" :null (list "archives" "acknowledged")) (dj-operation port ada again))
+            (is equal (list (list subject again))
+                (ks-rows (dj-koseki world) "SELECT subject, operation FROM tombstones")))
+          (is equal '((1)) (ks-rows (dj-koseki world) "SELECT count(*) FROM accounts"))
+          (is eql 401 (ks-sign-in port +dj-login+ *ks-password*))))
+       ;; the receipt that was there is the answer of the archives
+       (is equal '(:already-purged) (dj-answers-of world))
+       (is equal (list (cons subject id)) (second (pp-data (dj-akaibu world))))
+       (is equal (list (list "action" "readmitted" "operation_id" id)
+                       '("readmitted" 1 "tombstones_recorded" 0 "purged" 0))
+           (dj-repairs world))))))
+
 ;;; With libargon2
 
 (define-test an-own-deletion-costs-one-real-hash-and-settles-its-unit

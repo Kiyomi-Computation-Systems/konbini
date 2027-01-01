@@ -1,7 +1,8 @@
 #!/bin/sh
 # The deletion of an account by the built `full` executable, over the end of its process (Phase 3 plan, WP34
-# to WP37; ADR 0012, "Execution protocol" and "Leases, retries, and blocking"; DEL-02, DEL-07 to DEL-09,
-# KAC-08, KAC-09). `make check-full` runs it after full-test.sh, inside the container:
+# to WP38; ADR 0012, "Execution protocol", "Leases, retries, and blocking" and "Tombstone authority and
+# reconciliation"; DEL-02, DEL-07 to DEL-09, KAC-08, KAC-09, KAC-11, REC-01, REC-03, REC-05).
+# `make check-full` runs it after full-test.sh, inside the container:
 #
 #   deletion-test.sh build/konbini-full
 #
@@ -117,6 +118,12 @@ copy_database() {
   return 0
 }
 
+# put_back COPY DATABASE: the database is that of COPY, while no process runs.
+put_back() {
+  rm -f "$2" "$2-wal" "$2-shm"
+  copy_database "$1" "$2"
+}
+
 ### What a deletion leaves.
 # tool FILE PROGRAM ARGUMENT...: a program of the process tests; its output in FILE.
 tool() {
@@ -150,10 +157,11 @@ nothing_of_ren() {
         no grep -q -a -i -F -f "$tmp/person" "$database-wal"
   done
 }
-# finished NAME: what is true once the server NAME, stopped now, has completed the deletion.
+# finished NAME [TIMES]: what is true once the server NAME, stopped now, has completed the deletion, which
+# was completed once in this case, or TIMES times.
 finished() {
-  check "$case, $1: one deletion_completed event" \
-    [ "$(cat "$dir"/*.out | grep -c '"event":"deletion_completed"')" = 1 ]
+  check "$case, $1: ${2:-1} deletion_completed event" \
+    [ "$(cat "$dir"/*.out | grep -c '"event":"deletion_completed"')" = "${2:-1}" ]
   check "$case: one tombstone" [ "$(counted tombstones "$koseki")" = 1 ]
   check "$case: one account is left" [ "$(counted accounts "$koseki")" = 1 ]
   check "$case: no item is left" [ "$(counted items "$akaibu")" = 0 ]
@@ -204,6 +212,8 @@ run migrate-akaibu migrate fake-akaibu
 check "seed: the archives migrate" [ "$status" = 0 ]
 run admin create-admin --login-name ada --password-ref "file:$secrets/password"
 check "seed: create-admin exits 0 (was $status)" [ "$status" = 0 ]
+# Koseki as it was before the person had an account
+copy_database "$koseki" "$dir/before.db"
 serve a
 sign_in ada 201
 ada_cookie=$cookie
@@ -311,6 +321,147 @@ check "$case: it recovered the lease once" \
 refused_like_any_other
 stop c
 finished c
+
+# deleted NAME: a whole deletion in the process NAME.
+deleted() {
+  serve "$1"
+  ren_asks
+  check "$case: the deletion is completed" operation completed 30
+  stop "$1"
+}
+
+# repaired NAME ACTION OPERATION: the start NAME logged one repair, that one, and one line of the numbers.
+repaired() {
+  check "$case, $1: one repair is logged, $2, with its operation" \
+    [ "$(grep '"event":"deletion_repaired"' "$dir/$1.out" |
+           grep -c "\"action\":\"$2\",\"operation_id\":\"$3\"")" = 1 ]
+  check "$case, $1: and no other" [ "$(grep -c '"event":"deletion_repaired"' "$dir/$1.out")" = 1 ]
+  check "$case, $1: and the numbers once" [ "$(grep -c '"event":"deletions_reconciled"' "$dir/$1.out")" = 1 ]
+}
+
+### 5. The archives are put back from before the deletion: the next start purges the person there again, and
+### the process is ready only then (REC-03; ADR 0005, restore case 1).
+seeded_case
+deleted a
+tool "$dir/koseki-before" dump-rows "$koseki"
+check "$case: Koseki names the person by identifier" grep -q -a -F "$person" "$dir/koseki-before"
+put_back "$template/akaibu.db" "$akaibu"
+check "$case: the item came back" [ "$(counted items "$akaibu")" = 1 ]
+serve b
+check "$case: the item is gone when the process is ready" [ "$(counted items "$akaibu")" = 0 ]
+stop b
+tool "$dir/koseki-after" dump-rows "$koseki"
+check "$case: the tombstone and every other row of Koseki are as they were" \
+  cmp -s "$dir/koseki-before" "$dir/koseki-after"
+repaired b purged "$operation"
+check "$case: the start before had nothing to repair" no grep -q '"event":"deletion_repaired"' "$dir/a.out"
+finished b
+
+### 6. Koseki is put back from before the deletion: the receipt proves that the person was deleted, and the
+### next start deletes the account again (KAC-11, REC-01; ADR 0005, restore case 2).
+seeded_case
+deleted a
+first_operation=$operation
+put_back "$template/koseki.db" "$koseki"
+check "$case: the account came back" [ "$(counted accounts "$koseki")" = 2 ]
+check "$case: and no tombstone is there" [ "$(counted tombstones "$koseki")" = 0 ]
+serve b
+send 401 GET /api/v1/accounts/me '' "$ren_cookie"
+refused_like_any_other
+send 200 GET /api/v1/admin/accounts/deletion-operations '' "$ada_cookie"
+# the first "id" of the reply: MEMBER finds the last, which is a participant's
+operation=$(grep -o '"id":"[^"]*"' "$dir/reply" | head -1 | cut -d '"' -f 4)
+check "$case: there is a deletion, and it is a new one" \
+  [ -n "$operation" -a "$operation" != "$first_operation" ]
+check "$case: it is completed" operation completed 30
+stop b
+repaired b readmitted "$first_operation"
+finished b 2
+
+### 7. Koseki is put back from before the person's account, so nobody knows whose item that is. A start counts
+### it and leaves it. The command purges it with --confirm alone, and never beside a server (REC-05; ADR 0012,
+### "Limits after restoring Koseki"; ADR 0005, "Operator command lock").
+# digests: of every file of the two databases.
+digests() { (cd "$dir" && sha256sum koseki.db* akaibu.db*); }
+# subjects EVENT FILE: the field "subjects" of the one line EVENT.
+subjects() { sed -n "s/.*\"event\":\"$1\".*\"subjects\":\([0-9]*\).*/\1/p" "$dir/$2"; }
+full_case
+copy_database "$template/before.db" "$koseki"
+copy_database "$template/akaibu.db" "$akaibu"
+serve a
+sign_in ada 201
+ada_cookie=$cookie
+ada_csrf=$csrf
+send 201 POST /api/v1/archives/items '{"title":"kept-item"}' "$ada_cookie" "$ada_csrf" "$origin"
+for confirm in '' --confirm; do
+  # shellcheck disable=SC2086 # no word when it is empty
+  run "beside$confirm" purge-unknown-subjects $confirm
+  check "$case: refused beside a server${confirm:+ with $confirm} (was $status)" [ "$status" = 1 ]
+  check "$case: for the lock of Koseki" \
+    grep -q '"event":"command_failed".*"reason":"operator_lock_held".*"service":"koseki"' \
+      "$dir/beside$confirm.out"
+done
+stop a
+check "$case: the start counted the unknown person" \
+  [ "$(grep -c '"event":"unknown_subject_data"' "$dir/a.out")" = 1 ]
+# before any other program opens a database: the last to close one removes its empty log
+digests >"$dir/digests-before"
+run planned purge-unknown-subjects
+digests >"$dir/digests"
+check "$case: without --confirm the command exits 0 (was $status)" [ "$status" = 0 ]
+check "$case: it counts one person" [ "$(subjects purge_planned planned.out)" = 1 ]
+check "$case: and changes no file" cmp -s "$dir/digests-before" "$dir/digests"
+check "$case: both items are there" [ "$(counted items "$akaibu")" = 2 ]
+run purged purge-unknown-subjects --confirm
+check "$case: with --confirm the command exits 0 (was $status)" [ "$status" = 0 ]
+check "$case: it purged one person" [ "$(subjects purge_completed purged.out)" = 1 ]
+check "$case: one item is left" [ "$(counted items "$akaibu")" = 1 ]
+check "$case: one receipt" [ "$(counted deletion_receipts "$akaibu")" = 1 ]
+check "$case: one tombstone" [ "$(counted tombstones "$koseki")" = 1 ]
+check "$case: ada's account is left" [ "$(counted accounts "$koseki")" = 1 ]
+check "$case: no line names the person" no grep -q -F "$person" "$dir/planned.out" "$dir/purged.out"
+nothing_of_ren
+serve b
+send 200 GET /api/v1/archives/items '' "$ada_cookie"
+check "$case: ada still has the item" grep -q '"title":"kept-item"' "$dir/reply"
+stop b
+check "$case: this start counts nobody" no grep -q '"event":"unknown_subject_data"' "$dir/b.out"
+
+### 8. The same command after kill -9, and beside a server that has the archives alone. Without --confirm it
+### reads the log that the killed server left and leaves both files as they are (ADR 0005, "Operator command
+### lock"). WATCHED: an executable whose command opens the participants' databases as a worker does.
+full_case
+copy_database "$template/before.db" "$koseki"
+copy_database "$template/akaibu.db" "$akaibu"
+serve a
+sign_in ada 201
+send 201 POST /api/v1/archives/items '{"title":"logged-item"}' "$cookie" "$csrf" "$origin"
+kill -9 "$pid"
+wait "$pid" 2>/dev/null
+check "$case: the killed server left a log beside the archives" [ -s "$akaibu-wal" ]
+left() { (cd "$dir" && sha256sum koseki.db akaibu.db akaibu.db-wal); }
+left >"$dir/left-before"
+run planned purge-unknown-subjects
+left >"$dir/left"
+check "$case: without --confirm the command exits 0 (was $status)" [ "$status" = 0 ]
+check "$case: it counts one person" [ "$(subjects purge_planned planned.out)" = 1 ]
+check "$case: and changes no database file, and not the log" cmp -s "$dir/left-before" "$dir/left"
+accounts=$koseki
+koseki=$dir/other.db
+copy_database "$template/before.db" "$koseki"
+serve b
+koseki=$accounts
+for confirm in '' --confirm; do
+  # shellcheck disable=SC2086 # no word when it is empty
+  run "beside$confirm" purge-unknown-subjects $confirm
+  check "$case: refused beside a server of the archives${confirm:+ with $confirm} (was $status)" \
+    [ "$status" = 1 ]
+  check "$case: for the lock of the archives" \
+    grep -q '"event":"command_failed".*"reason":"operator_lock_held".*"service":"fake-akaibu"' \
+      "$dir/beside$confirm.out"
+done
+stop b
+check "$case: nothing is purged" [ "$(counted items "$akaibu")" = 2 ]
 
 printf 'deletion-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -584,18 +584,39 @@ rows of *INVARIANT-SOUND-ROWS*.")
          "DELETE FROM audit_events WHERE kind = 'deletion_finalized'")
         ("completed-deletion-has-its-event" (,gone)
          ,(format nil "UPDATE audit_events SET resource = '~A' WHERE id = '~A'" gone event))
-        ("deletion-event-names-deletion-and-account" (,(invariant-uuid 50))
-         ,(invariant-event 50 "deletion_requested" :subject 11 :actor 11))
-        ("deletion-event-names-deletion-and-account" (,(invariant-uuid 50))
-         ,(invariant-event 50 "deletion_resumed" :resource 11 :actor 11))
+        ;; every stored kind of a deletion, each without the one and without the other
+        ,@(alexandria:mappend (lambda (kind)
+                     (let ((actor (and (member kind '("deletion_requested" "deletion_resumed")
+                                               :test #'string=)
+                                       11)))
+                       (mapcar (lambda (named)
+                                 `("deletion-event-names-deletion-and-account"
+                                   (,(invariant-uuid 50))
+                                   ,(apply #'invariant-event 50 kind :actor actor named)))
+                               '((:subject 11) (:resource 11)))))
+                   (remove-if-not (lambda (kind)
+                                    (or (alexandria:starts-with-subseq "deletion_" kind)
+                                        (alexandria:starts-with-subseq "tombstone_" kind)))
+                                  (mapcar #'cdr +audit-event-kinds+)))
         ,@(mapcar (lambda (kind)
                     `("event-has-its-actor" (,(invariant-uuid 50))
                       ,(invariant-event 50 kind :subject 11 :resource 12)))
                   '("deletion_requested" "deletion_resumed"))
-        ,@(each "finalization-has-no-actor-and-no-request" (list event)
+        ,@(each "deletion-event-of-no-account-has-no-actor-and-no-request" (list event)
                 (lambda (column)
                   (format nil "UPDATE audit_events SET ~A = '~A' WHERE id = '~A'" column gone event))
                 '("actor" "request_id"))
+        ;; the other two kinds that no account and no request causes
+        ,@(alexandria:mappend
+           (lambda (kind)
+             (mapcar (lambda (column)
+                       `("deletion-event-of-no-account-has-no-actor-and-no-request"
+                         (,(invariant-uuid 50))
+                         ,(invariant-event 50 kind :subject 11 :resource 12)
+                         ,(format nil "UPDATE audit_events SET ~A = '~A' WHERE id = '~A'"
+                                  column gone (invariant-uuid 50))))
+                     '("actor" "request_id")))
+           '("deletion_readmitted" "tombstone_recorded"))
         ;; KAC-07: "advance revision once"
         ("account-revision-covers-its-events" (,(invariant-uuid 21))
          ,(format nil "INSERT INTO accounts VALUES ('~A', 'yu', 'Yu', 'deletion-pending', 1, 1, 1)"
@@ -932,10 +953,12 @@ one stays: read from the schema, so that a table of a later migration is among t
                                                 ;; one by its owner has no resource
                                                 :resource (unless (eq :password-changed (car kind))
                                                             (invariant-uuid 12))
-                                                ;; at a start nobody acts
+                                                ;; at a start nobody acts, and nobody finalizes
                                                 :actor (unless (member (car kind)
                                                                        '(:verifier-key-changed
-                                                                         :deletion-finalized))
+                                                                         :deletion-readmitted
+                                                                         :deletion-finalized
+                                                                         :tombstone-recorded))
                                                          (invariant-uuid 11))
                                                 :now 1)))
             +audit-event-kinds+
@@ -952,7 +975,9 @@ one stays: read from the schema, so that a table of a later migration is among t
                        (invariant-event number kind
                                         :subject 11
                                         :actor (unless (member kind '("verifier_key_changed"
-                                                                      "deletion_finalized")
+                                                                      "deletion_readmitted"
+                                                                      "deletion_finalized"
+                                                                      "tombstone_recorded")
                                                                :test #'string=)
                                                  11)
                                         :resource (unless (string= "password_changed" kind) 12)))

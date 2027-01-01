@@ -216,6 +216,11 @@ a usage error with no action."
                   (("migrate" "spine-store" "--confirm") "migrate does not take --confirm")
                   (("backup" "spine-store" "/a" "--backup" "/b")
                    "backup does not take --backup")
+                  (("purge-unknown-subjects" "koseki")
+                   "purge-unknown-subjects takes no argument besides its options")
+                  (("purge-unknown-subjects" "--backup" "/b")
+                   "purge-unknown-subjects does not take --backup")
+                  (("purge-unknown-subjects" "--confirm" "--confirm") "--confirm is given twice")
                   (("migrate" "spine-store" "--force") "unknown option: --force")
                   (("migrate" "spine-store" "--backup") "--backup needs a path")
                   (("migrate" "spine-store" "--backup" "/a" "--backup" "/b")
@@ -247,5 +252,11 @@ a usage error with no action."
   (let ((out (second (command-of "--help"))))
     (dolist (text '("migrate SERVICE [--backup DESTINATION]" "verify-db SERVICE"
                     "backup SERVICE DESTINATION"
-                    "restore SERVICE SOURCE --backup DESTINATION [--confirm]"))
+                    "restore SERVICE SOURCE --backup DESTINATION [--confirm]"
+                    "purge-unknown-subjects [--confirm]"))
       (true (search text out) "~A" text))))
+
+(define-test command-purge-unknown-subjects-is-confirmed-only-by-the-flag
+  ;; the owner's answer 9A. WATCHED: confirmed when the flag is absent
+  (is equal '(:purge-unknown-subjects :confirm? nil) (action-of "purge-unknown-subjects"))
+  (is equal '(:purge-unknown-subjects :confirm? t) (action-of "purge-unknown-subjects" "--confirm")))

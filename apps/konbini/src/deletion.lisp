@@ -10,10 +10,10 @@ NIL when no lock file can be made or opened there. DATABASE-LOCK-HELD passes thr
   (handler-case (and (konbini.lib.sqlite:acquire-database-lock! path) t)
     (konbini.lib.sqlite:database-lock-unavailable () nil)))
 
-(defun %open-locked! (path registry-function)
+(defun %open-locked! (path registry-function role)
   "What %OPEN-CURRENT! answers for the file at PATH, whose lock this process has. A
 KONBINI.LIB.SQLITE:DATABASE-ERROR passes through."
-  (let ((connection (konbini.lib.sqlite:open-connection! path :worker))
+  (let ((connection (konbini.lib.sqlite:open-connection! path role))
         (current? nil))
     (unwind-protect
          (progn
@@ -25,8 +25,8 @@ KONBINI.LIB.SQLITE:DATABASE-ERROR passes through."
       (unless current?
         (konbini.lib.sqlite:close-connection! connection)))))
 
-(defun %open-current! (path registry-function)
-  "A :WORKER connection on the database at PATH whose history is that of the registry that
+(defun %open-current! (path registry-function role)
+  "A connection of ROLE on the database at PATH whose history is that of the registry that
 REGISTRY-FUNCTION answers, or NIL and the reason there is none: :ABSENT when there is no
 file, else a string that KONBINI.LIB.LOGGING:EVENT-CODE? takes. Nothing is left open with a
 reason. The lock comes first: while another process has it, a RESTORE for example, a file
@@ -35,29 +35,33 @@ that is not there is not known to be absent."
       (let ((locked? (%lock-for-opening! path)))
         (cond ((konbini.lib.sqlite:database-file-absent? path) (values nil :absent))
               ((not locked?) (values nil "database_lock_unavailable"))
-              (t (%open-locked! path registry-function))))
+              (t (%open-locked! path registry-function role))))
     (konbini.lib.sqlite:database-lock-held () (values nil "database_lock_held"))
     (konbini.lib.sqlite:database-error (condition)
       (values nil (first (%database-reason condition))))))
 
-(defun %call-with-deletion-opening (spec configuration function)
+(defun %call-with-deletion-opening (spec configuration function &key (role :worker))
   "CALL-WITH-DELETION-OPENING without an application, at the path that CONFIGURATION, an
 EFFECTIVE-CONFIG, holds for SPEC. The caller sees to it that the service of SPEC is not
 started or stopped meanwhile: this is for a time when no participant runs, the
 reconciliation of a start and an operator command (ADR 0002, \"Startup
-reconciliation\")."
+reconciliation\"). ROLE is that of the connection. With :VERIFIER, for a FUNCTION that only
+reads, the close moves no log that a killed process left into the database file; an empty
+log, such as the reading itself makes, is removed."
   (check-type spec service-spec)
   (check-type (service-spec-deletion-participant spec) string)
   (check-type function function)
-  (multiple-value-bind (connection reason)
-      (%open-current! (konbini.lib.config:config-value
-                       configuration (database-path-key (service-spec-name spec)))
-                      (service-spec-migration-registry spec))
-    (cond (connection
-           (unwind-protect (multiple-value-call #'values :opened (funcall function connection))
-             (konbini.lib.sqlite:close-connection! connection)))
-          ((eq :absent reason) :absent)
-          (t (values :unavailable reason)))))
+  (let ((path (konbini.lib.config:config-value
+               configuration (database-path-key (service-spec-name spec)))))
+    (multiple-value-bind (connection reason)
+        (%open-current! path (service-spec-migration-registry spec) role)
+      (cond (connection
+             (unwind-protect (multiple-value-call #'values :opened (funcall function connection))
+               (konbini.lib.sqlite:close-connection! connection)
+               (when (eq :verifier role)
+                 (%remove-empty-companions! path))))
+            ((eq :absent reason) :absent)
+            (t (values :unavailable reason))))))
 
 (defun %admit-opening! (application spec)
   "Count an opening on the database of SPEC, an enabled service of APPLICATION, and return

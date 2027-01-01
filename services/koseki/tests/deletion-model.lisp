@@ -282,10 +282,15 @@ has recovered."
   (:resume)             :RESUMED or :OPERATION-NOT-BLOCKED
   (:clock :due)         the time of the lease's expiry, or that at which the work is due, when it is ahead
   (:clock :almost)      one millisecond before
-  (:clock :back)        more than an hour and a lease earlier: a clock that had run ahead is set right"
+  (:clock :back)        more than an hour and a lease earlier: a clock that had run ahead is set right
+  (:record)             KAC-12, of what INITIAL-WORK made for no participant: :COMPLETED. \"The last edge is
+                        not a step of the worker\", and no command after it changes anything"
   (destructuring-bind (name &optional argument) command
     (ecase name
       (:request (values state :existing-operation))
+      (:record (assert (null (getf state :participants)))
+       (values (changed state :state :completed :next-due nil :completed-at (getf state :now))
+               :completed))
       (:look (values state (next-step state)))
       (:claim
        ;; "the worker's claim gate is open ...; operation due (pending, or retry with next-eligible time

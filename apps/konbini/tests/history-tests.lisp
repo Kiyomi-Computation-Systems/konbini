@@ -62,23 +62,24 @@ when the table answers another row somewhere."
 
 ;;; The generated case
 
-(defparameter +hx-operations+ '(:lock :construct :preflight :start :health))
+(defparameter +hx-operations+ '(:lock :construct :preflight :start :health :reconcile))
 
 (defun gen-history-case ()
-  "A tuple of twenty-two draws: the service count, five ranking keys, the pair
+  "A tuple of twenty-three draws: the service count, five ranking keys, the pair
 mask of the dependencies, five handle counts, the startup injection (kind,
 service, operation), the teardown injection (kind, service, handle), the
-second stop and the worker injection (kind, reporting service, service it
-reports for)."
+second stop, the worker injection (kind, reporting service, service it
+reports for) and whether one service has a reconciliation port."
   (apply #'gen-tuple
          (gen-integer 0 4)
          (append (make-list 5 :initial-element (gen-integer 0 9))
                  (list (gen-integer 0 1023))
                  (make-list 5 :initial-element (gen-integer 0 3))
-                 (list (gen-integer 0 9) (gen-integer 0 4) (gen-integer 0 4)
+                 (list (gen-integer 0 9) (gen-integer 0 4) (gen-integer 0 5)
                        (gen-integer 0 4) (gen-integer 0 4) (gen-integer 0 2)
                        (gen-integer 0 1)
-                       (gen-integer 0 7) (gen-integer 0 4) (gen-integer 0 4)))))
+                       (gen-integer 0 7) (gen-integer 0 4) (gen-integer 0 4)
+                       (gen-integer 0 1)))))
 
 (defstruct (hx-case (:copier nil))
   "A decoded case."
@@ -96,22 +97,32 @@ reports for)."
   second-stop?
   worker-kind
   worker-service
-  worker-target)
+  worker-target
+  ;; the index of the service that has a reconciliation port, or NIL
+  reconciler)
 
 (defun hx-name (index)
   "The name of the generated service INDEX."
   (format nil "s~D" index))
 
-(defun hx-dependencies (count keys mask)
+(defun hx-lowest (count keys)
+  "The index of the service of the lowest rank of COUNT, which depends on none."
+  (first (sort (alexandria:iota count) #'<
+               :key (lambda (index) (+ (* 8 (nth index keys)) index)))))
+
+(defun hx-dependencies (count keys mask reconciler)
   "For each of COUNT services, the names it depends on: of each pair with its
-bit set in MASK, the one of higher rank depends on the other, so no cycle."
+bit set in MASK, the one of higher rank depends on the other, so no cycle. Each
+but RECONCILER, an index of the lowest rank or NIL, depends on that one too."
   (let ((rank (lambda (index) (+ (* 8 (nth index keys)) index))))
     (mapcar (lambda (index)
               (mapcar #'hx-name
                       (remove-if-not
                        (lambda (other)
                          (and (/= other index)
-                              (logbitp (mod (+ (* 5 (min index other)) (max index other)) 10) mask)
+                              (or (eql other reconciler)
+                                  (logbitp (mod (+ (* 5 (min index other)) (max index other)) 10)
+                                           mask))
                               (< (funcall rank other) (funcall rank index))))
                        (alexandria:iota count))))
             (alexandria:iota count))))
@@ -131,19 +142,24 @@ bit set in MASK, the one of higher rank depends on the other, so no cycle."
   "The HX-CASE of the draws ITEMS."
   (destructuring-bind (count-draw k0 k1 k2 k3 k4 mask h0 h1 h2 h3 h4 kind service operation
                        teardown-kind teardown-service teardown-handle second
-                       worker-kind worker-service worker-target)
+                       worker-kind worker-service worker-target reconciles)
       items
     (let* ((count (1+ (mod count-draw 5)))
            (kind (mod kind 10))
            (operation (if (= kind 9)
                           :lock
-                          (nth (mod operation 5) +hx-operations+))))
+                          (nth (mod operation 6) +hx-operations+)))
+           (keys (list k0 k1 k2 k3 k4))
+           (reconciler (and (or (= 1 (mod reconciles 2)) (eq :reconcile operation))
+                            (hx-lowest count keys))))
       (make-hx-case :count count
                     :names (mapcar #'hx-name (alexandria:iota count))
-                    :dependencies (hx-dependencies count (list k0 k1 k2 k3 k4) mask)
+                    :reconciler reconciler
+                    :dependencies (hx-dependencies count keys mask reconciler)
                     :handle-counts (subseq (list h0 h1 h2 h3 h4) 0 count)
                     :startup-kind kind
-                    :startup-service (mod service count)
+                    ;; only the service that has the port can fail there
+                    :startup-service (if (eq :reconcile operation) reconciler (mod service count))
                     :startup-operation operation
                     :startup-category (hx-startup-category kind operation)
                     :teardown-kind (mod teardown-kind 5)
@@ -281,6 +297,34 @@ operation already does."
                        :error
                        (hx-startup-action case))))))
 
+(defun hx-call-reconciling (case world function)
+  "Call FUNCTION while a pass of a start, in the place of REAL's, which wants a database, is the
+script's :RECONCILE of the service that has the port: it logs that it ran, does what the script says,
+asks the checkpoint and answers. An error of the script is a pass that failed."
+  (sb-int:encapsulate
+   'konbini.app::reconcile-at-start! 'hx-reconcile
+   (lambda (real spec service &key checkpoint on-unknown &allow-other-keys)
+     (declare (ignore real))
+     (fk-log! world (service-spec-name spec) :reconcile)
+     (let ((failed? (handler-case
+                        (progn (fk-act! world (getf (fk-service-script service) :reconcile :ok) nil)
+                               nil)
+                      (fk-error () t))))
+       (funcall checkpoint)
+       (fk-log! world (service-spec-name spec) :pass-went-on)
+       (cond (failed? (values :failed (and (oddp (hx-case-count case)) "reader") "database_busy"))
+             (t (funcall on-unknown '(("archives" . 0)))
+                :reconciled)))))
+  (unwind-protect (funcall function)
+    (sb-int:unencapsulate 'konbini.app::reconcile-at-start! 'hx-reconcile)))
+
+(defun hx-reconciliation-port ()
+  "A port whose operations are never called."
+  (mappend (lambda (key) (list key (lambda (&rest arguments)
+                                     (declare (ignore arguments))
+                                     (error 'fk-error))))
+           +reconciliation-operations+))
+
 (defun hx-run (case)
   "Run CASE and return the world and the application, stopped."
   (let* ((world (make-fk-world :lock-script (hx-lock-script case)))
@@ -288,11 +332,17 @@ operation already does."
                           (hx-case-names case) (alexandria:iota (hx-case-count case))))
          (profile (make-profile
                    :id :history
-                   :services (mapcar (lambda (name dependencies)
-                                       (fk-spec world name :depends dependencies :scripts scripts))
-                                     (hx-case-names case) (hx-case-dependencies case))))
+                   :services (mapcar (lambda (name dependencies index)
+                                       (fk-spec world name
+                                                :depends dependencies :scripts scripts
+                                                :reconciliation
+                                                (and (eql index (hx-case-reconciler case))
+                                                     (hx-reconciliation-port))))
+                                     (hx-case-names case) (hx-case-dependencies case)
+                                     (alexandria:iota (hx-case-count case)))))
          (application (fk-application world profile)))
-    (when (eq :running (start-application! application))
+    (when (eq :running (hx-call-reconciling case world
+                                            (lambda () (start-application! application))))
       (when (eq :running (hx-worker-point case))
         (fk-report! world (hx-worker-target-name case) :worker-terminal "w" t))
       (stop-application! application))
@@ -375,6 +425,27 @@ ran never."
                 (remove-duplicates (mapcar #'fk-handle-service (fk-world-handles world))
                                    :test #'string=)))))
 
+(defun hx-reconciled-ok? (case events)
+  "The pass of a start ran right after the service that has the port had started and before any
+other started, once; and where the injection ended it, none did (ADR 0007, \"Deletion
+reconciliation at startup\"; ADR 0012, \"Rules\"). Without a port there was none."
+  (let ((starts (remove-if-not (lambda (event) (member (second event) '(:start :reconcile)))
+                               events))
+        (name (and (hx-case-reconciler case) (hx-name (hx-case-reconciler case)))))
+    (if (null name)
+        (null (find :reconcile starts :key #'second))
+        (and (<= (count :reconcile starts :key #'second) 1)
+             (or (null starts) (equal (list name :start) (first starts)))
+             (or (null (rest starts)) (equal (list name :reconcile) (second starts)))
+             (or (null (find :health events :key #'second)) (rest starts))
+             (or (eq :none (hx-case-startup-category case))
+                 (not (eq :reconcile (hx-case-startup-operation case)))
+                 (and (= 2 (length starts))
+                      ;; a stop and a deadline leave the pass by its checkpoint
+                      (eq (eq :error (hx-case-startup-category case))
+                          (and (find :pass-went-on events :key #'second) t))))
+             t))))
+
 (defun hx-order-ok? (case application events)
   "The ordering rules of the verification plan over the event log EVENTS."
   (let* ((registry (mapcar #'service-runtime-name (application-services application)))
@@ -423,7 +494,7 @@ ran never."
 injection and where it lands, and the teardown injection."
   (format nil "~D service~:P ~{~A~^, ~} (start order ~{~A~^ ~}); startup injection ~(~A~) ~
 at ~A of ~A (kind ~D); teardown injection ~(~A~) at ~A (handle ~D); ~:[one stop~;a second stop~]; ~
-worker injection ~(~A~) of ~A for ~A"
+worker injection ~(~A~) of ~A for ~A; the port is of ~A"
           (hx-case-count case)
           (mapcar (lambda (name dependencies)
                     (format nil "~A~@[ after ~{~A~^ ~}~]" name dependencies))
@@ -439,7 +510,8 @@ worker injection ~(~A~) of ~A for ~A"
           (hx-case-second-stop? case)
           (hx-worker-point case)
           (hx-name (hx-case-worker-service case))
-          (hx-worker-target-name case)))
+          (hx-worker-target-name case)
+          (and (hx-case-reconciler case) (hx-name (hx-case-reconciler case)))))
 
 (defun hx-worker-tally-key (point)
   "The key under which the cases with the worker injection POINT are counted."
@@ -489,10 +561,20 @@ that counts the categories seen."
                     (every (lambda (entry)
                              (not (eq :mismatch (hx-replay-service (service-runtime-rows entry)))))
                            (application-services application)))
-              (cons :order (hx-order-ok? case application (fk-events world))))))
+              (cons :order (hx-order-ok? case application (fk-events world)))
+              (cons :reconciled (hx-reconciled-ok? case (fk-events world))))))
       (incf (gethash (if (eq category :none) teardown category) tallies 0))
       (when (hx-worker-point case)
         (incf (gethash (hx-worker-tally-key (hx-worker-point case)) tallies 0)))
+      (when (hx-case-reconciler case)
+        (incf (gethash (if (and (eq :reconcile (hx-case-startup-operation case))
+                                (not (eq :none category)))
+                           (ecase category
+                             (:error :reconcile-error)
+                             (:stop-silent :reconcile-stop)
+                             (:deadline-silent :reconcile-deadline))
+                           :reconcile)
+                       tallies 0)))
       (let ((failed (find nil checks :key #'cdr)))
         (when failed
           (error "history check ~(~A~) failed for category ~(~A~), rows ~S~%  case: ~A"
@@ -516,6 +598,7 @@ that counts the categories seen."
                         :deadline-silent :lock-held :drain-error :stop-error
                         :release-error :deadline-bites :worker-preflight :worker-start
                         :worker-health :worker-running :worker-drain :worker-stop
-                        :worker-stopped))
+                        :worker-stopped :reconcile :reconcile-error :reconcile-stop
+                        :reconcile-deadline))
       (true (>= (gethash category tallies 0) 10)
             "only ~D cases of ~(~A~)" (gethash category tallies 0) category))))
