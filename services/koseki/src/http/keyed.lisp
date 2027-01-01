@@ -33,8 +33,7 @@ it."
 (defun %not-replayable-members (metadata)
   "The extension members of credential_secret_not_replayable for METADATA, the JSON object of what
 is safe to say of the credential that was made: (NAME . VALUE) conses. THE ONE PLACE OF THIS CHOICE,
-which is still open with the owner (question 2 of the batch's plan): one member, credential, that
-holds them all. The example and the schema accounts.CredentialMember in openapi.yaml have to agree."
+which the owner made on 2027-01-01 (MD-LIF-131): one member, credential, that holds them all. The example and the schema accounts.CredentialMember in openapi.yaml have to agree."
   (list (cons "credential" metadata)))
 
 (defun %metadata? (value)

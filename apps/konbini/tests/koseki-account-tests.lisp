@@ -158,7 +158,7 @@
        (is = 0 (ksi-count path "idempotency_records"))))))
 
 (define-test a-patch-of-an-administrator-is-refused-by-the-first-reason
-  ;; ADR 0014, AC 16: 403 before 428, 422, 404, 412 and last_admin; the state model for the rest.
+  ;; ADR 0014, AC 14: 403 before 428, 422, 404, 412 and last_admin; the state model for the rest.
   ;; WATCHED: the claim after the guard; 412 before 404; the path judged after the account is read
   (ksa-call
    (lambda (application port events path)

@@ -5,6 +5,9 @@
 
 * Status
 
+Closed on 2027-01-01: every exit criterion is ticked against a test that was
+watched failing ("Review record", the last row; MD-LIF-132).
+
 Approved by the owner on 2026-12-28. The approval also accepts the Koseki
 state model, whose own text makes that a condition of building (decision
 2).
@@ -138,6 +141,7 @@ The owner's non-goals for this phase, proposed:
 | ADR 0002 AC 8 as worded: after this phase one provider of four is real | 4 to 6 | P2 decision 22 |
 | CORS and the =:transport= route kind. Phase 3 registers no =OPTIONS= route, writes the =Origin= check against a set that today has one member, returns the CSRF token in a body, and keeps bearer requests free of =Origin= and CSRF rules | its own package before the first client | owner, 2026-12-24 |
 | =/metrics=; the release gate against fakes in =full=; the executable started with no network; the release of =full= | 7 | P2 "Out of scope"; P2 decision 22 |
+| ADR 0012 AC 45's clause that a worker's result is discarded once the fence has moved: the fixture participant has no worker | 4 | MD-LIF-123; the WP41 review |
 | A =/standalone= system for Koseki | not planned | new-service checklist: optional |
 
 Spike code is never copied into the product.
@@ -918,66 +922,66 @@ scope", not here.
 
 ** Accounts and credentials (ADR 0014, ADR 0004, ADR 0012)
 
-- [ ] ADR 0014 AC 1 to 35, 37 to 45 and 47 to 56, and AC 60. AC 36 and 57
+- [X] ADR 0014 AC 1 to 35, 37 to 45 and 47 to 56, and AC 60. AC 36 and 57
   to 59 were met in Phase 2 and are repeated with real operations (WP20 to
   WP39).
-- [ ] ADR 0004 AC 1 to 6 and 9, and AC 7 for everything but legacy
+- [X] ADR 0004 AC 1 to 6 and 9, and AC 7 for everything but legacy
   ciphertext and imported tokens (WP20 to WP29, WP39).
-- [ ] ADR 0012 AC 1 to 14, 50 and 51 (WP23 to WP31, WP36).
-- [ ] Each of the 67 live transitions has its row of the coverage manifest
+- [X] ADR 0012 AC 1 to 14, 50 and 51 (WP23 to WP31, WP36).
+- [X] Each of the 67 live transitions has its row of the coverage manifest
   complete, or carries an exception the owner gave (all of stages C to E).
 
 ** Deletion (ADR 0012, ADR 0007, ADR 0002, ADR 0005)
 
-- [ ] ADR 0012 AC 15 to 39, 42 and 46 to 49, and the command half of AC 40,
+- [X] ADR 0012 AC 15 to 39, 42 and 46 to 49, and the command half of AC 40,
   with the fixture participant (AC 42 in WP22); AC 43 to 45 with the fixture participant's
   fence, marked provisional until Phase 4 (WP33 to WP38).
-- [ ] ADR 0007 AC 17 to 23, 28 and 31 to 33, AC 26 and 27 as far as one
+- [X] ADR 0007 AC 17 to 23, 28 and 31 to 33, AC 26 and 27 as far as one
   leased item reaches, the lease half of 16, the second sentence of 36,
   and AC 37 to 42 with a participant enabled, disabled and with no file;
   AC 5 and 47 with Koseki's two workers (WP32, WP33, WP35, WP37, WP38).
-- [ ] The participant bullets of ADR 0002's "Profile and activation
+- [X] The participant bullets of ADR 0002's "Profile and activation
   checks", and the second sentence of AC 11 (WP33, WP35, WP36, WP38).
-- [ ] ADR 0005 AC 4 and 9; AC 6 for Koseki and for a participant; AC 7 for
+- [X] ADR 0005 AC 4 and 9; AC 6 for Koseki and for a participant; AC 7 for
   =create-admin= and =purge-unknown-subjects=; the second sentence of AC 8;
   AC 18 to 21 (WP12, WP19, WP22, WP33, WP38).
-- [ ] ADR 0001 EV 12 (WP35).
-- [ ] APP-03's and APP-09's Koseki effects leave =planned= (WP37, WP38).
+- [X] ADR 0001 EV 12 (WP35).
+- [X] APP-03's and APP-09's Koseki effects leave =planned= (WP37, WP38).
 
 ** The request path (ADR 0003, ADR 0008, ADR 0018)
 
-- [ ] The process test of the request stages with Koseki's real stage 1
+- [X] The process test of the request stages with Koseki's real stage 1
   before stage 3; ADR 0015 AC 13, both halves; ADR 0007 AC 43 with real
   authentication (WP40).
-- [ ] ADR 0003 AC 2 for the administration mount (WP10, WP26).
-- [ ] ADR 0003 EV 12 and 32 to 37 in full, the fence form of EV 36 being
+- [X] ADR 0003 AC 2 for the administration mount (WP10, WP26).
+- [X] ADR 0003 EV 12 and 32 to 37 in full, the fence form of EV 36 being
   Phase 4; AC 7, 8, 11 and 12 as far as accounts reach; a first instance
   of EV 13; AC 6 by review, and EV 41 with a real service (WP8, WP15,
   WP26, WP28, WP34, WP39, WP40).
-- [ ] ADR 0008 AC 10's security requirement, with an operation that refuses
+- [X] ADR 0008 AC 10's security requirement, with an operation that refuses
   tokens (WP6, WP27).
-- [ ] A =429= and a =406= on the built executable (WP40).
-- [ ] Stage 1 rules that read the body, and the budget's slot (WP7).
+- [X] A =429= and a =406= on the built executable (WP40).
+- [X] Stage 1 rules that read the body, and the budget's slot (WP7).
 
 ** Libraries and conformance (ADR 0018, ADR 0002)
 
-- [ ] =konbini.lib.idempotency= with its interface reviewed against the
+- [X] =konbini.lib.idempotency= with its interface reviewed against the
   other three services' records; =konbini.lib.leases= with both charging
   modes; =konbini.lib.deletion= in its first version (WP13, WP16, WP18).
-- [ ] ADR 0018 AC 9 (WP12).
-- [ ] =make lint= judges Koseki; its runs are exactly ADR 0018's four, each
+- [X] ADR 0018 AC 9 (WP12).
+- [X] =make lint= judges Koseki; its runs are exactly ADR 0018's four, each
   watched failing once, and nothing is pending (WP2, WP27, WP28, WP37).
-- [ ] Koseki's systems load independently and without side effects, within
+- [X] Koseki's systems load independently and without side effects, within
   a limit restated after the second look at FL-BND-02 (WP19).
 
 ** Profiles, configuration and runtime (ADR 0002, ADR 0009, ADR 0015)
 
-- [ ] =full= binds =accounts= to Koseki; =fake-koseki= is gone; the other
+- [X] =full= binds =accounts= to Koseki; =fake-koseki= is gone; the other
   three providers are still fakes; ADR 0001 EV 7 and 11 on Koseki's
   constructor (WP27).
-- [ ] ADR 0009 AC 6 and 8, and AC 9 for Koseki's keys (WP21, WP33).
+- [X] ADR 0009 AC 6 and 8, and AC 9 for Koseki's keys (WP21, WP33).
 - [X] The cursor key is a secret reference; CD-43 is closed (WP4).
-- [ ] One =libargon2= version in the container, CI and the image; the hash
+- [X] One =libargon2= version in the container, CI and the image; the hash
   half of ADR 0007 AC 46 (WP5, WP20, WP40).
 
 ** Carried debt
@@ -989,7 +993,7 @@ scope", not here.
 
 ** The exit sentence
 
-- [ ] A service that is not Koseki receives an immutable request context
+- [X] A service that is not Koseki receives an immutable request context
   for an authenticated request, in process (WP23) and on the built
   executable (WP27, WP40), and its closure holds no Koseki system.
 
@@ -2179,6 +2183,48 @@ Built by two builders on disjoint files, then one review and a fixer.
   status; ADR 0015's memory rule against MD-LIF-124; the CI minutes of
   the image of =full=.
 
+** From WP41
+
+The close: an exit review that read every criterion against the tests, the
+coverage manifest, the operator's notes, and the tests the review found
+missing. Seven agents and the foreman; one read-only review of the close.
+
+- The exit review ticked 16 of the 24 open boxes and refused 8: six had a
+  criterion held only in part, two waited on the manifest. Its table, one
+  line for each criterion, was the working evidence; the tests it names are
+  in the manifest and in the boxes' packages.
+- Seventeen tests were written for what was held in part, each watched
+  failing, and none found a defect of the product: an administrator's
+  token reads another subject's sessions and tokens (ADR 0014 AC 16); a
+  setup token lives as long as the configuration says (AC 4); requests
+  that Koseki let in fill the gate from inside their handlers (ADR 0007 AC
+  43); a second =serve= on Koseki's database is refused by Koseki's lock
+  (ADR 0005 AC 6); a purge held past the grace is not committed and the
+  next process finishes it, in process after the purge has written and on
+  the executable while it waits for the lock (ADR 0012 AC 24, ADR 0007 AC
+  20); a start with a disabled participant warns, purges and deletes again
+  (ADR 0007 AC 37 to 39); a hash held past the deadline is not interrupted
+  and the status is 1 (AC 46); a supervisor with a moving clock judges
+  both workers not stalled, and stalled without their heartbeats or
+  progress (AC 31, AC 36).
+- The races of PST-05, AUD-02 and IDM-01 have tests, and so has every
+  cleanup against a finalization, and a token stored before its account
+  ends (TOK-05). Each order is driven on two real connections, with a
+  third refused the lock.
+- The manifest: the 67 live rows of Koseki, APP-03 and APP-09 are
+  complete. A row's =mutation_id= names the ledger row of the batch that
+  built it, FL-KOS-MUT-01 to -08 (MD-LIF-131, item 10).
+- The tests pin two things the model leaves to be read: an API token
+  outlives the session it was made in; a request that read its clock one
+  millisecond before the 24-hour edge, with a cleanup committed first,
+  runs as new (MD-LIF-132).
+- The README has the operator's notes: the first administrator, =audit=,
+  the order of a restore, what a deletion leaves in a database file, a lost
+  verifier key, deletions that stop, and Koseki's keys. The table of keys
+  is written by hand and no test holds it to the code.
+- Not held by a test on the executable: the purge that has written and is
+  held past the grace; the image's one =libargon2=, which CI alone shows.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -2217,3 +2263,4 @@ Built by two builders on disjoint files, then one review and a fixer.
 | 2026-12-31 | A skeleton writer, five builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP34 to WP37 as built | No blocking finding. The review drove about 4,500 deletions through random histories on a real database, with =audit= after every step, and placed a whole deletion inside 17 other requests: no violation, nobody purged unadmitted, nothing of another person changed, none stuck or lost. Two sentences of the records are held by nobody: the worker polls and is not woken, and no deadline of half the lease is computed. A clock that ran far ahead delayed a deletion by its error; the owner chose the bound of an hour. Of 32 planted defects 2 survived, both harmless. | MD-LIF-128, FL-APP-26 |
 | 2027-01-01 | A skeleton writer, four builders in parallel (one on Sonnet), an integrator, one read-only review, a fixer, the foreman | WP38 as built | No wrongful deletion or purge in 720 runs over Koseki and two participants each current, older or absent and a person in every state, with everybody else's rows compared and =audit= after each; no dry run that writes in 216 pairs; no line that lies. Missing: the notice of =restore= that the next start reconciles, and the operator's notes of MD-LIF-16 and MD-LIF-17. A malformed row of Koseki's own was purged for and left a bad receipt before the refusal; only damage makes one. Of 34 planted defects 3 survived. | MD-LIF-129 |
 | 2027-01-01 | Two builders in parallel, one read-only review, a fixer, the foreman | WP39 and WP40 as built | No defect of the product, no live leak, nothing that forces an error answer in a production build. Nobody held that the secrets of API tokens and setup tokens are random: one secret fixed at build passed every suite, since tokens still differed by their identifier. One process check of the order of the fence and the rate limit passed a defect when the window rolled between two lines. The search missed the error stream of operator commands, the last characters of a secret and a misaligned Base64. | MD-LIF-130 |
+| 2027-01-01 | An exit review, a manifest writer, a writer of the operator's notes, four builders in parallel, one read-only review of the close, the foreman | WP41: the close | The exit review refused 8 of 24 boxes: the criteria were built, and for eleven of them no test would have failed had they not been. Seventeen tests were written and watched failing; none found a defect of the product. The review of the close planted 21 defects: the new tests caught 18 and older tests the other 3. It found no tick and no complete row that was untrue, read more than twenty rows of the manifest, and held the README to the code in more than ten facts. Corrected after it: the note on a lost verifier key, which named only tokens without expiry; two weak cells of the manifest; a row of "Out of scope" for the worker clause of ADR 0012 AC 45; a variable of a process script that hid the library's own; three comments that named the wrong criterion | The owner's decisions of the day (MD-LIF-131) and what the close decided (MD-LIF-132). For Phase 4: the 16 KiB bound on headers, the split of CI's check job and SBCL 2.7.0 are packages of their own before it; the fence's worker clause; =konbini-rearchitecture-approach.org= still gives the memory rule as heap plus 512 MiB |

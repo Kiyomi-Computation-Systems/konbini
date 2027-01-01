@@ -17,12 +17,13 @@ bookmarks, Shimbun for RSS, Tenki for weather) and shared libraries. The build
 profile decides which services are compiled into the binary, and the
 environment decides which of them run.
 
-Today the repository holds the platform spine, Phase 1 of the plan, which is
-complete, the API front door, Phase 2, which is complete too, and Koseki, the
-first product service, which Phase 3 builds. There are two profiles: the test
-profile =spine=, which holds two fixture services, and =full=, which binds the
-accounts capability to Koseki and a fixture provider to each of the other three
-until their services are built. Plans and decision records are in =.plans/=.
+Phases 1 to 3 of the plan are complete, Phase 3 as of 2027-01-01. The
+repository holds the platform spine, the API front door, and Koseki, the first
+product service, which is built. The next is Phase 4, the Akaibu service
+cutover. There are two profiles: the test profile =spine=, which holds two
+fixture services, and =full=, which binds the accounts capability to Koseki
+and a fixture provider to each of the other three until their services are
+built. Plans and decision records are in =.plans/=.
 
 ** Building
 
@@ -128,11 +129,36 @@ same time, from before the deletion. That also brings back everything else
 that was deleted since then, and loses everything written since then. This is
 the limit of what a restore can do.
 
+To restore:
+
+1. Stop =serve=.
+2. Run =restore SERVICE SOURCE --backup DESTINATION --confirm= for each
+   database to put back. Where the result says =migrate_needed=, run
+   =migrate SERVICE --backup DESTINATION=, unless you are rolling back to an
+   older build.
+3. If you want to see the unknown subjects first (see below), run
+   =purge-unknown-subjects= without =--confirm=.
+4. Start =serve=. It reconciles after Koseki has started and before any other
+   service starts.
+5. After a restore of the accounts database, repeat every deletion made since
+   the backup was taken.
+
 Backups keep data of deleted people. A backup older than a deletion holds the
 data of that person, and so does the copy that =restore= or =migrate= makes
 (=--backup=) of a database that no start has reconciled yet. Delete these
 backups and their manifests yourself when a deletion is to be final; no
 command does it.
+
+*** What a deletion leaves in a database file
+
+After a deletion, no SQL query finds the person's names or password verifier,
+and the write-ahead log is emptied. While a reader holds a transaction open,
+the log is emptied later, at a maintenance run. A deleted person's data can
+still remain in the unused space of a database file until those pages are
+reused. This is rare, no query reads it, and only someone who holds the file
+can. A backup copies pages, so it can carry such data too. No command of
+Konbini's vacuums a database. If you need the data gone, stop the application
+and run SQLite's =VACUUM= on the file.
 
 *** Purging unknown subjects
 
@@ -171,12 +197,13 @@ their data.
 *** A start that is refused
 
 A start that cannot finish the reconciliation is refused: =startup_refused=
-with the reason =deletion_reconciliation_failed=, and no service that holds data
-of people starts.
-=participant= names the service whose database it is about. Without
-=participant= it is the accounts database. =purge-unknown-subjects= can be
-refused for the same reasons. Mend the named database by hand, or end what holds it,
-and start again. =detail= says what was wrong:
+with the reason =deletion_reconciliation_failed=. Koseki has started by then.
+No other service starts after it, the application never listens, and the
+process stops with status 1. =participant= names the service whose database it
+is about. Without =participant= it is the accounts database.
+=purge-unknown-subjects= can be refused for the same reasons. Mend the named
+database by hand, or end what holds it, and start again. =detail= says what was
+wrong:
 
 | =detail= | Meaning |
 |----------+---------|
@@ -192,7 +219,8 @@ and start again. =detail= says what was wrong:
 A start whose reconciliation runs past
 =KONBINI_APPLICATION_STARTUP_DEADLINE_MS= stops with
 =startup_deadline_exceeded=. The repairs it made are kept, and the next start
-continues with the rest.
+continues with the rest. With the default deadline, a restore that calls for
+more than about 30,000 purges needs more than one start.
 
 SBCL's runtime takes five options anywhere on the command line:
 =--dynamic-space-size=, =--control-stack-size=, =--tls-limit=,
@@ -200,8 +228,67 @@ SBCL's runtime takes five options anywhere on the command line:
 
 A service can add commands of its own. Koseki's are =create-admin=, which
 makes an administrator with the password that a reference names, and =audit=,
-which reads its database and says what is wrong in it. No released profile
-holds Koseki yet, so no released image has them.
+which reads its database and says what is wrong in it. The =full= profile holds
+Koseki and is not released; =spine= has no Koseki. Both commands need the same
+configuration as =serve= (see "Koseki's keys") and a migrated accounts
+database: run =migrate koseki= first, or they are refused with
+=database_not_migrated=.
+
+*** Creating the first administrator
+
+#+begin_src sh
+konbini create-admin --login-name NAME --password-ref REFERENCE [--display-name TEXT]
+#+end_src
+
+=REFERENCE= is =env:NAME= or =file:/absolute/path=, never the password itself.
+The command does not prompt or read standard input. Without =--display-name=
+the login name is used. It writes to the database, so it does not run beside
+=serve=: it fails with =operator_lock_held=.
+
+It makes an active administrator with that password, and nothing more has to
+be set up before that account signs in. It prints one line, =admin_created=,
+with the new =subject_id=, and exits 0. A refused run prints =command_failed=,
+exits 1 and changes nothing. The =reason= is =login_name_invalid=,
+=display_name_invalid=, =password_too_short=, =password_too_long=,
+=password_blocked= or =login_name_conflict=, among others. A second run with
+the same login name is a =login_name_conflict= and leaves the account and its
+password as they are. A run with another name makes another administrator, at
+any time: this is the way back in when no administrator can sign in, which a
+start reports as =no_active_admin=.
+
+*** Auditing the accounts database
+
+=konbini audit= reads the accounts database, changes nothing and runs beside
+=serve=. It prints one line for each broken invariant, =invariant_violated=
+or, for a warning, =invariant_warning=, with the =invariant=, the =count= of
+rows and, where there are any, up to five identifiers in =subjects=. The line
+=audit_completed= follows, with the numbers of =checks=, =violations= and
+=warnings=. With a violation the command also prints =command_failed= with the
+reason =invariants_violated= and exits 1. With warnings only it exits 0.
+
+*** A lost verifier key
+
+If the key file of a token verifier key is lost while a live API token or a
+live setup token uses it, a start with only a new key is refused
+(=verifier_generation_in_use=), so nothing runs to revoke them. A token
+without expiry never ends by itself. The way out:
+
+1. Set =KONBINI_KOSEKI_TOKEN_VERIFIER_PREVIOUS_KEY_REF= to any new random
+   key, not the current one, and
+   =KONBINI_KOSEKI_TOKEN_VERIFIER_PREVIOUS_KEY_LABEL= to the lost label.
+2. Start. It warns =verifier_key_replaced=: the old key's tokens are refused.
+3. Revoke every live API token of that label, and let its setup tokens end
+   or issue new ones. The API shows each token's =key_generation=.
+4. Remove the two previous-key variables, which retires the label. The start
+   is refused again while a live token of that label is left.
+
+*** When deletions stop
+
+A database error other than a busy database ends the run of the worker that
+deletes accounts, and it is started again. The log says =worker_failure=. Once
+the restart limit is used (=KONBINI_APPLICATION_WORKER_RESTART_MAX= within
+=KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS=), the log says
+=worker_terminal= and deletions wait until the process is restarted.
 
 ** Configuration
 
@@ -210,8 +297,8 @@ shell reads them. One variable of the HTTP library also changes what the
 process does: with =SERVER_STARTER_PORT= set, the listener refuses to start.
 Do not set it. The list below is generated from the configuration declarations
 by =make readme=, and a test fails when this file and the declarations differ.
-It covers the application's own keys only: no service is in a released profile
-yet, so no service key is listed.
+It covers the application's own keys only. Koseki's are listed under "Koseki's
+keys" below.
 
 A secret is never given as a value. Its variable holds =env:NAME=, which
 names another environment variable, or =file:/absolute/path=, which names a
@@ -278,6 +365,63 @@ plain HTTP is allowed. Behind a reverse proxy, set
 =KONBINI_APPLICATION_PROXY_TRUSTED_ADDRESSES= to the address the proxy connects
 from, or every =/api/v1= request is refused. =/health= and =/health/ready= are
 not affected.
+
+*** Koseki's keys
+
+These are for the =full= profile. A build without Koseki refuses them as
+unknown variables. To run =serve=, =create-admin= or =audit= on =full=, set
+=KONBINI_APPLICATION_PUBLIC_ORIGIN= and every variable marked required below.
+=full= also holds a fixture service with a database, so set
+=KONBINI_FAKE_AKAIBU_DATABASE_PATH= to an absolute path too. Before =serve=,
+run =migrate koseki= and =migrate fake-akaibu=.
+
+A "reference" is a secret: give =env:NAME= or =file:/absolute/path=, never the
+value itself.
+
+| Variable | Value | Default |
+|----------+-------+---------|
+| =KONBINI_KOSEKI_DATABASE_PATH= | absolute path | required |
+| =KONBINI_KOSEKI_DATABASE_POOL_SIZE= | integer 1 to 64 | 6 |
+| =KONBINI_KOSEKI_DATABASE_CHECKOUT_TIMEOUT_MS= | integer 1 to 30000 | 10000 |
+| =KONBINI_KOSEKI_DATABASE_READINESS_TIMEOUT_MS= | integer 1 to 5000 | 2000 |
+| =KONBINI_KOSEKI_SESSION_VERIFIER_KEY_REF= | reference to a key | required |
+| =KONBINI_KOSEKI_SESSION_VERIFIER_KEY_LABEL= | generation label | required |
+| =KONBINI_KOSEKI_SESSION_VERIFIER_PREVIOUS_KEY_REF= | reference to a key | unset |
+| =KONBINI_KOSEKI_SESSION_VERIFIER_PREVIOUS_KEY_LABEL= | generation label | unset |
+| =KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_REF= | reference to a key | required |
+| =KONBINI_KOSEKI_TOKEN_VERIFIER_KEY_LABEL= | generation label | required |
+| =KONBINI_KOSEKI_TOKEN_VERIFIER_PREVIOUS_KEY_REF= | reference to a key | unset |
+| =KONBINI_KOSEKI_TOKEN_VERIFIER_PREVIOUS_KEY_LABEL= | generation label | unset |
+| =KONBINI_KOSEKI_PASSWORD_BLOCKLIST_REF= | reference to a list, at most 16777216 octets | required |
+| =KONBINI_KOSEKI_SESSION_ABSOLUTE_TTL_SECONDS= | integer 300 to 7776000 | 2592000 |
+| =KONBINI_KOSEKI_SESSION_IDLE_TTL_SECONDS= | integer 300 to 7776000 | 604800 |
+| =KONBINI_KOSEKI_PASSWORD_SETUP_TTL_SECONDS= | integer 300 to 604800 | 86400 |
+| =KONBINI_KOSEKI_API_TOKENS_MAX_PER_SUBJECT= | integer 1 to 100 | 25 |
+| =KONBINI_KOSEKI_AUTH_MAX_FAILURES_PER_LOGIN_AND_CLIENT= | integer 3 to 100 | 10 |
+| =KONBINI_KOSEKI_AUTH_MAX_FAILURES_PER_CLIENT= | integer 10 to 10000 | 100 |
+| =KONBINI_KOSEKI_AUTH_WINDOW_SECONDS= | integer 60 to 86400 | 900 |
+| =KONBINI_KOSEKI_AUTH_MAX_TRACKED_KEYS= | integer 1000 to 1000000 | 100000 |
+| =KONBINI_KOSEKI_AUTH_MAX_CONCURRENT_HASHES= | integer 1 to 16 | 2 |
+| =KONBINI_KOSEKI_AUTH_HASH_WAIT_MS= | integer 100 to 10000 | 2000 |
+| =KONBINI_KOSEKI_MAINTENANCE_INTERVAL_HOURS= | integer 1 to 168 | 24 |
+| =KONBINI_KOSEKI_AUDIT_RETENTION_DAYS= | integer 30 to 3650 | 365 |
+| =KONBINI_KOSEKI_DELETION_LEASE_SECONDS= | integer 60 to 3600 | 300 |
+| =KONBINI_KOSEKI_DELETION_RETRY_BASE_SECONDS= | integer 1 to 3600 | 60 |
+| =KONBINI_KOSEKI_DELETION_MAX_ATTEMPTS= | integer 1 to 100 | 10 |
+
+- A key is exactly 64 lowercase hexadecimal digits (32 octets).
+  =openssl rand -hex 32= is an easy way to make one. In a file, one trailing
+  newline is removed. No two of the configured keys may be the same, and the
+  session and token keys may not share a reference.
+- A generation label is 1 to 32 lowercase letters, digits and hyphens. A
+  previous key needs both its reference and its label, and its label differs
+  from the current one of the same kind.
+- The password blocklist holds one password on each line. It may not be empty.
+- The idle lifetime of a session may not exceed the absolute one.
+- A long deletion lease needs a longer
+  =KONBINI_APPLICATION_WORKER_RESTART_WINDOW_SECONDS=: the window must exceed
+  the restart limit times the sum of the lease, the worker cancel wait in
+  seconds and 60. A start that breaks this is refused.
 
 ** Running behind a reverse proxy
 

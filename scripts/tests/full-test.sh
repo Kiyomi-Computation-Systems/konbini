@@ -366,7 +366,7 @@ check "disabled, database present: it is unchanged" cmp -s "$dir/before" "$dir/a
 # participant: a second `serve`, whose own required database is another, and an
 # operator command (ADR 0005 AC 6 and 7).
 serve holder KONBINI_APPLICATION_SERVICE_FAKE_AKAIBU_ENABLED=false
-holder=$pid
+lock_holder=$pid
 check "disabled, locked: ready" wait_code /health/ready 200 30
 run beside migrate fake-akaibu
 check "disabled, locked: a command that writes is refused (was $status)" [ "$status" = 1 ]
@@ -390,10 +390,32 @@ for enabled in false true; do
     no grep -q '"event":"application_running"' "$dir/second.out"
 done
 koseki=$first_koseki
+
+# A second `serve` on Koseki's database alone: the archives of it are its own, so that it is Koseki's
+# lock that refuses it (ADR 0005 AC 6, "for Koseki"). WATCHED: an executable that takes no lock for
+# Koseki.
+first_akaibu=$akaibu
+akaibu=$dir/second-akaibu.db
+run migrate-second-akaibu migrate fake-akaibu
+check "koseki locked: the second archives migrate" [ "$status" = 0 ]
+snapshot "$akaibu" >"$dir/second-akaibu.before"
+serve third
+wait_exit "$pid" 30
+show third
+check "koseki locked: a second serve ends with status 1 (was $status)" [ "$status" = 1 ]
+check "koseki locked: it names koseki and nothing else" \
+  grep -q '"failures":"koseki:database_lock_held"' "$dir/third.out"
+check "koseki locked: it never ran" no grep -q '"event":"application_running"' "$dir/third.out"
+snapshot "$akaibu" >"$dir/second-akaibu.after"
+check "koseki locked: its own archives are unchanged" \
+  cmp -s "$dir/second-akaibu.before" "$dir/second-akaibu.after"
+akaibu=$first_akaibu
 port=$first_port
-pid=$holder
+pid=$lock_holder
 server=$pid
 server_port=$port
+# koseki locked: the first still answers from that database
+ask 200 GET /api/v1/accounts/me "$bearer"
 stop holder
 
 # A disabled participant whose directory is not there does not stop the start,

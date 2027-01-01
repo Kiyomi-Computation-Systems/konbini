@@ -66,7 +66,7 @@ as in LIST-SESSIONS. It writes nothing."
 
 (defun %rotation-event-resource (replaced-id new-id)
   "Which of the two sessions the one event session_rotated names as its resource: NEW-ID. THE ONE
-PLACE OF THIS CHOICE, which is still open with the owner (question 1 of the batch's plan). With the
+PLACE OF THIS CHOICE, which the owner made on 2027-01-01 (MD-LIF-131). With the
 new one, every session that ever worked is named by the event that made it. To name the replaced one
 instead, return REPLACED-ID here and change nothing else."
   (declare (ignore replaced-id))

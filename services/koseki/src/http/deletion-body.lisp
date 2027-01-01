@@ -17,8 +17,7 @@
 All eight are always there. It shows no count, no due time and nothing of the lease.
 
 The choice of members is made here and in one other place, the schema accounts.DeletionOperation of
-administration.yaml, both by the recommended option A of question 1 of the batch's plan, which the owner
-has not yet answered."
+administration.yaml, both approved by the owner on 2027-01-01 (MD-LIF-131)."
   (%require-unprinted operation 'deletion-operation)
   (flet ((word (key words) (cdr (assoc key words))))
     (let ((completed-at (deletion-operation-completed-at operation)))
