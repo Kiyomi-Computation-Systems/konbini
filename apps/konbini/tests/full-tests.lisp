@@ -21,10 +21,10 @@ CAPABILITIES as (ID DEFAULT-MOUNT)."
   (let ((profile (konbini.app.full:make-full-profile)))
     (is eq :full (profile-id profile))
     (is equal
-        '((:fake-koseki t t t () ((:accounts "/api/v1/accounts")))
-          (:fake-akaibu nil t t (:fake-koseki) ((:archives "/api/v1/archives")))
-          (:fake-shimbun nil t nil (:fake-koseki) ((:reader "/api/v1/reader")))
-          (:fake-tenki nil t nil (:fake-koseki) ((:weather "/api/v1/weather"))))
+        '((:koseki t t t () ((:accounts "/api/v1/accounts")))
+          (:fake-akaibu nil t t (:koseki) ((:archives "/api/v1/archives")))
+          (:fake-shimbun nil t nil (:koseki) ((:reader "/api/v1/reader")))
+          (:fake-tenki nil t nil (:koseki) ((:weather "/api/v1/weather"))))
         (mapcar #'fp-facts (profile-services profile)))))
 
 (define-test the-full-profile-has-one-deletion-participant
@@ -48,10 +48,10 @@ no other service has one."
     (false (equalp (first registries) (second registries)))))
 
 (define-test the-full-profile-has-eight-legal-enablements
-  "Each subset of the three optional services, koseki always among them."
+  "Each subset of the three optional services, Koseki always among them."
   (let ((enablements (profile-enablements (konbini.app.full:make-full-profile))))
     (is = 8 (length enablements))
-    (true (every (lambda (ids) (member :fake-koseki ids)) enablements))))
+    (true (every (lambda (ids) (member :koseki ids)) enablements))))
 
 (define-test making-the-full-profile-twice-makes-two-values
   (false (eq (konbini.app.full:make-full-profile) (konbini.app.full:make-full-profile))))

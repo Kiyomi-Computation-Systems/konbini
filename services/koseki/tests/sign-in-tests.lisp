@@ -31,7 +31,7 @@
                     (destructuring-bind (session calls) (attempt! "hana" *store-password*)
                       (is = 1 calls)
                       (is equal +store-subject+ (session-subject session)))))
-             (release-handles! ledger))))))))
+             (stop-and-release! service ledger))))))))
 
 ;;; A started service, and one attempt with everything that could be asked of it afterwards. The
 ;;; helpers are prefixed SIGN-IN-.

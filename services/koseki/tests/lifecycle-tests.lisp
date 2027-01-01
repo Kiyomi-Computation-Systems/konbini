@@ -18,7 +18,7 @@
 ;;; Order and kinds of what a start acquires
 (defparameter *start-kinds*
   '(:verifier-keys :blocklist :password-hasher :dummy-phc :attempt-budget :request-pool
-    :readiness-probe)
+    :readiness-probe :worker)
   "The kinds of the handles of a started service, in the order it acquires them. libargon2, opened
 after the first, is not among them: nothing closes it (OPEN-ARGON2!).")
 
@@ -101,7 +101,7 @@ connection open, as a killed process leaves it. The name of the log."
                                                    :readiness-timeout-ms 777003))
         (canaries (make-canary-search (cons (make-canary "blocklist-line" *blocklist-line*)
                                             (koseki-canaries)))))
-    (is = 19 (length slice))
+    (is = 21 (length slice))
     (true (service-of slice))
     (dolist (missing slice)
       (let ((report (handler-case (progn (service-of (remove missing slice)) "accepted")
@@ -161,12 +161,12 @@ connection open, as a killed process leaves it. The name of the log."
     (let ((service (service-at path))
           (ledger (make-handle-ledger))
           (descriptors (open-descriptors)))
-      (fail (start! service (aborted-at-check 9) ledger) 'operation-aborted)
-      (is equal (butlast *start-kinds*) (ledger-held-kinds ledger))
+      (fail (start! service (aborted-at-check 10) ledger) 'operation-aborted)
+      (is equal (butlast *start-kinds* 2) (ledger-held-kinds ledger))
       (false (health-ready? (service-health service)))
       (let ((pool (koseki-pool service)))
         (false (pool-closed? pool))
-        (release-handles! ledger)
+        (stop-and-release! service ledger)
         (true (pool-closed? pool)))
       (false (koseki-pool service))
       (is = descriptors (open-descriptors)))))
@@ -188,7 +188,7 @@ connection open, as a killed process leaves it. The name of the log."
       ;; neither released a recorded handle
       (is equal *start-kinds* (ledger-held-kinds ledger))
       (false (pool-closed? (koseki-pool service)))
-      (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
+      (is equal '(() () ()) (multiple-value-list (stop-and-release! service ledger)))
       (is equal '(:not-started) (health-reasons (service-health service)))
       (is = descriptors (open-descriptors)))))
 
@@ -199,8 +199,8 @@ connection open, as a killed process leaves it. The name of the log."
       (fail (start! service (open-context) ledger) 'database-unavailable)
       (is equal '() (file-names path))
       ;; what a start acquires before the pool is in memory only
-      (is equal (butlast *start-kinds* 2) (ledger-held-kinds ledger))
-      (is equal '(() () ()) (multiple-value-list (release-handles! ledger))))))
+      (is equal (butlast *start-kinds* 3) (ledger-held-kinds ledger))
+      (is equal '(() () ()) (multiple-value-list (stop-and-release! service ledger))))))
 
 (define-test stop-is-safe-on-a-service-that-never-started
   (with-path (path)
@@ -232,12 +232,26 @@ connection open, as a killed process leaves it. The name of the log."
         (true (health-degraded? health))
         (is equal '(:pool-shrunken) (health-reasons health))))))
 
+(define-test a-service-that-lost-a-connection-and-its-worker-says-both
+  ;; WATCHED: the pool's loss hides the worker's
+  (with-database (path)
+    (with-started-service (service ledger path)
+      (with-pooled-connection (connection (koseki-pool service))
+        (close-connection! connection))
+      (drain-service! service)
+      ;; a worker that has stopped is unhealthy
+      (await! "the end of the worker" (lambda () (not (worker-healthy? service))))
+      (let ((health (service-health service)))
+        (true (health-ready? health))
+        (true (health-degraded? health))
+        (is equal '(:noncritical-worker-unhealthy :pool-shrunken) (health-reasons health))))))
+
 (define-test two-services-in-one-image-share-nothing
   (with-database (path)
     (with-started-service (one one-ledger path)
       (with-started-service (two two-ledger path)
         (false (eq (koseki-pool one) (koseki-pool two)))
-        (release-handles! two-ledger)
+        (stop-and-release! two two-ledger)
         (true (health-ready? (service-health one)))
         (is equal '(:not-started) (health-reasons (service-health two)))))))
 

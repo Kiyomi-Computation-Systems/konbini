@@ -95,4 +95,7 @@ and it revokes no session or token of its own subject."
                            #'list-subject-api-tokens-stages '(:query ("limit" "cursor")))
                 (operation :delete "/subjects/{subject_id}/api-tokens/{token_id}"
                            "deleteSubjectApiToken" #'delete-subject-api-token-stages
-                           '(:token-refused-when (((:own-subject "subject_id")))))))))
+                           '(:token-refused-when (((:own-subject "subject_id")))))
+                (operation :get "/audit-events" "listAuditEvents" #'list-audit-events-stages
+                           '(:query ("limit" "cursor" "subject_id" "kind" "created_after"
+                                     "created_before")))))))

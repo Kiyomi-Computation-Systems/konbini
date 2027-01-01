@@ -878,14 +878,10 @@ packages of its own library and of the project systems in
 its packages uses or imports from the package named PACKAGE-NAME, or NIL
 (ADR 0004, \"Decision\": only Koseki constructs a request context; \"Tests
 may use a fixture constructor\"). The identity library holds both
-constructors and is judged for neither. konbini.service.fake-koseki, the fixture
-that stands for Koseki in the full profile until Koseki takes its place, may use
-the constructor as Koseki does: it is in a build profile, where the fixture
-constructor may not be."
+constructors and is judged for neither."
   (cond ((string-equal primary "konbini.lib.identity") nil)
         ((string= package-name "KONBINI.LIB.IDENTITY.CONSTRUCTOR")
-         (unless (member primary '("konbini.service.koseki" "konbini.service.fake-koseki")
-                         :test #'string-equal)
+         (unless (string-equal primary "konbini.service.koseki")
            :identity-constructor-import))
         ((string= package-name "KONBINI.LIB.IDENTITY.FIXTURE")
          (unless (equal facet "tests")

@@ -3,7 +3,7 @@
 ;;;; The operator commands of a service (Phase 3 plan, WP11; ADR 0014, "First
 ;;;; administrator"; ADR 0005, "Operator command lock" and AC 7; MD-LIF-104):
 ;;;; from the command line to the database, over the full profile, whose
-;;;; fake-koseki has a command that writes and whose fake-akaibu one that reads.
+;;;; Koseki has a command that writes, create-admin, and whose fake-akaibu one that reads.
 ;;;; The built executable's are in scripts/tests/full-test.sh.
 
 (defparameter *sc-secret* "canary-7d1f-password"
@@ -22,11 +22,14 @@
   (format nil "~A~A.db" directory service))
 
 (defun sc-entries (directory &rest more)
-  "The environment of the full profile with its databases in DIRECTORY, and MORE."
+  "The environment of the full profile with its databases in DIRECTORY, Koseki's references and
+what they resolve to, and MORE."
   (st-entries
-   (append (list (format nil "KONBINI_FAKE_KOSEKI_DATABASE_PATH=~A"
-                         (sc-path directory "koseki"))
-                 (format nil "KONBINI_FAKE_AKAIBU_DATABASE_PATH=~A"
+   (append (mapcar (lambda (pair)
+                     (format nil "~A=~A" (konbini.lib.config:environment-name (car pair)) (cdr pair)))
+                   (ks-pairs directory))
+           (mapcar (lambda (secret) (format nil "~A=~A" (car secret) (cdr secret))) (symbol-value '*ks-secrets*))
+           (list (format nil "KONBINI_FAKE_AKAIBU_DATABASE_PATH=~A"
                          (sc-path directory "akaibu"))
                  (format nil "SC_SECRET=~A" *sc-secret*))
            more)))
@@ -57,11 +60,12 @@ standard output and the text of standard error."
     (is = 0 (sc-run (list "migrate" service) (sc-entries directory)))))
 
 (defun sc-accounts (directory)
-  "The accounts of fake-koseki's database, in order."
-  (mapcar #'first (op-query (sc-path directory "koseki") "SELECT id FROM accounts ORDER BY id")))
+  "The login names of the accounts of Koseki's database, in order."
+  (mapcar #'first (op-query (sc-path directory "koseki")
+                            "SELECT login_name FROM accounts ORDER BY login_name")))
 
-(defparameter *sc-add* '("add-account" "--login-name" "ada" "--password-ref" "env:SC_SECRET")
-  "The command line that adds the account ada.")
+(defparameter *sc-add* '("create-admin" "--login-name" "ada" "--password-ref" "env:SC_SECRET")
+  "The command line that creates the administrator ada.")
 
 ;;; Parsed, listed and run
 
@@ -73,15 +77,15 @@ standard output and the text of standard error."
     (is equal "" out)
     (is equal "" err)
     (true action))
-  (true (search (format nil "~%  add-account --login-name NAME --password-ref REFERENCE~%")
+  (true (search (format nil "~%  create-admin --login-name NAME --password-ref REFERENCE [--display-name TEXT]~%")
                 (nth-value 1 (sc-parse #'konbini.app.full:make-full-profile "--help"))))
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki")
+    (sc-migrate! directory "koseki")
     (multiple-value-bind (status lines err) (sc-run *sc-add* (sc-entries directory))
       (is = 0 status)
       (is equal "" err)
       (is = 1 (length lines))
-      (true (op-field? (sv-line-with lines "account_added") "service" "\"fake-koseki\"")))
+      (true (op-field? (sv-line-with lines "admin_created") "service" "\"koseki\"")))
     (is equal '("ada") (sc-accounts directory))))
 
 (define-test a-command-of-a-service-that-is-not-in-the-profile-does-not-exist
@@ -91,16 +95,18 @@ standard output and the text of standard error."
       (is = 2 status)
       (is equal "" out)
       (is eq nil action)
-      (is equal "konbini: unknown command: add-account" (first (sv-lines err))))
+      (is equal "konbini: unknown command: create-admin" (first (sv-lines err))))
     (let ((help (nth-value 1 (sc-parse factory "--help"))))
-      (false (search "add-account" help))
+      (false (search "create-admin" help))
       (false (search "count-items" help)))))
 
 (define-test the-help-lists-the-commands-of-the-services-in-profile-order-once
   (let ((lines (sv-lines (nth-value 1 (sc-parse #'konbini.app.full:make-full-profile "--help"))))
         (plain (sv-lines (nth-value 1 (sc-parse nil "--help"))))
-        (added '("  add-account --login-name NAME --password-ref REFERENCE"
-                 "              add an account; REFERENCE is env:NAME or file:/absolute/path"
+        (added '("  create-admin --login-name NAME --password-ref REFERENCE [--display-name TEXT]"
+                 "              create an administrator; REFERENCE is env:NAME or file:/absolute/path"
+                 "  audit"
+                 "              check the accounts database and change nothing"
                  "  count-items"
                  "              say how many items the archives hold")))
     (let ((at (search added lines :test #'equal)))
@@ -123,23 +129,23 @@ standard output and the text of standard error."
 ;;; Usage errors
 
 (define-test a-command-line-that-is-not-the-commands-is-a-usage-error-that-echoes-nothing
-  (dolist (row '((() "add-account needs --login-name NAME")
-                 (("--login-name" "ada") "add-account needs --password-ref REFERENCE")
-                 (("--password-ref" "env:X") "add-account needs --login-name NAME")
+  (dolist (row '((() "create-admin needs --login-name NAME")
+                 (("--login-name" "ada") "create-admin needs --password-ref REFERENCE")
+                 (("--password-ref" "env:X") "create-admin needs --login-name NAME")
                  (("--login-name") "--login-name needs a value")
                  (("--login-name" "") "--login-name needs a value")
                  (("--login-name" "--password-ref" "env:X") "--login-name needs a value")
                  (("--login-name" "hunter2" "--login-name" "hunter2" "--password-ref" "env:X")
                   "--login-name is given twice")
                  (("--login-name" "hunter2" "--password-ref" "env:X" "hunter2")
-                  "add-account takes nothing besides its options")
-                 (("fake-koseki" "--login-name" "hunter2" "--password-ref" "env:X")
-                  "add-account takes nothing besides its options")
+                  "create-admin takes nothing besides its options")
+                 (("koseki" "--login-name" "hunter2" "--password-ref" "env:X")
+                  "create-admin takes nothing besides its options")
                  (("--login-name" "hunter2" "--password-ref" "env:X" "--password" "hunter2")
-                  "add-account does not have an option that was given")
+                  "create-admin does not have an option that was given")
                  (("--password-ref=hunter2")
-                  "add-account does not have an option that was given")
-                 (("--") "add-account does not have an option that was given")
+                  "create-admin does not have an option that was given")
+                 (("--") "create-admin does not have an option that was given")
                  ;; ADR 0014: "never accepts a literal password argument"
                  (("--login-name" "ada" "--password-ref" "hunter2")
                   "--password-ref must be env:NAME or file:/absolute/path")
@@ -149,13 +155,13 @@ standard output and the text of standard error."
                   "--password-ref must be env:NAME or file:/absolute/path")))
     (destructuring-bind (arguments message) row
       (multiple-value-bind (status out err action)
-          (apply #'sc-parse #'konbini.app.full:make-full-profile "add-account" arguments)
+          (apply #'sc-parse #'konbini.app.full:make-full-profile "create-admin" arguments)
         (is = 2 status "~S" arguments)
         (is equal "" out "~S" arguments)
         (is eq nil action "~S" arguments)
         (is equal (format nil "konbini: ~A" message) (first (sv-lines err)))
         (true (search "Usage: konbini COMMAND" err))
-        (true (search "  add-account --login-name NAME" err))
+        (true (search "  create-admin --login-name NAME" err))
         (false (search "hunter2" err) "~S is echoed" arguments))))
   (is = 2 (sc-parse #'konbini.app.full:make-full-profile "count-items" "x")))
 
@@ -163,8 +169,8 @@ standard output and the text of standard error."
   (dolist (arguments '(("--login-name" "ada" "--password-ref" "env:X")
                        ("--password-ref" "env:X" "--login-name" "ada")))
     (let ((action (nth-value 3 (apply #'sc-parse #'konbini.app.full:make-full-profile
-                                      "add-account" arguments))))
-      (is equal '(:service-command :service "fake-koseki" :command "add-account")
+                                      "create-admin" arguments))))
+      (is equal '(:service-command :service "koseki" :command "create-admin")
           (subseq action 0 5))
       (let ((options (getf (rest action) :options)))
         (is = 4 (length options))
@@ -192,17 +198,18 @@ line, the event command_failed, that holds no value given. The line."
 
 (define-test a-commands-own-refusal-is-one-event-and-writes-nothing
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki")
+    (sc-migrate! directory "koseki")
     (is = 0 (sc-run *sc-add* (sc-entries directory)))
     (let ((line (sc-refused "login_name_conflict" *sc-add* (sc-entries directory))))
-      (true (op-field? line "service" "\"fake-koseki\"")))
+      (true (op-field? line "service" "\"koseki\"")))
     (is equal '("ada") (sc-accounts directory))
-    (is equal '((1)) (op-query (sc-path directory "koseki") "SELECT count(*) FROM credentials"))))
+    (is equal '((1)) (op-query (sc-path directory "koseki")
+                               "SELECT count(*) FROM password_credentials"))))
 
 (define-test the-command-of-a-disabled-service-is-refused-and-listed
   ;; MD-LIF-104. The help is made from the profile, which knows no configuration.
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki" "fake-akaibu")
+    (sc-migrate! directory "koseki" "fake-akaibu")
     (multiple-value-bind (status lines) (sc-run '("count-items") (sc-entries directory))
       (is = 0 status)
       (is = 1 (length lines))
@@ -218,13 +225,13 @@ line, the event command_failed, that holds no value given. The line."
 
 (define-test a-writing-command-takes-its-databases-lock-before-anything-and-a-reading-one-none
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki" "fake-akaibu")
+    (sc-migrate! directory "koseki" "fake-akaibu")
     (sc-refused "operator_lock_held" *sc-add* (sc-entries directory)
                 :lock-function #'op-refusing-lock)
     (is equal '() (sc-accounts directory))
     ;; the lock comes before the look at the database and at the secret
     (sc-refused "operator_lock_held"
-                '("add-account" "--login-name" "ada" "--password-ref" "env:SC_ABSENT")
+                '("create-admin" "--login-name" "ada" "--password-ref" "env:SC_ABSENT")
                 (sc-entries (concatenate 'string directory "absent/"))
                 :lock-function #'op-refusing-lock)
     ;; and the command holds it for its own database alone
@@ -245,11 +252,11 @@ line, the event command_failed, that holds no value given. The line."
     (false (probe-file (sc-path directory "akaibu")))
     ;; one migration of the two
     (let ((path (sc-path directory "koseki"))
-          (registry (konbini.service.fake-koseki:fake-koseki-registry)))
+          (registry (konbini.service.koseki:koseki-registry)))
       (konbini.lib.sqlite:migrate-database!
        (konbini.lib.sqlite:acquire-database-lock! path)
        (konbini.lib.sqlite:make-registry
-        "fake-koseki" (subseq (konbini.lib.sqlite:registry-migrations registry) 0 1))
+        "koseki" (subseq (konbini.lib.sqlite:registry-migrations registry) 0 1))
        (constantly "2026-01-01T00:00:00Z") "test")
       (true (op-field? (sc-refused "database_not_migrated" *sc-add* (sc-entries directory))
                        "detail" "\"pending\""))
@@ -259,7 +266,7 @@ line, the event command_failed, that holds no value given. The line."
 (define-test a-command-checks-the-whole-configuration
   ;; MD-LIF-94: as `serve`, and as the other commands
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki")
+    (sc-migrate! directory "koseki")
     (flet ((problem (entries)
              (multiple-value-bind (status lines) (sc-run *sc-add* entries)
                (is = 1 status)
@@ -277,8 +284,8 @@ line, the event command_failed, that holds no value given. The line."
 
 (define-test a-secret-that-cannot-be-resolved-refuses-the-command
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki")
-    (flet ((add (reference) (list "add-account" "--login-name" "ada" "--password-ref" reference)))
+    (sc-migrate! directory "koseki")
+    (flet ((add (reference) (list "create-admin" "--login-name" "ada" "--password-ref" reference)))
       (dolist (reference (list "env:SC_ABSENT" "env:SC_PADDED"
                                (format nil "file:~Aabsent" directory)))
         (true (op-field? (sc-refused "secret_unresolvable" (add reference)
@@ -291,22 +298,37 @@ line, the event command_failed, that holds no value given. The line."
       (let ((file (concatenate 'string directory "secret")))
         (alexandria:write-string-into-file (format nil "~A~%" *sc-secret*) file)
         (is = 0 (sc-run (add (format nil "file:~A" file)) (sc-entries directory)))
-        (is equal (list (list (format nil "ada:~A" *sc-secret*)))
-            (op-query (sc-path directory "koseki") "SELECT secret FROM credentials"))))))
+        ;; the stored hash is of the file's secret without its end of line
+        (let ((phc (first (first (op-query (sc-path directory "koseki")
+                                           "SELECT phc FROM password_credentials")))))
+          (konbini.service.koseki:with-hash-slot
+              (slot (konbini.service.koseki:make-password-hasher
+                     (konbini.service.koseki:open-argon2!)
+                     :random-octets (lambda (count)
+                                      (make-array count :element-type '(unsigned-byte 8)
+                                                        :initial-element 1))
+                     :slots 1 :wait-ms 10000))
+            (true (konbini.service.koseki:verify-password
+                   slot phc (konbini.service.koseki:make-password *sc-secret*)))
+            (false (konbini.service.koseki:verify-password
+                    slot phc (konbini.service.koseki:make-password
+                              (format nil "~A~%" *sc-secret*))))))))))
 
 ;;; What the function is given and what becomes of its answer, with a command of the
-;;; test's own on fake-koseki
+;;; test's own on Koseki
 
 (defun sc-factory (function &key (writes? t)
-                              (constructor #'konbini.service.fake-koseki:make-fake-koseki))
-  "A factory of a profile with fake-koseki alone, whose command `probe` calls FUNCTION."
+                              (constructor #'konbini.service.koseki:make-koseki-service))
+  "A factory of a profile with Koseki alone, whose command `probe` calls FUNCTION."
   (lambda ()
     (make-profile
      :id :full
      :services
      (list (make-service-spec
-            :id :fake-koseki :required? t :database? t
-            :migration-registry #'konbini.service.fake-koseki:fake-koseki-registry
+            :id :koseki :required? t :database? t
+            :migration-registry #'konbini.service.koseki:koseki-registry
+            :declarations (konbini.service.koseki:koseki-declarations "koseki")
+            :rules (konbini.service.koseki:koseki-rules "koseki")
             :constructor constructor
             :commands (list (make-operator-command
                              :id :probe :description "a test's" :writes? writes?
@@ -320,7 +342,7 @@ line, the event command_failed, that holds no value given. The line."
 
 (defmacro with-sc-probe-directory ((directory) &body body)
   `(with-sc-directory (,directory)
-     (sc-migrate! ,directory "fake-koseki")
+     (sc-migrate! ,directory "koseki")
      ,@body))
 
 (define-test a-command-is-given-its-service-a-connection-and-its-options
@@ -341,7 +363,7 @@ line, the event command_failed, that holds no value given. The line."
                                          :constructor
                                          (lambda (&rest keys)
                                            (setf constructed keys)
-                                           (apply #'konbini.service.fake-koseki:make-fake-koseki
+                                           (apply #'konbini.service.koseki:make-koseki-service
                                                   keys)))))
                (third given)))
         (is equal '() (run))
@@ -353,8 +375,7 @@ line, the event command_failed, that holds no value given. The line."
         (destructuring-bind (service connection options open?) given
           (declare (ignore options))
           ;; the service is not started: it has no pool
-          (fail (konbini.service.fake-koseki:account-count service)
-              'konbini.service.fake-koseki:fake-koseki-not-started)
+          (false (konbini.service.koseki:koseki-pool service))
           (is equal (sc-path directory "koseki")
               (konbini.lib.sqlite:connection-path connection))
           (is eq :worker (konbini.lib.sqlite:connection-role connection))
@@ -384,8 +405,9 @@ line, the event command_failed, that holds no value given. The line."
   ;; ADR 0005: what writes takes the lock, and a reading command took none.
   (with-sc-probe-directory (directory)
     (flet ((insert (connection)
-             (konbini.lib.sqlite:execute! connection
-                                          "INSERT INTO accounts (id) VALUES ('unlocked')")))
+             (konbini.lib.sqlite:execute!
+              connection
+              "INSERT INTO accounts VALUES ('unlocked', 'unlocked', 'U', 'active', 1, 1, 1)")))
       (dolist (write (list #'insert
                            (lambda (connection)
                              (konbini.lib.sqlite:with-write-transaction (connection)
@@ -481,7 +503,7 @@ of those the source does not show."
 
 (define-test a-command-constructs-its-own-service-once-and-no-other
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki")
+    (sc-migrate! directory "koseki")
     (let ((constructed '()))
       (flet ((service (id &rest more)
                (apply #'make-service-spec
@@ -489,7 +511,7 @@ of those the source does not show."
                       :constructor (lambda (&key name &allow-other-keys)
                                      (push name constructed)
                                      :a-service)
-                      :migration-registry #'konbini.service.fake-koseki:fake-koseki-registry
+                      :migration-registry #'konbini.service.koseki:koseki-registry
                       more)))
         (is = 0 (sc-run '("probe") (sc-entries directory)
                         :factory
@@ -497,12 +519,14 @@ of those the source does not show."
                           (make-profile
                            :id :full
                            :services (list (service :fake-akaibu)
-                                           (service :fake-koseki
+                                           (service :koseki
+                                                    :declarations (konbini.service.koseki:koseki-declarations "koseki")
+                                                    :rules (konbini.service.koseki:koseki-rules "koseki")
                                                     :commands
                                                     (list (make-operator-command
                                                            :id :probe :description "a test's"
                                                            :function (constantly :done)))))))))
-        (is equal '("fake-koseki") constructed)))))
+        (is equal '("koseki") constructed)))))
 
 (define-test a-command-that-fails-is-one-event-with-no-value-in-it
   (with-sc-probe-directory (directory)
@@ -547,7 +571,8 @@ of those the source does not show."
                              (setf used connection)
                              (konbini.lib.sqlite:with-write-transaction (connection)
                                (konbini.lib.sqlite:execute!
-                                connection "INSERT INTO accounts (id) VALUES ('half')")
+                                connection
+                                "INSERT INTO accounts VALUES ('half', 'half', 'H', 'active', 1, 1, 1)")
                                (funcall function))
                              :done))))
         (sc-refused "command_error" '("probe") (sc-probe-entries directory)
@@ -588,7 +613,7 @@ once: what OPEN-CONNECTION! and the binding's own CONNECT were given."
 
 (define-test a-command-opens-its-own-database-and-no-other
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki" "fake-akaibu")
+    (sc-migrate! directory "koseki" "fake-akaibu")
     (dolist (row (list (list *sc-add* "koseki") (list '("count-items") "akaibu")))
       (destructuring-bind (arguments database) row
         (is equal (list (sc-path directory database))
@@ -596,7 +621,7 @@ once: what OPEN-CONNECTION! and the binding's own CONNECT were given."
 
 (define-test a-command-listens-nowhere-starts-no-thread-and-opens-no-other-database
   (with-sc-directory (directory)
-    (sc-migrate! directory "fake-koseki" "fake-akaibu")
+    (sc-migrate! directory "koseki" "fake-akaibu")
     ;; once before, so that what is loaded or locked once is there
     (is = 0 (sc-run *sc-add* (sc-entries directory)))
     (let ((add (operator-command-function
@@ -607,7 +632,7 @@ once: what OPEN-CONNECTION! and the binding's own CONNECT were given."
           (seen '()))
       (let ((*rs-on-socket* (lambda () (incf sockets))))
         (is = 0 (sc-run
-                 '("add-account" "--login-name" "eve" "--password-ref" "env:SC_SECRET")
+                 '("create-admin" "--login-name" "eve" "--password-ref" "env:SC_SECRET")
                  (sc-entries directory)
                  :factory
                  (lambda ()
@@ -628,16 +653,18 @@ once: what OPEN-CONNECTION! and the binding's own CONNECT were given."
       (is equal '() (rs-new-descriptors before)))))
 
 (defun sc-with-function (profile function)
-  "PROFILE with FUNCTION in place of that of its command add-account."
+  "PROFILE with FUNCTION in place of that of its command create-admin."
   (make-profile
    :id (profile-id profile)
    :services
    (mapcar
     (lambda (spec)
-      (if (eq :fake-koseki (service-spec-id spec))
+      (if (eq :koseki (service-spec-id spec))
           (let ((command (first (service-spec-commands spec))))
             (make-service-spec
-             :id :fake-koseki :required? t :database? t
+             :id :koseki :required? t :database? t
+             :declarations (konbini.service.koseki:koseki-declarations "koseki")
+             :rules (konbini.service.koseki:koseki-rules "koseki")
              :constructor (service-spec-constructor spec)
              :capabilities (service-spec-capabilities spec)
              :migration-registry (konbini.app::service-spec-migration-registry spec)
@@ -652,7 +679,8 @@ once: what OPEN-CONNECTION! and the binding's own CONNECT were given."
 ;;; The log beside a database (FL-APP-19)
 
 (defparameter *sc-logged-rows*
-  '(("fake-koseki" "koseki" "INSERT INTO accounts (id) VALUES ('logged')")
+  '(("koseki" "koseki"
+     "INSERT INTO accounts VALUES ('logged', 'logged', 'L', 'active', 1, 1, 1)")
     ("fake-akaibu" "akaibu"
      "INSERT INTO items (id, subject, title, revision, created_at) VALUES ('1', 's', 'logged', 1, 't')"))
   "A service, the name of its file and an insert into it.")
@@ -676,7 +704,7 @@ REASON and DETAIL and leaves the files as they were."
   (dolist (row *op-damages*)
     (destructuring-bind (damage reason detail) row
       (with-sc-directory (directory)
-        (sc-migrate! directory "fake-koseki" "fake-akaibu")
+        (sc-migrate! directory "koseki" "fake-akaibu")
         (sc-check-refused-and-kept directory damage reason detail)))))
 
 (define-test a-services-command-that-reads-leaves-the-log-of-a-sound-database

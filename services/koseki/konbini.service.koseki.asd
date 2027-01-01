@@ -22,6 +22,7 @@ database."
                (:file "credentials")
                (:file "verifier-keys")
                (:file "csrf")
+               (:file "key-generations")
                (:file "configuration")
                (:file "names")
                (:file "audit-events")
@@ -29,6 +30,7 @@ database."
                (:file "session-rules")
                (:file "sessions")
                (:file "attempt")
+               (:file "maintenance-rules")
                (:file "service")
                (:file "create-admin")
                (:file "sign-in")
@@ -41,7 +43,13 @@ database."
                (:file "redemption")
                (:file "api-token-rules")
                (:file "api-tokens")
-               (:file "account-state"))
+               (:file "account-state")
+               (:file "key-generation-records")
+               (:file "invariants")
+               (:file "audit-command")
+               (:file "maintenance")
+               (:file "maintenance-worker")
+               (:file "audit-records"))
   :in-order-to ((test-op (test-op "konbini.service.koseki/tests"))))
 
 (defsystem "konbini.service.koseki/http"
@@ -72,6 +80,7 @@ database."
                (:file "api-token-body")
                (:file "api-token-routes")
                (:file "subject-routes")
+               (:file "audit-routes")
                (:file "routes")
                ;; The fragments are compiled into fragment.lisp.
                (:static-file "openapi.yaml" :pathname "../../openapi.yaml")
@@ -83,7 +92,8 @@ database."
   :license "BSD-3-Clause"
   :depends-on ("konbini.service.koseki" "konbini.service.koseki/http" "alexandria"
                "ironclad/digest/md5" "ironclad/digest/sha1" "ironclad/digest/sha256"
-               "konbini.lib.config" "konbini.lib.http" "konbini.lib.idempotency"
+               "konbini.lib.config" "konbini.lib.http" "konbini.lib.http/conformance"
+               "konbini.lib.idempotency"
                "konbini.lib.idempotency/conformance"
                "konbini.lib.identity" "konbini.lib.identity/fixture" "konbini.lib.json"
                "konbini.lib.lifecycle" "konbini.lib.logging" "konbini.lib.sqlite"
@@ -156,6 +166,16 @@ database."
                (:file "token-authentication-tests")
                (:file "account-state-tests")
                (:file "subject-input-tests")
+               (:file "key-generation-tests")
+               (:file "key-generation-store-tests")
+               (:file "key-boot-tests")
+               (:file "audit-command-tests")
+               (:file "maintenance-rule-tests")
+               (:file "maintenance-store-tests")
+               (:file "maintenance-worker-tests")
+               (:file "audit-record-tests")
+               (:file "audit-route-tests")
+               (:file "request-stage-conformance-tests")
                (:file "query-plan-tests")
                (:file "store-history-tests"))
   :perform (test-op (operation component)

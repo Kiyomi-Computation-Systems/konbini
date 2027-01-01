@@ -50,7 +50,12 @@ Loading this system registers nothing: the application reads the manifests and t
                 #:api-token-expires-at #:api-token-generation #:api-token-revoked-at
                 #:api-token-state #:create-api-token! #:rotate-api-token! #:revoke-api-token!
                 #:find-api-token #:list-api-tokens #:authenticate-api-token!
-                #:provision-account! #:set-account-state!)
+                #:provision-account! #:set-account-state!
+                ;; WP32
+                #:+audit-event-kinds+ #:audit-event #:audit-event-id #:audit-event-kind
+                #:audit-event-outcome #:audit-event-subject #:audit-event-resource
+                #:audit-event-actor #:audit-event-request-id #:audit-event-created-at
+                #:list-audit-events)
   (:export #:koseki-manifest #:koseki-fragment
            ;; authentication.lisp
            #:koseki-authenticator #:presented-session-text
@@ -80,4 +85,6 @@ Loading this system registers nothing: the application reads the manifests and t
            ;; api-token-body.lisp
            #:api-token-metadata #:api-token-body #:api-token-creation-validator
            ;; subject-routes.lisp
-           #:subject-creation-validator #:subject-state-validator))
+           #:subject-creation-validator #:subject-state-validator
+           ;; audit-routes.lisp
+           #:audit-event-body))

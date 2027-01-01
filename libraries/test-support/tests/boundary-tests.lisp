@@ -955,19 +955,14 @@ imports from IMPORTS."
   (is equal '()
       (identity-import-findings "konbini.lib.identity/tests" "KONBINI.LIB.IDENTITY.TESTS"
                                 :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
-  ;; The fixture that authenticates in the full profile, and no other fixture.
-  (is equal '()
+  ;; No fixture of a profile, whatever part of Koseki's name it has.
+  (is equal '(:identity-constructor-import)
       (identity-import-findings "konbini.service.fake-koseki/http"
                                 "KONBINI.SERVICE.FAKE-KOSEKI.HTTP"
                                 :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
   (is equal '(:identity-constructor-import)
       (identity-import-findings "konbini.service.fake-akaibu/http"
                                 "KONBINI.SERVICE.FAKE-AKAIBU.HTTP"
-                                :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
-  ;; the exact name, and none that begins with it
-  (is equal '(:identity-constructor-import)
-      (identity-import-findings "konbini.service.fake-koseki-2"
-                                "KONBINI.SERVICE.FAKE-KOSEKI-2"
                                 :imports '("KONBINI.LIB.IDENTITY.CONSTRUCTOR")))
   ;; The package of the type and the policies is anyone's to use.
   (is equal '()

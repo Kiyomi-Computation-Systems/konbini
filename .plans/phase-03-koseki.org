@@ -1952,6 +1952,71 @@ integrator, one review.
 - The coverage manifest: the evidence cells of the rows built here are
   filled; none leaves =planned=, as "From WP25 and WP26" says.
 
+** From WP27, WP31 and WP32
+
+Built together: a skeleton, five builders on disjoint files (one on
+Sonnet), an integrator, one review.
+
+- The =full= profile holds the real Koseki. The fixture =fake-koseki= is
+  deleted. Koseki's entries of the contract ledger are held by the tests
+  that already held them, through a table of owners; none was written
+  again. =make check-openapi= composes Koseki in a real profile.
+- What the fake's tests held and nothing holds now: its own member
+  =administrator_id= of =last_admin=, which Koseki's answer does not
+  have; a =204= with an =ETag= over the wire against a composed document,
+  which no operation of Koseki gives (=libraries/http= holds the rule).
+- The process tests run the real Argon2id: 28 hashes, about 18 seconds
+  more for =make check-full=. One database is seeded once and copied.
+- =create-admin= beside a running =serve= is refused with
+  =operator_lock_held= and writes nothing, in two processes (owed since
+  WP22). =audit= runs beside =serve=.
+- =konbini audit= runs the checks of =src/invariants.lisp= read-only. One
+  line for each check that found something, a summary, status 1 for a
+  violation and 0 with warnings alone. Every check is a violation but
+  =no-active-admin=, which =create-admin= mends. Its lines and status are
+  decided in one function, =audit-database!=. The owner has not confirmed
+  the form.
+- Migration =0008-verifier-key-generations=: one row for each generation
+  of each purpose (=session=, =token=) that a start accepted, with a
+  digest of its key: HMAC-SHA-256 under the key over public text. It lets
+  a reader of the database confirm a guess of the key, which a random key
+  does not allow and a weak hand-typed one does.
+- A start that would lose a generation which a live session, API token or
+  setup token still uses is refused; the log names the configuration key
+  and the generation. A token without expiry counts until it is revoked.
+  A key replaced under its label starts, with a warning: what the old key
+  made is refused, not revoked, and is good again if the old key returns.
+  A refused start changes nothing in the database.
+- For the operator's notes (WP41): a key file lost while a token without
+  expiry uses it. The start with the new key alone is refused and nothing
+  runs to revoke the token. The way out: configure any new random key as
+  the previous generation under the lost label; the start warns
+  =verifier_key_replaced=; revoke the token; retire the label.
+- The maintenance worker purges, in short transactions of bounded size,
+  what has ended: sessions, API tokens with their permissions, setup
+  tokens, keyed records with their subject rows, audit events older than
+  =koseki.audit.retention-days=. It does nothing while the claim gate is
+  closed. A drain sets a flag and wakes nobody, so the worker waits in
+  slices of 100 ms and looks at the flag in each. Keys: =koseki.maintenance.interval-hours=
+  (1 to 168, default 24) and =koseki.audit.retention-days= (30 to 3650,
+  default 365).
+- =GET /audit-events=: administrators; newest first by identifier; the
+  filters =subject_id=, =kind=, =created_after= and =created_before=, the
+  two times inclusive.
+  An event's members are built in one function, =audit-event-body=:
+  =id=, =kind=, =outcome=, =subject_id=, =resource_id=, =actor_id=,
+  =request_id=, =created_at=, each always there and =null= when absent.
+  The owner has not confirmed the names.
+- A first start writes =verifier_generations_changed=.
+- The boundary probe's limit for one probe process is 600 seconds, from
+  120: it guards against a hang, and Koseki's suite takes 90 seconds on a
+  fast machine.
+- For the deletion worker (WP35, WP37): =%maintenance-look!= stands
+  outside every handler of a busy database, so a lease recovery called
+  from it handles busy itself; it is not called between the batches of an
+  unpaused run; =worker-cancelled?= answers the cell, which must become a
+  boolean once the cell holds a reason.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -1986,3 +2051,4 @@ integrator, one review.
 | 2026-12-31 | A designer, seven builders in parallel (one on Sonnet), one read-only review, a fixer, the foreman, the owner on every permanent form | WP22 to WP24 as built | The review found no defect of the product. Eleven kinds of failed sign-in answered alike, with one hash each; 32 reservations at once never passed a limit; no secret was in any printed object, column or file. It found two main claims no test held, a ticket that a terminated thread could leave held, and that the front door bounds no header's size. Of 27 planted defects 22 were caught and 3 survived, since closed. | MD-LIF-124, FL-APP-23 to FL-APP-25. ADR 0014 amended. The owner's answers of the day are in MD-LIF-124 |
 | 2026-12-31 | A skeleton writer, three builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP25 and WP26 as built | The review found the product right on every probe and no test that used a session between the idle and the absolute lifetime: the two values could be swapped at three callers unnoticed, and at one of them a session that was ended went on working. It found the race of a password change with a sign-in untested, and two tests that depended on the machine's speed. Of 23 planted defects 6 survived, since closed. | MD-LIF-125. ADR 0014's =GET /sessions= row reworded |
 | 2026-12-31 | A skeleton writer, four builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP28 to WP30 as built | The review found no defect of the code and no fault of the schema. No secret was in any column, file, log event or printed object; no grant exceeded its owner. Nobody held that a cursor of the administrator's two lists belongs to the administrator who made it. The record of issuing a setup token kept the identifier of an account after its deletion, for up to a week. Of 30 planted defects 29 were caught; the integrator planted the 106 defects that test comments named and corrected one test. | MD-LIF-126 |
+| 2026-12-31 | A skeleton writer, five builders in parallel (one on Sonnet), an integrator, one read-only review, a fixer, the foreman | WP27, WP31 and WP32 as built | The review found no defect of the product. Purges equalled an oracle of the reviewer's on 60 random databases at every boundary, and the audit list on 400 random walks; a refused start left the database's file byte for byte. One assertion could not fail (a cursor that was never there), and the rewritten checks of =audit= were not held on "the latest event" or on rotation. One case of the fake was lost without a line: an authenticator given something that is no service. Of 30 planted defects 8 survived, since closed. | MD-LIF-127 |

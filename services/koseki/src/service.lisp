@@ -1,6 +1,6 @@
 (in-package #:konbini.service.koseki)
 
-;;;; The service value and its lifecycle (ADR 0007). It has no worker yet.
+;;;; The service value and its lifecycle (ADR 0007). Its one worker is in maintenance-worker.lisp.
 
 (defclass koseki ()
   ((name :initarg :name :reader %name)
@@ -9,15 +9,22 @@
    (random-octets :initarg :random-octets :reader %random-octets)
    (wall-clock :initarg :wall-clock :reader %wall-clock)
    (log-event :initarg :log-event :reader %log-event)
+   (worker-settings :initarg :worker-settings :reader %worker-settings)
+   (jitter :initarg :jitter :reader %jitter)
+   (report-worker-event :initarg :report-worker-event :reader %report-worker-event)
+   (claims-open? :initarg :claims-open? :reader %claims-open?)
    (pool :initform nil :reader koseki-pool :writer %set-pool!)
    (probe :initform nil :reader %probe :writer %set-probe!)
    (password-hasher :initform nil :reader koseki-password-hasher)
    (dummy-phc :initform nil :reader koseki-dummy-phc)
    (blocklist :initform nil :reader koseki-blocklist)
    (attempt-budget :initform nil :reader koseki-attempt-budget)
-   (verifier-keys :initform nil :reader koseki-verifier-keys))
-  (:documentation "The accounts service. Everything below the log is set while it is
-started and NIL otherwise. CONFIGURATION is its slice, whose secrets are handles."))
+   (verifier-keys :initform nil :reader koseki-verifier-keys)
+   (supervisor :initform nil :reader %supervisor :writer %set-supervisor!))
+  (:documentation "The accounts service. Everything below the claim gate is set while it is
+started and NIL otherwise. CONFIGURATION is its slice, whose secrets are handles. CLAIMS-OPEN? is the
+application's claim gate, a function of no arguments: a worker begins a unit of work only while it
+answers true (ADR 0007)."))
 
 (defmethod describe-object ((service koseki) stream)
   "As PRINT-OBJECT: the default description would show the dummy hash."
@@ -36,23 +43,33 @@ application declares, and those of KOSEKI-DECLARATIONS that are not optional."
                   (remove :optional (koseki-declarations name) :key #'declaration-default-kind))))
 
 (defun make-koseki-service (&key name configuration clock random-octets wall-clock log-event
+                              worker-settings jitter report-worker-event claims-open?
                             &allow-other-keys)
   "The service named NAME from CONFIGURATION, the slice of its keys as the application makes
 it: a list of (KEY . VALUE) pairs. CLOCK is the monotonic clock, a function that returns
 milliseconds, RANDOM-OCTETS the random source, a function of a count, WALL-CLOCK a function that
-returns Unix milliseconds, and LOG-EVENT a function of one event of konbini.lib.logging. It has no side effect:
-no file, connection or thread, no foreign library and no secret revealed."
+returns Unix milliseconds, and LOG-EVENT a function of one event of konbini.lib.logging. WORKER-SETTINGS
+is a property list of :RESTART-MAX, :RESTART-WINDOW-SECONDS and :CANCEL-WAIT-MS, JITTER and
+REPORT-WORKER-EVENT are what MAKE-SUPERVISOR takes as :JITTER and :ON-EVENT, and CLAIMS-OPEN? is the
+application's claim gate. It has no side effect: no file, connection or thread, no foreign library and
+no secret revealed."
   (%require-unprinted name 'string)
   (%require-unprinted configuration 'list)
   (%require-unprinted clock 'function)
   (%require-unprinted random-octets 'function)
   (%require-unprinted wall-clock 'function)
   (%require-unprinted log-event 'function)
+  (%require-unprinted worker-settings 'cons)
+  (%require-unprinted jitter 'function)
+  (%require-unprinted report-worker-event 'function)
+  (%require-unprinted claims-open? 'function)
   (dolist (key (%needed-keys name))
     (%slice-value configuration key))
   (make-instance 'koseki :name name :configuration (copy-alist configuration)
                          :clock clock :random-octets random-octets
-                         :wall-clock wall-clock :log-event log-event))
+                         :wall-clock wall-clock :log-event log-event
+                         :worker-settings (copy-list worker-settings) :jitter jitter
+                         :report-worker-event report-worker-event :claims-open? claims-open?))
 
 (defun service-now (service)
   "The time of SERVICE's wall clock in Unix milliseconds: what a row and a session's lifetime are
@@ -99,18 +116,20 @@ a login name, a password or a credential. No value."
 
 (defmethod preflight-service! ((service koseki) context)
   "Require verifier keys that go together (KEY-04), then a database at the current migration
-history. The connection is a :VERIFIER: it
+history, then that no live session or token depends on a generation that is accepted no more
+\(%REQUIRE-NO-LOST-GENERATION!). The connection is a :VERIFIER: it
 creates nothing where the database is absent, and never changes the main file, since it moves
 nothing out of the write-ahead log. It may leave an empty -wal and a -shm beside the file."
   (check-operation! context)
-  (configured-verifier-keys (%name service) (%configuration service))
-  (check-operation! context)
-  (let ((connection (open-connection! (%setting service "database.path") :verifier)))
-    (unwind-protect
-         (let ((state (database-history-state connection (koseki-registry))))
-           (unless (eq :current state)
-             (error 'koseki-history-not-current :state state)))
-      (close-connection! connection)))
+  (let ((keys (%preflight-verifier-keys! service)))
+    (check-operation! context)
+    (let ((connection (open-connection! (%setting service "database.path") :verifier)))
+      (unwind-protect
+           (let ((state (database-history-state connection (koseki-registry))))
+             (unless (eq :current state)
+               (error 'koseki-history-not-current :state state))
+             (%require-no-lost-generation! service connection keys))
+        (close-connection! connection))))
   (values))
 
 (defun %hold! (service ledger slot kind value)
@@ -156,9 +175,27 @@ create-admin is what mends it."
                                (active-administrator-check connection)))
     (log-service-event! service :warn "no_active_admin")))
 
+(defun %release-worker! (service supervisor)
+  "The release of the :WORKER handle: stop SUPERVISOR without waiting, so that no replacement starts
+from now on, whether or not a drain and a stop came first. The worker closes its own connection when
+its thread ends. While that thread is alive the release refuses, HANDLE-STILL-HELD, and SERVICE keeps
+its supervisor: nothing is closed beneath a live worker."
+  (when (stop-supervisor! supervisor (make-operation-context :deadline-ms 0 :clock (constantly 0)))
+    (error 'handle-still-held))
+  (%set-supervisor! nil service))
+
+(defun %start-worker! (service context ledger)
+  "Start the maintenance worker. Its handle is recorded before the start, so a start that fails after
+the thread began still leaves it to be released."
+  (let ((supervisor (make-maintenance-supervisor service)))
+    (%set-supervisor! supervisor service)
+    (record-handle! ledger :worker (lambda () (%release-worker! service supervisor)))
+    (start-supervisor! supervisor context)))
+
 (defmethod start-service! ((service koseki) context ledger)
-  "Make what signs in and what checks a credential, then open the request pool and warn when no
-administrator can sign in, then open the readiness probe. The context is checked before each step."
+  "Make what signs in and what checks a credential, then open the request pool, record the accepted
+key generations and warn when no administrator can sign in, then open the readiness probe, and start
+the worker last (SVC-04). The context is checked before each step."
   (%start-hashing! service context ledger)
   (check-operation! context)
   (let ((pool (make-pool! (%setting service "database.path")
@@ -170,6 +207,8 @@ administrator can sign in, then open the readiness probe. The context is checked
                       (%set-pool! nil service)
                       (close-pool! pool))))
   (check-operation! context)
+  (record-accepted-generations! service (koseki-verifier-keys service))
+  (check-operation! context)
   (%warn-without-administrator! service)
   (check-operation! context)
   (let ((probe (open-readiness-probe! (%setting service "database.path"))))
@@ -178,30 +217,47 @@ administrator can sign in, then open the readiness probe. The context is checked
                     (lambda ()
                       (%set-probe! nil service)
                       (close-readiness-probe! probe))))
+  (check-operation! context)
+  (%start-worker! service context ledger)
   (values))
 
+(defun %with-pool-losses (health pool)
+  "HEALTH, degraded with the reason :POOL-SHRUNKEN besides when it is ready and POOL has lost a
+connection, which it never replaces."
+  (if (and (health-ready? health) (plusp (pool-lost-count pool)))
+      (make-health :ready? t :degraded? t
+                   :reasons (append (health-reasons health) '(:pool-shrunken)))
+      health))
+
 (defmethod service-health ((service koseki) &optional context)
-  "Ready when the database answers within the budget. A pool never replaces a connection it
-lost, so a service with one is degraded."
+  "Ready when the database answers within the budget. A service whose worker has not reported, is
+stalled or has ended is degraded, and so is one whose pool lost a connection."
   (let ((pool (koseki-pool service))
         (probe (%probe service))
+        (supervisor (%supervisor service))
         (limit-ms (%setting service "database.readiness-timeout-ms")))
     (if (and pool probe)
         (let ((answer (check-database-readiness
                        pool probe
                        (if context (operation-remaining-ms context) limit-ms)
                        limit-ms)))
-          (cond ((not (eq :ready answer)) (make-health :reasons (list answer)))
-                ((plusp (pool-lost-count pool))
-                 (make-health :ready? t :degraded? t :reasons '(:pool-shrunken)))
-                (t (make-health :ready? t))))
+          (if (eq :ready answer)
+              (%with-pool-losses (if supervisor
+                                     (supervisor-health supervisor)
+                                     (make-health :ready? t))
+                                 pool)
+              (make-health :reasons (list answer))))
         (make-health :reasons '(:not-started)))))
 
 (defmethod drain-service! ((service koseki))
-  "Nothing: there is no worker and no claim gate."
+  "Cancel the worker and let no other start. It does not wait."
+  (when (%supervisor service)
+    (drain-supervisor! (%supervisor service)))
   (values))
 
 (defmethod stop-service! ((service koseki) context)
-  "Nothing: there is no supervisor, and the caller releases the recorded handles."
-  (declare (ignore context))
+  "Wait for the worker, at most to CONTEXT's deadline. The caller releases the recorded handles; that
+of a worker whose thread is still alive refuses."
+  (when (%supervisor service)
+    (stop-supervisor! (%supervisor service) context))
   (values))

@@ -52,22 +52,30 @@ thread itself, not a thread of its name."
 
 ;;; One service of a profile, made as the coordinator makes it
 
+(defun rs-koseki-pairs (profile directory)
+  "Koseki's keys besides its database path, when PROFILE has it."
+  (and (find "koseki" (profile-services profile) :key #'service-spec-name :test #'string=)
+       (remove "koseki.database.path" (ks-pairs directory) :key #'car :test #'string=)))
+
 (defun rs-configuration (profile path)
   "PROFILE's configuration with every database at PATH-or-beside it, each pool
 of two connections."
   (let* ((directory (directory-namestring path))
-         (pairs (mapcan (lambda (name)
-                          (list (cons (format nil "~A.database.path" name)
-                                      (concatenate 'string directory name ".db"))
-                                (cons (format nil "~A.database.pool-size" name) "2")))
-                        (mapcar #'service-spec-name
-                                (remove-if-not #'service-spec-database?
-                                               (profile-services profile)))))
+         (pairs (append
+                 (mapcan (lambda (name)
+                           (list (cons (format nil "~A.database.path" name)
+                                       (concatenate 'string directory name ".db"))
+                                 (cons (format nil "~A.database.pool-size" name) "2")))
+                         (mapcar #'service-spec-name
+                                 (remove-if-not #'service-spec-database?
+                                                (profile-services profile))))
+                 (rs-koseki-pairs profile directory)))
          (variables (mapcar (lambda (pair)
                               (cons (konbini.lib.config:environment-name (car pair))
                                     (cdr pair)))
                             (st-allowing-insecure pairs))))
-    (st-assemble-profile-configuration profile :reader (lambda () variables))))
+    (st-assemble-profile-configuration profile :reader (lambda () variables)
+                                               :resolver #'ctf-secret)))
 
 (defun rs-construct (profile name directory &key (clock (constantly 0))
                                              (configuration
@@ -84,7 +92,13 @@ gives one, its databases under DIRECTORY, and CLOCK for its clock and jitter."
              :worker-settings '(:restart-max 5 :restart-window-seconds 3600
                                 :cancel-wait-ms 10000)
              :jitter clock
-             :report-worker-event (constantly nil))))
+             :report-worker-event (constantly nil)
+             :random-octets (lambda (count)
+                              (make-array count :element-type '(unsigned-byte 8)
+                                                :initial-element 1))
+             :wall-clock (constantly 0)
+             :log-event (constantly nil)
+             :claims-open? (constantly nil))))
 
 ;;; What a constructor calls (ADR 0001: construction has no side effect). What
 ;;; it opens and closes again, or starts and joins, leaves nothing to find, so
@@ -197,9 +211,11 @@ and closes the pool, which POOL, a function of the started service, reads."
            (fail (konbini.lib.sqlite:with-pooled-connection (connection held) connection)
                'konbini.lib.sqlite:database-pool-closed))))))))
 
-(define-test resources-of-fake-koseki
-  (rs-check-service (konbini.app.full:make-full-profile) "fake-koseki"
-                    :connections 3 :pool #'konbini.service.fake-koseki::%pool))
+(define-test resources-of-koseki
+  ;; the two pooled connections and the probe, and the worker's own; the supervisor's thread and
+  ;; the worker's
+  (rs-check-service (konbini.app.full:make-full-profile) "koseki"
+                    :connections 4 :threads 2 :pool #'konbini.service.koseki:koseki-pool))
 
 (define-test resources-of-fake-akaibu
   (rs-check-service (konbini.app.full:make-full-profile) "fake-akaibu"
@@ -267,11 +283,13 @@ databases of OWNERS and the lock file of each other owner that is a deletion par
                                 (append (mapcar (lambda (name path)
                                                   (cons (format nil "~A.database.path" name) path))
                                                 names paths)
+                                        (rs-koseki-pairs profile directory)
                                         pairs))))
             (application (make-application
                           profile
                           (st-assemble-profile-configuration profile
-                                                          :reader (lambda () variables))
+                                                          :reader (lambda () variables)
+                                                          :resolver #'ctf-secret)
                           :listen-function (lambda (handler settings context)
                                              (declare (ignore handler settings context))
                                              (constantly t))))
@@ -300,10 +318,10 @@ databases of OWNERS and the lock file of each other owner that is a deletion par
          (stop-application! application))))))
 
 (define-test paths-of-the-full-profile
-  (rs-check-paths (konbini.app.full:make-full-profile) '("fake-koseki" "fake-akaibu")))
+  (rs-check-paths (konbini.app.full:make-full-profile) '("koseki" "fake-akaibu")))
 
 (define-test paths-of-the-full-profile-with-a-database-owner-disabled
-  (rs-check-paths (konbini.app.full:make-full-profile) '("fake-koseki")
+  (rs-check-paths (konbini.app.full:make-full-profile) '("koseki")
                   '("application.service.fake-akaibu.enabled" . "false")))
 
 (define-test paths-of-the-spine-profile

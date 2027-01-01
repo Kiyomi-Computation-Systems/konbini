@@ -108,9 +108,10 @@ SBCL's runtime takes five options anywhere on the command line:
 =--dynamic-space-size=, =--control-stack-size=, =--tls-limit=,
 =--merge-core-pages= and =--no-merge-core-pages=. =--help= lists them.
 
-This command is not built yet. It arrives in a later phase:
-
-- =create-admin=: not built yet.
+A service can add commands of its own. Koseki's are =create-admin=, which
+makes an administrator with the password that a reference names, and =audit=,
+which reads its database and says what is wrong in it. No released profile
+holds Koseki yet, so no released image has them.
 
 ** Configuration
 

@@ -35,7 +35,7 @@
              (start-service! service (open-context) ledger)
              (is eq :current (phc-standing (koseki-dummy-phc service)))
              (true (find-if (lambda (name) (search "argon2" name)) (third (start-resources)))))
-        (release-handles! ledger)))))
+        (stop-and-release! service ledger)))))
 
 ;;; Construction and preflight
 
@@ -87,20 +87,20 @@
          (let ((ledger (make-handle-ledger)))
            (fail (start! service (aborted-at-check check) ledger) 'operation-aborted)
            (is equal held-kinds (ledger-held-kinds ledger) "stopped at check ~D" check)
-           (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
+           (is equal '(() () ()) (multiple-value-list (stop-and-release! service ledger)))
            (is equal '(nil nil nil nil nil nil) (start-held service))
            (is equal resources (start-resources) "stopped at check ~D" check))))
-      ;; and there is no tenth check
+      ;; and there is no twelfth check
       (let ((ledger (make-handle-ledger)))
-        (start! service (aborted-at-check 10) ledger)
+        (start! service (aborted-at-check 12) ledger)
         (is equal *start-kinds* (ledger-held-kinds ledger))
-        (release-handles! ledger)))))
+        (stop-and-release! service ledger)))))
 
 (defun start-each-check (function)
-  "Call FUNCTION with the number of each check of a start, one before each of its nine steps, and
-the kinds of what the start holds there. Two steps hold nothing: the second, libargon2, and the
-eighth, the question for the administrators."
-  (dolist (row '((1 0) (2 1) (3 1) (4 2) (5 3) (6 4) (7 5) (8 6) (9 6)))
+  "Call FUNCTION with the number of each check of a start, one before each of its eleven steps, and
+the kinds of what the start holds there. Three steps hold nothing: the second, libargon2, the eighth,
+the key generations, and the ninth, the question for the administrators."
+  (dolist (row '((1 0) (2 1) (3 1) (4 2) (5 3) (6 4) (7 5) (8 6) (9 6) (10 6) (11 7)))
     (funcall function (first row) (subseq *start-kinds* 0 (second row)))))
 
 (defun start-failure (service &rest options)
@@ -109,12 +109,12 @@ asserts that the condition shows no secret and that a release gives everything b
   (let ((resources (start-resources))
         (ledger (make-handle-ledger)))
     (handler-case (progn (apply #'start! service (open-context) ledger options)
-                         (release-handles! ledger)
+                         (stop-and-release! service ledger)
                          :started)
       (error (condition)
         (let ((held (ledger-held-kinds ledger)))
           (is equal '() (search-condition (start-canaries) condition))
-          (is equal '(() () ()) (multiple-value-list (release-handles! ledger)))
+          (is equal '(() () ()) (multiple-value-list (stop-and-release! service ledger)))
           (is equal '(nil nil nil nil nil nil) (start-held service))
           (is equal resources (start-resources))
           (is equal (subseq *start-kinds* 0 (length held)) held)
@@ -163,7 +163,7 @@ asserts that the condition shows no secret and that a release gives everything b
         (is = 2 (tracked-entry-count (koseki-attempt-budget service)))
         (dotimes (time 2)
           (stop-service! service (open-context))
-          (is equal '(() () ()) (multiple-value-list (release-handles! first-ledger)))
+          (is equal '(() () ()) (multiple-value-list (stop-and-release! service first-ledger)))
           (is equal '(nil nil nil nil nil nil) (start-held service)))
         (setf resources (start-resources))
         (start! service (open-context) second-ledger)
@@ -172,7 +172,7 @@ asserts that the condition shows no secret and that a release gives everything b
         ;; the budget is lost at a restart (ADR 0014), and each start makes its own dummy
         (is = 0 (tracked-entry-count (koseki-attempt-budget service)))
         (false (string= dummy (koseki-dummy-phc service)))
-        (release-handles! second-ledger)
+        (stop-and-release! service second-ledger)
         (is equal resources (start-resources))))))
 
 ;;; Each thing is made as the records say
@@ -192,7 +192,7 @@ asserts that the condition shows no secret and that a release gives everything b
       (is equal '((:hash nil)) seen)
       ;; and it was given back
       (true (hashing-one-slot-left? (koseki-password-hasher service)))
-      (release-handles! ledger))))
+      (stop-and-release! service ledger))))
 
 (define-test the-dummy-comes-from-the-random-source-of-the-service
   (with-database (path)

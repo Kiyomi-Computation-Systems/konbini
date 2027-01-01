@@ -13,6 +13,17 @@
         (list outcome (konbini.lib.http:refusal-code value))
         (list outcome (konbini.lib.identity:context-subject-id value) private))))
 
+(define-test the-authenticator-of-what-is-no-service-is-refused-at-once-and-says-no-value
+  ;; the application takes the authenticator at the start, not at the first request. WATCHED: the
+  ;; argument not checked
+  (dolist (other (list nil "canary-argument"))
+    (let ((condition (handler-case (progn (koseki-authenticator other) nil)
+                       (type-error (condition) condition))))
+      (true condition)
+      (when condition
+        (is eq :redacted (type-error-datum condition))
+        (false (search "canary" (princ-to-string condition)))))))
+
 (define-test an-unsafe-request-without-its-csrf-token-is-forbidden-and-touches-nothing
   ;; WATCHED: skip the check when the header is absent (the plan's second watched failure of WP23)
   (with-database (path)
@@ -44,11 +55,12 @@
 (defun call-with-authentication (function &key slice)
   "Call FUNCTION with a started service, a connection to its database, which holds one account with
 the permission admin and one session of it, that session's credential, the recorder of the service's
-log and the path. SLICE is given to SLICE-FOR."
+log, empty after the start, and the path. SLICE is given to SLICE-FOR."
   (with-database (path)
     (let ((recorder (make-log-recorder)))
       (with-started-service (service ledger (service-of (apply #'slice-for path slice)
                                                         :log-event (recorder-function recorder)))
+        (setf (log-recorder-events recorder) '())
         (with-connection (connection path)
           (let ((credential (store-credential)))
             (store-account! connection :permissions '("admin"))

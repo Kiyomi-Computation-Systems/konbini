@@ -109,7 +109,7 @@ SLICE is given to SLICE-FOR and BEFORE to the fake."
                     (funcall function
                              (make-sign-in-world :service service :fake fake :path path
                                                  :connection connection :recorder recorder))))
-             (release-handles! ledger))))))))
+             (stop-and-release! service ledger))))))))
 
 (defmacro with-sign-in-world ((world &rest options) &body body)
   `(call-with-sign-in-world (lambda (,world) ,@body) ,@options))

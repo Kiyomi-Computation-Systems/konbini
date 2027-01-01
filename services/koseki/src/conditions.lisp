@@ -63,6 +63,18 @@ never holds the string."))
 (two of the keys have the same octets). NAMES are configuration keys, or the initargs of
 MAKE-VERIFIER-KEYS as lowercase texts. It holds no key and no reference."))
 
+(define-condition verifier-generation-in-use (error)
+  ((uses :initarg :uses :reader verifier-generation-in-use-uses)
+   (names :initarg :names :reader verifier-generation-in-use-names))
+  (:report (lambda (condition stream)
+             (format stream "A verifier-key generation is still needed (~{~A~^, ~}): ~{~A~^, ~}."
+                     (verifier-generation-in-use-uses condition)
+                     (verifier-generation-in-use-names condition))))
+  (:documentation "A generation that live sessions or tokens depend on is accepted no more (KEY-04,
+premature). USES are the lost GENERATION-USEs and NAMES the configuration keys that could accept
+them again. The report has the keys, the purposes and the counts, and no reference; each label is in
+the event that Koseki logs before it signals."))
+
 (define-condition wiped-secret-used (error)
   ()
   (:report "A password or a credential was used after it was wiped.")

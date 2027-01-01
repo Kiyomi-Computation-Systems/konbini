@@ -12,7 +12,8 @@
               ("0004-sessions" . "b77ae5e3a16d5f300aa63c501c80a69ec49985fd125aa67ad64a3af9c8cfd9ef")
               ("0005-password-setup-tokens" . "618b47d1e4b74efd79b68bf2187a4e5f06f3d96c8a73c4c14651849042cca8b1")
               ("0006-api-tokens" . "7bfca4198705a6b409c287aac2121b340b981e388cf1daf1276989ed8ac375bb")
-              ("0007-idempotency-record-subjects" . "5b4f8255206dddfc7e9450880abd545ed5a8345153d22eb0688aae073a3377e7"))
+              ("0007-idempotency-record-subjects" . "5b4f8255206dddfc7e9450880abd545ed5a8345153d22eb0688aae073a3377e7")
+              ("0008-verifier-key-generations" . "df63b3a776486b4eb1ee6ba1549b2f952b7afde2a9e187f5e781db91c7db93ec"))
       (mapcar (lambda (migration) (cons (migration-id migration) (migration-digest migration)))
               (registry-migrations (koseki-registry)))))
 
@@ -24,7 +25,7 @@
   (with-path (path)
     (is equal '("0001-accounts" "0002-idempotency-records" "0003-audit-events" "0004-sessions"
                 "0005-password-setup-tokens" "0006-api-tokens"
-                "0007-idempotency-record-subjects")
+                "0007-idempotency-record-subjects" "0008-verifier-key-generations")
         (migrate! path))
     (flet ((schema ()
              (with-connection (connection path)
@@ -83,10 +84,14 @@
                          "ALTER TABLE password_setup_tokens DROP CONSTRAINT password_setup_tokens_expiry_after_issue"
                          "ALTER TABLE password_setup_tokens DROP CONSTRAINT password_setup_tokens_one_end"
                          "ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_verifier_length"
-                         "ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_expiry_after_issue"))
-           (later (make-migration "0008-later" statements
-                                  (compute-migration-digest "0008-later" statements))))
-      (is equal '("0008-later")
+                         "ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_expiry_after_issue"
+                         "ALTER TABLE verifier_key_generations DROP CONSTRAINT verifier_key_generations_purpose"
+                         "ALTER TABLE verifier_key_generations DROP CONSTRAINT verifier_key_generations_generation"
+                         "ALTER TABLE verifier_key_generations DROP CONSTRAINT verifier_key_generations_digest"
+                         "ALTER TABLE verifier_key_generations DROP CONSTRAINT verifier_key_generations_accepted_at"))
+           (later (make-migration "0009-later" statements
+                                  (compute-migration-digest "0009-later" statements))))
+      (is equal '("0009-later")
           (migrate! path (make-registry "koseki" (append (registry-migrations (koseki-registry))
                                                          (list later)))))
       (with-connection (connection path)
@@ -103,9 +108,9 @@
                 (make-array 32 :element-type '(unsigned-byte 8) :initial-element 7)))
     (let* ((statements '("ALTER TABLE accounts ADD COLUMN note TEXT"
                          "ALTER TABLE idempotency_records ADD COLUMN tries INTEGER NOT NULL DEFAULT 1"))
-           (later (make-migration "0008-later" statements
-                                  (compute-migration-digest "0008-later" statements))))
-      (is equal '("0008-later")
+           (later (make-migration "0009-later" statements
+                                  (compute-migration-digest "0009-later" statements))))
+      (is equal '("0009-later")
           (migrate! path (make-registry "koseki" (append (registry-migrations (koseki-registry))
                                                          (list later)))))
       (with-connection (connection path)
@@ -294,3 +299,34 @@ question goes through the binding."
         (registry-refused! connection statement "s-1" nil "POST" "/a" "op" "k")
         (registry-refused! connection "DELETE FROM accounts WHERE subject = 's-1'")
         (is = 6 (query-value connection "SELECT count(*) FROM idempotency_record_subjects"))))))
+
+;;; The migration of WP31
+
+(define-test a-generation-has-a-purpose-a-label-a-digest-and-a-time-and-one-row
+  ;; KEY-01 to KEY-04; decision 21; ADR 0004 on the label; the owner's answer 8A on the digest
+  (with-database (path)
+    (is equal '((("purpose" "TEXT" 1 1) ("generation" "TEXT" 1 2) ("digest" "BLOB" 1 0)
+                 ("accepted_at_ms" "INTEGER" 1 0))
+                ())
+        (registry-schema path "verifier_key_generations"))
+    (with-connection (connection path)
+      (let ((statement "INSERT INTO verifier_key_generations (purpose, generation, digest, accepted_at_ms) VALUES (?, ?, ?, ?)")
+            (digest (registry-octets 32)))
+        (flet ((refused! (&rest parameters)
+                 (apply #'registry-refused! connection statement parameters))
+               (store! (&rest parameters) (apply #'execute! connection statement parameters)))
+          (refused! "setup-token" "t1" digest 0)
+          (refused! nil "t1" digest 0)
+          (refused! "session" "" digest 0)
+          (refused! "session" (make-string 33 :initial-element #\a) digest 0)
+          (refused! "session" nil digest 0)
+          (refused! "session" "s1" (registry-octets 31) 0)
+          (refused! "session" "s1" nil 0)
+          (refused! "session" "s1" digest -1)
+          (refused! "session" "s1" digest nil)
+          (store! "session" "s1" digest 0)
+          (refused! "session" "s1" digest 1)
+          ;; the two purposes may share a label (MAKE-VERIFIER-KEYS)
+          (store! "token" "s1" digest 0)
+          (store! "session" (make-string 32 :initial-element #\a) digest 0))
+        (is = 3 (query-value connection "SELECT count(*) FROM verifier_key_generations"))))))

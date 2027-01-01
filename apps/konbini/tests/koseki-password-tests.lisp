@@ -301,7 +301,8 @@
          (good (format nil "{\"current_password\":\"~A\",\"new_password\":\"~A\"}" *ks-password*
                        *ksp-new-password*))
          (operations (list (list :put +ksp-target+ id good)))
-         (pointers '("/paths/~1api~1v1~1accounts~1me~1password/put")))
+         (pointers (ksl-owned-pointers
+                    'every-documented-answer-of-the-password-change-is-given-and-no-other)))
     (ksi-call
      (lambda (application port events path hasher)
        (declare (ignore events path hasher))

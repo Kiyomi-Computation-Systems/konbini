@@ -173,7 +173,7 @@ whose stages have GATE, and POST /open, which takes no key."
 
 (define-test key-the-shared-parameter-says-what-the-library-judges
   (let* ((document (compose-profile-document (konbini.app.full:make-full-profile)
-                                             '(:fake-koseki :fake-akaibu) "0.0.0-dev"))
+                                             '(:koseki :fake-akaibu) "0.0.0-dev"))
          (parameter (oa-at document "components" "parameters" "IdempotencyKey")))
     (is equal "Idempotency-Key" (oa-at parameter "name"))
     (is equal "header" (oa-at parameter "in"))
@@ -212,7 +212,7 @@ whose stages have GATE, and POST /open, which takes no key."
 
 (defun ky-count (directory-path sql)
   "The number that SQL reads in the archives' database beside DIRECTORY-PATH, the path of
-fake-koseki's."
+Koseki's."
   (let ((connection (konbini.lib.sqlite:open-connection!
                      (namestring (merge-pathnames "akaibu.db" directory-path)) :verifier)))
     (unwind-protect (values (konbini.lib.sqlite:query-value connection sql))
@@ -242,11 +242,13 @@ fake-koseki's."
 (define-test key-one-key-of-two-subjects-is-two-requests
   (au-call-with-full
    (lambda (application port events path)
-     (declare (ignore application events))
-     (au-add-credential! path "api_token" "token-of-bob" :subject-id +ky-other-subject+)
-     (let ((body "{\"title\":\"one\"}")
-           (ada (au-bearer))
-           (bob (au-bearer "token-of-bob")))
+     (declare (ignore events))
+     (au-add-account! path +ky-other-subject+ "bob")
+     (let* ((body "{\"title\":\"one\"}")
+            (ada (au-bearer))
+            (bob (first (ks-add-api-token! application path :subject +ky-other-subject+
+                                                         :id "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c07"
+                                                         :octet 8))))
        (flet ((save (credential)
                 (multiple-value-bind (status headers body) (ky-save port credential "k" body)
                   (is eql 201 status "~A" body)
@@ -304,7 +306,7 @@ to call at the second: after the look of the gate, before the handler's transact
 (defun ky-racing-profile ()
   (sw-profile-with-archives
    (make-service-spec
-    :id :fake-akaibu :database? t :depends-on '(:fake-koseki)
+    :id :fake-akaibu :database? t :depends-on '(:koseki)
     :migration-registry #'konbini.service.fake-akaibu:fake-akaibu-registry
     :constructor #'konbini.service.fake-akaibu:make-fake-akaibu
     :capabilities (list (make-capability-spec

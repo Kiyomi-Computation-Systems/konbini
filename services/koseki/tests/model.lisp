@@ -6,9 +6,11 @@
 ;;;; here yet. Each rule names its transition of the Koseki state model.
 ;;;;
 ;;;; Not here, each with the package that adds it: principals and what is refused to an API
-;;;; token, the validation and normalization of names, keys and their rotation, retention, and
+;;;; token, the validation and normalization of names, and
 ;;;; deletion with the states deletion-pending and deleted. PST-04 and TOK-05 have no command: a
 ;;;; setup token is revoked by a newer one or by the disabling of its account, and by nothing else.
+;;;; A maintenance run is one step, so its batches and what happens between two of them are tests of
+;;;; the store and of the worker. So is when a run is due: a command says that one happens now.
 ;;;;
 ;;;; A command is one step, so the stale candidate of PWD-05 and of PST-03 and the second look of a
 ;;;; touch cannot occur here: the races are tests of the store. The budgets and the hash slots have none of
@@ -16,7 +18,7 @@
 ;;;; authentication of its request, which is an :AUTHENTICATE of its own: so it writes no touch and
 ;;;; no SES-10, and it can still find that the session has ended in between.
 
-(alexandria:define-constant +model-version+ "koseki-reference-model/4" :test #'equal
+(alexandria:define-constant +model-version+ "koseki-reference-model/5" :test #'equal
   :documentation "Named in the report of a replay that fails. A change of a rule raises it.")
 
 (defstruct (account (:copier nil))
@@ -32,8 +34,17 @@ the version of the credential."
   (updated-at 0 :read-only t)
   (password nil :read-only t))
 
+;;; The verifier keys. The state model "sees only generation IDs"; a key that was replaced under its old
+;;; label (the owner, 2026-12-31) needs a name for the key itself. So a key is named here by its label, or
+;;; by its label, a tilde and more for another key under the same label.
+
+(defun key-label (key)
+  "The generation label of KEY."
+  (subseq key 0 (position #\~ key)))
+
 (defstruct (session (:copier nil))
-  "REVOKED-AT is NIL while the session is active. No expiry is stored."
+  "REVOKED-AT is NIL while the session is active. No expiry is stored. GENERATION is the key that made its
+verifier, of which a row shows the label."
   (id "" :read-only t)
   (subject "" :read-only t)
   (generation "" :read-only t)
@@ -43,7 +54,7 @@ the version of the credential."
 
 (defstruct (setup-token (:copier nil))
   "\"The persisted state is active, consumed, or revoked\": active while CONSUMED-AT and REVOKED-AT
-are both NIL. Its expiry is stored."
+are both NIL. Its expiry is stored. GENERATION is a key, as in a SESSION."
   (id "" :read-only t)
   (subject "" :read-only t)
   (generation "" :read-only t)
@@ -54,7 +65,8 @@ are both NIL. Its expiry is stored."
 
 (defstruct (api-token (:copier nil))
   "PERMISSIONS is the fixed grant, a sorted list of strings. LABEL may be NIL, LAST-USED-AT is NIL
-until the first use, EXPIRES-AT for a token that never expires, and REVOKED-AT while it is active."
+until the first use, EXPIRES-AT for a token that never expires, and REVOKED-AT while it is active.
+GENERATION is a key, as in a SESSION."
   (id "" :read-only t)
   (subject "" :read-only t)
   (label nil :read-only t)
@@ -69,7 +81,7 @@ until the first use, EXPIRES-AT for a token that never expires, and REVOKED-AT w
   "The record of one keyed success. Its scope is \"subject, method, canonical path, and operation\":
 CALLER, OPERATION, the name of the command, and TARGET, the identifier that the path holds or NIL; the
 method is always the same. REQUEST is what else the request said, ANSWER the outcome of a replay, and
-ABOUT the subject of the account that the stored response speaks of, when it is not the caller's."
+ABOUT the subject of the account that the stored response or the path names, or NIL."
   (caller "" :read-only t)
   (operation nil :read-only t)
   (target nil :read-only t)
@@ -79,13 +91,23 @@ ABOUT the subject of the account that the stored response speaks of, when it is 
   (about nil :read-only t)
   (answer nil :read-only t))
 
+(defstruct (acceptance (:copier nil))
+  "What a start stored of one accepted generation: the PURPOSE of its KEY, :SESSION or :TOKEN, and since
+when."
+  (purpose nil :read-only t)
+  (key "" :read-only t)
+  (accepted-at 0 :read-only t))
+
 (defstruct (state (:copier nil))
-  "NOW in milliseconds; GENERATION the label of the current session key and TOKEN-GENERATION that of
-the token key; ACCOUNTS, SESSIONS, SETUP-TOKENS, API-TOKENS and RECORDS in the order of their creation;
+  "NOW in milliseconds; SESSION-KEYS and TOKEN-KEYS the keys that the running process accepts, the
+current one first and at most one before it; ACCEPTED the ACCEPTANCEs that the last start stored, none
+for a database that no start of this release has seen; ACCOUNTS, SESSIONS, SETUP-TOKENS, API-TOKENS and
+RECORDS in the order of their creation;
 EVENTS, as AUDIT-EVENT makes them, in the order appended."
   (now 0 :read-only t)
-  (generation "" :read-only t)
-  (token-generation "" :read-only t)
+  (session-keys '() :read-only t)
+  (token-keys '() :read-only t)
+  (accepted '() :read-only t)
   (accounts '() :read-only t)
   (sessions '() :read-only t)
   (setup-tokens '() :read-only t)
@@ -93,9 +115,25 @@ EVENTS, as AUDIT-EVENT makes them, in the order appended."
   (records '() :read-only t)
   (events '() :read-only t))
 
-(defun initial-state (now &key (generation "s2") (token-generation "t2"))
-  "No account, at the time NOW."
-  (make-state :now now :generation generation :token-generation token-generation))
+(defun initial-state (now &key (session-keys '("s2")) (token-keys '("t2")))
+  "No account, at the time NOW, in a process that accepts SESSION-KEYS and TOKEN-KEYS and has stored
+nothing of them."
+  (make-state :now now :session-keys session-keys :token-keys token-keys))
+
+(defun state-keys (state purpose)
+  "The keys that STATE accepts for PURPOSE, the current one first."
+  (ecase purpose
+    (:session (state-session-keys state))
+    (:token (state-token-keys state))))
+
+(defun current-key (state purpose)
+  "\"New artifacts always use the new current generation\"."
+  (first (state-keys state purpose)))
+
+(defun verifiable? (state purpose key)
+  "True when a verifier that KEY made can be verified: \"at most current and previous verifier generations
+authenticate artifacts\" (invariant 16)."
+  (and (member key (state-keys state purpose) :test #'string=) t))
 
 (defun account-representation (account)
   "What a reader of ACCOUNT is given (KAC-02): \"the safe Account representation and strong ETag\",
@@ -111,13 +149,13 @@ which is made of the revision. It has nothing of the password."
 
 (defun session-view (session)
   (list :id (session-id session) :subject (session-subject session)
-        :generation (session-generation session) :issued-at (session-issued-at session)
+        :generation (key-label (session-generation session)) :issued-at (session-issued-at session)
         :last-used-at (session-last-used-at session) :revoked-at (session-revoked-at session)))
 
 (defun setup-token-metadata (token)
   "What an administrator is told of TOKEN beside its text: \"key generation, issue time, and expiry\"."
   (list :id (setup-token-id token) :subject (setup-token-subject token)
-        :generation (setup-token-generation token) :issued-at (setup-token-issued-at token)
+        :generation (key-label (setup-token-generation token)) :issued-at (setup-token-issued-at token)
         :expires-at (setup-token-expires-at token)))
 
 (defun setup-token-view (token)
@@ -127,14 +165,24 @@ which is made of the revision. It has nothing of the password."
 
 (defun api-token-view (token)
   (list :id (api-token-id token) :subject (api-token-subject token) :label (api-token-label token)
-        :permissions (api-token-permissions token) :generation (api-token-generation token)
-        :issued-at (api-token-issued-at token) :last-used-at (api-token-last-used-at token)
+        :permissions (api-token-permissions token)
+        :generation (key-label (api-token-generation token)) :issued-at (api-token-issued-at token)
+        :last-used-at (api-token-last-used-at token)
         :expires-at (api-token-expires-at token) :revoked-at (api-token-revoked-at token)))
 
 (defun record-view (record)
   (list :caller (record-caller record) :operation (record-operation record)
         :target (record-target record) :key (record-key record)
         :stored-at (record-stored-at record) :about (record-about record)))
+
+(defun acceptance-view (acceptance)
+  "The label, and the key itself: a stored digest tells one key from another under the same label."
+  (list :purpose (acceptance-purpose acceptance) :generation (key-label (acceptance-key acceptance))
+        :key (acceptance-key acceptance) :accepted-at (acceptance-accepted-at acceptance)))
+
+(defun acceptance-order (acceptance)
+  "The text by which the accepted generations are sorted."
+  (format nil "~A ~A" (acceptance-purpose acceptance) (key-label (acceptance-key acceptance))))
 
 (defun record-order (record)
   "The text by which the records are sorted."
@@ -144,8 +192,9 @@ which is made of the revision. It has nothing of the password."
 (defun projection (state)
   "What is compared with a system under test, a property list: :ACCOUNTS, a property list for
 each in the order of the subject; :SESSIONS, :SETUP-TOKENS and :API-TOKENS, the same in the order of the
-identifier; :RECORDS, the same in the order of RECORD-ORDER, without the request and the answer; and
-:EVENTS, in the order in which they were appended."
+identifier; :RECORDS, the same in the order of RECORD-ORDER, without the request and the answer;
+:GENERATIONS, the accepted ones that are stored, in the order of ACCEPTANCE-ORDER; and :EVENTS, in
+the order in which they were appended."
   (flet ((views (view list key)
            (mapcar view (sort (copy-list list) #'string< :key key))))
     (list :accounts (views #'account-view (state-accounts state) #'account-subject)
@@ -153,6 +202,7 @@ identifier; :RECORDS, the same in the order of RECORD-ORDER, without the request
           :setup-tokens (views #'setup-token-view (state-setup-tokens state) #'setup-token-id)
           :api-tokens (views #'api-token-view (state-api-tokens state) #'api-token-id)
           :records (views #'record-view (state-records state) #'record-order)
+          :generations (views #'acceptance-view (state-accepted state) #'acceptance-order)
           :events (state-events state))))
 
 (defun account-named (state subject)
@@ -235,12 +285,15 @@ one place of the choice, for both."
                               (sessions (state-sessions state))
                               (setup-tokens (state-setup-tokens state))
                               (api-tokens (state-api-tokens state))
-                              (records (state-records state)) (events '()))
-  "STATE with the values given, and EVENTS appended to its own."
-  (make-state :now now :generation (state-generation state)
-              :token-generation (state-token-generation state) :accounts accounts
-              :sessions sessions :setup-tokens setup-tokens :api-tokens api-tokens
-              :records records :events (append (state-events state) events)))
+                              (records (state-records state))
+                              (session-keys (state-session-keys state))
+                              (token-keys (state-token-keys state))
+                              (accepted (state-accepted state))
+                              (kept-events (state-events state)) (events '()))
+  "STATE with the values given, and EVENTS appended to KEPT-EVENTS, those that it has."
+  (make-state :now now :session-keys session-keys :token-keys token-keys :accepted accepted
+              :accounts accounts :sessions sessions :setup-tokens setup-tokens
+              :api-tokens api-tokens :records records :events (append kept-events events)))
 
 (defun state-with (state account)
   "STATE with ACCOUNT in the place of the one with its subject, or added."
@@ -570,7 +623,7 @@ since it was enrolled."
     (changed-state state
                    :sessions (append (state-sessions state)
                                      (list (make-session :id id :subject subject
-                                                         :generation (state-generation state)
+                                                         :generation (current-key state :session)
                                                          :issued-at now :last-used-at now)))
                    :events (list (audit-event state :session-issued
                                               :subject subject :resource id :actor subject
@@ -624,14 +677,16 @@ NEW-PHC the replacement of an obsolete hash, given whether it is needed or not."
 
 (defmethod apply-command ((name (eql :authenticate)) state arguments)
   "SES-02, or SES-06, with SES-10 when expiry is the guard that failed. EVIDENCE is :RIGHT, or
-:WRONG-SECRET, or :UNACCEPTED-KEY for a verifier of a generation that the process does not accept.
+:WRONG-SECRET, or :UNACCEPTED-KEY for a verifier of a generation that the process does not accept; and
+the :RIGHT one has no matching verifier either once its key is accepted no more, so SES-10 leaves the row.
 ABSOLUTE-MS and IDLE-MS are the lifetimes of the running process. CSRF-PASSES? is true for a safe
 request."
   (destructuring-bind (&key session evidence csrf-passes? absolute-ms idle-ms) arguments
     (let* ((found (session-identified state session))
            (account (and found (account-named state (session-subject found))))
            (verified? (ecase evidence
-                        (:right (and found t))
+                        (:right (and found
+                                     (verifiable? state :session (session-generation found))))
                         ((:wrong-secret :unaccepted-key) nil))))
       (cond ((or (not verified?) (session-revoked-at found))
              (values state :authentication-failed '((:ses-06))))
@@ -676,7 +731,7 @@ and its last-used time is now\"; \"do not set the issue time to now\"."
     (changed-state revoked
                    :sessions (append (state-sessions revoked)
                                      (list (make-session :id id :subject subject
-                                                         :generation (state-generation state)
+                                                         :generation (current-key state :session)
                                                          :issued-at (session-issued-at old)
                                                          :last-used-at now)))
                    :events (list (audit-event state :session-rotated
@@ -754,13 +809,13 @@ ended session is rejected for the password."
 (defun setup-token-issued (state account id ttl-ms actor request)
   "PST-01: \"apply PST-04 to the subject's outstanding tokens, create one active token with its
 verifier, key generation, issue time, and expiry, and append a safe issuance audit event, atomically\".
-\"Do not change the password, sessions, or API tokens\". Four values, as CALL-WITH-KEY wants them."
+\"Do not change the password, sessions, or API tokens\". Five values, as CALL-WITH-KEY wants them."
   (assert (null (setup-token-identified state id)) () "A new setup token is never one in use.")
   (let* ((now (state-now state))
          (subject (account-subject account))
          (older (setup-tokens-revoked state subject))
          (token (make-setup-token :id id :subject subject
-                                  :generation (state-token-generation state)
+                                  :generation (current-key state :token)
                                   :issued-at now :expires-at (+ now ttl-ms))))
     (values (changed-state state
                            :setup-tokens (append older (list token))
@@ -771,13 +826,15 @@ verifier, key generation, issue time, and expiry, and append a safe issuance aud
             (append '((:pst-01 :setup-token))
                     (bulk-effect (state-setup-tokens state) older '(:pst-04 :setup-token))
                     (with-aud-01 1))
-            (list :credential-secret-not-replayable id))))
+            (list :credential-secret-not-replayable id)
+            subject)))
 
 (defmethod apply-command ((name (eql :issue-setup-token)) state arguments)
   "PST-01, whose guard is \"target account active; the idempotency gate permits creation\"; \"a disabled
 ... target returns account-state-conflict\". PST-06 for a repeated KEY: \"create no token, return no raw
 secret, and return safe metadata\". SETUP-TOKEN is the identifier of the new one, TTL-MS the lifetime
-that the running process gives it, and ACTOR the administrator."
+that the running process gives it, and ACTOR the administrator. The record is about the account that its
+path names, which may be ACTOR's own."
   (destructuring-bind (&key subject setup-token ttl-ms actor key request) arguments
     (call-with-key
      state (list actor :issue-setup-token subject key) '() '((:pst-06))
@@ -823,8 +880,12 @@ changes\". Every token failure is the one authentication-failed. EVIDENCE is as 
 NEW-PASSWORD :ACCEPTED or :BLOCKED, by the policy, which is judged before the token is looked at.
 NEW-PHC is the hash of an accepted one."
   (destructuring-bind (&key setup-token evidence new-password new-phc request) arguments
-    (let* ((token (ecase evidence
-                    (:right (setup-token-identified state setup-token))
+    (let* ((found (setup-token-identified state setup-token))
+           (token (ecase evidence
+                    ;; "setup tokens use the token key"
+                    (:right (and found
+                                 (verifiable? state :token (setup-token-generation found))
+                                 found))
                     ((:wrong-secret :unaccepted-key) nil)))
            (account (and token (active-account state (setup-token-subject token)))))
       (cond ((ecase new-password (:accepted nil) (:blocked t))
@@ -888,7 +949,7 @@ in the future\"; \"the subject's counted tokens number fewer than\" MAXIMUM."
               (values state :api-token-limit-reached '()))
              (t (let ((new (make-api-token :id token :subject subject :label label
                                            :permissions (permission-set permissions)
-                                           :generation (state-token-generation state)
+                                           :generation (current-key state :token)
                                            :issued-at (state-now state) :expires-at expires-at)))
                   (values (token-added state new :api-token-issued token request)
                           (cons :token-created (api-token-view new))
@@ -917,7 +978,7 @@ that is revoked or expired returns token-not-effective\"."
                (t (let ((new (make-api-token :id new-token :subject subject
                                              :label (api-token-label old)
                                              :permissions (api-token-permissions old)
-                                             :generation (state-token-generation state)
+                                             :generation (current-key state :token)
                                              :issued-at (state-now state)
                                              :expires-at (api-token-expires-at old))))
                     (values (token-added (state-with-api-token
@@ -953,8 +1014,11 @@ intersected with current membership\". What a request then needs of them is the 
 in :AUTHENTICATE."
   (destructuring-bind (&key token evidence) arguments
     (let* ((now (state-now state))
+           (named (api-token-identified state token))
            (found (ecase evidence
-                    (:right (api-token-identified state token))
+                    (:right (and named
+                                 (verifiable? state :token (api-token-generation named))
+                                 named))
                     ((:wrong-secret :unaccepted-key) nil)))
            (account (and found (active-account state (api-token-subject found)))))
       (if (and account (counted? found now))
@@ -978,3 +1042,216 @@ in :AUTHENTICATE."
   "Time passes and nothing else happens. BY-MS below zero is a clock set back."
   (destructuring-bind (&key by-ms) arguments
     (values (changed-state state :now (+ (state-now state) by-ms)) :advanced '())))
+
+(defmethod apply-command ((name (eql :let-days-pass)) state arguments)
+  "As :ADVANCE-CLOCK. The two are told apart only by how far a generated history goes."
+  (apply-command :advance-clock state arguments))
+
+;;; A maintenance run
+
+(defun expired-session-revoked (session now absolute-ms idle-ms)
+  "SES-10 in a run: \"the session is active and not effective at now under the configuration of the
+running process\"; \"mark it revoked with revocation time now\"."
+  (if (or (session-revoked-at session) (effective? session now absolute-ms idle-ms))
+      session
+      (changed-session session :revoked-at now)))
+
+(defun expired-token-revoked (token now)
+  "TOK-10: \"the token is active and has an expires_at at or before now\"; \"mark it revoked with revocation
+time now\"."
+  (if (or (api-token-revoked-at token) (counted? token now))
+      token
+      (changed-api-token token :revoked-at now)))
+
+(defun ended-before? (time &rest ends)
+  "The retention floor: \"the row has been ineffective for longer than\" the period, which began at TIME.
+ENDS are the times at which it became so, each NIL when it did not; \"the earliest\" counts."
+  (let ((ends (remove nil ends)))
+    (and ends (< (reduce #'min ends) time))))
+
+(defmethod apply-command ((name (eql :maintain)) state arguments)
+  "One run, to its end: \"AUD-02 to every audit event past retention; SES-10 and TOK-10 to every expired
+session and API token; PST-05, SES-07, and TOK-07 to every setup-token, session, and API-token row whose
+retention floor has passed; and IDM-01 to every idempotency record older than the window\". RETENTION-DAYS,
+ABSOLUTE-MS and IDLE-MS are the configuration of the running process. The outcome has how many rows each
+part changed.
+
+- AUD-02: \"the event's timestamp is older than koseki.audit.retention-days before now\".
+- PST-05: \"consumed, revoked, or expired\"; TOK-07 the same without consumption, \"from the earliest of its
+  consumption time, its revocation time, and its stored expiry\".
+- SES-07: \"a session is ineffective from its revocation time\", so one that this run revokes stays.
+- IDM-01: \"stored 24 hours or more before now\"; with the record goes what says whom it is about.
+
+\"A run changes no account state, makes no credential effective\", and no part appends an event."
+  (destructuring-bind (&key retention-days absolute-ms idle-ms) arguments
+    (let* ((now (state-now state))
+           (period-start (- now (* retention-days 86400000)))
+           (events (remove-if (lambda (event) (< (getf event :at) period-start))
+                              (state-events state)))
+           (seen-sessions (mapcar (lambda (session)
+                                    (expired-session-revoked session now absolute-ms idle-ms))
+                                  (state-sessions state)))
+           (seen-tokens (mapcar (lambda (token) (expired-token-revoked token now))
+                                (state-api-tokens state)))
+           (setup-tokens (remove-if (lambda (token)
+                                      (ended-before? period-start (setup-token-consumed-at token)
+                                                     (setup-token-revoked-at token)
+                                                     (setup-token-expires-at token)))
+                                    (state-setup-tokens state)))
+           (sessions (remove-if (lambda (session)
+                                  (ended-before? period-start (session-revoked-at session)))
+                                seen-sessions))
+           (api-tokens (remove-if (lambda (token)
+                                    (ended-before? period-start (api-token-revoked-at token)
+                                                   (api-token-expires-at token)))
+                                  seen-tokens))
+           (records (remove-if (lambda (record) (>= (- now (record-stored-at record)) 86400000))
+                               (state-records state))))
+      (flet ((removed (before after) (- (length before) (length after)))
+             (revoked (before after) (count nil (mapcar #'eq before after))))
+        (let ((counts (list :audit-events (removed (state-events state) events)
+                            :expired-sessions (revoked (state-sessions state) seen-sessions)
+                            :expired-api-tokens (revoked (state-api-tokens state) seen-tokens)
+                            :setup-tokens (removed (state-setup-tokens state) setup-tokens)
+                            :sessions (removed seen-sessions sessions)
+                            :api-tokens (removed seen-tokens api-tokens)
+                            :idempotency-records (removed (state-records state) records))))
+          (values (changed-state state :kept-events events :setup-tokens setup-tokens
+                                       :sessions sessions :api-tokens api-tokens :records records)
+                  (cons :maintained counts)
+                  (mapcan (lambda (part effect)
+                            (when (plusp (getf counts part)) (list effect)))
+                          '(:audit-events :expired-sessions :expired-api-tokens :setup-tokens :sessions
+                            :api-tokens :idempotency-records)
+                          (copy-tree '((:aud-02 :event) (:ses-10 :session) (:tok-10 :api-token)
+                                       (:pst-05 :setup-token) (:ses-07 :session)
+                                       (:tok-07 :api-token) (:idm-01 :record))))))))))
+
+;;; The start of a process with its verifier keys
+
+(defun dependents (state purpose absolute-ms idle-ms)
+  "The keys on which something depends, once for each artifact, as three lists: of sessions, of API tokens
+and of setup tokens. \"Session key: sessions that are active and effective\"; \"token key: API tokens that
+are active and not expired, plus setup tokens that are active and not expired\"."
+  (ecase purpose
+    (:session (list (mapcar #'session-generation
+                            (remove-if-not (lambda (session)
+                                             (live? state session absolute-ms idle-ms))
+                                           (state-sessions state)))
+                    '() '()))
+    (:token (list '()
+                  (mapcar #'api-token-generation
+                          (remove-if-not (lambda (token) (counted? token (state-now state)))
+                                         (state-api-tokens state)))
+                  (mapcar #'setup-token-generation
+                          (remove-if (lambda (token)
+                                       (or (setup-token-consumed-at token)
+                                           (setup-token-revoked-at token)
+                                           (<= (setup-token-expires-at token) (state-now state))))
+                                     (state-setup-tokens state)))))))
+
+(defun lost-dependents (state purpose keys absolute-ms idle-ms)
+  "KEY-04: \"one is retired prematurely, while an artifact still depends on it\". A list of the PURPOSE,
+\"the generation label, and the count of dependent artifacts by kind\" for each label that KEYS lack, in
+the order of the labels. \"An artifact depends on the generation named in its row\", which is the label: a
+key replaced under its label loses nothing by this."
+  (let* ((depending (mapcar (lambda (keys) (mapcar #'key-label keys))
+                            (dependents state purpose absolute-ms idle-ms)))
+         (generations (remove-duplicates (reduce #'append depending) :test #'string=)))
+    (mapcar (lambda (label)
+              (list* purpose label
+                     (mapcar (lambda (each) (count label each :test #'string=)) depending)))
+            (sort (set-difference generations (mapcar #'key-label keys) :test #'string=) #'string<))))
+
+(defun accepted-keys (state purpose)
+  "The ACCEPTANCEs of PURPOSE that are stored."
+  (remove purpose (state-accepted state) :key #'acceptance-purpose :test-not #'eq))
+
+(defun key-change (state purpose keys)
+  "What becomes of the generations of PURPOSE when a process starts with KEYS: a property list of
+:TRANSITION, NIL when \"no key transition applies\"; :ACCEPTED, the ACCEPTANCEs that stand afterwards, one
+that stays with its own time; and :REPLACED, the labels that stand for another key than before.
+
+- KEY-01: nothing is stored yet.
+- KEY-02: a label that was not accepted is.
+- KEY-03: one that was is not, and nothing else.
+- :REPLACED-KEY, which is no transition of the state model: the owner decided on 2026-12-31 that it is
+  accepted, with a warning."
+  (let* ((stored (accepted-keys state purpose))
+         (stored-keys (mapcar #'acceptance-key stored))
+         (before (mapcar #'key-label stored-keys))
+         (after (mapcar #'key-label keys))
+         (new (set-difference keys stored-keys :test #'string=)))
+    (list :transition (cond ((null stored) :key-01)
+                            ((set-difference after before :test #'string=) :key-02)
+                            ((set-difference before after :test #'string=) :key-03)
+                            (new :replaced-key))
+          :accepted (mapcar (lambda (key)
+                              (or (find key stored :key #'acceptance-key :test #'string=)
+                                  (make-acceptance :purpose purpose :key key
+                                                   :accepted-at (state-now state))))
+                            keys)
+          :replaced (sort (intersection (mapcar #'key-label new) before :test #'string=)
+                          #'string<))))
+
+(defun booted (state session-keys token-keys)
+  "The step of a start that is not refused. One event for each purpose that changed; the first
+configuration changes nothing that was."
+  (let* ((changes (list (key-change state :session session-keys)
+                        (key-change state :token token-keys)))
+         (transitions (remove nil (mapcar (lambda (change) (getf change :transition)) changes)))
+         (events (mapcar (lambda (transition)
+                           (declare (ignore transition))
+                           (audit-event state :verifier-key-changed))
+                         (remove :key-01 transitions))))
+    (values (changed-state state :session-keys session-keys :token-keys token-keys
+                                 :accepted (mapcan (lambda (change)
+                                                     (copy-list (getf change :accepted)))
+                                                   changes)
+                                 :events events)
+            (cons :booted (mapcan (lambda (purpose change)
+                                    (mapcar (lambda (label) (list purpose label))
+                                            (getf change :replaced)))
+                                  '(:session :token) changes))
+            (append (mapcar (lambda (transition) (list transition :generations)) transitions)
+                    (with-aud-01 (length events))))))
+
+(defmethod apply-command ((name (eql :boot)) state arguments)
+  "The process ends and another starts with SESSION-KEYS and TOKEN-KEYS, each the current key and, or
+not, one before it. KEY-01, KEY-02 and KEY-03, or KEY-04: \"a generation is missing, ambiguous, unknown, or
+duplicate, or one is retired prematurely\"; \"reject the boot before Koseki starts\", which here leaves the
+former process as it was. \"The dependency counts are taken at preflight, with the configuration and clock
+of the starting process\": ABSOLUTE-MS and IDLE-MS are its lifetimes. \"A configuration that names the
+generations already in use, and retires none of them early, is valid and changes nothing\". \"No key
+transition rewrites stored verifiers\"."
+  (destructuring-bind (&key session-keys token-keys absolute-ms idle-ms) arguments
+    (flet ((ambiguous? (keys)
+             (let ((generations (mapcar #'key-label keys)))
+               (/= (length generations)
+                   (length (remove-duplicates generations :test #'string=))))))
+      (let ((lost (append (lost-dependents state :session session-keys absolute-ms idle-ms)
+                          (lost-dependents state :token token-keys absolute-ms idle-ms))))
+        (cond ((or (ambiguous? session-keys) (ambiguous? token-keys))
+               (values state :verifier-keys-invalid '((:key-04))))
+              (lost (values state (cons :verifier-generation-in-use lost) '((:key-04))))
+              (t (booted state session-keys token-keys)))))))
+
+;;; Reading the audit events
+
+(defmethod apply-command ((name (eql :list-events)) state arguments)
+  "ADR 0014: \"audit events are readable only through GET /audit-events\", and \"no API operation edits or
+deletes one\". The outcome has every event about SUBJECT, of KIND, and from FROM to UNTIL, both included
+(the owner, 2026-12-31), each NIL when it was not asked for. The list is \"newest first by identifier\", and
+an event has no identifier here: they are in the order appended, and how the pages of LIMIT events are cut
+and ordered is held by whoever compares this."
+  (destructuring-bind (&key subject kind from until limit) arguments
+    (declare (ignore limit))
+    (values state
+            (cons :events
+                  (remove-if-not (lambda (event)
+                                   (and (or (null subject) (equal subject (getf event :subject)))
+                                        (or (null kind) (eq kind (getf event :kind)))
+                                        (or (null from) (<= from (getf event :at)))
+                                        (or (null until) (<= (getf event :at) until))))
+                                 (state-events state)))
+            '())))

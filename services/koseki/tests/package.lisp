@@ -23,7 +23,8 @@ image: see CALL-WITH-DIRECTORY.")
   (:import-from #:konbini.lib.lifecycle
                 #:drain-service! #:health-degraded? #:health-ready? #:health-reasons
                 #:ledger-held-kinds #:make-handle-ledger #:make-operation-context
-                #:operation-aborted #:operation-deadline-exceeded #:preflight-service!
+                #:operation-aborted #:operation-deadline-exceeded #:operation-remaining-ms
+                #:preflight-service!
                 #:release-handles! #:service-health #:start-service! #:stop-service!)
   (:import-from #:konbini.lib.logging #:encode-event #:event-code #:event-fields #:event-level
                 #:make-event)
@@ -105,7 +106,28 @@ image: see CALL-WITH-DIRECTORY.")
                 #:api-token-expires-at #:api-token-generation #:api-token-revoked-at
                 #:revoke-api-tokens! #:create-api-token! #:rotate-api-token! #:revoke-api-token!
                 #:find-api-token #:list-api-tokens #:authenticate-api-token!
-                #:judge-state-change #:set-account-state!)
+                #:judge-state-change #:set-account-state!
+                ;; WP27, WP31 and WP32
+                #:verifier-generation-in-use #:verifier-generation-in-use-uses
+                #:verifier-generation-in-use-names
+                #:generation-use #:make-generation-use #:generation-use-purpose
+                #:generation-use-generation #:generation-use-sessions #:generation-use-api-tokens
+                #:generation-use-setup-tokens
+                #:lost-generations #:generation-digest #:accepted-generation-rows
+                #:judge-generations #:count-dependent-artifacts #:record-accepted-generations!
+                #:*koseki-invariants* #:invariant #:make-invariant #:invariant-name
+                #:invariant-severity #:invariant-query #:invariant-findings
+                #:finding #:make-finding #:finding-name #:finding-severity #:finding-count
+                #:finding-subjects
+                #:audit-database!
+                #:+maintenance-steps+ #:+maintenance-batch-rows+ #:+maintenance-wait-ms+
+                #:+maintenance-stall-seconds+ #:next-maintenance-step #:maintenance-wait-ms
+                #:retention-cut-off #:run-maintenance-batch! #:koseki-stall-thresholds-seconds
+                #:make-maintenance-supervisor
+                #:audit-event #:make-audit-event #:audit-event-id #:audit-event-kind
+                #:audit-event-outcome #:audit-event-subject #:audit-event-resource
+                #:audit-event-actor #:audit-event-request-id #:audit-event-created-at
+                #:list-audit-events)
   (:import-from #:konbini.service.koseki.http
                 #:session-cookie #:cleared-session-cookie #:koseki-manifest
                 #:koseki-authenticator #:presented-session-text #:admit-sign-in! #:sign-in-validator
@@ -122,7 +144,8 @@ image: see CALL-WITH-DIRECTORY.")
                 #:setup-token-metadata #:issued-setup-token-body #:admit-redemption!
                 #:redemption-validator
                 #:api-token-metadata #:api-token-body #:api-token-creation-validator
-                #:subject-creation-validator #:subject-state-validator)
+                #:subject-creation-validator #:subject-state-validator
+                #:audit-event-body)
   (:import-from #:konbini.service.koseki.model.tests
                 #:+model-version+ #:account-created-at #:account-display-name
                 #:account-login-name #:account-password #:account-permissions

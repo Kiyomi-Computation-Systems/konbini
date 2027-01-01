@@ -75,21 +75,51 @@
 
 (define-test a-list-of-one-subject-is-read-newest-first-without-sorting
   ;; the owner, 2026-12-31: every list is newest first by its identifier alone. The list of sessions
-  ;; is checked in session-operation-tests.lisp; that of the audit events comes with WP32, and its
-  ;; statement then takes the place of these two
+  ;; is checked in session-operation-tests.lisp; this is that of the audit events
   ;; WATCHED: the index on (subject, time, id), as it was at first
   (with-database (path)
-    (is equal '("SEARCH audit_events USING INDEX audit_events_by_subject (subject=? AND id<?)")
-        (plan-steps path "SELECT * FROM audit_events WHERE subject = ? AND id < ? ORDER BY id DESC LIMIT ?"))
-    (is equal '("SEARCH audit_events USING INDEX audit_events_by_subject (subject=?)")
-        (plan-steps path "SELECT * FROM audit_events WHERE subject = ? ORDER BY id DESC LIMIT ?"))))
+    (with-connection (connection path)
+      (flet ((is-planned (expected &rest arguments)
+               (is equal expected
+                   (plan-of path (lambda ()
+                                   (apply #'list-audit-events connection :limit 9 arguments)))
+                   "~S" arguments)))
+        (let ((all "SCAN audit_events USING INDEX sqlite_autoindex_audit_events_1")
+              (subject "SEARCH audit_events USING INDEX audit_events_by_subject (subject=?)")
+              (next "SEARCH audit_events USING INDEX audit_events_by_subject (subject=? AND id<?)"))
+          (is-planned (list subject) :subject +store-subject+)
+          (is-planned (list next) :subject +store-subject+ :after +store-event-id+)
+          (is-planned (list next) :subject +store-subject+ :after +store-event-id+ :from 1 :until 2
+                                  :kind :session-issued)
+          (is-planned (list all))
+          (is-planned '("SEARCH audit_events USING INDEX sqlite_autoindex_audit_events_1 (id<?)")
+                      :after +store-event-id+)
+          ;; a filter of the kind or of one end of the time: newest first, and what does not fit is
+          ;; passed over
+          (is-planned (list all) :kind :session-issued)
+          (is-planned (list all) :from 1)
+          (is-planned (list all) :until 1)
+          ;; with both ends the events between them are found, and then sorted
+          (is-planned '("SEARCH audit_events USING INDEX audit_events_by_time (occurred_at_ms>? AND occurred_at_ms<?)"
+                        "USE TEMP B-TREE FOR ORDER BY")
+                      :from 1 :until 2))))))
 
-(define-test the-retention-purge-finds-old-events-by-their-time
-  ;; ADR 0014, "Audit access and retention": the one reader of AUDIT_EVENTS_BY_TIME, which WP32
-  ;; builds. WATCHED: the index left out
+(define-test a-maintenance-run-finds-old-events-and-records-by-their-time
+  ;; ADR 0014, "Audit access and retention". The credentials are found by a look at every row, once a
+  ;; run: "a run scans for due rows". WATCHED: the index left out
   (with-database (path)
-    (is equal '("SEARCH audit_events USING COVERING INDEX audit_events_by_time (occurred_at_ms<?)")
-        (plan-steps path "SELECT id FROM audit_events WHERE occurred_at_ms < ? ORDER BY occurred_at_ms, id LIMIT ?"))))
+    (with-connection (connection path)
+      (flet ((steps (step)
+               (plan-of path (lambda () (maintenance-batch! connection step +store-now+)))))
+        (true (member "SEARCH audit_events USING COVERING INDEX audit_events_by_time (occurred_at_ms<?)"
+                      (steps :audit-events) :test #'string=))
+        (is equal '() (remove-if-not (lambda (step) (search "TEMP B-TREE" step))
+                                     (alexandria:mappend #'steps +maintenance-steps+)))
+        (is equal '() (remove "SCAN CONSTANT ROW"
+                              (remove-if-not (lambda (step) (eql 0 (search "SCAN" step)))
+                                             (append (steps :audit-events)
+                                                     (steps :idempotency-records)))
+                              :test #'string=))))))
 
 (define-test a-setup-token-and-a-change-of-the-state-find-their-rows-by-an-index
   ;; one step looks at every row of a table: the count of the other administrators, which a

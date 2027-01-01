@@ -663,12 +663,9 @@ can sign in; Ren has a session and a token, and Aki waits for a deletion."
   ;; answered with a page
   (let ((recorder nil)
         (operations (ksd-operations))
-        (pointers '("/paths/~1api~1v1~1admin~1accounts~1subjects/post"
-                    "/paths/~1api~1v1~1admin~1accounts~1subjects~1{subject_id}~1state/"
-                    "/paths/~1api~1v1~1admin~1accounts~1subjects~1{subject_id}~1sessions/"
-                    "/paths/~1api~1v1~1admin~1accounts~1subjects~1{subject_id}~1sessions~1"
-                    "/paths/~1api~1v1~1admin~1accounts~1subjects~1{subject_id}~1api-tokens/"
-                    "/paths/~1api~1v1~1admin~1accounts~1subjects~1{subject_id}~1api-tokens~1")))
+        (pointers
+          (ksl-owned-pointers
+           'every-documented-answer-of-the-administration-of-accounts-is-given-and-no-other)))
     (flet ((call (function pairs)
              (ksi-call (lambda (application port events path hasher)
                          (declare (ignore events hasher))

@@ -44,7 +44,7 @@
                ((:subject "s-1" :login-name "hana" :display-name "hana" :permissions ("admin")
                  :state :active :revision 1 :created-at 1000 :updated-at 1000
                  :password ("$argon2id$1" 1)))
-               :sessions () :setup-tokens () :api-tokens () :records ()
+               :sessions () :setup-tokens () :api-tokens () :records () :generations ()
                :events
                ((:kind :account-provisioned :outcome :succeeded :subject "s-1" :resource nil
                  :actor nil :request nil :at 1000))))
@@ -60,7 +60,7 @@
               (:accounts
                ((:subject "s-1" :login-name "hana" :display-name "A name" :permissions ()
                  :state :active :revision 1 :created-at 1000 :updated-at 1000 :password nil))
-               :sessions () :setup-tokens () :api-tokens () :records ()
+               :sessions () :setup-tokens () :api-tokens () :records () :generations ()
                :events
                ((:kind :account-provisioned :outcome :succeeded :subject "s-1" :resource nil
                  :actor "s-0" :request "r-1" :at 1000))))
@@ -333,6 +333,7 @@ otherwise."
                                                                         6 10)
                                                                 (list :revoked-at now)))
                                         :setup-tokens '() :api-tokens '() :records '()
+                                        :generations '()
                                         :events (model-events state))
                             parts)
                         :expired))))))
@@ -830,7 +831,7 @@ otherwise."
     (is equal '((:caller "s-1" :operation :create-token :target nil :key "k-1" :stored-at 1005
                  :about nil)
                 (:caller "s-1" :operation :issue-setup-token :target "s-2" :key "k-1"
-                 :stored-at 1005 :about nil)
+                 :stored-at 1005 :about "s-2")
                 (:caller "s-1" :operation :provision-subject :target nil :key "k-1"
                  :stored-at 1005 :about "s-4"))
         (getf (projection after) :records))
@@ -866,6 +867,104 @@ otherwise."
                            (append (model-user "s-4" "taro") '(:key "k-1" :actor "s-1"))
                            (append (model-rotate-token "a-9" "a-1") '(:key "k-1"))))
       (is eq state (run-command state command)))))
+
+;;; Maintenance, starts and the audit list. The histories try them at every boundary, against a second
+;;; formulation; here is each rule once, by hand
+
+(defun model-maintain (&rest options)
+  "A run with a retention of 30 days and lifetimes of 200 and 100 seconds unless OPTIONS say otherwise."
+  (append '(:maintain) options '(:retention-days 30 :absolute-ms 200000 :idle-ms 100000)))
+
+(define-test a-run-revokes-what-has-expired-and-removes-it-a-period-later
+  ;; SES-10, then SES-07: "a session is ineffective from its revocation time, not from the expiry of
+  ;; its lifetimes"
+  (let* ((period-ms (* 30 86400000))
+         ;; expired for longer than the period, and nobody saw it
+         (state (model-later (model-in) (+ 100000 period-ms 1)))
+         (now (state-now state)))
+    (destructuring-bind (outcome effects parts) (apply #'model-step state (model-maintain))
+      ;; the events are gone, and no new one says so
+      (is equal '(:maintained :audit-events 2 :expired-sessions 1 :expired-api-tokens 0
+                  :setup-tokens 0 :sessions 0 :api-tokens 0 :idempotency-records 0)
+          outcome)
+      (is equal '((:aud-02 :event) (:ses-10 :session)) effects)
+      (is equal '() (getf parts :events))
+      (is equal (list now) (mapcar (lambda (session) (getf session :revoked-at))
+                                   (getf parts :sessions)))
+      (is equal (model-accounts state) (getf parts :accounts)))
+    (let ((after (model-later (model-run state (model-maintain)) period-ms)))
+      (is eq :maintained (first (first (apply #'model-step after (model-maintain)))))
+      (is = 1 (length (model-sessions (model-run after (model-maintain)))))
+      (is = 0 (length (model-sessions (model-run (model-later after 1) (model-maintain))))))))
+
+(define-test a-run-removes-a-record-at-twenty-four-hours-with-whom-it-is-about
+  ;; IDM-01
+  (let ((state (model-run (model-in)
+                          (append (model-user "s-2" "taro") '(:key "k-1" :actor "s-1")))))
+    (flet ((records (by-ms)
+             (getf (projection (model-run (model-later state by-ms) (model-maintain))) :records)))
+      (is = 1 (length (records 86399999)))
+      (is equal '() (records 86400000)))))
+
+(defun model-boot (session-keys token-keys &rest options)
+  "A start with those keys and lifetimes of 200 and 100 seconds unless OPTIONS say otherwise."
+  (append (list :boot :session-keys session-keys :token-keys token-keys) options
+          '(:absolute-ms 200000 :idle-ms 100000)))
+
+(define-test a-start-stores-what-it-accepts-and-says-what-changed
+  (let* ((first (model-run (model-in) (model-boot '("s2") '("t2"))))
+         (later (model-later first 5)))
+    (flet ((rows (state)
+             (mapcar (lambda (row)
+                       (list (getf row :purpose) (getf row :key) (getf row :accepted-at)))
+                     (getf (projection state) :generations)))
+           (new-events (state) (nthcdr 2 (model-events state))))
+      ;; KEY-01
+      (is equal '((:session "s2" 1005) (:token "t2" 1005)) (rows first))
+      (is equal '() (new-events first))
+      ;; "is valid and changes nothing"
+      (is equal (list '(:booted) '() (projection later))
+          (apply #'model-step later (model-boot '("s2") '("t2"))))
+      ;; KEY-02 for one purpose, one event about nobody
+      (destructuring-bind (outcome effects parts)
+          (apply #'model-step later (model-boot '("s3" "s2") '("t2")))
+        (declare (ignore parts))
+        (is equal '(:booted) outcome)
+        (is equal '((:key-02 :generations) (:aud-01 :event)) effects))
+      (let ((rotated (model-run later (model-boot '("s3" "s2") '("t2")))))
+        (is equal '((:session "s2" 1005) (:session "s3" 1010) (:token "t2" 1005)) (rows rotated))
+        (is equal (list (model-event :verifier-key-changed 1010)) (new-events rotated))
+        ;; "retired prematurely", and the last moment of it
+        (is equal (list '(:verifier-generation-in-use (:session "s2" 1 0 0)) '((:key-04))
+                        (projection rotated))
+            (apply #'model-step rotated (model-boot '("s3") '("t2"))))
+        (is equal '((:booted) ((:key-03 :generations) (:aud-01 :event)))
+            (subseq (apply #'model-step (model-later rotated 99995) (model-boot '("s3") '("t2")))
+                    0 2)))
+      ;; the owner's answer 8A, and "ambiguous"
+      (is equal '((:booted (:token "t2")) ((:replaced-key :generations) (:aud-01 :event)))
+          (subseq (apply #'model-step later (model-boot '("s2") '("t2~b"))) 0 2))
+      (is equal (list :verifier-keys-invalid '((:key-04)) (projection later))
+          (apply #'model-step later (model-boot '("s2") '("t2" "t2~b")))))))
+
+(define-test the-events-are-listed-by-every-filter-with-both-ends
+  (let* ((state (model-run (model-with-taro) '(:advance-clock :by-ms 5)
+                           (model-issue "p-1")))
+         (events (model-events state)))
+    (flet ((listed (&rest filters)
+             (destructuring-bind (outcome effects parts)
+                 (apply #'model-step state :list-events (append filters '(:limit 2)))
+               (is equal '() effects)
+               (is equal (projection state) parts)
+               (is eq :events (first outcome))
+               (mapcar (lambda (event) (position event events :test #'eq)) (rest outcome)))))
+      (is equal '(0 1 2 3) (listed))
+      (is equal '(2 3) (listed :subject "s-2"))
+      (is equal '(1) (listed :kind :session-issued))
+      (is equal '(1 2 3) (listed :from 1005))
+      (is equal '(0 1 2) (listed :until 1005))
+      (is equal '(2) (listed :subject "s-2" :from 1005 :until 1005))
+      (is equal '() (listed :subject "s-9")))))
 
 (define-test no-active-administrator-is-a-condition-of-a-database-with-accounts
   (false (no-active-admin? (initial-state 0)))

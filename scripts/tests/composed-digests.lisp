@@ -1,7 +1,7 @@
 ;;;; For full-test.sh: one line for each legal enablement of the full profile,
 ;;;; "AKAIBU SHIMBUN TENKI DIGEST", each of the first three true or false, and
 ;;;; the last the digest of the document composed for it (ADR 0008).
-;;;; fake-koseki is required, so it is in each.
+;;;; koseki is required, so it is in each.
 ;;;;
 ;;;;   scripts/sbcl-sealed.sh --non-interactive --load THIS-FILE
 (asdf:load-system "konbini.app/full")
@@ -14,7 +14,7 @@
               (konbini.lib.openapi:canonical-digest
                (konbini.app::compose-profile-document
                 (konbini.app.full:make-full-profile)
-                (append '(:fake-koseki)
+                (append '(:koseki)
                         (when akaibu '(:fake-akaibu))
                         (when shimbun '(:fake-shimbun))
                         (when tenki '(:fake-tenki)))

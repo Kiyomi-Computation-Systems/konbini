@@ -1,32 +1,60 @@
 ;;;; The authenticator from a service (Phase 3 plan, WP9; ADR 0004; ADR 0018,
 ;;;; stage 1; MD-LIF-85, MD-LIF-91 and MD-LIF-100). First over the full profile,
-;;;; whose fake-koseki reads its own database; then over AU, a profile of
+;;;; whose Koseki reads its own database; then over AU, a profile of
 ;;;; services that hold nothing, whose authenticator the test chooses.
 
 (in-package #:konbini.app.tests)
 
 ;;; The full profile
 
-(alexandria:define-constant +au-session+ "session-of-ada" :test #'string=)
-(alexandria:define-constant +au-token+ "token-of-ada" :test #'string=)
-(alexandria:define-constant +au-csrf+ "csrf-canary-5b1e" :test #'string=)
+;;; Koseki's rows, planted by the tests' own SQL and by Koseki's own functions: two accounts, ADA
+;;; (no permission), who has a session, and REN, an administrator, who has an API token.
 
-(defun au-add-credential! (path kind secret
-                           &key admin? csrf-token (subject-id +fixture-subject-id+))
-  "Put a credential of SUBJECT-ID, the fixture subject, into fake-koseki's database at
-PATH."
-  (let ((connection (konbini.lib.sqlite:open-connection! path :worker)))
-    (unwind-protect
-         (konbini.lib.sqlite:execute!
-          connection
-          "INSERT INTO credentials (kind, secret, subject_id, admin, csrf_token) VALUES (?, ?, ?, ?, ?)"
-          kind secret subject-id (if admin? 1 0) csrf-token)
-      (konbini.lib.sqlite:close-connection! connection))))
+(alexandria:define-constant +au-subject+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c01" :test #'string=)
+(alexandria:define-constant +au-session-id+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c05" :test #'string=)
+(alexandria:define-constant +au-admin-subject+ "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c02"
+  :test #'string=)
+
+(alexandria:define-constant +au-csrf+ "csrf-canary-5b1e" :test #'string=
+  :documentation "The CSRF token of the private value of the tests' own authenticator, below.")
+
+(defvar *au-full-session* nil "The text of ADA's session, in AU-CALL-WITH-FULL.")
+(defvar *au-full-csrf* nil "The CSRF token of that session.")
+(defvar *au-full-token* nil "The text of REN's API token.")
+
+(defun au-add-account! (path subject login-name &key admin? password-row?)
+  "Put an active account into Koseki's database at PATH. PASSWORD-ROW? gives it a hash that no
+password matches, for an account that only counts as one with a password."
+  (kss-execute! path "INSERT INTO accounts VALUES (?, ?, ?, 'active', 1, 1, 1)"
+                subject login-name login-name)
+  (when admin?
+    (kss-execute! path "INSERT INTO account_permissions (subject, permission) VALUES (?, 'admin')"
+                  subject))
+  (when password-row?
+    (kss-execute! path "INSERT INTO password_credentials (subject, phc, version) VALUES (?, 'x', 1)"
+                  subject)))
+
+(defun au-add-session! (application path subject id octet)
+  "Put a session of SUBJECT, issued now, into the database at PATH: two values, the text of its
+cookie and its CSRF token."
+  (let ((credential (konbini.service.koseki:make-credential
+                     :session id
+                     (make-array 32 :element-type '(unsigned-byte 8) :initial-element octet)))
+        (now (funcall (konbini.app::application-runtime-wall-clock application))))
+    (multiple-value-bind (verifier generation)
+        (konbini.service.koseki:make-verifier
+         (konbini.service.koseki:koseki-verifier-keys (spine-service application "koseki"))
+         credential)
+      (kss-execute! path
+                    "INSERT INTO sessions (id, subject, verifier, generation, issued_at_ms, last_used_at_ms) VALUES (?, ?, ?, ?, ?, ?)"
+                    id subject verifier generation now now))
+    (values (konbini.service.koseki:credential-text credential)
+            (konbini.service.koseki:csrf-token credential))))
 
 (defun au-call-with-full (function &optional pairs)
   "Call FUNCTION with a started full application whose authenticator is
-fake-koseki's, its port, the reader of its events and the path of fake-koseki's
-database, which holds one session and one administrator's token."
+Koseki's, its port, the reader of its events and the path of Koseki's
+database, which holds ADA's session and REN's administrator's token."
   (call-with-spine-directory
    (lambda (directory)
      (multiple-value-bind (on-event events) (bz-events-recorder)
@@ -34,15 +62,27 @@ database, which holds one session and one administrator's token."
         directory pairs
         (lambda (application port)
           (let ((path (concatenate 'string directory "koseki.db")))
-            (au-add-credential! path "session" +au-session+ :csrf-token +au-csrf+)
-            (au-add-credential! path "api_token" +au-token+ :admin? t)
-            (funcall function application port events path)))
+            (au-add-account! path +au-subject+ "ada")
+            (au-add-account! path +au-admin-subject+ "ren" :admin? t)
+            (multiple-value-bind (session csrf)
+                (au-add-session! application path +au-subject+ +au-session-id+ 9)
+              (let* ((*au-full-session* session)
+                     (*au-full-csrf* csrf)
+                     (*au-full-token*
+                       (subseq (cdr (assoc "Authorization"
+                                           (ks-add-api-token! application path
+                                                              :subject +au-admin-subject+
+                                                              :id "0199d0c5-7a10-7c3e-9f10-2b8e6a4d1c06"
+                                                              :permissions '("admin"))
+                                           :test #'string=))
+                               (length "Bearer "))))
+                (funcall function application port events path)))))
         :on-event on-event :authenticator nil)))))
 
-(defun au-cookie (&optional (secret +au-session+))
+(defun au-cookie (&optional (secret *au-full-session*))
   (cons "Cookie" (concatenate 'string "__Host-konbini_session=" secret)))
 
-(defun au-bearer (&optional (secret +au-token+))
+(defun au-bearer (&optional (secret *au-full-token*))
   (cons "Authorization" (concatenate 'string "Bearer " secret)))
 
 (defun au-send (port method target &rest headers)
@@ -60,7 +100,7 @@ database, which holds one session and one administrator's token."
        (declare (ignore headers))
        (is eql 200 status)
        (is equal (format nil "{\"subject_id\":\"~A\",\"principal_kind\":\"session\"}"
-                         +fixture-subject-id+)
+                         +au-subject+)
            body))
      (multiple-value-bind (status headers body)
          (au-send port :get "/api/v1/archives/caller" (au-bearer))
@@ -69,52 +109,58 @@ database, which holds one session and one administrator's token."
        (true (search "\"principal_kind\":\"api_token\"" body)))
      ;; a credential its database does not hold, one of the other kind, and none
      (is eql 401 (au-send port :get "/api/v1/archives/caller" (au-cookie "session-of-bob")))
-     (is eql 401 (au-send port :get "/api/v1/archives/caller" (au-cookie +au-token+)))
-     (is eql 401 (au-send port :get "/api/v1/archives/caller")))))
+     (is eql 401 (au-send port :get "/api/v1/archives/caller" (au-cookie *au-full-token*)))
+     (is eql 401 (au-send port :get "/api/v1/archives/caller"))
+     ;; an Authorization header decides alone: a good cookie beside a wrong bearer is refused
+     ;; WATCHED: the cookie looked at first when both are sent
+     (is eql 401 (au-send port :get "/api/v1/archives/caller" (au-cookie) (au-bearer "nobody"))))))
 
 (define-test the-private-value-reaches-the-authenticating-services-own-operation
   (au-call-with-full
    (lambda (application port events path)
      (declare (ignore application events path))
      (multiple-value-bind (status headers body)
-         (au-send port :get "/api/v1/accounts/session" (au-cookie))
+         (au-send port :get "/api/v1/accounts/sessions/current" (au-cookie))
        (declare (ignore headers))
        (is eql 200 status)
-       (is equal (format nil "{\"authenticated\":true,\"csrf_token\":\"~A\"}" +au-csrf+)
-           body))
+       (is equal *au-full-csrf* (bd-member body "csrf_token"))
+       (is equal +au-session-id+ (bd-member body "id")))
      ;; a token has no session, and is refused by the operation
-     (is eql 403 (au-send port :get "/api/v1/accounts/session" (au-bearer)))
+     (is eql 403 (au-send port :get "/api/v1/accounts/sessions/current" (au-bearer)))
      (multiple-value-bind (status headers body)
          (au-send port :get "/api/v1/archives/caller" (au-cookie))
        (is eql 200 status)
-       (false (st-holds? (cons body headers) +au-csrf+))))))
+       (false (st-holds? (cons body headers) *au-full-csrf*))))))
 
 (define-test a-session-needs-its-csrf-token-and-the-origin-and-a-token-needs-neither
   (au-call-with-full
    (lambda (application port events path)
      (declare (ignore application path))
-     (flet ((end (&rest headers)
-              (multiple-value-bind (status headers body)
-                  (apply #'au-send port :delete +ct-full-administrator+ headers)
-                (declare (ignore headers))
-                (if (eql 204 status) 204 (list status (bd-member body "code"))))))
-       (let ((csrf (cons "X-CSRF-Token" +au-csrf+)))
-         (is equal 204 (end (au-cookie) csrf (ct-origin)))
-         (is equal 204 (end (au-bearer)))
-         (is equal '(403 "forbidden") (end (au-cookie) (ct-origin)))
-         (is equal '(403 "forbidden")
-             (end (au-cookie) (cons "X-CSRF-Token" "another") (ct-origin)))
-         (is equal '() (bz-events-of events "origin_refused") "the authenticator refused these")
-         (is equal '(403 "forbidden") (end (au-cookie) csrf (cons "Origin" "https://evil.example")))
-         (is = 1 (length (bz-events-of events "origin_refused")))
-         (false (st-holds? (funcall events) "evil") "the header's value is not logged")
-         (false (st-holds? (funcall events) +au-csrf+)))))))
+     (let ((title 0))
+       (flet ((end (&rest headers)
+                (multiple-value-bind (status headers body)
+                    (ks-request port :post "/api/v1/archives/items" :headers headers
+                                     :body (format nil "{\"title\":\"t~D\"}" (incf title)))
+                  (declare (ignore headers))
+                  (if (eql 201 status) 201 (list status (bd-member body "code"))))))
+         (let ((csrf (cons "X-CSRF-Token" *au-full-csrf*)))
+           (is equal 201 (end (au-cookie) csrf (ct-origin)))
+           (is equal 201 (end (au-bearer)))
+           (is equal '(403 "forbidden") (end (au-cookie) (ct-origin)))
+           (is equal '(403 "forbidden")
+               (end (au-cookie) (cons "X-CSRF-Token" "another") (ct-origin)))
+           (is equal '() (bz-events-of events "origin_refused") "the authenticator refused these")
+           (is equal '(403 "forbidden")
+               (end (au-cookie) csrf (cons "Origin" "https://evil.example")))
+           (is = 1 (length (bz-events-of events "origin_refused")))
+           (false (st-holds? (funcall events) "evil") "the header's value is not logged")
+           (false (st-holds? (funcall events) *au-full-csrf*))))))))
 
 (define-test a-busy-authenticating-service-is-503-and-is-named-and-not-the-routes-owner
   (au-call-with-full
    (lambda (application port events path)
      (declare (ignore path))
-     (let ((pool (konbini.service.fake-koseki::%pool (spine-service application "fake-koseki"))))
+     (let ((pool (konbini.service.koseki:koseki-pool (spine-service application "koseki"))))
        (flet ((ask ()
                 (multiple-value-bind (status headers body)
                     (au-send port :get "/api/v1/archives/caller" (au-cookie))
@@ -126,19 +172,19 @@ database, which holds one session and one administrator's token."
                (declare (ignore connection))
                (ask))
            (is equal '(503 "service_unavailable") (list status code))
-           (is equal (list (list :warn "request_busy" "service" "fake-koseki" "request_id" id
+           (is equal (list (list :warn "request_busy" "service" "koseki" "request_id" id
                                  "condition" "DATABASE-POOL-EXHAUSTED"))
                (bz-events-of events "request_busy")))
          (konbini.lib.sqlite:close-pool! pool)
          (destructuring-bind (status code id) (ask)
            (is equal '(503 "service_unavailable") (list status code))
-           (is equal (list (list :error "authentication_unavailable" "service" "fake-koseki"
+           (is equal (list (list :error "authentication_unavailable" "service" "koseki"
                                  "request_id" id "condition" "DATABASE-POOL-CLOSED"))
                (bz-events-of events "authentication_unavailable")))
          (is equal '() (bz-events-of events "request_failed")))))
-   '(("fake-koseki.database.pool-size" . "1")
-     ("fake-koseki.database.checkout-timeout-ms" . "200")
-     ("fake-koseki.database.readiness-timeout-ms" . "200"))))
+   '(("koseki.database.pool-size" . "1")
+     ("koseki.database.checkout-timeout-ms" . "200")
+     ("koseki.database.readiness-timeout-ms" . "200"))))
 
 ;;; AU: two services that hold nothing, GATE and SHOP, with the same operations
 

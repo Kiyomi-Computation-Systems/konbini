@@ -78,7 +78,9 @@ SESSION-LIFETIMES.
 
 A credential that was sent and refused writes one event, \"authentication_refused\" at :INFO, with
 request_id alone; a request without one writes none, and nothing writes an audit row. A condition of
-the database passes through: the application answers 503. The credential is wiped however this ends."
+the database passes through: the application answers 503. The credential is wiped however this ends.
+A SERVICE that is no KOSEKI is a TYPE-ERROR here, not at the first request; it says no value."
+  (%require-unprinted service 'koseki)
   (lambda (credentials)
     (destructuring-bind (&key method authorization cookie x-csrf-token request-id
                          &allow-other-keys)

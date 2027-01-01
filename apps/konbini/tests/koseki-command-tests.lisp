@@ -196,3 +196,19 @@
                        "detail" "\"pending\""))
       (is equal history (op-history (kc-path directory)))
       (is equal '(() () () ()) (kc-rows directory)))))
+
+;;; audit (WP27)
+
+(define-test kc-audit-runs-beside-a-started-application-and-takes-no-lock
+  ;; The plan's "audit beside a started application". WATCHED: the command declared :writes? t
+  (ks-call-with-application
+   (lambda (application port events path)
+     (declare (ignore application port events path))
+     (let ((directory (directory-namestring path)))
+       (multiple-value-bind (status lines err)
+           (sc-run '("audit") (kc-entries directory) :factory #'ks-profile
+                   :lock-function #'op-refusing-lock)
+         (is = 0 status)
+         (is equal "" err)
+         (let ((line (sv-line-with lines "audit_completed")))
+           (true (op-field? line "service" "\"koseki\"") "~A" lines)))))))

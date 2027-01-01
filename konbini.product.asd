@@ -29,7 +29,6 @@
                                   "konbini.app/tests"
                                   "konbini.service.spine-store/tests"
                                   "konbini.service.spine-echo/tests"
-                                  "konbini.service.fake-koseki/tests"
                                   "konbini.service.fake-akaibu/tests"
                                   "konbini.service.fake-shimbun/tests"
                                   "konbini.service.fake-tenki/tests"))))

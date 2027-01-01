@@ -23,6 +23,15 @@ pass before most cases of :AUTHENTICATE exist.")
   "Every command the model has a transition for, each as often as its weight: a session has to
 be issued and time to pass before most cases of :AUTHENTICATE exist.")
 
+(defparameter *history-maintenance-commands*
+  (append *history-token-commands*
+          (alexandria:mappend (lambda (entry) (make-list (cdr entry) :initial-element (car entry)))
+                              '((:sign-in . 6) (:create-token . 12) (:issue-setup-token . 5)
+                                (:maintain . 20) (:let-days-pass . 9) (:boot . 12)
+                                (:list-events . 3))))
+  "Those and a maintenance run, a start and the reading of the audit events. Days pass and whatever there
+is ends, so more is made than without them.")
+
 (defun history-trail (history)
   "For each command of HISTORY: the command, the state before, the state after, the outcome
 and the effects."
@@ -62,9 +71,11 @@ and be enabled before the last case exists.")
     (lambda (key) (gethash key counts 0))))
 
 (defun history-property (name predicate &rest options)
-  "CHECK-PROPERTY over histories, once without tokens and once with every command."
+  "CHECK-PROPERTY over histories: without tokens, with them, and with maintenance and starts too."
   (and (apply #'check-property name (gen-history *history-commands* 60) predicate options)
        (apply #'check-property name (gen-history *history-token-commands* +history-token-length+)
+              predicate options)
+       (apply #'check-property name (gen-history *history-maintenance-commands* +history-token-length+)
               predicate options)))
 
 (define-test the-histories-reach-every-outcome-and-transition
@@ -456,6 +467,76 @@ passed."
   "Two values: PART of the projection before STEP, and after it."
   (values (getf (projection (second step)) part) (getf (projection (third step)) part)))
 
+(defun history-run? (step)
+  "True when STEP is a maintenance run, which HISTORY-RUN-SOUND? judges."
+  (eq :maintain (caar step)))
+
+(defun history-appended (step)
+  "The events that STEP appended."
+  (multiple-value-bind (before after) (history-parts step :events)
+    (if (history-run? step) '() (nthcdr (length before) after))))
+
+(defun history-after-a-run (artifact now period-ms expired?)
+  "A list of what a run at NOW leaves of ARTIFACT, a session or a token that has EXPIRED? or not: nothing
+once it has been ineffective for more than PERIOD-MS, and else itself, revoked now when it had expired and
+nobody had ended it. A setup token is not revoked: its table has no such step."
+  (let* ((ended-at (history-ended-at artifact))
+         (setup-token? (and (member :consumed-at artifact) t)))
+    (cond ((and ended-at (> (- now ended-at) period-ms)) '())
+          ((and expired? (not setup-token?) (null (getf artifact :revoked-at)))
+           (list (append (alexandria:remove-from-plist artifact :revoked-at) (list :revoked-at now))))
+          (t (list artifact)))))
+
+(defun history-run-sound? (step)
+  "What the run STEP left, told row by row from the rows and the times of before."
+  (destructuring-bind ((name &key retention-days absolute-ms idle-ms) state-before state-after
+                       outcome effects)
+      step
+    (declare (ignore name outcome effects))
+    (let ((now (state-now state-before))
+          (period-ms (* retention-days +history-day-ms+)))
+      (flet ((left? (part function)
+               (multiple-value-bind (before after) (history-parts step part)
+                 (equal (alexandria:mappend function before) after)))
+             (token (token)
+               (history-after-a-run token now period-ms
+                                    (and (getf token :expires-at)
+                                         (>= now (getf token :expires-at))))))
+        (and (= now (state-now state-after))
+             (left? :accounts #'list)
+             (left? :generations #'list)
+             (left? :events (lambda (event)
+                              (when (<= (- now (getf event :at)) period-ms) (list event))))
+             (left? :sessions
+                    (lambda (session)
+                      (history-after-a-run
+                       session now period-ms
+                       (or (>= (- now (getf session :issued-at)) absolute-ms)
+                           (>= (- now (getf session :last-used-at)) idle-ms)))))
+             (left? :setup-tokens #'token)
+             (left? :api-tokens #'token)
+             (left? :records (lambda (record)
+                               (when (< (- now (getf record :stored-at)) +history-day-ms+)
+                                 (list record)))))))))
+
+(defun history-generations-sound? (step)
+  "Only a start that is not refused changes the accepted generations, and then to the keys it was given."
+  (multiple-value-bind (before after) (history-parts step :generations)
+    (if (eq :booted (history-outcome step))
+        (destructuring-bind (&key session-keys token-keys &allow-other-keys) (rest (first step))
+          (and (null (set-exclusive-or (append session-keys token-keys)
+                                       (mapcar (lambda (row) (getf row :key)) after)
+                                       :test #'string=))
+               (every (lambda (row)
+                        (let ((old (find (getf row :key) before :key (lambda (row) (getf row :key))
+                                                                :test #'string=)))
+                          (= (getf row :accepted-at)
+                             (if old (getf old :accepted-at) (state-now (second step))))))
+                      after)
+               (eq (and (equal before after) t)
+                   (not (member :generations (history-written step))))))
+        (equal before after))))
+
 (defun history-accounts-sound? (step)
   "One account at most changes, the one that the command names, and only when an effect says so."
   (destructuring-bind (name &key subject login-name setup-token &allow-other-keys) (first step)
@@ -554,7 +635,7 @@ changes any."
           (equal before after)))))
 
 (defun history-events-sound? (step)
-  "The events of before stay as they were, and each AUD-01 appends one, at this moment."
+  "But for a run, the events of before stay as they were, and each AUD-01 appends one, at this moment."
   (multiple-value-bind (before after) (history-parts step :events)
     (let ((start (mismatch before after :test #'equal))
           (count (count :aud-01 (fifth step) :key #'first)))
@@ -566,10 +647,20 @@ changes any."
 (define-test a-step-changes-only-what-its-effects-name
   (dolist (part (list #'history-accounts-sound? #'history-sessions-sound?
                       #'history-tokens-sound? #'history-records-sound?
-                      #'history-events-sound?))
+                      #'history-events-sound? #'history-generations-sound?))
     (true (history-property
            "a refusal and a read change nothing; what changes is what the effects name"
-           (lambda (history) (every part (history-trail history)))))))
+           (lambda (history)
+             (every part (remove-if #'history-run? (history-trail history))))))))
+
+(define-test a-run-leaves-what-each-row-says-it-must
+  ;; AUD-02, SES-07, SES-10, TOK-07, TOK-10, PST-05, IDM-01. WATCHED: an event kept that is one
+  ;; millisecond past its period; the floor of a session from its issue; a record kept at 24 hours
+  (true (history-property
+         "a run removes and revokes what the rows and the times say, and nothing else"
+         (lambda (history)
+           (every #'history-run-sound?
+                  (remove-if-not #'history-run? (history-trail history)))))))
 
 (define-test what-a-person-does-to-sessions-and-the-password-moves-no-revision
   ;; the state model's invariant 9
@@ -587,6 +678,15 @@ changes any."
                             (equal (mapcar #'bare before) (mapcar #'bare after))))))
                   (history-trail history))))))
 
+(defun history-ended-stay? (step ended after)
+  "True when each of ENDED, sessions or tokens from before STEP, is in AFTER as it was. A run may have
+removed it, but not changed it."
+  (every (lambda (artifact)
+           (let ((now (find (getf artifact :id) after :key (lambda (each) (getf each :id))
+                                                      :test #'string=)))
+             (if now (equal artifact now) (history-run? step))))
+         ended))
+
 (define-test a-revoked-session-never-changes-and-never-passes
   ;; the state model's invariants 3, 4 and 27
   (true (history-property
@@ -596,7 +696,7 @@ changes any."
                     (multiple-value-bind (before after) (history-parts step :sessions)
                       (let ((revoked (remove nil before
                                              :key (lambda (each) (getf each :revoked-at)))))
-                        (and (subsetp revoked after :test #'equal)
+                        (and (history-ended-stay? step revoked after)
                              (not (and (eq :authenticated (history-outcome step))
                                        (find (getf (rest (first step)) :session) revoked
                                              :key (lambda (each) (getf each :id))
@@ -607,14 +707,15 @@ changes any."
   "True when a transition of STEP is one whose rule says \"append one audit event\"."
   (some (lambda (effect)
           (member (first effect) '(:kac-01 :kac-03 :kac-05 :kac-06 :pwd-01 :pwd-03 :pwd-04 :pwd-07
-                                   :ses-01 :ses-03 :ses-04 :pst-01 :tok-01 :tok-03 :tok-04)))
+                                   :ses-01 :ses-03 :ses-04 :pst-01 :tok-01 :tok-03 :tok-04
+                                   :key-02 :key-03 :replaced-key)))
         (fifth step)))
 
 (defun history-actor (step)
   "Who acted in STEP: the principal that the command names, else the owner of what it presents."
   (destructuring-bind (name &key subject actor login-name &allow-other-keys) (first step)
     (ecase name
-      ((:create-admin :redeem) nil)
+      ((:create-admin :redeem :boot) nil)
       ((:provision-subject :replace-subject :revoke-session :disable-subject :enable-subject
         :issue-setup-token :revoke-token)
        actor)
@@ -627,16 +728,15 @@ changes any."
          "an event for each transition that names one, by who acted, and none beside"
          (lambda (history)
            (every (lambda (step)
-                    (multiple-value-bind (before after) (history-parts step :events)
-                      (let ((new (nthcdr (length before) after)))
-                        (if (history-event-due? step)
-                            (and new
-                                 (every (lambda (event)
-                                          (and (equal (history-actor step) (getf event :actor))
-                                               (equal (getf (rest (first step)) :request)
-                                                      (getf event :request))))
-                                        new))
-                            (null new)))))
+                    (let ((new (history-appended step)))
+                      (if (history-event-due? step)
+                          (and new
+                               (every (lambda (event)
+                                        (and (equal (history-actor step) (getf event :actor))
+                                             (equal (getf (rest (first step)) :request)
+                                                    (getf event :request))))
+                                      new))
+                          (null new))))
                   (history-trail history))))))
 
 (defun history-active-sessions (state subject)
@@ -703,12 +803,21 @@ changes any."
 
 (define-test each-session-has-one-event-and-an-active-account-while-it-is-active
   ;; SES-01 and SES-03, and the state model's invariants 1 and 2. Which session the event of a
-  ;; rotation names is ROTATION-EVENT-RESOURCE's to say, so this counts those
+  ;; rotation names is ROTATION-EVENT-RESOURCE's to say, so this counts those. A run removes sessions
+  ;; and events, so both are gathered along the way
   (true (history-property
          "sessions against events and accounts"
          (lambda (history)
-           (destructuring-bind (&key accounts sessions events &allow-other-keys)
-               (projection (history-end history))
+           (let* ((trail (history-trail history))
+                  (events (alexandria:mappend #'history-appended trail))
+                  (last (projection (history-end history)))
+                  (accounts (getf last :accounts))
+                  (active (getf last :sessions))
+                  (sessions (remove-duplicates
+                             (alexandria:mappend (lambda (step)
+                                                   (nth-value 1 (history-parts step :sessions)))
+                                                 trail)
+                             :key (lambda (session) (getf session :id)) :test #'string=)))
              (flet ((ids (list key) (mapcar (lambda (each) (getf each key)) list))
                     (of (kind) (remove kind events
                                        :key (lambda (each) (getf each :kind)) :test-not #'eq)))
@@ -725,7 +834,7 @@ changes any."
                                                           (getf session :subject))
                                                  (eq :active (getf account :state))))
                                           accounts)))
-                           sessions))))))))
+                           active))))))))
 
 (define-test no-history-removes-the-last-counted-administrator
   ;; the state model's invariant 18
@@ -767,7 +876,7 @@ changes any."
                              (multiple-value-bind (before after) (history-parts step part)
                                (let ((ended (set-difference before (history-active before)
                                                             :test #'equal)))
-                                 (and (subsetp ended after :test #'equal)
+                                 (and (history-ended-stay? step ended after)
                                       (not (and (member (history-outcome step)
                                                         '(:redeemed :token-authenticated
                                                           :token-rotated))
@@ -922,7 +1031,7 @@ takes no key."
 (defparameter *history-tables*
   '("audit_events" "sessions" "password_setup_tokens" "api_token_permissions" "api_tokens"
     "idempotency_record_subjects" "idempotency_records" "account_permissions" "password_credentials"
-    "accounts")
+    "accounts" "verifier_key_generations")
   "Every table of Koseki, in an order in which they can be emptied.")
 
 (define-test the-schema-holds-every-state-and-the-verifier-agrees
@@ -941,6 +1050,290 @@ takes no key."
                       (equal (if (no-active-admin? state) '("no-active-admin") '())
                              (mapcar #'finding-name (verify-invariants path)))))))
            :cases 60))))
+
+;;; Maintenance and starts
+
+(defparameter *history-run*
+  (list :maintain :retention-days +history-retention-days+ :absolute-ms 2592000000 :idle-ms 604800000)
+  "A run under the default lifetimes.")
+
+(define-test a-second-run-in-the-same-moment-changes-nothing
+  ;; "each run is idempotent"
+  (true (history-property
+         "a run repeated"
+         (lambda (history)
+           (multiple-value-bind (once first) (run-command (history-end history) *history-run*)
+             (multiple-value-bind (twice second) (run-command once *history-run*)
+               (and (eq :maintained (first first))
+                    (every (lambda (value) (eql 0 value))
+                           (remove-if #'keywordp (rest second)))
+                    (equal (projection once) (projection twice)))))))))
+
+(defun history-answer-kept? (state command)
+  "True when COMMAND answers in STATE what it answers after a run in the same moment, under the lifetimes
+that the command is judged by. A row that the run removed is not found, where it was unchanged or not
+effective: the one difference that is due."
+  (destructuring-bind (&key (absolute-ms 2592000000) (idle-ms 604800000) token session
+                       &allow-other-keys)
+      (rest command)
+    (let* ((run (list :maintain :retention-days +history-retention-days+ :absolute-ms absolute-ms
+                                :idle-ms idle-ms))
+           (after (run-command state run))
+           (without (nth-value 1 (run-command state command)))
+           (with (nth-value 1 (run-command after command))))
+      (or (equal without with)
+          (and (eq :not-found with)
+               (member without '(:unchanged :token-not-effective))
+               (if token
+                   (null (history-artifact after :api-tokens token))
+                   (null (history-artifact after :sessions session))))))))
+
+(define-test a-run-changes-no-answer-of-the-same-moment
+  ;; "cleanup removes only rows that can no longer authenticate, and SES-10 and TOK-10 revoke only rows
+  ;; that are already expired"; "no replay still needs the row". The dependents of a start too.
+  ;; WATCHED: a run that revokes a session one millisecond early; that removes a record in its window
+  (true (history-property
+         "every command but the reading of the events answers as if no run had been"
+         (lambda (history)
+           (every (lambda (step)
+                    (or (member (caar step) '(:maintain :list-events))
+                        (history-answer-kept? (second step) (first step))))
+                  (history-trail history))))))
+
+(defun history-live? (artifact now absolute-ms idle-ms)
+  "True when ARTIFACT, a session or a token, can still be used at NOW, by its row and the lifetimes."
+  (and (null (getf artifact :revoked-at))
+       (null (getf artifact :consumed-at))
+       (let ((expires-at (getf artifact :expires-at)))
+         (or (null expires-at) (< now expires-at)))
+       (or (not (eq :missing (getf artifact :expires-at :missing)))
+           (and (< (- now (getf artifact :issued-at)) absolute-ms)
+                (< (- now (getf artifact :last-used-at)) idle-ms)))))
+
+(defun history-lost-uses (step)
+  "What depends on a generation that the start STEP does not accept, as the refusal lists it, told from
+the rows."
+  (destructuring-bind (&key session-keys token-keys absolute-ms idle-ms) (rest (first step))
+    (let ((state (second step)))
+      (flet ((lost (parts keys)
+               (mapcar (lambda (part)
+                         (mapcar (lambda (artifact) (getf artifact :generation))
+                                 (remove-if (lambda (artifact)
+                                              (or (not (history-live? artifact (state-now state)
+                                                                      absolute-ms idle-ms))
+                                                  (member (getf artifact :generation) keys
+                                                          :key #'history-label :test #'string=)))
+                                            (and part (getf (projection state) part)))))
+                       parts)))
+        (alexandria:mappend
+         (lambda (purpose lost)
+           (mapcar (lambda (label)
+                     (list* purpose label (mapcar (lambda (each) (count label each :test #'string=))
+                                                  lost)))
+                   (sort (remove-duplicates (alexandria:mappend #'copy-list lost) :test #'string=)
+                         #'string<)))
+         '(:session :token)
+         (list (lost '(:sessions nil nil) session-keys)
+               (lost '(nil :api-tokens :setup-tokens) token-keys)))))))
+
+(define-test a-start-is-refused-when-something-live-would-lose-its-key-and-only-then
+  ;; KEY-04, and the state model's invariant 16. WATCHED: setup tokens left out of what depends; an
+  ;; expired session counted
+  (true (history-property
+         "a start against what is live"
+         (lambda (history)
+           (every (lambda (step)
+                    (or (not (eq :boot (caar step)))
+                        (let ((lost (history-lost-uses step)))
+                          (case (history-outcome step)
+                            (:booted (null lost))
+                            (:verifier-generation-in-use
+                             (and lost (equal lost (rest (fourth step)))
+                                  (equal (projection (second step)) (projection (third step)))))
+                            (:verifier-keys-invalid
+                             (equal (projection (second step)) (projection (third step))))))))
+                  (history-trail history))))))
+
+(defun history-key-uses (steps)
+  "For each step of STEPS, one history, that presents a session or a token with its own secret while it is
+live: whether its key is accepted, and whether it passed. The key is the one that was current when it was
+made, by the commands."
+  (let ((made-by (make-hash-table :test 'equal))
+        (keys (list :session '("s2") :token '("t2")))
+        (uses '()))
+    (dolist (step steps (nreverse uses))
+      (destructuring-bind ((name &key session token setup-token new-session new-token session-keys
+                             token-keys evidence (absolute-ms 0) (idle-ms 0) &allow-other-keys)
+                           before after outcome effects)
+          step
+        (declare (ignore after outcome effects))
+        (flet ((made! (id purpose)
+                 (setf (gethash id made-by) (first (getf keys purpose))))
+               (used! (id part purpose passed)
+                 (let ((artifact (history-artifact before part id)))
+                   (when (and artifact (eq :right evidence)
+                              (history-live? artifact (state-now before) absolute-ms idle-ms))
+                     (push (list (and (member (gethash id made-by) (getf keys purpose)
+                                              :test #'string=)
+                                      t)
+                                 (and (member (history-outcome step) passed) t))
+                           uses)))))
+          (case (history-outcome step)
+            (:signed-in (made! session :session))
+            (:rotated (made! new-session :session))
+            (:setup-token-issued (made! setup-token :token))
+            (:token-created (made! token :token))
+            (:token-rotated (made! new-token :token))
+            (:booted (setf keys (list :session session-keys :token token-keys))))
+          (case name
+            (:authenticate (used! session :sessions :session '(:authenticated :forbidden)))
+            (:authenticate-token (used! token :api-tokens :token '(:token-authenticated)))
+            (:redeem (used! setup-token :setup-tokens :token
+                            '(:redeemed :password-policy-rejected)))))))))
+
+(define-test what-is-live-passes-while-its-key-is-accepted-and-only-then
+  ;; "at most current and previous verifier generations authenticate artifacts". A password that the
+  ;; policy refuses is refused before the token is looked at, so that answer proves nothing.
+  ;; WATCHED: a model that verifies under any key
+  (true (history-property
+         "a live credential against the accepted keys"
+         (lambda (history)
+           (every (lambda (use) (eq (first use) (second use)))
+                  (history-key-uses
+                   (remove :password-policy-rejected (history-trail history)
+                           :key #'history-outcome)))))))
+
+(define-test the-events-that-are-read-are-those-that-were-asked-for
+  (true (history-property
+         "a list of events against the events"
+         (lambda (history)
+           (every (lambda (step)
+                    (or (not (eq :list-events (caar step)))
+                        (destructuring-bind (&key subject kind from until limit) (rest (first step))
+                          (declare (ignore limit))
+                          (let ((read (rest (fourth step))))
+                            (flet ((asked? (event)
+                                     (destructuring-bind (&key ((:subject about)) ((:kind word)) at
+                                                          &allow-other-keys)
+                                         event
+                                       (not (or (and subject (not (equal subject about)))
+                                                (and kind (not (eq kind word)))
+                                                (and from (> from at))
+                                                (and until (> at until)))))))
+                              (and (every #'asked? read)
+                                   (= (length read)
+                                      (count-if #'asked? (history-parts step :events)))))))))
+                  (history-trail history))))))
+
+(defun history-run-cases (step)
+  "What the run STEP met, as a list of words, told from the rows and the times alone."
+  (destructuring-bind ((name &key retention-days absolute-ms idle-ms) before after outcome effects)
+      step
+    (declare (ignore name after outcome effects))
+    (let ((now (state-now before))
+          (period-ms (* retention-days +history-day-ms+)))
+      (labels ((age (what time)
+                 (let ((left (- (+ time period-ms) now)))
+                   (cond ((zerop left) (list what :at-its-period))
+                         ((= -1 left) (list what :just-past-its-period)))))
+               (expiry (what left)
+                 (cond ((zerop left) (list what :expires-now))
+                       ((= 1 left) (list what :almost-expired))
+                       ((plusp left) (list what :live))
+                       (t (list what :expired))))
+               (artifact-case (what artifact)
+                 (cond ((history-ended-at artifact)
+                        (or (age what (history-ended-at artifact))
+                            (when (and (getf artifact :expires-at)
+                                       (null (getf artifact :revoked-at)))
+                              (expiry what (- (getf artifact :expires-at) now)))))
+                       ((getf artifact :last-used-at)
+                        (when (eq what :session)
+                          (expiry what (- (min (+ (getf artifact :issued-at) absolute-ms)
+                                               (+ (getf artifact :last-used-at) idle-ms))
+                                          now))))
+                       (t (list what :never-expires)))))
+        (destructuring-bind (&key sessions setup-tokens api-tokens records events &allow-other-keys)
+            (projection before)
+          (remove-duplicates
+           (remove nil
+                   (append (mapcar (lambda (event) (age :event (getf event :at))) events)
+                           (mapcar (lambda (each) (artifact-case :session each)) sessions)
+                           (mapcar (lambda (each) (artifact-case :setup-token each)) setup-tokens)
+                           (mapcar (lambda (each) (artifact-case :api-token each)) api-tokens)
+                           (mapcar (lambda (record)
+                                     (expiry :record (- (+ (getf record :stored-at)
+                                                           +history-day-ms+)
+                                                        now)))
+                                   records)))
+           :test #'equal))))))
+
+(defun history-start-cases (step)
+  "What the start STEP met: its outcome, and with a refusal what depended, or the transitions."
+  (case (history-outcome step)
+    (:booted (append (if (rest (fourth step)) '(:warned))
+                     (if (fifth step)
+                         (remove :aud-01 (mapcar #'first (fifth step)))
+                         '(:ordinary-restart))))
+    (:verifier-generation-in-use
+     (remove-duplicates
+      (alexandria:mappend (lambda (use)
+                            (destructuring-bind (purpose label sessions api-tokens setup-tokens) use
+                              (declare (ignore purpose label))
+                              (append (when (plusp sessions) '(:for-a-session))
+                                      (when (plusp api-tokens) '(:for-an-api-token))
+                                      (when (plusp setup-tokens) '(:for-a-setup-token)))))
+                          (rest (fourth step)))))
+    (t (list (history-outcome step)))))
+
+(defun history-revived-tries (steps)
+  "How many steps of STEPS, one history, present with its own secret a session that a run revoked and that
+is within the lifetimes of the command."
+  (let ((revoked (make-hash-table :test 'equal)))
+    (count-if (lambda (step)
+                (destructuring-bind ((name &key session evidence absolute-ms idle-ms
+                                      &allow-other-keys)
+                                     before after outcome effects)
+                    step
+                  (declare (ignore outcome effects))
+                  (when (eq :maintain name)
+                    (dolist (each (history-active (history-sessions before)))
+                      (let ((now (history-artifact after :sessions (getf each :id))))
+                        (when (and now (getf now :revoked-at))
+                          (setf (gethash (getf each :id) revoked) each)))))
+                  (let ((then (and (eq :authenticate name) (eq :right evidence)
+                                   (gethash session revoked))))
+                    (and then (history-live? then (state-now before) absolute-ms idle-ms)))))
+              steps)))
+
+(define-test the-histories-try-each-case-of-maintenance-and-of-a-start-often-enough
+  (let* ((steps (history-steps 1 *history-maintenance-commands* +history-token-length+))
+         (runs (remove-if-not #'history-run? steps))
+         (met (history-tally (alexandria:mappend #'history-run-cases runs)))
+         (parts (history-tally (alexandria:mappend (lambda (step) (mapcar #'first (fifth step)))
+                                                   runs)))
+         (starts (history-tally (alexandria:mappend #'history-start-cases
+                                                    (remove :boot steps :key #'caar
+                                                                        :test-not #'eq))))
+         (uses (history-tally (history-key-uses steps)))
+         (events (remove :list-events steps :key #'caar :test-not #'eq)))
+    (flet ((at-least (minimum tally cases)
+             (dolist (case cases)
+               (true (<= minimum (funcall tally case)) "~S came ~D times, not ~D" case
+                     (funcall tally case) minimum))))
+      ;; WATCHED: with the retention left out of the clock's targets some of these came too seldom
+      (at-least 5 met
+                (append (alexandria:map-product #'list '(:event :session :setup-token :api-token)
+                                                '(:at-its-period :just-past-its-period))
+                        (alexandria:map-product #'list '(:session :setup-token :api-token :record)
+                                                '(:live :almost-expired :expires-now :expired))))
+      (at-least 50 parts '(:aud-02 :ses-10 :tok-10 :pst-05 :ses-07 :tok-07 :idm-01))
+      (at-least 10 starts '(:key-01 :key-02 :key-03 :replaced-key :warned :ordinary-restart
+                            :verifier-keys-invalid :for-a-session :for-an-api-token
+                            :for-a-setup-token))
+      (at-least 20 uses '((t t) (nil nil)))
+      (true (<= 10 (history-revived-tries steps)) "~D were tried" (history-revived-tries steps))
+      (true (<= 50 (count-if #'rest events :key #'fourth))))))
 
 ;;; The replay
 
@@ -1071,6 +1464,34 @@ number of steps."
                 "~S is not needed" (nth index shrunk)))
         (is eq :disable-subject (first (alexandria:lastcar shrunk)))
         (true (find :create-token shrunk :key #'first))))))
+
+(define-test a-run-that-deletes-a-live-session-is-shrunk-to-the-commands-that-show-it
+  ;; the planted fault: the runs of a system remove live sessions too
+  (flet ((agrees? (history)
+           (let ((state (initial-state +history-start-ms+))
+                 (gone '()))
+             (flet ((sessions () (getf (projection state) :sessions)))
+               (every (lambda (command)
+                        (setf state (values (run-command state command)))
+                        (when (eq :maintain (first command))
+                          (setf gone (append (mapcar (lambda (session) (getf session :id))
+                                                     (history-active (sessions)))
+                                             gone)))
+                        ;; the sessions of the system
+                        (equal (sessions)
+                               (remove-if (lambda (session)
+                                            (member (getf session :id) gone :test #'string=))
+                                          (sessions))))
+                      history)))))
+    (multiple-value-bind (passed? failure)
+        (let ((*error-output* (make-broadcast-stream)))
+          (check-property "a run that deletes a live session"
+                          (gen-history *history-maintenance-commands* +history-token-length+)
+                          #'agrees? :seed 1))
+      (false passed?)
+      (let ((shrunk (konbini.lib.test-support:property-failure-shrunk failure)))
+        ;; an account with a password, its session and the run
+        (is equal '(:create-admin :sign-in :maintain) (mapcar #'first shrunk) "~S" shrunk)))))
 
 (define-test a-mismatch-says-what-is-needed-to-run-it-again
   (let ((report (handler-case (multiple-value-bind (apply! observe)

@@ -340,6 +340,48 @@ paths:
             Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
             X-Request-ID: {$ref: "#/components/headers/XRequestId"}
         "404": {$ref: "#/components/responses/NotFoundResponse"}
+  /audit-events:
+    get:
+      operationId: "accounts.listAuditEvents"
+      summary: "List audit events"
+      description: "What was done to accounts, sessions and tokens, newest first, or those events that the filters name. An event is never changed. It is removed once it is older than the retention period."
+      tags: ["accounts administration"]
+      security: [{sessionCookie: []}, {bearerToken: []}]
+      parameters:
+        - {$ref: "#/components/parameters/PageLimit"}
+        - {$ref: "#/components/parameters/PageCursor"}
+        - name: "subject_id"
+          in: "query"
+          required: false
+          description: "Only events about this account. What the account did to others is not among them."
+          schema: {$ref: "#/components/schemas/Uuid"}
+        - name: "kind"
+          in: "query"
+          required: false
+          description: "Only events of this kind."
+          schema: {$ref: "#/components/schemas/accounts.AuditEventKind"}
+        - name: "created_after"
+          in: "query"
+          required: false
+          description: "Only events of this time or later."
+          schema: {type: "string", format: "date-time"}
+        - name: "created_before"
+          in: "query"
+          required: false
+          description: "Only events of this time or earlier."
+          schema: {type: "string", format: "date-time"}
+      responses:
+        "200":
+          description: "A page of audit events."
+          headers:
+            Cache-Control: {$ref: "#/components/headers/accounts.PrivateNoStore"}
+            X-Request-ID: {$ref: "#/components/headers/XRequestId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/accounts.AuditEventPage"}
+              example:
+                items: [{id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5d", kind: "account_disabled", outcome: "succeeded", subject_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5e", resource_id: null, actor_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e5f", request_id: "0190f5a1-7c3e-7b21-9d44-3f6a2b1c8e60", created_at: "2026-09-13T14:25:31.482Z"}]
+                page: {limit: 50, next_cursor: null}
 components:
   examples:
     accounts.LastAdmin:
@@ -354,6 +396,29 @@ components:
       type: "object"
       properties:
         items: {type: "array", items: {$ref: "#/components/schemas/accounts.Account"}}
+        page: {$ref: "#/components/schemas/CursorPage"}
+      required: ["items", "page"]
+    accounts.AuditEventKind:
+      type: "string"
+      enum: ["account_provisioned", "session_issued", "password_rehashed", "verifier_key_changed", "session_rotated", "session_revoked", "password_changed", "account_changed", "setup_token_issued", "api_token_issued", "api_token_rotated", "api_token_revoked", "account_disabled", "account_enabled"]
+    accounts.AuditEvent:
+      type: "object"
+      description: "One audit event. A member that does not apply is null."
+      properties:
+        id: {$ref: "#/components/schemas/Uuid"}
+        kind: {$ref: "#/components/schemas/accounts.AuditEventKind"}
+        outcome: {type: "string", enum: ["succeeded"]}
+        subject_id: {type: ["string", "null"], description: "The account that the event is about."}
+        resource_id: {type: ["string", "null"], description: "The session or the token that the event is about."}
+        actor_id: {type: ["string", "null"], description: "The account that acted. Null when none did, as for an operator command."}
+        request_id: {type: ["string", "null"], description: "The request that caused the event."}
+        created_at: {type: "string", format: "date-time"}
+      required: ["id", "kind", "outcome", "subject_id", "resource_id", "actor_id", "request_id", "created_at"]
+      additionalProperties: false
+    accounts.AuditEventPage:
+      type: "object"
+      properties:
+        items: {type: "array", items: {$ref: "#/components/schemas/accounts.AuditEvent"}}
         page: {$ref: "#/components/schemas/CursorPage"}
       required: ["items", "page"]
     accounts.SubjectPatch:
