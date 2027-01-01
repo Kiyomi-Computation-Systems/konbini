@@ -1,0 +1,130 @@
+#+title: Spike 7: the HTTP client under konbini.lib.fetch
+
+* Status
+
+Asked by the owner on 2027-01-01, ahead of the Phase 4 plan. Not one of the
+six spikes of =.plans/spike-plan.org=; its rules hold (=spikes/README.org=).
+Slice B of Phase 4 is planned in detail only after =RESULT.org= exists.
+
+* Question
+
+Can libcurl, called through CFFI, perform one outbound request for
+=konbini.lib.fetch= so that every safety rule of ADR 0018 is enforced by
+the transport itself, on =linux/amd64= and =linux/arm64=? If it cannot, can
+Drakma?
+
+* Plan text this depends on
+
+- ADR 0018, "=konbini.lib.fetch=": "scheme and port rules, address
+  validation on every redirect hop and on the address actually connected
+  to, redirect count, response size after decompression, and deadlines.
+  The pure part decides whether a target is permitted; the shell part
+  performs the request."
+- ADR 0018, "Adapter contracts", "Fetch": the service's entry point takes
+  "the name resolver and the transport as arguments".
+- =.plans/characterization/akaibu-fetch-safety-contract.org=, "Safety
+  boundary" and "Outcomes and fixtures": the address classes and the
+  outcome of each refusal.
+- ADR 0015: every native library the binary loads exists for both
+  architectures at one pinned version.
+- ADR 0007: a worker stops within its drain bound, so a request in flight
+  must be cancellable.
+
+* Why these candidates
+
+The predecessor's fetcher used Dexador and records four faults that this
+spike turns into cases (=src/fetcher.lisp= of the predecessor, read as
+evidence only):
+
+1. It resolved and checked a host, and the client then resolved the name
+   again to connect. The address checked was not the address used.
+2. A read timeout did not bound a TLS read on SBCL: a peer that completed
+   the handshake and then sent nothing held the worker for 26.5 hours. A
+   deadline around the whole hop was the fix.
+3. The response parser could not read a body delimited by the close of the
+   connection.
+4. The size limit was applied after the whole body had been read and
+   decoded.
+
+Dexador is not tested again. The owner's decisions of 2027-01-01: libcurl
+first; Drakma on cases 1 and 2 only, as a comparison; a native library in
+the image is acceptable.
+
+* What is built
+
+A throwaway binding to libcurl's easy interface, and one function
+=fetch-one-hop= that takes a URL, an address chosen by the caller, a size
+limit, a deadline and a cancellation flag, and returns the status, the
+headers, the body and the address the connection was made to. Redirects
+are never followed by the transport: the caller follows them, one hop at a
+time.
+
+A small set of local servers for the cases, each its own process on the
+loopback interface. No case touches the public network.
+
+* Cases
+
+Each case is one probe in its own process, with a time limit, writing its
+output as it runs (the pattern of =spikes/platform-facts/run.lisp=).
+
+| # | Case | Passes when |
+|---+------+-------------|
+| 1 | Chosen address. The resolver given to the spike answers A for the check; the system resolver would answer B | The connection goes to A, the transport reports A as the address connected to, and the system resolver is never asked |
+| 2 | Chosen address with TLS. A certificate for the name, served on the chosen address | The name is sent for SNI and the certificate is verified against the name, not the address; a certificate for another name is refused |
+| 3 | Silent TLS peer: handshake completes, then nothing | The hop ends at the deadline, within one second of it, and the thread is free |
+| 4 | Silent peer before the handshake, and a peer that sends one octet every 5 seconds | As case 3 |
+| 5 | Body delimited by close (no =Content-Length=, no chunking) | The whole body is returned |
+| 6 | Compressed bomb: a small gzip body that inflates past the limit | The transfer stops when the decompressed size passes the limit; memory stays bounded (record the peak) |
+| 7 | Plain body past the limit, with and without an honest =Content-Length= | Stopped at the limit in both |
+| 8 | Redirect | The transport returns the 3xx and its =Location= and makes no second request |
+| 9 | Refused schemes: a =Location= or URL of =file:=, =ftp:=, =gopher:=, =dict:= | Refused by the transport's own configuration, not only by the caller |
+| 10 | Proxy variables: =http_proxy=, =https_proxy=, =ALL_PROXY=, =NO_PROXY= set in the environment | Ignored: the connection goes to the chosen address |
+| 11 | Cancellation: the flag is set while a slow body is in flight | The call returns within one second and frees its resources |
+| 12 | A Lisp condition signalled inside a callback that C calls | Never unwinds through C: the callback records it and asks the transfer to stop; show what happens if it is allowed to unwind, in a probe of its own |
+| 13 | Two worker threads, 1,000 requests each | No descriptor, handle or foreign memory left afterwards; state what is per thread and what is global (=curl_global_init=) |
+| 14 | Version report | The library's version string names curl's version and the TLS library's, so =make doctor= can hold both to a pin |
+
+Drakma is run on cases 1, 2 and 3 only. Restore it for the spike without
+changing =ocicl.csv=, and delete it afterwards: the owner named this test,
+and Drakma is not an agreed library.
+
+* What is recorded, not decided
+
+- The =configure= flags of a build with HTTP and HTTPS only (no other
+  protocol, no proxy, no cookie engine, no authentication methods), and
+  which of curl's advisories of the last two years such a build would have
+  been affected by.
+- The size of the library and of what it links to, per architecture.
+- Whether Guix's =curl= at the pinned channel commit can be used as is in
+  the development container, or a package variant is needed.
+- OpenSSL and the CA certificates are expected to come from the pinned
+  Debian base image. Record the versions the image and the container would
+  each have. ADR 0015 is amended by decision, not by this spike.
+
+* What is left out on purpose
+
+- The pure half of the library (which targets are permitted), the redirect
+  loop, retries, and the conformance group.
+- HTML, character sets and metadata extraction.
+- HTTP/2 and connection reuse: one request, one connection.
+
+* Done when
+
+=RESULT.org= gives, for each case and each architecture, pass or fail with
+the probe's output, and answers the question with one of: libcurl meets
+every case; libcurl fails the named cases and Drakma meets cases 1 to 3;
+neither does. arm64 evidence comes from CI (a hand-started workflow that
+uploads =out/=, deleted in the same pull request once it has run).
+
+A result that contradicts an accepted record stops that item and is
+reported; the other items carry on.
+
+* Time box
+
+Three days.
+
+* Run
+
+#+begin_example
+scripts/guix-env make spike NAME=fetch-client
+#+end_example
