@@ -1,6 +1,7 @@
 # Continuous integration (ADR 0015): `make check` and `make docker-smoke` on
 # both supported architectures, each on a native runner. No job uses
-# emulation.
+# emulation. The image of the profile `full`, which is not released, is built
+# and smoked on x86-64 alone.
 #
 # SBCL, SQLite and libargon2 are the pinned releases, built from checksummed
 # source and cached (ADR 0015, ADR 0005): Ubuntu packages none of them.
@@ -283,6 +284,14 @@ jobs:
 
       - name: make docker-smoke
         run: make docker-smoke
+
+      # The unreleased image of `full` (the Phase 3 plan, decision 29), on one
+      # architecture: a step of its own, so that its minutes stand by
+      # themselves, and not a job, which would load the toolchain images
+      # again, or build them a second time when a pin has changed.
+      - name: make docker-smoke PROFILE=full
+        if: matrix.arch == 'x86-64'
+        run: make docker-smoke PROFILE=full
 
   # The one check the ruleset on main requires. It always reports: success
   # when every heavy job passed, or when `changes` said none was needed and

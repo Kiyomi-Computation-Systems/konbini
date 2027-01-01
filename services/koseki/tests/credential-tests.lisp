@@ -124,3 +124,24 @@ a negative POSITION counts from the end."
                          (with-output-to-string (out) (describe credential out))))
       (false (search "AAECAw" shown))
       (false (search "1 2 3" shown)))))
+
+;;; Every secret is drawn anew (ADR 0014: "Opaque random value with at least 256 bits of entropy")
+
+(defun credential-secret-part (credential)
+  "The 43 characters of CREDENTIAL's text that hold its secret."
+  (let ((text (credential-text credential)))
+    (subseq text (- (length text) 43))))
+
+(define-test every-issued-secret-is-another
+  ;; With the random source of the application, not the fake one. WATCHED: every credential that is no
+  ;; session given the one secret that was read when the code was loaded
+  (let ((service (service-of (slice-for "/nowhere/koseki.db") :random-octets #'konbini.lib.random:random-octets)))
+    (dolist (kind '(:api-token :setup-token :session))
+      (is string/= (credential-secret-part (new-credential service kind 1))
+          (credential-secret-part (new-credential service kind 1))
+          "two of ~(~A~)" kind)
+      (let ((secrets (mapcar (lambda (index)
+                               (declare (ignore index))
+                               (credential-secret-part (new-credential service kind 1)))
+                             (alexandria:iota 64))))
+        (is = 64 (length (remove-duplicates secrets :test #'string=)) "64 of ~(~A~)" kind)))))

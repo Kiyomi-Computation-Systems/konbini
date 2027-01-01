@@ -110,8 +110,9 @@ The repository also holds the build toolchain and the spikes:
 - There are two profiles, `spine` and `full`. `scripts/profiles.lisp`
   holds the table and `scripts/checked-name.sh` the same names; `make
   check-profile-names` holds the two equal. `make check-full` builds the
-  `full` executable and runs the process tests against it. Only `spine`
-  has an image: `make docker-smoke` refuses another profile.
+  `full` executable and runs the process tests against it. Both profiles
+  have an image: `make docker-smoke [PROFILE=spine|full]` builds and tests
+  it; that of `full` is never released, and CI smokes it on x86-64 only.
 - The process tests (`check-executable`, `check-serve`, `check-runtime`,
   `check-operator`, `check-full`, `check-standalone`) run executables that
   `scripts/process-build.sh` builds in a copy of the tree and then deletes

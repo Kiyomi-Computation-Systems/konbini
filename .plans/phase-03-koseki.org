@@ -2135,6 +2135,50 @@ Sonnet), an integrator, one review. No migration.
 - For WP40: no process case shows a start refused by the pass itself.
 - For WP41: the coverage rows of KAC-07 to KAC-12 and REC-01 to REC-05.
 
+** From WP39 and WP40
+
+Built by two builders on disjoint files, then one review and a fixer.
+
+- The canary search is a system of its own,
+  =konbini.lib.test-support/canary=, used by Koseki's tests and the
+  application's.
+- One test drives a whole life of the accounts and searches all it
+  leaves: about 470 answers, every documented status of the 30 operations
+  among them, the =401= answers too; every log line of any thread; the
+  output of the operator commands on both streams; Koseki's database and
+  the participant's at six moments, by column and by the files' octets.
+  It found no secret and no name. About 11 seconds.
+- After a deletion the person's names and verifiers are searched in a
+  =VACUUM INTO= copy with the original log, which exempts only the unused
+  space of FL-APP-26; a live row, an index and the schema's text are
+  still found.
+- What the search finds of a secret: the value, its hex, Base64 at each
+  alignment, URL and JSON forms, its SHA-256, and its first and last
+  characters. What it does not: the value in upper case, split over two
+  fields, a SHA-512 or a cut digest. =search.lisp= lists both.
+- The fragment's operations equal ADR 0014's table both ways; the table
+  is read from the record when the test runs.
+- On the built =full= executable: a signed-in client reaches =429=; each
+  adjacent pair of real stages; a =406=; two starts share no session
+  secret, token secret or key; a start refused by reconciliation and then
+  mended.
+- The least limit is 60 in a fixed window of 60 seconds, so the =429=
+  case sends more than a request a second. Every check after the limit
+  accepts its answer only while the window is certainly still shut to the
+  client, and asks again otherwise; the loop ends by elapsed time.
+- Held in process only and not on the executable: ADR 0007 AC 43 for a
+  request blocked in a handler (the process case blocks one in the stage
+  that reads the body); the empty, malformed and all-trusted forwarded
+  values of ADR 0014 AC 36 and 57; the =Forwarded= header of AC 59.
+- Decision 29: an image of =full= is built and smoked, never released; CI
+  smokes it on x86-64 only, as a step of the existing job. =libargon2= is
+  built from checksummed source, the same pin as the Makefile and the
+  doctor, copied into the image of =full= only. Docker was not run where
+  this was built: the image's evidence is CI's.
+- For WP41: the README's first paragraphs and memory rule; AGENTS.md's
+  status; ADR 0015's memory rule against MD-LIF-124; the CI minutes of
+  the image of =full=.
+
 * Review record
 
 | Date | Who | What was reviewed | Result | Open after it |
@@ -2172,3 +2216,4 @@ Sonnet), an integrator, one review. No migration.
 | 2026-12-31 | A skeleton writer, five builders in parallel (one on Sonnet), an integrator, one read-only review, a fixer, the foreman | WP27, WP31 and WP32 as built | The review found no defect of the product. Purges equalled an oracle of the reviewer's on 60 random databases at every boundary, and the audit list on 400 random walks; a refused start left the database's file byte for byte. One assertion could not fail (a cursor that was never there), and the rewritten checks of =audit= were not held on "the latest event" or on rotation. One case of the fake was lost without a line: an authenticator given something that is no service. Of 30 planted defects 8 survived, since closed. | MD-LIF-127 |
 | 2026-12-31 | A skeleton writer, five builders in parallel, an integrator, one read-only review, a fixer, the foreman | WP34 to WP37 as built | No blocking finding. The review drove about 4,500 deletions through random histories on a real database, with =audit= after every step, and placed a whole deletion inside 17 other requests: no violation, nobody purged unadmitted, nothing of another person changed, none stuck or lost. Two sentences of the records are held by nobody: the worker polls and is not woken, and no deadline of half the lease is computed. A clock that ran far ahead delayed a deletion by its error; the owner chose the bound of an hour. Of 32 planted defects 2 survived, both harmless. | MD-LIF-128, FL-APP-26 |
 | 2027-01-01 | A skeleton writer, four builders in parallel (one on Sonnet), an integrator, one read-only review, a fixer, the foreman | WP38 as built | No wrongful deletion or purge in 720 runs over Koseki and two participants each current, older or absent and a person in every state, with everybody else's rows compared and =audit= after each; no dry run that writes in 216 pairs; no line that lies. Missing: the notice of =restore= that the next start reconciles, and the operator's notes of MD-LIF-16 and MD-LIF-17. A malformed row of Koseki's own was purged for and left a bad receipt before the refusal; only damage makes one. Of 34 planted defects 3 survived. | MD-LIF-129 |
+| 2027-01-01 | Two builders in parallel, one read-only review, a fixer, the foreman | WP39 and WP40 as built | No defect of the product, no live leak, nothing that forces an error answer in a production build. Nobody held that the secrets of API tokens and setup tokens are random: one secret fixed at build passed every suite, since tokens still differed by their identifier. One process check of the order of the fence and the rate limit passed a defect when the window rolled between two lines. The search missed the error stream of operator commands, the last characters of a secret and a misaligned Base64. | MD-LIF-130 |

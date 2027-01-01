@@ -7,9 +7,9 @@
 #                   CI saves both as images (scripts/docker-image.sh keys them).
 #   build           compiles one profile into a standalone executable, with
 #                   no network (docker build --network=none).
-#   final           the executable, the launcher, the health probe and the
-#                   SQLite library, on the same pinned Debian, run as user
-#                   10001. Nothing of the toolchain, the sources or the vendor
+#   final           the executable, the launcher, the health probe, the
+#                   SQLite library and, for the profile `full`, libargon2, on
+#                   the same pinned Debian, run as user 10001. Nothing of the toolchain, the sources or the vendor
 #                   tree is copied into it; scripts/tests/docker-smoke.sh
 #                   compares its whole filesystem with the base image's.
 #
@@ -94,10 +94,16 @@ RUN make doctor
 RUN PROFILE="${PROFILE}" REVISION="${REVISION}" make build </dev/null
 
 # The SQLite library is a symlink in its prefix; the final image needs the file.
+# libargon2 is for Koseki (ADR 0015, "Password hashing and message
+# authentication"), which the profile `full` alone holds. Both are found as
+# LD_LIBRARY_PATH below says.
 RUN set -eu; \
     mkdir -p /out/app/bin /out/app/lib /out/app/libexec /out/app/data; \
     cp "/src/build/konbini-${PROFILE}" /out/app/libexec/konbini; \
-    cp -L /opt/sqlite/lib/libsqlite3.so.0 /out/app/lib/libsqlite3.so.0
+    cp -L /opt/sqlite/lib/libsqlite3.so.0 /out/app/lib/libsqlite3.so.0; \
+    case "${PROFILE}" in \
+      full) cp -L /opt/argon2/lib/libargon2.so.1 /out/app/lib/libargon2.so.1 ;; \
+    esac
 
 COPY docker/konbini docker/healthcheck /out/app/bin/
 RUN chmod 0755 /out/app/bin/konbini /out/app/bin/healthcheck /out/app/libexec/konbini

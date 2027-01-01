@@ -18,10 +18,11 @@ profile decides which services are compiled into the binary, and the
 environment decides which of them run.
 
 Today the repository holds the platform spine, Phase 1 of the plan, which is
-complete, and the API front door, Phase 2, which is complete too. No product
-service is built yet. There are two profiles: the test profile =spine=, which
-holds two fixture services, and =full=, which binds a fake provider to each of
-the four capabilities until the services are built. Plans and decision records are in =.plans/=.
+complete, the API front door, Phase 2, which is complete too, and Koseki, the
+first product service, which Phase 3 builds. There are two profiles: the test
+profile =spine=, which holds two fixture services, and =full=, which binds the
+accounts capability to Koseki and a fixture provider to each of the other three
+until their services are built. Plans and decision records are in =.plans/=.
 
 ** Building
 
@@ -312,16 +313,17 @@ Use =/health/ready= for a readiness probe and =/health= for liveness.
 
 ** Memory limit
 
-The container memory limit must be at least the heap size plus 512 MiB. The
-heap size is set by =KONBINI_APPLICATION_RUNTIME_HEAP_MB=. The container
-launcher passes it to the runtime as =--dynamic-space-size=. When the two
-disagree, the start stops.
+The container memory limit must be at least the heap size plus 384 MiB, plus
+64 MiB for each password hash slot. The heap size is set by
+=KONBINI_APPLICATION_RUNTIME_HEAP_MB=. The container launcher passes it to the
+runtime as =--dynamic-space-size=. When the two disagree, the start stops.
 
 ** The container image
 
-No image is released yet: Phase 1 builds one of the test-only =spine=
-profile, to prove the build. =make docker-smoke= builds it and tests it with
-Docker, on the host. The rules below hold for every image.
+No image is released yet. There is one of each profile, to prove the build:
+=make docker-smoke [PROFILE=spine|full]= builds it and tests it with Docker,
+on the host. CI tests that of =full= on x86-64 only. The rules below hold for
+every image.
 
 - The process runs as user and group 10001, not root.
 - Everything is under =/app=. Mount a volume at =/app/data= and point each

@@ -1,4 +1,4 @@
-(in-package #:konbini.service.koseki.tests)
+(in-package #:konbini.lib.test-support.canary)
 
 ;;;; The encodings and digests in which the canary search looks for a secret. Every function
 ;;;; takes octets and returns fresh octets, an encoding the octets of its ASCII text.

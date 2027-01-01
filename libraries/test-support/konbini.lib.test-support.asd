@@ -27,6 +27,20 @@ it outside a /tests or /conformance system."
                (:file "conformance-lint"))
   :in-order-to ((test-op (test-op "konbini.lib.test-support/tests"))))
 
+(defsystem "konbini.lib.test-support/canary"
+  :description "The secret-canary search (the verification plan, \"Secret-canary
+evidence (Koseki)\") for the tests of a service and of the application. SHA-1 and MD5
+are for finding a leak and for nothing else. Its tests are canary-tests.lisp of
+konbini.service.koseki/tests, which has databases to search."
+  :license "BSD-3-Clause"
+  :depends-on ("alexandria" "ironclad/digest/md5" "ironclad/digest/sha1"
+               "ironclad/digest/sha256" "konbini.lib.sqlite" "serapeum")
+  :pathname "canary/"
+  :serial t
+  :components ((:file "package")
+               (:file "encodings")
+               (:file "search")))
+
 (defsystem "konbini.lib.test-support/tests"
   :description "The tests of konbini.lib.test-support. Its test operation
 also runs the deep-recursion tests of konbini.lib.test-support/tail-calls."

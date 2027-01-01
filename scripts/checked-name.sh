@@ -47,11 +47,11 @@ case $kind in
     esac
     ;;
   image-profile)
-    # The profiles an image is built from: spine alone. `full` holds fakes
-    # and has no image until it holds services (Phase 2 plan, decision 23).
+    # The profiles an image is built from. That of `full`, which still holds
+    # fakes, is built and smoked and never released (Phase 3 plan, decision 29).
     case $value in
-      spine) ;;
-      *) refuse "docker-smoke: PROFILE must be spine: no other profile has an image (make docker-smoke PROFILE=spine)" ;;
+      spine|full) ;;
+      *) refuse "docker-smoke: PROFILE must be one of: spine, full (make docker-smoke PROFILE=spine)" ;;
     esac
     ;;
   revision)

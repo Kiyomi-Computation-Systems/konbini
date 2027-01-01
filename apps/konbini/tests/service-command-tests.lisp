@@ -34,6 +34,14 @@ what they resolve to, and MORE."
                  (format nil "SC_SECRET=~A" *sc-secret*))
            more)))
 
+(defun sc-catching-errors (stream function)
+  "The values of FUNCTION with what is written to standard error on this thread in STREAM: every variable
+through which a command can write there. A command runs on the calling thread."
+  (let ((*error-output* stream)
+        (*trace-output* stream)
+        (sb-sys:*stderr* stream))
+    (funcall function)))
+
 (defun sc-run (arguments entries &rest keys &key (factory #'konbini.app.full:make-full-profile)
                                            &allow-other-keys)
   "Parse and run the command line ARGUMENTS with the environment ENTRIES, as the
@@ -42,14 +50,20 @@ standard output and the text of standard error."
   (multiple-value-bind (status out err action) (apply #'sc-parse factory arguments)
     (if (null action)
         (values status (sv-lines out) err)
-        (let ((output (make-string-output-stream)))
-          (values (apply #'run-operator-command!
-                         action (funcall factory) (sc-facts factory)
-                         :environment (lambda () entries) :output output
-                         :write-failure (lambda (line) (true nil "a failure line: ~A" line))
-                         (alexandria:remove-from-plist keys :factory))
+        (let ((output (make-string-output-stream))
+              (errors (make-string-output-stream)))
+          (values (sc-catching-errors
+                   errors
+                   (lambda ()
+                     (apply #'run-operator-command!
+                            action (funcall factory) (sc-facts factory)
+                            :environment (lambda () entries) :output output
+                            :write-failure (lambda (line)
+                                             (write-line line errors)
+                                             (true nil "a failure line: ~A" line))
+                            (alexandria:remove-from-plist keys :factory))))
                   (sv-lines output)
-                  "")))))
+                  (get-output-stream-string errors))))))
 
 (defmacro with-sc-directory ((directory) &body body)
   `(call-with-spine-directory (lambda (,directory) ,@body)))
