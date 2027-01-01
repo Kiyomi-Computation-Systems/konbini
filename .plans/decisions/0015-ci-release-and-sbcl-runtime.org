@@ -137,7 +137,9 @@ The dynamic space is reserved address space, not committed memory, but the
 process can grow to fill it. The container memory limit must therefore exceed
 the heap size plus memory used outside the heap: Argon2id hashing (64 MiB per
 concurrent hash, bounded by ADR 0014), SQLite page caches, and thread stacks.
-The documented rule is: memory limit at least heap size plus 512 MiB.
+The documented rule is: memory limit at least heap size plus 384 MiB, plus
+64 MiB for each password hash slot (=auth.max-concurrent-hashes=). (Amended
+2027-01-01, MD-LIF-124: it was heap size plus 512 MiB.)
 
 ** Garbage collection
 

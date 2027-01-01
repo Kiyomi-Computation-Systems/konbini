@@ -170,7 +170,9 @@ stand until Phases 4 to 6, so it is not released."
                (:file "ledger-owner-tests")
                (:file "accounts-document-tests")
                (:file "leak-support")
-               (:file "leak-sweep-tests"))
+               (:file "leak-sweep-tests")
+               (:file "exit-request-tests")
+               (:file "exit-start-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.APP.TESTS")))

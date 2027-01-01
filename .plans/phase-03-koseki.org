@@ -921,9 +921,9 @@ scope", not here.
 - [ ] ADR 0014 AC 1 to 35, 37 to 45 and 47 to 56, and AC 60. AC 36 and 57
   to 59 were met in Phase 2 and are repeated with real operations (WP20 to
   WP39).
-- [ ] ADR 0004 AC 1 to 6 and 9, and AC 7 for everything but legacy
+- [X] ADR 0004 AC 1 to 6 and 9, and AC 7 for everything but legacy
   ciphertext and imported tokens (WP20 to WP29, WP39).
-- [ ] ADR 0012 AC 1 to 14, 50 and 51 (WP23 to WP31, WP36).
+- [X] ADR 0012 AC 1 to 14, 50 and 51 (WP23 to WP31, WP36).
 - [ ] Each of the 67 live transitions has its row of the coverage manifest
   complete, or carries an exception the owner gave (all of stages C to E).
 
@@ -936,12 +936,12 @@ scope", not here.
   leased item reaches, the lease half of 16, the second sentence of 36,
   and AC 37 to 42 with a participant enabled, disabled and with no file;
   AC 5 and 47 with Koseki's two workers (WP32, WP33, WP35, WP37, WP38).
-- [ ] The participant bullets of ADR 0002's "Profile and activation
+- [X] The participant bullets of ADR 0002's "Profile and activation
   checks", and the second sentence of AC 11 (WP33, WP35, WP36, WP38).
 - [ ] ADR 0005 AC 4 and 9; AC 6 for Koseki and for a participant; AC 7 for
   =create-admin= and =purge-unknown-subjects=; the second sentence of AC 8;
   AC 18 to 21 (WP12, WP19, WP22, WP33, WP38).
-- [ ] ADR 0001 EV 12 (WP35).
+- [X] ADR 0001 EV 12 (WP35).
 - [ ] APP-03's and APP-09's Koseki effects leave =planned= (WP37, WP38).
 
 ** The request path (ADR 0003, ADR 0008, ADR 0018)
@@ -949,33 +949,33 @@ scope", not here.
 - [ ] The process test of the request stages with Koseki's real stage 1
   before stage 3; ADR 0015 AC 13, both halves; ADR 0007 AC 43 with real
   authentication (WP40).
-- [ ] ADR 0003 AC 2 for the administration mount (WP10, WP26).
-- [ ] ADR 0003 EV 12 and 32 to 37 in full, the fence form of EV 36 being
+- [X] ADR 0003 AC 2 for the administration mount (WP10, WP26).
+- [X] ADR 0003 EV 12 and 32 to 37 in full, the fence form of EV 36 being
   Phase 4; AC 7, 8, 11 and 12 as far as accounts reach; a first instance
   of EV 13; AC 6 by review, and EV 41 with a real service (WP8, WP15,
   WP26, WP28, WP34, WP39, WP40).
-- [ ] ADR 0008 AC 10's security requirement, with an operation that refuses
+- [X] ADR 0008 AC 10's security requirement, with an operation that refuses
   tokens (WP6, WP27).
-- [ ] A =429= and a =406= on the built executable (WP40).
-- [ ] Stage 1 rules that read the body, and the budget's slot (WP7).
+- [X] A =429= and a =406= on the built executable (WP40).
+- [X] Stage 1 rules that read the body, and the budget's slot (WP7).
 
 ** Libraries and conformance (ADR 0018, ADR 0002)
 
-- [ ] =konbini.lib.idempotency= with its interface reviewed against the
+- [X] =konbini.lib.idempotency= with its interface reviewed against the
   other three services' records; =konbini.lib.leases= with both charging
   modes; =konbini.lib.deletion= in its first version (WP13, WP16, WP18).
-- [ ] ADR 0018 AC 9 (WP12).
-- [ ] =make lint= judges Koseki; its runs are exactly ADR 0018's four, each
+- [X] ADR 0018 AC 9 (WP12).
+- [X] =make lint= judges Koseki; its runs are exactly ADR 0018's four, each
   watched failing once, and nothing is pending (WP2, WP27, WP28, WP37).
-- [ ] Koseki's systems load independently and without side effects, within
+- [X] Koseki's systems load independently and without side effects, within
   a limit restated after the second look at FL-BND-02 (WP19).
 
 ** Profiles, configuration and runtime (ADR 0002, ADR 0009, ADR 0015)
 
-- [ ] =full= binds =accounts= to Koseki; =fake-koseki= is gone; the other
+- [X] =full= binds =accounts= to Koseki; =fake-koseki= is gone; the other
   three providers are still fakes; ADR 0001 EV 7 and 11 on Koseki's
   constructor (WP27).
-- [ ] ADR 0009 AC 6 and 8, and AC 9 for Koseki's keys (WP21, WP33).
+- [X] ADR 0009 AC 6 and 8, and AC 9 for Koseki's keys (WP21, WP33).
 - [X] The cursor key is a secret reference; CD-43 is closed (WP4).
 - [ ] One =libargon2= version in the container, CI and the image; the hash
   half of ADR 0007 AC 46 (WP5, WP20, WP40).
@@ -989,7 +989,7 @@ scope", not here.
 
 ** The exit sentence
 
-- [ ] A service that is not Koseki receives an immutable request context
+- [X] A service that is not Koseki receives an immutable request context
   for an authenticated request, in process (WP23) and on the built
   executable (WP27, WP40), and its closure holds no Koseki system.
 

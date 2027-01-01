@@ -204,7 +204,9 @@ database."
                (:file "deletion-enumeration-tests")
                (:file "request-stage-conformance-tests")
                (:file "query-plan-tests")
-               (:file "store-history-tests"))
+               (:file "store-history-tests")
+               (:file "exit-worker-tests")
+               (:file "exit-race-tests"))
   :perform (test-op (operation component)
              (uiop:symbol-call "KONBINI.LIB.TEST-SUPPORT" "RUN-PACKAGE-TESTS!"
                                "KONBINI.SERVICE.KOSEKI.TESTS")))
